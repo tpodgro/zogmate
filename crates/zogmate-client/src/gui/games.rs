@@ -8,7 +8,7 @@ use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{
     App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, pace,
-    poker, profile, refuge, sketch, sparks,
+    poker, profile, recess, refuge, sketch, sparks,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -105,6 +105,10 @@ pub struct Play {
     /// La partie et la mise pour lesquelles mon solde a été redemandé.
     checked: Option<(String, u32)>,
     pub(super) cheers: cheers::Cheers,
+    /// La pause, et le vote qui la demande.
+    pub(super) halt: recess::Halt,
+    /// Le serveur connaît la pause (protocole 39).
+    pub(super) knows_pause: bool,
     /// Le canal que j'administre, si c'est le mien.
     manages: Option<zogmate_proto::ChannelId>,
 }
@@ -130,7 +134,11 @@ impl Play {
         left.saturating_sub(self.age())
     }
 
+    /// Millisecondes depuis cette vue de la table. Rien ne passe pendant une pause.
     pub(super) fn age(&self) -> u32 {
+        if self.halt.on() {
+            return 0;
+        }
         self.at.map_or(0, |at| at.elapsed().as_millis() as u32)
     }
 
@@ -439,6 +447,7 @@ impl App {
                 self.play.recent = true;
                 self.see_table(Some(table), *felt);
             }
+            ServerMsg::Recess(now) => self.play.halt.hear(now),
             ServerMsg::Steps(steps) => self.play.night.follow(steps),
             ServerMsg::Inked { fresh, strokes } => {
                 if fresh {
@@ -532,6 +541,7 @@ impl App {
             play.shown = false;
             (play.words, play.length) = (None, None);
             (play.rules, play.caving) = (false, false);
+            play.halt = recess::Halt::default();
             self.controls.forget_effects();
             self.drop_alerts(|(sound, _)| about_game(sound));
             return;
@@ -660,7 +670,8 @@ impl App {
             self.call(sound, !cues.is_empty());
         }
         self.effects(&cues);
-        self.drop_alerts(|(sound, _)| match sound {
+        self.drop_alerts(|(sound, who)| match sound {
+            _ if who == recess::ALERT => false,
             Sound::GameNew => !waiting,
             Sound::GameTurn => !turn,
             Sound::GameDraw => !draw,
@@ -671,6 +682,10 @@ impl App {
         {
             self.alert(Alert::new(sound, 0u64, text).to(Go::Game));
         }
+        if self.play.halt.on() {
+            self.play.night.drop_chore();
+        }
+        self.tell_recess();
     }
 
     /// La partie du canal, annoncée au-dessus du reste quand on ne la voit pas.
@@ -788,9 +803,12 @@ impl App {
                 stage: Stage::Waiting,
                 ..(*table).clone()
             }));
+            self.play.knows_pause = v.protocol >= 39;
             self.ui_strip(ui, &table, v);
             let room = ui.available_rect_before_wrap();
+            let paused = self.play.halt.on();
             match &table.stage {
+                _ if paused => self.ui_recess(ui, room, &table, &seats),
                 Stage::Waiting => self.ui_waiting(ui, &table, &seats),
                 Stage::Draw(d) => self.ui_sketch(ui, d, &seats),
                 Stage::Poker(p) => self.ui_poker(ui, p, &seats, &table),
@@ -804,7 +822,8 @@ impl App {
             if matches!(table.stage, Stage::Poker(_)) {
                 self.ui_hands(ui.ctx(), room);
             }
-            if speaking || self.play.remaining() > 0 {
+            self.ui_ballot(ui, room, &table);
+            if speaking || !paused && self.play.remaining() > 0 {
                 pace::animate(ui.ctx(), pace::REST);
             }
         }
@@ -836,7 +855,7 @@ impl App {
         let left = egui::Align2::LEFT_CENTER;
         let mut tools = 2.0;
         let bar = rect
-            .with_min_x(rect.right() - 340.0)
+            .with_min_x(rect.right() - 382.0)
             .shrink2(vec2(12.0, 8.0));
         let line = egui::Layout::right_to_left(egui::Align::Center);
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(line));
@@ -892,6 +911,9 @@ impl App {
                 };
                 self.confirm(&r, ask, Act::Leave);
             }
+        }
+        if self.ui_pause_button(&mut row, t) {
+            tools += 1.0;
         }
         if t.me.is_some() && cheers::allowed(v) && cheers::fair(t) {
             tools += 1.0;

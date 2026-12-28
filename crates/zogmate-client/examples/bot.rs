@@ -289,6 +289,14 @@ fn main() {
                     _ => None,
                 };
             }
+            // Il accepte toutes les pauses, et en propose une avec `--pause`.
+            Ok(Event::Server(ServerMsg::Recess(r))) if flag("--play") => {
+                if r.ballot.is_some_and(|b| b.mine.is_none()) {
+                    s.msg(ClientMsg::Game(Act::Ballot(true)));
+                } else if r.paused.is_none() && flag("--pause") {
+                    s.msg(ClientMsg::Game(Act::Pause(true)));
+                }
+            }
             Ok(Event::Server(ServerMsg::Steps(steps))) if flag("--play") => {
                 if let Some(n) = &mut night {
                     n.step(&s, steps);

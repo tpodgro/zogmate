@@ -133,6 +133,20 @@ impl Refuge {
         self.until = Some((now + time, time));
     }
 
+    /// La partie sort d'une pause : tout ce qui attendait attend d'autant plus.
+    pub fn shift(&mut self, time: Duration) {
+        if let Some((end, _)) = &mut self.until {
+            *end += time;
+        }
+        self.trick += time;
+        self.storm += time;
+        for f in &mut self.flames {
+            f.walked += time;
+            f.ready += time;
+            f.chore_at += time;
+        }
+    }
+
     fn night(&mut self, now: Instant) {
         self.phase = RefugePhase::Night;
         self.until = None;
@@ -780,6 +794,22 @@ mod tests {
         let b = n.blower();
         n.game.leave(b);
         assert_eq!(n.game.ending, Some(Ending::Chased));
+    }
+
+    #[test]
+    fn a_break_stops_the_storm() {
+        let mut n = Night::new(5, RefugeSetup::default());
+        let b = n.blower();
+        n.pass(FIRST_TRICK);
+        assert!(n.act(b, RefugeAct::Trick(Trick::Storm)));
+        let before = n.game.view(Some(b), n.now);
+        let long = Duration::from_secs(600);
+        n.now += long;
+        n.game.shift(long);
+        let after = n.game.view(Some(b), n.now);
+        assert_eq!((before.storm, before.breath), (after.storm, after.breath));
+        n.pass(SECOND);
+        assert!(!n.game.over());
     }
 
     #[test]

@@ -232,6 +232,8 @@ const V35: u32 = 35;
 const V36: u32 = 36;
 /// Protocole qui dit qui a déplacé quelqu'un ou l'a rendu muet.
 const V37: u32 = 37;
+/// Protocole de la pause des jeux.
+const V39: u32 = 39;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 

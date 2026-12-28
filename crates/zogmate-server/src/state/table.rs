@@ -1,7 +1,7 @@
 //! La partie de chaque canal : qui y joue, qui la gère, et ce que chacun en voit.
 //! Les règles sont dans `games`.
 
-use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35};
+use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39};
 use crate::games::holdem::{Holdem, Next};
 use crate::games::refuge::Refuge;
 use crate::games::sketch::{self, Answer, Sketch};
@@ -9,8 +9,9 @@ use crate::store::random_hex;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use zogmate_proto::games::{
-    Act, Brief, CHEER_EVERY, CHEERS, CHIPS, DrawPhase, DrawView, Felt, HIDDEN, Hand, House, Ink,
-    Kind, MAX_GUESS, Move, PokerSetup, PokerView, Rebuy, Said, Seat, Setup, Stage, Status, Table,
+    Act, BALLOT, Ballot, Brief, CHEER_EVERY, CHEERS, CHIPS, DrawPhase, DrawView, Felt, HIDDEN,
+    Hand, House, Ink, Kind, MAX_GUESS, Move, Paused, PokerSetup, PokerView, Rebuy, Recess, Said,
+    Seat, Setup, Stage, Status, Table,
 };
 use zogmate_proto::refuge::RefugeAct;
 use zogmate_proto::{ClientId, ServerMsg, clean_message, rights, sparks};
@@ -34,6 +35,8 @@ const LAST_CALL: Duration = Duration::from_secs(20);
 const PAYING: Duration = Duration::from_secs(45);
 /// Une partie finie ou jamais commencée ne reste pas là pour toujours.
 const FORGOTTEN: Duration = Duration::from_secs(1800);
+/// Après un refus, la même personne attend avant de proposer encore une pause.
+const REFUSED: Duration = Duration::from_secs(60);
 
 struct Chair {
     identity: String,
@@ -93,6 +96,22 @@ struct Poker {
     level_ends: Instant,
 }
 
+/// Une pause : le temps de la partie s'est arrêté à `at`.
+struct Rest {
+    by: String,
+    voted: bool,
+    at: Instant,
+}
+
+/// Un joueur propose une pause, ou de reprendre.
+struct Vote {
+    pause: bool,
+    identity: String,
+    by: String,
+    voices: BTreeMap<String, bool>,
+    end: Instant,
+}
+
 pub(super) struct Game {
     id: String,
     setup: Setup,
@@ -113,6 +132,10 @@ pub(super) struct Game {
     /// Lettres montrées au dernier envoi.
     hints: usize,
     touched: Instant,
+    rest: Option<Rest>,
+    vote: Option<Vote>,
+    /// Quand la dernière proposition de chacun a été refusée.
+    refused: BTreeMap<String, Instant>,
 }
 
 impl Game {
@@ -132,6 +155,9 @@ impl Game {
             until: None,
             hints: 0,
             touched: Instant::now(),
+            rest: None,
+            vote: None,
+            refused: BTreeMap::new(),
         };
         game.sit(host);
         game
@@ -186,14 +212,19 @@ impl Game {
         self.chairs.iter().map(Chair::here).collect()
     }
 
+    /// L'heure de la partie : elle s'arrête pendant une pause.
+    fn now(&self) -> Instant {
+        self.rest.as_ref().map_or_else(Instant::now, |r| r.at)
+    }
+
     fn wait(&mut self, time: Duration) {
-        self.until = Some((Instant::now() + time, time));
+        self.until = Some((self.now() + time, time));
     }
 
     /// Part du temps déjà écoulée, de 0 à 1.
     fn spent(&self) -> f32 {
         self.until.map_or(0.0, |(end, total)| {
-            let left = end.saturating_duration_since(Instant::now());
+            let left = end.saturating_duration_since(self.now());
             1.0 - left.as_secs_f32() / total.as_secs_f32().max(0.001)
         })
     }
@@ -273,6 +304,140 @@ impl Game {
         }));
         self.pace();
         Ok(())
+    }
+
+    // -- Pause -------------------------------------------------------------
+
+    /// Quelqu'un demande une pause, ou la reprise. Le gérant décide seul ; pour un
+    /// autre joueur, on vote.
+    fn ask_pause(&mut self, pause: bool, me: &Client) -> Res {
+        let identity = &me.info.identity;
+        if !self.running() {
+            return Err("il n'y a rien à mettre en pause".into());
+        }
+        if pause == self.rest.is_some() {
+            return Ok(());
+        }
+        if self.host == *identity {
+            self.set_pause(pause, me.info.nickname.clone(), false);
+            return Ok(());
+        }
+        self.playing(identity).ok_or("tu ne joues pas")?;
+        if self.vote.is_some() {
+            return Err("un vote est déjà en cours".into());
+        }
+        if (self.refused.get(identity)).is_some_and(|at| at.elapsed() < REFUSED) {
+            return Err("ta proposition vient d'être refusée : attends une minute".into());
+        }
+        self.vote = Some(Vote {
+            pause,
+            identity: identity.clone(),
+            by: me.info.nickname.clone(),
+            voices: BTreeMap::from([(identity.clone(), true)]),
+            end: Instant::now() + Duration::from_secs(BALLOT),
+        });
+        self.count_vote();
+        Ok(())
+    }
+
+    fn set_pause(&mut self, pause: bool, by: String, voted: bool) {
+        self.vote = None;
+        if pause {
+            let at = Instant::now();
+            self.rest = Some(Rest { by, voted, at });
+        } else {
+            self.resume();
+        }
+    }
+
+    /// Le temps repart d'où il s'était arrêté.
+    fn resume(&mut self) {
+        let Some(rest) = self.rest.take() else {
+            return;
+        };
+        let time = rest.at.elapsed();
+        if let Some((end, _)) = &mut self.until {
+            *end += time;
+        }
+        for c in &mut self.chairs {
+            if let Some(at) = &mut c.asked {
+                *at += time;
+            }
+            // Sa place lui a été gardée : elle l'est encore un moment.
+            if c.since.is_some() {
+                c.since = Some(Instant::now());
+            }
+        }
+        match &mut self.play {
+            Play::Poker(p) => {
+                p.level_ends += time;
+                // Personne ne se remet dans son tour en une seconde : il repart du début.
+                if p.next == Next::Turn {
+                    self.pace();
+                }
+            }
+            Play::Refuge(r) => r.shift(time),
+            _ => {}
+        }
+        self.check_sketch();
+    }
+
+    /// Les voix pour, contre, et les joueurs présents.
+    fn voices(&self, vote: &Vote) -> (usize, usize, usize) {
+        let here = || self.chairs.iter().filter(|c| c.here());
+        let of = |yes| here().filter(move |c| vote.voices.get(&c.identity) == Some(&yes));
+        (of(true).count(), of(false).count(), here().count())
+    }
+
+    /// Le vote est-il joué ? Il passe avec plus de la moitié des joueurs présents.
+    /// Vrai s'il vient de finir.
+    fn count_vote(&mut self) -> bool {
+        let Some(vote) = &self.vote else {
+            return false;
+        };
+        let (yes, no, all) = self.voices(vote);
+        let passed = yes * 2 > all;
+        if !passed && no * 2 < all && Instant::now() < vote.end {
+            return false;
+        }
+        if let Some(vote) = self.vote.take() {
+            if passed {
+                self.set_pause(vote.pause, vote.by, true);
+            } else {
+                self.refused.insert(vote.identity, Instant::now());
+            }
+        }
+        true
+    }
+
+    /// Une partie finie n'est plus en pause.
+    fn tidy_pause(&mut self) {
+        if !self.running() {
+            (self.rest, self.vote) = (None, None);
+        }
+    }
+
+    fn recess(&self, identity: &str) -> Recess {
+        let millis = |d: Duration| d.as_millis().min(u128::from(u32::MAX)) as u32;
+        Recess {
+            paused: self.rest.as_ref().map(|r| Paused {
+                by: r.by.clone(),
+                voted: r.voted,
+                since: millis(r.at.elapsed()),
+            }),
+            ballot: self.vote.as_ref().map(|v| {
+                let (yes, no, all) = self.voices(v);
+                Ballot {
+                    pause: v.pause,
+                    by: v.by.clone(),
+                    yes: yes as u8,
+                    no: no as u8,
+                    voters: all as u8,
+                    mine: v.voices.get(identity).copied(),
+                    left: millis(v.end.saturating_duration_since(Instant::now())),
+                }
+            }),
+        }
     }
 
     // -- Dessin ------------------------------------------------------------
@@ -417,7 +582,7 @@ impl Game {
         let out = h.status == Status::Out && h.coming == 0 && !h.gone;
         if self.is_cash() || !c.here() || !out {
             Rebuy::No
-        } else if c.asked.is_some_and(|a| a.elapsed() < PAYING) {
+        } else if (c.asked).is_some_and(|a| self.now().saturating_duration_since(a) < PAYING) {
             Rebuy::Asked
         } else if p.level < self.house.rebuy.into() {
             Rebuy::Open
@@ -595,11 +760,12 @@ impl Game {
             }
         }
         let millis = |d: Duration| d.as_millis().min(u128::from(u32::MAX)) as u32;
-        let left = |end: Instant| millis(end.saturating_duration_since(Instant::now()));
+        let now = self.now();
+        let left = |end: Instant| millis(end.saturating_duration_since(now));
         let stage = match &self.play {
             Play::Waiting => Stage::Waiting,
             Play::Over(order) => Stage::Over(order.clone()),
-            Play::Refuge(r) => Stage::Refuge(Box::new(r.view(me, Instant::now()))),
+            Play::Refuge(r) => Stage::Refuge(Box::new(r.view(me, now))),
             Play::Draw(s) => {
                 let knows = s.phase == DrawPhase::Reveal
                     || me.is_some_and(|m| m == s.artist || s.found.contains(&m));
@@ -737,6 +903,7 @@ impl Game {
 const NO_GAME: &str = "il n'y a pas de partie dans ce canal";
 const NOT_HOST: &str = "seul celui qui gère la partie peut faire ça";
 const STARTED: &str = "la partie a déjà commencé";
+const PAUSED: &str = "la partie est en pause";
 
 impl Server {
     /// Quelqu'un agit dans la partie de son canal.
@@ -765,8 +932,32 @@ impl Server {
         let seat = g.playing(&me);
         let host = g.host == me;
         g.touched = Instant::now();
+        if g.rest.is_some() {
+            // Un trait parti juste avant la pause reste sur la feuille, et une mise
+            // déposée compte toujours.
+            match act {
+                Act::Refuge(RefugeAct::Walk { .. }) => return Ok(()),
+                Act::Rebuy
+                | Act::Show
+                | Act::Pick(_)
+                | Act::Guess(_)
+                | Act::Play(_)
+                | Act::Refuge(_) => return Err(PAUSED.into()),
+                _ => {}
+            }
+        }
         match act {
             Act::Open(_) => {}
+            Act::Pause(on) => g.ask_pause(on, c)?,
+            Act::Ballot(yes) => {
+                seat.ok_or("tu ne joues pas")?;
+                // Une voix arrivée après la fin du vote n'est pas une faute.
+                let Some(vote) = &mut g.vote else {
+                    return Ok(());
+                };
+                vote.voices.entry(me.clone()).or_insert(yes);
+                g.count_vote();
+            }
             Act::Join => {
                 if seat.is_some() {
                     return Ok(());
@@ -874,6 +1065,7 @@ impl Server {
                 // Un coup de cashgame va à son terme : fermer n'annule pas une perte.
                 if g.is_cash() && matches!(&g.play, Play::Poker(p) if !p.table.over) {
                     g.closing = true;
+                    g.set_pause(false, String::new(), false);
                 } else {
                     st.games.remove(&channel);
                 }
@@ -1036,6 +1228,9 @@ impl Server {
                 }
             }
         }
+        if let Some(g) = st.games.get_mut(&channel) {
+            g.tidy_pause();
+        }
         Self::send_table(st, channel);
         Self::send_games(st);
         Ok(())
@@ -1089,18 +1284,34 @@ impl Server {
             return ServerMsg::Table(None);
         };
         let me = &c.info.identity;
+        let mut view = Box::new(g.view(channel, me));
+        if g.rest.is_some() && c.protocol < V39 {
+            // Une version d'avant la pause verrait le temps filer.
+            (view.left, view.total) = (0, 0);
+        }
         let poker = matches!(g.setup, Setup::Poker(_));
         if poker && c.protocol >= V34 {
-            let felt = Box::new(g.felt(me));
-            return ServerMsg::Poker(Box::new(g.view(channel, me)), felt);
+            return ServerMsg::Poker(view, Box::new(g.felt(me)));
         }
         // Une version d'avant le cashgame le prendrait pour un tournoi.
-        ServerMsg::Table((!g.is_cash()).then(|| Box::new(g.view(channel, me))))
+        ServerMsg::Table((!g.is_cash()).then_some(view))
+    }
+
+    /// La pause de sa partie, à dire avant la table elle-même.
+    fn recess_msg(st: &Inner, c: &Client) -> Option<ServerMsg> {
+        let g = st
+            .games
+            .get(&c.info.channel)
+            .filter(|_| c.protocol >= V39)?;
+        Some(ServerMsg::Recess(g.recess(&c.info.identity)))
     }
 
     /// Envoie la table à chacun de ce canal, comme il doit la voir.
     fn send_table(st: &Inner, channel: ChannelId) {
         for c in Self::players_in(st, channel) {
+            if let Some(recess) = Self::recess_msg(st, c) {
+                Self::send_to(c, &recess);
+            }
             Self::send_to(c, &Self::table_msg(st, c));
         }
     }
@@ -1201,7 +1412,8 @@ impl Server {
         let Some(c) = st.clients.get(&id).filter(|c| c.protocol >= V30) else {
             return vec![];
         };
-        let mut out = vec![Self::table_msg(st, c)];
+        let mut out = Vec::from_iter(Self::recess_msg(st, c));
+        out.push(Self::table_msg(st, c));
         if let Some(g) = st.games.get(&c.info.channel)
             && let Play::Draw(s) = &g.play
         {
@@ -1233,9 +1445,12 @@ impl Server {
                 (chair.client, chair.since) = (Some(id), None);
             } else if chair.client == Some(id) {
                 (chair.client, chair.since) = (None, Some(Instant::now()));
-                g.check_sketch();
+                if g.rest.is_none() {
+                    g.check_sketch();
+                }
                 // Son tour ne fait pas attendre les autres.
-                if matches!(&g.play, Play::Poker(p) if p.table.turn == Some(i)) {
+                if g.rest.is_none() && matches!(&g.play, Play::Poker(p) if p.table.turn == Some(i))
+                {
                     g.pace();
                 }
             } else {
@@ -1269,11 +1484,13 @@ impl Server {
         let mut changed = closed;
         let now = Instant::now();
         for (channel, g) in &mut st.games {
-            let mut moved = false;
+            let mut moved = g.count_vote();
             // Parti depuis trop longtemps : sa place ne lui est plus gardée.
             let late =
                 |c: &Chair| !c.left && !c.leaving && c.since.is_some_and(|s| s.elapsed() > GRACE);
-            while let Some(i) = g.chairs.iter().position(late) {
+            while g.rest.is_none()
+                && let Some(i) = g.chairs.iter().position(late)
+            {
                 g.leave(i);
                 moved = true;
             }
@@ -1281,7 +1498,9 @@ impl Server {
             g.pass_on();
             moved |= host != g.host;
             let here = g.here();
-            if let Play::Refuge(r) = &mut g.play {
+            if g.rest.is_some() {
+                // Rien n'avance.
+            } else if let Play::Refuge(r) = &mut g.play {
                 moved |= r.tick(now, &here);
                 g.until = r.until;
             } else if g.until.is_some_and(|(end, _)| now >= end) {
@@ -1307,6 +1526,7 @@ impl Server {
                 }
             }
             if moved {
+                g.tidy_pause();
                 g.touched = now;
                 changed.push(*channel);
             }
