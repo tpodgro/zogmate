@@ -5031,6 +5031,9 @@ fn clips_keep_the_last_moments_of_a_share() {
         assert!(start.elapsed() < Duration::from_secs(10), "pas d'image");
         std::thread::sleep(Duration::from_millis(50));
     }
+    // La fin de l'ancien flux ne referme pas le nouveau.
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(controls.clips.cut(alice.me).is_ok(), "partage refermé");
     drop(bob);
     assert!(controls.clips.cut(alice.me).is_err(), "clip gardé");
 }

@@ -262,6 +262,14 @@ pub(crate) struct Taping<'a> {
     pub tape: Arc<Watched>,
 }
 
+impl Taping<'_> {
+    /// Regarde-t-on ce partage à nouveau, par un flux plus récent ?
+    pub(crate) fn replaced(&self) -> bool {
+        let tapes = lock(&self.tapes.tapes);
+        (tapes.get(&self.sharer)).is_some_and(|t| !Arc::ptr_eq(t, &self.tape))
+    }
+}
+
 impl Drop for Taping<'_> {
     fn drop(&mut self) {
         let mut tapes = lock(&self.tapes.tapes);
@@ -1350,7 +1358,9 @@ mod tests {
         assert!(tapes.cut(1).is_err() && tapes.ears().is_empty());
         assert!(lock(&taping.tape.tape).shots.is_empty());
         // Regardé à nouveau : la fin de l'ancien flux n'efface pas le nouveau.
+        assert!(!taping.replaced());
         let again = tapes.start(1);
+        assert!(taping.replaced() && !again.replaced());
         let file = film(&again);
         drop(taping);
         assert!(tapes.cut(1).is_ok() && file.upgrade().is_some());
