@@ -117,7 +117,7 @@ pub const SPOTS: &[Spot] = &[
     at(NOTICES, "Volume", "sons notifications sounds"),
     at(NOTICES, "Tout annoncer par", "voix son notifications voice sound"),
     at(NOTICES, "Alertes à l'écran", "notifications bulles popup bubbles"),
-    at(NOTICES, "Même quand Zogmate est réduit", "alertes notifications minimisé alerts"),
+    at(NOTICES, "Hors de Zogmate, sur le bureau", "alertes notifications réduit minimisé windows alerts minimized"),
     at(NOTICES, "Par-dessus une application en plein écran", "alertes notifications jeu alerts game"),
     at(NOTICES, "Ne garder que l'important", "sons alertes notifications remettre défaut réinitialiser reset default"),
     at(NOTICES, "Choisir les alertes", "notifications"),

@@ -299,14 +299,14 @@ impl App {
             (KEYS, "Touche pour parler") if s.mode != TransmitMode::PushToTalk => return None,
             (_, "Ce qui ouvre le micro") => there(s.mode == TransmitMode::Vad, "Mon micro s'ouvre"),
             (_, "Force contre le bruit") => there(s.denoise, "Éliminer le bruit de fond"),
-            (_, "Même quand Zogmate est réduit") => there(s.alerts, "Alertes à l'écran"),
+            (_, "Hors de Zogmate, sur le bureau") => there(s.alerts, "Alertes à l'écran"),
             (
                 _,
                 "Par-dessus une application en plein écran"
                 | "Quand une application est en plein écran",
             ) if !cfg!(windows) => return None,
             (_, "Par-dessus une application en plein écran") if s.alerts => {
-                there(s.alerts_outside, "Même quand Zogmate est réduit")
+                there(s.alerts_outside, "Hors de Zogmate, sur le bureau")
             }
             (_, "Par-dessus une application en plein écran") => (tr("Alertes à l'écran"), ""),
             // Un volet se montre par son nom de code : son titre peut changer.
@@ -641,9 +641,10 @@ impl App {
             let hint = tr("Une bulle en bas à droite. Un clic mène à ce qu'elle annonce");
             changed.any |= form::toggle(ui, &mut s.alerts, label, hint);
             if s.alerts {
-                let label = tr("Même quand Zogmate est réduit");
-                let hint =
-                    tr("Dans un coin de l'écran. Fais-les glisser vers la droite pour les enlever");
+                let label = tr("Hors de Zogmate, sur le bureau");
+                let hint = tr(
+                    "En bas à droite de l'écran, même quand Zogmate est réduit. Glisse-les vers la droite pour les enlever",
+                );
                 changed.any |= form::toggle(ui, &mut s.alerts_outside, label, hint);
             }
             if cfg!(windows) && s.alerts && s.alerts_outside {

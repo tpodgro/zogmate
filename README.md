@@ -375,9 +375,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Alertes à l'écran** : une bulle pour chaque évènement (message privé, mention,
   poke, demande d'ami, appel, nouvelle partie, ton tour de jouer). Un clic mène à ce
   qu'elle annonce, et on choisit lesquelles au même endroit (aussi : arrivées, partages
-  d'écran, messages des canaux). Quand Zogmate est réduit ou en
-  arrière-plan, elles s'affichent dans un coin de l'écran. Pour en enlever une, fais-la
-  glisser hors de l'écran ; les autres attendent ton retour.
+  d'écran, messages des canaux). Elles s'affichent sur le bureau, en bas à droite de
+  l'écran, que Zogmate soit devant ou réduit (sous Linux : seulement réduit ou en
+  arrière-plan). Pour en enlever une, fais-la glisser hors de l'écran ; ce que tu as manqué revient quand tu rouvres Zogmate.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour
