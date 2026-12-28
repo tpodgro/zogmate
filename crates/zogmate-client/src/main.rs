@@ -2418,7 +2418,7 @@ impl App {
                 }
                 f.last_seen = now;
                 if !key.is_empty() {
-                    f.rendezvous = key;
+                    f.accept(key);
                 }
             }
             None if add => self.settings.friends.push(settings::Friend {
@@ -2429,9 +2429,11 @@ impl App {
                 last_seen: now,
                 rendezvous: key,
                 pending: false,
+                waiting: false,
             }),
             None => return,
         }
+        self.settings.asks.retain(|a| a.identity != c.identity);
         self.settings.save();
     }
 
@@ -2827,7 +2829,7 @@ impl App {
             .as_ref()
             .map(|v| v.friend_requests.len())
             .unwrap_or(0)
-            + self.calls.asks.len();
+            + self.settings.asks.len();
         let hosting = self.hostings.iter().any(|h| h.active());
         let online: Vec<String> = self
             .hostings

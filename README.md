@@ -895,8 +895,11 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   sur le serveur où tu es connecté. Hors de là, Zogmate indique le dernier
   serveur où il a été vu. Une demande d'ami se fait entre deux personnes
   connectées au même serveur, ou avec un code ami (« Ajouter ») : la demande
-  met alors jusqu'à quelques minutes, et demande que les appels directs soient
-  activés chez les deux. Qui a ton code peut encombrer ta boîte et retarder les
+  met alors de quelques minutes à un quart d'heure, et demande que les appels
+  directs soient activés chez les deux. Sans réponse, elle reste « En attente »
+  dans la liste d'amis, où on peut l'annuler. Faute de serveur central, c'est
+  l'application qui la redépose, de moins en moins souvent (jusqu'à une fois par
+  heure), sans que l'ami la revoie. Qui a ton code peut encombrer ta boîte et retarder les
   demandes des autres, sans pouvoir les lire.
 - Recherche de GIF : elle demande une clé GIPHY, fournie dans les versions
   publiées quand le secret `GIPHY_API_KEY` du dépôt est renseigné, ou saisie
