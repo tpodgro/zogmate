@@ -139,7 +139,7 @@ nouvelle note, réponds comme ci-dessus.
 **What's new in this version**
 
 > THE SEASON IS OPEN until March 28: daily and weekly challenges earn stars that unlock Sparks and exclusive items. Free, nothing to buy.
-> CALLS between friends ring right away, and calling each other at the same time puts you in the same call. Both of you need this version.
+> CALLS between friends ring right away. During a call you stay on your server, muted, and come back when you hang up. You hear it ring, and Zogmate tells you if your friend declines. Both of you need this version.
 > UPDATES: "Check for updates" installs the new version and restarts Zogmate. It waits until your call, share or game is over.
 > LIGHTER: Zogmate uses less memory, and the lobby stays smooth even when you are in another window.
 > CHANNELS: fold a channel to hide its sub-channels and the people in it.
@@ -218,7 +218,7 @@ open source, team chat
 **Nouveautés de cette version**
 
 > LA SAISON EST OUVERTE jusqu'au 28 mars : les défis du jour et de la semaine donnent des étoiles, qui débloquent des Sparks et des objets exclusifs. C'est gratuit, il n'y a rien à acheter.
-> LES APPELS entre amis sonnent aussitôt, et si vous vous appelez en même temps, vous vous retrouvez dans le même appel. Il faut cette version des deux côtés.
+> LES APPELS entre amis sonnent aussitôt. Pendant l'appel, tu restes sur ton serveur, micro et son coupés, et tu y reviens en raccrochant. Tu entends que ça sonne, et Zogmate te dit si ton ami refuse. Il faut cette version des deux côtés.
 > LES MISES À JOUR : « Rechercher une mise à jour » l'installe et relance Zogmate. Il attend la fin de ton appel, de ton partage ou de ta partie.
 > PLUS LÉGER : Zogmate prend moins de mémoire, et le lobby reste fluide même quand tu es dans une autre fenêtre.
 > LES CANAUX se replient, avec leurs sous-canaux et ceux qui y sont.
