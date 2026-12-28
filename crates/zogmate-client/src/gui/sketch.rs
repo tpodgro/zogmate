@@ -19,6 +19,9 @@ const H: usize = SHEET.1 as usize;
 /// Un trait part par petits morceaux pendant qu'il se dessine.
 const PACE: Duration = Duration::from_millis(60);
 
+/// Lumière de la feuille dans le thème sombre (`--sheet-light` dans `style.css`).
+const DIMMED: f32 = 0.82;
+
 /// Ce qui a changé depuis la dernière image : gauche, haut, droite, bas.
 type Dirty = [usize; 4];
 
@@ -250,6 +253,17 @@ impl Pen {
     }
 }
 
+/// Une couleur de la feuille, telle qu'on la voit. Dans le thème sombre, la lumière
+/// baisse sur toute la feuille : le blanc n'éblouit plus, et chaque couleur garde sa
+/// place parmi les autres, donc le dessin reste celui que voient les autres joueurs.
+pub fn lit(c: Color32) -> Color32 {
+    if pal().dark {
+        theme::mix(Color32::BLACK, c, DIMMED)
+    } else {
+        c
+    }
+}
+
 /// Un mot à trouver, une case par lettre, centré ici.
 pub fn word(ui: &egui::Ui, center: Pos2, room: f32, word: &str, ink: Color32) {
     let chars: Vec<char> = word.chars().collect();
@@ -383,13 +397,13 @@ impl App {
         // Une feuille posée sur l'établi, tenue par deux bouts de ruban.
         let under = rect.translate(vec2(3.0, 5.0));
         ui.painter().rect_filled(under, 6.0, pal().hover);
-        let paper = egui::epaint::RectShape::filled(rect, 6.0, Color32::WHITE);
+        let paper = egui::epaint::RectShape::filled(rect, 6.0, lit(Color32::WHITE));
         ui.painter().add(paper.with_texture(texture, whole));
         let shown = &self.play.sheet;
         if drawing && shown.is_empty() {
             let text = tr("Dessine ici, sans lettres ni chiffres");
             let font = FontId::proportional(16.0);
-            let ink = look::rgb(0x8a8c97);
+            let ink = look::rgb(if pal().dark { 0x4a4b54 } else { 0x6d6f7a });
             let middle = egui::Align2::CENTER_CENTER;
             ui.painter().text(rect.center(), middle, text, font, ink);
         }
@@ -559,7 +573,8 @@ impl App {
                         ui.painter().circle_filled(at, 9.0, p.panel);
                     }
                     let radius = if on { 7.0 } else { 8.0 + hot };
-                    ui.painter().circle_filled(at, radius, look::rgb(*color));
+                    ui.painter()
+                        .circle_filled(at, radius, lit(look::rgb(*color)));
                     if i == 0 {
                         // Du blanc sur du papier : un trait le cerne.
                         ui.painter().circle_stroke(at, radius, (1.5, p.dim));

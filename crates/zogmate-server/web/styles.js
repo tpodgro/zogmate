@@ -17,14 +17,20 @@ function motifImage({ couleur, trait, pas: [w, h], formes }) {
 }
 {
   const sheet = document.createElement('style');
-  sheet.textContent = Object.entries(GAME_STYLES).map(([kind, style]) => {
+  const rule = (where, kind, style) => {
     const vars = Object.entries(style.couleurs).flatMap(([name, color]) => GAME_VARS[name].map((v) => `--${v}: ${color}`));
     const title = style.police === 'title' ? 'Rubik' : `Zogmate-${style.police}, Rubik`;
     vars.push(`--title: ${title}, system-ui, sans-serif`, `--motif: ${motifImage(style.motif)}`, `color-scheme: ${style.sombre ? 'dark' : 'light'}`);
-    return `[data-game="${kind}"] { ${vars.join('; ')}; }`;
+    return `${where}[data-game="${kind}"] { ${vars.join('; ')}; }`;
+  };
+  // Un jeu clair a sa version sombre (`nuit`), quand la page l'est.
+  sheet.textContent = Object.entries(GAME_STYLES).flatMap(([kind, style]) => {
+    const { nuit } = style, day = rule('', kind, style);
+    return nuit ? [day, rule('body[data-theme="zogmate"] ', kind, { ...style, sombre: true, couleurs: nuit.couleurs, motif: { ...style.motif, couleur: nuit.motif } })] : [day];
   }).join('\n');
   document.head.append(sheet);
 }
+const gameIsLight = (kind) => !GAME_STYLES[kind].sombre && !(GAME_STYLES[kind].nuit && !isLight());
 
 // --- Les bruitages ---------------------------------------------------------------------------------
 const EFFECT_PEAK = 0.26, effectBuffers = {};
