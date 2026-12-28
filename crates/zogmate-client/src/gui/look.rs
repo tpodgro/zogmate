@@ -258,6 +258,8 @@ const SEEN: f64 = 5.0;
 
 thread_local! {
     static DRAWN: RefCell<HashMap<u64, Drawn>> = RefCell::default();
+    /// À qui sont ces dessins : leurs images n'existent que là. L'overlay a le sien.
+    static OWNER: RefCell<Option<egui::Context>> = RefCell::default();
     /// Dernier rangement de ces dessins.
     static TIDIED: Cell<f64> = const { Cell::new(0.0) };
 }
@@ -331,6 +333,13 @@ pub fn paint_with(
     (radius.to_bits(), pixel.to_bits()).hash(&mut key);
     let mut art = DRAWN.with_borrow_mut(|drawn| {
         let time = ui.input(|i| i.time);
+        OWNER.with_borrow_mut(|owner| {
+            if owner.as_ref() != Some(ui.ctx()) {
+                drawn.clear();
+                TIDIED.set(time);
+                *owner = Some(ui.ctx().clone());
+            }
+        });
         tidy(drawn, time);
         let new = || {
             let art = draw(&form_of(name, face), now, Pos2::ZERO);
@@ -1481,6 +1490,51 @@ mod tests {
             color: None,
             outfit: (1, skin),
         }
+    }
+
+    /// Une flamme au repos est une image, et celle de l'overlay n'est pas celle de
+    /// la fenêtre : chacun peint la sienne.
+    #[test]
+    fn a_still_flame_is_painted_with_its_own_pictures() {
+        let show = |ctx: &egui::Context| {
+            let mut out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let face = Face {
+                        look: None,
+                        key: "a",
+                        shape: 1,
+                        skin: &[],
+                    };
+                    paint_flame(
+                        ui,
+                        Pos2::new(60.0, 60.0),
+                        28.0,
+                        "Ada",
+                        face,
+                        Mood::Calm,
+                        0.0,
+                    );
+                });
+            });
+            let given = std::mem::take(&mut out.textures_delta.set);
+            let given: Vec<_> = given.into_iter().map(|(id, _)| id).collect();
+            let shapes = ctx.tessellate(out.shapes, 1.0);
+            let used = shapes.into_iter().filter_map(|s| match s.primitive {
+                egui::epaint::Primitive::Mesh(m) => Some(m.texture_id),
+                _ => None,
+            });
+            let own = used.filter(|id| *id != egui::TextureId::default());
+            (given, own.collect::<Vec<_>>())
+        };
+        let window = egui::Context::default();
+        let overlay = egui::Context::default();
+        for ctx in [&window, &overlay, &window] {
+            let (given, used) = show(ctx);
+            assert!(!used.is_empty() && used.iter().all(|id| given.contains(id)));
+        }
+        // Une fois peinte, elle ne l'est plus.
+        let (given, used) = show(&window);
+        assert!(!used.is_empty() && given.is_empty());
     }
 
     /// Le vide enlève ce que j'essaie, et garde ce que j'avais essayé avant.
