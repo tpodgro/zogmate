@@ -973,7 +973,12 @@ mod tests {
     fn every_item_is_drawn_here() {
         for (slot, family) in SLOTS.iter().enumerate() {
             for item in 1..=slots::count(slot) {
-                assert!(!item_name(slot, item).is_empty(), "{family} {item}");
+                // Le panel lit ses noms dans `zogmate-proto` : ce sont les mêmes.
+                assert_eq!(
+                    slots::name(slot, item),
+                    Some(item_name(slot, item)),
+                    "{family}"
+                );
                 if !matches!(slot, slots::LOCKS | slots::CUT) {
                     let old = match slot {
                         slots::EYES => EYES.len() as u8,

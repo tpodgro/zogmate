@@ -2,7 +2,8 @@
 //! Le catalogue et les dessins sont dans `assets/accessoires.json`, que
 //! l'application, le serveur et le client web lisent tous les trois.
 
-use serde::Deserialize;
+use serde::de::{Error, IgnoredAny, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -32,8 +33,75 @@ pub const BEARD_COLOR: usize = SLOTS.len();
 /// Les yeux du Cyclope : un seul, au milieu.
 pub const CYCLOPS: u8 = 17;
 
+/// Les premiers noms de ces trois familles, dont l'application et le client web
+/// dessinent eux-mêmes les objets. Ceux du catalogue viennent à la suite.
+pub const EYE_NAMES: [&str; 18] = [
+    "Billes",
+    "Rieurs",
+    "Malicieux",
+    "Doux",
+    "Écarquillés",
+    "Blasés",
+    "Rêveurs",
+    "Grognons",
+    "Clin d'œil",
+    "Perles",
+    "Cœurs",
+    "Étoiles",
+    "Pétillants",
+    "Spirales",
+    "Félins",
+    "Cils",
+    "Cyclope",
+    "Gourmands",
+];
+pub const MOUTH_NAMES: [&str; 13] = [
+    "Sourire",
+    "Grand rire",
+    "En coin",
+    "Petite",
+    "Oh !",
+    "Blasée",
+    "Langue tirée",
+    "Crocs",
+    "Boudeuse",
+    "Minou",
+    "Lapin",
+    "Toutes dents",
+    "Rouge à lèvres",
+];
+pub const LOCK_NAMES: [&str; 5] = [
+    "Une mèche",
+    "Deux mèches",
+    "Trois mèches",
+    "Quatre mèches",
+    "Cinq mèches",
+];
+
 /// Place gardée pour des familles à venir.
 pub const MAX_SLOTS: usize = 16;
+
+/// Le nom d'un objet, en tête de sa ligne ; le reste est son dessin.
+struct Named(String);
+
+impl<'de> Deserialize<'de> for Named {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct Line;
+        impl<'de> Visitor<'de> for Line {
+            type Value = Named;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("un nom, puis un dessin")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut line: A) -> Result<Named, A::Error> {
+                let name = line.next_element()?;
+                while line.next_element::<IgnoredAny>()?.is_some() {}
+                name.map(Named)
+                    .ok_or_else(|| Error::invalid_length(0, &self))
+            }
+        }
+        from.deserialize_seq(Line)
+    }
+}
 
 #[derive(Deserialize)]
 struct Levels {
@@ -50,12 +118,22 @@ struct Levels {
     visages: Vec<[u8; 3]>,
     /// Couleurs proposées pour une barbe.
     poils: Vec<(String, String)>,
+    yeux: Vec<Named>,
+    bouche: Vec<Named>,
+    lunettes: Vec<Named>,
+    tete: Vec<Named>,
+    parure: Vec<Named>,
+    outil: Vec<Named>,
+    matiere: Vec<Named>,
+    barbe: Vec<Named>,
+    coupe: Vec<Named>,
 }
 
 #[derive(Default)]
 struct Catalog {
     highest: u8,
     levels: [Vec<u8>; SLOTS.len()],
+    names: [Vec<String>; SLOTS.len()],
     rarities: Vec<(String, String)>,
     retired: [Vec<u8>; SLOTS.len()],
     covering: Vec<u8>,
@@ -68,9 +146,26 @@ static READ: LazyLock<Catalog> = LazyLock::new(|| {
     let Ok(mut all) = serde_json::from_str::<Levels>(CATALOG) else {
         return Default::default();
     };
+    let named = |first: &[&str], then: Vec<Named>| {
+        let first = first.iter().map(|n| n.to_string());
+        first.chain(then.into_iter().map(|n| n.0)).collect()
+    };
     Catalog {
         highest: all.niveau_max,
         levels: SLOTS.map(|slot| all.niveaux.remove(slot).unwrap_or_default()),
+        // Dans l'ordre de `SLOTS`.
+        names: [
+            named(&EYE_NAMES, all.yeux),
+            named(&MOUTH_NAMES, all.bouche),
+            named(&[], all.lunettes),
+            named(&[], all.tete),
+            named(&[], all.parure),
+            named(&[], all.outil),
+            named(&LOCK_NAMES, vec![]),
+            named(&[], all.matiere),
+            named(&[], all.barbe),
+            named(&[], all.coupe),
+        ],
         rarities: all.raretes,
         retired: SLOTS.map(|slot| all.retires.remove(slot).unwrap_or_default()),
         covering: all.couvre,
@@ -83,6 +178,12 @@ static READ: LazyLock<Catalog> = LazyLock::new(|| {
 /// Nombre d'objets d'une famille.
 pub fn count(slot: usize) -> u8 {
     READ.levels.get(slot).map_or(0, |l| l.len() as u8)
+}
+
+/// Nom d'un objet, tel que l'application le montre.
+pub fn name(slot: usize, item: u8) -> Option<&'static str> {
+    let at = usize::from(item).checked_sub(1)?;
+    READ.names.get(slot)?.get(at).map(String::as_str)
 }
 
 /// Rareté d'un objet : 0 commun, 1 peu commun, 2 rare, 3 épique, 4 légendaire,
@@ -172,6 +273,42 @@ mod tests {
         let any = |l| (0..SLOTS.len()).any(|s| (1..=count(s)).any(|n| level(s, n) == Some(l)));
         assert!((0..6).all(any));
         assert_eq!(rarity(6), None);
+    }
+
+    /// Chaque objet a son nom, un seul par famille : on le retrouve en le cherchant.
+    #[test]
+    fn every_item_has_its_own_name() {
+        for (slot, family) in SLOTS.iter().enumerate() {
+            assert_eq!(READ.names[slot].len(), usize::from(count(slot)), "{family}");
+            let names: std::collections::HashSet<_> = READ.names[slot].iter().collect();
+            assert_eq!(names.len(), usize::from(count(slot)), "{family}");
+            assert!(names.iter().all(|n| !n.trim().is_empty()), "{family}");
+        }
+        assert_eq!(name(EYES, 1), Some("Billes"));
+        assert_eq!(name(EYES, 19), Some("Nébuleux"));
+        assert_eq!(
+            (name(EYES, 0), name(EYES, 200), name(99, 1)),
+            (None, None, None)
+        );
+    }
+
+    /// Le client web a ses propres listes pour les premiers, les mêmes.
+    #[test]
+    fn the_web_client_knows_the_same_names() {
+        let web = include_str!("../../zogmate-server/web/skin.js");
+        let names = |from: &str| -> Vec<&str> {
+            let list = web.split_once(from).unwrap().1;
+            let list = list.split_once("...WARDROBE").unwrap().0;
+            let lines = list.split('[').filter_map(|l| {
+                let quote = l.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+                l[1..].split_once(quote).map(|(name, _)| name)
+            });
+            lines.collect()
+        };
+        assert_eq!(names("const EYES = () => ["), EYE_NAMES);
+        assert_eq!(names("const MOUTHS = ["), MOUTH_NAMES);
+        let locks = LOCK_NAMES.map(|n| format!("'{n}'")).join(", ");
+        assert!(web.contains(&format!("const LOCK_NAMES = [{locks}];")));
     }
 
     /// Un pack ne contient que des objets qu'on propose, et l'un d'eux est

@@ -33,9 +33,9 @@ pub fn sold() -> impl Iterator<Item = (u8, &'static (&'static str, u8, u16))> {
 mod tests {
     use super::*;
 
-    /// Le client web et le panel ont leur propre liste, la même.
+    /// Le client web a sa propre liste, la même.
     #[test]
-    fn the_web_pages_know_the_same_pokes() {
+    fn the_web_client_knows_the_same_pokes() {
         assert_ne!(FAMILY, crate::voices::FAMILY);
         assert_eq!(STYLES[0].1, 0, "la première est à tout le monde");
         assert_eq!(style(200), &STYLES[0]);
@@ -47,8 +47,5 @@ mod tests {
         assert!(web.contains(&format!(
             "const POKES = [{styles}], POKE_FAMILY = {FAMILY};"
         )));
-        let panel = include_str!("../../zogmate-admin/web/admin.js");
-        let names = list(|s| format!("\"{}\"", s.0));
-        assert!(panel.contains(&format!("const POKES = [{names}], POKE_FAMILY = {FAMILY};")));
     }
 }

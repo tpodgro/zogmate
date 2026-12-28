@@ -174,6 +174,25 @@ fn orders_reach_the_registry_and_the_journal() {
     assert!(services.contains(r#""up":true"#));
 }
 
+/// Tout ce qui s'offre porte un nom : aucun « n° 33 » dans la liste ni au journal.
+#[test]
+fn every_item_for_sale_has_a_name() {
+    let s = site("bonne");
+    let (status, page) = s.send("GET /objets.json", "", "");
+    assert_eq!(status, 200);
+    let body = page.split_once("\r\n\r\n").unwrap().1;
+    let goods: Vec<((u8, u8), String, String)> = serde_json::from_str(body).unwrap();
+    for (item, _) in Catalogue::builtin().prices() {
+        let found = goods.iter().find(|g| g.0 == item);
+        assert!(found.is_some_and(|g| !g.1.is_empty()), "{item:?}");
+    }
+    let signed = s.enter();
+    let give = r#"{"give":{"id":"ab12","item":[0,28]}}"#;
+    assert_eq!(s.order(&signed, give).0, 200);
+    let (_, seen) = s.send("POST /api/securite", &signed, "");
+    assert!(seen.contains("Yeux « Manga » donné"), "{seen}");
+}
+
 #[test]
 fn feedbacks_are_read_and_judged() {
     let s = site("bonne");
