@@ -1467,7 +1467,7 @@ impl App {
             && self
                 .view
                 .as_ref()
-                .is_some_and(|v| v.clients.len() == 1 && !matches!(v.tab, ChatTab::Dm(_)));
+                .is_some_and(|v| v.humans().count() == 1 && !matches!(v.tab, ChatTab::Dm(_)));
         let can_invite = self.invite_address().is_some();
         let access = self.access();
         let (mut invite, mut fix_access) = (false, false);

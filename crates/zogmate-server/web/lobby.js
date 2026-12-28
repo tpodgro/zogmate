@@ -1096,7 +1096,7 @@ function hearCry(c, voice, dt) {
 }
 
 function lobbyPeople(dt) {
-  const mine = myChannel(), here = [...S.clients.values()].filter((c) => c.channel === mine).sort((a, b) => a.id - b.id), calm = still();
+  const mine = myChannel(), here = peopleIn(mine).sort((a, b) => a.id - b.id), calm = still();
   if (lobby.channel !== mine) { lobby.people.clear(); lobby.heard = 0; lobby.fire = 0.35; lobby.channel = mine; }
   const found = seatAll(here);
   for (const p of lobby.people.values()) p.gone = true;

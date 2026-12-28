@@ -750,7 +750,7 @@ impl App {
             return 0;
         };
         // Une personne dont la connexion vient de tomber peut y être deux fois.
-        let here = v.clients.values().filter(|c| c.channel == mine);
+        let here = v.humans_in(mine);
         let here = here.map(|c| &c.identity).collect::<HashSet<_>>().len();
         if v.afk.1 == Some(mine) || here < 2 {
             0

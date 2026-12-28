@@ -186,6 +186,8 @@ struct Roster {
     clients: HashMap<ClientId, ClientInfo>,
     channels: HashMap<ChannelId, String>,
     asleep: HashSet<ClientId>,
+    /// Identités des bots : ils ne sont montrés dans aucun canal.
+    bots: HashSet<String>,
 }
 
 impl Roster {
@@ -199,6 +201,7 @@ impl Roster {
             _ => return,
         };
         match msg {
+            ServerMsg::BotIdentities(list) => self.bots = list.iter().cloned().collect(),
             ServerMsg::Welcome {
                 your_id,
                 channels,
@@ -270,6 +273,7 @@ impl Roster {
         let mut people: Vec<Person> = self
             .clients
             .values()
+            .filter(|c| !self.bots.contains(&c.identity))
             // On peut me chuchoter depuis un autre canal.
             .filter(|c| c.channel == me.channel || private && whisperers.contains(&c.id))
             .filter(|c| options.me || c.id != self.me)

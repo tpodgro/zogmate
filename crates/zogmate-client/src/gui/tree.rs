@@ -120,11 +120,7 @@ impl<'a> Tree<'a> {
         let v = self.v;
         let inside = family(v.channels.values().map(|c| (c.id, c.parent)), ch);
         Tucked {
-            people: v
-                .clients
-                .values()
-                .filter(|c| inside.contains(&c.channel))
-                .count(),
+            people: v.humans().filter(|c| inside.contains(&c.channel)).count(),
             mine: inside.contains(&v.my_channel()),
             news: inside.iter().any(|&c| c != ch && self.news(c)),
         }
@@ -140,7 +136,7 @@ impl<'a> Tree<'a> {
     fn foldable(&self, ch: ChannelId) -> bool {
         let v = self.v;
         v.channels.values().any(|c| c.parent == Some(ch))
-            || v.clients.values().any(|c| c.channel == ch)
+            || v.humans_in(ch).next().is_some()
             || v.listening.values().any(|l| *l == ch)
     }
 
@@ -149,7 +145,32 @@ impl<'a> Tree<'a> {
         !self.v.text_only(ch) && self.v.clients.get(&user).is_some_and(|c| c.channel != ch)
     }
 
-    pub fn show(
+    /// Les canaux et leurs occupants, puis les bots.
+    pub fn show_all(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        self.show(ui, None, 0, actions);
+        self.bots(ui, actions);
+    }
+
+    /// Les bots, hors des canaux : le leur ne change rien à ce qu'ils entendent.
+    fn bots(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
+        let v = self.v;
+        let mut bots: Vec<_> = v.clients.values().filter(|c| v.is_bot(c)).collect();
+        if bots.is_empty() {
+            return;
+        }
+        bots.sort_by_key(|c| (c.nickname.to_lowercase(), c.id));
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.add_space(9.0);
+            let head = format!("{} · {}", tr("Bots").to_uppercase(), bots.len());
+            ui.label(egui::RichText::new(head).size(13.0).color(pal().dim));
+        });
+        for c in bots {
+            self.member(ui, c, -INDENT, actions);
+        }
+    }
+
+    fn show(
         &self,
         ui: &mut egui::Ui,
         parent: Option<ChannelId>,
@@ -173,8 +194,9 @@ impl<'a> Tree<'a> {
             let block = ui.painter().add(egui::Shape::Noop);
             self.channel(ui, ch, &children[rank + 1..], indent, actions);
             let folded = self.folded.contains(&ch.id);
-            let here = self.v.clients.values().filter(|c| c.channel == ch.id);
-            let gone = self.gone.iter().filter(|g| g.who.channel == ch.id);
+            let here = self.v.humans_in(ch.id);
+            let gone = self.gone.iter();
+            let gone = gone.filter(|g| g.who.channel == ch.id && !self.v.is_bot(&g.who));
             let mut members: Vec<(&ClientInfo, Option<f32>)> = here
                 .map(|c| (c, None))
                 .chain(gone.map(|g| (&g.who, Some(g.left()))))
@@ -184,7 +206,7 @@ impl<'a> Tree<'a> {
             for (c, left) in members {
                 match left {
                     Some(left) => self.leaving(ui, c, indent, left),
-                    None => self.member(ui, ch, c, indent, actions),
+                    None => self.member(ui, c, indent, actions),
                 }
             }
             if !folded {
@@ -345,7 +367,7 @@ impl<'a> Tree<'a> {
         // À droite, du bord vers le nom : places, personnes cachées, cadenas, écoute ouverte.
         let mut right = row.right() - 10.0;
         if let Some(max) = ch.max_clients.filter(|_| !text_only) {
-            let n = v.clients.values().filter(|c| c.channel == ch.id).count();
+            let n = v.humans_in(ch.id).count();
             let r = ui.painter().text(
                 egui::pos2(right, y),
                 egui::Align2::RIGHT_CENTER,
@@ -355,7 +377,7 @@ impl<'a> Tree<'a> {
             );
             right = r.left() - 6.0;
         }
-        let own = v.clients.values().filter(|c| c.channel == ch.id).count();
+        let own = v.humans_in(ch.id).count();
         // Les places disent déjà combien ils sont, sauf dans les sous-canaux.
         let told = ch.max_clients.is_some() && !text_only && tucked.people == own;
         if tucked.people > 0 && !told {
@@ -690,14 +712,7 @@ impl<'a> Tree<'a> {
         }
     }
 
-    fn member(
-        &self,
-        ui: &mut egui::Ui,
-        ch: &ChannelInfo,
-        c: &ClientInfo,
-        indent: f32,
-        actions: &mut Vec<Action>,
-    ) {
+    fn member(&self, ui: &mut egui::Ui, c: &ClientInfo, indent: f32, actions: &mut Vec<Action>) {
         let (p, v) = (pal(), self.v);
         let is_me = c.id == v.me;
         let talking = if is_me {
@@ -705,10 +720,11 @@ impl<'a> Tree<'a> {
         } else {
             self.speaking.contains(&c.id)
         };
-        let can_watch = v.may_watch(ch.id);
+        let bot = v.is_bot(c);
+        let can_watch = v.may_watch(c.channel);
         // On glisse quelqu'un vers un autre canal si on a le droit de le
         // déplacer ; se glisser soi-même revient à y entrer.
-        let movable = is_me || can_move(v, c);
+        let movable = is_me || !bot && can_move(v, c);
         let sense = if movable {
             egui::Sense::click_and_drag()
         } else {
@@ -780,14 +796,15 @@ impl<'a> Tree<'a> {
             );
             right -= 20.0;
         };
-        if c.deafened {
+        // Un bot n'a ni micro ni son : inutile de les dire coupés.
+        if c.deafened && !bot {
             mark(icons::HEADSET_OFF, p.red);
             states.push(tr("Son coupé : n'entend personne"));
         }
         if v.muzzled.contains(&c.id) {
             mark(icons::MIC_OFF, p.gold);
             states.push(tr("Rendu muet par un modérateur"));
-        } else if c.muted {
+        } else if c.muted && !bot {
             mark(icons::MIC_OFF, p.red);
             states.push(tr("Micro coupé"));
         }
@@ -825,7 +842,7 @@ impl<'a> Tree<'a> {
             );
             right -= 20.0;
         };
-        if c.role != Role::Admin && v.is_boss(ch.id, &c.identity) {
+        if c.role != Role::Admin && v.is_boss(c.channel, &c.identity) {
             mark(icons::KEY, p.gold);
             states.push(tr("Administrateur de ce canal"));
         }
@@ -855,7 +872,7 @@ impl<'a> Tree<'a> {
             right -= w + 6.0;
             live = Some(pill);
         }
-        if v.bot_ids.contains(&c.identity) {
+        if bot {
             let galley = painter.layout_no_wrap(tr("BOT").into(), bold(11.0), Color32::PLACEHOLDER);
             let w = galley.size().x + 14.0;
             let pill =

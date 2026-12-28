@@ -2339,7 +2339,8 @@ impl Server {
         let max_clients = ch.info.max_clients;
         let lets_in = st.clients.get(&id).is_some_and(|c| st.opens(c, channel));
         let unlimited = st.clients.get(&id).is_some_and(|c| {
-            ch.access.is_welcome(&c.info.identity) || ch.bypassed(c, rights::NO_LIMIT)
+            // Un bot n'occupe pas de place : un canal plein ne l'arrête pas.
+            c.bot || ch.access.is_welcome(&c.info.identity) || ch.bypassed(c, rights::NO_LIMIT)
         });
         let needs_password =
             ch.password.is_some() && !st.clients.get(&id).is_some_and(|c| ch.trusts(c));
@@ -2360,7 +2361,7 @@ impl Server {
             let n = st
                 .clients
                 .values()
-                .filter(|c| c.info.channel == channel)
+                .filter(|c| !c.bot && c.info.channel == channel)
                 .count() as u32;
             if n >= max {
                 return Err("canal plein".into());
@@ -3538,10 +3539,15 @@ impl Server {
             return Ok(());
         };
         Self::take_chat_token(c)?;
+        let max = if c.bot {
+            zogmate_proto::MAX_BOT_ABOUT
+        } else {
+            zogmate_proto::MAX_ABOUT
+        };
         let profile = Profile {
             identity: c.info.identity.clone(),
             avatar,
-            about: zogmate_proto::clean_text(about, zogmate_proto::MAX_ABOUT),
+            about: zogmate_proto::clean_text(about, max),
         };
         if st.store.set_profile(profile.clone()) {
             Self::broadcast_locked(&st, &ServerMsg::Profiles(vec![profile]));

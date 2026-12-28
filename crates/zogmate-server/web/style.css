@@ -200,6 +200,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .chan .count.tucked { display: inline-flex; align-items: center; gap: 4px; }
 .chan .count { font-size: 13px; color: var(--dim); font-weight: 400; }
 .user { padding: 0 9px 0 5px; margin-left: 16px; font-size: 14px; }
+.bots .user { margin-left: 0; }
 .user:hover { background: color-mix(in srgb, var(--panel), var(--raised) 60%); }
 #app.moving .chan:hover, #app.moving .user:hover { background: none; }
 .user.me .name { font-weight: 600; color: var(--strong); }
@@ -826,6 +827,8 @@ html.phone #login { overflow-y: auto; align-items: safe center; } html.phone #lo
 .profile .role { font-size: 13px; font-weight: 700; padding: 3px 10px; border-radius: 11px; background: color-mix(in srgb, currentColor 16%, transparent); margin-bottom: 4px; }
 .profile-name { font-size: 20px; line-height: 1.2; font-weight: 700; }
 .profile-about, .info-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.profile .bot-command { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-height: 0; padding: 7px 11px; border-radius: 11px; background: var(--panel); text-align: left; font-weight: 400; }
+.profile .bot-command:hover { background: var(--strongest); } .bot-command .small { white-space: normal; }
 .profile a, #info a { color: var(--accent-text); }
 .fact { display: flex; align-items: center; gap: 8px; font-size: 13px; min-width: 0; } .fact .ic { color: var(--dim); flex: none; }
 .profile .slider { display: flex; align-items: center; gap: 8px; } .profile .slider input { flex: 1; min-width: 0; }

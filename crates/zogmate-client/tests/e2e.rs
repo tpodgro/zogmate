@@ -5971,7 +5971,7 @@ fn a_bot_answers_and_hears_only_its_share() {
         c.max_connections_per_ip = 2;
     });
     let alice = join(&srv, "Alice");
-    let bob = join(&srv, "Bob");
+    let mut bob = join(&srv, "Bob");
     bob.s.msg(ClientMsg::ListBots);
     let refused = |c: &Client| {
         hear(c, "refus", |m| match m {
@@ -6049,16 +6049,35 @@ fn a_bot_answers_and_hears_only_its_share() {
         assert_eq!(event["place"], json!({ "member": bob.me }));
 
         // Sa fiche dit ce qu'il sait faire, à qui clique sur lui.
-        bot.ask(json!({ "type": "profile", "about": "!aide", "ref": "p" }))
+        let about = "!aide\n".repeat(100);
+        bot.ask(json!({ "type": "profile", "about": about, "ref": "p" }))
             .await;
         assert_eq!(bot.until("ok").await.0["ref"], "p");
         hear(&bob, "fiche du bot", |m| match m {
             ServerMsg::Profiles(p) => p
                 .iter()
-                .any(|p| p.identity == identity && p.about == "!aide")
+                .any(|p| p.identity == identity && p.about == about.trim())
                 .then_some(()),
             _ => None,
         });
+
+        // Il ne prend pas de place dans un canal, et un canal plein ne l'arrête pas.
+        alice.s.msg(ClientMsg::EditChannel {
+            channel: home + 1,
+            name: "Duo".into(),
+            topic: String::new(),
+            password: None,
+            keep_password: false,
+            max_clients: Some(1),
+        });
+        for channel in [home + 1, home, home + 1, home] {
+            bot.ask(json!({ "type": "join", "channel": channel, "ref": "j" }))
+                .await;
+            assert_eq!(bot.until("ok").await.0["ref"], "j");
+            if bob.channel == home {
+                move_to(&mut bob, home + 1);
+            }
+        }
 
         // Ses droits sont ceux d'un membre, et une demande illisible ne le
         // déconnecte pas.
