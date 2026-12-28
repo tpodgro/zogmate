@@ -151,6 +151,7 @@ complémentaires* puis *Exécuter quand même*.
 - **Zapper d'un stream à l'autre** : dès que deux personnes partagent, elles
   deviennent des chaînes numérotées en haut du lobby. Un clic change de stream, comme
   les touches Page suivante et Page précédente, et les chiffres en plein écran.
+  Quand elles ne tiennent pas toutes, des flèches font défiler la rangée.
 - **Multiplex** : 1, 2, 3 ou 4 streams à la fois, dans l'application comme dans le
   navigateur, aussi en plein écran. On entend celui qu'on choisit, ou tous.
   Ctrl + clic sur une chaîne l'ajoute à côté. Dans l'application : grille, colonnes,
@@ -236,6 +237,9 @@ complémentaires* puis *Exécuter quand même*.
   notifications n'y changent rien.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa
   flamme : une réaction toutes les deux secondes, parmi douze.
+  Une partie se met en **pause** : le gérant le décide seul, un autre joueur le propose et
+  les joueurs présents votent (plus de la moitié des voix, en 30 secondes). La reprise
+  marche pareil. Tout s'arrête pendant ce temps, et le jeu est caché.
 - **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue
   par un son et une notification, même si elle est dans un autre canal (sauf si ce
   canal lui est fermé).

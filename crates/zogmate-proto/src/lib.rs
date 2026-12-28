@@ -36,9 +36,9 @@ pub const PROTOCOL_VERSION: u32 = 40;
 /// réactions pendant les jeux ; la 34 les recaves et le cashgame au poker ; la 35 le jeu « Qui a
 /// soufflé ? » ; la 36 les bots, et les chuchotements réglés canal par canal, ou vers quelqu'un
 /// qu'on ne voit pas ; la 37 qui déplace quelqu'un ou le rend muet ; la 38 la limite
-/// de pokes ; la 40 les partages d'écran montrés à tout le serveur, ou seulement à son
-/// canal. Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un
-/// serveur plus ancien se reconnecte avec la version d'avant.
+/// de pokes ; la 39 la pause des jeux ; la 40 les partages d'écran montrés à tout le serveur, ou
+/// seulement à son canal. Le serveur n'envoie à un client que ce qu'il comprend, et un client
+/// refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Minutes d'inactivité avant que la flamme de quelqu'un s'endorme.
 pub const SLEEP_MINUTES: u64 = 5;
@@ -1752,6 +1752,9 @@ pub enum ServerMsg {
     // ---- Protocole 38 ----
     /// Limite de pokes du serveur (voir `ClientMsg::SetPokeLimit`).
     PokeLimit(u16),
+    // ---- Protocole 39 ----
+    /// La pause de la partie de mon canal. Vient juste avant chaque table.
+    Recess(games::Recess),
     // ---- Protocole 40 ----
     /// Partages dont la portée a été choisie (listes complètes) : ceux montrés à
     /// tout le serveur, et ceux réservés à leur canal. Les autres, venus d'une

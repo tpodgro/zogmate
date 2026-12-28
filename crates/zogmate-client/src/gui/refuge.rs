@@ -56,6 +56,11 @@ pub struct Night {
 }
 
 impl Night {
+    /// Pose la corvée en cours : elle se reprendra du début.
+    pub(super) fn drop_chore(&mut self) {
+        self.doing = None;
+    }
+
     /// Le serveur dit où est chacun.
     pub fn follow(&mut self, steps: Steps) {
         if self.leap != Some(steps.leap) {

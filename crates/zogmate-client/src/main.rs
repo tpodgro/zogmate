@@ -120,6 +120,8 @@ mod ptt;
 mod raster;
 #[path = "gui/reach.rs"]
 mod reach;
+#[path = "gui/recess.rs"]
+mod recess;
 #[path = "gui/refuge.rs"]
 mod refuge;
 #[path = "gui/remote.rs"]
@@ -1716,7 +1718,8 @@ impl App {
             | ServerMsg::Inked { .. }
             | ServerMsg::Said(_)
             | ServerMsg::Cheered { .. }
-            | ServerMsg::Steps(_) => self.hear_game(msg),
+            | ServerMsg::Steps(_)
+            | ServerMsg::Recess(_) => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
             // Traités par `handle_chat`.
             ServerMsg::MessageEdited { .. }

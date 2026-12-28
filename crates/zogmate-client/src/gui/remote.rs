@@ -297,12 +297,8 @@ impl App {
         if stations.len() < 2 || room < 180.0 {
             return;
         }
-        let chips: f32 = stations
-            .iter()
-            .enumerate()
-            .map(|(i, s)| chip_text(ui, i, s, Color32::WHITE).size().x + 24.0 + GAP)
-            .sum();
-        let wide = (chips + self.tools_width(room) + 78.0).min(room);
+        let chips = strip_width(ui, &stations);
+        let wide = (chips + self.tools_width(room) + 24.0).min(room);
         let at = egui::pos2(screen.center().x - wide / 2.0, top);
         let bar = egui::Rect::from_min_size(at, egui::vec2(wide, 42.0));
         if bar.bottom() > screen.bottom() - 60.0 {
@@ -381,44 +377,13 @@ impl App {
             }
             let left = egui::Layout::left_to_right(egui::Align::Center);
             ui.with_layout(left, |ui| {
-                let tip = tr("Chaîne précédente (Page préc.)");
-                if icons::button_with(ui, icons::BACK, tip, CHIP, ink, false).clicked() {
-                    press = Some(Press::Step(true));
-                }
-                let room = (ui.available_width() - CHIP - 4.0).max(0.0);
-                egui::ScrollArea::horizontal()
-                    .id_salt("chaines")
-                    .max_width(room)
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.x = GAP;
-                        for (i, s) in stations.iter().enumerate() {
-                            let on = wall.contains(&s.tile);
-                            let r = chip(ui, i, s, on, chosen == Some(s.tile), over);
-                            // Celle qu'on vient de choisir se voit toujours.
-                            if moved && now == Some(s.tile) {
-                                r.scroll_to_me(None);
-                            }
-                            if r.clicked() {
-                                let beside = ui.input(|i| i.modifiers.command);
-                                press = Some(Press::Tune(s.tile, beside));
-                            }
-                            let full = wall.len() >= MOST;
-                            if !on && !full && !wall.is_empty() {
-                                r.context_menu(|ui| {
-                                    let text = tr("Regarder à côté");
-                                    if icons::item(ui, icons::ADD, text).clicked() {
-                                        press = Some(Press::Tune(s.tile, true));
-                                        ui.close();
-                                    }
-                                });
-                            }
-                        }
-                    });
-                let tip = tr("Chaîne suivante (Page suiv.)");
-                if icons::button_with(ui, icons::NEXT, tip, CHIP, ink, false).clicked() {
-                    press = Some(Press::Step(false));
-                }
+                let pick = Pick {
+                    wall: &wall,
+                    now,
+                    chosen,
+                    moved,
+                };
+                press = strip(ui, &stations, &pick, over).or(press.take());
             });
         }
         if let Some(press) = press {
@@ -426,6 +391,107 @@ impl App {
             self.pressed(&ctx, press);
         }
     }
+}
+
+/// Ce qui est à l'écran, vu des chaînes.
+struct Pick<'a> {
+    wall: &'a [ClientId],
+    /// L'image choisie, et la même s'il y en a plusieurs à l'écran.
+    now: Option<ClientId>,
+    chosen: Option<ClientId>,
+    /// On vient de la choisir.
+    moved: bool,
+}
+
+/// Largeur de toutes les chaînes à la suite.
+fn strip_width(ui: &egui::Ui, stations: &[Station]) -> f32 {
+    let chips = stations.iter().enumerate();
+    let wide = chips.map(|(i, s)| chip_text(ui, i, s, Color32::WHITE).size().x + 24.0 + GAP);
+    (wide.sum::<f32>() - GAP).max(0.0)
+}
+
+/// Les chaînes à la suite. Quand elles ne tiennent pas toutes, une flèche de
+/// chaque côté fait défiler vers celles qu'on ne voit pas.
+fn strip(ui: &mut egui::Ui, stations: &[Station], pick: &Pick, over: bool) -> Option<Press> {
+    let mut press = None;
+    let tight = strip_width(ui, stations) > ui.available_width() + 0.5;
+    let slot = egui::vec2(CHIP, CHIP);
+    // Sa place est gardée même sans flèche : rien ne bouge au bout de la rangée.
+    let before = tight.then(|| ui.allocate_exact_size(slot, egui::Sense::hover()).0);
+    let after = if tight { CHIP + 4.0 } else { 0.0 };
+    let room = (ui.available_width() - after).max(0.0);
+    let push = ui.id().with("chaines-defile");
+    let turn = ui.data_mut(|d| d.remove_temp::<f32>(push));
+    let area = egui::ScrollArea::horizontal()
+        .id_salt("chaines")
+        .max_width(room)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            if let Some(turn) = turn {
+                ui.scroll_with_delta(egui::vec2(-turn, 0.0));
+            }
+            for (i, s) in stations.iter().enumerate() {
+                let on = pick.wall.contains(&s.tile);
+                let r = chip(ui, i, s, on, pick.chosen == Some(s.tile), over);
+                // Celle qu'on vient de choisir se voit toujours.
+                if pick.moved && pick.now == Some(s.tile) {
+                    r.scroll_to_me(None);
+                }
+                if r.clicked() {
+                    let beside = ui.input(|i| i.modifiers.command);
+                    press = Some(Press::Tune(s.tile, beside));
+                }
+                let full = pick.wall.len() >= MOST;
+                if !on && !full && !pick.wall.is_empty() {
+                    r.context_menu(|ui| {
+                        let text = tr("Regarder à côté");
+                        if icons::item(ui, icons::ADD, text).clicked() {
+                            press = Some(Press::Tune(s.tile, true));
+                            ui.close();
+                        }
+                    });
+                }
+            }
+        });
+    let Some(before) = before else {
+        return press;
+    };
+    let after = ui.allocate_exact_size(slot, egui::Sense::hover()).0;
+    let seen = area.inner_rect.width();
+    let (back, next) = hidden(area.state.offset.x, area.content_size.x, seen);
+    let ink = over.then_some(Color32::WHITE);
+    let page = (seen * 0.8).max(CHIP);
+    let sides = [
+        (
+            back,
+            before,
+            icons::BACK,
+            tr("Voir les streams précédents"),
+            -page,
+        ),
+        (
+            next,
+            after,
+            icons::NEXT,
+            tr("Voir les streams suivants"),
+            page,
+        ),
+    ];
+    for (_, rect, icon, tip, by) in sides.into_iter().filter(|side| side.0) {
+        let builder = egui::UiBuilder::new().id_salt(icon).max_rect(rect);
+        let ui = &mut ui.new_child(builder);
+        if icons::button_with(ui, icon, tip, CHIP, ink, false).clicked() {
+            ui.data_mut(|d| d.insert_temp(push, by));
+            ui.ctx().request_repaint();
+        }
+    }
+    press
+}
+
+/// Reste-t-il des chaînes cachées avant, et après, ce qu'on voit ?
+fn hidden(offset: f32, content: f32, seen: f32) -> (bool, bool) {
+    (offset > 1.0, content - seen - offset > 1.0)
 }
 
 /// Le numéro et le nom d'une chaîne.
@@ -578,5 +644,92 @@ mod tests {
         assert_eq!(audible(&[1, 2, 3], Some(3), false), HashSet::from([3]));
         assert_eq!(audible(&[1, 2], Some(1), true), HashSet::from([1, 2]));
         assert!(audible(&[], None, false).is_empty());
+    }
+
+    /// Dessine la rangée dans `width`, avec un clic à `click`, et rend les
+    /// flèches affichées (avant, après) et leur place.
+    fn arrows(ctx: &egui::Context, count: u32, width: f32, click: Option<egui::Pos2>) -> Arrows {
+        let stations: Vec<Station> = (1..=count)
+            .map(|tile| Station {
+                tile,
+                name: format!("Personne {tile}"),
+            })
+            .collect();
+        let pick = Pick {
+            wall: &[],
+            now: None,
+            chosen: None,
+            moved: false,
+        };
+        let mut events = Vec::new();
+        if let Some(at) = click {
+            events.push(egui::Event::PointerMoved(at));
+            for pressed in [true, false] {
+                events.push(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+        }
+        let time = ctx.input(|i| i.time) + 0.1;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 100.0),
+            )),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let bar = egui::Rect::from_min_size(ui.min_rect().min, egui::vec2(width, CHIP));
+                let layout = egui::Layout::left_to_right(egui::Align::Center);
+                let builder = egui::UiBuilder::new().max_rect(bar).layout(layout);
+                strip(&mut ui.new_child(builder), &stations, &pick, false);
+            });
+        });
+        let find = |icon: &str| {
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == icon => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+        };
+        (find(icons::BACK), find(icons::NEXT))
+    }
+
+    type Arrows = (Option<egui::Pos2>, Option<egui::Pos2>);
+
+    #[test]
+    fn arrows_only_when_streams_are_hidden() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let settle = |count, width| {
+            for _ in 0..20 {
+                arrows(&ctx, count, width, None);
+            }
+            arrows(&ctx, count, width, None)
+        };
+        // Tout se voit : aucune flèche.
+        assert_eq!(settle(2, 600.0), (None, None));
+        // Trop de chaînes : on ne peut aller que vers la suite.
+        let (back, next) = settle(8, 300.0);
+        assert!(back.is_none() && next.is_some());
+        // Un clic fait défiler, et la flèche du retour apparaît.
+        arrows(&ctx, 8, 300.0, next);
+        assert!(settle(8, 300.0).0.is_some());
+        // Au bout, il ne reste que le retour.
+        for _ in 0..8 {
+            arrows(&ctx, 8, 300.0, next);
+            settle(8, 300.0);
+        }
+        let (back, next) = settle(8, 300.0);
+        assert!(back.is_some() && next.is_none());
+        // La fenêtre s'élargit : elles s'en vont.
+        assert_eq!(settle(8, 1500.0), (None, None));
     }
 }
