@@ -702,7 +702,7 @@ const setPref = (key, value) => { S.settings[key] = value; store.set('settings',
 // Toutes les notifications, rangées comme on les cherche (`notices` dans l'application).
 const NOTICES = [
   [tr('Dans mon canal'), [['join', tr("Quelqu'un arrive")], ['leave', tr("Quelqu'un s'en va")], ['share', tr("Partage d'écran")], ['shareend', tr("Fin d'un partage d'écran")], ['live', tr('Direct sur Twitch')]]],
-  [tr('Amis et serveur'), [['friend', tr('Un ami arrive')], ['friendgone', tr("Un ami s'en va")], ['online', tr("Quelqu'un rejoint le serveur")], ['offline', tr("Quelqu'un quitte le serveur")], ['request', tr("Demande d'ami")], ['accepted', tr("Demande d'ami acceptée")]]],
+  [tr('Amis'), [['request', tr("Demande d'ami")], ['accepted', tr("Demande d'ami acceptée")]]],
   [tr('Messages et pokes'), [['message', tr('Nouveau message')], ['private', tr('Message privé')], ['mention', tr('On me mentionne')], ['whisper', tr('On me chuchote')], ['poke', 'Poke']]],
   [tr('Jeux'), [['gamenew', tr('On propose une partie')], ['gameturn', tr('À moi de jouer')], ['gamedraw', tr('À moi de dessiner')], ['gamefound', tr('Mot trouvé')], ['gameover', tr('Fin de la partie')]]],
   [tr('Mon micro et mon son'), [['mute', tr('Micro coupé')], ['unmute', tr('Micro ouvert')], ['deafen', tr('Son coupé')], ['undeafen', tr('Son remis')], ['micblocked', tr('Un modérateur bloque mon micro')], ['micfreed', tr('Un modérateur débloque mon micro')]]],
@@ -1002,6 +1002,11 @@ const PREF_PAGES = {
     const common = on.length && on.every((kind) => noticeWay(kind) === noticeWay(on[0])) ? noticeWay(on[0]) : '';
     if (s.sounds) deskPick(g, tr('Tout annoncer par'), tr('Celles que tu as coupées le restent'), [['voice', tr('Voix')], ['sound', tr('Son')]], common, (way) => { setNotices(Object.fromEntries(kinds.map((kind) => [kind, on.includes(kind) ? way : 'off']))); drawDesk(true); });
     deskToggle(deskGroup(box), tr("Alertes à l'écran"), tr("Une bulle dans un coin de la page. Un clic mène à ce qu'elle annonce"), s.alerts !== false, (on) => setPref('alerts', on), { redraw: true });
+    deskRow(deskGroup(box), tr("Ne garder que l'important"), tr('Remet les sons et les alertes conseillés'), deskButton(tr('Remettre'), '', () => {
+      setPref('notices', {}); setPref('alertChoices', {}); setPref('soundPresence', true);
+      if (common === 'voice') setNotices(Object.fromEntries(kinds.filter((kind) => noticeWay(kind) !== 'off').map((kind) => [kind, 'voice'])));
+      drawDesk(true);
+    }));
     if (s.alerts !== false) {
       const fold = el('details', 'voices');
       fold.append(el('summary', '', tr('Choisir les alertes')));

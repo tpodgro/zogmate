@@ -207,9 +207,6 @@ pub struct Settings {
     pub alerts_full: bool,
     pub alert_choices: BTreeMap<String, bool>,
     pub sound_presence: bool,
-    /// Entendre aussi qui se connecte au serveur ou le quitte, dans les autres
-    /// canaux.
-    pub sound_server: bool,
     /// Les arrivées et les départs passent outre `quiet_live` et `quiet_full`.
     pub presence_kept: bool,
     /// Une voix annonce les évènements, comme sur TeamSpeak.
@@ -409,7 +406,6 @@ impl Default for Settings {
             alerts_full: false,
             alert_choices: BTreeMap::new(),
             sound_presence: true,
-            sound_server: true,
             presence_kept: true,
             sound_voice: false,
             sound_speaker: String::new(),
@@ -766,9 +762,8 @@ impl Settings {
         }
         let on = match sound {
             Join | Leave => self.sound_presence,
-            Online | Offline => self.sound_server,
             Message | Private | Mention => self.sound_messages,
-            _ => true,
+            _ => sound.by_default(),
         };
         let quiet = matches!(sound, Message | Private | Mention | Poke | Ring | Error);
         let spoken = sound.is_spoken() && !quiet;
@@ -800,6 +795,17 @@ impl Settings {
                 _ => way,
             };
             self.notices.insert(sound.key().into(), now);
+        }
+    }
+
+    /// Oublie mes choix : les notifications conseillées, dites comme avant.
+    pub fn usual_notices(&mut self) {
+        let spoken = self.common_notice() == Some(Notice::Voice);
+        self.notices.clear();
+        self.alert_choices.clear();
+        (self.sound_presence, self.sound_messages) = (true, true);
+        if spoken {
+            self.set_notices(Notice::Voice);
         }
     }
 
@@ -1293,21 +1299,37 @@ mod tests {
     fn each_notice_starts_as_it_was() {
         let mut s = Settings::default();
         assert_eq!(s.common_notice(), Some(Notice::Sound));
-        (s.sound_voice, s.sound_server) = (true, false);
+        (s.sound_voice, s.sound_messages) = (true, false);
         assert_eq!(s.notice(Sound::Join), Notice::Voice);
-        assert_eq!(s.notice(Sound::Online), Notice::Off);
+        assert_eq!(s.notice(Sound::Message), Notice::Off);
         assert_eq!(s.notice(Sound::Poke), Notice::Sound);
         assert_eq!(s.common_notice(), None);
         s.set_notices(Notice::Voice);
         assert_eq!(s.notice(Sound::Poke), Notice::Voice);
-        assert_eq!(s.notice(Sound::Online), Notice::Off);
+        assert_eq!(s.notice(Sound::Message), Notice::Off);
         assert_eq!(s.common_notice(), Some(Notice::Voice));
         assert_eq!(s.notice(Sound::Whisper), Notice::Sound);
-        s.notices.insert(Sound::Online.key().into(), Notice::Sound);
+        s.notices.insert(Sound::Message.key().into(), Notice::Sound);
         let text = toml::to_string_pretty(&s).unwrap();
         let s: Settings = toml::from_str(&text).unwrap();
-        assert_eq!(s.notice(Sound::Online), Notice::Sound);
+        assert_eq!(s.notice(Sound::Message), Notice::Sound);
         assert_eq!(s.notice(Sound::Poke), Notice::Voice);
         assert!(s.some_voice());
+    }
+
+    /// Sans choix, on n'entend que l'important. Y revenir garde la voix.
+    #[test]
+    fn only_what_matters_is_heard_by_default() {
+        let mut s = Settings::default();
+        assert_eq!(s.notice(Sound::Private), Notice::Sound);
+        assert_eq!(s.notice(Sound::Live), Notice::Off);
+        for sound in Sound::ALL {
+            s.notices.insert(sound.key().into(), Notice::Voice);
+            s.alert_choices.insert(sound.key().into(), true);
+        }
+        s.usual_notices();
+        assert_eq!(s.notice(Sound::Private), Notice::Voice);
+        assert_eq!(s.notice(Sound::Live), Notice::Off);
+        assert!(s.alert(Sound::Private) && !s.alert(Sound::Live));
     }
 }

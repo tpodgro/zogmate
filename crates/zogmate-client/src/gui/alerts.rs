@@ -53,11 +53,12 @@ impl Alert {
 pub(super) fn by_default(sound: Sound) -> Option<bool> {
     use Sound::*;
     match sound {
-        Join | ShareStart | Live | Friend | Request | Accepted | Message | Private | Mention
-        | Poke | Ring | Missed | GameNew | GameTurn | GameDraw | GameOver | MicBlocked
-        | MicFreed => Some(true),
-        // Fréquents, et rarement attendus.
-        Leave | ShareStop | FriendGone | Online | Offline | GameFound => Some(false),
+        // On s'adresse à moi, ou on m'attend.
+        Request | Private | Mention | Poke | Ring | Missed | GameNew | GameTurn | GameDraw
+        | MicBlocked | MicFreed => Some(true),
+        // Fréquents, ou qui peuvent attendre.
+        Join | Leave | ShareStart | ShareStop | Live | Accepted | Message | GameFound
+        | GameOver => Some(false),
         Connected | Disconnected | Moved | Mute | Unmute | Deafen | Undeafen | Lost | Back
         | Whisper | Kicked | CallEnd | Error => None,
     }
@@ -66,12 +67,12 @@ pub(super) fn by_default(sound: Sound) -> Option<bool> {
 pub(super) fn icon(sound: Sound) -> &'static str {
     use Sound::*;
     match sound {
-        Join | Online => icons::JOIN,
-        Leave | Offline | FriendGone => icons::LEAVE,
+        Join => icons::JOIN,
+        Leave => icons::LEAVE,
         ShareStart => icons::SCREEN,
         ShareStop => icons::SCREEN_STOP,
         Live => icons::LIVE,
-        Friend | Accepted => icons::PEOPLE,
+        Accepted => icons::PEOPLE,
         Request => icons::PERSON_ADD,
         Private => icons::MAIL,
         Message | Mention => icons::FORUM,
@@ -195,16 +196,16 @@ mod tests {
     fn a_choice_wins_over_the_default() {
         let mut s = Settings::default();
         assert!(s.alert(Sound::GameNew) && s.alert(Sound::Poke) && s.alert(Sound::Private));
-        assert!(!s.alert(Sound::Online) && !s.alert(Sound::Mute));
+        assert!(!s.alert(Sound::Join) && !s.alert(Sound::Mute));
         s.alert_choices.insert(Sound::Poke.key().into(), false);
-        s.alert_choices.insert(Sound::Online.key().into(), true);
+        s.alert_choices.insert(Sound::Join.key().into(), true);
         let text = toml::to_string_pretty(&s).unwrap();
         let mut s: Settings = toml::from_str(&text).unwrap();
-        assert!(!s.alert(Sound::Poke) && s.alert(Sound::Online));
+        assert!(!s.alert(Sound::Poke) && s.alert(Sound::Join));
         // Tout couper garde les choix pour plus tard.
         s.alerts = false;
         assert!(Sound::ALL.iter().all(|sound| !s.alert(*sound)));
-        assert!(s.alert_choice(Sound::Online) && !s.alert_choice(Sound::Poke));
+        assert!(s.alert_choice(Sound::Join) && !s.alert_choice(Sound::Poke));
     }
 
     #[test]

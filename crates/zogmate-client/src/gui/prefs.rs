@@ -537,6 +537,16 @@ impl App {
                 changed.any |= form::toggle(ui, &mut s.alerts_full, label, hint);
             }
         });
+        form::group(ui, "", |ui| {
+            let hint = tr("Remet les sons et les alertes conseillés");
+            let back = form::row(ui, tr("Ne garder que l'important"), hint, 120.0, |ui| {
+                Btn::plain(tr("Remettre")).small().show(ui)
+            });
+            if back {
+                s.usual_notices();
+                changed.any = true;
+            }
+        });
         if s.alerts {
             form::fold(ui, "alertes", tr("Choisir les alertes"), |ui| {
                 for (title, sounds) in notices() {
@@ -857,12 +867,8 @@ fn notices() -> Vec<(&'static str, Vec<(Sound, &'static str)>)> {
             ],
         ),
         (
-            tr("Amis et serveur"),
+            tr("Amis"),
             vec![
-                (Sound::Friend, tr("Un ami arrive")),
-                (Sound::FriendGone, tr("Un ami s'en va")),
-                (Sound::Online, tr("Quelqu'un rejoint le serveur")),
-                (Sound::Offline, tr("Quelqu'un quitte le serveur")),
                 (Sound::Request, tr("Demande d'ami")),
                 (Sound::Accepted, tr("Demande d'ami acceptée")),
             ],
