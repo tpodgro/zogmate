@@ -3,7 +3,7 @@
 //! mots et les confettis se posent dessus.
 
 use super::games::Seats;
-use super::{App, lobby, motion, parlor, theme};
+use super::{App, lobby, motion, pace, parlor, theme};
 use crate::flame::Mood;
 use eframe::egui::{self, Align2, Color32, Mesh, Pos2, Rect, Shape, Stroke};
 use egui::{Vec2, pos2, vec2};
@@ -179,8 +179,8 @@ fn clock(ui: &egui::Ui) -> f32 {
     if motion::calm() {
         return 0.0;
     }
-    lobby::animate(ui.ctx(), lobby::REST);
-    ui.input(|i| i.time) as f32
+    pace::animate(ui.ctx(), pace::REST);
+    pace::clock(ui.ctx())
 }
 
 /// Un mot sur une feuille : le plus grand possible, sans le couper.

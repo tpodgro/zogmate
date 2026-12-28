@@ -90,6 +90,8 @@ mod mentions;
 mod motion;
 #[path = "gui/overlay.rs"]
 mod overlay;
+#[path = "gui/pace.rs"]
+mod pace;
 #[path = "gui/parlor.rs"]
 mod parlor;
 #[path = "gui/pictures.rs"]
@@ -793,7 +795,8 @@ struct App {
     desk: Option<Box<server_ui::ServerEdit>>,
     room: Option<Box<server_ui::ChannelEdit>>,
     desk_tab: usize,
-    wordmark: [egui::TextureHandle; 2],
+    /// Le nom de l'application, pour un fond sombre ou clair : le temps de l'accueil.
+    wordmark: Option<(bool, egui::TextureHandle)>,
     /// L'aide pour ouvrir ce port sur la box est à l'écran.
     port_help: Option<u16>,
     presence: home::Presence,
@@ -829,44 +832,22 @@ struct App {
     unsaved: Option<Instant>,
 }
 
+/// Un dessin de l'application, prêt à peindre.
+fn drawing(ctx: &egui::Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
+    let img = image::load_from_memory(bytes)
+        .map(|i| i.into_rgba8())
+        .unwrap_or_else(|_| image::RgbaImage::new(1, 1));
+    let size = [img.width() as usize, img.height() as usize];
+    let img = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    ctx.load_texture(name, img, egui::TextureOptions::LINEAR)
+}
+
 impl App {
     fn new(cc: &eframe::CreationContext<'_>, invite: Option<String>) -> Self {
         let ctx = &cc.egui_ctx;
         copy::install(ctx);
         theme::install_fonts(ctx);
-        let logo = {
-            let img = image::load_from_memory(include_bytes!("../../../assets/icon.png"))
-                .map(|i| i.to_rgba8())
-                .unwrap_or_else(|_| image::RgbaImage::new(1, 1));
-            let size = [img.width() as usize, img.height() as usize];
-            ctx.load_texture(
-                "logo",
-                egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()),
-                egui::TextureOptions::LINEAR,
-            )
-        };
-
-        let wordmark = [
-            (
-                "wordmark",
-                &include_bytes!("../../../assets/zogmate-logo.png")[..],
-            ),
-            (
-                "wordmark-dark",
-                &include_bytes!("../../../assets/zogmate-logo-sombre.png")[..],
-            ),
-        ]
-        .map(|(name, bytes)| {
-            let img = image::load_from_memory(bytes)
-                .map(|i| i.to_rgba8())
-                .unwrap_or_else(|_| image::RgbaImage::new(1, 1));
-            let size = [img.width() as usize, img.height() as usize];
-            ctx.load_texture(
-                name,
-                egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()),
-                egui::TextureOptions::LINEAR,
-            )
-        });
+        let logo = drawing(ctx, "logo", include_bytes!("../../../assets/icon.png"));
 
         // Deux clics un peu lents, ou une main qui tremble, restent un double clic.
         ctx.options_mut(|o| {
@@ -989,7 +970,7 @@ impl App {
             desk: None,
             room: None,
             desk_tab: 0,
-            wordmark,
+            wordmark: None,
             port_help: None,
             presence: Default::default(),
             trial: None,
@@ -2688,6 +2669,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let _drawing = alive::Drawing::start();
+        pace::begin(ctx);
         self.tray_tick(ctx);
         if self.update_at_start(ctx) {
             return;

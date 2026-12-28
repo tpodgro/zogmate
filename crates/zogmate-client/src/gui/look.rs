@@ -7,7 +7,7 @@ use super::sparks::{Cost, Deed, Trying};
 use super::startle::{self, Startle};
 use super::theme::{self, pal};
 use super::tools::Art;
-use super::{App, ServerView, emoji, form, icons, motion, skin, tinted};
+use super::{App, ServerView, emoji, form, icons, motion, pace, skin, tinted};
 use eframe::egui::{self, Color32, Pos2, RichText};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -199,7 +199,7 @@ pub fn mascot(ui: &egui::Ui, center: Pos2, radius: f32, mood: Mood, level: Optio
     let stir = Stir::watching(ui, center, hot);
     let mut art = Art::new(ui.ctx());
     let now = Now {
-        t: ui.input(|i| i.time) as f32,
+        t: pace::clock(ui.ctx()),
         level: level.unwrap_or(0.0),
         pose: Pose::of(mood),
         shock: stir.shock,
@@ -227,7 +227,7 @@ pub fn mascot(ui: &egui::Ui, center: Pos2, radius: f32, mood: Mood, level: Optio
     flame.mesh(&mut art, at, 400.0 * u, 1.0 / ui.ctx().pixels_per_point());
     art.paint(ui.painter());
     if alive && (level.is_some() || hot > 0.0) {
-        super::lobby::animate(ui.ctx(), Duration::from_millis(33));
+        pace::animate(ui.ctx(), pace::REST);
     }
 }
 
@@ -252,11 +252,14 @@ pub fn waiting_at(ui: &egui::Ui, rect: egui::Rect) {
 /// Le dessin d'une flamme au repos, et quand on l'a vu pour la dernière fois.
 type Drawn = (f64, Art);
 
-/// Un dessin pèse 100 Ko : passé ce temps sans le voir, en secondes, on l'oublie.
+/// Un dessin prend quelques dizaines de Ko : passé ce temps sans le voir, en secondes,
+/// on l'oublie.
 const SEEN: f64 = 5.0;
 
 thread_local! {
     static DRAWN: RefCell<HashMap<u64, Drawn>> = RefCell::default();
+    /// À qui sont ces dessins : leurs images n'existent que là. L'overlay a le sien.
+    static OWNER: RefCell<Option<egui::Context>> = RefCell::default();
     /// Dernier rangement de ces dessins.
     static TIDIED: Cell<f64> = const { Cell::new(0.0) };
 }
@@ -310,10 +313,10 @@ pub fn paint_with(
     };
     if let Some(level) = voice {
         now.level = level;
-        now.t = ui.input(|i| i.time) as f32;
+        now.t = pace::clock(ui.ctx());
         draw(&form_of(name, face), now, at).paint(ui.painter());
         startle.paint(ui.painter(), at, size);
-        super::lobby::animate(ui.ctx(), Duration::from_millis(33));
+        pace::animate(ui.ctx(), pace::REST);
         return;
     }
     // Une flamme au repos ne change pas : on garde son dessin.
@@ -330,17 +333,24 @@ pub fn paint_with(
     (radius.to_bits(), pixel.to_bits()).hash(&mut key);
     let mut art = DRAWN.with_borrow_mut(|drawn| {
         let time = ui.input(|i| i.time);
+        OWNER.with_borrow_mut(|owner| {
+            if owner.as_ref() != Some(ui.ctx()) {
+                drawn.clear();
+                TIDIED.set(time);
+                *owner = Some(ui.ctx().clone());
+            }
+        });
         tidy(drawn, time);
         let new = || {
-            let mut art = draw(&form_of(name, face), now, Pos2::ZERO);
-            art.shrink_to_fit();
-            (time, art)
+            let art = draw(&form_of(name, face), now, Pos2::ZERO);
+            (time, art.painted(pixel))
         };
         let (seen, art) = drawn.entry(key.finish()).or_insert_with(new);
         *seen = time;
         art.clone()
     });
-    art.translate(at.to_vec2());
+    // Au pixel près : le dessin reste net.
+    art.translate((at.to_vec2() / pixel).round() * pixel);
     art.paint(ui.painter());
 }
 
@@ -1480,6 +1490,51 @@ mod tests {
             color: None,
             outfit: (1, skin),
         }
+    }
+
+    /// Une flamme au repos est une image, et celle de l'overlay n'est pas celle de
+    /// la fenêtre : chacun peint la sienne.
+    #[test]
+    fn a_still_flame_is_painted_with_its_own_pictures() {
+        let show = |ctx: &egui::Context| {
+            let mut out = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let face = Face {
+                        look: None,
+                        key: "a",
+                        shape: 1,
+                        skin: &[],
+                    };
+                    paint_flame(
+                        ui,
+                        Pos2::new(60.0, 60.0),
+                        28.0,
+                        "Ada",
+                        face,
+                        Mood::Calm,
+                        0.0,
+                    );
+                });
+            });
+            let given = std::mem::take(&mut out.textures_delta.set);
+            let given: Vec<_> = given.into_iter().map(|(id, _)| id).collect();
+            let shapes = ctx.tessellate(out.shapes, 1.0);
+            let used = shapes.into_iter().filter_map(|s| match s.primitive {
+                egui::epaint::Primitive::Mesh(m) => Some(m.texture_id),
+                _ => None,
+            });
+            let own = used.filter(|id| *id != egui::TextureId::default());
+            (given, own.collect::<Vec<_>>())
+        };
+        let window = egui::Context::default();
+        let overlay = egui::Context::default();
+        for ctx in [&window, &overlay, &window] {
+            let (given, used) = show(ctx);
+            assert!(!used.is_empty() && used.iter().all(|id| given.contains(id)));
+        }
+        // Une fois peinte, elle ne l'est plus.
+        let (given, used) = show(&window);
+        assert!(!used.is_empty() && given.is_empty());
     }
 
     /// Le vide enlève ce que j'essaie, et garde ce que j'avais essayé avant.

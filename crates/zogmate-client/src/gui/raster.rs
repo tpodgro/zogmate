@@ -84,6 +84,25 @@ impl Raster {
     }
 }
 
+/// Des formes pleines, sans image, telles que la carte graphique les peindrait dans
+/// cette zone, faite de pixels entiers.
+pub fn flat(mesh: egui::Mesh, mut area: egui::Rect, pixels_per_point: f32) -> egui::ColorImage {
+    // Une erreur d'arrondi n'ajoute pas un pixel.
+    area.max -= egui::Vec2::splat(0.01 / pixels_per_point);
+    let white = egui::ColorImage::filled([1, 1], egui::Color32::WHITE);
+    let raster = Raster {
+        textures: [(mesh.texture_id, white)].into(),
+    };
+    let shape = egui::ClippedPrimitive {
+        clip_rect: area.expand(1.0),
+        primitive: epaint::Primitive::Mesh(mesh),
+    };
+    let all = raster.paint(&[shape], area, pixels_per_point);
+    let color = |[r, g, b, a]: [u8; 4]| egui::Color32::from_rgba_premultiplied(r, g, b, a);
+    let pixels = all.pixels.into_iter().map(color).collect();
+    egui::ColorImage::new([all.width, all.height], pixels)
+}
+
 /// Position, place dans la texture et couleur.
 type Corner = (egui::Vec2, egui::Vec2, [f32; 4]);
 

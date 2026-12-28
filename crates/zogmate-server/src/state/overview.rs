@@ -19,7 +19,7 @@ impl Server {
             if st.is_private(c.info.channel) {
                 continue;
             }
-            online += 1;
+            online += usize::from(!c.bot);
             let custom = st.store.custom_role(c.key).map(|r| &r.style);
             let style = custom.or_else(|| settings.roles.get(c.info.role as usize));
             members
@@ -39,6 +39,7 @@ impl Server {
                     muted: c.info.muted,
                     deafened: c.info.deafened,
                     sharing: c.info.sharing,
+                    bot: c.bot,
                     away: c.asleep,
                     connected_seconds: c.since.elapsed().as_secs(),
                 });

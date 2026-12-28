@@ -684,14 +684,15 @@ https://adresse-du-serveur:9987/api/v1/server
     "members": [{
       "id": 7, "name": "Alice", "channel": 1, "role": { "name": "Membre", "color": "#8d8f99" },
       "color": "#ff502b", "muted": false, "deafened": false, "sharing": false,
-      "away": false, "connected_seconds": 3600
+      "bot": false, "away": false, "connected_seconds": 3600
     }],
     "channels": []
   }]
 }
 ```
 
-`channels` contient les sous-canaux, dans l'ordre d'affichage. La réponse est gardée
+`channels` contient les sous-canaux, dans l'ordre d'affichage. `online` ne compte pas les
+bots, qui apparaissent quand même dans `members`. La réponse est gardée
 cinq secondes : inutile de demander plus souvent. En cas d'erreur, `error` vaut
 `api_disabled` (non activée) ou `unreachable` (serveur éteint). Les champs de
 `/api/v1` ne changeront pas de nom ; d'autres pourront s'ajouter.
