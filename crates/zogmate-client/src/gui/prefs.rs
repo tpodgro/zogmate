@@ -637,7 +637,7 @@ impl App {
         // Même hors connexion, et sans être à moi : c'est un essai.
         if let Some(phrase) = hear
             .and_then(|id| Announcer::load(id, now.english))
-            .and_then(|mut a| a.say(Sound::Join))
+            .and_then(|a| a.phrase(Sound::Join))
         {
             let device = self.settings.output_device.clone();
             audio::play_standalone(device, phrase, self.settings.sound_volume);
