@@ -147,7 +147,8 @@ nouvelle note, réponds comme ci-dessus.
 > WORKSHOP: try an item with one click, and confirm to wear it.
 > GRIBOUILLE: dark mode, and turns from 10 seconds to 15 minutes.
 > GAMES: their sounds no longer depend on your notification settings.
-> BOTS: server admins can add their own, and a click on a bot can show what it does.
+> FRIENDS: a request stays pending until your friend answers, and you can cancel it.
+> BOTS: server admins can add their own. They have their own section, and a click on a bot shows its commands.
 > LICENCE: Zogmate is now under AGPL-3.0. Still free, still open source.
 
 **Product features**
@@ -225,7 +226,8 @@ open source, team chat
 > L'ATELIER : un clic essaie un objet, et tu valides pour le porter.
 > GRIBOUILLE : un mode sombre, et des tours de 10 secondes à 15 minutes.
 > LES JEUX : leurs sons ne dépendent plus de tes réglages de notifications.
-> LES BOTS : l'administrateur d'un serveur peut ajouter les siens, et un clic sur un bot peut montrer ce qu'il sait faire.
+> LES AMIS : une demande reste en attente jusqu'à la réponse de ton ami, et tu peux l'annuler.
+> LES BOTS : l'administrateur d'un serveur peut ajouter les siens. Ils ont leur propre section, et un clic sur un bot montre ses commandes.
 > LA LICENCE : Zogmate passe sous AGPL-3.0. Toujours gratuit, toujours ouvert.
 
 **Fonctionnalités**
