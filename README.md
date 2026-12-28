@@ -479,6 +479,12 @@ sonne, il répond, et te voilà dans un appel avec voix, tchat, fichiers et
 partage d'écran. Pendant l'appel, appeler un autre ami l'invite à te
 rejoindre. La conversation va directement de ta machine à la sienne.
 
+Tu entends une tonalité tant que ça sonne chez lui. Si tu étais sur un serveur,
+tu y restes : les autres te voient dans ton canal, micro et son coupés, et tu
+le retrouves en raccrochant ou quand ton ami s'en va. Un message privé, un tag
+ou un poke t'est signalé pendant l'appel. Un partage d'écran, lui, s'arrête ;
+une connexion au serveur coupée pendant l'appel se rétablit à la fin.
+
 Les box et le pare-feu de Windows bloquent d'habitude ce qui vient de
 l'extérieur. Zogmate s'en occupe seul : il ouvre le port si la box l'accepte,
 utilise l'IPv6 s'il y en a, et sinon **perce** un passage. L'application qui
@@ -490,7 +496,7 @@ l'ouvrir, il peut encore mettre jusqu'à 45 secondes.
 
 Il n'y a jamais qu'un appel entre deux amis. Si vous vous appelez en même
 temps, vous arrivez dans le même ; raccrocher avant la réponse arrête la
-sonnerie chez l'autre. Les deux applications doivent être à jour.
+sonnerie chez l'autre, et refuser le dit à celui qui appelle. Les deux applications doivent être à jour.
 
 Pas besoin de s'être déjà croisés sur un serveur. Copie ton **code ami** (en
 bas de ta liste d'amis), envoie-le ; l'autre le colle dans « Ajouter », tu

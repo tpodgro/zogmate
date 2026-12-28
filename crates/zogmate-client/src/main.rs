@@ -10,6 +10,8 @@ mod account_ui;
 mod alerts;
 #[path = "gui/alive.rs"]
 mod alive;
+#[path = "gui/aside.rs"]
+mod aside;
 #[path = "gui/audience.rs"]
 mod audience;
 #[path = "gui/blaze.rs"]
@@ -182,7 +184,7 @@ use settings::Settings;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use theme::{bold, pal};
 use tour::Spot;
@@ -817,6 +819,10 @@ struct App {
     tour: Option<tour::Tour>,
     extras: extras::Extras,
     calls: calls::Calls,
+    /// Le serveur que je retrouverai en raccrochant.
+    aside: Option<Box<aside::Aside>>,
+    /// Dit à la session en cours qu'elle est de côté.
+    beside: Arc<AtomicBool>,
     /// Vidéo en cours de lecture dans le tchat.
     video: Option<player::VideoUi>,
     /// Partages d'écran regardés et choix de ce qu'on partage.
@@ -989,6 +995,8 @@ impl App {
             tour: None,
             extras: extras::Extras::default(),
             calls: calls::Calls::default(),
+            aside: None,
+            beside: Default::default(),
             video: None,
             lobby: lobby::Lobby::default(),
             stage: Default::default(),
@@ -1111,6 +1119,13 @@ impl App {
             // Notre propre serveur : son identité est sûre, même réinstallé.
             net::forget_server(&net::config_dir(), &server);
         }
+        // Le serveur mis de côté : on y est toujours. Pour un autre, on le quitte.
+        if self.aside.as_ref().is_some_and(|a| a.address() == server) {
+            return self.step_back();
+        }
+        if !server.starts_with("appel:") && self.calls.local_address().as_ref() != Some(&server) {
+            self.aside = None;
+        }
         self.connecting = true;
         // Rien ne part ni ne s'entend avant de savoir s'il y a un règlement.
         self.controls
@@ -1128,6 +1143,8 @@ impl App {
         });
         self.overlay.forget();
         let overlay = self.overlay.clone();
+        let aside: Arc<AtomicBool> = Arc::default();
+        self.beside = aside.clone();
         self.controls.on_change(notify.clone());
         self.session = Some(Session::connect(ConnectParams {
             server,
@@ -1143,7 +1160,7 @@ impl App {
             },
             controls: self.controls.clone(),
             notify,
-            follow: Arc::new(move |event| overlay.follow(event)),
+            follow: Arc::new(move |event| overlay.follow(event, &aside)),
         }));
         self.keys.attach(self.session.as_ref());
     }
@@ -1216,7 +1233,8 @@ impl App {
             } => {
                 tracing::info!("connecté à un serveur");
                 self.pending_fingerprint = fingerprint;
-                if first_time {
+                // Un ami qu'on appelle n'est pas un serveur.
+                if first_time && self.call_place().is_none() {
                     self.toast(
                         tr("Nouveau serveur : son identité a été enregistrée."),
                         false,
@@ -2699,6 +2717,7 @@ impl eframe::App for App {
             self.connect(ctx);
         }
         self.poll_events();
+        self.aside_tick();
         let held = self.controls.held.load(Ordering::Relaxed);
         self.hold_voice();
         if held != self.controls.held.load(Ordering::Relaxed) {
@@ -2838,6 +2857,7 @@ impl App {
     fn ui_rail(&mut self, ctx: &egui::Context) {
         let p = pal();
         let current = self.view.as_ref().map(|v| v.address.clone());
+        let aside = self.aside.as_ref().map(|a| a.address().to_string());
         let page = self.page;
         let requests = self
             .view
@@ -2918,12 +2938,14 @@ impl App {
                                 servers: &self.settings.servers,
                                 icons: &self.icons,
                                 current: current.as_deref(),
+                                aside: aside.as_deref(),
                                 page,
                                 online: &online,
                             };
                             // Le serveur où je suis, même s'il n'est pas en favori.
                             let here = self.settings.servers.iter().position(|b| {
-                                !b.favorite && current.as_deref() == Some(b.address.as_str())
+                                let on = Some(b.address.as_str());
+                                !b.favorite && (current.as_deref() == on || aside.as_deref() == on)
                             });
                             items.extend(here.map(|i| (0, vec![i])));
                             for (folder, members) in &items {
@@ -3573,7 +3595,11 @@ impl App {
             ui.close();
         }
         ui.separator();
-        if icons::danger(ui, icons::LEAVE, tr("Quitter le serveur")).clicked() {
+        let (icon, leave) = match call {
+            true => (icons::CALL_END, tr("Raccrocher")),
+            false => (icons::LEAVE, tr("Quitter le serveur")),
+        };
+        if icons::danger(ui, icon, leave).clicked() {
             self.leave_server();
             ui.close();
         }
@@ -3701,6 +3727,16 @@ impl App {
                                 ));
                             if r.clicked() {
                                 self.copy_invitation(ui.ctx());
+                            }
+                        } else {
+                            ui.add_space(4.0);
+                            let b = Btn::plain(tr("Raccrocher")).icon(icons::CALL_END);
+                            if b.small().wide().show(ui) {
+                                self.leave_server();
+                            }
+                            if let Some(a) = &self.aside {
+                                let back = tf!("Tu reviendras sur {}.", a.name());
+                                ui.label(RichText::new(back).color(p.dim).small());
                             }
                         }
                     });
@@ -5929,6 +5965,8 @@ struct RailView<'a> {
     servers: &'a [settings::Bookmark],
     icons: &'a HashMap<String, Option<egui::TextureHandle>>,
     current: Option<&'a str>,
+    /// Le serveur mis de côté pendant un appel.
+    aside: Option<&'a str>,
     page: Page,
     /// Adresses locales des serveurs hébergés en ligne.
     online: &'a [String],
@@ -6032,6 +6070,9 @@ impl RailView<'_> {
         }
         if connected {
             rail_badge(ui, rect.center() + egui::vec2(16.0, 16.0), "", p.green);
+        } else if self.aside == Some(b.address.as_str()) {
+            let at = rect.center() + egui::vec2(16.0, 16.0);
+            rail_badge(ui, at, icons::CALL, p.green);
         } else if b.hosted {
             let color = if self.online.contains(&b.address) {
                 p.green
@@ -6239,7 +6280,7 @@ fn rail_badge(ui: &egui::Ui, center: egui::Pos2, text: &str, color: Color32) {
     };
     ui.painter().circle_filled(center, 6.5, fill);
     if !text.is_empty() {
-        if text == icons::HOME {
+        if text == icons::HOME || text == icons::CALL {
             icons::paint(ui.painter(), text, center, 10.0, theme::INK);
             return;
         }
@@ -6710,6 +6751,7 @@ mod tests {
                         servers: &servers,
                         icons: &HashMap::new(),
                         current: Some("exemple.fr"),
+                        aside: None,
                         page: Page::Server,
                         online: &[],
                     };

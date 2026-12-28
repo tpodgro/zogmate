@@ -3,6 +3,7 @@
 
 use super::settings::Settings;
 use super::{Action, App, ChatTab, Page, Toast, icons};
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 use zogmate_client::sounds::Sound;
 use zogmate_proto::ClientId;
@@ -115,7 +116,8 @@ fn make_room(toasts: &mut Vec<Toast>, key: Key) {
 impl App {
     /// Affiche une alerte, si elle est voulue.
     pub(super) fn alert(&mut self, a: Alert) {
-        if self.settings.alert(a.key.0) {
+        let late = self.controls.catching_up.load(Ordering::Relaxed);
+        if !late && self.settings.alert(a.key.0) {
             self.show_alert(a);
         }
     }

@@ -123,6 +123,77 @@ fn join(srv: &TestServer, nick: &str) -> Client {
     }
 }
 
+/// Pendant un appel, la connexion au serveur reste ouverte sans micro ni son,
+/// et l'appel se sert des mêmes réglages.
+#[test]
+fn a_call_leaves_the_server_connected_in_silence() {
+    let (srv, call) = (server("aside", |_| {}), server("aside-call", |_| {}));
+    let (alice, bob) = (join(&srv, "Alice"), join(&srv, "Bob"));
+    let friend = join(&call, "Ami");
+    let heard = |s: &Session| s.controls.rx_packets.load(Ordering::Relaxed);
+    let hears = |s: &Session| {
+        let (before, deadline) = (heard(s), Instant::now() + Duration::from_secs(10));
+        while heard(s) < before + 25 {
+            assert!(Instant::now() < deadline, "aucune voix reçue");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    hears(&bob.s);
+    hears(&alice.s);
+
+    alice.s.msg(ClientMsg::SetState {
+        muted: true,
+        deafened: true,
+    });
+    alice.s.step_aside();
+    std::thread::sleep(Duration::from_millis(300));
+    let before = (heard(&alice.s), heard(&bob.s));
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(before, (heard(&alice.s), heard(&bob.s)));
+
+    // L'appel prend la place, avec les mêmes réglages.
+    let controls = alice.s.controls.clone();
+    let mine = Session::connect(ConnectParams {
+        server: call.addr.clone(),
+        nickname: "Alice".into(),
+        password: None,
+        home: srv.dir.join("home-Alice"),
+        audio: AudioOptions {
+            input_device: None,
+            output_device: None,
+            test_tone: true,
+            null_output: true,
+            bitrate: 32_000,
+        },
+        controls,
+        notify: Arc::new(|| {}),
+        follow: Arc::new(|_| {}),
+    });
+    hears(&friend.s);
+    hears(&mine);
+    // Sur le serveur, elle est toujours là, et ses messages arrivent.
+    let there = srv.server.snapshot();
+    let (me, _) = there.iter().find(|(c, _)| c.id == alice.me).unwrap();
+    assert!(me.muted && me.deafened && me.channel == alice.channel);
+    bob.s.msg(ClientMsg::Chat {
+        target: ChatTarget::Client(alice.me),
+        text: "tu reviens ?".into(),
+        file: None,
+    });
+    wait(&alice.s, "message pendant l'appel", |ev| {
+        matches!(ev, Event::Server(ServerMsg::Chat(m)) if m.text == "tu reviens ?").then_some(())
+    });
+
+    drop(mine);
+    alice.s.step_back();
+    alice.s.msg(ClientMsg::SetState {
+        muted: false,
+        deafened: false,
+    });
+    hears(&bob.s);
+    hears(&alice.s);
+}
+
 /// L'invitation se vérifie sans entrer : personne ne voit de visite, et le
 /// serveur n'est pas encore retenu comme connu.
 #[test]

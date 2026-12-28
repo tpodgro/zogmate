@@ -323,6 +323,8 @@ impl Roster {
 struct Shared {
     controls: Arc<Controls>,
     roster: Mutex<Roster>,
+    /// Le serveur mis de côté pendant un appel, qu'on suit sans le montrer.
+    aside: Mutex<Roster>,
     options: Mutex<Options>,
     /// Images de profil déjà sur le disque, par identité.
     faces: Mutex<Known>,
@@ -365,6 +367,7 @@ impl Overlay {
         let overlay = Self(Arc::new(Shared {
             controls,
             roster: Mutex::default(),
+            aside: Mutex::default(),
             options: Mutex::new(options.clone().sane()),
             faces: Mutex::default(),
             flipped: AtomicBool::new(false),
@@ -380,11 +383,29 @@ impl Overlay {
         overlay
     }
 
-    /// Suit la session, sans attendre l'interface.
-    pub fn follow(&self, event: &Event) {
-        if let Ok(mut roster) = self.0.roster.lock() {
+    /// Suit la session, sans attendre l'interface. `aside` : elle est de côté.
+    pub fn follow(&self, event: &Event, aside: &AtomicBool) {
+        // Lu sous le verrou : `swap` change les deux ensemble.
+        let Ok(mut roster) = self.0.roster.lock() else {
+            return;
+        };
+        if !aside.load(Ordering::Relaxed) {
             roster.apply(event);
+        } else if let Ok(mut other) = self.0.aside.lock() {
+            other.apply(event);
         }
+    }
+
+    /// Met de côté le serveur affiché, ou y revient.
+    pub fn swap(&self, aside: &AtomicBool, on: bool) {
+        if let (Ok(mut shown), Ok(mut other)) = (self.0.roster.lock(), self.0.aside.lock()) {
+            std::mem::swap(&mut *shown, &mut *other);
+            aside.store(on, Ordering::Relaxed);
+            // Le nouvel affichage part de rien ; l'ancien ne sert plus.
+            let old = if on { &mut shown } else { &mut other };
+            **old = Roster::default();
+        }
+        self.wake();
     }
 
     pub fn forget(&self) {
@@ -1749,6 +1770,35 @@ mod tests {
     }
 
     #[test]
+    fn a_call_hides_the_server_which_goes_on() {
+        let controls = Controls::new(TransmitMode::Vad, -45, 1.0);
+        let overlay = Overlay::new(
+            controls.clone(),
+            &Options {
+                when: When::Never,
+                ..Default::default()
+            },
+            &Obs::default(),
+        );
+        let people = || {
+            let roster = overlay.0.roster.lock().unwrap();
+            roster.scene(&controls, &Options::default()).people.len()
+        };
+        *overlay.0.roster.lock().unwrap() = roster();
+        let server = AtomicBool::new(false);
+        overlay.swap(&server, true);
+        assert_eq!(people(), 0);
+        let left = Event::Server(ServerMsg::ClientLeft {
+            id: 3,
+            reason: String::new(),
+        });
+        overlay.follow(&left, &server);
+        assert_eq!(people(), 0);
+        overlay.swap(&server, false);
+        assert_eq!(people(), 2);
+    }
+
+    #[test]
     fn whispers_show_only_to_those_concerned() {
         let controls = Controls::new(TransmitMode::Vad, -45, 1.0);
         let mut o = Options::default();
@@ -1850,6 +1900,7 @@ mod tests {
         let shared = |when| Shared {
             controls: controls.clone(),
             roster: Mutex::default(),
+            aside: Mutex::default(),
             options: Mutex::new(Options {
                 when,
                 ..Default::default()

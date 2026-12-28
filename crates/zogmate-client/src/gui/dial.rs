@@ -28,6 +28,11 @@ impl Phase {
         self.go(SENT)
     }
 
+    /// Ça sonne chez lui, ou presque.
+    pub fn sent(&self) -> bool {
+        self.0.load(Ordering::Acquire) == SENT
+    }
+
     /// Abandonne. Faux si ça sonne déjà : il faut alors raccrocher.
     pub fn drop_it(&self) -> bool {
         self.go(DROPPED)

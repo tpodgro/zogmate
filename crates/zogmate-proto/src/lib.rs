@@ -73,6 +73,9 @@ pub const POKE_VOICES: u8 = 4;
 pub const FRIEND_TICKET: &str = "ami:";
 /// Billet par lequel celui qui appelait raccroche avant la réponse.
 pub const HANGUP_TICKET: &str = "fin:";
+/// Billet par lequel l'appelé refuse. Une application d'avant l'ignore : celui
+/// qui appelle attend alors jusqu'au bout, comme sans réponse.
+pub const REFUSAL_TICKET: &str = "non:";
 /// Identifiant ALPN négocié pendant la poignée de main TLS. Il ne change
 /// plus : la version se négocie dans `Hello`.
 pub const ALPN: &[u8] = b"zogmate/8";
