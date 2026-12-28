@@ -332,7 +332,8 @@ complémentaires* puis *Exécuter quand même*.
   vers quelqu'un qui partage son écran.
 - **Bloquer** : un clic droit sur quelqu'un bloque ses pokes, ses chuchotements, ou
   les deux. La liste est dans les réglages.
-- **Serveurs favoris** dans une barre latérale, à ranger en **dossiers** : glisse un
+- **Serveurs favoris** dans une barre latérale (un serveur rejoint y reste, jusqu'à
+  ce que tu le retires), à ranger en **dossiers** : glisse un
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
 - **Sparks** : des points gagnés en parlant avec tes amis et en les parrainant, qui
   débloquent des objets pour ta flamme, ou que tu envoies à un ami depuis

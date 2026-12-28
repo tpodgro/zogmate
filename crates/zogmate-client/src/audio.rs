@@ -1105,7 +1105,7 @@ fn open_input(device: &cpal::Device) -> Result<(cpal::Stream, Cons, u32, Arc<Lin
     let rate = config.sample_rate;
     // 500 ms de marge à la fréquence du périphérique.
     let (prod, cons) = HeapRb::<f32>::new(rate as usize / 2).split();
-    let link = Arc::new(Link::default());
+    let link = Arc::new(Link::mic());
     let stream = match format {
         SampleFormat::F32 => build_input::<f32>(device, config, prod, link.clone()),
         SampleFormat::I16 => build_input::<i16>(device, config, prod, link.clone()),
@@ -1132,12 +1132,14 @@ where
     let stream = device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
-            link.beat();
+            let mut sound = false;
             // Mixage en mono, sans allocation.
             for frame in data.chunks(channels) {
                 let sum: f32 = frame.iter().map(|s| f32::from_sample_(*s)).sum();
+                sound |= sum != 0.0;
                 let _ = prod.try_push(sum / channels as f32);
             }
+            link.captured(sound);
         },
         move |e| watch.error("erreur micro", &e),
         None,

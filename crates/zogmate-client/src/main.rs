@@ -1468,7 +1468,10 @@ impl App {
                 || address.starts_with("appel:")
                 || Some(&address) == self.calls.local_address().as_ref();
             if !call {
-                self.settings.remember_server(&address, &server_name, pw);
+                // Revenu seul après une coupure : on ne l'a pas rejoint.
+                let joined = self.resume.is_none();
+                self.settings
+                    .remember_server(&address, &server_name, pw, joined);
                 self.settings.save();
             }
             if !rules.is_empty() {
@@ -3116,9 +3119,9 @@ impl App {
                 password: b.password.clone().unwrap_or_default(),
             };
         }
-        if let Some(i) = out.unfav {
+        if let Some(i) = out.star {
             let b = self.settings.servers[i].clone();
-            self.settings.set_favorite(&b.address, &b.name, false);
+            self.settings.set_favorite(&b.address, &b.name, !b.favorite);
             self.settings.tidy_folders();
             self.settings.save();
         }
@@ -5093,8 +5096,11 @@ impl App {
                             self.settings.servers.retain(|b| b.address != *old);
                         }
                         self.settings.set_favorite(&addr, name.trim(), true);
-                        if let Some(b) =
-                            self.settings.servers.iter_mut().find(|b| b.address == addr)
+                        if let Some(b) = self
+                            .settings
+                            .servers
+                            .iter_mut()
+                            .find(|b| settings::same_server(&b.address, &addr))
                         {
                             b.name = name.trim().to_string();
                             b.password = Some(password.clone()).filter(|p| !p.is_empty());
@@ -5951,7 +5957,8 @@ enum RailDrop {
 struct RailOut {
     go: Option<usize>,
     edit: Option<usize>,
-    unfav: Option<usize>,
+    /// Serveur à ajouter aux favoris, ou à en retirer.
+    star: Option<usize>,
     dropped: Option<RailDrop>,
     /// Dossier à plier ou déplier, à défaire, à renommer.
     toggle: Option<u32>,
@@ -6104,6 +6111,11 @@ impl RailView<'_> {
                     tr("arrêté, clique pour l'ouvrir")
                 }
             )
+        } else if connected && !b.favorite {
+            tf!(
+                "{}\nConnecté. Pas dans tes favoris : il quittera la barre avec toi.",
+                label
+            )
         } else if connected {
             tf!("{}\nConnecté", label)
         } else {
@@ -6123,8 +6135,14 @@ impl RailView<'_> {
                 out.dropped = Some(RailDrop::Out(b.address.clone()));
                 ui.close();
             }
-            if !b.hosted && icons::line(ui, tr("Retirer des favoris")).clicked() {
-                out.unfav = Some(i);
+            // Le serveur où je suis est dans la barre même hors des favoris.
+            let star = if b.favorite {
+                tr("Retirer des favoris")
+            } else {
+                tr("Ajouter aux favoris")
+            };
+            if !b.hosted && icons::line(ui, star).clicked() {
+                out.star = Some(i);
                 ui.close();
             }
         });
@@ -6770,5 +6788,79 @@ mod tests {
         };
         frame(vec![egui::Event::PointerMoved(pos), button(true)]);
         assert_eq!(frame(vec![button(false)]).1, Some(0));
+    }
+
+    /// Le serveur où je suis est dans la barre sans être un favori : son menu
+    /// propose de l'ajouter, et non de le retirer.
+    #[test]
+    fn the_menu_of_a_server_tells_if_it_is_a_favorite() {
+        fn find(shape: &egui::Shape, label: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text().contains(label) => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                egui::Shape::Vec(all) => all.iter().find_map(|s| find(s, label)),
+                _ => None,
+            }
+        }
+        for favorite in [false, true] {
+            let ctx = egui::Context::default();
+            theme::install_fonts(&ctx);
+            let servers = [settings::Bookmark {
+                address: "exemple.fr".into(),
+                name: "Exemple".into(),
+                password: None,
+                favorite,
+                hosted: false,
+                icon: None,
+                folder: 0,
+            }];
+            let frame = |events: Vec<egui::Event>| {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(800.0, 600.0),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let mut out = RailOut::default();
+                let mut at = egui::Pos2::ZERO;
+                let shown = ctx.run(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        at = ui.cursor().min + egui::vec2(33.0, 23.0);
+                        let rail = RailView {
+                            servers: &servers,
+                            icons: &HashMap::new(),
+                            current: Some("exemple.fr"),
+                            aside: None,
+                            page: Page::Server,
+                            online: &[],
+                        };
+                        rail.server(ui, 0, &mut out);
+                    });
+                });
+                (at, out.star, shown.shapes)
+            };
+            let click = |pos, button| {
+                let press = |pressed| egui::Event::PointerButton {
+                    pos,
+                    button,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                frame(vec![egui::Event::PointerMoved(pos), press(true)]);
+                frame(vec![press(false)]).1
+            };
+            let logo = frame(Vec::new()).0;
+            click(logo, egui::PointerButton::Secondary);
+            frame(Vec::new());
+            let shapes = frame(Vec::new()).2;
+            let see = |label| shapes.iter().find_map(|s| find(&s.shape, label));
+            let (add, remove) = (see("Ajouter aux favoris"), see("Retirer des favoris"));
+            assert_eq!((add.is_some(), remove.is_some()), (!favorite, favorite));
+            let line = add.or(remove).unwrap();
+            assert_eq!(click(line, egui::PointerButton::Primary), Some(0));
+        }
     }
 }
