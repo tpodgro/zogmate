@@ -1191,6 +1191,66 @@ fn pokes_respect_preferences_and_roles() {
 }
 
 #[test]
+fn pokes_are_limited_by_the_server_then_by_each_person() {
+    let srv = server("poke_limite", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    let limit = |c: &Client| {
+        hear(c, "limite", |m| match m {
+            ServerMsg::PokeLimit(n) => Some(n),
+            _ => None,
+        })
+    };
+    assert_eq!(limit(&bob), zogmate_proto::POKES_PER_MINUTE);
+    become_admin(&srv, &alice);
+    bob.s.msg(ClientMsg::SetPokeLimit(0));
+    refusal(&bob);
+    alice.s.msg(ClientMsg::SetPokeLimit(1));
+    assert_eq!(limit(&bob), 1);
+
+    let poke = |from: &Client, to: &Client| {
+        // Le temps que le seau à jetons des messages se remplisse.
+        std::thread::sleep(Duration::from_millis(3200));
+        from.s.msg(ClientMsg::Poke {
+            client: to.me,
+            message: String::new(),
+            voice: 0,
+        });
+    };
+    let poked = |by: &Client, who: &Client| {
+        hear(who, "poke", |m| match m {
+            ServerMsg::Poke { from, .. } => Some(from == by.me),
+            _ => None,
+        })
+    };
+    poke(&alice, &bob);
+    assert!(poked(&alice, &bob));
+    poke(&alice, &bob);
+    assert!(refusal(&alice).contains("assez de pokes"));
+    // Les autres peuvent encore le poker, et elle peut poker les autres.
+    poke(&carol, &bob);
+    assert!(poked(&carol, &bob));
+    poke(&alice, &carol);
+    assert!(poked(&alice, &carol));
+
+    // Le choix de Bob passe avant celui du serveur, plus haut ou plus bas.
+    bob.s.msg(ClientMsg::LimitPokes(Some(2)));
+    poke(&alice, &bob);
+    assert!(poked(&alice, &bob));
+    poke(&alice, &bob);
+    assert!(refusal(&alice).contains("assez de pokes"));
+    alice.s.msg(ClientMsg::SetPokeLimit(0));
+    assert_eq!(limit(&bob), 0);
+    poke(&alice, &bob);
+    assert!(refusal(&alice).contains("assez de pokes"));
+    // Sans choix, celui du serveur revient.
+    bob.s.msg(ClientMsg::LimitPokes(None));
+    poke(&alice, &bob);
+    assert!(poked(&alice, &bob));
+}
+
+#[test]
 fn deleting_messages() {
     let srv = server("delete", |_| {});
     let alice = join(&srv, "Alice");

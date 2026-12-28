@@ -233,11 +233,19 @@ impl App {
                 self.send(ClientMsg::SetPrefs {
                     accept_pokes: self.settings.accept_pokes,
                 });
+                self.send_poke_limit();
             }
         }
         if !open {
             self.settings_open = false;
             self.devices = None;
+        }
+    }
+
+    /// Dit au serveur ma limite de pokes, s'il connaît ce réglage.
+    pub(super) fn send_poke_limit(&self) {
+        if self.view.as_ref().is_some_and(|v| v.protocol >= 38) {
+            self.send(ClientMsg::LimitPokes(self.settings.poke_limit));
         }
     }
 
@@ -964,6 +972,7 @@ impl App {
     }
 
     fn contacts_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+        let server = self.view.as_ref().and_then(|v| v.poke_limit);
         let s = &mut self.settings;
         form::group(ui, tr("Pokes"), |ui| {
             changed.any |= form::toggle(
@@ -973,6 +982,19 @@ impl App {
                 tr("Sinon, personne ne peut te poker"),
             );
             ui.add_enabled_ui(s.accept_pokes, |ui| {
+                let hint = match server {
+                    Some(0) => tr("De la même personne. Ce serveur n'a pas de limite.").into(),
+                    Some(n) => tf!("De la même personne. Limite de ce serveur : {}.", n),
+                    None => tr("De la même personne").to_string(),
+                };
+                let own = s.poke_limit.unwrap_or_default().to_string();
+                let mut limits = vec![(None, tr("Celle du serveur"))];
+                limits.extend(POKE_LIMITS.map(|(n, label)| (Some(n), tr(label))));
+                if !limits.iter().any(|(n, _)| *n == s.poke_limit) {
+                    limits.push((s.poke_limit, own.as_str()));
+                }
+                let label = tr("Pokes par minute, au plus");
+                changed.any |= form::pick(ui, label, &hint, &mut s.poke_limit, &limits);
                 changed.any |= form::toggle(
                     ui,
                     &mut s.poke_shake,
@@ -1009,6 +1031,10 @@ impl App {
         );
     }
 }
+
+/// Limites de pokes proposées, pour soi comme pour un serveur.
+pub(super) const POKE_LIMITS: [(u16, &str); 5] =
+    [(1, "1"), (3, "3"), (5, "5"), (10, "10"), (0, "Sans limite")];
 
 /// Toutes les notifications, rangées comme on les cherche.
 fn notices() -> Vec<(&'static str, Vec<(Sound, &'static str)>)> {

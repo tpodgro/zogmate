@@ -35,9 +35,9 @@ pub const PROTOCOL_VERSION: u32 = 39;
 /// de qui se fait poker, la force d'entrée des rôles et la protection des canaux ; la 33 les
 /// réactions pendant les jeux ; la 34 les recaves et le cashgame au poker ; la 35 le jeu « Qui a
 /// soufflé ? » ; la 36 les bots, et les chuchotements réglés canal par canal, ou vers quelqu'un
-/// qu'on ne voit pas ; la 37 qui déplace quelqu'un ou le rend muet ; la 39 la pause des jeux. Le
-/// serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un serveur plus
-/// ancien se reconnecte avec la version d'avant.
+/// qu'on ne voit pas ; la 37 qui déplace quelqu'un ou le rend muet ; la 38 la limite
+/// de pokes ; la 39 la pause des jeux. Le serveur n'envoie à un client que ce qu'il comprend, et un
+/// client refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Minutes d'inactivité avant que la flamme de quelqu'un s'endorme.
 pub const SLEEP_MINUTES: u64 = 5;
@@ -69,6 +69,10 @@ pub const MAX_REACTION_BYTES: usize = 32;
 /// Nombre de voix proposées pour lire le message d'un poke : 1 féminine,
 /// 2 masculine, 3 grave, 4 aiguë. 0 = le message n'est pas lu.
 pub const POKE_VOICES: u8 = 4;
+/// Pokes par minute que chacun peut recevoir d'une même personne, tant que le
+/// serveur n'a rien réglé, et la plus grande limite possible.
+pub const POKES_PER_MINUTE: u16 = 5;
+pub const MOST_POKES: u16 = 60;
 /// Début du billet d'une demande d'ami envoyée sans serveur commun :
 /// `ami:<clé de rendez-vous de l'expéditeur>`.
 pub const FRIEND_TICKET: &str = "ami:";
@@ -1360,6 +1364,13 @@ pub enum ClientMsg {
     SetWhisperAway {
         identity: String,
     },
+    // ---- Protocole 38 ----
+    /// Limite de pokes du serveur : combien chacun peut en recevoir par minute
+    /// d'une même personne (0 = sans limite) (administrateur).
+    SetPokeLimit(u16),
+    /// La mienne, qui passe avant celle du serveur, plus basse ou plus haute
+    /// (0 = sans limite). Rien : celle du serveur.
+    LimitPokes(Option<u16>),
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1712,6 +1723,9 @@ pub enum ServerMsg {
         by: String,
         on: bool,
     },
+    // ---- Protocole 38 ----
+    /// Limite de pokes du serveur (voir `ClientMsg::SetPokeLimit`).
+    PokeLimit(u16),
     // ---- Protocole 39 ----
     /// La pause de la partie de mon canal. Vient juste avant chaque table.
     Recess(games::Recess),

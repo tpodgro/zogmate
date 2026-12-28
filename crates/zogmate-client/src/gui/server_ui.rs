@@ -3,6 +3,7 @@
 use super::chat::BannerEdit;
 use super::form::{self, Btn, Foot, Page, Section};
 use super::i18n::{self, tr};
+use super::prefs::POKE_LIMITS;
 use super::rules::{self, Extra};
 use super::theme::{self, bold, pal};
 use super::{App, ServerView, emoji, extras, fmt_time, icons, look};
@@ -443,6 +444,11 @@ impl App {
                 let minutes = if on { new.kick_minutes } else { 0 };
                 self.send(ClientMsg::SetIdleKick(minutes));
             }
+            if new.pokes != old.pokes
+                && let Some(limit) = new.pokes
+            {
+                self.send(ClientMsg::SetPokeLimit(limit));
+            }
         }
         if new.rights != old.rights {
             let list = new.rights.iter().map(|(k, r)| (*k, *r)).collect();
@@ -567,6 +573,23 @@ impl App {
                         &sizes,
                     );
                 });
+                if let Some(pokes) = &mut now.extra.pokes {
+                    ui.add_space(12.0);
+                    form::group(ui, tr("Pokes"), |ui| {
+                        let own = pokes.to_string();
+                        let mut limits = POKE_LIMITS.map(|(n, label)| (n, tr(label))).to_vec();
+                        if !limits.iter().any(|(n, _)| n == pokes) {
+                            limits.push((*pokes, own.as_str()));
+                        }
+                        let label = tr("Pokes par minute, au plus");
+                        let hint = tr("D'une personne à une autre");
+                        form::pick(ui, label, hint, pokes, &limits);
+                    });
+                    form::note(
+                        ui,
+                        tr("Chacun peut choisir une autre limite pour les pokes qu'il reçoit."),
+                    );
+                }
             }
             IDLE => {
                 let x = &mut now.extra;
