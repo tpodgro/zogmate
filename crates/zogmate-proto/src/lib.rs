@@ -34,8 +34,9 @@ pub const PROTOCOL_VERSION: u32 = 36;
 /// personnes endormies ; la 30 les jeux d'un canal ; la 31 les canaux privés ; la 32 l'animation
 /// de qui se fait poker, la force d'entrée des rôles et la protection des canaux ; la 33 les
 /// réactions pendant les jeux ; la 34 les recaves et le cashgame au poker ; la 35 le jeu « Qui a
-/// soufflé ? » ; la 36 les bots. Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un
-/// serveur plus ancien se reconnecte avec la version d'avant.
+/// soufflé ? » ; la 36 les bots, et les chuchotements réglés canal par canal, ou vers quelqu'un
+/// qu'on ne voit pas. Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé
+/// par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Minutes d'inactivité avant que la flamme de quelqu'un s'endorme.
 pub const SLEEP_MINUTES: u64 = 5;
@@ -449,7 +450,8 @@ pub fn sanitize_custom_roles(roles: Vec<CustomRole>) -> Vec<CustomRole> {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ChannelRule {
     pub channel: ChannelId,
-    /// « Ne pas déranger » : seules les personnes du canal peuvent se poker.
+    /// « Ne pas déranger » : seules les personnes du canal peuvent se poker et
+    /// se chuchoter.
     pub quiet: bool,
     /// Verrouillé : seuls ces rôles (et les administrateurs) peuvent entrer.
     pub lock: Option<Vec<RoleKey>>,
@@ -1342,6 +1344,16 @@ pub enum ClientMsg {
     RemoveBot {
         identity: String,
     },
+    /// Permet ou non de chuchoter, d'un autre canal, aux personnes de celui-ci.
+    SetChannelWhispers {
+        channel: ChannelId,
+        allowed: bool,
+    },
+    /// `SetWhisper` pour quelqu'un que je ne vois pas : absent, ou dans un canal
+    /// privé. La réponse, `WhisperAway`, est la même dans les deux cas.
+    SetWhisperAway {
+        identity: String,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1669,6 +1681,14 @@ pub enum ServerMsg {
     BotToken {
         identity: String,
         token: String,
+    },
+    /// Canaux où l'on ne peut pas chuchoter d'un autre canal (liste complète, sans
+    /// ceux qui sont seulement « Ne pas déranger »).
+    NoWhispers(Vec<ChannelId>),
+    /// Réponse à `SetWhisperAway` : ma voix peut partir. Ne dit pas si cette
+    /// personne est là, ni si elle l'entendra.
+    WhisperAway {
+        identity: String,
     },
 }
 

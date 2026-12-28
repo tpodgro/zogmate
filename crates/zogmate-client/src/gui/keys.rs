@@ -363,9 +363,16 @@ impl App {
                     .clients
                     .values()
                     .find(|c| c.identity == k.identity && c.id != v.me);
-                // Absente : la touche coupe le micro, au lieu de laisser partir
-                // au canal ce qui ne lui était pas destiné.
-                keys.push((k.key, there.map_or(audio::NOBODY, |c| c.id)));
+                // Qu'on ne voit pas : peut-être dans un canal privé, seul le
+                // serveur le sait. Un serveur plus ancien ne sait pas faire : la
+                // touche coupe le micro, au lieu de laisser partir au canal ce qui
+                // ne lui était pas destiné.
+                let id = match there {
+                    Some(c) => c.id,
+                    None if v.no_whispers.is_some() => self.controls.whisper.away(&k.identity),
+                    None => audio::NOBODY,
+                };
+                keys.push((k.key, id));
             }
         }
         let shared = &self.keys.shared;

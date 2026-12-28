@@ -1352,6 +1352,8 @@ struct Room {
     banner: BannerEdit,
     rule: ChannelRule,
     hidden: bool,
+    /// Peut-on y chuchoter d'un autre canal ? `None` : le serveur ne sait pas.
+    whispers: Option<bool>,
     /// Protection du canal, si le serveur la connaît.
     guard: Option<u8>,
     silence: ChannelSilence,
@@ -1387,6 +1389,7 @@ impl App {
             banner: BannerEdit::new(custom.and_then(|c| c.banner.as_ref())),
             rule: v.rule(channel),
             hidden: v.hides(channel),
+            whispers: v.no_whispers.as_ref().map(|n| !n.contains(&channel)),
             guard: v.guards.is_some().then(|| v.guard(channel)),
             silence: v.silence(channel),
             open: v.open_channels.contains(&channel),
@@ -1546,6 +1549,11 @@ impl App {
         {
             self.send(ClientMsg::SetChannelGuard { channel, guard });
         }
+        if new.whispers != old.whispers
+            && let Some(allowed) = new.whispers
+        {
+            self.send(ClientMsg::SetChannelWhispers { channel, allowed });
+        }
         if new.silence != old.silence {
             self.send(ClientMsg::SetChannelSilence(new.silence));
         }
@@ -1659,8 +1667,18 @@ impl App {
                         ui,
                         &mut now.rule.quiet,
                         tr("Ne pas déranger"),
-                        tr(rules::NO_POKE_HERE),
+                        v.quiet_tip(),
                     );
+                    // « Ne pas déranger » les refuse déjà.
+                    if let Some(whispers) = &mut now.whispers
+                        && !now.text_only
+                        && !now.rule.quiet
+                    {
+                        let hint = tr(
+                            "Depuis un autre canal, on peut chuchoter aux personnes de celui-ci, même s'il est privé. Celui qui chuchote n'apprend pas si elles sont là.",
+                        );
+                        form::toggle(ui, whispers, tr("Chuchotements"), hint);
+                    }
                     form::toggle(
                         ui,
                         &mut now.silence.text,

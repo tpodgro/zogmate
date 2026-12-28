@@ -82,6 +82,9 @@ const WHISPER_HOLD: usize = 11;
 /// Une touche pour chuchoter est tenue, mais il n'y a personne au bout : le
 /// micro se tait.
 pub const NOBODY: ClientId = ClientId::MAX;
+/// À partir d'ici, des numéros que cette application donne aux personnes qu'on ne
+/// voit pas sur le serveur (voir [`Whisper::away`]).
+const AWAY: ClientId = 0xF000_0000;
 
 /// Chuchotement en cours. Le serveur doit savoir à qui il va avant que la voix
 /// parte : sinon ses premiers mots iraient à la personne d'avant.
@@ -96,9 +99,30 @@ pub struct Whisper {
     pending: AtomicU32,
     /// Dernière personne qui m'a chuchoté.
     last_in: AtomicU32,
+    /// Identités des personnes qu'on ne voit pas ici : absentes, ou dans un canal
+    /// privé. Leur rang, après [`AWAY`], leur sert de numéro.
+    away: Mutex<Vec<String>>,
 }
 
 impl Whisper {
+    /// Numéro de quelqu'un qu'on ne voit pas. Le serveur ne dit pas s'il est là.
+    pub fn away(&self, identity: &str) -> ClientId {
+        let Ok(mut all) = self.away.lock() else {
+            return NOBODY;
+        };
+        let rank = all.iter().position(|i| i == identity).unwrap_or_else(|| {
+            all.push(identity.into());
+            all.len() - 1
+        });
+        AWAY + rank as ClientId
+    }
+
+    /// L'identité derrière un numéro donné par [`Self::away`].
+    pub fn away_identity(&self, id: ClientId) -> Option<String> {
+        let rank = id.checked_sub(AWAY)? as usize;
+        self.away.lock().ok()?.get(rank).cloned()
+    }
+
     pub fn want(&self, target: ClientId) {
         self.want.store(target, Ordering::Relaxed);
     }
@@ -115,7 +139,8 @@ impl Whisper {
 
     /// Note une demande au serveur. Faux si elle est inutile.
     pub(crate) fn ask(&self, target: ClientId) -> bool {
-        if self.asked.swap(target, Ordering::Relaxed) == target {
+        // Quelqu'un qu'on ne voit pas a pu arriver depuis : on redemande.
+        if self.asked.swap(target, Ordering::Relaxed) == target && target < AWAY {
             return false;
         }
         self.pending.fetch_add(1, Ordering::Relaxed);

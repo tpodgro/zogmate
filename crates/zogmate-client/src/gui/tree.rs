@@ -482,6 +482,9 @@ impl<'a> Tree<'a> {
         if v.quiet(ch.id) {
             hint.push('\n');
             hint.push_str(tr("Ne pas déranger : pas de poke venu d'un autre canal"));
+        } else if v.no_whispers.as_ref().is_some_and(|n| n.contains(&ch.id)) {
+            hint.push('\n');
+            hint.push_str(tr("Pas de chuchotements venus d'un autre canal"));
         }
         if silence.text {
             hint.push('\n');

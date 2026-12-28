@@ -387,6 +387,9 @@ struct ServerView {
     /// Canaux privés, si le serveur connaît le protocole 31 : ceux qui ne peuvent
     /// pas y entrer ne les voient pas.
     hidden: Option<HashSet<ChannelId>>,
+    /// Canaux où l'on ne chuchote pas de l'extérieur. `None` : le serveur ne sait
+    /// pas régler les chuchotements.
+    no_whispers: Option<HashSet<ChannelId>>,
     /// Protection des canaux, si le serveur la connaît (protocole 32).
     guards: Option<HashMap<ChannelId, u8>>,
     /// Force d'entrée des rôles.
@@ -1522,6 +1525,7 @@ impl App {
                 role_keys: HashMap::new(),
                 channel_rules: HashMap::new(),
                 hidden: None,
+                no_whispers: None,
                 guards: None,
                 entry_powers: HashMap::new(),
                 afk: (0, None),
@@ -1678,7 +1682,8 @@ impl App {
             | ServerMsg::ChannelAbout { .. }
             | ServerMsg::Described { .. }
             | ServerMsg::Retired1
-            | ServerMsg::WhisperTo { .. } => {}
+            | ServerMsg::WhisperTo { .. }
+            | ServerMsg::WhisperAway { .. } => {}
             ServerMsg::CustomRoles(roles) => v.custom_roles = roles,
             ServerMsg::RoleKeys(keys) => v.role_keys.extend(keys),
             ServerMsg::Viewers { sharer, viewers } => {
@@ -1821,6 +1826,7 @@ impl App {
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
             ServerMsg::ChannelGuards(list) => v.guards = Some(list.into_iter().collect()),
             ServerMsg::EntryPowers(list) => v.entry_powers = list.into_iter().collect(),
+            ServerMsg::NoWhispers(list) => v.no_whispers = Some(list.into_iter().collect()),
             ServerMsg::HiddenChannels(list) => v.hidden = Some(list.into_iter().collect()),
             ServerMsg::Asleep(list) => v.asleep = list.into_iter().collect(),
             ServerMsg::Rejected { reason } => toast = Some((reason, true)),
@@ -3726,11 +3732,27 @@ impl App {
                 let status = self.view.as_ref().map(|v| {
                     let held = self.controls.whisper.target();
                     let person = held.and_then(|id| v.clients.get(&id));
+                    let active = self.controls.whispering.load(Ordering::Relaxed);
+                    let away = held.and_then(|id| self.controls.whisper.away_identity(id));
+                    // Ce que dit la ligne, et si ma voix part.
+                    let whisper = if held == Some(audio::NOBODY) {
+                        let text = tr("Personne au bout de cette touche : rien ne part");
+                        Some((text.to_string(), false))
+                    } else if let Some(identity) = away {
+                        let mut keys = self.settings.whisper_keys.iter();
+                        let key = keys.find(|k| k.identity == identity);
+                        let name = key.map_or("?", |k| k.name.as_str());
+                        let text = tf!("{} n'apparaît pas ici, mais t'entend peut-être", name);
+                        Some((text, active))
+                    } else {
+                        person.map(|c| match v.no_whisper(c) {
+                            Some(why) => (why, false),
+                            None if active => (tf!("Tu chuchotes à {}", c.nickname), true),
+                            None => (tf!("Chuchoter à {}", c.nickname), false),
+                        })
+                    };
                     (
-                        match held {
-                            Some(audio::NOBODY) => Some(None),
-                            _ => person.map(|c| Some(c.nickname.clone())),
-                        },
+                        whisper,
                         v.listening.get(&v.me).map(|ch| v.channel_name(*ch)),
                     )
                 });
@@ -3745,7 +3767,7 @@ impl App {
                                 .inner_margin(egui::Margin::symmetric(10, 6)),
                         )
                         .show_inside(ui, |ui| {
-                            if let Some(name) = whisper {
+                            if let Some((text, active)) = whisper {
                                 ui.horizontal(|ui| {
                                     ui.label(icons::text_sized(
                                         icons::WHISPER,
@@ -3753,15 +3775,6 @@ impl App {
                                         13.5,
                                         Some(p.accent),
                                     ));
-                                    let active = self.controls.whispering.load(Ordering::Relaxed);
-                                    let text = match name {
-                                        None => {
-                                            tr("Personne au bout de cette touche : rien ne part")
-                                                .to_string()
-                                        }
-                                        Some(n) if active => tf!("Tu chuchotes à {}", n),
-                                        Some(n) => tf!("Chuchoter à {}", n),
-                                    };
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(text).size(14.0).color(if active {
