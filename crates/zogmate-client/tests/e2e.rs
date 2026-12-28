@@ -6489,3 +6489,72 @@ fn a_bot_learns_nothing_of_a_private_channel() {
         assert_eq!(bot.until("ok").await.0["ref"], 2);
     });
 }
+
+/// Un mot de passe posé sur un canal ne ferme que lui : un modérateur n'apprend
+/// rien de neuf sur les autres.
+#[test]
+fn a_password_closes_only_its_channel() {
+    let srv = server("cadenas", |_| {});
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    for name in ["01", "Private"] {
+        alice.s.msg(ClientMsg::CreateChannel {
+            parent: None,
+            name: name.into(),
+            password: None,
+            permanent: true,
+        });
+    }
+    let named = |name: &'static str| {
+        hear(&alice, name, move |m| match m {
+            ServerMsg::ChannelCreated(c) if c.name == name => Some(c.id),
+            _ => None,
+        })
+    };
+    let (open, private) = (named("01"), named("Private"));
+    let mia = join(&srv, "Mia");
+    set_role(&alice, &mia, Role::Moderator);
+    alice.s.msg(ClientMsg::EditChannel {
+        channel: private,
+        name: "Private".into(),
+        topic: String::new(),
+        password: Some("secret".into()),
+        keep_password: false,
+        max_clients: None,
+    });
+    say(&alice, "fini");
+    // Tout ce que la modératrice reçoit jusqu'au message qui suit.
+    let mut changed = Vec::new();
+    hear(&mia, "la suite", |m| match m {
+        ServerMsg::ChannelUpdated(c) => {
+            changed.push((c.id, c.has_password));
+            None
+        }
+        ServerMsg::ChannelRules(r) => {
+            assert!(r.iter().all(|r| r.channel != open || r.lock.is_none()));
+            None
+        }
+        ServerMsg::ChannelAccesses(a) => {
+            assert!(a.iter().all(|a| a.channel != open));
+            None
+        }
+        ServerMsg::Chat(m) if m.text == "fini" => Some(()),
+        _ => None,
+    });
+    assert_eq!(changed, [(private, true)]);
+    // Elle entre dans « 01 » sans rien donner.
+    mia.s.msg(ClientMsg::JoinChannel {
+        channel: open,
+        password: None,
+    });
+    hear(&mia, "arrivée", |m| match m {
+        ServerMsg::ClientMoved { id, channel } if id == mia.me && channel == open => Some(()),
+        _ => None,
+    });
+    // Et le canal protégé, lui, l'arrête.
+    mia.s.msg(ClientMsg::JoinChannel {
+        channel: private,
+        password: None,
+    });
+    refusal(&mia);
+}

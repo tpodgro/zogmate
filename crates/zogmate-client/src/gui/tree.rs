@@ -436,12 +436,12 @@ impl<'a> Tree<'a> {
         if ch.has_password {
             mark(icons::LOCK, p.dim);
         }
-        let locked = v.lock(ch.id).is_some() || v.locked_out(ch.id);
+        // Le cadenas parle du canal, pas de mon rôle : un rôle qui n'entre nulle
+        // part en mettrait sur des canaux ouverts à tous.
+        let shut = v.locked_out(ch.id);
+        let locked = v.lock(ch.id).is_some() || v.banned_from(ch.id);
         if locked {
-            mark(
-                icons::LOCKED,
-                if v.locked_out(ch.id) { p.red } else { p.gold },
-            );
+            mark(icons::LOCKED, if shut { p.red } else { p.gold });
         }
         if v.quiet(ch.id) {
             mark(icons::QUIET, p.dim);
@@ -486,10 +486,14 @@ impl<'a> Tree<'a> {
                 "Écoute ouverte : clic droit pour l'écouter sans y entrer",
             ));
         }
-        if locked {
+        if ch.has_password {
             hint.push('\n');
-            hint.push_str(if v.locked_out(ch.id) {
-                tr("Canal privé : tu n'as pas le droit d'y entrer")
+            hint.push_str(tr("Protégé par un mot de passe"));
+        }
+        if locked || shut {
+            hint.push('\n');
+            hint.push_str(if shut {
+                v.why_locked_out(ch.id)
             } else if v.hides(ch.id) {
                 tr("Canal privé : les autres ne le voient pas, ni ceux qui y sont")
             } else {

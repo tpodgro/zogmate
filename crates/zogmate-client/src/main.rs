@@ -4333,7 +4333,8 @@ impl App {
                 }
                 self.chat.cancel_click();
                 if v.locked_out(ch) {
-                    self.toast(tr(rules::LOCKED), true);
+                    let why = v.why_locked_out(ch);
+                    self.toast(why, true);
                     return;
                 }
                 if self.needs_password(ch) {
