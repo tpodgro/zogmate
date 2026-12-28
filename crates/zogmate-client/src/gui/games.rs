@@ -350,6 +350,16 @@ impl App {
         }
     }
 
+    /// Suis-je assis à une partie commencée ?
+    pub(super) fn in_game(&self) -> bool {
+        let Some(v) = &self.view else { return false };
+        v.game_in(v.my_channel()).is_some_and(|b| b.running)
+            && self.play.table.as_ref().is_some_and(|t| {
+                t.channel == v.my_channel()
+                    && t.seats.iter().any(|s| s.identity == self.my_identity)
+            })
+    }
+
     /// Peut-on proposer un jeu dans mon canal ?
     pub(super) fn may_play(&self) -> bool {
         let Some(v) = &self.view else { return false };

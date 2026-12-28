@@ -84,6 +84,11 @@ pub(super) struct UpdateUi {
     note: Option<(String, bool)>,
     /// Demandée depuis l'icône : la réponse s'affiche en bulle.
     asked: bool,
+    /// Demandée d'un clic : la version trouvée s'installe et Zogmate redémarre,
+    /// sans rien demander de plus.
+    go: bool,
+    /// Le bouton des réglages vient d'être cliqué.
+    clicked: bool,
     /// Ce que le Store propose d'installer.
     offer: Option<Arc<Offer>>,
     /// La version que le Store est en train d'installer.
@@ -119,6 +124,8 @@ impl Default for UpdateUi {
             snoozed: None,
             note: None,
             asked: false,
+            go: false,
+            clicked: false,
             offer: None,
             trying: None,
             opened: Instant::now(),
@@ -235,27 +242,75 @@ impl App {
             u.quiet = true;
             u.download(release, ctx);
         }
+        if std::mem::take(&mut self.updates.clicked) {
+            self.update_go(ctx);
+        }
+        self.update_go_on(ctx);
         self.update_countdown(ctx);
         self.ui_update_banner(ctx);
     }
 
     /// « Rechercher une mise à jour », depuis l'icône près de l'horloge.
     pub(super) fn update_asked(&mut self, ctx: &egui::Context) {
+        self.update_go(ctx);
+        let u = &mut self.updates;
+        // Ailleurs, un bandeau dit déjà où on en est.
+        if u.checking {
+            u.asked = true;
+            self.toast(tr("Recherche de mises à jour…").to_string(), false);
+        }
+    }
+
+    /// Un clic suffit : cherche, télécharge, installe et redémarre.
+    fn update_go(&mut self, ctx: &egui::Context) {
         let u = &mut self.updates;
         u.later = false;
         u.snoozed = None;
-        let text = match &u.state {
-            State::Downloading(r, _) => tf!("Téléchargement de Zogmate {}…", r.version),
-            // Le bandeau ou l'avertissement est déjà à l'écran.
-            State::Ready(..) | State::Installing => return,
-            _ => {
-                u.note = None;
-                u.asked = true;
-                u.check(ctx, self.settings.auto_update);
-                tr("Recherche de mises à jour…").to_string()
+        if matches!(u.state, State::Installing) {
+            return;
+        }
+        u.go = true;
+        // Une version connue est peut-être déjà dépassée : on redemande.
+        if !matches!(u.state, State::Downloading(..) | State::Ready(..)) {
+            u.note = None;
+            // Le clic vaut accord, même si les mises à jour automatiques sont
+            // coupées dans Zogmate.
+            u.check(ctx, true);
+        }
+    }
+
+    /// Après le clic, enchaîne chaque étape dès que la précédente est finie. Si
+    /// redémarrer coupait quelque chose, le bandeau prend la suite : il attend la
+    /// fin, ou un second clic.
+    fn update_go_on(&mut self, ctx: &egui::Context) {
+        if !self.updates.go || self.updates.checking {
+            return;
+        }
+        let disturbs = self.update_would_interrupt();
+        let u = &mut self.updates;
+        let (kind, store) = (u.kind, u.kind == Kind::Store);
+        match &u.state {
+            State::Available(r) if kind == Kind::Installed && r.installer.is_some() => {
+                let release = r.clone();
+                u.quiet = true;
+                u.download(release, ctx);
             }
-        };
-        self.toast(text, false);
+            State::Downloading(..) => {}
+            State::Ready(..) => {
+                u.go = false;
+                if !disturbs {
+                    self.install_ready(ctx);
+                }
+            }
+            // Windows veut un accord : sa fenêtre s'ouvre tout de suite.
+            State::Available(_) if store => {
+                u.go = false;
+                if !disturbs {
+                    self.install_by_asking(ctx);
+                }
+            }
+            _ => u.go = false,
+        }
     }
 
     /// Suit la vérification et le téléchargement en cours.
@@ -270,10 +325,13 @@ impl App {
                         Ok(Some(release)) => {
                             u.note =
                                 Some((tf!("Zogmate {} est disponible.", release.version), false));
-                            if !matches!(&u.state, State::Available(r) | State::Failed(r, _) if *r == release)
+                            if u.go
+                                || !matches!(&u.state, State::Available(r) | State::Failed(r, _) if *r == release)
                             {
                                 u.state = State::Available(release);
                             }
+                            // Le bandeau répond à la place de la bulle.
+                            u.asked = false;
                         }
                         Ok(None) => {
                             u.note = Some((tr("Zogmate est à jour.").to_string(), false));
@@ -342,11 +400,14 @@ impl App {
                         };
                         u.note = Some((tf!("{} est disponible.", named(&release)), false));
                         u.offer = Some(Arc::new(offer));
-                        if downloaded && attempt(&release) != self.settings.update_tried {
-                            // L'avertissement répond à la place de la bulle.
-                            u.asked = false;
+                        // Le bandeau ou l'avertissement répond à la place de la
+                        // bulle.
+                        u.asked = false;
+                        let tried = attempt(&release) == self.settings.update_tried;
+                        if downloaded && (u.go || !tried) {
                             u.state = State::Ready(release, Package::Store);
-                        } else if !matches!(&u.state, State::Failed(r, _) if *r == release) {
+                        } else if u.go || !matches!(&u.state, State::Failed(r, _) if *r == release)
+                        {
                             u.state = State::Available(release);
                         }
                     }
@@ -437,7 +498,7 @@ impl App {
         let hidden = match &u.state {
             State::Idle => true,
             State::Available(_) => u.later,
-            State::Downloading(..) => u.quiet,
+            State::Downloading(..) => u.quiet && !u.go,
             // L'avertissement est à l'écran, ou remis à plus tard.
             State::Ready(..) => u.restart_at.is_some() || u.snoozed.is_some() || u.too_soon(),
             _ => false,
@@ -606,20 +667,28 @@ impl App {
         }
     }
 
-    /// Redémarrer maintenant interromprait quelque chose.
+    /// Redémarrer maintenant interromprait quelque chose, ou tomberait mal pour
+    /// une mise à jour que personne n'a demandée.
     fn update_would_disturb(&self) -> bool {
+        let editing = self.desk.is_some() || self.room.is_some() || self.calibrate.is_some();
+        self.update_would_interrupt()
+            || editing
+            || !matches!(self.dialog, super::Dialog::None)
+            || zogmate_client::front::busy()
+    }
+
+    /// Redémarrer couperait un partage, un appel, une partie, un envoi ou mon
+    /// serveur. Être en vocal ne compte pas : on revient dans le même canal.
+    fn update_would_interrupt(&self) -> bool {
         let sharing = self.view.as_ref().is_some_and(|v| v.sharing);
         let writing = !self.chat_input.trim().is_empty();
-        let editing = self.desk.is_some() || self.room.is_some() || self.calibrate.is_some();
         sharing
             || writing
-            || editing
             || self.in_call()
+            || self.in_game()
             || !self.transfers.is_empty()
-            || !matches!(self.dialog, super::Dialog::None)
             // Mon serveur s'arrêterait pour tout le monde.
             || self.hostings.iter().any(|h| h.active())
-            || zogmate_client::front::busy()
     }
 
     /// Mise à jour prête : lance le compte à rebours quand c'est le moment.
@@ -851,9 +920,8 @@ pub(super) fn settings_section(
             .add_enabled(!u.checking, egui::Button::new(tr("Vérifier maintenant")))
             .clicked()
         {
-            u.later = false;
-            u.note = None;
-            u.check(ui.ctx(), *auto);
+            u.clicked = true;
+            ui.ctx().request_repaint();
         }
         if u.checking {
             ui.spinner();
@@ -861,5 +929,11 @@ pub(super) fn settings_section(
             ui.label(RichText::new(text).color(if *error { p.red } else { p.green }));
         }
     });
+    if u.kind != Kind::Manual {
+        form::note(
+            ui,
+            tr("S'il y en a une, Zogmate l'installe tout de suite et redémarre."),
+        );
+    }
     changed
 }
