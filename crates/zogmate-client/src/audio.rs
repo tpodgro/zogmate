@@ -234,7 +234,7 @@ pub struct Controls {
     sfx: Mutex<Vec<Playing>>,
     sfx_bank: crate::sounds::SoundBank,
     /// Les bruitages des jeux : voulus ou non, et ceux déjà calculés.
-    /// Volume des bruitages des jeux, par-dessus celui des sons. À zéro, coupés.
+    /// Volume des bruitages des jeux, à part de celui des sons. À zéro, coupés.
     effects_volume_bits: AtomicU32,
     effects: Mutex<Effects>,
     /// Voix qui dit les notifications, s'il y en a une.
