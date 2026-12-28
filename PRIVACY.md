@@ -22,6 +22,11 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   code du nom, dans la table de hachage distribuée publique Mainline. Les
   machines de ce réseau voient l'adresse IP qui dépose l'annonce, comme tout
   pair d'un réseau pair à pair, mais ne peuvent pas lire son contenu.
+- **Activité publique d'un serveur** (désactivée par défaut) : la personne qui
+  héberge un serveur peut le montrer sur un site web. N'importe qui voit alors ses
+  canaux et, pour chaque personne connectée, son pseudo, son rôle, sa couleur, son
+  temps de connexion et son état (micro, son, partage d'écran, inactivité). Jamais les canaux privés ni ceux qui s'y
+  trouvent, les messages, les identités ou les adresses IP.
 - **Appels directs** (désactivables dans les réglages) : l'adresse de ton
   salon privé est déposée de la même façon, chiffrée avec une clé connue de
   tes seuls amis. Un appel va directement de ta machine à celle de ton

@@ -73,6 +73,12 @@ upload_files = true
 share_screen = true
 create_channels = true
 
+# API publique : avec « true », n'importe qui peut lire, sans mot de passe, les
+# canaux et les pseudos des personnes connectées à https://adresse:9987/api/v1/server,
+# par exemple pour les afficher sur un site. Les canaux privés n'y sont jamais.
+[api]
+public = false
+
 # Canaux permanents. Le premier est le canal d'arrivée.
 [[channels]]
 name = "Accueil"

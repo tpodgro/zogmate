@@ -25,6 +25,7 @@ use zogmate_proto::{
     sanitize_name,
 };
 
+mod overview;
 mod veil;
 
 /// File d'envoi bornée par client : un client trop lent est déconnecté au

@@ -56,6 +56,8 @@ pub struct Config {
     pub data_dir: String,
     /// Ce que les simples membres ont le droit de faire.
     pub permissions: MemberPermissions,
+    /// Ce que le serveur montre à d'autres programmes.
+    pub api: ApiConfig,
     /// Canaux permanents. Le premier est le canal par défaut.
     pub channels: Vec<ChannelConfig>,
 }
@@ -66,6 +68,15 @@ pub struct MemberPermissions {
     pub upload_files: bool,
     pub share_screen: bool,
     pub create_channels: bool,
+}
+
+/// Accès au serveur pour d'autres programmes (voir [`crate::api`]).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ApiConfig {
+    /// Montre à tous, sans mot de passe, les canaux et les personnes connectées
+    /// (`/api/v1/server`), pour les afficher sur un site.
+    pub public: bool,
 }
 
 impl Default for MemberPermissions {
@@ -142,6 +153,7 @@ impl Default for Config {
             trusted_gateways: crate::visitor::OFFICIAL_GATEWAYS.map(String::from).to_vec(),
             data_dir: "zogmate-data".into(),
             permissions: MemberPermissions::default(),
+            api: ApiConfig::default(),
             channels: vec![
                 ChannelConfig::new("Accueil", None),
                 ChannelConfig::new("Discussion", None),
@@ -169,6 +181,8 @@ const HEADER: &str = "\
 #   twitch_lookup = true            signale les chaînes Twitch en direct
 #   history_size = 2000             messages gardés par canal
 #   backups = 7                     sauvegardes quotidiennes gardées, 0 = aucune
+#
+#   [api] public = true             montre canaux et connectés à tous, pour un site web
 #
 # Un canal peut avoir : topic, parent (nom d'un canal déclaré avant),
 # password, max_clients, open_listen (écoute ouverte), text_only (canal textuel).
