@@ -470,8 +470,13 @@ l'extérieur. Zogmate s'en occupe seul : il ouvre le port si la box l'accepte,
 utilise l'IPv6 s'il y en a, et sinon **perce** un passage. L'application qui
 appelle laisse un mot chiffré à l'autre dans l'annuaire, et les deux s'envoient
 des paquets au même moment : chaque box croit recevoir une réponse et laisse
-passer. Dans ce dernier cas, l'appel met jusqu'à 45 secondes à sonner, et les
-deux applications doivent être à jour.
+passer. Les applications de deux amis en ligne gardent ce passage ouvert à
+l'avance, donc l'appel sonne aussitôt. Juste après le démarrage, le temps de
+l'ouvrir, il peut encore mettre jusqu'à 45 secondes.
+
+Il n'y a jamais qu'un appel entre deux amis. Si vous vous appelez en même
+temps, vous arrivez dans le même ; raccrocher avant la réponse arrête la
+sonnerie chez l'autre. Les deux applications doivent être à jour.
 
 Pas besoin de s'être déjà croisés sur un serveur. Copie ton **code ami** (en
 bas de ta liste d'amis), envoie-le ; l'autre le colle dans « Ajouter », tu

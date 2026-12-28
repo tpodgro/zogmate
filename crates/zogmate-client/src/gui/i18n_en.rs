@@ -268,6 +268,7 @@ pub static EN: &[(&str, &str)] = &[
     ("{} : {}", "{}: {}"),
     ("Appels directs indisponibles. {}", "Direct calls unavailable. {}"),
     ("Invitation envoyée à {}…", "Invite sent to {}…"),
+    ("{} ne répond pas.", "{} is not answering."),
     ("Appel de {}…", "Calling {}…"),
     ("Répondre te fait quitter le serveur actuel.", "Answering makes you leave the current server."),
     ("Appel direct, chiffré de bout en bout.", "Direct call, end-to-end encrypted."),

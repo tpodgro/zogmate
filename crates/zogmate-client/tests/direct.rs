@@ -146,11 +146,37 @@ fn a_call_goes_through_two_closed_routers() {
         assert_eq!(first.port(), from_alice.port());
 
         // Il répond par le même chemin, sans attendre.
-        let answer = net::connect_from(Some(from_bob), &rings[0].ticket, &bob.home);
+        let answer = net::connect_from(Some(from_bob.clone()), &rings[0].ticket, &bob.home);
         tokio::time::timeout(Duration::from_secs(3), answer)
             .await
             .expect("la box d'Alice s'est refermée")
             .unwrap();
+
+        // Amis tous les deux : le passage s'ouvre d'avance, et l'appel suivant
+        // aboutit aussitôt.
+        assert!(from_alice.near(&bob.identity).is_empty());
+        let one = |p: &Person| [(p.identity.clone(), p.key.clone())].into_iter().collect();
+        from_alice.set_friends(one(&bob));
+        from_bob.set_friends(one(&alice));
+        for _ in 0..450 {
+            if !from_alice.near(&bob.identity).is_empty()
+                && !from_bob.near(&alice.identity).is_empty()
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        for (from, to, home) in [
+            (&from_alice, &bob, &alice.home),
+            (&from_bob, &alice, &bob.home),
+        ] {
+            let target = format!("ami:{}:{}", to.key, to.identity);
+            let call = net::connect_from(Some(from.clone()), &target, home);
+            tokio::time::timeout(Duration::from_secs(1), call)
+                .await
+                .expect("passage entretenu trop lent")
+                .unwrap();
+        }
     });
     rt.shutdown_background();
     let _ = std::fs::remove_dir_all(&dir);

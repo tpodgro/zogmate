@@ -29,7 +29,9 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   interroge aussi deux serveurs STUN publics (`stun.l.google.com` et
   `stun.cloudflare.com`), qui voient ton adresse IP, rien d'autre. Si la box
   d'un ami bloque ton appel, ton adresse lui est laissée dans cette même table,
-  chiffrée avec sa clé.
+  chiffrée avec sa clé. Pour qu'un appel sonne aussitôt, ton application et
+  celles de tes amis en ligne s'envoient aussi un petit paquet toutes les
+  quinze secondes : ils peuvent donc voir ton adresse IP sans appel en cours.
 - **Mises à jour** (désactivables dans Réglages, Apparence) : au lancement
   puis toutes les six heures, l'application demande à GitHub
   (`api.github.com`) le numéro de la dernière version publiée. GitHub voit
