@@ -6001,6 +6001,11 @@ fn a_bot_answers_and_hears_only_its_share() {
         let id = ready["bot"]["id"].as_u64().unwrap() as ClientId;
         assert!(srv.server.is_bot(id));
         assert_eq!(srv.server.visible_count(), 2);
+        // L'API publique le montre sans le compter.
+        let seen = srv.server.overview();
+        let bots = seen.channels.iter().flat_map(|c| &c.members);
+        let bots: Vec<_> = bots.filter(|m| m.bot).map(|m| m.name.as_str()).collect();
+        assert_eq!((seen.online, bots), (2, vec!["Robot"]));
         // Tout le monde sait que c'en est un.
         hear(&bob, "badge", |m| match m {
             ServerMsg::BotIdentities(l) => (l == [identity.clone()]).then_some(()),

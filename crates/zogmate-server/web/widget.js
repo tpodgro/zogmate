@@ -58,6 +58,7 @@ button.row:hover { background: var(--l); }
 .channel > .row > .name { font-weight: 600; }
 .member { padding-left: 20px; }
 .away { opacity: .6; }
+.tag { padding: 0 5px; border: 1px solid var(--l); border-radius: 5px; font-size: .7em; font-weight: 700; }
 .n { margin-left: auto; padding-left: 8px; font-size: .85em; opacity: .75; font-variant-numeric: tabular-nums; }
 svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .turn { width: 12px; height: 12px; opacity: .7; }
@@ -121,7 +122,9 @@ svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; s
 
   /** Canaux ouverts ou repliés à la main. */
   const chosen = new Map();
-  const people = (c) => c.members.length + c.channels.reduce((n, s) => n + people(s), 0);
+  /** Les bots ne sont pas des personnes. */
+  const here = (c) => c.members.filter((m) => !m.bot).length;
+  const people = (c) => here(c) + c.channels.reduce((n, s) => n + people(s), 0);
 
   const memberRow = (m) => {
     const li = el("li", "member");
@@ -130,6 +133,7 @@ svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; s
     flame.style.color = m.color || m.role.color;
     row.append(flame, el("span", "name", m.name));
     row.title = m.away ? `${m.role.name} · ${T.away}` : m.role.name;
+    if (m.bot) row.append(el("span", "tag", "BOT"));
     if (m.sharing) row.append(icon("sharing", "", T.sharing));
     if (m.deafened) row.append(icon("deafened", "dim", T.deafened));
     else if (m.muted) row.append(icon("muted", "dim", T.muted));
@@ -146,7 +150,7 @@ svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; s
     if (c.topic) row.title = c.topic;
     if (c.password || c.locked) row.append(icon("lock", "dim", c.password ? T.password : T.locked));
     const n = people(c);
-    if (n || c.max_members) row.append(el("span", "n", c.max_members ? `${c.members.length}/${c.max_members}` : n));
+    if (n || c.max_members) row.append(el("span", "n", c.max_members ? `${here(c)}/${c.max_members}` : n));
     li.append(row);
     if (full) {
       const inside = el("ul");
