@@ -901,7 +901,16 @@ impl Settings {
     /// Mémorise un serveur (le plus récent en premier). Les favoris gardent
     /// leur place et ne sont jamais retirés automatiquement, même rejoints
     /// par une invitation écrite autrement que la leur.
-    pub fn remember_server(&mut self, address: &str, name: &str, password: Option<String>) {
+    ///
+    /// `joined` : la personne vient de le rejoindre, il entre dans les favoris.
+    /// Faux après une coupure : un serveur retiré exprès ne revient pas seul.
+    pub fn remember_server(
+        &mut self,
+        address: &str,
+        name: &str,
+        password: Option<String>,
+        joined: bool,
+    ) {
         self.last_server = address.into();
         let same = |b: &Bookmark| same_server(&b.address, address);
         let icon = self
@@ -936,7 +945,7 @@ impl Settings {
                 address: address.into(),
                 name: name.into(),
                 password,
-                favorite: false,
+                favorite: joined,
                 hosted: false,
                 icon,
                 folder: 0,
@@ -1399,7 +1408,7 @@ mod tests {
         double.icon = Some("image".into());
         s.servers.push(double);
 
-        s.remember_server("Nouveau#K7QF2M9XTB", "Nouveau", None);
+        s.remember_server("Nouveau#K7QF2M9XTB", "Nouveau", None, false);
         assert_eq!(s.servers.len(), 2);
         let b = &s.servers[0];
         assert_eq!(
@@ -1416,6 +1425,26 @@ mod tests {
         // Un autre code, ou une adresse, est un autre serveur.
         assert!(!same_server("Nouveau#K7QF2M9XTB", "Nouveau#K7QF2M9XTC"));
         assert!(!same_server("a.fr", "b.fr"));
+    }
+
+    /// Un serveur rejoint reste dans la barre. Retiré, il n'y revient que si
+    /// on le rejoint encore, pas après une simple coupure.
+    #[test]
+    fn a_joined_server_becomes_a_favorite_until_removed() {
+        let mut s = Settings::default();
+        s.set_favorite("a.fr", "a", true);
+        s.remember_server("b.fr", "b", None, true);
+        assert!(s.is_favorite("b.fr"));
+        // En dernier : l'ordre choisi ne bouge pas.
+        assert_eq!(s.servers[1].address, "b.fr");
+
+        s.set_favorite("b.fr", "b", false);
+        s.remember_server("b.fr", "b", None, false);
+        assert!(!s.is_favorite("b.fr"));
+        s.remember_server("a.fr", "a", None, true);
+        assert!(!s.is_favorite("b.fr"));
+        s.remember_server("b.fr", "b", None, true);
+        assert!(s.is_favorite("b.fr"));
     }
 
     #[test]

@@ -1468,7 +1468,10 @@ impl App {
                 || address.starts_with("appel:")
                 || Some(&address) == self.calls.local_address().as_ref();
             if !call {
-                self.settings.remember_server(&address, &server_name, pw);
+                // Revenu seul après une coupure : on ne l'a pas rejoint.
+                let joined = self.resume.is_none();
+                self.settings
+                    .remember_server(&address, &server_name, pw, joined);
                 self.settings.save();
             }
             if !rules.is_empty() {
