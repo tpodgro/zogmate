@@ -38,6 +38,8 @@ S'il a fuité, « Nouveau jeton » rend l'ancien inutilisable.
 - **Voix** : il n'entend rien et ne parle pas. Il apparaît, micro et son coupés, dans le
   canal d'arrivée ; `join` l'envoie ailleurs.
 - **Badge** : tout le monde voit « BOT » à côté de son nom.
+- **Fiche** : elle s'ouvre d'un clic sur le bot. `profile` y écrit un petit texte, par
+  exemple la liste de ses commandes.
 - **Limites** : 6 messages d'affilée, puis un par seconde. 50 bots par serveur.
 
 ## Le protocole
@@ -115,6 +117,7 @@ Ajoute un `ref` de ton choix pour recevoir `ok`, ou pour savoir quelle demande a
 | `poke` | `member`, `text` |
 | `create_channel` | `name`, `parent`, `permanent` (sinon il disparaît une fois quitté) |
 | `delete_channel` | `channel` |
+| `profile` | `about` : le texte de sa fiche, 190 caractères au plus (serveur plus récent que la 0.32.0) |
 
 ```json
 { "type": "send", "place": { "channel": 3 }, "text": "Bonjour !", "ref": 1 }

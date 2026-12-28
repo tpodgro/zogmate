@@ -6048,6 +6048,18 @@ fn a_bot_answers_and_hears_only_its_share() {
         let (event, _) = bot.until("message").await;
         assert_eq!(event["place"], json!({ "member": bob.me }));
 
+        // Sa fiche dit ce qu'il sait faire, à qui clique sur lui.
+        bot.ask(json!({ "type": "profile", "about": "!aide", "ref": "p" }))
+            .await;
+        assert_eq!(bot.until("ok").await.0["ref"], "p");
+        hear(&bob, "fiche du bot", |m| match m {
+            ServerMsg::Profiles(p) => p
+                .iter()
+                .any(|p| p.identity == identity && p.about == "!aide")
+                .then_some(()),
+            _ => None,
+        });
+
         // Ses droits sont ceux d'un membre, et une demande illisible ne le
         // déconnecte pas.
         bot.ask(json!({ "type": "kick", "member": bob.me, "ref": 1 }))
