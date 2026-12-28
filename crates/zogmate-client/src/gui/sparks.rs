@@ -1639,6 +1639,7 @@ impl App {
                     "Tes mises comptent jusqu'à ce qu'elles te reviennent. Baisser la limite vaut tout de suite, l'augmenter ou l'enlever attend demain.",
                 ),
             );
+            ui.add_space(8.0);
         });
         if let Some(limit) = chosen {
             self.click_sparks(Action::PlayLimit(limit));
