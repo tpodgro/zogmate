@@ -93,9 +93,9 @@ fetch('lobby/places.json').then((r) => r.json()).then((p) => { plans = p; relanc
 // La toile déborde de son cadre (`.bande` dans style.css) : aucun objet n'est coupé.
 const DEBORD = 1.24;
 const TROUPES = {
-  une: { feu: [0.5, 1.02], gens: [
-    ['Bord', '#e8b04a', [9, 7], '0,0,0,2', 0.7, 0.243, 0.19],
-    ['Braise', '#ff502b', [2, 3], '0,0,2', 0.175, 0.955, 0.36], ['Bleu', '#8fa3d9', [6, 2], '0,0,0,9,0,4', 0.79, 0.955, 0.33]] },
+  une: { feu: [0.5, 1.6], gens: [
+    ['Braise', '#8fa3d9', [2, 3], '0,0,2', 0.1, 0.985, 0.185, [0.19, 0.985, 0.3]], ['Bord', '#e8b04a', [9, 7], '0,0,0,2', 0.797, 0.985, 0.115, [0.5, 0.985, 0.22]],
+    ['Bleu', '#6db3a4', [6, 2], '0,0,0,9,0,4', 0.907, 0.985, 0.165, [0.78, 0.985, 0.28]]] },
   pied: { feu: [0.5, 0.9], gens: [
     ['P1', '#8fa3d9', [2, 1], '0,0,0,10', 0.13, 0.965, 0.17], ['P2', '#e8b04a', [5, 3], '0,0,3', 0.29, 0.965, 0.21], ['P3', '#d98fa6', [4, 2], '0,0,0,0,13', 0.46, 0.965, 0.25],
     ['P4', '#ff502b', [8, 7], '0,0,0,3', 0.64, 0.965, 0.27], ['P5', '#6db3a4', [3, 9], '0,0,0,0,0,8', 0.8, 0.965, 0.2], ['P6', '#d98fa6', [9, 4], '0,0,0,2', 0.925, 0.965, 0.15]] },
@@ -104,7 +104,7 @@ let souris = null, dernier = 0;
 addEventListener('pointermove', (ev) => { if (ev.pointerType === 'mouse') souris = [ev.clientX, ev.clientY]; }, { passive: true });
 const troupes = [...document.querySelectorAll('canvas[data-troupe]')].map((toile) => {
   const { feu, gens } = TROUPES[toile.dataset.troupe];
-  const t = { toile, feu, vue: false, pret: false, parleur: 0, fin: 0, gens: gens.map(([cle, color, [f, v], tenue, x, y, taille]) => ({ color, x, y, taille, form: flameForm(cle, joinShape(f, v), tenue), voix: 0, gx: 0, gy: 0.1, clin: 1 + chance() * 4 })) };
+  const t = { toile, feu, vue: false, pret: false, parleur: 0, fin: 0, gens: gens.map(([cle, color, [f, v], tenue, x, y, taille, etroit]) => ({ color, x, y, taille, large: [x, y, taille], etroit, form: flameForm(cle, joinShape(f, v), tenue), voix: 0, gx: 0, gy: 0.1, clin: 1 + chance() * 4 })) };
   new IntersectionObserver(([e]) => { t.vue = e.isIntersecting; animer(); }).observe(toile);
   new ResizeObserver(() => { t.vieux = true; animer(); }).observe(toile);
   return t;
@@ -116,6 +116,8 @@ function dessinerTroupe(o, ms, dt, calme) {
   if (toile.width !== W || toile.height !== H) { toile.width = W; toile.height = H; }
   g.setTransform(ratio, 0, 0, ratio, bx * ratio, by * ratio); g.clearRect(-bx, -by, w + 2 * bx, h + 2 * by);
   if (ms > o.fin) { o.parleur = Math.floor(chance() * o.gens.length); o.fin = ms + 2400 + chance() * 2200; }
+  // Sur un écran étroit, la rangée se resserre.
+  for (const p of o.gens) [p.x, p.y, p.taille] = innerWidth <= 700 && p.etroit || p.large;
   const liste = o.gens.map((p, i) => {
     const x = p.x * w, y = p.y * h, size = p.taille * w, parle = !calme && i === o.parleur && ms < o.fin - 700, mood = parle ? 'talking' : 'calm';
     p.voix = calme ? 0 : ease(p.voix, parle ? voix(ms / 1000) : 0, 12, dt);
