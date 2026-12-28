@@ -6489,7 +6489,7 @@ function renderRemote() {
   if (box.hidden) { box.textContent = ''; return; }
   const held = box.contains(document.activeElement) ? document.activeElement.dataset.key : '', scrolled = box.querySelector('.stations')?.scrollLeft || 0;
   const button = (key, title, act, cls = 'ghost') => { const b = el('button', cls); b.type = 'button'; b.dataset.key = key; b.title = title; b.setAttribute('aria-label', title); b.onclick = act; return b; };
-  const back = button('back', tr('Chaîne précédente (Page préc.)'), () => zap(-1)), next = button('next', tr('Chaîne suivante (Page suiv.)'), () => zap(1));
+  const back = button('back', tr('Voir les streams précédents'), () => slideRemote(-1), 'ghost more'), next = button('next', tr('Voir les streams suivants'), () => slideRemote(1), 'ghost more');
   setIcon(back, 'back', 18); setIcon(next, 'next', 18);
   const row = el('div', 'stations'), several = S.wall.length > 1;
   all.forEach((c, i) => {
@@ -6514,11 +6514,37 @@ function renderRemote() {
   const sound = button('sound', loud ? tr("Tu entends tous les streams. Clique pour n'entendre que celui que tu choisis") : tr("Tu n'entends que le stream choisi. Clique pour les entendre tous"), () => { allSounds = !loud; applyVolumes(); renderWall(); });
   setIcon(sound, loud ? 'volume' : 'headset', 18);
   box.replaceChildren(back, row, next, splits, sound);
+  row.onscroll = markRemote;
   row.scrollLeft = scrolled;
+  fitRemote();
   // La chaîne qu'on vient de choisir se voit toujours.
   if (box.dataset.on !== String(S.watching)) { box.dataset.on = S.watching; row.querySelector(`[data-key=c${S.watching}]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
   if (held) box.querySelector(`[data-key="${held}"]`)?.focus({ preventScroll: true });
 }
+// Quand les chaînes ne tiennent pas toutes, une flèche de chaque côté fait
+// défiler vers celles qu'on ne voit pas. On mesure sans elles : elles prennent
+// de la place.
+function fitRemote() {
+  const box = $('viewer-remote'), row = box.querySelector('.stations');
+  if (!row) return;
+  const at = row.scrollLeft;
+  box.classList.remove('tight');
+  box.classList.toggle('tight', row.scrollWidth > row.clientWidth + 1);
+  row.scrollLeft = at;
+  markRemote();
+}
+// Au bout de la rangée, sa flèche s'efface sans rien déplacer.
+function markRemote() {
+  const box = $('viewer-remote'), row = box.querySelector('.stations');
+  if (!row) return;
+  box.classList.toggle('at-start', row.scrollLeft <= 1);
+  box.classList.toggle('at-end', row.scrollWidth - row.clientWidth - row.scrollLeft <= 1);
+}
+function slideRemote(way) {
+  const row = $('viewer-remote').querySelector('.stations');
+  row.scrollBy({ left: way * row.clientWidth * 0.8, behavior: still() ? 'auto' : 'smooth' });
+}
+new ResizeObserver(fitRemote).observe($('viewer-remote'));
 // La grille qui donne les plus grandes images, comme dans l'application. À peu
 // de chose près, côte à côte plutôt que l'une sur l'autre.
 function layWall() {
