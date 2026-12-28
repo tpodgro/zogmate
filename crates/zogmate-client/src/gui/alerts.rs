@@ -21,6 +21,8 @@ pub(super) enum Go {
     Twitch(ClientId),
     /// La partie du canal.
     Game,
+    /// La page où se choisit un objet de cette famille.
+    Item(u8),
 }
 
 /// Ce qui distingue une alerte d'une autre : l'évènement, et qui ou quoi. Une
@@ -54,8 +56,8 @@ pub(super) fn by_default(sound: Sound) -> Option<bool> {
     use Sound::*;
     match sound {
         // On s'adresse à moi, ou on m'attend.
-        Request | Private | Mention | Poke | Ring | Missed | GameNew | GameTurn | GameDraw
-        | MicBlocked | MicFreed => Some(true),
+        Request | Gift | Private | Mention | Poke | Ring | Missed | GameNew | GameTurn
+        | GameDraw | MicBlocked | MicFreed => Some(true),
         // Fréquents, ou qui peuvent attendre.
         Join | Leave | ShareStart | ShareStop | Live | Accepted | Message | GameFound
         | GameOver => Some(false),
@@ -74,6 +76,7 @@ pub(super) fn icon(sound: Sound) -> &'static str {
         Live => icons::LIVE,
         Accepted => icons::PEOPLE,
         Request => icons::PERSON_ADD,
+        Gift => icons::BOLT,
         Private => icons::MAIL,
         Message | Mention => icons::FORUM,
         Poke => icons::POKE,
@@ -164,6 +167,7 @@ impl App {
                 self.page = Page::Server;
                 self.open_games();
             }
+            Go::Item(family) => self.open_item(family),
         }
     }
 

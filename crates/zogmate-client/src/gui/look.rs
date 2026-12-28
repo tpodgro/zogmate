@@ -467,6 +467,19 @@ const PAGES: [(Page, &str); 10] = [
     (Page::Slot(slots::TOOL), "Outil"),
 ];
 
+/// Où est gardée la page ouverte de l'atelier.
+const WARDROBE_PAGE: &str = "atelier-page";
+
+/// La page de l'atelier où se choisit cette famille.
+fn page_of(slot: usize) -> Option<usize> {
+    PAGES.iter().position(|(page, _)| *page == Page::Slot(slot))
+}
+
+/// Nom d'une famille de la tenue.
+pub(super) fn family_name(slot: usize) -> &'static str {
+    page_of(slot).map_or("Objet", |n| PAGES[n].1)
+}
+
 /// Ce que veut dire « rien » dans une famille.
 fn nothing(slot: usize) -> &'static str {
     match slot {
@@ -960,6 +973,16 @@ impl App {
         self.sparks_did(Deed::Quest(Quest::Dress));
     }
 
+    /// Ouvre l'atelier à la page de cette famille.
+    pub(super) fn open_wardrobe(&mut self, slot: usize) {
+        self.settings_open = true;
+        self.settings_tab = super::prefs::PROFILE;
+        if let Some(page) = page_of(slot) {
+            let id = egui::Id::new(WARDROBE_PAGE);
+            self.ctx.data_mut(|d| d.insert_temp(id, page));
+        }
+    }
+
     /// L'atelier : une page par partie de la tenue.
     fn ui_wardrobe(&mut self, ui: &mut egui::Ui) {
         let nick = self.settings.nickname.clone();
@@ -968,7 +991,7 @@ impl App {
         let before: Outfit = (self.settings.shape, self.settings.skin.clone());
         let mut now = before.clone();
         let mut trying = self.sparks.trying;
-        let id = egui::Id::new("atelier-page");
+        let id = egui::Id::new(WARDROBE_PAGE);
         let mut page = ui.data(|d| d.get_temp(id)).unwrap_or(0_usize);
         ui.horizontal_wrapped(|ui| {
             for (i, (_, name)) in PAGES.iter().enumerate() {

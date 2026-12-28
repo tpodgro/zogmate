@@ -665,6 +665,25 @@ fn corrections_never_go_below_zero_and_survive_a_restart() {
 }
 
 #[test]
+fn a_given_item_is_told_to_its_owner() {
+    let dir = Dir::new();
+    {
+        let mut l = dir.ledger();
+        open(&mut l, "a", MONDAY);
+        assert_eq!(open(&mut l, "a", MONDAY).presents, vec![]);
+        l.give("a", (1, 2), MONDAY).unwrap();
+        l.give("a", (3, 1), MONDAY + 1).unwrap();
+        // Repris puis offert de nouveau : un nouveau numéro, sans doublon.
+        l.take("a", (1, 2), MONDAY + 2).unwrap();
+        l.give("a", (1, 2), MONDAY + 3).unwrap();
+    }
+    let mut l = dir.ledger();
+    let told = open(&mut l, "a", MONDAY + 4).presents;
+    let told: Vec<_> = told.iter().map(|p| (p.n, p.at, p.item)).collect();
+    assert_eq!(told, vec![(2, MONDAY + 1, (3, 1)), (3, MONDAY + 3, (1, 2))]);
+}
+
+#[test]
 fn a_cleared_tier_is_not_paid_twice() {
     let dir = Dir::new();
     let mut l = dir.ledger();

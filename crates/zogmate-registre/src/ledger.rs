@@ -341,6 +341,8 @@ struct Account {
     got: (u64, u32),
     /// Derniers dons reçus, du plus ancien au plus récent.
     received: Vec<Received>,
+    /// Derniers objets offerts, dans le même ordre. Un objet repris y reste.
+    presents: Vec<Present>,
 }
 
 /// Ce qui reste d'une limite du jour, d'après le dernier jour compté.
@@ -518,7 +520,16 @@ pub struct Received {
     pub amount: u32,
 }
 
-/// Dons gardés en mémoire pour chaque personne.
+/// Un objet offert par l'administrateur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Present {
+    /// Numéro du cadeau, à partir de 1 : l'application annonce les nouveaux.
+    pub n: u32,
+    pub at: u64,
+    pub item: Item,
+}
+
+/// Dons, et objets offerts, gardés en mémoire pour chaque personne.
 const RECEIVED: usize = 20;
 
 /// Ce que je peux donner.
@@ -576,6 +587,9 @@ pub struct State {
     /// Derniers dons reçus, du plus ancien au plus récent.
     #[serde(default)]
     pub received: Vec<Received>,
+    /// Derniers objets offerts par l'administrateur, dans le même ordre.
+    #[serde(default)]
+    pub presents: Vec<Present>,
     /// Rien : ce registre est d'avant les dons.
     #[serde(default)]
     pub sending: Option<Sending>,
@@ -830,6 +844,13 @@ impl Ledger {
             Event::Given { id, item } => {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.items.insert(*item);
+                let n = account.presents.last().map_or(1, |p| p.n + 1);
+                // Repris puis offert de nouveau : un seul cadeau.
+                account.presents.retain(|p| p.item != *item);
+                account.presents.push(Present { n, at, item: *item });
+                if account.presents.len() > RECEIVED {
+                    account.presents.remove(0);
+                }
             }
             Event::Taken { id, item } => {
                 let account = self.accounts.entry(id.clone()).or_default();
@@ -1047,6 +1068,7 @@ impl Ledger {
             week: account.voice_days(day),
             gains,
             received: account.received.clone(),
+            presents: account.presents.clone(),
             sending: Some(Sending {
                 from: rules::send_from(account.opened),
                 left: left(account.sent, day),

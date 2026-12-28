@@ -986,6 +986,7 @@ fn notices() -> Vec<(&'static str, Vec<(Sound, &'static str)>)> {
             vec![
                 (Sound::Request, tr("Demande d'ami")),
                 (Sound::Accepted, tr("Demande d'ami acceptée")),
+                (Sound::Gift, tr("Objet offert")),
             ],
         ),
         (
