@@ -171,6 +171,8 @@ struct Persist {
     afk_minutes: u16,
     /// Minutes d'inactivité avant la déconnexion (0 = jamais).
     idle_kick: u16,
+    /// Pokes par minute d'une même personne (0 = sans limite), si c'est réglé.
+    poke_limit: Option<u16>,
     /// Messages éphémères ou sensibles.
     marks: BTreeMap<u64, Mark>,
     /// Sondages et évènements, par message.
@@ -470,6 +472,16 @@ impl Store {
 
     pub fn set_idle_kick(&mut self, minutes: u16) {
         self.persist.idle_kick = minutes;
+        self.save();
+    }
+
+    pub fn poke_limit(&self) -> u16 {
+        let limit = self.persist.poke_limit;
+        limit.unwrap_or(zogmate_proto::POKES_PER_MINUTE)
+    }
+
+    pub fn set_poke_limit(&mut self, limit: u16) {
+        self.persist.poke_limit = Some(limit);
         self.save();
     }
 
