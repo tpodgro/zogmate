@@ -33,6 +33,7 @@ pub(super) struct Place {
     channel: ChannelId,
     channel_name: String,
     channel_password: Option<String>,
+    /// Le micro coupé pour lui-même (voir `Controls::mic_cut`).
     muted: bool,
     deafened: bool,
     /// Quand l'application s'est fermée (secondes Unix).
@@ -97,7 +98,7 @@ impl App {
             channel,
             channel_name: v.channel_name(channel),
             channel_password: password.filter(|(c, _)| *c == channel).map(|p| p.1.clone()),
-            muted: self.controls.muted.load(Ordering::Relaxed),
+            muted: self.controls.mic_cut(),
             deafened: self.controls.deafened.load(Ordering::Relaxed),
             at: now(),
         })
@@ -380,10 +381,7 @@ impl App {
         if self.auto_connect || place.server.is_empty() || now().saturating_sub(place.at) > FRESH {
             return;
         }
-        self.controls.muted.store(place.muted, Ordering::Relaxed);
-        self.controls
-            .deafened
-            .store(place.deafened, Ordering::Relaxed);
+        self.controls.set_cut(place.muted, place.deafened);
         self.resume = Some(Resume {
             place,
             since: Instant::now(),

@@ -38,6 +38,7 @@ pub(super) struct Aside {
     play: super::games::Play,
     transfers: BTreeMap<u64, Transfer>,
     downloads: HashMap<PathBuf, super::Purpose>,
+    /// Le micro coupé pour lui-même (voir `Controls::mic_cut`).
     muted: bool,
     deafened: bool,
     /// Partages que je regardais, par identité.
@@ -135,7 +136,7 @@ impl App {
             play: self.play.put_aside(),
             transfers: std::mem::take(&mut self.transfers),
             downloads: std::mem::take(&mut self.downloads),
-            muted: self.controls.muted.load(Ordering::Relaxed),
+            muted: self.controls.mic_cut(),
             deafened: self.controls.deafened.load(Ordering::Relaxed),
             watched,
             missed: Vec::new(),
@@ -156,11 +157,9 @@ impl App {
         let a = *a;
         let (controls, v) = (self.controls.clone(), &a.view);
         // Coupé d'un côté ou de l'autre : le micro ne se rouvre pas tout seul.
-        controls.muted.fetch_or(a.muted, Ordering::Relaxed);
-        controls.deafened.fetch_or(a.deafened, Ordering::Relaxed);
-        controls
-            .deaf_mutes
-            .store(v.protocol < 22, Ordering::Relaxed);
+        let deafened = controls.deafened.load(Ordering::Relaxed);
+        controls.set_cut(controls.mic_cut() || a.muted, deafened || a.deafened);
+        controls.no_on_air.store(v.protocol < 22, Ordering::Relaxed);
         controls
             .held
             .store(a.rules_due.is_some(), Ordering::Relaxed);

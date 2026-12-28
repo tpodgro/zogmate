@@ -2968,8 +2968,7 @@ impl Server {
         let Some(c) = st.clients.get_mut(&id) else {
             return;
         };
-        // Couper le son ne coupe pas le micro. Un client d'avant le protocole 22
-        // coupe les deux lui-même.
+        // Couper le son coupe aussi le micro, mais c'est le client qui s'en charge.
         if c.info.muted == muted && c.info.deafened == deafened {
             return;
         }

@@ -947,8 +947,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   récent pour être vus par les autres.
 - La tenue de chacun demande un serveur 0.24 ou plus récent pour être vue par les
   autres.
-- Couper le son en gardant son micro, et rester entendu de ses spectateurs micro
-  coupé, demandent un serveur 0.24 ou plus récent.
+- Rester entendu de ses spectateurs micro coupé demande un serveur 0.24 ou plus
+  récent.
 - Le silence pendant un plein écran n'existe que dans l'application Windows :
   un navigateur ne voit pas les autres applications.
 - Un message éphémère disparaît du serveur et des écrans, mais personne ne
