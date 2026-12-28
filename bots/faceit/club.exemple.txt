@@ -1,0 +1,3 @@
+# Un pseudo FACEIT par ligne. Copie ce fichier sous le nom club.txt.
+Pseudo1
+Pseudo2

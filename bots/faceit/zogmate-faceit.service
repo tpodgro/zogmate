@@ -1,0 +1,20 @@
+# Garde le bot FACEIT allumé sur un serveur Linux : voir README.md.
+[Unit]
+Description=Bot FACEIT pour Zogmate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/zogmate-bots
+# Lu par systemd, qui est root : le bot n'a pas besoin d'accéder au fichier.
+EnvironmentFile=/opt/zogmate-bots/bot.env
+ExecStart=/usr/bin/env node faceit/index.mjs
+Restart=always
+RestartSec=10
+DynamicUser=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

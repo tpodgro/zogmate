@@ -1,3 +1,4 @@
 node_modules/
 bot.env
 package-lock.json
+faceit/club.txt

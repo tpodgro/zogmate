@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "engines": { "node": ">=20.6" },
-  "scripts": { "start": "node --env-file=bot.env exemple.mjs" },
+  "scripts": {
+    "start": "node --env-file=bot.env exemple.mjs",
+    "faceit": "node --env-file=bot.env faceit/index.mjs",
+    "test": "node --test faceit/faceit.test.mjs"
+  },
   "dependencies": { "ws": "^8.18.0" }
 }

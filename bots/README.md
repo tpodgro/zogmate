@@ -23,6 +23,9 @@ npm start
 Écris `!aide` dans le tchat : le bot répond. Son code est dans
 [`exemple.mjs`](exemple.mjs), à modifier comme tu veux.
 
+Un bot complet se trouve dans [`faceit`](faceit/README.md) : élo, dernier match et
+classement d'un club sur FACEIT.
+
 **Le jeton est un mot de passe.** Ne le publie pas et ne le mets pas dans Git.
 S'il a fuité, « Nouveau jeton » rend l'ancien inutilisable.
 
