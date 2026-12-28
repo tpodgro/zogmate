@@ -6866,3 +6866,140 @@ fn a_password_closes_only_its_channel() {
     });
     refusal(&mia);
 }
+
+/// Mise à jour de l'application ou du serveur : on revient dans un canal à mot
+/// de passe sans le redonner, qu'on l'ait tapé ou qu'on y ait été quand il a été
+/// posé. Un nouveau mot de passe efface tout cela.
+#[test]
+fn a_password_is_asked_once_even_after_a_cut() {
+    let srv = server("retour", |_| {});
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    let room = alice.channel + 1;
+    let protect = |by: &Client, password: Option<&str>| {
+        by.s.msg(ClientMsg::EditChannel {
+            channel: room,
+            name: "Private".into(),
+            topic: String::new(),
+            password: password.map(Into::into),
+            keep_password: false,
+            max_clients: None,
+        });
+        hear(by, "canal réglé", |m| match m {
+            ServerMsg::ChannelUpdated(c) if c.id == room => Some(()),
+            _ => None,
+        });
+    };
+    let enter = |c: &Client, password: Option<&str>| {
+        c.s.msg(ClientMsg::JoinChannel {
+            channel: room,
+            password: password.map(Into::into),
+        });
+    };
+    let arrives = |c: &Client| {
+        hear(c, "arrivée", |m| match m {
+            ServerMsg::ClientMoved { id, channel } if id == c.me => Some(channel),
+            _ => None,
+        })
+    };
+    let wrong = |c: &Client| assert_eq!(refusal(c), zogmate_proto::WRONG_CHANNEL_PASSWORD);
+
+    // Killou est dedans quand le mot de passe arrive ; Mia le tape ; Bob non.
+    let killou = join(&srv, "Killou");
+    enter(&killou, None);
+    assert_eq!(arrives(&killou), room);
+    protect(&alice, Some("secret"));
+    let (mia, bob) = (join(&srv, "Mia"), join(&srv, "Bob"));
+    enter(&mia, Some("secret"));
+    assert_eq!(arrives(&mia), room);
+    enter(&bob, None);
+    wrong(&bob);
+
+    // L'application repart, puis le serveur.
+    drop(killou.s);
+    std::thread::sleep(Duration::from_millis(300));
+    let killou = join(&srv, "Killou");
+    enter(&killou, None);
+    assert_eq!(arrives(&killou), room);
+    drop((alice.s, killou.s, mia.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    for (nick, back) in [("Killou", true), ("Mia", true), ("Bob", false)] {
+        let c = join(&srv, nick);
+        enter(&c, None);
+        if back {
+            assert_eq!(arrives(&c), room);
+        } else {
+            wrong(&c);
+        }
+    }
+
+    // Changé, il se redemande à ceux qui n'étaient pas là.
+    let alice = join(&srv, "Alice");
+    protect(&alice, Some("autre"));
+    let mia = join(&srv, "Mia");
+    enter(&mia, None);
+    wrong(&mia);
+}
+
+/// Une personne exclue d'un canal, même modératrice, sait pourquoi elle en sort
+/// et n'y entre plus. On ne l'y amène pas non plus : elle en ressortirait toute
+/// seule au premier réglage changé.
+#[test]
+fn an_excluded_moderator_is_told_so() {
+    use zogmate_proto::rights::{Access, ChannelAccess, Person};
+    let srv = server("exclu", |_| {});
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    let killou = join(&srv, "Killou");
+    set_role(&alice, &killou, Role::Moderator);
+    let (home, room) = (alice.channel, alice.channel + 1);
+    let identity = hear(&alice, "Killou modérateur", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == killou.me => Some(c.identity),
+        _ => None,
+    });
+    let enter = || {
+        killou.s.msg(ClientMsg::JoinChannel {
+            channel: room,
+            password: None,
+        });
+    };
+    let arrives = || {
+        hear(&killou, "arrivée", |m| match m {
+            ServerMsg::ClientMoved { id, channel } if id == killou.me => Some(channel),
+            _ => None,
+        })
+    };
+    let exclude = |banned: Vec<Person>| {
+        alice.s.msg(ClientMsg::SetChannelAccess(ChannelAccess {
+            channel: room,
+            access: Access {
+                banned,
+                ..Access::default()
+            },
+        }));
+    };
+    enter();
+    assert_eq!(arrives(), room);
+    exclude(vec![Person {
+        identity,
+        name: "Killou".into(),
+    }]);
+    assert!(refusal(&killou).contains("exclu"));
+    assert_eq!(arrives(), home);
+    enter();
+    assert!(refusal(&killou).contains("exclu"));
+
+    let bring = || {
+        alice.s.msg(ClientMsg::Move {
+            client: killou.me,
+            channel: room,
+        });
+    };
+    bring();
+    assert!(refusal(&alice).contains("exclue de ce canal"));
+    // L'exclusion levée, tout redevient normal.
+    exclude(Vec::new());
+    bring();
+    assert_eq!(arrives(), room);
+}

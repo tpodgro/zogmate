@@ -197,6 +197,9 @@ pub const MAX_ABOUT: usize = 190;
 /// Celui d'un bot contient la liste de ses commandes.
 pub const MAX_BOT_ABOUT: usize = 1000;
 pub const MAX_CHANNEL_ABOUT: usize = 2000;
+/// Ce que répond le serveur quand un canal attend un mot de passe et n'a pas
+/// reçu le bon : l'application le redemande.
+pub const WRONG_CHANNEL_PASSWORD: &str = "mot de passe du canal incorrect";
 /// Nombre maximal de messages épinglés par canal.
 pub const MAX_PINS: usize = 50;
 /// Nombre maximal de canaux lus en même temps sans y être.

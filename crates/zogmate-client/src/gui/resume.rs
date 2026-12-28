@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use zogmate_client::screen::ShareOptions;
 use zogmate_client::session::Command;
 use zogmate_client::sounds::Sound;
-use zogmate_proto::{ChannelId, ClientId, ClientMsg};
+use zogmate_proto::{ChannelId, ClientId};
 
 /// Attente avant chaque essai, en secondes. Le dernier délai se répète.
 const DELAYS: [u64; 6] = [1, 2, 4, 8, 15, 30];
@@ -90,13 +90,12 @@ impl App {
     fn place(&self) -> Option<Place> {
         let v = self.view.as_ref()?;
         let channel = v.my_channel();
-        let password = self.channel_password.as_ref();
         Some(Place {
             server: v.address.clone(),
             password: self.form_password.clone(),
             channel,
             channel_name: v.channel_name(channel),
-            channel_password: password.filter(|(c, _)| *c == channel).map(|p| p.1.clone()),
+            channel_password: self.channel_passwords.get(&channel).cloned(),
             muted: self.controls.muted.load(Ordering::Relaxed),
             deafened: self.controls.deafened.load(Ordering::Relaxed),
             at: now(),
@@ -324,6 +323,8 @@ impl App {
             .map(|c| c.id);
         let here = v.my_channel();
         let tab = v.tab;
+        // Les canaux d'un serveur relancé peuvent avoir changé de numéro.
+        self.channel_passwords.clear();
         self.page = Page::Server;
         for c in tabs {
             self.open_channel(c, None);
@@ -338,11 +339,8 @@ impl App {
         }
         match back {
             Some(channel) if channel != here => {
-                self.channel_password = place.channel_password.clone().map(|p| (channel, p));
-                self.send(ClientMsg::JoinChannel {
-                    channel,
-                    password: place.channel_password,
-                });
+                // Refusé, il faudra le mot de passe : la réponse le demandera.
+                self.enter_channel(channel, place.channel_password);
                 self.toast(tr("Tu es de retour."), false);
             }
             Some(_) => self.toast(tr("Tu es de retour."), false),

@@ -785,9 +785,10 @@ const noWhisper = (u) => (u.deafened ? tr`${u.nickname} a coupé son son et ne t
   : isQuiet(u.channel) ? tr`${u.nickname} est dans un canal « Ne pas déranger »`
   : S.noWhispers.has(u.channel) ? tr`${u.nickname} est dans un canal sans chuchotements` : '');
 const isQuiet = (id) => !!(S.channelRules.get(id) || {}).quiet;
+const bannedFrom = (id) => myRank() !== 2 && !isWelcome(id) && !!S.access.get(id) && inList(S.access.get(id).banned, S.identity);
 function lockedOut(id) {
   if (myRank() === 2 || isWelcome(id)) return false;
-  if (S.access.get(id) && inList(S.access.get(id).banned, S.identity)) return true;
+  if (bannedFrom(id)) return true;
   return lockOf(id) ? !lockOf(id).includes(myKey()) && !bypassed(id, R.NO_LOCK) : !may(R.ENTER) && id !== myChannel();
 }
 // Canaux où les messages ou la voix sont interdits.
@@ -1039,6 +1040,7 @@ function onControl(m) {
         // Nouveau canal : l'historique arrive juste après, sauf si un onglet le lisait déjà.
         if (!S.opened.includes(old)) forgetLog(old);
         S.activity.delete(v.channel); S.unlocked.add(v.channel); S.unread.delete('c' + v.channel);
+        heard(v.channel);
         if (S.tab[0] === 'c') S.tab = 'c' + v.channel;
         // Le premier clic d'un double clic avait ouvert un onglet : il ne sert plus.
         if (openedByClick.id === v.channel && Date.now() - openedByClick.at < 2000) {
@@ -1122,7 +1124,7 @@ function onControl(m) {
         // Première lecture d'un canal protégé : le mot de passe est bon.
         S.opened.push(v.channel); S.tab = key;
       }
-      S.unlocked.add(v.channel);
+      S.unlocked.add(v.channel); heard(v.channel);
       // On garde le message d'accueil s'il est seul dans le fil.
       const cur = S.chats.get(key) || [];
       const keep = cur.length === 1 && cur[0].sys ? cur : [];
@@ -1188,7 +1190,7 @@ function onControl(m) {
     case 'Recess': onRecess(v); break;
     case 'Bans': S.bans = v; deskNews('bans'); break;
     case 'Notice': toast(td(v.message)); break;
-    case 'Error': beep('error'); toast(capitalize(td(v.message)), { error: true }); break;
+    case 'Error': if (v.message === WRONG_PASSWORD) { refusedPassword(); break; } beep('error'); toast(capitalize(td(v.message)), { error: true }); break;
     case 'Pong': break;
     case 'ServerInfo': {
       S.serverName = v.name; S.roles = v.roles; S.icon = v.icon || null;
@@ -1363,9 +1365,7 @@ function onWelcome(v) {
   if (!S.settings.pokes) send({ SetPrefs: { accept_pokes: false } });
   if (resumed) {
     const back = resumed.channel && [...S.channels.values()].find((c) => c.name === resumed.channel);
-    if (back && back.id !== me.channel && opens(back)) {
-      send({ JoinChannel: { channel: back.id, password: keyFor(back.id) } });
-    }
+    if (back && back.id !== me.channel) knock(back, false, keyFor(back.id));
     beep('back');
     toast(tr('Connexion rétablie.'));
     return;
@@ -1775,10 +1775,26 @@ function askPassword(c, label, fn) {
 function joinChannel(c) {
   if (c.id === myChannel()) return;
   if (textOnly(c.id)) return readChannel(c);
-  if (lockedOut(c.id)) return toast(LOCKED, { error: true });
-  const join = (password) => { if (password) S.keys.set(c.name, password); send({ JoinChannel: { channel: c.id, password } }); };
-  if (needsPassword(c)) askPassword(c, tr('Entrer'), join);
-  else join(null);
+  if (lockedOut(c.id)) return toast(bannedFrom(c.id) ? tr('Tu es exclu de ce canal') : LOCKED, { error: true });
+  knock(c, false, keyFor(c.id));
+}
+// Demande à entrer dans un canal, ou à le lire. Le serveur accepte sans mot de
+// passe ceux qui l'ont déjà donné ; sinon sa réponse le fait demander.
+function knock(c, read, password) {
+  S.knock = { id: c.id, read, given: !!password };
+  if (password) S.keys.set(c.name, password);
+  send(read ? { ReadChannel: { channel: c.id, open: true, password } } : { JoinChannel: { channel: c.id, password } });
+}
+const heard = (id) => { if (S.knock && S.knock.id === id) S.knock = null; };
+const WRONG_PASSWORD = 'mot de passe du canal incorrect';
+function refusedPassword() {
+  const k = S.knock, c = k && S.channels.get(k.id);
+  S.knock = null;
+  if (!k || k.given) { beep('error'); toast(capitalize(td(WRONG_PASSWORD)), { error: true }); }
+  if (!c) return;
+  S.keys.delete(c.name); S.unlocked.delete(c.id);
+  if (k.read) { forgetChannel(c.id); renderTree(); renderTabs(); }
+  askPassword(c, k.read ? tr('Lire la discussion') : tr('Entrer'), (password) => knock(c, k.read, password || ''));
 }
 
 // Un clic montre la discussion d'un canal, un double clic y entre.
@@ -1826,20 +1842,17 @@ function readChannel(c) {
   if (!c) return;
   const key = 'c' + c.id;
   if (reads(c.id)) return selectTab(key);
-  if (lockedOut(c.id)) return toast(LOCKED, { error: true });
+  if (lockedOut(c.id)) return toast(bannedFrom(c.id) ? tr('Tu es exclu de ce canal') : LOCKED, { error: true });
   const open = (password) => {
     S.activity.delete(c.id);
     S.opened.push(c.id);
     S.chats.set(key, []);
     openedByClick = { id: c.id, at: Date.now() };
-    send({ ReadChannel: { channel: c.id, open: true, password } });
     selectTab(key);
+    knock(c, true, password);
   };
-  if (needsPassword(c)) askPassword(c, tr('Lire la discussion'), (password) => {
-    // Le serveur répond par l'historique si le mot de passe est bon.
-    S.keys.set(c.name, password);
-    send({ ReadChannel: { channel: c.id, open: true, password } });
-  });
+  // Le serveur répond par l'historique si le mot de passe est bon.
+  if (needsPassword(c)) knock(c, true, keyFor(c.id));
   else open(null);
 }
 function forgetLog(id) { for (const map of [S.chats, S.unread, S.pins]) map.delete('c' + id); }
@@ -2006,7 +2019,7 @@ function channelItems(m, u) {
   };
   m.sep();
   m.item(tr('Administrateur de ce canal'), () => change(boss ? '' : 'admins'), { icon: 'crown', checked: boss }).title = tr('Règle ce canal et choisit qui y entre, sans aucun droit sur le reste du serveur');
-  if (!boss && !isHome(id)) m.item(tr('Exclure de ce canal'), () => change('banned'), { icon: 'block', cls: 'danger' }).title = tr('La personne sort du canal et ne peut plus y entrer');
+  if (!boss && !isHome(id)) m.item(tr`Exclure de « ${channelName(id)} »`, () => change('banned'), { icon: 'block', cls: 'danger' }).title = tr("La personne sort et ne peut plus revenir, même modérateur, tant qu'elle reste dans les « Personnes exclues » des réglages du canal");
 }
 const blocks = (u, what) => !!(u && (S.blocked[u.identity] || {})[what]);
 function setBlock(identity, name, change) {

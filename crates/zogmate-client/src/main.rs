@@ -872,8 +872,10 @@ struct App {
     calibrate: Option<calibrate::Calibrate>,
     /// Connexion coupée : on revient dès que le serveur répond.
     resume: Option<resume::Resume>,
-    /// Mot de passe donné pour entrer dans ce canal, pour y revenir.
-    channel_password: Option<(ChannelId, String)>,
+    /// Mots de passe de canaux donnés ici, pour y revenir.
+    channel_passwords: HashMap<ChannelId, String>,
+    /// Canal où je viens de frapper, tant que le serveur n'a pas répondu.
+    knock: Option<chat::Knock>,
     profile: profile::ProfileUi,
     overlay: overlay::Overlay,
     overlay_ui: overlay::OverlayUi,
@@ -1040,7 +1042,8 @@ impl App {
             updates: Default::default(),
             calibrate: None,
             resume: None,
-            channel_password: None,
+            channel_passwords: HashMap::new(),
+            knock: None,
             profile: Default::default(),
             overlay,
             overlay_ui: Default::default(),
@@ -1223,6 +1226,8 @@ impl App {
         self.keys.attach(None);
         self.resume = None;
         self.session = None;
+        self.channel_passwords.clear();
+        self.knock = None;
         self.rules_due = None;
         self.overlay.forget();
         self.play.leave();
@@ -1972,6 +1977,7 @@ impl App {
                     motion::kick(&self.ctx, tree::arrival(id));
                     c.channel = channel;
                     if id == v.me {
+                        self.knock.take_if(|k| k.channel == channel);
                         // Nouveau canal : l'historique arrive juste après, sauf
                         // si un onglet le lisait déjà.
                         if !v.opened.contains(&old) {
@@ -2104,6 +2110,7 @@ impl App {
                     v.tab = ChatTab::Channel(channel);
                 }
                 v.unlocked.insert(channel);
+                self.knock.take_if(|k| k.channel == channel);
                 let motd = v.motd.clone();
                 let log = v.logs.entry(channel).or_default();
                 let keep_motd = mine
@@ -2244,6 +2251,10 @@ impl App {
             }
             ServerMsg::Bans(b) => v.bans = Some(b),
             ServerMsg::Notice { message } => toast = Some((message, false)),
+            ServerMsg::Error { message } if message == zogmate_proto::WRONG_CHANNEL_PASSWORD => {
+                self.refused_password();
+                return;
+            }
             ServerMsg::Error { message } => {
                 controls.play(Sound::Error);
                 toast = Some((capitalize(&i18n::td(&message)), true));
@@ -4373,18 +4384,7 @@ impl App {
                     self.toast(why, true);
                     return;
                 }
-                if self.needs_password(ch) {
-                    self.dialog = Dialog::ChannelPassword {
-                        channel: ch,
-                        password: String::new(),
-                        read: false,
-                    };
-                } else {
-                    self.send(ClientMsg::JoinChannel {
-                        channel: ch,
-                        password: None,
-                    });
-                }
+                self.enter_channel(ch, None);
             }
             Action::Card(card) => self.show_card(card),
             Action::Block(id, pokes, whispers) => {
@@ -4866,11 +4866,7 @@ impl App {
                         if *read {
                             unlock = Some((*channel, password));
                         } else {
-                            self.channel_password = password.clone().map(|p| (*channel, p));
-                            self.send(ClientMsg::JoinChannel {
-                                channel: *channel,
-                                password,
-                            });
+                            self.enter_channel(*channel, password);
                         }
                         keep = false;
                     }
@@ -5310,10 +5306,7 @@ impl App {
             self.apply(a);
         }
         if let Some((channel, password)) = unlock {
-            if let Some(v) = &mut self.view {
-                v.unlocked.insert(channel);
-            }
-            self.open_channel(channel, password);
+            self.peek_channel(channel, password);
         }
         if let Some(link) = follow {
             self.apply_ctx(ctx, Action::ConnectTo(link.address));
@@ -6751,8 +6744,14 @@ fn channel_menu(ui: &mut egui::Ui, v: &ServerView, c: &ClientInfo, actions: &mut
     }
     if !home
         && !boss
-        && icons::danger(ui, icons::BLOCK, tr("Exclure de ce canal"))
-            .on_hover_text(tr("La personne sort du canal et ne peut plus y entrer"))
+        && icons::danger(
+            ui,
+            icons::BLOCK,
+            &tf!("Exclure de « {} »", v.channel_name(channel)),
+        )
+        .on_hover_text(tr(
+            "La personne sort et ne peut plus revenir, même modérateur, tant qu'elle reste dans les « Personnes exclues » des réglages du canal",
+        ))
             .clicked()
     {
         actions.push(set(&|a, p| a.banned.push(p)));

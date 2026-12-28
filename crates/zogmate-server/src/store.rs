@@ -4,7 +4,7 @@
 use crate::visitor::Origin;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -82,6 +82,9 @@ pub struct LayoutChannel {
     pub afk: bool,
     #[serde(default, skip_serializing_if = "Access::is_empty")]
     pub access: Access,
+    /// Identités à qui le mot de passe n'est plus demandé.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub known: BTreeSet<String>,
     /// Lieu du canal (0 = automatique).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub place: u8,

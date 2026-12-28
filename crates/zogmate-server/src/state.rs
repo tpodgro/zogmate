@@ -11,7 +11,7 @@ use crate::store::{self, SavedChannel, Store, now};
 use crate::visitor::Origin;
 use anyhow::{Result, bail};
 use bytes::Bytes;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -333,9 +333,23 @@ struct Channel {
     afk: bool,
     /// Administrateurs du canal, invités, exclus, et droits changés ici.
     access: Access,
+    /// Identités qui ont donné le mot de passe actuel, ou étaient là quand il a
+    /// été posé : on ne le leur redemande pas après une coupure.
+    known: BTreeSet<String>,
 }
 
+/// Au plus tant d'identités retenues par canal.
+const MAX_KNOWN: usize = 5000;
+
 impl Channel {
+    /// Retient que cette personne connaît le mot de passe. Vrai si c'est neuf.
+    fn learn(&mut self, identity: &str) -> bool {
+        self.password.is_some()
+            && !identity.is_empty()
+            && self.known.len() < MAX_KNOWN
+            && self.known.insert(identity.to_string())
+    }
+
     /// Son rôle ignore-t-il ce qui ferme ce canal ? `right` : un de
     /// [`rights::BYPASS`], qui ne suffit que si sa force dépasse la protection.
     fn bypassed(&self, c: &Client, right: Rights) -> bool {
@@ -347,7 +361,7 @@ impl Channel {
         if c.info.role == Role::Admin || self.access.is_welcome(&c.info.identity) {
             return true;
         }
-        if self.access.is_banned(&c.info.identity) {
+        if self.shuts_out(c) {
             return false;
         }
         match &self.lock {
@@ -356,11 +370,19 @@ impl Channel {
         }
     }
 
+    /// Est-il exclu de ce canal, lui en particulier ?
+    fn shuts_out(&self, c: &Client) -> bool {
+        c.info.role != Role::Admin
+            && !self.access.is_welcome(&c.info.identity)
+            && self.access.is_banned(&c.info.identity)
+    }
+
     /// Peut-il entrer sans donner le mot de passe ?
     fn trusts(&self, c: &Client) -> bool {
         self.password.is_none()
             || self.bypassed(c, rights::NO_PASSWORD)
             || c.unlocked.contains(&self.info.id)
+            || self.known.contains(&c.info.identity)
             || self.access.is_welcome(&c.info.identity)
     }
 
@@ -460,6 +482,7 @@ fn short_pin(mut m: ChatMessage) -> ChatMessage {
 const NO_SERVER: &str = "ton rôle ne peut pas modifier le serveur";
 const NO_LINKS: &str = "ton rôle ne permet pas d'envoyer de lien ici";
 const NO_TEXT: &str = "les messages sont désactivés dans ce canal";
+const EXCLUDED: &str = "tu es exclu de ce canal";
 const LOCKED: &str = "ce canal est verrouillé : tu n'as pas le droit d'y entrer";
 
 pub struct Server {
@@ -551,6 +574,7 @@ impl Server {
                         no_whispers: ch.no_whispers,
                         afk: ch.afk,
                         access: ch.access.clone(),
+                        known: ch.known.clone(),
                     },
                 );
             }
@@ -607,6 +631,7 @@ impl Server {
                     no_whispers: false,
                     afk: false,
                     access: Access::default(),
+                    known: BTreeSet::new(),
                 },
             );
         }
@@ -655,6 +680,7 @@ impl Server {
                     no_whispers: false,
                     afk: false,
                     access: Access::default(),
+                    known: BTreeSet::new(),
                 },
             );
         }
@@ -1000,6 +1026,14 @@ impl Server {
             }
         }
         for id in out {
+            if let Some(c) = st.clients.get(&id) {
+                Self::send_to(
+                    c,
+                    &ServerMsg::Error {
+                        message: EXCLUDED.into(),
+                    },
+                );
+            }
             let _ = self.join_locked(st, id, default, None, true, None);
         }
         for id in shares {
@@ -1368,6 +1402,16 @@ impl Server {
         }
         let inside = Self::private_guests_locked(&st, channel);
         if let Some(ch) = st.channels.get_mut(&channel) {
+            // De quoi retrouver, après coup, qui a exclu qui.
+            for (now, before, what) in [
+                (&access, &ch.access, "exclu du canal"),
+                (&ch.access, &access, "exclusion du canal levée"),
+            ] {
+                for p in now.banned.iter().filter(|p| !before.is_banned(&p.identity)) {
+                    let (tag, name) = (zogmate_proto::tag_of(&p.identity), &ch.info.name);
+                    tracing::info!(client = actor, canal = %name, personne = %tag, "{what}");
+                }
+            }
             ch.access = access;
         }
         self.keep_manager_locked(&mut st, actor, channel);
@@ -2297,9 +2341,16 @@ impl Server {
             Self::note_password_locked(st, (ip, Some(channel)), ok);
         }
         if ok {
+            let identity = st.clients.get(&id).map(|c| c.info.identity.clone());
+            if let Some(ch) = st.channels.get_mut(&channel)
+                && identity.is_some_and(|i| ch.learn(&i))
+                && ch.info.permanent
+            {
+                Self::save_layout_locked(st);
+            }
             Ok(())
         } else {
-            Err("mot de passe du canal incorrect".into())
+            Err(zogmate_proto::WRONG_CHANNEL_PASSWORD.into())
         }
     }
 
@@ -2402,7 +2453,9 @@ impl Server {
             let inside = st.clients.get(&id).map(|c| c.info.channel) == Some(channel);
             let home = channel == st.default_channel;
             if !inside && !home && !lets_in {
-                return Err(LOCKED.into());
+                let me = st.clients.get(&id);
+                let out = me.is_some_and(|c| ch.shuts_out(c) && st.shows(c, channel));
+                return Err(if out { EXCLUDED } else { LOCKED }.into());
             }
             if needs_password {
                 Self::check_channel_password(st, id, channel, password)?;
@@ -2638,11 +2691,16 @@ impl Server {
                 no_whispers: false,
                 afk: false,
                 access,
+                known: BTreeSet::new(),
             },
         );
         // Son auteur connaît le mot de passe qu'il vient de choisir.
         if let Some(c) = st.clients.get_mut(&id) {
             c.unlocked.insert(new_id);
+            let identity = c.info.identity.clone();
+            if let Some(ch) = st.channels.get_mut(&new_id) {
+                ch.learn(&identity);
+            }
         }
         Self::cover_new_locked(&st, new_id);
         Self::broadcast_locked(&st, &ServerMsg::ChannelCreated(info));
@@ -2770,6 +2828,7 @@ impl Server {
                     no_whispers: ch.no_whispers,
                     afk: ch.afk,
                     access: ch.access.clone(),
+                    known: ch.known.clone(),
                 });
                 todo.push((Some(id), Some(layout.len() - 1)));
             }
@@ -2821,6 +2880,9 @@ impl Server {
         if !keep_password {
             let password = password.filter(|p| !p.is_empty());
             locked = password.is_some() && password != ch.password;
+            if password != ch.password {
+                ch.known.clear();
+            }
             ch.password = password;
             ch.info.has_password = ch.password.is_some();
         }
@@ -2838,6 +2900,14 @@ impl Server {
                 .filter(|c| c.info.channel != channel && c.info.id != id)
             {
                 c.unlocked.remove(&channel);
+            }
+            let inside = |c: &&Client| c.info.channel == channel || c.info.id == id;
+            let there = st.clients.values().filter(inside);
+            let there: Vec<String> = there.map(|c| c.info.identity.clone()).collect();
+            if let Some(ch) = st.channels.get_mut(&channel) {
+                for identity in there {
+                    ch.learn(&identity);
+                }
             }
             self.enforce_locked(&mut st);
         }
@@ -3232,7 +3302,10 @@ impl Server {
                 for c in st.clients.values().filter(|c| {
                     !c.sees(ch)
                         && place.is_some_and(|p| {
-                            st.opens(c, ch) && (p.password.is_none() || c.unlocked.contains(&ch))
+                            st.opens(c, ch)
+                                && (p.password.is_none()
+                                    || c.unlocked.contains(&ch)
+                                    || p.known.contains(&c.info.identity))
                         })
                 }) {
                     Self::send_to(c, &ServerMsg::Activity { channel: ch });
@@ -4646,6 +4719,14 @@ impl Server {
             if !ch.trusts(a) {
                 return Err("ce canal demande un mot de passe : entre-le d'abord".into());
             }
+        }
+        // Amené là malgré son exclusion, il en ressortirait tout seul au premier
+        // réglage changé.
+        let shut = |t: &Client| st.channels.get(&channel).is_some_and(|ch| ch.shuts_out(t));
+        if channel != st.default_channel && st.clients.get(&target).is_some_and(shut) {
+            return Err(
+                "cette personne est exclue de ce canal : retire-la d'abord des personnes exclues, dans ses réglages".into(),
+            );
         }
         self.join_locked(&mut st, target, channel, None, true, Some(actor))
     }
