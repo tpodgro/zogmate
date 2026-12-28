@@ -1267,6 +1267,10 @@ async fn watch_stream(
         }
         (ctx.notify)();
     }
+    // Fermé puis rouvert aussitôt : la vue est déjà celle du nouveau flux.
+    if taping.replaced() {
+        return;
+    }
     drop(taping);
     ctx.screens.lock().unwrap().remove(&sharer);
     ctx.emit(Event::ScreenEnded { sharer });
