@@ -134,8 +134,6 @@ pub struct Sparks {
     gift: String,
     send: Draft,
     pub(super) feedback: super::feedback::Draft,
-    /// Objet essayé dans l'atelier, pas encore débloqué.
-    pub trying: Option<Trying>,
     /// Voix achetée à l'instant, à choisir tout de suite.
     bought_voice: Option<&'static str>,
     small: Option<egui::TextureHandle>,
@@ -154,7 +152,7 @@ struct Draft {
     spoke: bool,
 }
 
-/// Ce que j'essaie dans l'atelier sans l'avoir : un objet et sa famille, ou un pack.
+/// Ce que j'essaie dans l'atelier et qui reste à débloquer : un objet et sa famille, ou un pack.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Trying {
     Item(usize, u8),
@@ -170,23 +168,6 @@ pub enum Cost {
 }
 
 impl Trying {
-    /// Cette tenue, avec ce que j'essaie.
-    pub fn on(self, skin: &[u8]) -> Vec<u8> {
-        match self {
-            Self::Item(slot, item) => super::look::wearing(skin, slot, item),
-            Self::Pack(n) => super::look::wearing_pack(skin, n),
-        }
-    }
-
-    /// Cette demande vient-elle de l'acheter ?
-    fn bought_by(self, action: &Action) -> bool {
-        match (self, action) {
-            (Self::Item(slot, item), Action::Buy(bought)) => *bought == (slot as u8, item),
-            (Self::Pack(n), Action::Pack(bought)) => *bought == n,
-            _ => false,
-        }
-    }
-
     fn name(self) -> &'static str {
         match self {
             Self::Item(slot, item) => super::skin::item_name(slot, item),
@@ -896,17 +877,15 @@ impl App {
             self.send_proof();
         }
         self.announce_presents(&presents);
-        // L'objet essayé est à moi. Acheté, je le porte ; offert, c'est à moi de le
-        // choisir : je retrouve ma tenue.
-        if let Some(trying) = self.sparks.trying
-            && self.trying_price(trying).is_none()
-        {
-            self.sparks.trying = None;
-            if trying.bought_by(&action) {
-                self.settings.skin = trying.on(&self.settings.skin);
-                self.settings.skin_set = true;
-                self.profile.look_changed = Some(Instant::now());
-            }
+        // Acheté ou offert, un objet ne se porte pas tout seul : « Valider » le fait.
+        let bought = match action {
+            Action::Buy((family, _)) => usize::from(family) < slots::SLOTS.len(),
+            Action::Pack(_) => true,
+            _ => false,
+        };
+        if bought && self.profile.fitting.is_some() && self.to_unlock().is_none() {
+            let text = tr("C'est à toi. Valide pour le porter.");
+            self.sparks.message = Some((text.into(), false));
         }
     }
 
@@ -1139,7 +1118,7 @@ impl App {
     /// l'avoir. Toujours là : les objets ne bougent pas quand on en essaie un.
     pub(super) fn ui_buy(&mut self, ui: &mut egui::Ui) {
         let live = live();
-        let trying = self.sparks.trying;
+        let trying = self.to_unlock();
         let trying = trying.and_then(|t| Some((t, self.trying_price(t)?)));
         let coin = self.coin();
         let p = pal();
@@ -1224,9 +1203,8 @@ impl App {
                 Trying::Pack(n) => self.buy_pack(n),
             }
         }
-        if leave {
-            self.sparks.trying = None;
-            self.sparks.message = None;
+        if let (true, Some((trying, _))) = (leave, trying) {
+            self.take_off(trying);
         }
     }
 
@@ -1727,17 +1705,6 @@ fn tier_name(tier: Tier) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_a_purchase_is_worn_at_once() {
-        let eyes = Trying::Item(slots::EYES, 33);
-        let bought = Action::Buy((slots::EYES as u8, 33));
-        assert!(eyes.bought_by(&bought) && Trying::Pack(2).bought_by(&Action::Pack(2)));
-        // Offert pendant que je l'essayais : la réponse vient d'une autre demande.
-        assert!(!eyes.bought_by(&Action::Open));
-        assert!(!eyes.bought_by(&Action::Buy((voices::FAMILY, 33))));
-        assert!(!Trying::Pack(2).bought_by(&bought));
-    }
 
     #[test]
     fn a_present_is_told_once_and_only_if_kept() {
