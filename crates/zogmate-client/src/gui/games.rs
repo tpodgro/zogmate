@@ -149,6 +149,25 @@ impl Play {
         };
     }
 
+    /// Met la table de côté le temps d'un appel ; ma mise reste suivie.
+    pub fn put_aside(&mut self) -> Self {
+        let (wager, cash) = (self.wager.take(), self.cash.take());
+        let rest = Self {
+            wager,
+            cash,
+            ..Self::default()
+        };
+        std::mem::replace(self, rest)
+    }
+
+    /// La reprend, avec ce qu'est devenue ma mise.
+    pub fn take_back(&mut self, table: Self) {
+        let now = std::mem::replace(self, table);
+        (self.wager, self.cash) = (now.wager, now.cash);
+        self.settled = now.settled.or(self.settled.take());
+        self.cashed = now.cashed.or(self.cashed.take());
+    }
+
     /// Mises déposées pour ce tournoi, recaves comprises.
     pub fn entries(&self, t: &Table) -> u32 {
         let of = |i: usize| self.felt.entries.get(i).map_or(1, |n| u32::from(*n).max(1));

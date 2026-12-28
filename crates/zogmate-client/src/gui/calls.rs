@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zogmate_client::courier::{self, Courier};
 use zogmate_client::net;
-use zogmate_client::sounds::{Notice, Sound};
+use zogmate_client::sounds::{Notice, Sound, ringback};
 use zogmate_proto::ClientMsg;
 use zogmate_server::config::{ChannelConfig, Config};
 use zogmate_server::direct::{self, Direct};
@@ -37,6 +37,8 @@ const LOUNGE_PORT: u16 = 9986;
 const SLOW_CALL: Duration = Duration::from_secs(6);
 /// Temps laissé à l'ami que j'appelle et qui m'appelle pour me rejoindre.
 const CROSSING_TIME: Duration = Duration::from_secs(4);
+/// D'une tonalité à la suivante, pour celui qui appelle.
+const RINGBACK_PAUSE: Duration = Duration::from_secs(3);
 /// Durée pendant laquelle un appel entrant sonne.
 const RING_TIME: Duration = Duration::from_secs(40);
 
@@ -68,6 +70,10 @@ struct Watch {
     rings: Vec<zogmate_server::state::Ring>,
     /// Une sonnerie est en cours : (début, dernier son joué).
     ringing: Option<(Instant, Option<Instant>)>,
+    /// Ça sonne chez un ami que j'appelle : la tonalité, sa sortie et son
+    /// volume, et quand elle s'est fait entendre.
+    ringback: Option<(Arc<[f32]>, Option<String>, f32)>,
+    toned: Option<Instant>,
 }
 
 /// Issue d'une sonnerie envoyée : numéro de l'appel, erreur éventuelle.
@@ -104,6 +110,8 @@ pub struct Calls {
     heard: Vec<(String, String, Instant)>,
     /// Raccrochages en route : rappeler aussitôt les annule.
     farewells: Vec<(String, dial::Phase)>,
+    /// La tonalité, calculée au premier appel.
+    tone: Option<Arc<[f32]>>,
     /// Porte les demandes d'ami quand on n'a aucun serveur en commun.
     courier: Option<Courier>,
     /// Personnes que je viens d'ajouter : le départ de ma demande sera annoncé.
@@ -141,6 +149,11 @@ impl Calls {
     /// Quelqu'un m'appelle en ce moment.
     pub fn ringing(&self) -> bool {
         self.incoming.is_some()
+    }
+
+    /// J'attends que quelqu'un réponde.
+    pub fn dialing(&self) -> bool {
+        !self.dials.is_empty()
     }
 
     fn state(&self) -> LoungeState {
@@ -329,6 +342,14 @@ async fn watch_lounge(server: Arc<Server>, watch: Arc<Mutex<Watch>>, repaint: eg
             ));
             repaint.request_repaint();
         }
+        if let Some((data, device, volume)) = w.ringback.clone() {
+            if w.toned.is_none_or(|t| t.elapsed() > RINGBACK_PAUSE) {
+                w.toned = Some(Instant::now());
+                zogmate_client::audio::play_standalone(device, data, volume);
+            }
+        } else {
+            w.toned = None;
+        }
         if let Some((since, last)) = w.ringing {
             if since.elapsed() > RING_TIME {
                 w.ringing = None;
@@ -376,7 +397,7 @@ impl App {
 
     /// L'appel où je suis, ou que je suis en train de rejoindre : mon salon,
     /// ou la personne qui l'héberge.
-    fn call_place(&self) -> Option<String> {
+    pub(super) fn call_place(&self) -> Option<String> {
         let address = match &self.view {
             Some(v) => &v.address,
             None if self.connecting => &self.form_server,
@@ -645,6 +666,18 @@ impl App {
         }
         if self.calls.incoming.is_none() {
             self.calls.quiet();
+        }
+        // Seul à attendre une réponse : j'entends que ça sonne.
+        let waiting = self.waiting_alone() && self.calls.dials.iter().any(|d| d.phase.sent());
+        let tone = (waiting && self.settings.sounds).then(|| {
+            (
+                self.calls.tone.get_or_insert_with(ringback).clone(),
+                self.settings.output_device.clone(),
+                self.settings.sound_volume,
+            )
+        });
+        if let Ok(mut w) = self.calls.watch.lock() {
+            w.ringback = tone;
         }
     }
 
@@ -1145,9 +1178,7 @@ impl App {
             self.ring_friend(ctx, identity, foreign.then_some(address));
             return;
         }
-        if self.view.is_some() {
-            self.disconnect();
-        }
+        self.make_way();
         self.form_server = local;
         self.form_password.clear();
         self.connect(ctx);
@@ -1172,9 +1203,7 @@ impl App {
     }
 
     fn join_call(&mut self, ctx: &egui::Context, ticket: String) {
-        if self.view.is_some() || self.connecting {
-            self.disconnect();
-        }
+        self.make_way();
         self.form_server = ticket;
         self.form_password.clear();
         self.connect(ctx);
@@ -1185,7 +1214,7 @@ impl App {
             return;
         };
         let p = pal();
-        let busy = self.view.is_some();
+        let (call, busy) = (self.in_call(), self.view.is_some());
         let (mut answer, mut refuse) = (false, false);
         let identity = inc.identity.as_str();
         let face = super::look::Face {
@@ -1222,8 +1251,10 @@ impl App {
                     super::paint_avatar(ui, at.center(), 40.0, &inc.name, face);
                     ui.label(bold(&inc.name, 21.0));
                     ui.label(RichText::new(tr("t'appelle")).size(16.0).color(p.text));
-                    let hint = if busy {
-                        tr("Répondre te fait quitter le serveur actuel.")
+                    let hint = if call {
+                        tr("Répondre raccroche l'appel en cours.")
+                    } else if busy {
+                        tr("Tu restes sur le serveur, micro et son coupés.")
                     } else {
                         tr("Appel direct, chiffré de bout en bout.")
                     };

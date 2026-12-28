@@ -479,6 +479,12 @@ sonne, il répond, et te voilà dans un appel avec voix, tchat, fichiers et
 partage d'écran. Pendant l'appel, appeler un autre ami l'invite à te
 rejoindre. La conversation va directement de ta machine à la sienne.
 
+Tu entends une tonalité tant que ça sonne chez lui. Si tu étais sur un serveur,
+tu y restes : les autres te voient dans ton canal, micro et son coupés, et tu
+le retrouves en raccrochant ou quand ton ami s'en va. Un message privé, un tag
+ou un poke t'est signalé pendant l'appel. Un partage d'écran, lui, s'arrête ;
+une connexion au serveur coupée pendant l'appel se rétablit à la fin.
+
 Les box et le pare-feu de Windows bloquent d'habitude ce qui vient de
 l'extérieur. Zogmate s'en occupe seul : il ouvre le port si la box l'accepte,
 utilise l'IPv6 s'il y en a, et sinon **perce** un passage. L'application qui

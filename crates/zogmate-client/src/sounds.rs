@@ -455,6 +455,13 @@ impl Sound {
     }
 }
 
+/// Ce qu'entend celui qui appelle pendant que ça sonne chez l'autre : la
+/// tonalité d'un téléphone. Elle dit où en est mon appel, ce n'est pas une
+/// notification : elle n'a pas de réglage à elle.
+pub fn ringback() -> Arc<[f32]> {
+    compose(&[Layer(Timbre::Soft, 440.0, 440.0, 0, 1100, 0.7)]).into()
+}
+
 /// Mélange des matières : les notifications, et les bruitages des jeux
 /// (`styles.rs`). `renderSound` fait de même dans le client web.
 pub(crate) fn compose(layers: &[Layer]) -> Vec<f32> {

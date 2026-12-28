@@ -277,6 +277,8 @@ pub struct Controls {
     presence_kept: AtomicBool,
     /// Quand se taire (voir `QUIET_*`).
     quiet: AtomicU8,
+    /// On rattrape ce qui s'est passé pendant un appel : rien n'est à annoncer.
+    pub catching_up: AtomicBool,
     /// Je partage mon écran.
     pub live: AtomicBool,
     /// Traitements de ma voix, et ce qui ouvre mon micro.
@@ -312,6 +314,7 @@ impl Controls {
             deaf_mutes: AtomicBool::new(false),
             on_air: AtomicBool::new(false),
             to_viewers: AtomicBool::new(false),
+            catching_up: AtomicBool::new(false),
             mode: AtomicU8::new(mode.to_u8()),
             ptt_down: AtomicBool::new(false),
             whisper: Whisper::default(),
@@ -448,7 +451,7 @@ impl Controls {
     }
     /// Ce son doit-il se taire en ce moment ?
     fn silent(&self, sound: Sound) -> bool {
-        if self.sfx_way(sound) == Notice::Off {
+        if self.catching_up.load(Ordering::Relaxed) || self.sfx_way(sound) == Notice::Off {
             return true;
         }
         if sound.is_my_own() {
@@ -530,7 +533,9 @@ impl Controls {
     /// Entend-on les bruitages des jeux en ce moment ? Seuls les coupent le son coupé
     /// et le volume du jeu : les réglages des notifications n'y peuvent rien.
     pub fn effects_heard(&self) -> bool {
-        !self.effects_muted() && !self.deafened.load(Ordering::Relaxed)
+        !self.effects_muted()
+            && !self.deafened.load(Ordering::Relaxed)
+            && !self.catching_up.load(Ordering::Relaxed)
     }
     /// Des bruitages de ce jeu, par leurs noms dans `styles.json`, l'un après l'autre.
     pub fn play_effects(&self, kind: Kind, names: &[&'static str]) {
@@ -707,6 +712,7 @@ impl Controls {
     }
 }
 
+#[derive(Clone)]
 pub struct AudioOptions {
     pub input_device: Option<String>,
     pub output_device: Option<String>,

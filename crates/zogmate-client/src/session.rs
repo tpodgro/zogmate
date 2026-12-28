@@ -60,6 +60,9 @@ pub enum Command {
     StopShare,
     Watch(ClientId),
     Unwatch(ClientId),
+    /// Rend le micro et la sortie sans quitter le serveur, ou les reprend.
+    /// Répond une fois que c'est fait.
+    Aside(bool, std::sync::mpsc::Sender<()>),
     Disconnect,
 }
 
@@ -240,6 +243,20 @@ impl Session {
         self.send(Command::Send(msg));
     }
 
+    /// Met la connexion de côté le temps d'un appel : elle reste ouverte, sans
+    /// micro ni son. Attend que le micro et la sortie soient libres.
+    pub fn step_aside(&self) {
+        let (done, wait) = std::sync::mpsc::channel();
+        self.send(Command::Aside(true, done));
+        let _ = wait.recv();
+    }
+
+    /// Reprend le micro et la sortie.
+    pub fn step_back(&self) {
+        let (done, _) = std::sync::mpsc::channel();
+        self.send(Command::Aside(false, done));
+    }
+
     /// Identifiant qu'aura le prochain transfert (pour suivre sa progression).
     pub fn peek_transfer_id(&self) -> u64 {
         self.next_transfer.load(Ordering::Relaxed)
@@ -418,7 +435,7 @@ async fn run(
         break (conn, endpoint, fingerprint, first_time, send, recv, welcome);
     };
     let controls = params.controls.clone();
-    let _sounds = MixedSounds::new(controls.clone());
+    let mut sounds = Some(MixedSounds::new(controls.clone()));
     ctx.emit(Event::Connected {
         fingerprint,
         first_time,
@@ -428,19 +445,29 @@ async fn run(
     controls.whisper.reset();
     let teller = ctx.clone();
     let tell = move |e| teller.emit(Event::AudioError(e));
-    let audio = match audio::start(params.audio, params.controls.clone(), conn.clone(), tell) {
-        Ok(a) => Some(a),
-        Err(e) => {
-            controls.mix_sounds(false);
-            ctx.emit(Event::AudioError(format!("{e:#}")));
-            None
-        }
+    // Où vont les voix reçues. Vide pendant que la connexion est de côté.
+    let ear: Arc<Mutex<Option<audio::VoiceRx>>> = Arc::default();
+    let listen = || {
+        let (options, link) = (params.audio.clone(), conn.clone());
+        let audio = match audio::start(options, params.controls.clone(), link, tell.clone()) {
+            Ok(a) => Some(a),
+            Err(e) => {
+                controls.mix_sounds(false);
+                ctx.emit(Event::AudioError(format!("{e:#}")));
+                None
+            }
+        };
+        *ear.lock().unwrap() = audio.as_ref().map(|a| a.receiver());
+        audio
     };
-    if let Some(rx) = audio.as_ref().map(|a| a.receiver()) {
-        let voice_conn = conn.clone();
+    let mut audio = listen();
+    {
+        let (voice_conn, ear) = (conn.clone(), ear.clone());
         tokio::spawn(async move {
             while let Ok(d) = voice_conn.read_datagram().await {
-                rx.on_datagram(&d);
+                if let Some(rx) = &*ear.lock().unwrap() {
+                    rx.on_datagram(&d);
+                }
             }
         });
     }
@@ -492,6 +519,9 @@ async fn run(
     let reason = loop {
         tokio::select! {
             msg = srv_rx.recv() => match msg {
+                // De côté, les réglages du micro servent à l'appel.
+                Some(Ok(Some(ServerMsg::WhisperTo { .. } | ServerMsg::WhisperAway { .. })))
+                    if sounds.is_none() => {}
                 Some(Ok(Some(ServerMsg::WhisperTo { target }))) => {
                     controls.whisper.answered(target.unwrap_or(0));
                 }
@@ -504,6 +534,20 @@ async fn run(
             cmd = cmd_rx.recv() => match cmd {
                 None | Some(Command::Disconnect) => break (String::new(), false),
                 Some(Command::Send(m)) => { let _ = out_tx.send(m); }
+                Some(Command::Aside(true, done)) => {
+                    *ear.lock().unwrap() = None;
+                    audio = None;
+                    sounds = None;
+                    let _ = done.send(());
+                }
+                Some(Command::Aside(false, done)) => {
+                    if sounds.is_none() {
+                        sounds = Some(MixedSounds::new(controls.clone()));
+                        controls.whisper.reset();
+                        audio = listen();
+                    }
+                    let _ = done.send(());
+                }
                 Some(Command::Whisper(target)) => {
                     let away = target.and_then(|id| controls.whisper.away_identity(id));
                     let _ = out_tx.send(match away {
@@ -598,7 +642,9 @@ async fn run(
     if let Some(s) = share.take() {
         s.stop.store(true, Ordering::Relaxed);
     }
+    // De côté, le micro et la sortie sont à quelqu'un d'autre.
     drop(audio);
+    drop(sounds);
     conn.close(0u32.into(), b"bye");
     let _ = tokio::time::timeout(Duration::from_secs(1), endpoint.wait_idle()).await;
     Ok(reason)
