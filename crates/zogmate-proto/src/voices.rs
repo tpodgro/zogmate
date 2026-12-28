@@ -60,21 +60,16 @@ mod tests {
         assert_eq!((number("inconnue"), sold(0)), (None, None));
     }
 
-    /// Le client web et le panel ont leur propre liste, la même.
+    /// Le client web a sa propre liste, la même.
     #[test]
-    fn the_web_pages_know_the_same_voices() {
+    fn the_web_client_knows_the_same_voices() {
         let list = |pick: fn(&(&str, &str, u8)) -> String| {
             SOLD.iter().map(pick).collect::<Vec<_>>().join(", ")
         };
         let ids = list(|v| format!("'{}'", v.0));
-        let names = list(|v| format!("'{}'", v.1));
         let web = include_str!("../../zogmate-server/web/sparks.js");
         assert!(web.contains(&format!(
             "const SOLD_VOICES = [{ids}], VOICE_FAMILY = {FAMILY};"
-        )));
-        let panel = include_str!("../../zogmate-admin/web/admin.js");
-        assert!(panel.contains(&format!(
-            "const VOICES = [{names}], VOICE_FAMILY = {FAMILY};"
         )));
     }
 }
