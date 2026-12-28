@@ -201,6 +201,12 @@ impl Default for Stage {
 }
 
 impl Stage {
+    /// Je ne partage plus rien, quelle que soit la façon dont ça s'est arrêté.
+    pub fn unshare(&mut self) {
+        self.sharing = None;
+        self.next_sharing = None;
+    }
+
     /// Les partages sont montrés en grand, plus dans la bulle.
     pub fn restore(&mut self) {
         self.minimized = false;
