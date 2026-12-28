@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+use zogmate_client::update::store::{self, Found, Offer};
 use zogmate_client::update::{self, Kind, Release};
 
 /// Délai entre deux vérifications quand l'application reste ouverte.
@@ -24,6 +25,10 @@ const SNOOZE: Duration = Duration::from_secs(2 * 3600);
 /// Au lancement, on n'attend pas la réponse de GitHub plus longtemps.
 const START_WAIT: Duration = Duration::from_secs(3);
 
+/// Windows ne rouvre après une mise à jour qu'une application ouverte depuis une
+/// minute.
+const REOPENS: Duration = Duration::from_secs(62);
+
 /// Où en est la mise à jour faite au lancement.
 enum Startup {
     Pending,
@@ -34,14 +39,16 @@ enum Startup {
 enum Msg {
     Checked(Result<Option<Release>, String>),
     Downloaded(Result<std::path::PathBuf, String>),
-    /// Le Store a téléchargé cette version (ou n'en a pas).
-    Store(Option<String>),
-    StoreFailed,
+    /// Ce que le Store propose.
+    Store(Result<Found, String>),
+    /// Le Store a fini : installée (vrai), refusée par l'utilisateur (faux).
+    StoreDone(Result<bool, String>),
 }
 
 /// Ce qui est prêt à être installé.
 enum Package {
     Installer(std::path::PathBuf),
+    /// Par le Store : `UpdateUi::offer`.
     Store,
 }
 
@@ -77,6 +84,24 @@ pub(super) struct UpdateUi {
     note: Option<(String, bool)>,
     /// Demandée depuis l'icône : la réponse s'affiche en bulle.
     asked: bool,
+    /// Ce que le Store propose d'installer.
+    offer: Option<Arc<Offer>>,
+    /// La version que le Store est en train d'installer.
+    trying: Option<Release>,
+    opened: Instant,
+}
+
+/// « Zogmate 0.32.0 », ou « Zogmate » quand le Store tait le numéro.
+fn named(release: &Release) -> String {
+    format!("Zogmate {}", release.version)
+        .trim_end()
+        .to_string()
+}
+
+/// Ce qu'on a déjà tenté d'installer tout seul par le Store, et depuis quelle
+/// version : une réussite change la seconde.
+fn attempt(release: &Release) -> String {
+    format!("{}>{}", update::CURRENT, release.version)
 }
 
 impl Default for UpdateUi {
@@ -94,6 +119,9 @@ impl Default for UpdateUi {
             snoozed: None,
             note: None,
             asked: false,
+            offer: None,
+            trying: None,
+            opened: Instant::now(),
         }
     }
 }
@@ -107,7 +135,14 @@ impl UpdateUi {
         self.kind == Kind::Installed
     }
 
-    fn check(&mut self, ctx: &egui::Context) {
+    /// Le compte à rebours attend que Windows accepte de rouvrir Zogmate.
+    fn too_soon(&self) -> bool {
+        matches!(self.state, State::Ready(_, Package::Store))
+            && self.opened.elapsed() + COUNTDOWN < REOPENS
+    }
+
+    /// `auto` : le Store peut télécharger tout de suite, sans demander.
+    fn check(&mut self, ctx: &egui::Context, auto: bool) {
         let busy = matches!(
             self.state,
             State::Downloading(..) | State::Ready(..) | State::Installing
@@ -125,11 +160,9 @@ impl UpdateUi {
             .name("zog-maj".into())
             .spawn(move || {
                 if store {
-                    // Une erreur ici n'a rien à dire à l'utilisateur : le Store
-                    // fera la mise à jour à son rythme.
-                    let found = update::store::download().unwrap_or_else(|e| {
+                    let found = store::look(auto).map_err(|e| {
                         tracing::warn!("Microsoft Store : {e:#}");
-                        None
+                        "vérification des mises à jour impossible".to_string()
                     });
                     let _ = tx.send(Msg::Store(found));
                     ctx.request_repaint();
@@ -186,7 +219,7 @@ impl App {
             _ => self.settings.check_updates,
         };
         if wanted && due {
-            u.check(ctx);
+            u.check(ctx, self.settings.auto_update);
         }
         self.update_poll(ctx);
         let u = &mut self.updates;
@@ -218,7 +251,7 @@ impl App {
             _ => {
                 u.note = None;
                 u.asked = true;
-                u.check(ctx);
+                u.check(ctx, self.settings.auto_update);
                 tr("Recherche de mises à jour…").to_string()
             }
         };
@@ -282,30 +315,57 @@ impl App {
                         Err(e) => u.state = State::Failed(release, e),
                     }
                 }
-                Msg::Store(found) => {
+                Msg::Store(result) => {
                     u.checking = false;
-                    if let Some(version) = found
-                        && version != self.settings.update_tried
-                    {
+                    let (offer, downloaded) = match result {
+                        Ok(Found::Downloaded(offer)) => (Some(offer), true),
+                        Ok(Found::Waiting(offer)) => (Some(offer), false),
+                        Ok(Found::Nothing) => {
+                            u.state = State::Idle;
+                            let text =
+                                tr("Le Microsoft Store n'a pas de nouvelle version à installer.");
+                            u.note = Some((text.to_string(), false));
+                            (None, false)
+                        }
+                        Err(e) => {
+                            u.note = Some((te(e), true));
+                            (None, false)
+                        }
+                    };
+                    if let Some(offer) = offer {
                         let release = Release {
-                            version,
-                            page: update::RELEASES_PAGE.into(),
+                            version: offer.version.clone(),
+                            page: update::STORE_PAGE.into(),
                             installer: None,
                             size: 0,
                             sha256: None,
                         };
-                        u.state = State::Ready(release, Package::Store);
-                        u.asked = false;
+                        u.note = Some((tf!("{} est disponible.", named(&release)), false));
+                        u.offer = Some(Arc::new(offer));
+                        if downloaded && attempt(&release) != self.settings.update_tried {
+                            // L'avertissement répond à la place de la bulle.
+                            u.asked = false;
+                            u.state = State::Ready(release, Package::Store);
+                        } else if !matches!(&u.state, State::Failed(r, _) if *r == release) {
+                            u.state = State::Available(release);
+                        }
                     }
                     if std::mem::take(&mut u.asked) {
-                        let text =
-                            tr("Le Microsoft Store n'a pas de nouvelle version à installer.");
-                        answer = Some((text.to_string(), false));
+                        answer = u.note.clone();
                     }
                 }
-                Msg::StoreFailed => {
-                    // Le Store s'en chargera lui-même.
-                    u.state = State::Idle;
+                Msg::StoreDone(result) => {
+                    // Toujours là : Windows n'a pas eu à fermer l'application.
+                    self.closing = false;
+                    let release = u.trying.take();
+                    u.state = match (result, release) {
+                        (Err(e), Some(release)) => State::Failed(release, e),
+                        (Ok(false), Some(release)) => {
+                            u.later = true;
+                            State::Available(release)
+                        }
+                        _ => State::Idle,
+                    };
                 }
             }
         }
@@ -333,7 +393,7 @@ impl App {
                 }
                 let now = Instant::now();
                 self.updates.startup = Startup::Since(now);
-                self.updates.check(ctx);
+                self.updates.check(ctx, true);
                 now
             }
         };
@@ -379,7 +439,7 @@ impl App {
             State::Available(_) => u.later,
             State::Downloading(..) => u.quiet,
             // L'avertissement est à l'écran, ou remis à plus tard.
-            State::Ready(..) => u.restart_at.is_some() || u.snoozed.is_some(),
+            State::Ready(..) => u.restart_at.is_some() || u.snoozed.is_some() || u.too_soon(),
             _ => false,
         };
         if hidden {
@@ -388,6 +448,8 @@ impl App {
         let mut now = false;
         let mut start: Option<Release> = None;
         let mut later = false;
+        let mut by_store = false;
+        let mut leave = false;
         egui::TopBottomPanel::top("update_banner")
             .exact_height(38.0)
             .show_separator_line(false)
@@ -406,10 +468,7 @@ impl App {
                                     .color(p.strong),
                             );
                         } else {
-                            ui.label(bold(
-                                tf!("Zogmate {} est disponible.", release.version),
-                                14.0,
-                            ));
+                            ui.label(bold(tf!("{} est disponible.", named(release)), 14.0));
                             ui.label(
                                 RichText::new(tf!("Tu as la version {}.", update::CURRENT))
                                     .color(p.text),
@@ -420,8 +479,13 @@ impl App {
                                 later = true;
                             }
                             let auto = u.kind == Kind::Installed && release.installer.is_some();
-                            let label = match (&u.state, auto) {
-                                (State::Failed(..), _) => tr("Réessayer"),
+                            let store = u.kind == Kind::Store;
+                            let failed = matches!(u.state, State::Failed(..));
+                            let label = match (failed, auto || store) {
+                                // Dans le Store, elle échoue tant que Zogmate
+                                // est ouvert.
+                                (true, _) if store => tr("Fermer et ouvrir le Store"),
+                                (true, _) => tr("Réessayer"),
                                 (_, true) => tr("Mettre à jour"),
                                 (_, false) => tr("Télécharger"),
                             };
@@ -433,13 +497,16 @@ impl App {
                             )
                             .clicked();
                             if clicked {
-                                if auto {
+                                if store {
+                                    by_store = !failed;
+                                    leave = failed;
+                                } else if auto {
                                     start = Some(release.clone());
                                 } else {
                                     let _ = open::that(&release.page);
                                 }
                             }
-                            if auto && matches!(u.state, State::Available(_)) {
+                            if (auto || store) && !failed {
                                 ui.label(
                                     RichText::new(tr(
                                         "L'application se ferme, se met à jour puis se relance.",
@@ -451,7 +518,7 @@ impl App {
                         });
                     }
                     State::Ready(release, _) => {
-                        ui.label(bold(tf!("Zogmate {} est prêt.", release.version), 14.0));
+                        ui.label(bold(tf!("{} est prêt.", named(release)), 14.0));
                         let text = tr("Il s'installera dès que tu auras terminé.");
                         ui.label(RichText::new(text).color(p.text));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -496,6 +563,47 @@ impl App {
         if now {
             self.install_ready(ctx);
         }
+        if by_store {
+            self.install_by_asking(ctx);
+        }
+        if leave {
+            // Sa fiche s'ouvre directement : il n'y reste qu'un bouton.
+            match open::that(update::STORE_PAGE) {
+                Ok(()) => self.quit(ctx),
+                Err(e) => tracing::warn!("Microsoft Store : {e}"),
+            }
+        }
+    }
+
+    /// Demande au Store d'installer la nouvelle version : Windows demande
+    /// l'accord dans ses propres fenêtres, puis ferme l'application.
+    fn install_by_asking(&mut self, ctx: &egui::Context) {
+        let Some(offer) = self.updates.offer.clone() else {
+            return;
+        };
+        let State::Available(release) = std::mem::take(&mut self.updates.state) else {
+            return;
+        };
+        self.remember_place();
+        // Sinon la fenêtre se rangerait près de l'horloge au lieu de se fermer.
+        self.closing = true;
+        let (tx, rx) = mpsc::channel();
+        let u = &mut self.updates;
+        u.rx = Some(rx);
+        u.checking = false;
+        u.trying = Some(release);
+        u.state = State::Installing;
+        let (back, wake) = (tx.clone(), ctx.clone());
+        let asked = offer.ask(self.tray.handle(), move |result| {
+            let _ = back.send(Msg::StoreDone(result.map_err(|e| format!("{e}"))));
+            wake.request_repaint();
+        });
+        if let Err(e) = asked {
+            tracing::warn!("Microsoft Store : {e:#}");
+            let text = "le Microsoft Store n'a pas installé la mise à jour".to_string();
+            let _ = tx.send(Msg::StoreDone(Err(text)));
+            ctx.request_repaint();
+        }
     }
 
     /// Redémarrer maintenant interromprait quelque chose.
@@ -526,6 +634,9 @@ impl App {
                 2000
             },
         ));
+        if self.updates.too_soon() {
+            return;
+        }
         if self.update_would_disturb() {
             self.updates.restart_at = None;
             return;
@@ -560,7 +671,10 @@ impl App {
         };
         self.remember_place();
         // Si l'installation échoue, on ne la retente pas en boucle.
-        self.settings.update_tried = release.version.clone();
+        self.settings.update_tried = match package {
+            Package::Installer(_) => release.version.clone(),
+            Package::Store => attempt(&release),
+        };
         self.settings.save();
         match package {
             Package::Installer(path) => match update::launch_installer(&path) {
@@ -568,15 +682,26 @@ impl App {
                 Err(e) => self.updates.state = State::Failed(release, format!("{e:#}")),
             },
             Package::Store => {
+                let Some(offer) = self.updates.offer.clone() else {
+                    self.updates.state = State::Idle;
+                    return;
+                };
+                // Sinon la fenêtre se rangerait près de l'horloge au lieu de se
+                // fermer quand Windows le demande, et l'installation échouerait.
+                self.closing = true;
                 let (tx, rx) = mpsc::channel();
                 self.updates.rx = Some(rx);
+                self.updates.trying = Some(release);
+                let soon = REOPENS.saturating_sub(self.updates.opened.elapsed());
                 let ctx = ctx.clone();
                 let thread = std::thread::Builder::new().name("zog-maj".into());
                 let _ = thread.spawn(move || {
-                    if let Err(e) = update::store::install() {
+                    std::thread::sleep(soon);
+                    let result = offer.install().map_err(|e| {
                         tracing::warn!("Microsoft Store : {e:#}");
-                    }
-                    let _ = tx.send(Msg::StoreFailed);
+                        format!("{e}")
+                    });
+                    let _ = tx.send(Msg::StoreDone(result));
                     ctx.request_repaint();
                 });
             }
@@ -605,7 +730,7 @@ impl App {
                         ui.horizontal(|ui| {
                             let icon = super::icons::UPDATE;
                             ui.label(super::icons::text_sized(icon, "", 20.0, Some(p.accent)));
-                            let title = tf!("Zogmate {} s'installe", release.version);
+                            let title = tf!("{} s'installe", named(release));
                             ui.label(bold(title, 15.0));
                         });
                         let seconds = left.as_secs() + 1;
@@ -687,7 +812,7 @@ pub(super) fn settings_section(
 ) -> bool {
     let p = pal();
     ui.label(RichText::new(tf!("Version installée : {}", update::CURRENT)).color(p.strong));
-    if u.kind == Kind::Store {
+    let changed = if u.kind == Kind::Store {
         let changed = form::group(ui, "", |ui| {
             let label = tr("Installer les mises à jour dès qu'elles arrivent");
             let hint = tr("Même quand Zogmate est ouvert, après un avertissement");
@@ -697,27 +822,29 @@ pub(super) fn settings_section(
             ui,
             tr("Sinon, le Microsoft Store met Zogmate à jour quand il le décide."),
         );
-        return changed;
-    }
-    let changed = form::group(ui, "", |ui| {
-        let notify = tr("Me prévenir quand une nouvelle version est disponible");
-        let mut changed = form::toggle(ui, check, notify, "");
-        if u.kind == Kind::Installed {
-            ui.add_enabled_ui(*check, |ui| {
-                let hint = tr("Même quand Zogmate est ouvert, après un avertissement");
-                changed |= form::toggle(ui, auto, tr("L'installer automatiquement"), hint);
-            });
-        }
         changed
-    });
-    ui.label(
-        RichText::new(tr(
-            "Zogmate demande à GitHub le numéro de la dernière version, au lancement puis \
+    } else {
+        let changed = form::group(ui, "", |ui| {
+            let notify = tr("Me prévenir quand une nouvelle version est disponible");
+            let mut changed = form::toggle(ui, check, notify, "");
+            if u.kind == Kind::Installed {
+                ui.add_enabled_ui(*check, |ui| {
+                    let hint = tr("Même quand Zogmate est ouvert, après un avertissement");
+                    changed |= form::toggle(ui, auto, tr("L'installer automatiquement"), hint);
+                });
+            }
+            changed
+        });
+        ui.label(
+            RichText::new(tr(
+                "Zogmate demande à GitHub le numéro de la dernière version, au lancement puis \
              toutes les demi-heures. Rien d'autre n'est envoyé.",
-        ))
-        .color(p.dim)
-        .size(12.5),
-    );
+            ))
+            .color(p.dim)
+            .size(12.5),
+        );
+        changed
+    };
     super::finder::title(ui, tr("Vérifier maintenant"));
     ui.horizontal_wrapped(|ui| {
         if ui
@@ -726,7 +853,7 @@ pub(super) fn settings_section(
         {
             u.later = false;
             u.note = None;
-            u.check(ui.ctx());
+            u.check(ui.ctx(), *auto);
         }
         if u.checking {
             ui.spinner();

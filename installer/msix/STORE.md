@@ -37,7 +37,11 @@ sans avertissement SmartScreen. L'inscription est gratuite pour un particulier.
   (`zogmate-server.exe`) reste dans l'installeur du site.
 - Pas de règle de pare-feu ajoutée à l'installation : Windows pose la question
   la première fois que vous hébergez.
-- Les mises à jour passent par le Store.
+- Les mises à jour passent par le Store, mais se lancent depuis Zogmate : il les
+  télécharge, prévient, puis Windows le ferme, le remplace et le rouvre. Le Store
+  ne les propose qu'une fois la soumission validée, parfois quelques heures après.
+  Pour l'essayer, il faut deux versions publiées de suite : la mise à jour est
+  faite par la version déjà installée, pas par la nouvelle.
 - Les réglages et l'identité sont rangés dans l'espace de l'application
   Store : ils ne sont pas partagés avec une installation faite par le site.
   Pour passer de l'une à l'autre, utilisez Réglages, Mes appareils (code
