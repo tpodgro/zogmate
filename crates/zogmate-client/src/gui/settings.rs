@@ -32,6 +32,13 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
+/// Est-ce le même serveur ? Dans `Nom#CODE`, seul le code compte : le nom
+/// change quand le serveur est renommé.
+pub fn same_server(a: &str, b: &str) -> bool {
+    use zogmate_server::names::parse_code;
+    a == b || parse_code(a).is_some_and(|code| parse_code(b) == Some(code))
+}
+
 /// Un dossier de serveurs dans la barre de gauche.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Folder {
@@ -880,8 +887,6 @@ impl Settings {
         }
     }
 
-    /// Mémorise un serveur (le plus récent en premier). Les favoris gardent
-    /// leur place et ne sont jamais retirés automatiquement.
     /// Retient l'image d'un serveur connu. Renvoie vrai si elle a changé.
     pub fn set_icon(&mut self, address: &str, icon: Option<String>) -> bool {
         match self.servers.iter_mut().find(|b| b.address == address) {
@@ -893,22 +898,42 @@ impl Settings {
         }
     }
 
-    pub fn remember_server(&mut self, address: &str, name: &str, password: Option<String>) {
+    /// Mémorise un serveur (le plus récent en premier). Les favoris gardent
+    /// leur place et ne sont jamais retirés automatiquement, même rejoints
+    /// par une invitation écrite autrement que la leur.
+    ///
+    /// `joined` : la personne vient de le rejoindre, il entre dans les favoris.
+    /// Faux après une coupure : un serveur retiré exprès ne revient pas seul.
+    pub fn remember_server(
+        &mut self,
+        address: &str,
+        name: &str,
+        password: Option<String>,
+        joined: bool,
+    ) {
         self.last_server = address.into();
+        let same = |b: &Bookmark| same_server(&b.address, address);
         let icon = self
             .servers
             .iter()
-            .find(|b| b.address == address)
-            .and_then(|b| b.icon.clone());
-        if let Some(b) = self.servers.iter_mut().find(|b| b.address == address) {
+            .filter(|b| same(b))
+            .find_map(|b| b.icon.clone());
+        if let Some(i) = self.servers.iter().position(|b| b.favorite && same(b)) {
+            let b = &mut self.servers[i];
+            b.address = address.into();
             b.name = name.into();
-            b.password = password.clone();
-            if b.favorite {
-                return;
-            }
+            b.password = password;
+            b.icon = icon;
+            // Le même, retenu une autre fois sous une autre écriture.
+            let mut n = 0;
+            self.servers.retain(|b| {
+                n += 1;
+                n - 1 == i || !same(b)
+            });
+            self.tidy_folders();
+            return;
         }
-        let favorite = false;
-        self.servers.retain(|b| b.address != address);
+        self.servers.retain(|b| !same(b));
         let first_recent = self
             .servers
             .iter()
@@ -920,7 +945,7 @@ impl Settings {
                 address: address.into(),
                 name: name.into(),
                 password,
-                favorite,
+                favorite: joined,
                 hosted: false,
                 icon,
                 folder: 0,
@@ -1077,7 +1102,11 @@ impl Settings {
 
     /// Ajoute ou retire un serveur des favoris.
     pub fn set_favorite(&mut self, address: &str, name: &str, favorite: bool) {
-        match self.servers.iter().position(|b| b.address == address) {
+        match self
+            .servers
+            .iter()
+            .position(|b| same_server(&b.address, address))
+        {
             Some(i) => {
                 let mut b = self.servers.remove(i);
                 b.favorite = favorite;
@@ -1361,6 +1390,61 @@ mod tests {
         // Se déposer sur soi-même ne crée rien.
         s.group_servers("a", "a");
         assert!(s.folders.is_empty());
+    }
+
+    /// Rejoint par une invitation à son ancien nom, un favori reste un seul
+    /// favori, à sa place et dans son dossier.
+    #[test]
+    fn a_favorite_stays_one_however_its_invitation_is_written() {
+        let mut s = Settings::default();
+        s.set_favorite("Ancien#K7QF2M9XTB", "Ancien", true);
+        s.set_favorite("b.fr", "b", true);
+        s.group_servers("b.fr", "Ancien#K7QF2M9XTB");
+        let folder = s.servers[0].folder;
+        // Déjà retenu en double par une version d'avant.
+        let mut double = s.servers[0].clone();
+        double.address = "nouveau#k7qf2m9xtb".into();
+        (double.favorite, double.folder) = (false, 0);
+        double.icon = Some("image".into());
+        s.servers.push(double);
+
+        s.remember_server("Nouveau#K7QF2M9XTB", "Nouveau", None, false);
+        assert_eq!(s.servers.len(), 2);
+        let b = &s.servers[0];
+        assert_eq!(
+            (b.address.as_str(), b.folder),
+            ("Nouveau#K7QF2M9XTB", folder)
+        );
+        assert!(b.favorite);
+        assert_eq!(b.icon.as_deref(), Some("image"));
+        assert!(s.is_favorite("Nouveau#K7QF2M9XTB"));
+
+        // Ajouté encore à la main : toujours un seul.
+        s.set_favorite("Ancien#K7QF2M9XTB", "Ancien", true);
+        assert_eq!(s.servers.len(), 2);
+        // Un autre code, ou une adresse, est un autre serveur.
+        assert!(!same_server("Nouveau#K7QF2M9XTB", "Nouveau#K7QF2M9XTC"));
+        assert!(!same_server("a.fr", "b.fr"));
+    }
+
+    /// Un serveur rejoint reste dans la barre. Retiré, il n'y revient que si
+    /// on le rejoint encore, pas après une simple coupure.
+    #[test]
+    fn a_joined_server_becomes_a_favorite_until_removed() {
+        let mut s = Settings::default();
+        s.set_favorite("a.fr", "a", true);
+        s.remember_server("b.fr", "b", None, true);
+        assert!(s.is_favorite("b.fr"));
+        // En dernier : l'ordre choisi ne bouge pas.
+        assert_eq!(s.servers[1].address, "b.fr");
+
+        s.set_favorite("b.fr", "b", false);
+        s.remember_server("b.fr", "b", None, false);
+        assert!(!s.is_favorite("b.fr"));
+        s.remember_server("a.fr", "a", None, true);
+        assert!(!s.is_favorite("b.fr"));
+        s.remember_server("b.fr", "b", None, true);
+        assert!(s.is_favorite("b.fr"));
     }
 
     #[test]
