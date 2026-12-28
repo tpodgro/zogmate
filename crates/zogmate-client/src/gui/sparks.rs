@@ -2,6 +2,7 @@
 //! vraiment débloqué. Le registre est contacté dès que l'accueil est passé, sauf
 //! si je refuse les Sparks dans les réglages.
 
+use super::alerts::{Alert, Go};
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
@@ -11,12 +12,14 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
+use zogmate_client::follow::Follow;
 use zogmate_client::net;
+use zogmate_client::sounds::Sound;
 use zogmate_proto::sparks::{Proof, earned};
 use zogmate_proto::{ClientId, ClientMsg, pokes, skin as slots, voices};
 use zogmate_registre::http::Answer;
-use zogmate_registre::ledger::{Daily, Gain, Received, State};
-use zogmate_registre::rules::{self, First, Quest, Tier};
+use zogmate_registre::ledger::{Daily, Gain, Present, Received, State};
+use zogmate_registre::rules::{self, First, Item, Quest, Tier};
 use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
 
 const URL: &str = "https://api.zogmate.com/sparks/v1";
@@ -108,6 +111,8 @@ fn worker(ctx: egui::Context) -> (mpsc::Sender<Action>, mpsc::Receiver<Reply>) {
 pub struct Sparks {
     line: Option<(mpsc::Sender<Action>, mpsc::Receiver<Reply>)>,
     pub(super) state: Option<State>,
+    /// Le registre me prévient dès que mon compte change.
+    follow: Option<Follow>,
     /// Ce que je possède, d'après le dernier reçu.
     owned: Option<Unlocked>,
     read: bool,
@@ -156,12 +161,29 @@ pub enum Trying {
     Pack(u8),
 }
 
+/// Comment avoir un objet qui n'est pas à moi.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cost {
+    Sparks(u32),
+    /// Il ne se vend pas : il se gagne pendant sa saison.
+    Season,
+}
+
 impl Trying {
     /// Cette tenue, avec ce que j'essaie.
     pub fn on(self, skin: &[u8]) -> Vec<u8> {
         match self {
             Self::Item(slot, item) => super::look::wearing(skin, slot, item),
             Self::Pack(n) => super::look::wearing_pack(skin, n),
+        }
+    }
+
+    /// Cette demande vient-elle de l'acheter ?
+    fn bought_by(self, action: &Action) -> bool {
+        match (self, action) {
+            (Self::Item(slot, item), Action::Buy(bought)) => *bought == (slot as u8, item),
+            (Self::Pack(n), Action::Pack(bought)) => *bought == n,
+            _ => false,
         }
     }
 
@@ -245,6 +267,32 @@ pub enum Deed {
     Quest(Quest),
 }
 
+/// Les objets offerts après `seen`, encore à moi. Sur un nouvel appareil, les plus
+/// vieux sont passés sous silence.
+fn unseen(presents: &[Present], seen: u32, now: u64, owned: &Unlocked) -> Vec<Item> {
+    // Moins de cadeaux qu'avant : le compte a été effacé, puis rouvert.
+    let last = presents.last().map_or(0, |p| p.n);
+    let seen = if last < seen { 0 } else { seen };
+    let recent = now.saturating_sub(7 * rules::DAY);
+    let new = presents.iter().filter(|p| p.n > seen && p.at >= recent);
+    new.map(|p| p.item)
+        .filter(|(family, n)| has(Some(owned), *family, *n))
+        .collect()
+}
+
+/// Nom d'un objet offert, précédé de sa famille.
+fn present_name((family, n): Item) -> String {
+    match family {
+        voices::FAMILY => tf!("voix « {} »", voices::sold(n).map_or("", |v| v.1)),
+        pokes::FAMILY => tf!("animation de poke « {} »", tr(pokes::style(n).0)),
+        _ => {
+            let slot = usize::from(family);
+            let name = tr(super::skin::item_name(slot, n));
+            format!("{} « {name} »", tr(super::look::family_name(slot)))
+        }
+    }
+}
+
 /// Jour en cours, compté depuis 1970 (UTC), comme le registre.
 fn today() -> u64 {
     zogmate_registre::now() / rules::DAY
@@ -279,6 +327,7 @@ fn first_name(first: First) -> &'static str {
 }
 
 /// L'annonce d'un gain, en bas de la fenêtre, avec une croix : un clic l'enlève.
+/// Une ligne à zéro est un objet, ou des étoiles.
 /// `age` : depuis combien de secondes ils sont là. La pièce tourne une fois sur
 /// elle-même pendant que le compte monte. Rend la place qu'elle prend.
 pub fn ui_gains(
@@ -308,9 +357,13 @@ pub fn ui_gains(
                 ui.spacing_mut().item_spacing.y = 2.0;
                 let total: u32 = gains.iter().map(|(n, _)| n).sum();
                 let shown = (total as f32 * motion::glide(k)).round() as u32;
-                ui.label(theme::bold(tf!("+{} Sparks", shown), 17.0));
+                let title = match total {
+                    0 => tr("Ta saison avance").to_string(),
+                    _ => tf!("+{} Sparks", shown),
+                };
+                ui.label(theme::bold(title, 17.0));
                 for (n, why) in gains {
-                    let line = if gains.len() > 1 {
+                    let line = if gains.len() > 1 && *n > 0 {
                         format!("{} (+{n})", super::capitalize(why))
                     } else {
                         super::capitalize(why)
@@ -372,11 +425,16 @@ fn paid(ui: &mut egui::Ui, label: &str, hint: &str, amount: u32, done: bool, hid
     gone
 }
 
+/// Ce qui se lit à la place de mon solde quand je le cache.
+pub const VEILED: &str = "Ton solde est caché pendant ton partage.";
+
 /// Mon solde, à côté de ma flamme : la pièce et le nombre. Un clic ouvre la page
 /// Sparks.
 pub struct Purse {
     coin: egui::TextureHandle,
     balance: u32,
+    /// Je partage mon écran, et je cache mon solde : des points à la place.
+    veiled: bool,
 }
 
 impl Purse {
@@ -384,6 +442,7 @@ impl Purse {
 
     fn text(&self, ui: &egui::Ui) -> std::sync::Arc<egui::Galley> {
         let text = match self.balance {
+            _ if self.veiled => "•••".to_string(),
             // Au-delà, le nom n'aurait plus de place. L'infobulle dit tout.
             100_000.. => format!("{}k", self.balance / 1_000),
             n => n.to_string(),
@@ -402,10 +461,14 @@ impl Purse {
         let text = self.text(ui);
         let size = egui::vec2(self.width(ui), Self::HEIGHT);
         let (at, r) = ui.allocate_exact_size(size, egui::Sense::click());
-        let tip = tf!(
-            "{} Sparks. Clique pour voir comment en gagner",
-            self.balance
-        );
+        let tip = if self.veiled {
+            tr(VEILED).to_string()
+        } else {
+            tf!(
+                "{} Sparks. Clique pour voir comment en gagner",
+                self.balance
+            )
+        };
         let r = r
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(tip);
@@ -526,11 +589,15 @@ impl App {
     }
 
     /// Ce que coûte ce que j'essaie, s'il n'est pas déjà à moi.
-    fn trying_price(&self, trying: Trying) -> Option<u32> {
+    pub(super) fn trying_price(&self, trying: Trying) -> Option<Cost> {
         match trying {
-            Trying::Pack(n) => self.pack_price(n),
+            Trying::Pack(n) => self.pack_price(n).map(Cost::Sparks),
             Trying::Item(slot, n) if self.owns(slot, n) => None,
-            Trying::Item(slot, n) => slots::level(slot, n).and_then(rules::price),
+            Trying::Item(slot, n) if slots::seasonal(slot, n) => Some(Cost::Season),
+            Trying::Item(slot, n) => {
+                let price = slots::level(slot, n).and_then(rules::price);
+                price.map(Cost::Sparks)
+            }
         }
     }
 
@@ -545,7 +612,21 @@ impl App {
     pub(super) fn purse(&mut self) -> Option<Purse> {
         let balance = self.sparks_balance()?;
         let coin = self.coin();
-        Some(Purse { coin, balance })
+        let veiled = self.sparks_veiled();
+        Some(Purse {
+            coin,
+            balance,
+            veiled,
+        })
+    }
+
+    /// Je partage mon écran, et j'ai choisi de ne pas y montrer mon solde. Une webcam
+    /// seule ne montre pas Zogmate.
+    pub(super) fn sparks_veiled(&self) -> bool {
+        let shared = [&self.stage.sharing, &self.stage.next_sharing];
+        let mut shared = shared.into_iter().flatten();
+        self.settings.share_hides_sparks
+            && shared.any(|s| !matches!(s.source, zogmate_client::screen::Source::Camera(_)))
     }
 
     /// Une demande faite d'un clic attend sa réponse.
@@ -600,6 +681,7 @@ impl App {
             self.sparks.opened = Some(Instant::now());
             self.ask_sparks(Action::Open);
         }
+        self.follow_sparks();
         if let Some(state) = &self.sparks.state {
             let missing = FIRSTS.into_iter().filter(|f| !state.did(*f));
             let new: Vec<First> = missing
@@ -618,6 +700,24 @@ impl App {
             self.sparks.beat = Some(Instant::now());
             self.ask_sparks(beat);
             ctx.request_repaint_after(BEAT);
+        }
+    }
+
+    /// Reste à l'écoute du registre, et redemande mon état dès qu'il a changé :
+    /// des Sparks reçus, un objet offert, un pot gagné...
+    fn follow_sparks(&mut self) {
+        if self.sparks.state.is_none() {
+            return;
+        }
+        let ctx = &self.ctx;
+        let follow = self.sparks.follow.get_or_insert_with(|| {
+            let ctx = ctx.clone();
+            Follow::start(&url(), net::config_dir(), move || ctx.request_repaint())
+        });
+        if follow.changed() {
+            self.sparks.opened = Some(Instant::now());
+            self.ask_sparks(Action::Open);
+            self.wager_news();
         }
     }
 
@@ -739,6 +839,12 @@ impl App {
         let mut gains: Vec<_> = gains.map(|(g, n)| (*n, reason(*g).to_string())).collect();
         gains.extend(self.new_gifts(&answer.state.received));
         gains.extend(self.new_rewards(answer.state.feedbacks.as_deref().unwrap_or_default()));
+        if let Some(season) = &answer.state.season {
+            let before = self.sparks.state.as_ref().and_then(|s| s.season.clone());
+            gains.extend(super::season::new_weeklies(before.as_ref(), season));
+            let fresh = self.settings.sparks_receipt.is_none();
+            gains.extend(self.new_tiers(season, fresh));
+        }
         self.toast_sparks(gains);
         self.wager_answer(&action, answer.state.stake.as_ref(), answer.ticket.as_ref());
         // Première fois : dire ce qui commence, et où le lire en détail.
@@ -780,6 +886,7 @@ impl App {
             }
             _ => {}
         }
+        let presents = self.new_presents(&answer.state.presents, &owned);
         self.sparks.owned = Some(owned);
         self.sparks.state = Some(answer.state);
         self.sparks.fresh = true;
@@ -788,14 +895,18 @@ impl App {
             self.settings.save();
             self.send_proof();
         }
-        // L'objet essayé est à moi : je le porte.
+        self.announce_presents(&presents);
+        // L'objet essayé est à moi. Acheté, je le porte ; offert, c'est à moi de le
+        // choisir : je retrouve ma tenue.
         if let Some(trying) = self.sparks.trying
             && self.trying_price(trying).is_none()
         {
             self.sparks.trying = None;
-            self.settings.skin = trying.on(&self.settings.skin);
-            self.settings.skin_set = true;
-            self.profile.look_changed = Some(Instant::now());
+            if trying.bought_by(&action) {
+                self.settings.skin = trying.on(&self.settings.skin);
+                self.settings.skin_set = true;
+                self.profile.look_changed = Some(Instant::now());
+            }
         }
     }
 
@@ -804,7 +915,9 @@ impl App {
         self.refuse_sparks(true);
         self.settings.sparks_erased = true;
         self.settings.sparks_gift_seen = 0;
+        self.settings.sparks_present_seen = 0;
         self.settings.sparks_feedback_seen = 0;
+        self.settings.sparks_season_seen = (0, 0);
         self.settings.save();
         self.toast(tr("Ton compte Sparks est effacé."), false);
     }
@@ -815,6 +928,7 @@ impl App {
         self.sparks.message = None;
         self.sparks.opened = None;
         self.sparks.state = None;
+        self.sparks.follow = None;
         self.sparks.asked.clear();
         self.sparks.erasing = false;
         self.sparks.send = Draft::default();
@@ -853,6 +967,52 @@ impl App {
             .collect()
     }
 
+    /// Les objets offerts que je n'ai pas encore vus.
+    fn new_presents(&mut self, presents: &[Present], owned: &Unlocked) -> Vec<Item> {
+        let last = presents.last().map_or(0, |p| p.n);
+        let seen = self.settings.sparks_present_seen;
+        if last == seen {
+            return vec![];
+        }
+        self.settings.sparks_present_seen = last;
+        self.settings.save();
+        unseen(presents, seen, zogmate_registre::now(), owned)
+    }
+
+    /// Annonce des objets offerts, dans une seule bulle. Elle mène là où ils se
+    /// choisissent : je ne les porte pas d'office.
+    fn announce_presents(&mut self, items: &[Item]) {
+        let Some((family, _)) = items.last() else {
+            return;
+        };
+        let text = if items.len() > 3 {
+            tf!(
+                "On t'a offert {} objets. À toi de les essayer !",
+                items.len()
+            )
+        } else {
+            let names: Vec<_> = items.iter().map(|i| present_name(*i)).collect();
+            tf!("On t'a offert : {}.", names.join(", "))
+        };
+        let mut alert = Alert::new(Sound::Gift, 0u64, text);
+        // Une animation se choisit au moment de poker quelqu'un.
+        if *family != pokes::FAMILY {
+            alert = alert.to(Go::Item(*family));
+        }
+        self.controls.play(Sound::Gift);
+        self.alert(alert);
+    }
+
+    /// Ouvre la page où se choisit un objet de cette famille.
+    pub(super) fn open_item(&mut self, family: u8) {
+        if family == voices::FAMILY {
+            self.settings_open = true;
+            self.settings_tab = super::prefs::NOTICES;
+        } else {
+            self.open_wardrobe(family.into());
+        }
+    }
+
     /// Le pot d'une partie est à moi.
     pub(super) fn toast_won(&mut self, pot: u32) {
         self.toast_sparks(vec![(pot, tr("tu remportes la partie").into())]);
@@ -872,6 +1032,7 @@ impl App {
                 alert: None,
                 swipe: Default::default(),
                 out: None,
+                missed: false,
                 volume: false,
                 error: false,
                 gains: Vec::new(),
@@ -885,7 +1046,7 @@ impl App {
                 None => toast.gains.push((n, why)),
             }
         }
-        toast.at = Instant::now();
+        (toast.at, toast.out, toast.missed) = (Instant::now(), None, false);
         self.toasts.push(toast);
     }
 
@@ -984,13 +1145,17 @@ impl App {
         let p = pal();
         let on = !self.settings.sparks_off;
         let balance = self.sparks_balance();
+        let veiled = self.sparks_veiled();
         let (mut buy, mut leave) = (false, false);
         let frame = egui::Frame::new()
             .fill(p.panel)
             .corner_radius(16)
             .inner_margin(egui::Margin::symmetric(14, 8));
         let mut buttons = |ui: &mut egui::Ui| {
-            let enough = |(_, price): (Trying, u32)| balance.is_some_and(|b| b >= price);
+            let enough = |(_, cost): (Trying, Cost)| match cost {
+                Cost::Sparks(price) => balance.is_some_and(|b| b >= price),
+                Cost::Season => false,
+            };
             if trying.is_some_and(enough) {
                 let label = match trying {
                     Some((Trying::Pack(_), _)) => tr("Débloquer le pack"),
@@ -1014,9 +1179,12 @@ impl App {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let title = match (trying, balance) {
-                        (Some((t, price)), _) => tf!("{} : {} Sparks", tr(t.name()), price),
-                        (None, Some(b)) => tf!("{} Sparks", b),
-                        (None, None) => "Sparks".to_string(),
+                        (Some((t, Cost::Season)), _) => tr(t.name()).to_string(),
+                        (Some((t, Cost::Sparks(price))), _) => {
+                            tf!("{} : {} Sparks", tr(t.name()), price)
+                        }
+                        (None, Some(b)) if !veiled => tf!("{} Sparks", b),
+                        (None, _) => "Sparks".to_string(),
                     };
                     ui.label(theme::bold(&title, 15.0));
                     let hint = match (trying, balance) {
@@ -1027,9 +1195,13 @@ impl App {
                         _ if !on => {
                             tr("Pour en gagner, réactive-les dans Réglages, Sparks.").to_string()
                         }
+                        (Some((_, Cost::Season)), _) => {
+                            tr("Il se gagne pendant sa saison, dans Réglages, Sparks.").to_string()
+                        }
                         (_, None) => tr("Je demande ton solde…").to_string(),
                         (None, _) => tr("Clique sur un objet pour l'essayer.").to_string(),
-                        (Some((.., price)), Some(b)) if b < price => {
+                        _ if veiled => tr(VEILED).to_string(),
+                        (Some((_, Cost::Sparks(price))), Some(b)) if b < price => {
                             tf!("Il t'en manque {}.", price - b)
                         }
                         (_, Some(b)) => tf!("Tu en as {}.", b),
@@ -1117,7 +1289,10 @@ impl App {
             let (secs, n) = (rules::CROWD_SECS, rules::CROWD);
             timed(ui, tr("Venir en bande"), &hint, secs, n, |d| d.crowd);
             for (quest, done) in daily.iter().flat_map(|d| &d.quests) {
-                let hint = tr("Défi du jour");
+                let hint = match state.and_then(|s| s.season.as_ref()) {
+                    Some(_) => tr("Défi du jour, avec une étoile pour ta saison"),
+                    None => tr("Défi du jour"),
+                };
                 paid(ui, quest_name(*quest), hint, rules::QUEST, *done, false);
             }
         });
@@ -1218,6 +1393,7 @@ impl App {
             .clone();
         let on = !self.settings.sparks_off;
         let state = self.sparks.state.clone().filter(|_| on);
+        let veiled = self.sparks_veiled();
         let all = self.sparks.owned.as_ref().is_some_and(|o| o.all);
         ui.horizontal(|ui| {
             let size = egui::Vec2::splat(72.0);
@@ -1227,6 +1403,7 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add_space(12.0);
                 let (title, hint) = match &state {
+                    Some(_) if veiled => ("Sparks".to_string(), tr(VEILED).to_string()),
                     Some(s) => (
                         tf!("{} Sparks", s.balance),
                         tf!("{} sur {} aujourd'hui", s.today, rules::DAILY),
@@ -1259,6 +1436,9 @@ impl App {
         }
         if let Some(state) = &state {
             self.refresh_sparks();
+            if let Some(season) = &state.season {
+                self.ui_season(ui, season);
+            }
             self.ui_send(ui, state);
         }
         if all {
@@ -1276,8 +1456,8 @@ impl App {
         self.ui_erase(ui);
     }
 
-    /// La page est ouverte : mon solde se met à jour chaque minute, on a pu me
-    /// donner des Sparks.
+    /// La page est ouverte : mon solde se redemande chaque minute, au cas où le
+    /// registre n'aurait pas pu me prévenir.
     pub(super) fn refresh_sparks(&mut self) {
         let old = |t: Instant| t.elapsed() >= BEAT;
         if !self.sparks.busy && self.sparks.opened.is_none_or(old) {
@@ -1317,6 +1497,7 @@ impl App {
             found.map(|(_, name)| name.as_str())
         };
         let mut confirmed = None;
+        let veiled = self.sparks_veiled();
         let send = &mut self.sparks.send;
         form::group(ui, tr("Envoyer des Sparks"), |ui| {
             if wait > 0 {
@@ -1363,7 +1544,9 @@ impl App {
                         }
                     });
             });
-            let hint = if amount > state.balance {
+            let hint = if veiled {
+                tr(VEILED).to_string()
+            } else if amount > state.balance {
                 tf!("Il t'en manque {}.", amount - state.balance)
             } else {
                 tf!("Encore {} aujourd'hui au plus", sending.left)
@@ -1538,5 +1721,55 @@ fn tier_name(tier: Tier) -> &'static str {
         Tier::Ambassadeur => tr("Ambassadeur"),
         Tier::Moderateur => tr("Modérateur"),
         Tier::Admin => "Admin",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_purchase_is_worn_at_once() {
+        let eyes = Trying::Item(slots::EYES, 33);
+        let bought = Action::Buy((slots::EYES as u8, 33));
+        assert!(eyes.bought_by(&bought) && Trying::Pack(2).bought_by(&Action::Pack(2)));
+        // Offert pendant que je l'essayais : la réponse vient d'une autre demande.
+        assert!(!eyes.bought_by(&Action::Open));
+        assert!(!eyes.bought_by(&Action::Buy((voices::FAMILY, 33))));
+        assert!(!Trying::Pack(2).bought_by(&bought));
+    }
+
+    #[test]
+    fn a_present_is_told_once_and_only_if_kept() {
+        let now = 30 * rules::DAY;
+        let present = |n, at, item| Present { n, at, item };
+        let all = [
+            present(1, now - 8 * rules::DAY, (1, 2)),
+            present(2, now, (3, 1)),
+            present(3, now, (1, 3)),
+        ];
+        let mut owned = Unlocked {
+            identity: String::new(),
+            all: false,
+            items: vec![(1, 2), (1, 3), (3, 1)],
+        };
+        assert_eq!(unseen(&all, 0, now, &owned), [(3, 1), (1, 3)]);
+        assert_eq!(unseen(&all, 2, now, &owned), [(1, 3)]);
+        assert!(unseen(&all, 3, now, &owned).is_empty());
+        // Compte effacé puis rouvert : les numéros repartent de 1.
+        assert_eq!(unseen(&all, 9, now, &owned), [(3, 1), (1, 3)]);
+        // Repris avant que je l'apprenne.
+        owned.items.pop();
+        assert_eq!(unseen(&all, 0, now, &owned), [(1, 3)]);
+    }
+
+    #[test]
+    fn a_present_has_a_name() {
+        assert!(present_name((slots::EYES as u8, 1)).starts_with("Yeux « "));
+        assert_eq!(present_name((voices::FAMILY, 1)), "voix « Estelle »");
+        assert_eq!(
+            present_name((pokes::FAMILY, 3)),
+            "animation de poke « Salto »"
+        );
     }
 }

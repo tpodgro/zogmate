@@ -657,6 +657,7 @@ impl App {
         others.retain(|(id, _)| {
             seen.insert(id.clone()) && !self.settings.whisper_keys.iter().any(|k| k.identity == *id)
         });
+        super::finder::title(ui, tr("Donner une touche à quelqu'un"));
         ui.add_enabled_ui(!others.is_empty(), |ui| {
             let label = icons::text(icons::ADD, tr("Donner une touche à quelqu'un"));
             ui.menu_button(label, |ui| {

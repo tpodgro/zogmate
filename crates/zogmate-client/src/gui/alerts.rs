@@ -21,6 +21,8 @@ pub(super) enum Go {
     Twitch(ClientId),
     /// La partie du canal.
     Game,
+    /// La page où se choisit un objet de cette famille.
+    Item(u8),
 }
 
 /// Ce qui distingue une alerte d'une autre : l'évènement, et qui ou quoi. Une
@@ -53,11 +55,12 @@ impl Alert {
 pub(super) fn by_default(sound: Sound) -> Option<bool> {
     use Sound::*;
     match sound {
-        Join | ShareStart | Live | Friend | Request | Accepted | Message | Private | Mention
-        | Poke | Ring | Missed | GameNew | GameTurn | GameDraw | GameOver | MicBlocked
-        | MicFreed => Some(true),
-        // Fréquents, et rarement attendus.
-        Leave | ShareStop | FriendGone | Online | Offline | GameFound => Some(false),
+        // On s'adresse à moi, ou on m'attend.
+        Request | Gift | Private | Mention | Poke | Ring | Missed | GameNew | GameTurn
+        | GameDraw | MicBlocked | MicFreed => Some(true),
+        // Fréquents, ou qui peuvent attendre.
+        Join | Leave | ShareStart | ShareStop | Live | Accepted | Message | GameFound
+        | GameOver => Some(false),
         Connected | Disconnected | Moved | Mute | Unmute | Deafen | Undeafen | Lost | Back
         | Whisper | Kicked | CallEnd | Error => None,
     }
@@ -66,13 +69,14 @@ pub(super) fn by_default(sound: Sound) -> Option<bool> {
 pub(super) fn icon(sound: Sound) -> &'static str {
     use Sound::*;
     match sound {
-        Join | Online => icons::JOIN,
-        Leave | Offline | FriendGone => icons::LEAVE,
+        Join => icons::JOIN,
+        Leave => icons::LEAVE,
         ShareStart => icons::SCREEN,
         ShareStop => icons::SCREEN_STOP,
         Live => icons::LIVE,
-        Friend | Accepted => icons::PEOPLE,
+        Accepted => icons::PEOPLE,
         Request => icons::PERSON_ADD,
+        Gift => icons::BOLT,
         Private => icons::MAIL,
         Message | Mention => icons::FORUM,
         Poke => icons::POKE,
@@ -121,6 +125,7 @@ impl App {
             alert: Some(a.key),
             swipe: Default::default(),
             out: None,
+            missed: false,
             volume: false,
             error: false,
             gains: Vec::new(),
@@ -163,6 +168,7 @@ impl App {
                 self.page = Page::Server;
                 self.open_games();
             }
+            Go::Item(family) => self.open_item(family),
         }
     }
 
@@ -184,6 +190,7 @@ mod tests {
             alert,
             swipe: Default::default(),
             out: None,
+            missed: false,
             volume: false,
             error: false,
             gains: Vec::new(),
@@ -195,16 +202,16 @@ mod tests {
     fn a_choice_wins_over_the_default() {
         let mut s = Settings::default();
         assert!(s.alert(Sound::GameNew) && s.alert(Sound::Poke) && s.alert(Sound::Private));
-        assert!(!s.alert(Sound::Online) && !s.alert(Sound::Mute));
+        assert!(!s.alert(Sound::Join) && !s.alert(Sound::Mute));
         s.alert_choices.insert(Sound::Poke.key().into(), false);
-        s.alert_choices.insert(Sound::Online.key().into(), true);
+        s.alert_choices.insert(Sound::Join.key().into(), true);
         let text = toml::to_string_pretty(&s).unwrap();
         let mut s: Settings = toml::from_str(&text).unwrap();
-        assert!(!s.alert(Sound::Poke) && s.alert(Sound::Online));
+        assert!(!s.alert(Sound::Poke) && s.alert(Sound::Join));
         // Tout couper garde les choix pour plus tard.
         s.alerts = false;
         assert!(Sound::ALL.iter().all(|sound| !s.alert(*sound)));
-        assert!(s.alert_choice(Sound::Online) && !s.alert_choice(Sound::Poke));
+        assert!(s.alert_choice(Sound::Join) && !s.alert_choice(Sound::Poke));
     }
 
     #[test]

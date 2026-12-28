@@ -236,7 +236,7 @@ pub struct Controls {
     /// Voix qui dit les notifications, s'il y en a une.
     sfx_voice: Mutex<Option<crate::announcer::Announcer>>,
     /// Voix, son ou rien, pour chaque notification, dans l'ordre des phrases.
-    sfx_ways: Mutex<[Notice; Sound::ALL.len()]>,
+    sfx_ways: Mutex<[Notice; Sound::PLACES]>,
     sfx_volume_bits: AtomicU32,
     /// Une sortie de serveur est ouverte, ou va l'être : les sons s'y mêlent.
     /// Sinon chacun ouvre la sienne, sur `sfx_device`.
@@ -316,7 +316,7 @@ impl Controls {
             effects_volume_bits: AtomicU32::new(1.0_f32.to_bits()),
             effects: Mutex::default(),
             sfx_voice: Mutex::new(None),
-            sfx_ways: Mutex::new([Notice::default(); Sound::ALL.len()]),
+            sfx_ways: Mutex::new([Notice::default(); Sound::PLACES]),
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
             sfx_mixed: AtomicBool::new(false),
             sfx_device: Mutex::default(),
@@ -2047,15 +2047,15 @@ mod tests {
         let (deaf, live) = (&c.deafened, &c.live);
         c.set_quiet(true, true, true, true);
         live.store(true, Ordering::Relaxed);
-        assert!(!c.silent(Sound::Join) && !c.silent(Sound::FriendGone));
+        assert!(!c.silent(Sound::Join) && !c.silent(Sound::Leave));
         assert!(!c.silent(Sound::Lost) && c.silent(Sound::Message));
         c.set_quiet(true, true, true, false);
         assert!(c.silent(Sound::Join) && !c.silent(Sound::Mute));
         // Son coupé : les arrivées se taisent aussi, pas ce qui parle de moi.
         c.set_quiet(true, false, false, true);
-        assert!(!c.silent(Sound::Offline));
+        assert!(!c.silent(Sound::Leave));
         deaf.store(true, Ordering::Relaxed);
-        assert!(c.silent(Sound::Offline) && !c.silent(Sound::Kicked));
+        assert!(c.silent(Sound::Leave) && !c.silent(Sound::Kicked));
     }
 
     /// Chaque notification suit son réglage : sa phrase, son son, ou rien.
@@ -2175,9 +2175,9 @@ mod tests {
         let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
         c.mix_sounds(true);
         for _ in 0..5 {
-            c.play(Sound::Online);
+            c.play(Sound::Join);
         }
-        c.play(Sound::Offline);
+        c.play(Sound::Leave);
         c.play(Sound::Message);
         c.play(Sound::Message);
         assert_eq!(c.sfx.lock().unwrap().len(), 4);

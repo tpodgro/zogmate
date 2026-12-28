@@ -11,7 +11,7 @@
 use crate::cash::{Nets, Tables};
 use crate::feedback::{Board, Feedbacks, Mine, Sheet as FeedbackSheet};
 use crate::pots::{Pots, Stake};
-use crate::rules::{self, Catalogue, DAY, First, Item, Quest, Status, Tier, Topic};
+use crate::rules::{self, Catalogue, DAY, First, Item, Prize, Quest, Status, Tier, Topic, Weekly};
 use crate::signed::{Action, Unlocked};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -191,9 +191,61 @@ pub(crate) enum Event {
         status: Status,
         amount: u32,
     },
+    /// Étoiles de la saison : un défi de la semaine, ou du jour quand `weekly` est
+    /// vide.
+    Starred {
+        id: String,
+        season: u32,
+        weekly: Option<Weekly>,
+        stars: u32,
+    },
+    /// Récompense d'un palier de la saison : un objet, ou des Sparks.
+    Rewarded {
+        id: String,
+        season: u32,
+        tier: u8,
+        item: Option<Item>,
+        amount: u32,
+    },
 }
 
 impl Event {
+    /// Les comptes que ce mouvement change. Ceux d'un pot ou d'un cashgame se
+    /// connaissent en l'appliquant.
+    fn whom(&self) -> [&str; 2] {
+        match self {
+            Event::Sent { from, to, .. } => [from, to],
+            Event::Opened { id, .. }
+            | Event::Earned { id, .. }
+            | Event::Bought { id, .. }
+            | Event::Sponsored { id, .. }
+            | Event::Together { id }
+            | Event::CodeUsed { id, .. }
+            | Event::Adjusted { id, .. }
+            | Event::Given { id, .. }
+            | Event::Taken { id, .. }
+            | Event::TierCleared { id }
+            | Event::GiftUsed { id, .. }
+            | Event::FeedbackSent { id, .. }
+            | Event::FeedbackJudged { id, .. }
+            | Event::Starred { id, .. }
+            | Event::Rewarded { id, .. } => [id, ""],
+            Event::CodeMade { .. }
+            | Event::CodeRevoked { .. }
+            | Event::GiftMade { .. }
+            | Event::Staked { .. }
+            | Event::Unstaked { .. }
+            | Event::PotStarted { .. }
+            | Event::Conceded { .. }
+            | Event::PotPaid { .. }
+            | Event::PotRefunded { .. }
+            | Event::Restaked { .. }
+            | Event::Caved { .. }
+            | Event::Booked { .. }
+            | Event::Cashed { .. } => ["", ""],
+        }
+    }
+
     /// Ce qu'il reste d'un mouvement une fois ce compte effacé. Un code utilisé
     /// et un filleul parrainé le restent, sans dire par qui. Un don reste compté
     /// chez l'autre personne.
@@ -266,6 +318,8 @@ impl Event {
             | Event::Taken { ref id, .. }
             | Event::Conceded { ref id, .. }
             | Event::FeedbackJudged { ref id, .. }
+            | Event::Starred { ref id, .. }
+            | Event::Rewarded { ref id, .. }
             | Event::TierCleared { ref id } => (id != gone).then_some(self),
             Event::CodeUsed { .. }
             | Event::GiftUsed { .. }
@@ -341,6 +395,20 @@ struct Account {
     got: (u64, u32),
     /// Derniers dons reçus, du plus ancien au plus récent.
     received: Vec<Received>,
+    /// Derniers objets offerts, dans le même ordre. Un objet repris y reste.
+    presents: Vec<Present>,
+    pass: Pass,
+}
+
+/// Où j'en suis dans une saison. La suivante repart de zéro.
+#[derive(Debug, Default)]
+struct Pass {
+    season: u32,
+    stars: u32,
+    /// Défis réussis, avec leur semaine.
+    weekly: BTreeSet<(u64, Weekly)>,
+    /// Paliers reçus, à partir de 1 : l'objet, ou des Sparks.
+    tiers: BTreeMap<u8, (Option<Item>, u32)>,
 }
 
 /// Ce qui reste d'une limite du jour, d'après le dernier jour compté.
@@ -358,6 +426,39 @@ fn count(counted: &mut (u64, u32), day: u64, amount: u32) {
 }
 
 impl Account {
+    /// Ma saison, vide si c'en est une nouvelle.
+    fn pass(&mut self, season: u32) -> &mut Pass {
+        if self.pass.season != season {
+            self.pass = Pass {
+                season,
+                ..Default::default()
+            };
+        }
+        &mut self.pass
+    }
+
+    /// Où j'en suis d'un défi de la semaine de `day`, sans dépasser son but.
+    fn weekly(&self, quest: Weekly, day: u64) -> u32 {
+        let week = rules::week_of(day);
+        let days = || (self.days.iter()).filter(|(d, _)| rules::week_of(**d) == week);
+        let count = |of: fn(&Today) -> bool| days().filter(|(_, t)| of(t)).count() as u32;
+        let done = match quest {
+            Weekly::Days => count(|t| t.voice),
+            Weekly::Shares => count(|t| t.share),
+            Weekly::Games => count(|t| t.game),
+            Weekly::Crowd => count(|t| t.crowd),
+            Weekly::Perfect => count(|t| t.quests.len() >= rules::QUESTS_DAILY),
+            Weekly::Challenges => days().map(|(_, t)| t.quests.len() as u32).sum(),
+            Weekly::Blocks => days().map(|(_, t)| u32::from(t.blocks)).sum(),
+            // Le lundi est le premier jour, le samedi le sixième.
+            Weekly::Weekend => days()
+                .filter(|(d, t)| t.voice && (**d + 3) % 7 >= 5)
+                .count() as u32,
+            Weekly::Unknown => 0,
+        };
+        done.min(quest.goal())
+    }
+
     /// Jours de vocal dans la semaine de `day`.
     fn voice_days(&self, day: u64) -> usize {
         let week = rules::week_of(day);
@@ -518,7 +619,16 @@ pub struct Received {
     pub amount: u32,
 }
 
-/// Dons gardés en mémoire pour chaque personne.
+/// Un objet offert par l'administrateur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Present {
+    /// Numéro du cadeau, à partir de 1 : l'application annonce les nouveaux.
+    pub n: u32,
+    pub at: u64,
+    pub item: Item,
+}
+
+/// Dons, et objets offerts, gardés en mémoire pour chaque personne.
 const RECEIVED: usize = 20;
 
 /// Ce que je peux donner.
@@ -546,6 +656,31 @@ pub struct Daily {
     pub quests: Vec<(Quest, bool)>,
     /// La prime de la semaine est payée.
     pub week: bool,
+}
+
+/// Un palier de la saison, tel qu'il a été reçu ou tel qu'il le sera.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reward {
+    /// Étoiles qu'il demande en tout.
+    pub stars: u32,
+    /// Rien : des Sparks, aussi à la place d'un objet que j'ai déjà.
+    pub item: Option<Item>,
+    pub amount: u32,
+    pub got: bool,
+}
+
+/// La saison en cours.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Season {
+    /// Numéro, à partir de zéro : `n % 4` donne son thème.
+    pub n: u32,
+    /// Quand la suivante commence (secondes Unix).
+    pub ends: u64,
+    pub stars: u32,
+    /// Les défis de la semaine : où j'en suis, le but, et s'il est payé.
+    pub weekly: Vec<(Weekly, u32, u32, bool)>,
+    /// Du premier palier au dernier.
+    pub rewards: Vec<Reward>,
 }
 
 /// Vide après l'effacement du compte.
@@ -576,6 +711,9 @@ pub struct State {
     /// Derniers dons reçus, du plus ancien au plus récent.
     #[serde(default)]
     pub received: Vec<Received>,
+    /// Derniers objets offerts par l'administrateur, dans le même ordre.
+    #[serde(default)]
+    pub presents: Vec<Present>,
     /// Rien : ce registre est d'avant les dons.
     #[serde(default)]
     pub sending: Option<Sending>,
@@ -586,6 +724,9 @@ pub struct State {
     /// ce registre ne les connaît pas.
     #[serde(default)]
     pub feedbacks: Option<Vec<Mine>>,
+    /// Rien avant la première saison, ou si ce registre ne les connaît pas.
+    #[serde(default)]
+    pub season: Option<Season>,
 }
 
 impl State {
@@ -610,6 +751,8 @@ pub struct Ledger {
     pots: Pots,
     tables: Tables,
     board: Board,
+    /// Comptes changés, à prévenir.
+    changed: BTreeSet<String>,
 }
 
 /// Plus grande correction d'un solde, ou plus gros cadeau, en une fois : arrête une faute de frappe.
@@ -658,6 +801,7 @@ impl Ledger {
             pots: Pots::default(),
             tables: Tables::default(),
             board: Board::default(),
+            changed: BTreeSet::new(),
         };
         for (n, line) in data[..end].split(|b| *b == b'\n').enumerate() {
             if line.is_empty() {
@@ -669,6 +813,7 @@ impl Ledger {
                 ledger.apply(entry.at, event);
             }
         }
+        ledger.changed.clear();
         Ok(ledger)
     }
 
@@ -736,6 +881,8 @@ impl Ledger {
 
     fn apply(&mut self, at: u64, event: &Event) {
         let day = at / DAY;
+        let whom = event.whom().into_iter().filter(|id| !id.is_empty());
+        self.changed.extend(whom.map(String::from));
         match event {
             Event::Opened { id, code } => {
                 let account = self.accounts.entry(id.clone()).or_default();
@@ -830,6 +977,13 @@ impl Ledger {
             Event::Given { id, item } => {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.items.insert(*item);
+                let n = account.presents.last().map_or(1, |p| p.n + 1);
+                // Repris puis offert de nouveau : un seul cadeau.
+                account.presents.retain(|p| p.item != *item);
+                account.presents.push(Present { n, at, item: *item });
+                if account.presents.len() > RECEIVED {
+                    account.presents.remove(0);
+                }
             }
             Event::Taken { id, item } => {
                 let account = self.accounts.entry(id.clone()).or_default();
@@ -892,6 +1046,7 @@ impl Ledger {
                     if let Some(account) = self.accounts.get_mut(&id) {
                         let balance = i64::from(account.balance) + change;
                         account.balance = balance.clamp(0, i64::from(u32::MAX)) as u32;
+                        self.changed.insert(id);
                     }
                 }
             }
@@ -913,6 +1068,31 @@ impl Ledger {
                 account.balance = account.balance.saturating_add(*amount);
                 self.totals.entry(day).or_default().earned += u64::from(*amount);
             }
+            Event::Starred {
+                id,
+                season,
+                weekly,
+                stars,
+            } => {
+                let pass = self.accounts.entry(id.clone()).or_default().pass(*season);
+                pass.stars += stars;
+                if let Some(quest) = weekly {
+                    pass.weekly.insert((rules::week_of(day), *quest));
+                }
+            }
+            Event::Rewarded {
+                id,
+                season,
+                tier,
+                item,
+                amount,
+            } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.pass(*season).tiers.insert(*tier, (*item, *amount));
+                account.items.extend(item);
+                account.balance = account.balance.saturating_add(*amount);
+                self.totals.entry(day).or_default().earned += u64::from(*amount);
+            }
         }
     }
 
@@ -925,6 +1105,11 @@ impl Ledger {
         }
         let who = self.redeemers.entry(code.to_string()).or_default();
         who.push((id.to_string(), at));
+    }
+
+    /// Les comptes qui ont changé depuis la dernière fois.
+    pub fn changed(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.changed)
     }
 
     pub fn is_open(&self, id: &str) -> bool {
@@ -969,6 +1154,7 @@ impl Ledger {
         let old = matches!(action, Action::Beat { people: 0, .. });
         let events = match action {
             Action::Open => self.open_account(id),
+            Action::Follow => vec![],
             Action::Beat {
                 room,
                 shared,
@@ -1029,6 +1215,8 @@ impl Ledger {
             })
             .collect();
         self.commit(now, events)?;
+        // Si le disque refuse, ce sera pour la prochaine demande.
+        let _ = self.commit(now, self.season_gains(id, now));
         self.settle_pots(now);
         let account = &self.accounts[id];
         let day = now / DAY;
@@ -1047,12 +1235,14 @@ impl Ledger {
             week: account.voice_days(day),
             gains,
             received: account.received.clone(),
+            presents: account.presents.clone(),
             sending: Some(Sending {
                 from: rules::send_from(account.opened),
                 left: left(account.sent, day),
             }),
             stake: table.and_then(|t| self.pots.view(id, &t).or_else(|| self.tables.view(id, &t))),
             feedbacks: Some(self.board.mine(id)),
+            season: self.season(id, now),
         })
     }
 
@@ -1244,11 +1434,99 @@ impl Ledger {
         if !rules::quests(day).contains(&quest) || done.is_some_and(|t| t.quests.contains(&quest)) {
             return vec![];
         }
-        vec![Event::Earned {
+        let mut events = vec![Event::Earned {
             id: id.to_string(),
             gain: Gain::Quest(quest),
             amount: rules::QUEST,
-        }]
+        }];
+        events.extend(rules::season(day).map(|season| Event::Starred {
+            id: id.to_string(),
+            season,
+            weekly: None,
+            stars: rules::STARS_DAILY,
+        }));
+        events
+    }
+
+    /// Ce que la saison me doit : les défis de la semaine que je viens de réussir,
+    /// puis les paliers atteints. Versé tout seul, il n'y a rien à réclamer.
+    fn season_gains(&self, id: &str, now: u64) -> Vec<Event> {
+        let day = now / DAY;
+        let Some(season) = rules::season(day) else {
+            return vec![];
+        };
+        let account = &self.accounts[id];
+        let pass = Some(&account.pass).filter(|p| p.season == season);
+        let mut stars = pass.map_or(0, |p| p.stars);
+        let mut events = vec![];
+        let week = rules::week_of(day);
+        for quest in rules::weeklies(week) {
+            let paid = pass.is_some_and(|p| p.weekly.contains(&(week, quest)));
+            if !paid && account.weekly(quest, day) >= quest.goal() {
+                stars += rules::STARS_WEEKLY;
+                events.push(Event::Starred {
+                    id: id.to_string(),
+                    season,
+                    weekly: Some(quest),
+                    stars: rules::STARS_WEEKLY,
+                });
+            }
+        }
+        for (tier, prize) in (1..).zip(rules::prizes(season)) {
+            let got = pass.is_some_and(|p| p.tiers.contains_key(&tier));
+            if !got && stars >= u32::from(tier) * rules::TIER_STARS {
+                let (item, amount) = self.prize(account, prize);
+                events.push(Event::Rewarded {
+                    id: id.to_string(),
+                    season,
+                    tier,
+                    item,
+                    amount,
+                });
+            }
+        }
+        events
+    }
+
+    /// Ce qu'un palier donne à ce compte. Un objet déjà à lui devient des Sparks.
+    fn prize(&self, account: &Account, prize: Prize) -> (Option<Item>, u32) {
+        match prize {
+            Prize::Sparks(amount) => (None, amount),
+            Prize::Item(item) if account.items.contains(&item) => {
+                let price = self.catalogue.price(item);
+                (None, price.map_or(rules::SPARE, |p| p / 2))
+            }
+            Prize::Item(item) => (Some(item), 0),
+        }
+    }
+
+    fn season(&self, id: &str, now: u64) -> Option<Season> {
+        let day = now / DAY;
+        let n = rules::season(day)?;
+        let account = &self.accounts[id];
+        let pass = Some(&account.pass).filter(|p| p.season == n);
+        let week = rules::week_of(day);
+        let weekly = |quest: Weekly| {
+            let paid = pass.is_some_and(|p| p.weekly.contains(&(week, quest)));
+            (quest, account.weekly(quest, day), quest.goal(), paid)
+        };
+        let reward = |(tier, prize): (u8, Prize)| {
+            let got = pass.and_then(|p| p.tiers.get(&tier));
+            let (item, amount) = got.copied().unwrap_or_else(|| self.prize(account, prize));
+            Reward {
+                stars: u32::from(tier) * rules::TIER_STARS,
+                item,
+                amount,
+                got: got.is_some(),
+            }
+        };
+        Some(Season {
+            n,
+            ends: rules::season_end(n) * DAY,
+            stars: pass.map_or(0, |p| p.stars),
+            weekly: rules::weeklies(week).into_iter().map(weekly).collect(),
+            rewards: (1..).zip(rules::prizes(n)).map(reward).collect(),
+        })
     }
 
     /// Où en est la journée.
@@ -1625,6 +1903,26 @@ impl Ledger {
         }
         let id = id.to_string();
         self.correct(now, id.clone(), Event::Given { id, item })
+    }
+
+    /// Offre un pack : ses objets payants que ce compte n'a pas. Dans le journal, ce
+    /// sont des objets offerts un par un, que l'application annonce comme les autres.
+    pub fn give_pack(&mut self, id: &str, n: u8, now: u64) -> Result<Sheet, Refusal> {
+        let sheet = self.sheet(id)?;
+        let pack = self.catalogue.pack(n).ok_or(Refusal::UnknownItem)?;
+        let mut events = vec![];
+        for item in pack {
+            let price = self.catalogue.price(*item).ok_or(Refusal::UnknownItem)?;
+            if price > 0 && !sheet.items.contains(item) {
+                let (id, item) = (id.to_string(), *item);
+                events.push(Event::Given { id, item });
+            }
+        }
+        if events.is_empty() {
+            return Err(Refusal::AlreadyOwned);
+        }
+        self.commit(now, events)?;
+        self.sheet(id)
     }
 
     /// Reprend un objet. L'application le retire quand elle demande son

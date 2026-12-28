@@ -21,7 +21,7 @@ h2 { font-size: 17px; font-weight: 700; color: var(--texte-fort); }
 strong { color: var(--texte-fort); font-weight: 600; }
 .discret-texte, .aide { color: var(--texte-discret); font-size: 14px; }
 .erreur { color: var(--danger-texte); font-size: 14px; }
-.erreur:empty { display: none; }
+.erreur:empty, .aide:empty { display: none; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 #page:focus { outline: none; }
 
@@ -88,6 +88,21 @@ nav a[aria-current] svg { color: var(--orange); }
 .objets li { display: flex; align-items: center; gap: 4px; background: var(--surface); border-radius: 99px; padding-left: 14px; font-size: 14px; }
 .objets button { min-height: 36px; padding: 0 12px; font-size: 13px; background: none; color: var(--texte-discret); }
 .objets button:hover { color: var(--texte-fort); background: var(--surface-survol); }
+
+.objets small, .choix small { color: var(--texte-discret); font-size: 13px; font-weight: 400; }
+.objets small { margin-left: 6px; }
+
+.offrir { display: grid; gap: 16px; justify-items: start; }
+.choix { width: 100%; max-height: 360px; overflow-y: auto; background: var(--champ); border-radius: 12px; padding: 8px; }
+.choix h3 { font-size: 13px; font-weight: 600; color: var(--texte-discret); padding: 8px 12px 4px; }
+.choix label { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 12px; font-size: 15px; cursor: pointer; }
+.choix label:hover { background: var(--surface); }
+.choix label:has(:checked) { background: var(--surface-forte); }
+.choix label small { margin-left: auto; }
+.choix label:has(.contenu) { padding-block: 8px; }
+.choix label .contenu { display: block; margin: 0; }
+.choix label > small { flex: none; }
+.choix input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--orange); }
 
 .solde { display: flex; align-items: center; gap: 16px; }
 .solde img { width: 56px; height: 56px; }

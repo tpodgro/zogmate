@@ -10,7 +10,7 @@ use super::form::{self, Btn};
 use super::i18n::tr;
 use super::raster::{Image, Raster};
 use super::theme::{self, pal};
-use super::{App, emoji, icons, keys, look};
+use super::{App, emoji, finder, icons, keys, look};
 use eframe::egui::{self, Color32};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -120,6 +120,11 @@ impl Default for Options {
 }
 
 impl Options {
+    /// Ce style a-t-il un fond, dont l'opacité se règle ?
+    pub fn has_back(&self) -> bool {
+        matches!(self.style, Style::Pills | Style::Panel)
+    }
+
     /// Valeurs venues du fichier de réglages, ramenées dans leurs bornes.
     fn sane(mut self) -> Self {
         let within = |v: f32, lo: f32, hi: f32, usual: f32| {
@@ -1246,7 +1251,7 @@ pub struct OverlayUi {
     /// Images de profil déjà données à l'overlay, revues de temps en temps.
     faces: Option<Instant>,
     /// On règle ce qu'OBS montre, plutôt que l'écran.
-    obs: bool,
+    pub obs: bool,
     /// Dernier essai d'ouvrir la page d'OBS.
     served: Option<Instant>,
 }
@@ -1385,7 +1390,7 @@ impl App {
         // Les aperçus sont vivants : chacun y parle à son tour.
         ui.ctx().request_repaint_after(Duration::from_millis(400));
         if self.overlay_ui.obs {
-            self.ui_obs_settings(ui);
+            finder::within(ui, finder::OBS, |ui| self.ui_obs_settings(ui));
             return;
         }
         if !Overlay::AVAILABLE {
@@ -1423,6 +1428,7 @@ impl App {
         style_tiles(ui, &mut o);
 
         ui.add_space(8.0);
+        finder::title(ui, tr("Place à l'écran"));
         ui.label(theme::title(tr("Place à l'écran")));
         form::note(ui, tr("Fais glisser l'aperçu où tu le veux."));
         self.ui_overlay_place(ui, &mut o);
@@ -1607,6 +1613,7 @@ impl App {
 /// Les styles, au choix.
 fn style_tiles(ui: &mut egui::Ui, o: &mut Options) {
     ui.add_space(12.0);
+    finder::title(ui, tr("Style"));
     ui.label(theme::title(tr("Style")));
     let gap = 14.0;
     ui.spacing_mut().item_spacing = egui::Vec2::splat(gap);
@@ -1627,7 +1634,7 @@ fn details(ui: &mut egui::Ui, o: &mut Options) {
     let slider = egui::Slider::new(&mut o.size, 0.7..=2.0)
         .custom_formatter(|v, _| format!("{:.0} %", v * 100.0));
     form::slide(ui, tr("Taille"), "", slider);
-    if matches!(o.style, Style::Pills | Style::Panel) {
+    if o.has_back() {
         let slider = super::profile::percent(&mut o.back, 1.0);
         form::slide(ui, tr("Opacité du fond"), "", slider);
     }

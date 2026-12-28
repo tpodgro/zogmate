@@ -26,18 +26,6 @@ const GIFTS = { alpha: '500 Sparks', vip: '1 000 Sparks', ambassadeur: '2 000 Sp
 const prize = (c) => (c.tier ? TIERS[c.tier] : count(c.amount, 'Spark', 'Sparks'));
 const codeOf = (c) => (c.tier ? `code ${TIERS[c.tier]}` : `code de ${prize(c)}`);
 const capital = (text) => text[0].toUpperCase() + text.slice(1);
-const SLOTS = ['yeux', 'bouche', 'lunettes', 'tete', 'parure', 'outil', 'meches', 'matiere', 'barbe'];
-const FAMILIES = ['Yeux', 'Bouche', 'Lunettes', 'Chapeau', 'Parure', 'Outil', 'Mèches', 'Matière', 'Barbe'];
-// Les voix d'annonce qui se vendent : même liste que `voices.rs`.
-const VOICES = ['Estelle', 'Camille', 'Louise', 'Manon', 'Juliette', 'Charlie', 'Vera', 'Stuart', 'Peter', 'Alex', 'Alba', 'Éponine', 'Fantine', 'Jane', 'George', 'Michael', 'Yass', 'Bruno', 'Momo', 'Toma', 'Lucas', 'Karim', 'Ludo'], VOICE_FAMILY = 32;
-const POKES = ["Sursaut", "Tremblote", "Pirouette", "Salto", "Crêpe", "Ballon", "Fusée", "Coup de foudre", "Feu d'artifice"], POKE_FAMILY = 33;
-// Les noms que le catalogue ne contient pas : mêmes listes que `skin.js`.
-const NAMES = {
-  yeux: ['Billes', 'Rieurs', 'Malicieux', 'Doux', 'Écarquillés', 'Blasés', 'Rêveurs', 'Grognons', "Clin d'œil", 'Perles', 'Cœurs', 'Étoiles', 'Pétillants', 'Spirales', 'Félins', 'Cils'],
-  bouche: ['Sourire', 'Grand rire', 'En coin', 'Petite', 'Oh !', 'Blasée', 'Langue tirée', 'Crocs', 'Boudeuse', 'Minou', 'Lapin', 'Toutes dents', 'Rouge à lèvres'],
-  meches: ['Une mèche', 'Deux mèches', 'Trois mèches', 'Quatre mèches', 'Cinq mèches'],
-  matiere: ['Dorée', 'Givrée', 'Crépuscule', 'Toxique', 'Nocturne', 'Magma', 'Néon', 'Abysses', 'Phénix', 'Cosmos'],
-};
 const ERRORS = {
   refused: 'Clé ou code refusé. Prends le code affiché maintenant sur ton téléphone. Après cinq codes faux avec la bonne clé, la porte se ferme une heure.',
   too_many: "Trop d'essais. Attends un quart d'heure.",
@@ -272,21 +260,74 @@ let wanted = '';
 let shop;
 async function loadShop() {
   if (shop) return shop;
-  const [catalogue, prices] = await Promise.all([fetch('/objets.json').then((r) => r.json()), ask('prices')]);
-  const name = ([slot, n]) => (slot === VOICE_FAMILY ? VOICES[n - 1] || `Voix n° ${n}` : slot === POKE_FAMILY ? POKES[n] || `Animation n° ${n}` : (NAMES[SLOTS[slot]] || (catalogue[SLOTS[slot]] || []).map((i) => i[0]))[n - 1] || `${FAMILIES[slot] || 'Objet'} n° ${n}`);
-  shop = { name, prices };
+  // Les noms sont ceux de l'application : le panel les sert, le registre dit les prix.
+  const [{ items, packs }, prices] = await Promise.all([fetch('/objets.json').then((r) => r.json()), ask('prices')]);
+  const known = new Map(items.map(([item, ...names]) => [item.join(), names]));
+  const name = (item) => (known.get(item.join()) || [`Objet inconnu ${item.join('-')}`])[0];
+  const family = (item) => (known.get(item.join()) || [])[1] || 'Autres objets';
+  shop = { name, family, prices, packs };
   return shop;
 }
-function sheet(s, { name, prices }, replace) {
-  const change = async (order, done) => { replace(await ask(order)); say(done); };
+// Un texte tel qu'on le cherche : sans accents, ni majuscules, ni ponctuation.
+const plain = (text) => text.toLowerCase().replace(/œ/g, 'oe').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+// Les objets du compte et ceux qu'on peut lui offrir, avec une recherche pour les deux.
+function itemsCard(s, { name, family, prices, packs }, change) {
   const owned = new Set(s.items.map(String));
+  // Chaque objet trouvable : ses mots, et la ligne à montrer ou à cacher.
+  const findable = [];
+  const seen = (words, node) => { findable.push([plain(words), node]); return node; };
+  const words = (item) => `${name(item)} ${family(item)}`;
+  const mine = s.items.map((i) => seen(words(i), el('li', {}, el('span', {}, name(i), el('small', {}, family(i))), button('Reprendre', '', async () => {
+    if (await sure(`Reprendre « ${name(i)} » à #${s.tag} ?`, "Son prix n'est pas remboursé. L'objet disparaît quand son application contacte de nouveau le registre. Une application modifiée pourrait continuer à le montrer.", "Reprendre l'objet")) await change({ take: { id: s.id, item: i } }, 'Objet repris.');
+  }))));
+  const left = prices.filter(([i, price]) => price > 0 && !owned.has(String(i)));
+  let chosen = null;
+  const give = el('button', { className: 'principal', disabled: true }, "Offrir l'objet");
+  // Ce qui s'offre : l'ordre au registre, et le nom à dire.
+  const choose = (gift) => { chosen = gift; give.disabled = !gift; give.textContent = gift ? `Offrir ${gift.name}` : "Offrir l'objet"; };
+  const choice = (gift, found, title, side) => {
+    const radio = el('input', { type: 'radio', name: `offrir-${s.id}` });
+    radio.onchange = () => choose(gift);
+    return seen(found, el('label', {}, radio, el('span', {}, title), el('small', {}, side)));
+  };
+  // Un pack n'apporte que ce qui manque ; sans rien à apporter, il ne s'offre pas.
+  const offered = new Set(left.map(([i]) => String(i)));
+  const whole = packs.flatMap(([title, items], at) => {
+    const missing = items.filter((i) => offered.has(String(i)));
+    const inside = el('small', { className: 'contenu' }, missing.map(name).join(', '));
+    return missing.length ? [choice({ order: { give_pack: { id: s.id, pack: at + 1 } }, name: `le pack « ${title} »` }, `${title} packs`, [title, inside], count(missing.length, 'objet', 'objets'))] : [];
+  });
+  const group = (title, rows) => el('div', { className: 'famille' }, el('h3', {}, title), rows);
+  const groups = [...new Set(left.map(([i]) => family(i)))].map((f) => group(f, left.filter(([i]) => family(i) === f).map(([i, price]) =>
+    choice({ order: { give: { id: s.id, item: i } }, name: `« ${name(i)} »` }, words(i), name(i), count(price, 'Spark', 'Sparks')))));
+  if (whole.length) groups.unshift(group('Packs', whole));
+  const owns = el('ul', { className: 'objets', hidden: !mine.length }, mine);
+  const nothing = el('p', { className: 'aide', role: 'status' });
+  const field = el('input', { type: 'search', maxLength: 64, autocomplete: 'off', placeholder: 'Manga, couronne, ailes de feu…' });
+  field.oninput = () => {
+    const asked = plain(field.value).split(' ');
+    let found = 0;
+    for (const [text, node] of findable) { node.hidden = !asked.every((w) => text.includes(w)); if (!node.hidden) found += 1; }
+    for (const g of groups) {
+      g.hidden = !g.querySelector('label:not([hidden])');
+      // Un objet qu'on ne voit plus ne s'offre pas.
+      const hidden = g.querySelector('label[hidden] input:checked');
+      if (hidden) { hidden.checked = false; choose(null); }
+    }
+    owns.hidden = !owns.querySelector('li:not([hidden])');
+    nothing.textContent = found ? '' : "Rien à ce nom. Les objets gratuits et les packs déjà complets ne sont pas dans la liste.";
+  };
+  field.onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(); };
+  return card(`Objets débloqués : ${number(s.items.length)}`, s.tier === 'admin' && el('p', { className: 'aide' }, 'Avec Admin, tous les objets sont débloqués. Voici ceux qui resteraient sans cet avantage.'),
+    findable.length > 0 && el('label', {}, 'Chercher un objet ou un pack par son nom', field), nothing,
+    owns,
+    left.length > 0 && form({ className: 'offrir' }, () => change(chosen.order, `${capital(chosen.name)} offert.`), el('div', { className: 'choix', role: 'radiogroup', 'aria-label': 'Objet ou pack à offrir' }, groups), give));
+}
+function sheet(s, goods, replace) {
+  const change = async (order, done) => { replace(await ask(order)); say(done); };
   const amount = el('input', { type: 'number', min: 1, max: 100000, required: true });
   const sign = el('select', {}, el('option', { value: 1 }, 'Ajouter'), el('option', { value: -1 }, 'Enlever'));
   const note = el('input', { maxLength: 120, placeholder: 'Pour t’en souvenir' });
-  const gift = el('select', {}, [...FAMILIES.entries(), [VOICE_FAMILY, "Voix d'annonce"], [POKE_FAMILY, 'Animation de poke']].map(([slot, family]) => {
-    const left = prices.filter(([i, price]) => i[0] === slot && price > 0 && !owned.has(String(i)));
-    return left.length > 0 && el('optgroup', { label: family }, left.map(([i, price]) => el('option', { value: i.join() }, `${name(i)} (${number(price)})`)));
-  }));
   const facts = [`Sparks activés le ${date(s.opened)}`, `code de parrainage ${s.sponsor_code}`, s.sponsored && "a un parrain", count(s.sponsorships, 'parrainage récompensé', 'parrainages récompensés')];
   return [
     el('section', { className: 'carte' }, el('div', { className: 'rang entre' }, el('h2', {}, `#${s.tag}`), s.tier && el('span', { className: 'etat' }, TIERS[s.tier])),
@@ -297,11 +338,7 @@ function sheet(s, { name, prices }, replace) {
     form({ className: 'carte' }, () => change({ adjust: { id: s.id, change: sign.value * amount.value, note: note.value.trim() } }, 'Solde corrigé.'),
       el('h2', {}, 'Corriger le solde'), el('div', { className: 'grille' }, el('label', {}, 'Action', sign), el('label', {}, 'Sparks', amount), el('label', {}, 'Raison', note), el('button', {}, 'Corriger le solde')),
       s.corrections.length > 0 && el('ul', { className: 'lignes serre' }, [...s.corrections].reverse().map((c) => el('li', {}, el('span', {}, el('strong', {}, `${c.change > 0 ? '+' : '−'}${number(Math.abs(c.change))}`), c.note && ` ${c.note}`), el('time', {}, moment(c.at)))))),
-    card(`Objets débloqués : ${number(s.items.length)}`, s.tier === 'admin' && el('p', { className: 'aide' }, 'Avec Admin, tous les objets sont débloqués. Voici ceux qui resteraient sans cet avantage.'),
-      s.items.length > 0 && el('ul', { className: 'objets' }, s.items.map((i) => el('li', {}, name(i), button('Reprendre', '', async () => {
-        if (await sure(`Reprendre « ${name(i)} » à #${s.tag} ?`, "Son prix n'est pas remboursé. L'objet disparaît quand son application contacte de nouveau le registre. Une application modifiée pourrait continuer à le montrer.", "Reprendre l'objet")) await change({ take: { id: s.id, item: i } }, 'Objet repris.');
-      })))),
-      gift.childElementCount > 0 && form({ className: 'rang bas' }, () => change({ give: { id: s.id, item: gift.value.split(',').map(Number) } }, 'Objet offert.'), el('label', {}, 'Offrir un objet', gift), el('button', {}, "Offrir l'objet"))),
+    itemsCard(s, goods, change),
   ];
 }
 async function pageAccounts() {

@@ -48,6 +48,8 @@ Group=zogmate-registre
 ExecStart=$BIN servir --dossier $DATA --adresse 127.0.0.1:$PORT
 Restart=on-failure
 RestartSec=3
+# Une connexion reste ouverte par application.
+LimitNOFILE=16384
 
 # Durcissement : le service n'écrit que dans son dossier.
 NoNewPrivileges=true
@@ -94,6 +96,20 @@ systemctl enable zogmate-registre >/dev/null 2>&1
 systemctl restart zogmate-registre
 systemctl enable --now zogmate-registre-copie.timer >/dev/null 2>&1
 
+# Mise à jour : un nginx configuré avant la 0.31.0 ne transmet pas les WebSockets.
+# Les soldes attendraient alors la minute suivante au lieu d'arriver en direct.
+if [ -d /etc/nginx ]; then
+    for conf in $(grep -rlsE "proxy_pass[[:space:]]+http://(127\.0\.0\.1|localhost):$PORT" /etc/nginx); do
+        sed -n '/location[^{]*\/sparks\//,/}/p' "$conf" | grep -qi "Upgrade" && continue
+        echo
+        echo "À FAIRE : dans $conf, dans le bloc location /sparks/, ajoutez"
+        echo "    proxy_http_version 1.1;"
+        echo "    proxy_set_header Upgrade \$http_upgrade;"
+        echo "    proxy_set_header Connection \$http_connection;"
+        echo "puis : nginx -t && systemctl reload nginx"
+    done
+fi
+
 cat <<TEXTE
 
 Le registre tourne sur 127.0.0.1:$PORT et démarre avec la machine.
@@ -106,6 +122,10 @@ Copies quotidiennes : $SAVE (à recopier aussi hors du VPS).
         access_log off;
         proxy_pass http://127.0.0.1:$PORT;
         proxy_set_header X-Forwarded-For \$remote_addr;
+        # Le solde se met à jour en direct, par WebSocket.
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade \$http_upgrade;
+        proxy_set_header Connection \$http_connection;
     }
 
 --- ou Caddy, dans le bloc du domaine, avant reverse_proxy ---

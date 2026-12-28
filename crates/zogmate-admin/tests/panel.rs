@@ -174,6 +174,38 @@ fn orders_reach_the_registry_and_the_journal() {
     assert!(services.contains(r#""up":true"#));
 }
 
+/// Tout ce qui s'offre porte un nom : aucun « n° 33 » dans la liste ni au journal.
+#[test]
+fn every_item_for_sale_has_a_name() {
+    let s = site("bonne");
+    let (status, page) = s.send("GET /objets.json", "", "");
+    assert_eq!(status, 200);
+    let body = page.split_once("\r\n\r\n").unwrap().1;
+    let mut all: serde_json::Value = serde_json::from_str(body).unwrap();
+    let goods: Vec<((u8, u8), String, String)> =
+        serde_json::from_value(all["items"].take()).unwrap();
+    let packs: Vec<(String, Vec<(u8, u8)>)> = serde_json::from_value(all["packs"].take()).unwrap();
+    // Les packs portent ici le numéro que le registre leur donne.
+    for (n, (name, items)) in (1..).zip(&packs) {
+        assert_eq!(Catalogue::builtin().pack(n), Some(&items[..]), "{name}");
+    }
+    for (item, _) in Catalogue::builtin().prices() {
+        let found = goods.iter().find(|g| g.0 == item);
+        assert!(found.is_some_and(|g| !g.1.is_empty()), "{item:?}");
+    }
+    let signed = s.enter();
+    let give = r#"{"give":{"id":"ab12","item":[0,28]}}"#;
+    assert_eq!(s.order(&signed, give).0, 200);
+    let (_, seen) = s.send("POST /api/securite", &signed, "");
+    assert!(seen.contains("Yeux « Manga » donné"), "{seen}");
+    let give = r#"{"give_pack":{"id":"ab12","pack":3}}"#;
+    let (status, sheet) = s.order(&signed, give);
+    assert!(status == 200 && sheet.contains("[3,16]"), "{sheet}");
+    assert_eq!(s.order(&signed, give).0, 422);
+    let (_, seen) = s.send("POST /api/securite", &signed, "");
+    assert!(seen.contains("Pack « Viking » donné"), "{seen}");
+}
+
 #[test]
 fn feedbacks_are_read_and_judged() {
     let s = site("bonne");

@@ -44,18 +44,13 @@ pub enum Sound {
     ShareStop,
     /// Quelqu'un de mon canal passe en direct sur Twitch.
     Live,
-    /// Un ami se connecte au serveur.
-    Friend,
-    /// Un ami quitte le serveur.
-    FriendGone,
-    /// Quelqu'un se connecte au serveur, dans un autre canal que le mien.
-    Online,
-    /// Quelqu'un quitte le serveur depuis un autre canal.
-    Offline,
     /// On me demande en ami.
     Request,
     /// Ma demande d'ami est acceptée.
     Accepted,
+    /// On m'offre un objet. Dans l'application seulement : le client web n'a pas
+    /// de compte Sparks.
+    Gift,
     /// Connexion coupée : Zogmate essaie de revenir.
     Lost,
     /// La connexion est revenue.
@@ -114,26 +109,31 @@ impl Sound {
     /// Quelqu'un arrive ou s'en va.
     pub fn is_presence(self) -> bool {
         use Sound::*;
-        matches!(self, Join | Leave | Online | Offline | Friend | FriendGone)
+        matches!(self, Join | Leave)
     }
 
     /// La voix sait-elle le dire ? Une phrase ferait attendre qui me chuchote :
-    /// là, c'est un son ou rien.
+    /// là, c'est un son ou rien. Un cadeau n'a pas de phrase enregistrée.
     pub fn is_spoken(self) -> bool {
-        self != Sound::Whisper
+        !matches!(self, Sound::Whisper | Sound::Gift)
+    }
+
+    /// L'entend-on sans l'avoir choisi ? Le reste se voit déjà, ou peut attendre.
+    pub fn by_default(self) -> bool {
+        use Sound::*;
+        !matches!(self, ShareStop | Live | Accepted | GameFound | GameOver)
     }
 
     /// Temps minimal avant de rejouer ce son. Quand un serveur redémarre, tout
     /// le monde y revient d'un coup : un seul son pour la rafale.
     pub fn pause(self) -> Duration {
         Duration::from_millis(match self {
-            Sound::Online | Sound::Offline => 4000,
             _ if self.is_presence() => 500,
             _ => 0,
         })
     }
 
-    pub const ALL: [Sound; 37] = [
+    pub const ALL: [Sound; 34] = [
         Sound::Connected,
         Sound::Disconnected,
         Sound::Join,
@@ -149,12 +149,9 @@ impl Sound {
         Sound::ShareStart,
         Sound::ShareStop,
         Sound::Live,
-        Sound::Friend,
-        Sound::FriendGone,
-        Sound::Online,
-        Sound::Offline,
         Sound::Request,
         Sound::Accepted,
+        Sound::Gift,
         Sound::Lost,
         Sound::Back,
         Sound::Kicked,
@@ -245,32 +242,11 @@ impl Sound {
                 Layer(Buzz, 659.25, 659.25, 180, 110, 0.6),
                 Layer(Buzz, 987.77, 987.77, 300, 380, 0.6),
             ],
-            // Une petite boîte à musique.
-            Sound::Friend => &[
-                Layer(Bell, 1568.0, 1568.0, 0, 160, 0.6),
-                Layer(Bell, 1318.5, 1318.5, 110, 160, 0.6),
-                Layer(Bell, 2093.0, 2093.0, 220, 420, 0.7),
-            ],
             // Le même écran qui s'éteint.
             Sound::ShareStop => &[
                 Layer(Buzz, 440.0, 440.0, 0, 120, 0.5),
                 Layer(Buzz, 329.63, 329.63, 110, 120, 0.5),
                 Layer(Buzz, 220.0, 110.0, 220, 300, 0.7),
-            ],
-            // La boîte à musique se referme.
-            Sound::FriendGone => &[
-                Layer(Bell, 2093.0, 2093.0, 0, 140, 0.6),
-                Layer(Bell, 1318.5, 1318.5, 110, 160, 0.6),
-                Layer(Bell, 1046.5, 1046.5, 220, 420, 0.7),
-            ],
-            // Au loin, deux notes rondes qui montent, ou qui descendent.
-            Sound::Online => &[
-                Layer(Soft, 349.23, 349.23, 0, 150, 0.8),
-                Layer(Soft, 523.25, 523.25, 150, 300, 0.8),
-            ],
-            Sound::Offline => &[
-                Layer(Soft, 523.25, 523.25, 0, 150, 0.8),
-                Layer(Soft, 349.23, 349.23, 150, 300, 0.8),
             ],
             // Une question : deux cloches, la seconde plus haute et tenue.
             Sound::Request => &[
@@ -283,6 +259,13 @@ impl Sound {
                 Layer(Wood, 659.25, 659.25, 80, 90, 0.9),
                 Layer(Wood, 783.99, 783.99, 160, 90, 0.9),
                 Layer(Bell, 1046.5, 1046.5, 240, 420, 0.8),
+            ],
+            // Le papier qu'on déchire, puis ça scintille en montant.
+            Sound::Gift => &[
+                Layer(Paper, 1800.0, 3600.0, 0, 240, 1.0),
+                Layer(Bell, 1568.0, 1568.0, 220, 160, 0.6),
+                Layer(Bell, 2093.0, 2093.0, 320, 160, 0.6),
+                Layer(Bell, 2637.0, 2637.0, 420, 440, 0.7),
             ],
             // Un appareil qui perd son courant.
             Sound::Lost => &[
@@ -380,9 +363,13 @@ impl Sound {
         }
     }
 
+    /// Nombre de places que donne [`Sound::phrase`].
+    pub const PLACES: usize = 38;
+
     /// Place de la phrase que dit la voix à la place du son, quand on l'a
     /// choisie (même ordre que `PHRASES` dans `tools/gen-voix.py`). Ce qui ne se
-    /// dit pas ([`Sound::is_spoken`]) vient après.
+    /// dit pas ([`Sound::is_spoken`]) vient après. Les places 10 à 13 (un ami ou
+    /// quelqu'un se connecte, s'en va) ne servent plus.
     pub fn phrase(self) -> usize {
         match self {
             Sound::Connected => 0,
@@ -395,10 +382,6 @@ impl Sound {
             Sound::Deafen => 7,
             Sound::Undeafen => 8,
             Sound::ShareStart => 9,
-            Sound::Friend => 10,
-            Sound::FriendGone => 11,
-            Sound::Online => 12,
-            Sound::Offline => 13,
             Sound::ShareStop => 14,
             Sound::Lost => 15,
             Sound::Back => 16,
@@ -422,6 +405,7 @@ impl Sound {
             Sound::Live => 34,
             Sound::Error => 35,
             Sound::Whisper => 36,
+            Sound::Gift => 37,
         }
     }
 
@@ -443,12 +427,9 @@ impl Sound {
             Sound::ShareStart => "share",
             Sound::ShareStop => "shareend",
             Sound::Live => "live",
-            Sound::Friend => "friend",
-            Sound::FriendGone => "friendgone",
-            Sound::Online => "online",
-            Sound::Offline => "offline",
             Sound::Request => "request",
             Sound::Accepted => "accepted",
+            Sound::Gift => "gift",
             Sound::Lost => "lost",
             Sound::Back => "back",
             Sound::Kicked => "kicked",

@@ -3,7 +3,7 @@ use super::form::{self, Btn, Page, Section};
 use super::i18n::{self, tr};
 use super::settings::Voicing;
 use super::theme::{self, pal};
-use super::{App, alerts, calibrate, icons, profile, sparks, update_ui};
+use super::{App, alerts, calibrate, finder, icons, profile, sparks, update_ui};
 use eframe::egui::{self, Color32, RichText};
 use std::sync::atomic::Ordering;
 use zogmate_client::announcer::Announcer;
@@ -13,16 +13,16 @@ use zogmate_proto::ClientMsg;
 use zogmate_server::voices;
 
 pub const LOOK: usize = 0;
-const NOTICES: usize = 1;
+pub const NOTICES: usize = 1;
 pub const VOICE: usize = 2;
-const SCREEN: usize = 3;
+pub const SCREEN: usize = 3;
 pub const CHAT: usize = 4;
-const DEVICES: usize = 5;
+pub const DEVICES: usize = 5;
 pub const PROFILE: usize = 6;
-const KEYS: usize = 7;
-const OVERLAY: usize = 8;
-const UPDATES: usize = 9;
-const CONTACTS: usize = 10;
+pub const KEYS: usize = 7;
+pub const OVERLAY: usize = 8;
+pub const UPDATES: usize = 9;
+pub const CONTACTS: usize = 10;
 const REPORT: usize = 11;
 pub const SPARKS: usize = 12;
 const FEEDBACK: usize = 13;
@@ -153,6 +153,7 @@ impl App {
             self.report = None;
         }
         if !self.settings_open {
+            self.settings_query.clear();
             return;
         }
         if self.devices.is_none() {
@@ -160,20 +161,36 @@ impl App {
         }
         let mut changed = Changed::default();
         let mut tab = self.settings_tab;
+        let sections = sections();
+        let entries = self.findable(&sections);
+        let mut query = std::mem::take(&mut self.settings_query);
+        let mut picked = None;
         let (open, _) = form::window(
             ctx,
             "reglages",
             tr("Réglages"),
-            &sections(),
+            &sections,
             &mut tab,
             !self.keys.capturing(),
             None,
+            Some(form::Search {
+                query: &mut query,
+                entries: &entries,
+                picked: &mut picked,
+            }),
             |ui, tab| match tab {
                 Some(tab) => self.prefs_page(ui, tab, &mut changed),
                 None => self.ui_desk_bar(ui),
             },
         );
         self.settings_tab = tab;
+        self.settings_query = query;
+        if let Some(to) = picked.and_then(|entry| entry.to) {
+            if tab == OVERLAY {
+                self.overlay_ui.obs = to.1 == finder::OBS;
+            }
+            finder::aim(ctx, to);
+        }
         if changed.theme {
             theme::apply(ctx, &self.settings.theme);
         }
@@ -215,6 +232,98 @@ impl App {
             self.settings_open = false;
             self.devices = None;
         }
+    }
+
+    /// Tout ce que la recherche peut trouver : les pages, puis leurs lignes.
+    fn findable(&self, sections: &[Section]) -> Vec<finder::Entry> {
+        let mut all = Vec::new();
+        for (section, pages) in sections {
+            let page = |p: &Page| finder::Entry::page(p.id, p.label, section, p.hint);
+            all.extend(pages.iter().map(page));
+        }
+        for spot in finder::SPOTS {
+            // Une page absente n'a rien à montrer.
+            let Some(name) = finder::page_name(sections, spot.page) else {
+                continue;
+            };
+            let group = match spot.scope {
+                finder::ADVANCED => tr("Réglages avancés"),
+                finder::OBS => "OBS",
+                _ => "",
+            };
+            if let Some(to) = self.way_to(spot) {
+                all.push(finder::Entry::line(spot, name, group, to));
+            }
+        }
+        let name = finder::page_name(sections, NOTICES).unwrap_or_default();
+        let entry = |label, group: &str, to| finder::Entry {
+            page: NOTICES,
+            label,
+            place: format!("{name} · {group}"),
+            words: "notification",
+            to: Some(to),
+        };
+        for (title, sounds) in notices() {
+            for (sound, label) in sounds {
+                all.push(entry(label, title, (label, "")));
+                if alerts::by_default(sound).is_some() {
+                    let to = if self.settings.alerts {
+                        (label, finder::ALERTS)
+                    } else {
+                        (tr("Alertes à l'écran"), "")
+                    };
+                    all.push(entry(label, tr("Alertes à l'écran"), to));
+                }
+            }
+        }
+        all
+    }
+
+    /// La ligne à montrer pour ce réglage, et son volet. Quand il est caché, c'est
+    /// celle qui le fait apparaître. Rien s'il n'existe pas ici.
+    fn way_to(&self, spot: &finder::Spot) -> Option<(&'static str, &'static str)> {
+        let s = &self.settings;
+        let there = |on: bool, other: &'static str| {
+            if on {
+                (tr(spot.label), spot.scope)
+            } else {
+                (tr(other), "")
+            }
+        };
+        let store = self.updates.store();
+        Some(match (spot.page, spot.label) {
+            (VOICE, "Touche pour parler") => {
+                there(s.mode == TransmitMode::PushToTalk, "Mon micro s'ouvre")
+            }
+            // Sur la page des raccourcis, rien ne la fait apparaître.
+            (KEYS, "Touche pour parler") if s.mode != TransmitMode::PushToTalk => return None,
+            (_, "Ce qui ouvre le micro") => there(s.mode == TransmitMode::Vad, "Mon micro s'ouvre"),
+            (_, "Force contre le bruit") => there(s.denoise, "Éliminer le bruit de fond"),
+            (_, "Hors de Zogmate, sur le bureau") => there(s.alerts, "Alertes à l'écran"),
+            (
+                _,
+                "Par-dessus une application en plein écran"
+                | "Quand une application est en plein écran",
+            ) if !cfg!(windows) => return None,
+            (_, "Par-dessus une application en plein écran") if s.alerts => {
+                there(s.alerts_outside, "Hors de Zogmate, sur le bureau")
+            }
+            (_, "Par-dessus une application en plein écran") => (tr("Alertes à l'écran"), ""),
+            // Un volet se montre par son nom de code : son titre peut changer.
+            (_, "Choisir les alertes") if s.alerts => (finder::ALERTS, ""),
+            (_, "Choisir les alertes") => (tr("Alertes à l'écran"), ""),
+            (_, "Quelle voix") if s.sounds => (finder::VOICES, ""),
+            (_, "Quelle voix") => (tr("Activer les sons"), ""),
+            (OVERLAY, "Écran") => (tr("Place à l'écran"), ""),
+            (OVERLAY, "Opacité du fond") => there(s.overlay.has_back(), "Style"),
+            (OVERLAY, _) if spot.scope == finder::OBS && !s.obs.on => {
+                (tr("Afficher qui parle dans OBS"), finder::OBS)
+            }
+            (_, "Installer les mises à jour dès qu'elles arrivent") if !store => return None,
+            (UPDATES, label) if store && !label.starts_with("Installer les") => return None,
+            (_, "L'installer automatiquement") if !self.updates.installed() => return None,
+            _ => there(true, ""),
+        })
     }
 
     fn prefs_page(&mut self, ui: &mut egui::Ui, tab: usize, changed: &mut Changed) {
@@ -293,9 +402,17 @@ impl App {
                 tr("Étirer l'image"),
                 tr("Un jeu en 4/3 remplit l'image, sans bandes noires"),
             );
+            if !s.sparks_off {
+                changed.any |= form::toggle(
+                    ui,
+                    &mut s.share_hides_sparks,
+                    tr("Cacher mon solde de Sparks"),
+                    tr("Il disparaît de Zogmate tant que tu partages ton écran"),
+                );
+            }
         });
         let more = tr("Choisir la résolution et les images par seconde");
-        form::fold(ui, "qualite", more, |ui| {
+        form::fold(ui, finder::QUALITY, more, |ui| {
             form::group(ui, "", |ui| {
                 let heights = [(720, "720p"), (1080, "1080p"), (0, tr("Native"))];
                 changed.any |= form::pick(ui, tr("Résolution"), "", &mut s.share_height, &heights);
@@ -316,6 +433,7 @@ impl App {
 
     fn look_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
         let s = &mut self.settings;
+        finder::title(ui, tr("Thème"));
         ui.label(theme::title(tr("Thème")));
         ui.add_space(4.0);
         let gap = 14.0;
@@ -441,47 +559,53 @@ impl App {
     fn voices_list(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
         let now = self.announcer();
         let balance = self.sparks_balance();
+        let veiled = self.sparks_veiled();
         let ready = !self.sparks_busy();
         let (mut hear, mut choose, mut buy) = (None, None, None);
         // Toujours là, repliée : les réglages dessous ne bougent pas quand on choisit « Voix ».
-        form::fold(ui, "voix", &tf!("Quelle voix : {}", now.name), |ui| {
-            form::group(ui, "", |ui| {
-                for v in voices::speaking(now.english) {
-                    let owned = self.voice_owned(v.id);
-                    let price = self.voice_price(v.id);
-                    let hint = match (price, balance) {
-                        (Some(p), Some(b)) if b < p => {
-                            format!(
-                                "{}. {}",
-                                tf!("{} Sparks", p),
-                                tf!("Il t'en manque {}.", p - b)
-                            )
-                        }
-                        (Some(p), _) => tf!("{} Sparks", p),
-                        (None, _) => String::new(),
-                    };
-                    form::row(ui, v.name, &hint, 290.0, |ui| {
-                        if v.id == now.id {
-                            Btn::quiet(tr("Choisie")).small().enabled(false).show(ui);
-                        } else if owned {
-                            if Btn::plain(tr("Choisir")).small().show(ui) {
-                                choose = Some(v.id);
+        form::fold(
+            ui,
+            finder::VOICES,
+            &tf!("Quelle voix : {}", now.name),
+            |ui| {
+                form::group(ui, "", |ui| {
+                    for v in voices::speaking(now.english) {
+                        let owned = self.voice_owned(v.id);
+                        let price = self.voice_price(v.id);
+                        let hint = match (price, balance) {
+                            (Some(p), Some(b)) if b < p && !veiled => {
+                                format!(
+                                    "{}. {}",
+                                    tf!("{} Sparks", p),
+                                    tf!("Il t'en manque {}.", p - b)
+                                )
                             }
-                        } else {
-                            let enough = price.zip(balance).is_some_and(|(p, b)| b >= p);
-                            let button = Btn::main(tr("Débloquer la voix")).small();
-                            if button.enabled(enough && ready).show(ui) {
-                                buy = Some(v.id);
+                            (Some(p), _) => tf!("{} Sparks", p),
+                            (None, _) => String::new(),
+                        };
+                        form::row(ui, v.name, &hint, 290.0, |ui| {
+                            if v.id == now.id {
+                                Btn::quiet(tr("Choisie")).small().enabled(false).show(ui);
+                            } else if owned {
+                                if Btn::plain(tr("Choisir")).small().show(ui) {
+                                    choose = Some(v.id);
+                                }
+                            } else {
+                                let enough = price.zip(balance).is_some_and(|(p, b)| b >= p);
+                                let button = Btn::main(tr("Débloquer la voix")).small();
+                                if button.enabled(enough && ready).show(ui) {
+                                    buy = Some(v.id);
+                                }
                             }
-                        }
-                        if Btn::plain(tr("Écouter")).small().show(ui) {
-                            hear = Some(v.id);
-                        }
-                    });
-                }
-                self.ui_sparks_message(ui);
-            });
-        });
+                            if Btn::plain(tr("Écouter")).small().show(ui) {
+                                hear = Some(v.id);
+                            }
+                        });
+                    }
+                    self.ui_sparks_message(ui);
+                });
+            },
+        );
         if let Some(id) = choose {
             self.settings.sound_speaker = id.into();
             changed.any = true;
@@ -526,9 +650,10 @@ impl App {
             let hint = tr("Une bulle en bas à droite. Un clic mène à ce qu'elle annonce");
             changed.any |= form::toggle(ui, &mut s.alerts, label, hint);
             if s.alerts {
-                let label = tr("Même quand Zogmate est réduit");
-                let hint =
-                    tr("Dans un coin de l'écran. Fais-les glisser vers la droite pour les enlever");
+                let label = tr("Hors de Zogmate, sur le bureau");
+                let hint = tr(
+                    "En bas à droite de l'écran, même quand Zogmate est réduit. Glisse-les vers la droite pour les enlever",
+                );
                 changed.any |= form::toggle(ui, &mut s.alerts_outside, label, hint);
             }
             if cfg!(windows) && s.alerts && s.alerts_outside {
@@ -537,8 +662,18 @@ impl App {
                 changed.any |= form::toggle(ui, &mut s.alerts_full, label, hint);
             }
         });
+        form::group(ui, "", |ui| {
+            let hint = tr("Remet les sons et les alertes conseillés");
+            let back = form::row(ui, tr("Ne garder que l'important"), hint, 120.0, |ui| {
+                Btn::plain(tr("Remettre")).small().show(ui)
+            });
+            if back {
+                s.usual_notices();
+                changed.any = true;
+            }
+        });
         if s.alerts {
-            form::fold(ui, "alertes", tr("Choisir les alertes"), |ui| {
+            form::fold(ui, finder::ALERTS, tr("Choisir les alertes"), |ui| {
                 for (title, sounds) in notices() {
                     let shown = |s: &(Sound, _)| alerts::by_default(s.0).is_some();
                     let sounds: Vec<_> = sounds.into_iter().filter(shown).collect();
@@ -712,7 +847,7 @@ impl App {
                 tr("Baisse ceux qui sont trop forts et remonte ceux qu'on entend mal"),
             );
         });
-        form::fold(ui, "voix-plus", tr("Réglages avancés"), |ui| {
+        form::fold(ui, finder::ADVANCED, tr("Réglages avancés"), |ui| {
             form::group(ui, "", |ui| {
                 let slider = profile::percent(&mut s.volume, 2.0);
                 changed.any |= form::slide(ui, tr("Volume général"), "", slider);
@@ -857,14 +992,11 @@ fn notices() -> Vec<(&'static str, Vec<(Sound, &'static str)>)> {
             ],
         ),
         (
-            tr("Amis et serveur"),
+            tr("Amis"),
             vec![
-                (Sound::Friend, tr("Un ami arrive")),
-                (Sound::FriendGone, tr("Un ami s'en va")),
-                (Sound::Online, tr("Quelqu'un rejoint le serveur")),
-                (Sound::Offline, tr("Quelqu'un quitte le serveur")),
                 (Sound::Request, tr("Demande d'ami")),
                 (Sound::Accepted, tr("Demande d'ami acceptée")),
+                (Sound::Gift, tr("Objet offert")),
             ],
         ),
         (

@@ -99,6 +99,14 @@ impl Default for UpdateUi {
 }
 
 impl UpdateUi {
+    pub fn store(&self) -> bool {
+        self.kind == Kind::Store
+    }
+
+    pub fn installed(&self) -> bool {
+        self.kind == Kind::Installed
+    }
+
     fn check(&mut self, ctx: &egui::Context) {
         let busy = matches!(
             self.state,
@@ -710,6 +718,7 @@ pub(super) fn settings_section(
         .color(p.dim)
         .size(12.5),
     );
+    super::finder::title(ui, tr("Vérifier maintenant"));
     ui.horizontal_wrapped(|ui| {
         if ui
             .add_enabled(!u.checking, egui::Button::new(tr("Vérifier maintenant")))

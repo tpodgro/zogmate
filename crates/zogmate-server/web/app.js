@@ -411,10 +411,10 @@ function swipeAway(t) {
 // Alertes à l'écran : chaque évènement a sa bulle, qui mène à ce qu'elle annonce
 // (`alerts.rs` dans l'application). Faux : seulement si on l'a demandée.
 const ALERTS = {
-  join: ['person', true], leave: ['person', false], share: ['screen', true], shareend: ['screen', false], live: ['live', true],
-  friend: ['person', true], friendgone: ['person', false], online: ['person', false], offline: ['person', false], request: ['person', true], accepted: ['person', true],
-  message: ['forum', true], private: ['mail', true], mention: ['forum', true], poke: ['poke', true],
-  gamenew: ['gamepad', true], gameturn: ['gamepad', true], gamedraw: ['gamepad', true], gamefound: ['gamepad', false], gameover: ['gamepad', true],
+  join: ['person', false], leave: ['person', false], share: ['screen', false], shareend: ['screen', false], live: ['live', false],
+  request: ['person', true], accepted: ['person', false],
+  message: ['forum', false], private: ['mail', true], mention: ['forum', true], poke: ['poke', true],
+  gamenew: ['gamepad', true], gameturn: ['gamepad', true], gamedraw: ['gamepad', true], gamefound: ['gamepad', false], gameover: ['gamepad', false],
   micblocked: ['mic', true], micfreed: ['mic', true],
 }, MOST_ALERTS = 5;
 const alertChoice = (kind) => !!ALERTS[kind] && ((S.settings.alertChoices || {})[kind] ?? ALERTS[kind][1]);
@@ -452,11 +452,7 @@ const SOUNDS = {
   undeafen: [['soft', 130, 620, 0, 330, 1.1]],
   share: [['buzz', 220, 220, 0, 380, 0.55], ['buzz', 329.63, 329.63, 60, 340, 0.5], ['buzz', 440, 440, 120, 420, 0.5]],
   live: [['air', 700, 3000, 0, 200, 0.9], ['buzz', 659.25, 659.25, 180, 110, 0.6], ['buzz', 987.77, 987.77, 300, 380, 0.6]],
-  friend: [['bell', 1568, 1568, 0, 160, 0.6], ['bell', 1318.5, 1318.5, 110, 160, 0.6], ['bell', 2093, 2093, 220, 420, 0.7]],
   shareend: [['buzz', 440, 440, 0, 120, 0.5], ['buzz', 329.63, 329.63, 110, 120, 0.5], ['buzz', 220, 110, 220, 300, 0.7]],
-  friendgone: [['bell', 2093, 2093, 0, 140, 0.6], ['bell', 1318.5, 1318.5, 110, 160, 0.6], ['bell', 1046.5, 1046.5, 220, 420, 0.7]],
-  online: [['soft', 349.23, 349.23, 0, 150, 0.8], ['soft', 523.25, 523.25, 150, 300, 0.8]],
-  offline: [['soft', 523.25, 523.25, 0, 150, 0.8], ['soft', 349.23, 349.23, 150, 300, 0.8]],
   request: [['bell', 987.77, 987.77, 0, 200, 0.7], ['bell', 1480, 1480, 200, 460, 0.7]],
   accepted: [['wood', 523.25, 523.25, 0, 90, 0.9], ['wood', 659.25, 659.25, 80, 90, 0.9], ['wood', 783.99, 783.99, 160, 90, 0.9], ['bell', 1046.5, 1046.5, 240, 420, 0.8]],
   lost: [['buzz', 392, 98, 0, 520, 0.8], ['soft', 196, 65, 120, 560, 0.9]],
@@ -489,7 +485,7 @@ const TIMBRES = {
 };
 // Ce que dit la voix à la place du son, quand on l'a choisie : un enregistrement
 // par voix et par langue, une phrase toutes les VOICE_SLOT secondes, dans cet
-// ordre (`voices.rs`, `tools/gen-voix.py`).
+// ordre (`voices.rs`, `tools/gen-voix.py`). De « friend » à « offline », elles ne servent plus.
 const PHRASES = ['connect', 'disconnect', 'join', 'leave', 'moved', 'mute', 'unmute', 'deafen', 'undeafen', 'share',
   'friend', 'friendgone', 'online', 'offline', 'shareend', 'lost', 'back', 'request', 'accepted', 'kicked', 'callend', 'missed', 'micblocked', 'micfreed',
   'gamenew', 'gameturn', 'gamedraw', 'gamefound', 'gameover',
@@ -552,17 +548,19 @@ function renderSound(layers, rate) {
 // puisse choisir pour chacune (`Settings::notice` dans l'application).
 // Une phrase ferait attendre qui me chuchote : là, c'est un son ou rien.
 const SOUND_ONLY = ['whisper'], UNSPOKEN = ['message', 'private', 'mention', 'poke', 'error', ...SOUND_ONLY];
+// Se voient déjà, ou peuvent attendre (`Sound::by_default`).
+const QUIET = ['shareend', 'live', 'accepted', 'gamefound', 'gameover'];
 function noticeWay(kind) {
   const s = S.settings, way = (s.notices || {})[kind];
   if (way) return way === 'voice' && SOUND_ONLY.includes(kind) ? 'sound' : way;
   if (s.soundPresence === false && (kind === 'join' || kind === 'leave')) return 'off';
-  if (s.soundServer === false && (kind === 'online' || kind === 'offline')) return 'off';
+  if (QUIET.includes(kind)) return 'off';
   return s.soundVoice && !UNSPOKEN.includes(kind) ? 'voice' : 'sound';
 }
 const soundBuffers = {};
 // Ce qui parle de moi (micro, son, canal, connexion) s'entend toujours.
 const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen', 'micblocked', 'micfreed', 'moved', 'connect', 'disconnect', 'lost', 'back', 'kicked'];
-const PRESENCE = ['join', 'leave', 'online', 'offline', 'friend', 'friendgone'];
+const PRESENCE = ['join', 'leave'];
 // Moments sans notification : son coupé, ou pendant que je partage mon écran.
 const deafQuiet = () => S.deafened && S.settings.quietDeaf !== false;
 const hushed = () => deafQuiet() || (!!share && share.live && S.settings.quietLive !== false);
@@ -570,21 +568,13 @@ const hushed = () => deafQuiet() || (!!share && share.live && S.settings.quietLi
 // Un chuchotement s'entend même pendant mon partage : le son qui l'annonce aussi.
 const silent = (kind) => !MY_OWN.includes(kind) && (kind === 'whisper' || (PRESENCE.includes(kind) && S.settings.presenceKept !== false) ? deafQuiet() : hushed());
 // Quand un serveur redémarre, tout le monde y revient d'un coup : un son suffit.
-const PAUSES = { online: 4000, offline: 4000, join: 500, leave: 500, friend: 500, friendgone: 500 }, beeped = {};
+const PAUSES = { join: 500, leave: 500 }, beeped = {};
 function tooSoon(kind) {
   const now = performance.now();
   if (!PAUSES[kind]) return false;
   if (now - (beeped[kind] ?? -1e9) < PAUSES[kind]) return true;
   beeped[kind] = now;
   return false;
-}
-// Quelqu'un se connecte au serveur ou le quitte : un ami, une personne de mon canal,
-// ou une autre. Sans notification à part pour les amis, un ami compte comme tout le monde.
-function presenceBeep(c, came) {
-  const apart = came ? 'friend' : 'friendgone';
-  if (S.friends[c.identity] && noticeWay(apart) !== 'off') beep(apart);
-  else if (c.channel === myChannel()) beep(came ? 'join' : 'leave');
-  else beep(came ? 'online' : 'offline');
 }
 function beep(kind, asked) {
   const way = noticeWay(kind);
@@ -942,10 +932,7 @@ function onControl(m) {
     case 'ChannelDeleted': S.channels.delete(v.id); S.activity.delete(v.id); forgetChannel(v.id); renderTree(); renderTabs(); break;
     case 'ClientJoined': {
       arrived(v.id);
-      presenceBeep(v, true);
-      if (S.friends[v.identity] && alerting('friend')) alertOf('friend', v.id, tr`${v.nickname} vient de se connecter.`);
-      else if (v.channel === myChannel()) alertOf('join', v.id, tr`${v.nickname} a rejoint le canal`);
-      else alertOf('online', v.id, tr`${v.nickname} a rejoint le serveur`);
+      if (v.channel === myChannel()) { beep('join'); alertOf('join', v.id, tr`${v.nickname} a rejoint le canal`); }
       if (S.friends[v.identity]) noteFriend(v);
       // Il revient : sa conversation privée reprend sous son nouvel identifiant.
       const old = S.dms.find((k) => S.dmMeta.get(k)?.identity === v.identity && k !== 'd' + v.id && !S.clients.has(+k.slice(1)));
@@ -967,13 +954,8 @@ function onControl(m) {
       S.clients.delete(v.id);
       if (c) {
         departed(c);
-        if (v.id !== S.me) presenceBeep(c, false);
         dropAlert('share', v.id);
-        if (v.id === S.me) { /* c'est moi qui pars */ }
-        else if (S.friends[c.identity] && alerting('friendgone')) alertOf('friendgone', v.id, tr`${c.nickname} s'est déconnecté`);
-        else if (c.channel === myChannel()) alertOf('leave', v.id, tr`${c.nickname} a quitté le canal`);
-        else alertOf('offline', v.id, tr`${c.nickname} a quitté le serveur`);
-        if (c.channel === myChannel() && v.id !== S.me) { sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
+        if (c.channel === myChannel() && v.id !== S.me) { beep('leave'); alertOf('leave', v.id, tr`${c.nickname} a quitté le canal`); sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
         if (S.dms.includes('d' + v.id)) sys('d' + v.id, tr`${c.nickname} s'est déconnecté`);
       }
       S.friendRequests = S.friendRequests.filter((id) => id !== v.id);
@@ -4074,24 +4056,30 @@ function messageMenu(m, ev) {
   openMenu(ev, (menu) => menu.item(tr('Copier le message'), () => copy(m.text, tr('Message copié.')), { icon: 'copy' }));
 }
 // Outils au survol : réagir, modifier, copier le lien, épingler, supprimer.
+// Un seul bouton reste à côté du texte ; quand on le vise, il déplie une barre
+// au-dessus du message, qui n'en cache rien. Au téléphone, tout tient sur une
+// rangée sous le message (style.css).
 function messageTools(m) {
   if (!m.id) return null;
   const mine = m.from_identity && m.from_identity === S.identity;
   const dm = m.target !== 'Server' && m.target.Channel === undefined;
-  const tools = el('div', 'tools');
+  const tools = el('div', 'tools'), bar = el('div', 'tool-bar');
   const add = (name, tip, fn, cls = '') => {
     const b = el('button', cls); b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip);
     setIcon(b, name, 18);
     b.onclick = fn;
-    tools.append(b);
+    bar.append(b);
   };
   if (dm || mayHere(R.REACT)) {
     for (const q of QUICK_REACTIONS) {
       const b = el('button', 'react', q); b.type = 'button'; b.title = tr('Réagir');
       b.onclick = () => react(m.id, q);
-      tools.append(b);
+      bar.append(b);
     }
-    add('react', tr('Réagir avec un autre émoji'), (ev) => openPicker(ev, (menu) => buildEmojiPicker(menu, (e) => { closeMenu(); react(m.id, e); })));
+    add('react', tr('Réagir avec un autre émoji'), (ev) => {
+      openPicker(ev, (menu) => buildEmojiPicker(menu, (e) => { closeMenu(); react(m.id, e); }));
+      if (bar.popover) bar.hidePopover(); // sinon elle passe devant le sélecteur
+    });
   }
   if (mine && m.text && !S.cards.has(m.id) && !tabClosed() && !veiled(m.id)) add('edit', tr('Modifier mon message'), () => startEdit(m.id));
   if (S.tag && !dm) add('link', tr('Copier le lien du message'), () => copyLink(m.id));
@@ -4100,7 +4088,38 @@ function messageTools(m) {
     add(on ? 'pinOff' : 'pin', on ? tr('Détacher ce message') : tr('Épingler ce message'), () => send({ PinMessage: { id: m.id, pinned: !on } }));
   }
   if (mine || (!dm && mayHere(R.DELETE))) add('delete', mine ? tr('Supprimer mon message') : tr('Supprimer ce message (modération)'), () => keep.drop(m.id), 'danger');
+  if (!bar.childElementCount) return tools;
+  const more = el('button', 'unfold'); more.type = 'button'; more.setAttribute('aria-label', tr('Autres actions'));
+  setIcon(more, 'more', 18);
+  tools.append(more, bar);
+  unfoldTools(tools, more, bar);
   return tools;
+}
+// La barre passe devant tout le reste : la discussion, qui défile, la couperait
+// au-dessus du premier message affiché.
+function unfoldTools(tools, more, bar) {
+  if (!bar.showPopover) return;
+  let timer = 0;
+  const list = $('messages');
+  const place = () => {
+    const top = Math.max(tools.parentElement.getBoundingClientRect().top, list.getBoundingClientRect().top);
+    bar.style.left = Math.max(4, more.getBoundingClientRect().right - bar.offsetWidth) + 'px';
+    bar.style.top = Math.max(4, top - bar.offsetHeight) + 'px';
+  };
+  const open = () => {
+    clearTimeout(timer);
+    if (document.documentElement.classList.contains('phone') || bar.matches(':popover-open')) return;
+    bar.popover = 'auto';
+    bar.showPopover();
+    place();
+    list.addEventListener('scroll', place); // une réaction ajoutée déplace le message
+  };
+  const close = () => { clearTimeout(timer); if (bar.popover) { bar.hidePopover(); bar.popover = null; } };
+  more.onclick = open;
+  tools.onpointerenter = (e) => { if (e.pointerType !== 'touch') open(); };
+  // Le temps d'aller du bouton à la barre en coupant par le message.
+  tools.onpointerleave = (e) => { if (e.pointerType !== 'touch') timer = setTimeout(close, 300); };
+  bar.ontoggle = (e) => { if (e.newState === 'closed') { list.removeEventListener('scroll', place); bar.popover = null; } };
 }
 function refreshTools() {
   for (const row of document.querySelectorAll('#messages .msg[data-id]')) {

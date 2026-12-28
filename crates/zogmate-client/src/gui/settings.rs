@@ -151,6 +151,8 @@ pub struct Settings {
     pub share_fps: u32,
     /// Mode étiré : pas de bandes noires autour d'un jeu en 4/3.
     pub share_stretched: bool,
+    /// Pendant que je partage mon écran, mon solde de Sparks ne s'affiche nulle part.
+    pub share_hides_sparks: bool,
     /// Masquer l'aperçu de mon propre partage (il n'est alors plus calculé).
     pub hide_share_preview: bool,
     /// Partager le son avec l'écran (dernier choix).
@@ -207,9 +209,6 @@ pub struct Settings {
     pub alerts_full: bool,
     pub alert_choices: BTreeMap<String, bool>,
     pub sound_presence: bool,
-    /// Entendre aussi qui se connecte au serveur ou le quitte, dans les autres
-    /// canaux.
-    pub sound_server: bool,
     /// Les arrivées et les départs passent outre `quiet_live` et `quiet_full`.
     pub presence_kept: bool,
     /// Une voix annonce les évènements, comme sur TeamSpeak.
@@ -323,8 +322,12 @@ pub struct Settings {
     pub sparks_receipt: Option<zogmate_registre::signed::Receipt>,
     /// Numéro du dernier don reçu qui m'a été annoncé.
     pub sparks_gift_seen: u32,
+    /// Numéro du dernier objet offert qui m'a été annoncé.
+    pub sparks_present_seen: u32,
     /// Date du dernier gain d'un feedback qui m'a été annoncé.
     pub sparks_feedback_seen: u64,
+    /// Dernier palier de saison qui m'a été annoncé : la saison, puis le palier.
+    pub sparks_season_seen: (u32, u8),
     /// Gains uniques déjà reçus, que je ne veux plus voir dans la liste.
     pub sparks_hidden: Vec<String>,
     /// Mon compte a été sauvegardé dans un fichier.
@@ -379,6 +382,7 @@ impl Default for Settings {
             share_height: 1080,
             share_fps: 15,
             share_stretched: false,
+            share_hides_sparks: false,
             hide_share_preview: false,
             share_audio: true,
             share_all_sound: false,
@@ -409,7 +413,6 @@ impl Default for Settings {
             alerts_full: false,
             alert_choices: BTreeMap::new(),
             sound_presence: true,
-            sound_server: true,
             presence_kept: true,
             sound_voice: false,
             sound_speaker: String::new(),
@@ -457,6 +460,8 @@ impl Default for Settings {
             sparks_erased: false,
             sparks_receipt: None,
             sparks_gift_seen: 0,
+            sparks_present_seen: 0,
+            sparks_season_seen: (0, 0),
             sparks_feedback_seen: 0,
             sparks_hidden: Vec::new(),
             backed_up: false,
@@ -766,9 +771,8 @@ impl Settings {
         }
         let on = match sound {
             Join | Leave => self.sound_presence,
-            Online | Offline => self.sound_server,
             Message | Private | Mention => self.sound_messages,
-            _ => true,
+            _ => sound.by_default(),
         };
         let quiet = matches!(sound, Message | Private | Mention | Poke | Ring | Error);
         let spoken = sound.is_spoken() && !quiet;
@@ -800,6 +804,17 @@ impl Settings {
                 _ => way,
             };
             self.notices.insert(sound.key().into(), now);
+        }
+    }
+
+    /// Oublie mes choix : les notifications conseillées, dites comme avant.
+    pub fn usual_notices(&mut self) {
+        let spoken = self.common_notice() == Some(Notice::Voice);
+        self.notices.clear();
+        self.alert_choices.clear();
+        (self.sound_presence, self.sound_messages) = (true, true);
+        if spoken {
+            self.set_notices(Notice::Voice);
         }
     }
 
@@ -1293,21 +1308,37 @@ mod tests {
     fn each_notice_starts_as_it_was() {
         let mut s = Settings::default();
         assert_eq!(s.common_notice(), Some(Notice::Sound));
-        (s.sound_voice, s.sound_server) = (true, false);
+        (s.sound_voice, s.sound_messages) = (true, false);
         assert_eq!(s.notice(Sound::Join), Notice::Voice);
-        assert_eq!(s.notice(Sound::Online), Notice::Off);
+        assert_eq!(s.notice(Sound::Message), Notice::Off);
         assert_eq!(s.notice(Sound::Poke), Notice::Sound);
         assert_eq!(s.common_notice(), None);
         s.set_notices(Notice::Voice);
         assert_eq!(s.notice(Sound::Poke), Notice::Voice);
-        assert_eq!(s.notice(Sound::Online), Notice::Off);
+        assert_eq!(s.notice(Sound::Message), Notice::Off);
         assert_eq!(s.common_notice(), Some(Notice::Voice));
         assert_eq!(s.notice(Sound::Whisper), Notice::Sound);
-        s.notices.insert(Sound::Online.key().into(), Notice::Sound);
+        s.notices.insert(Sound::Message.key().into(), Notice::Sound);
         let text = toml::to_string_pretty(&s).unwrap();
         let s: Settings = toml::from_str(&text).unwrap();
-        assert_eq!(s.notice(Sound::Online), Notice::Sound);
+        assert_eq!(s.notice(Sound::Message), Notice::Sound);
         assert_eq!(s.notice(Sound::Poke), Notice::Voice);
         assert!(s.some_voice());
+    }
+
+    /// Sans choix, on n'entend que l'important. Y revenir garde la voix.
+    #[test]
+    fn only_what_matters_is_heard_by_default() {
+        let mut s = Settings::default();
+        assert_eq!(s.notice(Sound::Private), Notice::Sound);
+        assert_eq!(s.notice(Sound::Live), Notice::Off);
+        for sound in Sound::ALL {
+            s.notices.insert(sound.key().into(), Notice::Voice);
+            s.alert_choices.insert(sound.key().into(), true);
+        }
+        s.usual_notices();
+        assert_eq!(s.notice(Sound::Private), Notice::Voice);
+        assert_eq!(s.notice(Sound::Live), Notice::Off);
+        assert!(s.alert(Sound::Private) && !s.alert(Sound::Live));
     }
 }

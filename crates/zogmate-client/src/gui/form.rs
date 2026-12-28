@@ -5,7 +5,7 @@ use super::emoji;
 use super::i18n::tr;
 use super::icons;
 use super::theme::{self, bold, pal};
-use super::{blaze, motion};
+use super::{blaze, finder, motion};
 use eframe::egui::{self, Color32, FontFamily, FontId, RichText};
 
 /// Une rubrique de la colonne de gauche.
@@ -20,6 +20,14 @@ pub struct Page {
 }
 
 pub type Section<'a> = (&'a str, Vec<Page>);
+
+/// La recherche en haut des rubriques : ce qui est tapé, tout ce qui se trouve,
+/// et ce qui vient d'être choisi.
+pub struct Search<'a> {
+    pub query: &'a mut String,
+    pub entries: &'a [finder::Entry],
+    pub picked: &'a mut Option<finder::Entry>,
+}
 
 const FOOT: f32 = 68.0;
 
@@ -41,6 +49,7 @@ const WIDE: f32 = 1100.0;
 /// occupe le centre. `content` reçoit la rubrique à montrer, ou `None` pour le
 /// bas de la colonne (ma barre de voix). `footer` : `None` quand tout
 /// s'applique aussitôt, sinon faut-il montrer « Enregistrer », et le peut-on ?
+/// `search` : de quoi chercher un réglage par son nom.
 /// Renvoie si elle reste ouverte, et le bouton choisi.
 #[allow(clippy::too_many_arguments)]
 pub fn window(
@@ -51,10 +60,13 @@ pub fn window(
     tab: &mut usize,
     escape: bool,
     footer: Option<(bool, bool)>,
+    mut search: Option<Search<'_>>,
     mut content: impl FnMut(&mut egui::Ui, Option<usize>),
 ) -> (bool, Foot) {
     let p = pal();
     let (mut open, mut foot) = (true, Foot::None);
+    // Échap a servi à vider la recherche.
+    let mut cleared = false;
     let spare = (ctx.screen_rect().width() - 66.0 - 360.0).max(420.0);
     egui::SidePanel::left("tree")
         .resizable(true)
@@ -76,10 +88,25 @@ pub fn window(
             });
             let pad = egui::Margin::symmetric(8, 0);
             egui::Frame::new().inner_margin(pad).show(ui, |ui| {
+                let mut first = false;
+                if let Some(search) = &mut search {
+                    (first, cleared) = search_line(ui, search.query, escape);
+                    ui.add_space(4.0);
+                }
+                let searching = search.filter(|s| !s.query.trim().is_empty());
                 egui::ScrollArea::vertical()
-                    .id_salt((id, "rubriques"))
+                    .id_salt((id, "rubriques", searching.is_some()))
                     .auto_shrink([false, false])
-                    .show(ui, |ui| navigation(ui, sections, tab));
+                    .show(ui, |ui| match searching {
+                        Some(search) => {
+                            let found = finder::search(search.query, search.entries);
+                            if let Some(entry) = results(ui, sections, &found, first) {
+                                *tab = entry.page;
+                                *search.picked = Some(entry.clone());
+                            }
+                        }
+                        None => navigation(ui, sections, tab),
+                    });
             });
         });
     let page = sections
@@ -132,6 +159,7 @@ pub fn window(
     let busy = egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.focused().is_some());
     if escape
         && !busy
+        && !cleared
         && ctx.memory(|m| m.top_modal_layer().is_none())
         && ctx.input(|i| i.key_pressed(egui::Key::Escape))
     {
@@ -300,6 +328,81 @@ fn navigation(ui: &mut egui::Ui, sections: &[Section], tab: &mut usize) {
             }
         }
     }
+}
+
+/// Le champ de recherche. Dit si Entrée vient d'être tapée, et si Échap l'a vidé.
+fn search_line(ui: &mut egui::Ui, query: &mut String, keys: bool) -> (bool, bool) {
+    let r = emoji::search_field(ui, query, tr("Chercher un réglage"));
+    r.widget_info(|| {
+        let name = tr("Chercher un réglage");
+        egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, name)
+    });
+    let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::F);
+    if keys && ui.input_mut(|i| i.consume_shortcut(&shortcut)) {
+        r.request_focus();
+    }
+    let left = |key| r.lost_focus() && ui.input(|i| i.key_pressed(key));
+    let cleared = left(egui::Key::Escape) && !query.is_empty();
+    if cleared {
+        query.clear();
+    }
+    (left(egui::Key::Enter), cleared)
+}
+
+/// Les réglages trouvés, à la place des rubriques. `first` : choisir le premier.
+fn results<'a>(
+    ui: &mut egui::Ui,
+    sections: &[Section],
+    found: &[&'a finder::Entry],
+    first: bool,
+) -> Option<&'a finder::Entry> {
+    let p = pal();
+    ui.spacing_mut().item_spacing.y = 2.0;
+    ui.add_space(8.0);
+    if found.is_empty() {
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            note(ui, tr("Aucun réglage trouvé. Essaie un autre mot."));
+        });
+        return None;
+    }
+    let mut picked = found.first().copied().filter(|_| first);
+    for entry in found {
+        let width = ui.available_width();
+        let room = (width - 41.0 - 10.0).max(60.0);
+        let lay = |text: &str, size: f32, ink: Color32| {
+            let font = FontId::proportional(size);
+            ui.painter().layout(text.to_string(), font, ink, room)
+        };
+        let label = lay(entry.label, 14.5, p.strong);
+        let place = lay(&entry.place, 12.5, p.dim);
+        let high = label.size().y;
+        let text = high + 1.0 + place.size().y;
+        let size = egui::vec2(width, text + 14.0);
+        let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+        r.widget_info(|| {
+            let name = format!("{}, {}", entry.label, entry.place);
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+        });
+        let hot = motion::hover(ui, &r).max(f32::from(u8::from(r.has_focus())));
+        if hot > 0.0 {
+            let fill = p.raised.gamma_multiply(hot);
+            ui.painter().rect_filled(rect, 12.0, fill);
+        }
+        let mut pages = sections.iter().flat_map(|s| &s.1);
+        if let Some(page) = pages.find(|page| page.id == entry.page) {
+            let at = egui::pos2(rect.left() + 21.0, rect.center().y);
+            icons::paint(ui.painter(), page.icon, at, 19.0, p.dim);
+        }
+        let at = rect.left_top() + egui::vec2(41.0, 7.0);
+        ui.painter().galley(at, label, p.strong);
+        let below = at + egui::vec2(0.0, high + 1.0);
+        ui.painter().galley(below, place, p.dim);
+        if r.clicked() {
+            picked = Some(*entry);
+        }
+    }
+    picked
 }
 
 fn save_bar(ui: &mut egui::Ui, footer: Option<(bool, bool)>) -> Foot {
@@ -805,6 +908,12 @@ pub fn fold(ui: &mut egui::Ui, id: &str, label: &str, content: impl FnOnce(&mut 
     let p = pal();
     let key = ui.id().with(("volet", id));
     let mut open = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+    // La recherche mène ici, ou à une ligne qu'il contient.
+    if !open && finder::opens(ui.ctx(), id) {
+        open = true;
+        ui.data_mut(|d| d.insert_temp(key, open));
+    }
+    finder::title(ui, id);
     let text = theme::bold(label, 14.0).color(p.dim);
     ui.horizontal(|ui| {
         ui.set_height(44.0);
@@ -825,7 +934,7 @@ pub fn fold(ui: &mut egui::Ui, id: &str, label: &str, content: impl FnOnce(&mut 
         let painted = motion::painted(ui);
         ui.scope(|ui| {
             ui.multiply_opacity(k);
-            content(ui)
+            finder::within(ui, id, content)
         });
         painted.shift(ui, egui::vec2(0.0, -8.0 * (1.0 - k)));
     } else {
@@ -852,6 +961,7 @@ pub fn group<R>(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::
     let p = pal();
     if !title.is_empty() {
         ui.add_space(12.0);
+        finder::title(ui, title);
         ui.label(theme::title(title));
     }
     egui::Frame::new()
@@ -932,6 +1042,7 @@ fn row_sized<R>(
     let text = high + sub.as_ref().map_or(0.0, |s| s.size().y + 2.0);
     let height = (text + air).max(least);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+    finder::reached(ui, label, rect);
     if !icon.is_empty() {
         let at = egui::pos2(rect.left() + 9.0, rect.center().y);
         icons::paint(ui.painter(), icon, at, 20.0, tint);

@@ -134,11 +134,14 @@ note, réponds comme ci-dessus.
 **What's new in this version**
 
 > WHO BLEW IT?: a new game for 4 to 12 players. A Blower hides among the flames of a mountain lodge and puts them out: talk, vote and unmask them.
+> SEASON: from January 4, challenges earn stars that unlock Sparks and exclusive items. Free, nothing to buy.
 > POKER: cash games and rebuys with Sparks, hand history, rules at hand. Sparks can't be bought or turned into money.
 > GAMES: each has its own look and sounds, and you can react with an emoji.
-> ALERTS on screen for each event, and whispers now stand out in orange.
+> SETTINGS: search any setting by name.
+> ALERTS on your desktop, only for what matters unless you choose more. Whispers stand out in orange.
 > FRIENDS: a short friend code is enough to add and call someone, and calls get through more routers.
-> SCREEN SHARING: stretch mode for 4:3 games, and see who is watching. Videos in the chat open full screen.
+> SCREEN SHARING: stretch mode for 4:3 games, see who is watching, and hide your Sparks balance.
+> CHAT: videos open full screen, and message tools no longer cover the text.
 > TWITCH: a friend's stream now opens in your browser.
 
 **Product features**
@@ -208,11 +211,14 @@ open source, team chat
 **Nouveautés de cette version**
 
 > QUI A SOUFFLÉ ? : un nouveau jeu, de 4 à 12 joueurs. Un Souffleur se cache parmi les flammes d'un refuge de montagne et les éteint : parlez, votez, démasquez-le.
+> LA SAISON : dès le 4 janvier, des défis donnent des étoiles, qui débloquent des Sparks et des objets exclusifs. C'est gratuit, il n'y a rien à acheter.
 > LE POKER : cashgame et recave en Sparks, historique des mains, règles sous la main. Les Sparks ne s'achètent pas et ne se changent pas en argent.
 > LES JEUX : chacun a son style et ses bruitages, et tu peux réagir d'un émoji.
-> LES ALERTES à l'écran pour chaque évènement, et les chuchotements ressortent en orange.
+> LES RÉGLAGES : cherche n'importe quel réglage par son nom.
+> LES ALERTES s'affichent sur le bureau, et seulement pour l'important si tu ne choisis rien. Les chuchotements ressortent en orange.
 > LES AMIS : un code ami court suffit pour ajouter et appeler quelqu'un, et les appels passent plus de box.
-> LE PARTAGE D'ÉCRAN : mode étiré pour les jeux en 4/3, et tu vois qui regarde. Les vidéos du tchat s'ouvrent en plein écran.
+> LE PARTAGE D'ÉCRAN : mode étiré pour les jeux en 4/3, tu vois qui regarde, et tu peux cacher ton solde de Sparks.
+> LE TCHAT : les vidéos s'ouvrent en plein écran, et les outils d'un message ne cachent plus le texte.
 > TWITCH : le stream d'un ami s'ouvre maintenant dans ton navigateur.
 
 **Fonctionnalités**

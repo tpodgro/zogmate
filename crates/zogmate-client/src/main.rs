@@ -44,6 +44,8 @@ mod emoji;
 mod extras;
 #[path = "gui/feedback.rs"]
 mod feedback;
+#[path = "gui/finder.rs"]
+mod finder;
 #[path = "gui/flame.rs"]
 mod flame;
 #[path = "gui/follow.rs"]
@@ -118,6 +120,8 @@ mod report;
 mod resume;
 #[path = "gui/rules.rs"]
 mod rules;
+#[path = "gui/season.rs"]
+mod season;
 #[path = "gui/server_ui.rs"]
 mod server_ui;
 #[path = "gui/settings.rs"]
@@ -182,7 +186,7 @@ use tree::DragChannel;
 use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::net;
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session};
-use zogmate_client::sounds::{Notice, Sound};
+use zogmate_client::sounds::Sound;
 use zogmate_proto::rights;
 use zogmate_proto::{
     BanInfo, Banner, ChannelExtra, ChannelId, ChannelInfo, ChatMessage, ChatTarget, ClientId,
@@ -645,6 +649,8 @@ struct Toast {
     swipe: bubbles::Swipe,
     /// Depuis quand elle est montrée hors de la fenêtre.
     out: Option<Instant>,
+    /// Passée pendant que je n'étais pas devant Zogmate : elle revient avec moi.
+    missed: bool,
     /// Annonce du volume : la suivante la remplace.
     volume: bool,
     error: bool,
@@ -658,6 +664,8 @@ impl Toast {
     fn life(&self) -> Duration {
         Duration::from_secs(match self {
             _ if self.error || self.go.is_some() => 8,
+            // Plusieurs lignes à lire.
+            _ if self.gains.len() > 1 => 8,
             _ if !self.gains.is_empty() => 4,
             _ => 5,
         })
@@ -738,6 +746,8 @@ struct App {
     pending_host_connect: Option<String>,
     open_settings_after_join: bool,
     settings_tab: usize,
+    /// Ce qu'on cherche dans les réglages.
+    settings_query: String,
     /// Réglages du serveur ou d'un canal, ouverts.
     desk: Option<Box<server_ui::ServerEdit>>,
     room: Option<Box<server_ui::ChannelEdit>>,
@@ -934,6 +944,7 @@ impl App {
             pending_host_connect: None,
             open_settings_after_join: false,
             settings_tab: prefs::PROFILE,
+            settings_query: String::new(),
             desk: None,
             room: None,
             desk_tab: 0,
@@ -983,6 +994,7 @@ impl App {
             alert: None,
             swipe: Default::default(),
             out: None,
+            missed: false,
             volume: false,
             error,
             gains: Vec::new(),
@@ -1577,7 +1589,6 @@ impl App {
             }
             _ => {}
         }
-        let call = self.in_call();
         let Some(v) = &mut self.view else { return };
         let mut toast: Option<(String, bool)> = None;
         let mut new_files: Vec<FileInfo> = Vec::new();
@@ -1597,8 +1608,6 @@ impl App {
         let mut renamed: Option<String> = None;
         let mut join_voices = false;
         let controls = &self.controls;
-        // Sans notification à part pour les amis, un ami compte comme tout le monde.
-        let apart = |s| !call && controls.sfx_way(s) != Notice::Off;
         let focused = self.focused;
         let friends = &self.settings.friends;
         match msg {
@@ -1780,22 +1789,13 @@ impl App {
             ServerMsg::ClientJoined(c) => {
                 let friend = friends.iter().any(|f| f.identity == c.identity);
                 let here = c.channel == v.my_channel();
-                // Dans un appel direct, « en ligne » n'a pas de sens : on rejoint l'appel.
-                if here || !call {
-                    controls.play(arrival_sound(friend && apart(Sound::Friend), here));
+                if here {
+                    controls.play(Sound::Join);
+                    let text = tf!("{} a rejoint le canal", c.nickname);
+                    alerts.push(Alert::new(Sound::Join, c.id, text));
                 }
                 if friend {
                     seen = Some(c.clone());
-                }
-                if friend && self.settings.alert(Sound::Friend) {
-                    let text = tf!("{} vient de se connecter.", c.nickname);
-                    alerts.push(Alert::new(Sound::Friend, c.id, text));
-                } else if here {
-                    let text = tf!("{} a rejoint le canal", c.nickname);
-                    alerts.push(Alert::new(Sound::Join, c.id, text));
-                } else if !call {
-                    let text = tf!("{} a rejoint le serveur", c.nickname);
-                    alerts.push(Alert::new(Sound::Online, c.id, text));
                 }
                 // Il revient : sa conversation privée reprend sous son nouvel identifiant.
                 let old = v
@@ -1827,24 +1827,11 @@ impl App {
                         let who = (c.identity.clone(), Instant::now());
                         self.stage.missed.push(who);
                     }
-                    let friend = friends.iter().any(|f| f.identity == c.identity);
-                    let here = c.channel == v.my_channel();
-                    if here || !call {
-                        let friend = friend && apart(Sound::FriendGone);
-                        controls.play(departure_sound(friend, here));
-                    }
                     stale = Some((Sound::ShareStart, id.into()));
-                    if friend && self.settings.alert(Sound::FriendGone) {
-                        let text = tf!("{} s'est déconnecté", c.nickname);
-                        alerts.push(Alert::new(Sound::FriendGone, id, text));
-                    } else if here {
+                    if c.channel == v.my_channel() {
+                        controls.play(Sound::Leave);
                         let text = tf!("{} a quitté le canal", c.nickname);
                         alerts.push(Alert::new(Sound::Leave, id, text));
-                    } else if !call {
-                        let text = tf!("{} a quitté le serveur", c.nickname);
-                        alerts.push(Alert::new(Sound::Offline, id, text));
-                    }
-                    if here {
                         v.info(tf!("{} est parti ({})", c.nickname, i18n::td(&reason)));
                     }
                     if let Some(dm) = v.dms.get_mut(&id) {
@@ -5596,25 +5583,6 @@ fn message_alert(v: &ServerView, m: &ChatMessage, tagged: bool, shown: bool) -> 
     Some(Alert::new(sound, who, text).to(Go::Talk(tab, m.id)))
 }
 
-/// Ce qu'on entend quand quelqu'un se connecte au serveur. `friend` : un ami, et
-/// je veux une notification à part pour eux ; `here` : il arrive dans mon canal.
-fn arrival_sound(friend: bool, here: bool) -> Sound {
-    match (friend, here) {
-        (true, _) => Sound::Friend,
-        (false, true) => Sound::Join,
-        (false, false) => Sound::Online,
-    }
-}
-
-/// Et quand il le quitte.
-fn departure_sound(friend: bool, here: bool) -> Sound {
-    match (friend, here) {
-        (true, _) => Sound::FriendGone,
-        (false, true) => Sound::Leave,
-        (false, false) => Sound::Offline,
-    }
-}
-
 fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
@@ -6585,23 +6553,5 @@ mod tests {
             heights.iter().all(|h| (h - 210.0).abs() < 2.0),
             "{heights:?}"
         );
-    }
-}
-
-#[cfg(test)]
-mod presence_tests {
-    use super::*;
-
-    /// Chaque arrivée et chaque départ a son son, où que soit la personne.
-    #[test]
-    fn nobody_comes_or_goes_in_silence() {
-        for friend in [true, false] {
-            for here in [true, false] {
-                assert_ne!(arrival_sound(friend, here), departure_sound(friend, here));
-            }
-        }
-        assert_eq!(arrival_sound(false, true), Sound::Join);
-        assert_eq!(arrival_sound(false, false), Sound::Online);
-        assert_eq!(departure_sound(true, true), Sound::FriendGone);
     }
 }

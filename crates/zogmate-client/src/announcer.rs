@@ -129,7 +129,9 @@ mod tests {
         let said = Sound::ALL.iter().filter(|s| s.is_spoken());
         let mut all: Vec<_> = said.map(|s| s.phrase()).collect();
         all.sort();
-        assert_eq!(all, (0..PHRASES).collect::<Vec<_>>());
+        // Les phrases 10 à 13 sont enregistrées, mais ne servent plus.
+        let used = (0..PHRASES).filter(|n| !(10..14).contains(n));
+        assert_eq!(all, used.collect::<Vec<_>>());
         assert!(Sound::Whisper.phrase() >= PHRASES);
     }
 }

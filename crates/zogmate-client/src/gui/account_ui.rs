@@ -2,6 +2,7 @@
 //! favoris, amis, préférences) sur plusieurs appareils.
 
 use super::App;
+use super::finder;
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{bold, pal};
@@ -301,6 +302,7 @@ impl App {
 
         // ---- Ajouter un appareil (depuis celui-ci) ----
         ui.add_space(20.0);
+        finder::title(ui, tr("Ajouter un appareil"));
         ui.label(bold(tr("Ajouter un appareil"), 16.0));
         let mut close_offer = false;
         match &self.account.offer {
@@ -371,6 +373,7 @@ impl App {
 
         // ---- Retrouver mon compte (sur ce nouvel appareil) ----
         ui.add_space(20.0);
+        finder::title(ui, tr("Retrouver mon compte sur cet appareil"));
         ui.label(bold(tr("Retrouver mon compte sur cet appareil"), 16.0));
         let mut adopt = None;
         let mut forget = false;
@@ -446,6 +449,7 @@ impl App {
 
         // ---- Fichier de compte ----
         ui.add_space(20.0);
+        finder::title(ui, tr("Fichier de compte"));
         ui.label(bold(tr("Fichier de compte"), 16.0));
         ui.label(dim(tr(
             "Une sauvegarde de ton compte dans un fichier protégé par un mot de passe : pour un \

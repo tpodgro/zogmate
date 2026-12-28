@@ -3,7 +3,7 @@
 
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
-use super::sparks::{Deed, Trying};
+use super::sparks::{Cost, Deed, Trying};
 use super::startle::{self, Startle};
 use super::theme::{self, pal};
 use super::tools::Art;
@@ -366,7 +366,7 @@ struct Model<'a> {
 
 /// Un numéro, son nom, sa rareté si c'est un objet, et son prix s'il reste à
 /// débloquer. « Rien » n'a pas de rareté connue, mais garde la hauteur de ses voisins.
-type Choice = (u8, &'static str, Option<u8>, Option<u32>);
+type Choice = (u8, &'static str, Option<u8>, Option<Cost>);
 
 /// Une rangée de ma flamme à essayer, une par choix. Celle qu'on survole parle, et
 /// celle qu'on a choisie bouge.
@@ -418,9 +418,17 @@ fn pick_flame(
             let text = ui.painter().layout_job(job);
             let at = rect.center_bottom() - egui::vec2(text.size().x / 2.0, 21.0 + foot);
             ui.painter().galley(at, text, ink);
-            if let Some(price) = price {
-                let corner = rect.right_top() + egui::vec2(-5.0, 5.0);
-                super::sparks::paint_price(ui, &me.coin, corner, price);
+            let corner = rect.right_top() + egui::vec2(-5.0, 5.0);
+            match price {
+                Some(Cost::Sparks(price)) => {
+                    super::sparks::paint_price(ui, &me.coin, corner, price);
+                }
+                // Il ne s'achète pas : il se gagne pendant sa saison.
+                Some(Cost::Season) => {
+                    let at = corner + egui::vec2(-9.0, 9.0);
+                    icons::paint(ui.painter(), icons::STAR, at, 17.0, theme::ORANGE);
+                }
+                None => {}
             }
             if let Some((label, color)) = rare {
                 let color = egui::Color32::from_hex(color).unwrap_or(ink);
@@ -466,6 +474,19 @@ const PAGES: [(Page, &str); 10] = [
     (Page::Slot(slots::TRIM), "Parure"),
     (Page::Slot(slots::TOOL), "Outil"),
 ];
+
+/// Où est gardée la page ouverte de l'atelier.
+const WARDROBE_PAGE: &str = "atelier-page";
+
+/// La page de l'atelier où se choisit cette famille.
+fn page_of(slot: usize) -> Option<usize> {
+    PAGES.iter().position(|(page, _)| *page == Page::Slot(slot))
+}
+
+/// Nom d'une famille de la tenue.
+pub(super) fn family_name(slot: usize) -> &'static str {
+    page_of(slot).map_or("Objet", |n| PAGES[n].1)
+}
 
 /// Ce que veut dire « rien » dans une famille.
 fn nothing(slot: usize) -> &'static str {
@@ -836,6 +857,7 @@ impl App {
         let nick = self.settings.nickname.clone();
         let look = &mut self.settings.look;
         let mut changed = false;
+        super::finder::title(ui, tr("Ma flamme"));
         ui.label(theme::title(tr("Ma flamme")));
         form::note(ui, tr("Sa couleur est aussi celle de ton pseudo."));
         ui.horizontal_wrapped(|ui| {
@@ -959,6 +981,16 @@ impl App {
         self.sparks_did(Deed::Quest(Quest::Dress));
     }
 
+    /// Ouvre l'atelier à la page de cette famille.
+    pub(super) fn open_wardrobe(&mut self, slot: usize) {
+        self.settings_open = true;
+        self.settings_tab = super::prefs::PROFILE;
+        if let Some(page) = page_of(slot) {
+            let id = egui::Id::new(WARDROBE_PAGE);
+            self.ctx.data_mut(|d| d.insert_temp(id, page));
+        }
+    }
+
     /// L'atelier : une page par partie de la tenue.
     fn ui_wardrobe(&mut self, ui: &mut egui::Ui) {
         let nick = self.settings.nickname.clone();
@@ -967,7 +999,7 @@ impl App {
         let before: Outfit = (self.settings.shape, self.settings.skin.clone());
         let mut now = before.clone();
         let mut trying = self.sparks.trying;
-        let id = egui::Id::new("atelier-page");
+        let id = egui::Id::new(WARDROBE_PAGE);
         let mut page = ui.data(|d| d.get_temp(id)).unwrap_or(0_usize);
         ui.horizontal_wrapped(|ui| {
             for (i, (_, name)) in PAGES.iter().enumerate() {
@@ -1011,8 +1043,10 @@ impl App {
                 ui.add_space(4.0);
                 let worn = |n| wearing_pack(&skin, n);
                 let packs = (1..).zip(slots::packs());
-                let packs =
-                    packs.map(|(n, (name, _))| (n, name.as_str(), None, self.pack_price(n)));
+                let packs = packs.map(|(n, (name, _))| {
+                    let price = self.pack_price(n).map(Cost::Sparks);
+                    (n, name.as_str(), None, price)
+                });
                 let on = match trying {
                     Some(Trying::Pack(n)) => n,
                     Some(_) => 0,
@@ -1073,6 +1107,15 @@ impl App {
                 {
                     now.1 = dyed;
                 }
+                if slot == slots::MATTER {
+                    form::note(
+                        ui,
+                        tr(
+                            "Une matière remplace la couleur de ta flamme : la changer n'a plus d'effet sur elle. Cette couleur reste celle de ton pseudo et de la bannière de ton profil.",
+                        ),
+                    );
+                    ui.add_space(4.0);
+                }
                 // Un visage d'avant se défait en éléments dès qu'on en touche un.
                 let part = matches!(slot, slots::EYES | slots::MOUTH | slots::TRIM);
                 let (shape, skin) = if part {
@@ -1082,10 +1125,7 @@ impl App {
                 };
                 let worn = skin.get(slot).copied().unwrap_or(0);
                 let items = (1..=slots::count(slot)).filter(|n| slots::offered(slot, *n));
-                let price = |n| {
-                    let level = slots::level(slot, n).filter(|_| !self.owns(slot, n));
-                    level.and_then(zogmate_registre::rules::price)
-                };
+                let price = |n| self.trying_price(Trying::Item(slot, n));
                 // Du plus commun au plus rare.
                 let mut items: Vec<u8> = items.collect();
                 items.sort_by_key(|n| slots::level(slot, *n));

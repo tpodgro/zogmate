@@ -486,42 +486,51 @@ impl App {
                     .filter(|i| tab_of(i.info.source) == tab)
                     .count()
             };
-            let labels = [tr("Écrans"), tr("Applications"), tr("Webcam")];
-            let texts: Vec<String> = (0..3)
-                .map(|i| format!("{}  {}", labels[i], count(i)))
-                .collect();
-            let tabs: Vec<(usize, &str)> = texts.iter().map(String::as_str).enumerate().collect();
-            ui.horizontal(|ui| {
-                if form::segments(ui, &mut picker.tab, &tabs) {
-                    // Le choix suit l'onglet affiché.
-                    picker.selected = items
-                        .iter()
-                        .find(|it| tab_of(it.info.source) == picker.tab)
-                        .map(|it| it.info.source);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let tip = tr("Relire la liste des écrans et des fenêtres ouvertes");
-                    let b = Btn::quiet(tr("Actualiser")).icon(icons::REFRESH).small();
-                    reload = b.ui(ui).on_hover_text(tip).clicked();
+            // Les boutons restent en vue : seul le reste défile dans une petite fenêtre.
+            let tall = (ctx.screen_rect().height() - 190.0 - 64.0).max(160.0);
+            let body = egui::ScrollArea::vertical()
+                .id_salt("share-options")
+                .max_height(tall)
+                .min_scrolled_height(tall)
+                .auto_shrink([false, true]);
+            let ready = body.show(ui, |ui| {
+                let labels = [tr("Écrans"), tr("Applications"), tr("Webcam")];
+                let texts: Vec<String> = (0..3)
+                    .map(|i| format!("{}  {}", labels[i], count(i)))
+                    .collect();
+                let tabs: Vec<(usize, &str)> =
+                    texts.iter().map(String::as_str).enumerate().collect();
+                ui.horizontal(|ui| {
+                    if form::segments(ui, &mut picker.tab, &tabs) {
+                        // Le choix suit l'onglet affiché.
+                        picker.selected = items
+                            .iter()
+                            .find(|it| tab_of(it.info.source) == picker.tab)
+                            .map(|it| it.info.source);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let tip = tr("Relire la liste des écrans et des fenêtres ouvertes");
+                        let b = Btn::quiet(tr("Actualiser")).icon(icons::REFRESH).small();
+                        reload = b.ui(ui).on_hover_text(tip).clicked();
+                    });
                 });
-            });
-            let shown: Vec<&Item> = items
-                .iter()
-                .filter(|i| tab_of(i.info.source) == picker.tab)
-                .collect();
-            // Les options de la webcam prennent un peu de la place des vignettes.
-            let lines = shown.len().div_ceil(3).max(1) as f32;
-            let room = (ctx.screen_rect().height() - 540.0).clamp(182.0, 372.0);
-            let room = room.min(lines * 182.0);
-            egui::ScrollArea::vertical()
-                .max_height(room)
-                .min_scrolled_height(room)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if shown.is_empty() {
-                        ui.add_space(30.0);
-                        ui.vertical_centered(|ui| {
-                            ui.label(
+                let shown: Vec<&Item> = items
+                    .iter()
+                    .filter(|i| tab_of(i.info.source) == picker.tab)
+                    .collect();
+                // Les options de la webcam prennent un peu de la place des vignettes.
+                let lines = shown.len().div_ceil(3).max(1) as f32;
+                let room = (ctx.screen_rect().height() - 540.0).clamp(182.0, 372.0);
+                let room = room.min(lines * 182.0);
+                egui::ScrollArea::vertical()
+                    .max_height(room)
+                    .min_scrolled_height(room)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if shown.is_empty() {
+                            ui.add_space(30.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(
                                 RichText::new(if picker.tab == 1 {
                                     tr("Aucune fenêtre ouverte à partager. Une fenêtre réduite \
                                      dans la barre des tâches n'apparaît pas : affiche-la puis \
@@ -534,100 +543,114 @@ impl App {
                                 })
                                 .color(p.dim),
                             );
+                            });
+                            return;
+                        }
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+                            for item in shown {
+                                let selected = picker.selected == Some(item.info.source);
+                                let r = source_card(ui, item, selected);
+                                if r.clicked() {
+                                    picker.selected = Some(item.info.source);
+                                }
+                                if r.double_clicked() {
+                                    picker.selected = Some(item.info.source);
+                                    start = true;
+                                }
+                            }
                         });
-                        return;
-                    }
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
-                        for item in shown {
-                            let selected = picker.selected == Some(item.info.source);
-                            let r = source_card(ui, item, selected);
-                            if r.clicked() {
-                                picker.selected = Some(item.info.source);
-                            }
-                            if r.double_clicked() {
-                                picker.selected = Some(item.info.source);
-                                start = true;
-                            }
-                        }
                     });
-                });
-            let chosen = items
-                .iter()
-                .find(|i| Some(i.info.source) == picker.selected);
-            let can_sound = sound_available(picker.selected);
-            let alone = picker.tab == 2;
-            let one_app = chosen.is_some_and(|i| is_window(i.info.source));
-            let hint = if !can_sound {
-                tr("Possible depuis Windows seulement, pour le moment").to_string()
-            } else if one_app && !picker.all_sound {
-                match chosen.map(|i| i.info.detail.as_str()) {
-                    Some(app) if !app.is_empty() => tf!("Seulement celui de {}", app),
-                    _ => tr("Seulement celui de cette application").to_string(),
-                }
-            } else {
-                tr("Tout le son du PC, sauf les voix de Zogmate").to_string()
-            };
-            form::group(ui, "", |ui| {
-                if alone {
-                    let hint = tr("Elle s'allume quand tu cliques sur Partager");
-                    form::row(ui, tr("Ta webcam seule"), hint, 10.0, |_| ());
+                let chosen = items
+                    .iter()
+                    .find(|i| Some(i.info.source) == picker.selected);
+                let can_sound = sound_available(picker.selected);
+                let alone = picker.tab == 2;
+                let one_app = chosen.is_some_and(|i| is_window(i.info.source));
+                let hint = if !can_sound {
+                    tr("Possible depuis Windows seulement, pour le moment").to_string()
+                } else if one_app && !picker.all_sound {
+                    match chosen.map(|i| i.info.detail.as_str()) {
+                        Some(app) if !app.is_empty() => tf!("Seulement celui de {}", app),
+                        _ => tr("Seulement celui de cette application").to_string(),
+                    }
                 } else {
-                    ui.add_enabled_ui(can_sound, |ui| {
-                        let mut on = picker.audio && can_sound;
-                        if form::toggle(ui, &mut on, tr("Partager aussi le son"), &hint) {
-                            picker.audio = on;
-                        }
-                    });
-                    if one_app && can_sound && picker.audio {
-                        let kinds = [(false, tr("Cette application")), (true, tr("Tout le PC"))];
-                        form::pick(ui, tr("Quel son"), "", &mut picker.all_sound, &kinds);
-                    }
-                    ui_camera_choice(
-                        ui,
-                        &mut picker.with_camera,
-                        &mut picker.camera,
-                        &mut picker.place,
-                        &mut picker.size,
-                        &picker.cameras,
-                    );
-                }
-                if can_voice {
-                    form::toggle(
-                        ui,
-                        &mut wanted,
-                        tr("Partager les voix de mon canal"),
-                        tr("Ceux qui regardent d'un autre canal vous entendent"),
-                    );
-                }
-                let s = &mut self.settings;
-                let mut quality = (s.share_height, s.share_fps);
-                let mut kinds = vec![
-                    ((720, 60), tr("Fluide")),
-                    ((1080, 30), tr("Nette")),
-                    ((0, 30), tr("Native")),
-                ];
-                if !kinds.iter().any(|(q, _)| *q == quality) {
-                    kinds.push((quality, tr("La mienne")));
-                }
-                let hint = match quality.0 {
-                    0 => tf!("Taille d'origine, {} images par seconde", quality.1),
-                    h => tf!("{}p, {} images par seconde", h, quality.1),
+                    tr("Tout le son du PC, sauf les voix de Zogmate").to_string()
                 };
-                if form::pick(ui, tr("Qualité"), &hint, &mut quality, &kinds) {
-                    (s.share_height, s.share_fps) = quality;
-                    s.save();
-                }
-                if !alone
-                    && form::toggle(
-                        ui,
-                        &mut s.share_stretched,
-                        tr("Étirer l'image"),
-                        tr("Un jeu en 4/3 remplit l'image, sans bandes noires"),
-                    )
-                {
-                    s.save();
-                }
+                form::group(ui, "", |ui| {
+                    if alone {
+                        let hint = tr("Elle s'allume quand tu cliques sur Partager");
+                        form::row(ui, tr("Ta webcam seule"), hint, 10.0, |_| ());
+                    } else {
+                        ui.add_enabled_ui(can_sound, |ui| {
+                            let mut on = picker.audio && can_sound;
+                            if form::toggle(ui, &mut on, tr("Partager aussi le son"), &hint) {
+                                picker.audio = on;
+                            }
+                        });
+                        if one_app && can_sound && picker.audio {
+                            let kinds =
+                                [(false, tr("Cette application")), (true, tr("Tout le PC"))];
+                            form::pick(ui, tr("Quel son"), "", &mut picker.all_sound, &kinds);
+                        }
+                        ui_camera_choice(
+                            ui,
+                            &mut picker.with_camera,
+                            &mut picker.camera,
+                            &mut picker.place,
+                            &mut picker.size,
+                            &picker.cameras,
+                        );
+                    }
+                    if can_voice {
+                        form::toggle(
+                            ui,
+                            &mut wanted,
+                            tr("Partager les voix de mon canal"),
+                            tr("Ceux qui regardent d'un autre canal vous entendent"),
+                        );
+                    }
+                    let s = &mut self.settings;
+                    if !alone
+                        && !s.sparks_off
+                        && form::toggle(
+                            ui,
+                            &mut s.share_hides_sparks,
+                            tr("Cacher mon solde de Sparks"),
+                            tr("Il disparaît de Zogmate tant que tu partages ton écran"),
+                        )
+                    {
+                        s.save();
+                    }
+                    let mut quality = (s.share_height, s.share_fps);
+                    let mut kinds = vec![
+                        ((720, 60), tr("Fluide")),
+                        ((1080, 30), tr("Nette")),
+                        ((0, 30), tr("Native")),
+                    ];
+                    if !kinds.iter().any(|(q, _)| *q == quality) {
+                        kinds.push((quality, tr("La mienne")));
+                    }
+                    let hint = match quality.0 {
+                        0 => tf!("Taille d'origine, {} images par seconde", quality.1),
+                        h => tf!("{}p, {} images par seconde", h, quality.1),
+                    };
+                    if form::pick(ui, tr("Qualité"), &hint, &mut quality, &kinds) {
+                        (s.share_height, s.share_fps) = quality;
+                        s.save();
+                    }
+                    if !alone
+                        && form::toggle(
+                            ui,
+                            &mut s.share_stretched,
+                            tr("Étirer l'image"),
+                            tr("Un jeu en 4/3 remplit l'image, sans bandes noires"),
+                        )
+                    {
+                        s.save();
+                    }
+                });
+                chosen.is_some()
             });
             form::ending(ui, |ui| {
                 let label = if picker.change {
@@ -635,9 +658,7 @@ impl App {
                 } else {
                     tr("Partager")
                 };
-                let b = Btn::main(label)
-                    .icon(icons::SCREEN)
-                    .enabled(chosen.is_some());
+                let b = Btn::main(label).icon(icons::SCREEN).enabled(ready.inner);
                 start |= b.show(ui);
                 if Btn::quiet(tr("Annuler")).show(ui) {
                     keep = false;

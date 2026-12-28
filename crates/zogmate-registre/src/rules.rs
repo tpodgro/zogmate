@@ -180,6 +180,153 @@ pub fn quests(day: u64) -> [Quest; QUESTS_DAILY] {
     std::array::from_fn(|n| QUESTS[(first as usize + n) % QUESTS.len()])
 }
 
+/// Une saison dure treize semaines, du lundi au dimanche (UTC). La première
+/// commence le lundi 4 janvier 2027 ; les quatre thèmes se suivent ensuite sans
+/// interruption, une fois par an ou presque.
+pub const SEASON_WEEKS: u64 = 13;
+pub const SEASON_FIRST_WEEK: u64 = 2_975;
+
+/// Étoiles d'un défi du jour, puis d'un défi de la semaine.
+pub const STARS_DAILY: u32 = 1;
+pub const STARS_WEEKLY: u32 = 5;
+/// Défis tirés chaque semaine, les mêmes pour tout le monde.
+pub const WEEKLIES: usize = 4;
+/// Étoiles entre deux paliers. Une saison en offre bien plus que la récompense
+/// finale n'en demande : on peut arriver en cours de route.
+pub const TIER_STARS: u32 = 15;
+/// Ce que vaut un objet exclusif qu'on a déjà, gagné un an plus tôt. Les autres
+/// valent la moitié de leur prix.
+pub const SPARE: u32 = 300;
+
+/// Un défi de la semaine. Le registre le déduit de ce qu'il compte déjà chaque
+/// jour : l'application n'a rien de plus à lui envoyer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Weekly {
+    /// Du vocal, plusieurs jours.
+    Days,
+    /// Un écran regardé, plusieurs jours.
+    Shares,
+    /// Des défis du jour.
+    Challenges,
+    /// Du vocal à cinq ou plus.
+    Crowd,
+    /// Des demi-heures de vocal.
+    Blocks,
+    /// Une partie, plusieurs jours.
+    Games,
+    /// Du vocal le samedi et le dimanche.
+    Weekend,
+    /// Tous les défis d'un même jour.
+    Perfect,
+    /// Venu d'un registre plus récent que l'application.
+    #[serde(other)]
+    Unknown,
+}
+
+const WEEKLY: [Weekly; 8] = [
+    Weekly::Days,
+    Weekly::Shares,
+    Weekly::Challenges,
+    Weekly::Crowd,
+    Weekly::Blocks,
+    Weekly::Games,
+    Weekly::Weekend,
+    Weekly::Perfect,
+];
+
+impl Weekly {
+    pub fn goal(self) -> u32 {
+        match self {
+            Weekly::Days => 3,
+            Weekly::Challenges => 6,
+            Weekly::Blocks => 8,
+            Weekly::Shares | Weekly::Games | Weekly::Weekend => 2,
+            Weekly::Crowd | Weekly::Perfect => 1,
+            Weekly::Unknown => u32::MAX,
+        }
+    }
+}
+
+/// Les défis de cette semaine (voir `week_of`).
+pub fn weeklies(week: u64) -> [Weekly; WEEKLIES] {
+    let first = week as usize % WEEKLY.len() * WEEKLIES;
+    std::array::from_fn(|n| WEEKLY[(first + n) % WEEKLY.len()])
+}
+
+/// Ce que donne un palier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prize {
+    Sparks(u32),
+    Item(Item),
+}
+
+const YEAR: usize = 4;
+pub const TIERS: usize = 12;
+
+/// Les objets de chaque saison, dans l'ordre des paliers : hiver, printemps, été,
+/// automne. Le quatrième et le dernier ne se gagnent qu'ici.
+const PRIZES: [[Item; 5]; YEAR] = {
+    use zogmate_proto::pokes;
+    use zogmate_proto::skin::{GLASSES, HEAD, MATTER, TOOL, TRIM};
+    const HAT: u8 = HEAD as u8;
+    const SKIN: u8 = MATTER as u8;
+    const EYEWEAR: u8 = GLASSES as u8;
+    const NECK: u8 = TRIM as u8;
+    const HAND: u8 = TOOL as u8;
+    [
+        // Écharpe, Ski, Givrée, Chapka, poke Fusée ; puis Boule à neige.
+        [
+            (NECK, 4),
+            (EYEWEAR, 9),
+            (SKIN, 2),
+            (HAT, 37),
+            (pokes::FAMILY, 6),
+        ],
+        // Fleurs, Sakura, Marguerites, Nid, Monarque ; puis Coquelicots.
+        [(HAT, 13), (SKIN, 16), (EYEWEAR, 23), (HAT, 38), (NECK, 12)],
+        // Glace, Bouée, Natation, Ananas, Arc-en-ciel ; puis Lagon.
+        [(HAND, 21), (NECK, 24), (EYEWEAR, 19), (HAT, 39), (SKIN, 18)],
+        // Parapluie, Champignon, Lanterne, Citrouille, Ailes de chauve-souris ; puis Érable.
+        [(HAND, 17), (HAT, 32), (HAND, 22), (HAT, 40), (NECK, 27)],
+    ]
+};
+/// La matière du dernier palier.
+const LAST: [u8; YEAR] = [23, 24, 25, 26];
+
+/// La saison de ce jour, compté depuis 1970. Rien avant la première.
+pub fn season(day: u64) -> Option<u32> {
+    let weeks = week_of(day).checked_sub(SEASON_FIRST_WEEK)?;
+    Some((weeks / SEASON_WEEKS) as u32)
+}
+
+/// Le jour où la saison suivante commence.
+pub fn season_end(season: u32) -> u64 {
+    (SEASON_FIRST_WEEK + (u64::from(season) + 1) * SEASON_WEEKS) * 7 - 3
+}
+
+/// Les paliers d'une saison, du premier au dernier.
+pub fn prizes(season: u32) -> [Prize; TIERS] {
+    let theme = season as usize % YEAR;
+    let [a, b, c, d, e] = PRIZES[theme].map(Prize::Item);
+    let sparks = Prize::Sparks;
+    let last = Prize::Item((zogmate_proto::skin::MATTER as u8, LAST[theme]));
+    [
+        sparks(20),
+        a,
+        sparks(30),
+        b,
+        sparks(40),
+        c,
+        sparks(50),
+        d,
+        sparks(60),
+        e,
+        sparks(100),
+        last,
+    ]
+}
+
 /// Paliers des codes cadeaux, du plus petit au plus grand. Ils ne donnent
 /// aucun droit sur un serveur.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -246,9 +393,11 @@ impl Catalogue {
     /// Celui de l'application : les tenues (`assets/accessoires.json`), les voix
     /// et les animations de poke.
     pub fn builtin() -> Self {
-        use zogmate_proto::skin::{SLOTS, count, level, pack_items, packs};
+        use zogmate_proto::skin::{SLOTS, count, level, pack_items, packs, seasonal};
         use zogmate_proto::{pokes, voices};
         let items = (0..SLOTS.len()).flat_map(|slot| (1..=count(slot)).map(move |n| (slot, n)));
+        // Un objet de saison se gagne, il n'a pas de prix.
+        let items = items.filter(|(slot, n)| !seasonal(*slot, *n));
         let items = items.filter_map(|(slot, n)| Some(((slot as u8, n), level(slot, n)?)));
         let voices = (1..)
             .zip(voices::SOLD)
@@ -314,6 +463,45 @@ mod tests {
         // Un défi inventé plus tard n'empêche pas de lire les autres.
         let later: Vec<Quest> = serde_json::from_str(r#"["poke","dance"]"#).unwrap();
         assert_eq!(later, [Quest::Poke, Quest::Unknown]);
+    }
+
+    #[test]
+    fn seasons_follow_each_other() {
+        // Lundi 4 janvier 2027, puis lundi 5 avril.
+        assert_eq!((season(20_821), season(20_822)), (None, Some(0)));
+        assert_eq!(season_end(0), 20_913);
+        assert_eq!((season(20_912), season(20_913)), (Some(0), Some(1)));
+        // Chaque défi revient une semaine sur deux.
+        let two: std::collections::BTreeSet<_> = (7..9).flat_map(weeklies).collect();
+        assert_eq!(two.len(), WEEKLY.len());
+        let later: Weekly = serde_json::from_str("\"dance\"").unwrap();
+        assert_eq!(later, Weekly::Unknown);
+    }
+
+    /// Le dessin, le registre et l'atelier parlent des mêmes objets.
+    #[test]
+    fn a_season_gives_real_items_and_two_are_only_there() {
+        use zogmate_proto::skin::{SLOTS, count, seasonal};
+        let catalogue = Catalogue::builtin();
+        let mut only = std::collections::BTreeSet::new();
+        for n in 0..YEAR as u32 {
+            let mut here = 0;
+            for prize in prizes(n) {
+                let Prize::Item(item) = prize else { continue };
+                if seasonal(item.0.into(), item.1) {
+                    assert_eq!(catalogue.price(item), None);
+                    here += u32::from(only.insert(item));
+                } else {
+                    assert!(catalogue.price(item) > Some(0), "{item:?}");
+                }
+            }
+            assert_eq!(here, 2);
+        }
+        let drawn = (0..SLOTS.len()).flat_map(|s| (1..=count(s)).map(move |n| (s, n)));
+        assert_eq!(drawn.filter(|(s, n)| seasonal(*s, *n)).count(), only.len());
+        // En venant à moitié, on va au bout.
+        let week = 7 * QUESTS_DAILY as u32 * STARS_DAILY + WEEKLIES as u32 * STARS_WEEKLY;
+        assert!(week * SEASON_WEEKS as u32 / 2 > TIERS as u32 * TIER_STARS);
     }
 
     #[test]

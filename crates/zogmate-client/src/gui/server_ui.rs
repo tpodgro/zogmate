@@ -323,6 +323,7 @@ impl App {
             &mut tab,
             !dirty,
             Some((dirty, ready)),
+            None,
             |ui, tab| match tab {
                 Some(tab) => self.server_page(ui, tab, &mut desk, &mut out),
                 None => self.ui_desk_bar(ui),
@@ -1297,6 +1298,7 @@ impl App {
             &mut tab,
             !dirty,
             Some((dirty, ready)),
+            None,
             |ui, tab| match tab {
                 Some(tab) => self.channel_page(ui, tab, &mut edit, &mut out),
                 None => self.ui_desk_bar(ui),

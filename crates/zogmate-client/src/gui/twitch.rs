@@ -76,6 +76,7 @@ impl App {
     /// Ma chaîne, dans les réglages du profil.
     pub(super) fn ui_twitch_settings(&mut self, ui: &mut egui::Ui) {
         let p = pal();
+        super::finder::title(ui, tr("Ma chaîne Twitch"));
         ui.label(super::bold(tr("Ma chaîne Twitch"), 13.5));
         let saved = self.settings.twitch.clone().unwrap_or_default();
         let mut draft = self.twitch.draft.take().unwrap_or_else(|| saved.clone());

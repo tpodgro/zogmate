@@ -10,8 +10,9 @@ use std::fs::File;
 use std::io::Write;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
+use zogmate_proto::{pokes, skin, voices};
 use zogmate_registre::http::{self, Admin, Incoming, Reply, Response};
 use zogmate_registre::rules::{DAY, Status, Tier};
 
@@ -27,7 +28,7 @@ const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; i
      font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; \
      base-uri 'none'";
 
-const PAGES: [(&str, &str, &[u8]); 9] = [
+const PAGES: [(&str, &str, &[u8]); 8] = [
     (
         "/",
         "text/html; charset=utf-8",
@@ -42,11 +43,6 @@ const PAGES: [(&str, &str, &[u8]); 9] = [
         "/admin.css",
         "text/css; charset=utf-8",
         include_bytes!("../web/admin.css"),
-    ),
-    (
-        "/objets.json",
-        "application/json",
-        zogmate_proto::skin::CATALOG.as_bytes(),
     ),
     (
         "/logo.svg",
@@ -74,6 +70,30 @@ const PAGES: [(&str, &str, &[u8]); 9] = [
         include_bytes!("../../../assets/polices/Rubik-Variable-ext.woff2"),
     ),
 ];
+
+/// Ce que la page appelle chaque famille de tenue, dans l'ordre de `skin::SLOTS`.
+const FAMILIES: [&str; skin::SLOTS.len()] = [
+    "Yeux", "Bouche", "Lunettes", "Chapeau", "Parure", "Outil", "Mèches", "Matière", "Barbe",
+    "Coupe",
+];
+
+/// Tous les objets, avec les noms de l'application : `[[famille, numéro], nom,
+/// nom de la famille]`. Puis les packs, dans l'ordre de leurs numéros : `[nom, objets]`.
+static GOODS: LazyLock<String> = LazyLock::new(|| {
+    let worn = (0..skin::SLOTS.len()).flat_map(|s| (1..=skin::count(s)).map(move |n| (s as u8, n)));
+    let voices = (1..).zip(voices::SOLD).map(|(n, _)| (voices::FAMILY, n));
+    let pokes = pokes::sold().map(|(n, _)| (pokes::FAMILY, n));
+    let all = worn.chain(voices).chain(pokes);
+    let named = all.filter_map(|i| known(i).map(|(family, name)| (i, name, family)));
+    let packs = skin::packs()
+        .iter()
+        .map(|(name, worn)| (name, skin::pack_items(worn).collect::<Vec<_>>()));
+    json!({
+        "items": named.collect::<Vec<_>>(),
+        "packs": packs.collect::<Vec<_>>(),
+    })
+    .to_string()
+});
 
 /// Une ligne du journal du panel. Jamais un code cadeau, ni une clé.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -190,17 +210,27 @@ fn status_name(status: Status) -> &'static str {
     }
 }
 
-/// Nom d'un objet du catalogue, tel que le journal l'écrit.
-fn item_name((slot, n): (u8, u8)) -> String {
-    use zogmate_proto::{pokes, voices};
-    if let Some((_, name, _)) = voices::sold(n).filter(|_| slot == voices::FAMILY) {
-        return format!("voix {name}");
+/// La famille et le nom d'un objet. Rien si le panel ne le connaît pas.
+fn known((slot, n): (u8, u8)) -> Option<(&'static str, &'static str)> {
+    match slot {
+        voices::FAMILY => voices::sold(n).map(|v| ("Voix d'annonce", v.1)),
+        pokes::FAMILY => {
+            let style = pokes::STYLES.get(usize::from(n));
+            style.map(|s| ("Animation de poke", s.0))
+        }
+        _ => {
+            let slot = usize::from(slot);
+            Some((*FAMILIES.get(slot)?, skin::name(slot, n)?))
+        }
     }
-    if slot == pokes::FAMILY {
-        return format!("animation de poke {}", pokes::style(n).0);
+}
+
+/// Un objet, tel que le journal l'écrit.
+fn item_name(item: (u8, u8)) -> String {
+    match known(item) {
+        Some((family, name)) => format!("{family} « {name} »"),
+        None => format!("Objet inconnu {}-{}", item.0, item.1),
     }
-    let slot = zogmate_proto::skin::SLOTS.get(usize::from(slot));
-    format!("{} n° {n}", slot.unwrap_or(&"objet"))
 }
 
 /// Ce que l'ordre change, pour le journal. Rien s'il ne fait que lire.
@@ -231,6 +261,12 @@ fn change(order: &Admin) -> Option<String> {
             format!("#{} : {change:+} Sparks{}", who(id), because(note.trim()))
         }
         Admin::Give { id, item } => format!("#{} : {} donné", who(id), item_name(*item)),
+        Admin::GivePack { id, pack } => {
+            let at = usize::from(*pack).checked_sub(1);
+            let pack = at.and_then(|at| skin::packs().get(at));
+            let name = pack.map_or("inconnu", |(name, _)| name);
+            format!("#{} : Pack « {name} » donné", who(id))
+        }
         Admin::Take { id, item } => format!("#{} : {} repris", who(id), item_name(*item)),
         Admin::ClearTier(id) => format!("#{} : palier retiré", who(id)),
         Admin::Judge { n, status } => format!("Feedback n° {n} {}", status_name(*status)),
@@ -318,8 +354,13 @@ impl Panel {
             return Err(refuse(421, "wrong_host"));
         }
         if r.method == "GET" {
-            let page = PAGES.iter().find(|(path, ..)| *path == r.path);
-            let (_, kind, body) = page.ok_or_else(|| refuse(404, "not_found"))?;
+            let (kind, body) = if r.path == "/objets.json" {
+                ("application/json", GOODS.as_bytes())
+            } else {
+                let page = PAGES.iter().find(|(path, ..)| *path == r.path);
+                let (_, kind, body) = page.ok_or_else(|| refuse(404, "not_found"))?;
+                (*kind, *body)
+            };
             return Ok(Response {
                 status: 200,
                 headers: vec![
