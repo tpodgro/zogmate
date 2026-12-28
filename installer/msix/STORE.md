@@ -77,11 +77,12 @@ honnêtement :
   s'achètent pas, ne se revendent pas et ne s'échangent contre aucun argent ni lot ;
 - jeu d'argent réel, mises en argent réel ou en cryptomonnaie : **non**.
 
-**Constaté avec la 0.29.0 (décembre 2026)** : pour le type « Social or
-Communication », le questionnaire ne pose aucune question sur les jeux d'argent
-simulés. Les réponses déjà données restent exactes et la note n'a pas changé. La
-fiche annonce le poker. Si Microsoft ajoute la question ou demande une nouvelle
-note, réponds comme ci-dessus.
+**Constaté le 28 décembre 2026** : pour le type « Social or Communication », le
+questionnaire ne pose aucune question sur les jeux d'argent simulés, et « purchase digital
+goods » ne parle que d'achats payants. Les réponses déjà données restent exactes. Le poker
+est donc déclaré ailleurs : dans la fiche, et en anglais dans « Additional Testing
+Information », « Notes for certification ». Si Microsoft ajoute la question ou demande une
+nouvelle note, réponds comme ci-dessus.
 
 ## Justification de la capacité `runFullTrust`
 
@@ -103,7 +104,7 @@ note, réponds comme ci-dessus.
 
 > Zogmate brings back the spirit of classic voice chat servers with today's comfort. One small application is both the client and the server: host your own server in one click, talk with crystal-clear voice, share your screen and call your friends directly.
 >
-> No account, no seat limit, no ads. Zogmate is free and open source software (MIT / Apache 2.0), written in Rust.
+> No account, no seat limit, no ads. Zogmate is free and open source software (AGPL-3.0), written in Rust.
 >
 > THE LOBBY
 > Everyone sits around the fire as a 3D flame that moves its mouth and grows when they talk, so you see at a glance who is there. Ten places, from the living room to orbit, with light that follows the time of day.
@@ -137,16 +138,17 @@ note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> WHO BLEW IT?: a new game for 4 to 12 players. A Blower hides among the flames of a mountain lodge and puts them out: talk, vote and unmask them.
-> SEASON: challenges earn stars that unlock Sparks and exclusive items. Free, nothing to buy.
-> POKER: cash games and rebuys with Sparks, hand history, rules at hand. Sparks can't be bought or turned into money.
-> GAMES: each has its own look and sounds, and you can react with an emoji.
-> SETTINGS: search any setting by name.
-> ALERTS on your desktop, only for what matters unless you choose more. Whispers stand out in orange.
-> FRIENDS: a short friend code is enough to add and call someone, and calls get through more routers.
-> SCREEN SHARING: stretch mode for 4:3 games, see who is watching, and hide your Sparks balance.
-> CHAT: videos open full screen, and message tools no longer cover the text.
-> TWITCH: a friend's stream now opens in your browser.
+> THE SEASON IS OPEN until March 28: daily and weekly challenges earn stars that unlock Sparks and exclusive items. Free, nothing to buy.
+> CALLS between friends ring right away, and calling each other at the same time puts you in the same call. Both of you need this version.
+> UPDATES: "Check for updates" installs the new version and restarts Zogmate. It waits until your call, share or game is over.
+> LIGHTER: Zogmate uses less memory, and the lobby stays smooth even when you are in another window.
+> CHANNELS: fold a channel to hide its sub-channels and the people in it.
+> WHISPERS also reach someone in a private channel, unless the channel refuses them.
+> WORKSHOP: try an item with one click, and confirm to wear it.
+> GRIBOUILLE: dark mode, and turns from 10 seconds to 15 minutes.
+> GAMES: their sounds no longer depend on your notification settings.
+> BOTS: server admins can add their own, and a click on a bot can show what it does.
+> LICENCE: Zogmate is now under AGPL-3.0. Still free, still open source.
 
 **Product features**
 
@@ -166,7 +168,7 @@ note, réponds comme ci-dessus.
 **Keywords** (7 au plus) : voice chat, voip, gaming, screen sharing, self-hosted,
 open source, team chat
 
-**Copyright and trademark info** : Free software, MIT / Apache 2.0 licences
+**Copyright and trademark info** : Free software, AGPL-3.0 licence. The Zogmate name and logo are not covered by it.
 
 ## Fiche en français (fr-fr)
 
@@ -180,7 +182,7 @@ open source, team chat
 
 > Zogmate retrouve l'esprit des serveurs vocaux d'autrefois avec le confort d'aujourd'hui. Une seule petite application fait à la fois client et serveur : héberge ton serveur en un clic, parle avec une voix limpide, partage ton écran et appelle tes amis directement.
 >
-> Sans compte, sans limite de places, sans publicité. Zogmate est un logiciel libre (MIT / Apache 2.0), écrit en Rust.
+> Sans compte, sans limite de places, sans publicité. Zogmate est un logiciel libre (AGPL-3.0), écrit en Rust.
 >
 > LE LOBBY
 > Chacun est une flamme en 3D assise autour du feu, qui remue la bouche et grandit quand il parle : tu vois d'un coup d'œil qui est là. Dix lieux, du salon à l'orbite, avec la lumière de l'heure qu'il est.
@@ -214,16 +216,17 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> QUI A SOUFFLÉ ? : un nouveau jeu, de 4 à 12 joueurs. Un Souffleur se cache parmi les flammes d'un refuge de montagne et les éteint : parlez, votez, démasquez-le.
-> LA SAISON : des défis donnent des étoiles, qui débloquent des Sparks et des objets exclusifs. C'est gratuit, il n'y a rien à acheter.
-> LE POKER : cashgame et recave en Sparks, historique des mains, règles sous la main. Les Sparks ne s'achètent pas et ne se changent pas en argent.
-> LES JEUX : chacun a son style et ses bruitages, et tu peux réagir d'un émoji.
-> LES RÉGLAGES : cherche n'importe quel réglage par son nom.
-> LES ALERTES s'affichent sur le bureau, et seulement pour l'important si tu ne choisis rien. Les chuchotements ressortent en orange.
-> LES AMIS : un code ami court suffit pour ajouter et appeler quelqu'un, et les appels passent plus de box.
-> LE PARTAGE D'ÉCRAN : mode étiré pour les jeux en 4/3, tu vois qui regarde, et tu peux cacher ton solde de Sparks.
-> LE TCHAT : les vidéos s'ouvrent en plein écran, et les outils d'un message ne cachent plus le texte.
-> TWITCH : le stream d'un ami s'ouvre maintenant dans ton navigateur.
+> LA SAISON EST OUVERTE jusqu'au 28 mars : les défis du jour et de la semaine donnent des étoiles, qui débloquent des Sparks et des objets exclusifs. C'est gratuit, il n'y a rien à acheter.
+> LES APPELS entre amis sonnent aussitôt, et si vous vous appelez en même temps, vous vous retrouvez dans le même appel. Il faut cette version des deux côtés.
+> LES MISES À JOUR : « Rechercher une mise à jour » l'installe et relance Zogmate. Il attend la fin de ton appel, de ton partage ou de ta partie.
+> PLUS LÉGER : Zogmate prend moins de mémoire, et le lobby reste fluide même quand tu es dans une autre fenêtre.
+> LES CANAUX se replient, avec leurs sous-canaux et ceux qui y sont.
+> LES CHUCHOTEMENTS atteignent aussi quelqu'un dans un canal privé, sauf si le canal les refuse.
+> L'ATELIER : un clic essaie un objet, et tu valides pour le porter.
+> GRIBOUILLE : un mode sombre, et des tours de 10 secondes à 15 minutes.
+> LES JEUX : leurs sons ne dépendent plus de tes réglages de notifications.
+> LES BOTS : l'administrateur d'un serveur peut ajouter les siens, et un clic sur un bot peut montrer ce qu'il sait faire.
+> LA LICENCE : Zogmate passe sous AGPL-3.0. Toujours gratuit, toujours ouvert.
 
 **Fonctionnalités**
 

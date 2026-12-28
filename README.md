@@ -994,8 +994,27 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 
 ## Licence
 
-Double licence **MIT** ou **Apache 2.0**, au choix
-([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
+Copyright (C) 2026 TOMAZKI (tpodgro) et les contributeurs de Zogmate.
+
+Zogmate est un logiciel libre, sous licence **GNU AGPL version 3**
+([LICENSE](LICENSE), `AGPL-3.0-only`). Tu peux l'utiliser, l'étudier, le modifier et
+le redistribuer. Si tu distribues une version modifiée, ou si tu laisses d'autres
+personnes s'en servir par le réseau, tu dois leur donner son code source sous la même
+licence. Mets alors l'adresse de ton code dans `repository`, dans `Cargo.toml` : le lien
+« Code source » de l'application et de la version web la suit. Héberger un serveur
+Zogmate sans le modifier ne demande rien de tout cela.
+
+- **Sous licence MIT**, à reprendre librement, même dans un projet fermé : le dossier
+  [`bots`](bots) et le [widget](crates/zogmate-server/web/widget.js) à poser sur un
+  site ([texte](bots/LICENSE)).
+- **Le nom « Zogmate » et son logo** ne sont pas couverts par ces licences, qui
+  n'accordent aucun droit de marque (article 7e de l'AGPL). Une version modifiée doit
+  prendre un autre nom et un autre logo.
+- **Les versions publiées jusqu'à la 0.32.0** restent disponibles sous leur licence
+  d'origine, MIT ou Apache 2.0 au choix.
+- **Les éléments d'autres auteurs**, cités ci-dessous ou rangés dans `vendor`, gardent
+  leur propre licence.
+
 Zogmate n'est ni affilié ni compatible avec TeamSpeak.
 
 Les images des émojis viennent de [Twemoji](https://github.com/jdecked/twemoji)

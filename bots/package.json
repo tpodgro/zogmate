@@ -1,6 +1,7 @@
 {
   "name": "zogmate-bot",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "engines": { "node": ">=20.6" },
   "scripts": { "start": "node --env-file=bot.env exemple.mjs" },

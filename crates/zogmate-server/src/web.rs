@@ -53,7 +53,8 @@ const EMOJI_JS: &str = include_str!("../web/emoji.js");
 const GIPHY_KEY: Option<&str> = option_env!("ZOGMATE_GIPHY_KEY");
 
 /// La page d'accueil, avec la clé GIPHY si le serveur en a une. `head` est
-/// ajouté au début de l'en-tête (la passerelle s'y annonce).
+/// ajouté au début de l'en-tête (la passerelle s'y annonce). Le lien vers le code
+/// source, demandé par l'AGPL, vient de `repository` dans Cargo.toml.
 pub(crate) fn index_page(head: &str) -> String {
     let key = GIPHY_KEY
         .map(str::trim)
@@ -67,7 +68,9 @@ pub(crate) fn index_page(head: &str) -> String {
         env!("CARGO_PKG_VERSION"),
         "\">"
     );
-    INDEX_HTML.replacen("<head>", &format!("<head>\n{head}{version}{giphy}"), 1)
+    INDEX_HTML
+        .replacen("<head>", &format!("<head>\n{head}{version}{giphy}"), 1)
+        .replacen("@SOURCE@", env!("CARGO_PKG_REPOSITORY"), 1)
 }
 const STYLE_CSS: &str = include_str!("../web/style.css");
 const WORKLET_JS: &str = include_str!("../web/worklet.js");
