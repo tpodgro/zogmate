@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 #[path = "i18n_en.rs"]
-mod en;
+pub mod en;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
@@ -226,7 +226,7 @@ pub fn te(cause: impl std::fmt::Display) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     #[test]
@@ -266,7 +266,7 @@ mod tests {
     }
 
     /// Texte écrit à cet endroit du code, guillemets compris au départ.
-    fn literal(code: &str) -> Option<String> {
+    pub fn literal(code: &str) -> Option<String> {
         let mut chars = code.trim_start().strip_prefix('"')?.chars();
         let mut out = String::new();
         loop {

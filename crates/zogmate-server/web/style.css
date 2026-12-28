@@ -843,6 +843,10 @@ textarea.about { color: var(--text); }
 .desk-title { display: flex; align-items: center; padding: 0 6px 4px; font-size: 16px; color: var(--strong); } .desk .desk-title .desk-close { display: none; }
 .desk-group { margin: 12px 6px 3px; font-size: 13px; font-weight: 600; color: var(--dim); }
 .desk-nav button:not(.sq) { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 9px; text-align: left; background: none; border-color: transparent; }
+.desk-nav .pk-search { flex: none; margin: 4px 0 2px; } .desk-list { display: flex; flex-direction: column; gap: 2px; } .desk-none { padding: 10px 12px; }
+.desk-nav button.desk-found { border-radius: 14px; } .desk-found .ic { flex: none; } .desk-found span { min-width: 0; overflow-wrap: anywhere; } .desk-found span > * { display: block; } .desk-found small { font-size: 12.5px; font-weight: 400; }
+.desk-row.sought, .desk-body h3.sought, .desk-body summary.sought { margin-inline: -10px; padding-inline: 10px; border-radius: 12px; animation: sought 2.4s ease-out; }
+@keyframes sought { 0%, 50% { background: color-mix(in srgb, var(--panel), var(--accent) 26%); } 100% { background: transparent; } }
 .desk-nav button:not(.sq):hover { background: var(--hover); } .desk-nav button .ic { color: var(--dim); } .desk-nav .desk-next { display: none; }
 .desk-nav button.on:not(.sq) { background: none; color: var(--strong); font-weight: 600; } .desk-nav button.on .ic { color: var(--accent-text); }
 .desk-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }

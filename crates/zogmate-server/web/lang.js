@@ -1050,6 +1050,8 @@ const EN = new Map([
   ["Toutes les rubriques", "All sections"],
   ["Modifications non enregistrées", "Unsaved changes"],
   ["Chercher quelqu'un", "Search for someone"],
+  ["Chercher un réglage", "Search settings"],
+  ["Aucun réglage trouvé. Essaie un autre mot.", "No setting found. Try another word."],
   ["Personne à ajouter parmi les connectés et tes amis.", "Nobody to add among online people and your friends."],
   ["Absent", "Away"],
   ["Retirer {}", "Remove {}"],

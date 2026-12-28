@@ -80,18 +80,9 @@ function drawDesk(keepScroll) {
   const shut = () => { const x = el('button', 'ghost sq desk-close'); x.type = 'button'; x.title = tr('Fermer (Échap)'); x.setAttribute('aria-label', x.title); setIcon(x, 'close', 20); x.onclick = d.close; return x; };
   const top = el('div', 'desk-title'); top.append(el('div', 'strong clip grow', d.title), shut());
   d.nav.id = 'desk-nav';
-  const was = chosen(d.nav, 'button.on');
-  d.nav.replaceChildren(top);
-  for (const [name, list] of sections) {
-    d.nav.append(el('div', 'desk-group', name));
-    for (const [id, glyph, label] of list) {
-      const b = el('button', id === d.tab ? 'on' : ''); b.type = 'button'; b.dataset.slide = id;
-      b.append(icon(glyph, 18), el('span', 'grow clip', label), icon('next', 18, 'desk-next'));
-      b.onclick = () => { d.tab = id; d.opened(); card.classList.remove('at-nav'); drawDesk(); };
-      d.nav.append(b);
-    }
-  }
-  slide(d.nav, 'button.on', was);
+  if (d.list) d.nav.firstChild.replaceWith(top);
+  else { d.nav.append(top); if (d.words) deskSearch(d); d.nav.append(d.list = el('div', 'desk-list')); }
+  deskNav();
   const back = el('button', 'ghost sq desk-back'), text = el('div', 'grow clip');
   back.type = 'button'; back.title = tr('Toutes les rubriques'); back.setAttribute('aria-label', back.title); setIcon(back, 'back', 22);
   back.onclick = () => card.classList.add('at-nav');
@@ -101,6 +92,104 @@ function drawDesk(keepScroll) {
   d.page(d.body, d.tab);
   d.body.scrollTop = keepScroll ? at : 0;
   deskFoot();
+}
+// --- Chercher un réglage ----------------------------------------------------------
+function deskSearch(d) {
+  const input = d.search = searchBox(d.nav, tr('Chercher un réglage'), deskNav);
+  // Un réglage a pu apparaître ou changer depuis la dernière fois.
+  input.onfocus = () => { d.index = null; };
+  input.onkeydown = (e) => {
+    if (e.key === 'Enter' && input.value.trim() && d.found[0]) { e.preventDefault(); input.blur(); deskShow(d, d.found[0]); }
+    // Échap vide d'abord la recherche ; la fenêtre se ferme au suivant.
+    if (e.key === 'Escape' && input.value) { e.preventDefault(); e.stopPropagation(); input.value = ''; deskNav(); }
+  };
+}
+const searchWords = (text) => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/œ/g, 'oe').match(/[\p{L}\p{N}]+/gu) || [];
+// Petits mots qu'on tape sans qu'ils disent ce qu'on cherche.
+const SMALL_WORDS = new Set('a au aux d de des du en et l la le les ma mes mon the of my to un une'.split(' '));
+// Les lignes et les titres d'une page, dans l'ordre où elle les montre.
+function deskLines(box) {
+  const lines = [];
+  let group = '';
+  for (const node of box.querySelectorAll('h3, summary, .desk-row')) {
+    const row = node.classList.contains('desk-row');
+    // Un titre sans ligne dessous est lui-même un réglage : Thème, À propos de moi…
+    if (node.tagName === 'H3') { group = node.textContent; if (node.nextElementSibling?.classList.contains('desk-box')) continue; }
+    const label = row ? node.querySelector(':scope > .grow > div').textContent : node.textContent;
+    // Dans un volet, le nom du volet dit mieux où l'on est.
+    const fold = row && node.closest('details');
+    lines.push({ node, label, group: fold ? fold.querySelector('summary').textContent : row ? group : '' });
+  }
+  return lines;
+}
+// Chaque page est dessinée à part, sans être montrée : tout ce qu'elle contient se
+// trouve, sans liste à tenir à jour.
+function deskIndex(d) {
+  const all = [];
+  for (const [section, pages] of d.sections()) for (const [tab, glyph, label, hint] of pages) {
+    all.push({ tab, glyph, label, place: section, words: searchWords(`${hint} ${section}`) });
+    const box = el('div');
+    d.page(box, tab);
+    deskLines(box).forEach((line, at) => {
+      const place = line.group && line.group !== line.label ? `${label} · ${line.group}` : label;
+      all.push({ tab, glyph, label: line.label, place, at, words: searchWords(`${place} ${d.words[line.label] || ''}`) });
+    });
+  }
+  return all;
+}
+// Ceux qui correspondent, le plus proche d'abord.
+function deskFind(query, all) {
+  const typed = searchWords(query), some = typed.filter((w) => !SMALL_WORDS.has(w));
+  // Au pluriel ou au singulier.
+  const wanted = (some.length ? some : typed).map((w) => (w.length > 4 ? w.replace(/[sx]$/, '') : w));
+  if (!wanted.length) return [];
+  const rank = (entry) => {
+    const label = searchWords(entry.label), within = (list) => wanted.every((w) => list.some((x) => x.startsWith(w)));
+    if (within(label)) return label[0].startsWith(wanted[0]) ? 0 : 1;
+    return within([...label, ...entry.words]) ? 2 : 3;
+  };
+  return all.map((entry) => [rank(entry), entry]).filter(([n]) => n < 3).sort((a, b) => a[0] - b[0]).map(([, entry]) => entry);
+}
+function deskResults(d) {
+  d.found = deskFind(d.search.value, d.index ||= deskIndex(d));
+  for (const entry of d.found) {
+    const b = el('button', 'desk-found'), text = el('span', 'grow'); b.type = 'button';
+    text.append(el('span', '', entry.label), el('small', 'muted', entry.place));
+    b.append(icon(entry.glyph, 18), text);
+    b.onclick = () => deskShow(d, entry);
+    d.list.append(b);
+  }
+  if (!d.found.length) d.list.append(el('div', 'muted small desk-note desk-none', tr('Aucun réglage trouvé. Essaie un autre mot.')));
+}
+// Ouvre la page à la bonne ligne, éclairée un instant.
+function deskShow(d, entry) {
+  d.tab = entry.tab; d.opened();
+  d.main.parentElement.classList.remove('at-nav');
+  drawDesk();
+  if (entry.at === undefined) return;
+  const lines = deskLines(d.body), line = lines[entry.at]?.label === entry.label ? lines[entry.at] : lines.find((l) => l.label === entry.label);
+  if (!line) return;
+  const fold = line.node.closest('details');
+  if (fold) fold.open = true;
+  const show = () => { line.node.scrollIntoView({ block: 'center' }); line.node.classList.add('sought'); };
+  // La liste des micros arrive un peu après sa page.
+  if (line.node.hidden) setTimeout(show, 250); else show();
+}
+// Les rubriques, ou ce qu'on y cherche.
+function deskNav() {
+  const d = desk, card = d.main.parentElement, was = chosen(d.nav, 'button.on');
+  d.list.replaceChildren();
+  if (d.search && d.search.value.trim()) return deskResults(d);
+  for (const [name, list] of d.sections().filter((s) => s[1].length)) {
+    d.list.append(el('div', 'desk-group', name));
+    for (const [id, glyph, label] of list) {
+      const b = el('button', id === d.tab ? 'on' : ''); b.type = 'button'; b.dataset.slide = id;
+      b.append(icon(glyph, 18), el('span', 'grow clip', label), icon('next', 18, 'desk-next'));
+      b.onclick = () => { d.tab = id; d.opened(); card.classList.remove('at-nav'); drawDesk(); };
+      d.list.append(b);
+    }
+  }
+  slide(d.nav, 'button.on', was);
 }
 // La barre du bas n'apparaît que s'il y a quelque chose à enregistrer.
 function deskFoot() {
@@ -681,11 +770,48 @@ const PREF_SECTIONS = () => [
     ['report', 'info', tr('Signaler un problème'), tr('Un rapport à relire, puis à transmettre toi-même')],
   ]],
 ];
+// D'autres mots qui trouvent un réglage, en plus de son nom.
+const PREF_WORDS = Object.fromEntries([
+  [tr('Pseudo'), 'nom changer name nickname'],
+  [tr('Couleur de ta flamme'), 'avatar apparence tenue chapeau lunettes barbe yeux outfit hat glasses beard'],
+  [tr('À propos de moi'), 'texte présentation bio description'],
+  [tr('Ma chaîne Twitch'), 'stream direct live'],
+  [tr("Mon micro s'ouvre"), 'activation vocale touche appuyer pour parler ptt push to talk voice'],
+  [tr('Activation vocale'), 'sensibilité sensitivity gate'],
+  [tr('Seuil de déclenchement'), 'sensibilité threshold sensitivity'],
+  [tr('Touche pour parler'), 'ptt push to talk raccourci shortcut'],
+  [tr('Micro utilisé'), 'entrée périphérique casque input device headset microphone'],
+  [tr('Volume de mon micro'), 'gain amplifier fort boost loud'],
+  [tr('Test et réglage du micro'), 'tester calibrer calibrate'],
+  [tr('Éliminer le bruit de fond'), 'suppression réduction denoise noise suppression'],
+  [tr("Annuler l'écho"), 'retour cancellation'],
+  [tr('Graves'), 'égaliseur basses equalizer'],
+  [tr('Aigus'), 'égaliseur equalizer'],
+  [tr('Baisser les autres quand je parle'), 'atténuation ducking'],
+  [tr('Vérifier le son'), 'tester test sortie haut-parleurs speakers'],
+  [tr('Même volume pour tout le monde'), 'égaliser normaliser normalize level'],
+  [tr('Résolution'), 'qualité 720p 1080p 1440p quality'],
+  [tr('Images par seconde'), 'fps fluide qualité ips smooth quality'],
+  [tr("Étirer l'image"), '4/3 bandes noires stretched black bars'],
+  [tr('Thème'), 'sombre clair couleurs mode nuit dark light colors'],
+  [tr('Masquer la scène du lobby'), 'cacher hide'],
+  [tr('Lieu, seulement chez toi'), 'lobby décor scène fond background scenery'],
+  [tr('Jour et nuit'), 'lumière heure light'],
+  [tr('Réduire les animations'), 'calme mouvements performances motion'],
+  [tr('Flammes en 3D dans le lobby'), 'carte graphique performances gpu graphics'],
+  [tr("Langue de l'interface"), 'français anglais english french'],
+  [tr('Activer les sons'), 'couper notifications muet mute'],
+  [tr("Alertes à l'écran"), 'notifications bulles popup bubbles'],
+  [tr('Bruitages des jeux'), 'effets effects'],
+  [tr('Accepter les pokes'), 'désactiver refuser disable'],
+  [tr("Lire à voix haute le message d'un poke"), 'synthèse vocale tts speech'],
+  [tr('Répondre à qui vient de me chuchoter'), 'touche raccourci whisper key'],
+]);
 function openSettings(tab) {
   const known = typeof tab === 'string' ? tab : '';
   const mine = () => ({ about: S.profile.about, twitch: store.get('twitch', null) || '' });
   const d = {
-    kind: 'prefs', title: tr('Réglages'), tab: known || 'profile', direct: !!known, sections: PREF_SECTIONS, was: mine(), now: mine(),
+    kind: 'prefs', title: tr('Réglages'), tab: known || 'profile', direct: !!known, sections: PREF_SECTIONS, words: PREF_WORDS, found: [], was: mine(), now: mine(),
     opened() {},
     dirty: () => !same(d.now, d.was), ready: () => true, cancel() { d.now = { ...d.was }; },
     save() {
