@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
+use zogmate_client::follow::Follow;
 use zogmate_client::net;
 use zogmate_client::sounds::Sound;
 use zogmate_proto::sparks::{Proof, earned};
@@ -110,6 +111,8 @@ fn worker(ctx: egui::Context) -> (mpsc::Sender<Action>, mpsc::Receiver<Reply>) {
 pub struct Sparks {
     line: Option<(mpsc::Sender<Action>, mpsc::Receiver<Reply>)>,
     pub(super) state: Option<State>,
+    /// Le registre me prévient dès que mon compte change.
+    follow: Option<Follow>,
     /// Ce que je possède, d'après le dernier reçu.
     owned: Option<Unlocked>,
     read: bool,
@@ -654,6 +657,7 @@ impl App {
             self.sparks.opened = Some(Instant::now());
             self.ask_sparks(Action::Open);
         }
+        self.follow_sparks();
         if let Some(state) = &self.sparks.state {
             let missing = FIRSTS.into_iter().filter(|f| !state.did(*f));
             let new: Vec<First> = missing
@@ -672,6 +676,24 @@ impl App {
             self.sparks.beat = Some(Instant::now());
             self.ask_sparks(beat);
             ctx.request_repaint_after(BEAT);
+        }
+    }
+
+    /// Reste à l'écoute du registre, et redemande mon état dès qu'il a changé :
+    /// des Sparks reçus, un objet offert, un pot gagné...
+    fn follow_sparks(&mut self) {
+        if self.sparks.state.is_none() {
+            return;
+        }
+        let ctx = &self.ctx;
+        let follow = self.sparks.follow.get_or_insert_with(|| {
+            let ctx = ctx.clone();
+            Follow::start(&url(), net::config_dir(), move || ctx.request_repaint())
+        });
+        if follow.changed() {
+            self.sparks.opened = Some(Instant::now());
+            self.ask_sparks(Action::Open);
+            self.wager_news();
         }
     }
 
@@ -882,6 +904,7 @@ impl App {
         self.sparks.message = None;
         self.sparks.opened = None;
         self.sparks.state = None;
+        self.sparks.follow = None;
         self.sparks.asked.clear();
         self.sparks.erasing = false;
         self.sparks.send = Draft::default();
@@ -1404,8 +1427,8 @@ impl App {
         self.ui_erase(ui);
     }
 
-    /// La page est ouverte : mon solde se met à jour chaque minute, on a pu me
-    /// donner des Sparks.
+    /// La page est ouverte : mon solde se redemande chaque minute, au cas où le
+    /// registre n'aurait pas pu me prévenir.
     pub(super) fn refresh_sparks(&mut self) {
         let old = |t: Instant| t.elapsed() >= BEAT;
         if !self.sparks.busy && self.sparks.opened.is_none_or(old) {

@@ -1,13 +1,15 @@
 //! Le service HTTP, volontairement minuscule : une demande par connexion.
 //!
 //! * `POST /sparks/v1` : une demande signée, rend l'état du compte et son reçu.
+//! * `GET /sparks/flux` : WebSocket, prévient quand le compte change (voir `follow`).
 //! * `GET /sparks/cle` : clé publique du registre.
 //! * `POST /admin` : gestion des codes, avec la clé d'administration et depuis
 //!   cette machine seulement (voir `zogmate-registre code`).
 
+use crate::follow::{self, Followers};
 use crate::ledger::{Ledger, Refusal, State};
 use crate::rules::{Item, Status, Tier};
-use crate::signed::{Action, CLOCK_SKEW, Receipt, Request, Seal};
+use crate::signed::{Action, CLOCK_SKEW, Checked, Receipt, Request, Seal};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashMap;
@@ -16,11 +18,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::OwnedSemaphorePermit;
 use zogmate_proto::sparks::Ticket;
 
 const MAX_HEAD: usize = 8 * 1024;
 const MAX_BODY: usize = 16 * 1024;
-const TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 512;
 
 /// Par adresse : demandes par minute, et comptes ouverts par jour. Une bande
@@ -135,11 +138,12 @@ pub struct Service {
     inner: Mutex<Inner>,
     seal: Seal,
     admin_key: String,
+    pub(crate) followers: Followers,
 }
 
 pub type Reply = (u16, serde_json::Value);
 
-fn refuse(status: u16, error: &str) -> Reply {
+pub(crate) fn refuse(status: u16, error: &str) -> Reply {
     (status, json!({ "error": error }))
 }
 
@@ -152,6 +156,7 @@ impl Service {
             }),
             seal,
             admin_key,
+            followers: Followers::default(),
         }
     }
 
@@ -159,8 +164,8 @@ impl Service {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Traite une demande signée, venue de `from`, à l'heure `now`.
-    pub fn ask(&self, data: &[u8], from: IpAddr, now: u64) -> Reply {
+    /// Vérifie une demande signée, venue de `from`, à l'heure `now`.
+    fn vet(&self, data: &[u8], from: IpAddr, now: u64) -> Result<Checked, Reply> {
         {
             let limits = &mut self.lock().limits;
             if limits.minute != now / 60 {
@@ -171,35 +176,53 @@ impl Service {
             let asked = limits.asked.entry(from).or_default();
             *asked += 1;
             if *asked > PER_MINUTE {
-                return refuse(429, "too_many");
+                return Err(refuse(429, "too_many"));
             }
         }
         // La signature se vérifie sans retenir les autres demandes.
         let Ok(request) = serde_json::from_slice::<Request>(data) else {
-            return refuse(400, "bad_request");
+            return Err(refuse(400, "bad_request"));
         };
         let checked = match request.check() {
             Ok(checked) => checked,
             Err(e) => {
                 tracing::debug!("demande refusée : {e}");
-                return refuse(403, "bad_signature");
+                return Err(refuse(403, "bad_signature"));
             }
         };
         if checked.time.abs_diff(now) > CLOCK_SKEW {
             // L'application recale son horloge et recommence.
-            return (409, json!({ "error": "clock", "time": now }));
+            return Err((409, json!({ "error": "clock", "time": now })));
         }
+        let until = checked.time + CLOCK_SKEW;
+        let once = (checked.identity.clone(), checked.nonce.clone());
+        if self.lock().limits.seen.insert(once, until).is_some() {
+            return Err(refuse(409, "replayed"));
+        }
+        Ok(checked)
+    }
+
+    /// Le compte que cette demande veut suivre.
+    pub(crate) fn follow(&self, data: &[u8], from: IpAddr, now: u64) -> Result<String, Reply> {
+        let checked = self.vet(data, from, now)?;
+        if checked.action != Action::Follow {
+            return Err(refuse(400, "bad_request"));
+        }
+        if !self.lock().ledger.is_open(&checked.identity) {
+            return Err(refused(Refusal::NotOpened));
+        }
+        Ok(checked.identity)
+    }
+
+    /// Traite une demande signée, venue de `from`, à l'heure `now`.
+    pub fn ask(&self, data: &[u8], from: IpAddr, now: u64) -> Reply {
+        let checked = match self.vet(data, from, now) {
+            Ok(checked) => checked,
+            Err(reply) => return reply,
+        };
         let id = checked.identity;
         let mut inner = self.lock();
         let Inner { ledger, limits } = &mut *inner;
-        let until = checked.time + CLOCK_SKEW;
-        if limits
-            .seen
-            .insert((id.clone(), checked.nonce), until)
-            .is_some()
-        {
-            return refuse(409, "replayed");
-        }
         if checked.action == Action::Open && !ledger.is_open(&id) {
             if limits.day != now / crate::rules::DAY {
                 limits.day = now / crate::rules::DAY;
@@ -223,8 +246,14 @@ impl Service {
             Action::Rebuy { table, .. } | Action::Bring { table, .. } => Some(table.clone()),
             _ => None,
         };
-        match ledger.act(&id, checked.action, now) {
+        let erased = checked.action == Action::Erase;
+        let done = ledger.act(&id, checked.action, now);
+        self.followers.tell(ledger.changed());
+        match done {
             Ok(state) => {
+                if erased {
+                    self.followers.close(&id);
+                }
                 let receipt = self.seal.receipt(&ledger.unlocked(&id));
                 // Une recave prouve tout ce qui a été déposé jusque-là.
                 let cave = cave.map(|table| Ticket {
@@ -288,6 +317,7 @@ impl Service {
             Admin::Judge { n, status } => ledger.judge(n, status, now).map(|f| json!(f)),
             Admin::ClearTier(id) => ledger.clear_tier(&id, now).map(|s| json!(s)),
         };
+        self.followers.tell(ledger.changed());
         done.map_or_else(refused, |v| (200, v))
     }
 
@@ -406,9 +436,22 @@ async fn read_request(stream: &mut TcpStream) -> std::io::Result<Result<Incoming
 }
 
 pub async fn serve(listener: TcpListener, service: Arc<Service>) {
-    listen(listener, move |r, peer| {
+    each(listener, move |mut stream, peer, slot| {
         let service = service.clone();
-        async move { service.handle(r, peer) }
+        async move {
+            let request = match tokio::time::timeout(TIMEOUT, read_request(&mut stream)).await {
+                Ok(Ok(request)) => request,
+                _ => return,
+            };
+            let response = match request {
+                Ok(r) if r.method == "GET" && r.path == follow::PATH => {
+                    return follow::run(service, stream, r, peer, slot).await;
+                }
+                Ok(r) => service.handle(r, peer),
+                Err(reply) => reply.into(),
+            };
+            let _ = tokio::time::timeout(TIMEOUT, write_response(&mut stream, response)).await;
+        }
     })
     .await;
 }
@@ -420,12 +463,34 @@ where
     A: Future<Output = Response> + Send + 'static,
 {
     let handle = Arc::new(handle);
+    each(listener, move |mut stream, peer, _slot| {
+        let handle = handle.clone();
+        async move {
+            let whole = async {
+                let response = match read_request(&mut stream).await? {
+                    Ok(request) => handle(request, peer).await,
+                    Err(reply) => reply.into(),
+                };
+                write_response(&mut stream, response).await
+            };
+            let _ = tokio::time::timeout(TIMEOUT, whole).await;
+        }
+    })
+    .await;
+}
+
+/// Confie chaque connexion à `serve`, avec la place qu'elle occupe.
+async fn each<F, A>(listener: TcpListener, serve: F)
+where
+    F: Fn(TcpStream, IpAddr, OwnedSemaphorePermit) -> A,
+    A: Future<Output = ()> + Send + 'static,
+{
     let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
         let Ok(slot) = slots.clone().acquire_owned().await else {
             return;
         };
-        let (mut stream, peer) = match listener.accept().await {
+        let (stream, peer) = match listener.accept().await {
             Ok(c) => c,
             Err(e) => {
                 tracing::warn!("connexion refusée : {e}");
@@ -433,22 +498,11 @@ where
                 continue;
             }
         };
-        let handle = handle.clone();
-        tokio::spawn(async move {
-            let _slot = slot;
-            let whole = async {
-                let response = match read_request(&mut stream).await? {
-                    Ok(request) => handle(request, peer.ip()).await,
-                    Err(reply) => reply.into(),
-                };
-                write_response(&mut stream, response).await
-            };
-            let _ = tokio::time::timeout(TIMEOUT, whole).await;
-        });
+        tokio::spawn(serve(stream, peer.ip(), slot));
     }
 }
 
-async fn write_response(stream: &mut TcpStream, r: Response) -> std::io::Result<()> {
+pub(crate) async fn write_response(stream: &mut TcpStream, r: Response) -> std::io::Result<()> {
     let mut head = format!("HTTP/1.1 {} -\r\n", r.status);
     for (name, value) in &r.headers {
         head += &format!("{name}: {value}\r\n");

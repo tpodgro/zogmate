@@ -210,6 +210,42 @@ pub(crate) enum Event {
 }
 
 impl Event {
+    /// Les comptes que ce mouvement change. Ceux d'un pot ou d'un cashgame se
+    /// connaissent en l'appliquant.
+    fn whom(&self) -> [&str; 2] {
+        match self {
+            Event::Sent { from, to, .. } => [from, to],
+            Event::Opened { id, .. }
+            | Event::Earned { id, .. }
+            | Event::Bought { id, .. }
+            | Event::Sponsored { id, .. }
+            | Event::Together { id }
+            | Event::CodeUsed { id, .. }
+            | Event::Adjusted { id, .. }
+            | Event::Given { id, .. }
+            | Event::Taken { id, .. }
+            | Event::TierCleared { id }
+            | Event::GiftUsed { id, .. }
+            | Event::FeedbackSent { id, .. }
+            | Event::FeedbackJudged { id, .. }
+            | Event::Starred { id, .. }
+            | Event::Rewarded { id, .. } => [id, ""],
+            Event::CodeMade { .. }
+            | Event::CodeRevoked { .. }
+            | Event::GiftMade { .. }
+            | Event::Staked { .. }
+            | Event::Unstaked { .. }
+            | Event::PotStarted { .. }
+            | Event::Conceded { .. }
+            | Event::PotPaid { .. }
+            | Event::PotRefunded { .. }
+            | Event::Restaked { .. }
+            | Event::Caved { .. }
+            | Event::Booked { .. }
+            | Event::Cashed { .. } => ["", ""],
+        }
+    }
+
     /// Ce qu'il reste d'un mouvement une fois ce compte effacé. Un code utilisé
     /// et un filleul parrainé le restent, sans dire par qui. Un don reste compté
     /// chez l'autre personne.
@@ -715,6 +751,8 @@ pub struct Ledger {
     pots: Pots,
     tables: Tables,
     board: Board,
+    /// Comptes changés, à prévenir.
+    changed: BTreeSet<String>,
 }
 
 /// Plus grande correction d'un solde, ou plus gros cadeau, en une fois : arrête une faute de frappe.
@@ -763,6 +801,7 @@ impl Ledger {
             pots: Pots::default(),
             tables: Tables::default(),
             board: Board::default(),
+            changed: BTreeSet::new(),
         };
         for (n, line) in data[..end].split(|b| *b == b'\n').enumerate() {
             if line.is_empty() {
@@ -774,6 +813,7 @@ impl Ledger {
                 ledger.apply(entry.at, event);
             }
         }
+        ledger.changed.clear();
         Ok(ledger)
     }
 
@@ -841,6 +881,8 @@ impl Ledger {
 
     fn apply(&mut self, at: u64, event: &Event) {
         let day = at / DAY;
+        let whom = event.whom().into_iter().filter(|id| !id.is_empty());
+        self.changed.extend(whom.map(String::from));
         match event {
             Event::Opened { id, code } => {
                 let account = self.accounts.entry(id.clone()).or_default();
@@ -1004,6 +1046,7 @@ impl Ledger {
                     if let Some(account) = self.accounts.get_mut(&id) {
                         let balance = i64::from(account.balance) + change;
                         account.balance = balance.clamp(0, i64::from(u32::MAX)) as u32;
+                        self.changed.insert(id);
                     }
                 }
             }
@@ -1064,6 +1107,11 @@ impl Ledger {
         who.push((id.to_string(), at));
     }
 
+    /// Les comptes qui ont changé depuis la dernière fois.
+    pub fn changed(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.changed)
+    }
+
     pub fn is_open(&self, id: &str) -> bool {
         self.accounts.contains_key(id)
     }
@@ -1106,6 +1154,7 @@ impl Ledger {
         let old = matches!(action, Action::Beat { people: 0, .. });
         let events = match action {
             Action::Open => self.open_account(id),
+            Action::Follow => vec![],
             Action::Beat {
                 room,
                 shared,

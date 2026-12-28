@@ -1591,6 +1591,16 @@ impl App {
         }
     }
 
+    /// Mon compte vient de changer : le pot que j'attends est peut-être arrivé.
+    pub(super) fn wager_news(&mut self) {
+        if let Some(w) = self.play.wager.as_mut().filter(|w| w.won) {
+            w.said = None;
+        }
+        if let Some(s) = &mut self.play.cash {
+            s.news();
+        }
+    }
+
     /// Réponse du registre à propos d'une mise.
     pub(super) fn wager_answer(
         &mut self,

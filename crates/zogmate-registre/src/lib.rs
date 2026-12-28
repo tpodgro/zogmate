@@ -10,6 +10,7 @@
 //! * `pots`, `cash` : les mises d'un tournoi, et les caves d'un cashgame.
 //! * `feedback` : les idées et les problèmes envoyés, et ce qu'ils deviennent.
 //! * `signed` : demandes signées par l'application, reçus signés par le registre.
+//! * `follow` : prévient l'application dès que son compte change.
 //! * `http` : le service, à placer derrière un serveur web qui fournit le HTTPS.
 //!
 //! Limite connue : l'application est libre, une version modifiée peut donc
@@ -18,6 +19,7 @@
 
 pub mod cash;
 pub mod feedback;
+pub mod follow;
 pub mod http;
 pub mod ledger;
 pub mod pots;
