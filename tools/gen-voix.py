@@ -65,7 +65,7 @@ PHRASES = {
            "Tu as été expulsé.", "Appel terminé.", "Appel manqué.", "Micro bloqué.", "Micro débloqué.",
            "Nouvelle partie.", "À toi de jouer.", "À toi de dessiner.", "Mot trouvé.", "Partie terminée.",
            "Nouveau message.", "Message privé.", "On t'a mentionné.", "On t'a envoyé un poke.", "Appel entrant.",
-           "En direct sur Twitch.", "Ça n'a pas marché."],
+           "En direct sur Twitch.", "Ça n'a pas marché.", "Chuchotement impossible."],
     "en": ["Connected.", "Disconnected.", "Someone joined.", "Someone left.", "Channel switched.",
            "Microphone muted.", "Microphone activated.", "Sound muted.", "Sound resumed.", "Screen sharing started.",
            "A friend is online.", "A friend is offline.", "Someone is online.", "Someone is offline.",
@@ -73,7 +73,7 @@ PHRASES = {
            "You were kicked.", "Call ended.", "Missed call.", "Microphone blocked.", "Microphone unblocked.",
            "New game.", "Your turn.", "Your turn to draw.", "Word found.", "Game over.",
            "New message.", "Private message.", "You were mentioned.", "You got a poke.", "Incoming call.",
-           "Live on Twitch.", "That did not work."],
+           "Live on Twitch.", "That did not work.", "Whisper unavailable."],
 }
 MODELS = {"fr": "french", "en": "english"}
 OUT = Path(__file__).resolve().parent.parent / "assets" / "voix"

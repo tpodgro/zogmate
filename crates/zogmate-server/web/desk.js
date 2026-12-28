@@ -831,7 +831,7 @@ const setPref = (key, value) => { S.settings[key] = value; store.set('settings',
 const NOTICES = [
   [tr('Dans mon canal'), [['join', tr("Quelqu'un arrive")], ['leave', tr("Quelqu'un s'en va")], ['share', tr("Partage d'écran")], ['shareend', tr("Fin d'un partage d'écran")], ['live', tr('Direct sur Twitch')]]],
   [tr('Amis'), [['request', tr("Demande d'ami")], ['accepted', tr("Demande d'ami acceptée")]]],
-  [tr('Messages et pokes'), [['message', tr('Nouveau message')], ['private', tr('Message privé')], ['mention', tr('On me mentionne')], ['whisper', tr('On me chuchote')], ['poke', 'Poke']]],
+  [tr('Messages et pokes'), [['message', tr('Nouveau message')], ['private', tr('Message privé')], ['mention', tr('On me mentionne')], ['whisper', tr('On me chuchote')], ['whisperfailed', tr('Chuchotement impossible')], ['poke', 'Poke']]],
   [tr('Jeux'), [['gamenew', tr('On propose une partie')], ['gameturn', tr('À moi de jouer')], ['gamedraw', tr('À moi de dessiner')], ['gamefound', tr('Mot trouvé')], ['gameover', tr('Fin de la partie')]]],
   [tr('Mon micro et mon son'), [['mute', tr('Micro coupé')], ['unmute', tr('Micro ouvert')], ['deafen', tr('Son coupé')], ['undeafen', tr('Son remis')], ['micblocked', tr('Un modérateur bloque mon micro')], ['micfreed', tr('Un modérateur débloque mon micro')]]],
   [tr('Ma connexion'), [['connect', tr('Connexion')], ['disconnect', tr('Déconnexion')], ['moved', tr('Changement de canal')], ['lost', tr('Connexion perdue')], ['back', tr('Connexion rétablie')], ['kicked', tr('Expulsion')], ['error', tr('Erreur')]]],
