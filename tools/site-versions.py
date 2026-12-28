@@ -12,7 +12,7 @@ import pathlib
 import re
 
 DOCS = pathlib.Path(__file__).resolve().parent.parent / "docs"
-FICHIER = re.compile(r'(?<=[" ])((?:img/|lobby/)?[\w-]+\.(?:js|css|webp))(?:\?v=\w+)?(?=[" ])')
+FICHIER = re.compile(r'(?<=[" ])((?:img/(?:en/)?|lobby/)?[\w-]+\.(?:js|css|webp))(?:\?v=\w+)?(?=[" ])')
 
 
 def marque(m):

@@ -9,18 +9,28 @@ if (/\.github\.io$/.test(location.hostname))
   nodes.forEach(function (n) { n.dataset.fr = n.innerHTML; });
   var alts = document.querySelectorAll('[data-en-alt]');
   alts.forEach(function (n) { n.dataset.frAlt = n.alt; });
+  // Les captures existent aussi en anglais.
+  var vues = document.querySelectorAll('img[data-en-src]');
+  vues.forEach(function (n) { n.dataset.frSrc = n.getAttribute('src'); });
   var titles = {
     fr: document.title,
     en: 'Zogmate: free voice chat for friends, no account, no limits'
   };
   var current = 'fr';
 
+  function montrer(img, d) {
+    var src = current === 'en' ? d.dataset.enSrc : d.dataset.frSrc;
+    if (img.getAttribute('src') !== src) img.src = src;
+  }
+
   function caption() {
     var tab = document.querySelector('.tabs .on');
     if (!tab) return;
     var text = current === 'en' ? tab.dataset.capEn : tab.dataset.capFr;
     document.getElementById('cap').textContent = text;
-    document.getElementById('shot').alt = text;
+    var vue = document.getElementById('shot');
+    vue.alt = text;
+    montrer(vue, tab);
   }
 
   function apply(lang) {
@@ -28,6 +38,7 @@ if (/\.github\.io$/.test(location.hostname))
     root.lang = lang;
     nodes.forEach(function (n) { n.innerHTML = lang === 'en' ? n.dataset.en : n.dataset.fr; });
     alts.forEach(function (n) { n.alt = lang === 'en' ? n.dataset.enAlt : n.dataset.frAlt; });
+    vues.forEach(function (n) { montrer(n, n); });
     document.title = titles[lang];
     document.getElementById('lang').textContent = lang === 'en' ? 'FR' : 'EN';
     caption();
@@ -50,7 +61,6 @@ if (/\.github\.io$/.test(location.hostname))
     b.addEventListener('click', function () {
       document.querySelectorAll('.tabs button').forEach(function (o) { o.classList.remove('on'); });
       b.classList.add('on');
-      document.getElementById('shot').src = 'img/' + b.dataset.shot + '.webp';
       caption();
     });
   });
