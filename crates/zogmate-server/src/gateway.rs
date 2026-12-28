@@ -12,6 +12,8 @@
 //! * `GET /app/gw/<serveur>/ws`        WebSocket relayé
 //! * `POST /app/gw/<serveur>/upload`   envoi de fichier relayé
 //! * `GET /app/gw/<serveur>/file/<id>` téléchargement relayé
+//! * `GET /app/gw/<serveur>/api/v1/server` activité du serveur, s'il la montre
+//! * `GET /app/widget.js`              l'affiche sur un autre site
 //! * tout le reste                     fichiers du site (`--site`)
 //!
 //! Avec `--domain` et `--app-domain`, le site et le client web ont chacun leur
@@ -21,6 +23,7 @@
 //! qui s'occupe du certificat (Caddy, nginx). Elle voit passer en clair ce
 //! qu'elle relaie : c'est le prix d'une connexion sans avertissement.
 
+use crate::api;
 use crate::names;
 use crate::visitor::{self, parse_address};
 use crate::web::{PAGE_CSP, SECURITY_HEADERS, asset, index_page};
@@ -43,6 +46,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_HEAD: usize = 16 * 1024;
 /// Durée pendant laquelle une recherche dans l'annuaire est gardée.
 const RESOLVE_CACHE: Duration = Duration::from_secs(120);
+/// L'activité d'un serveur sert à tous les visiteurs d'un site pendant ce temps :
+/// le serveur n'en reçoit qu'une demande, quel que soit leur nombre.
+const OVERVIEW_CACHE: Duration = Duration::from_secs(5);
+const MAX_OVERVIEW: u64 = 512 * 1024;
+const MAX_OVERVIEWS: usize = 256;
 /// Port d'un serveur quand l'adresse n'en donne pas.
 const DEFAULT_PORT: u16 = 9987;
 /// Marque ajoutée à la page : le client web sait qu'il passe par la passerelle.
@@ -167,7 +175,7 @@ impl Default for Options {
 }
 
 /// Serveur demandé par le visiteur.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Target {
     /// `Nom#CODE` : cherché dans l'annuaire, identité vérifiée par le code.
     Named(String),
@@ -288,12 +296,17 @@ impl ServerCertVerifier for AnyCertificate {
 type Upstream = BufReader<TlsStream<TcpStream>>;
 type Downstream = BufReader<TcpStream>;
 
+/// Ce qu'un serveur montrait à cet instant.
+type Known = (Instant, Arc<Vec<u8>>);
+
 struct Gateway {
     options: Options,
     connector: TlsConnector,
     connections: AtomicUsize,
     /// Code de serveur → adresses trouvées dans l'annuaire.
     resolved: Mutex<HashMap<String, (Instant, Vec<SocketAddr>)>>,
+    /// Dernière activité lue de chaque serveur.
+    overviews: Mutex<HashMap<Target, Known>>,
     /// Le serveur web placé devant ne transmet pas l'adresse des visiteurs :
     /// déjà signalé au journal.
     proxy_reported: AtomicBool,
@@ -769,6 +782,60 @@ impl Gateway {
         visitor
     }
 
+    /// L'activité d'un serveur, telle que son API la donne. `None` : il ne la
+    /// montre pas, ou sa version ne la connaît pas.
+    async fn overview(&self, target: Target) -> Result<Option<Arc<Vec<u8>>>, String> {
+        let known = self.overviews.lock().ok();
+        let known = known.and_then(|map| map.get(&target).cloned());
+        if let Some((at, body)) = known
+            && at.elapsed() < OVERVIEW_CACHE
+        {
+            return Ok(Some(body));
+        }
+        let mut up = self.connect(&target).await?;
+        let ask = async {
+            let request = format!(
+                "GET {}{} HTTP/1.1\r\nHost: zogmate\r\nConnection: close\r\n\r\n",
+                api::PREFIX,
+                api::SERVER
+            );
+            up.write_all(request.as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
+            up.flush().await.map_err(|e| e.to_string())?;
+            let mut budget = MAX_HEAD;
+            let status = read_line(&mut up, &mut budget)
+                .await?
+                .ok_or("le serveur a coupé la connexion")?;
+            let headers = read_headers(&mut up, &mut budget).await?;
+            if status.split(' ').nth(1) != Some("200") {
+                return Ok(None);
+            }
+            let length = headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, value)| value.parse::<u64>().ok())
+                .filter(|&n| n <= MAX_OVERVIEW)
+                .ok_or("réponse du serveur illisible")?;
+            let mut body = vec![0; length as usize];
+            up.read_exact(&mut body).await.map_err(|e| e.to_string())?;
+            // Servi sous le nom de la passerelle : du JSON, ou rien.
+            serde_json::from_slice::<serde::de::IgnoredAny>(&body)
+                .map_err(|_| "réponse du serveur illisible")?;
+            Ok::<_, String>(Some(Arc::new(body)))
+        };
+        let body = tokio::time::timeout(CONNECT_TIMEOUT, ask)
+            .await
+            .map_err(|_| "le serveur ne répond pas".to_string())??;
+        if let (Some(body), Ok(mut map)) = (&body, self.overviews.lock()) {
+            map.retain(|_, (at, _)| at.elapsed() < OVERVIEW_CACHE);
+            if map.len() < MAX_OVERVIEWS {
+                map.insert(target, (Instant::now(), body.clone()));
+            }
+        }
+        Ok(body)
+    }
+
     async fn relay(
         self: &Arc<Self>,
         mut down: Downstream,
@@ -786,6 +853,14 @@ impl Gateway {
             Ok(target) => target,
             Err(e) => return respond_json(&mut down, "400 Bad Request", false, &e).await,
         };
+        if head.method == "GET" && action.strip_prefix("api/v1/") == Some(api::SERVER) {
+            let (status, body) = match self.overview(target).await {
+                Ok(Some(body)) => ("200 OK", body),
+                Ok(None) => ("404 Not Found", Arc::new(api::disabled())),
+                Err(e) => ("502 Bad Gateway", Arc::new(api::error("unreachable", &e))),
+            };
+            return respond(&mut down, status, api::JSON, api::HEADERS, &body).await;
+        }
         let websocket = head
             .header("upgrade")
             .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
@@ -955,6 +1030,7 @@ pub async fn serve(listener: TcpListener, options: Options) {
         connector: TlsConnector::from(Arc::new(tls)),
         connections: AtomicUsize::new(0),
         resolved: Mutex::new(HashMap::new()),
+        overviews: Mutex::new(HashMap::new()),
         proxy_reported: AtomicBool::new(false),
     });
     loop {

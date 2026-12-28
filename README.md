@@ -615,6 +615,68 @@ en HTTPS. Le script retient les noms : pour une mise à jour,
   `proxy_set_header X-Forwarded-For $remote_addr;` (elle est dans le bloc
   affiché par le script). Caddy le fait tout seul.
 
+### Afficher ton serveur sur un site
+
+Le serveur peut montrer ses canaux et qui est connecté sur n'importe quelle page
+web. C'est éteint par défaut. Pour l'activer, mets dans `zogmate-server.toml`, puis
+redémarre le serveur :
+
+```toml
+[api]
+public = true
+```
+
+La section existe déjà si le fichier a été créé par une version récente : change
+alors `false` en `true`. Colle ensuite ceci dans ta page, là où la liste doit
+apparaître, avec le nom de ton serveur :
+
+```html
+<script async src="https://app.zogmate.com/widget.js"
+        data-server="TonServeur#K7QF2M9XTB"></script>
+```
+
+L'affichage se met à jour tout seul, prend la police et la couleur du texte de ta
+page, et propose de rejoindre le serveur. Il fonctionne aussi pour un serveur sans
+certificat reconnu, puisque la passerelle lit l'activité à sa place. Options :
+`data-target="#zone"` (où l'afficher), `data-lang="en"`, `data-closed` (canaux vides
+repliés), `data-refresh="30"` (secondes). Couleurs, dans ton CSS :
+`zogmate-server { --zogmate-accent: #8b5cf6; --zogmate-line: #ffffff22; }`.
+
+**Ce qui devient public** : le nom du serveur, ses canaux et leur sujet, et pour chaque
+personne son pseudo, son rôle, sa couleur, son temps de connexion, et si elle a coupé
+son micro ou son son, partage son écran ou est inactive. C'est visible même si le
+serveur a un mot de passe : préviens tes membres. Les canaux privés, ceux qui s'y
+trouvent, les messages, les identités et les adresses IP n'y sont jamais.
+
+**Pour tes propres programmes**, la même chose en JSON, en lecture seule, depuis
+n'importe quel site ou script :
+
+```
+https://app.zogmate.com/gw/TonServeur%23K7QF2M9XTB/api/v1/server
+https://adresse-du-serveur:9987/api/v1/server
+```
+
+```json
+{
+  "name": "TonServeur", "online": 1, "max_members": null, "password": false, "version": "…",
+  "channels": [{
+    "id": 1, "parent": null, "name": "Accueil", "topic": "", "text_only": false,
+    "password": false, "locked": false, "max_members": null,
+    "members": [{
+      "id": 7, "name": "Alice", "channel": 1, "role": { "name": "Membre", "color": "#8d8f99" },
+      "color": "#ff502b", "muted": false, "deafened": false, "sharing": false,
+      "away": false, "connected_seconds": 3600
+    }],
+    "channels": []
+  }]
+}
+```
+
+`channels` contient les sous-canaux, dans l'ordre d'affichage. La réponse est gardée
+cinq secondes : inutile de demander plus souvent. En cas d'erreur, `error` vaut
+`api_disabled` (non activée) ou `unreachable` (serveur éteint). Les champs de
+`/api/v1` ne changeront pas de nom ; d'autres pourront s'ajouter.
+
 ### Avec Docker
 
 ```sh

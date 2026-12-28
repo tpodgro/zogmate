@@ -5,10 +5,13 @@
 //! * `GET /ws`          WebSocket : contrôle en JSON, voix et écran en binaire
 //! * `POST /upload`     envoi d'un fichier (jeton de session requis)
 //! * `GET /file/<id>`   téléchargement d'un fichier (jeton de session requis)
+//! * `GET /api/v1/…`    API publique, si elle est activée (voir `api.rs`)
+//! * `GET /widget.js`   affiche l'activité du serveur sur un autre site
 //!
 //! Un navigateur n'a pas de certificat client : son identité est dérivée d'un
 //! secret aléatoire qu'il conserve (`localStorage`).
 
+use crate::api;
 use crate::conn::{dispatch, store_upload};
 use crate::link::{
     Link, SHARE_H264, SHARE_HELLO, SHARE_JPEG, SHARE_KEY, SHARE_START, SHARE_STOP, WEB_QUEUE,
@@ -109,6 +112,8 @@ const CLIP_JS: &str = include_str!("../web/clip.js");
 /// Vérifie que le vocal marche, et redemande le micro.
 const CHECK_JS: &str = include_str!("../web/check.js");
 const TOUR_JS: &str = include_str!("../web/tour.js");
+/// À poser sur un autre site : affiche les canaux et les connectés.
+const WIDGET_JS: &str = include_str!("../web/widget.js");
 const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 /// Rubik, d'un seul fichier pour toutes les graisses ; les lettres rares à part.
 const FONT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable.woff2");
@@ -154,6 +159,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "feu.glsl" => ("text/plain; charset=utf-8", FRESH, FIRE_GLSL.as_bytes()),
         "clip.js" => (JS, FRESH, CLIP_JS.as_bytes()),
         "check.js" => (JS, FRESH, CHECK_JS.as_bytes()),
+        "widget.js" => (JS, FRESH, WIDGET_JS.as_bytes()),
         "tour.js" => (JS, FRESH, TOUR_JS.as_bytes()),
         "desk.js" => (JS, FRESH, DESK_JS.as_bytes()),
         "lang.js" => (JS, FRESH, LANG_JS.as_bytes()),
@@ -215,6 +221,8 @@ pub struct Web {
     tokens: Mutex<HashMap<String, ClientId>>,
     connections: AtomicUsize,
     gateways: Gateways,
+    /// L'API publique est activée.
+    public_api: bool,
 }
 
 type Stream = BufReader<tokio_rustls::server::TlsStream<TcpStream>>;
@@ -224,6 +232,7 @@ pub fn spawn(
     tls: rustls::ServerConfig,
     server: Arc<Server>,
     gateways: Gateways,
+    public_api: bool,
 ) {
     let acceptor = TlsAcceptor::from(Arc::new(tls));
     let web = Arc::new(Web {
@@ -231,6 +240,7 @@ pub fn spawn(
         tokens: Mutex::new(HashMap::new()),
         connections: AtomicUsize::new(0),
         gateways,
+        public_api,
     });
     tokio::spawn(async move {
         loop {
@@ -461,6 +471,13 @@ impl Web {
                     )
                     .await?
                 }
+                (method, p) if let Some(route) = p.strip_prefix(api::PREFIX) => {
+                    let (status, body) = self.api(method, route);
+                    let extra = format!("{}Connection: close\r\n", api::HEADERS);
+                    respond(&mut stream, status, api::JSON, &extra, &body).await?;
+                    // Un site qui se rafraîchit ne garde pas une place prise.
+                    return Ok(());
+                }
                 ("GET", "/ws") => return self.websocket(stream, req, remote).await,
                 ("POST", "/upload") => {
                     if !self.upload(&mut stream, &req).await? {
@@ -474,6 +491,30 @@ impl Web {
                 }
                 _ => respond_error(&mut stream, "404 Not Found", "introuvable").await?,
             }
+        }
+    }
+
+    /// Répond à une demande faite à l'API : statut et corps en JSON.
+    fn api(&self, method: &str, route: &str) -> (&'static str, Vec<u8>) {
+        if !self.public_api {
+            return ("404 Not Found", api::disabled());
+        }
+        match (method, route) {
+            ("GET", api::SERVER) => match serde_json::to_vec(&self.server.overview()) {
+                Ok(body) => ("200 OK", body),
+                Err(e) => (
+                    "500 Internal Server Error",
+                    api::error("internal", &e.to_string()),
+                ),
+            },
+            (_, api::SERVER) => (
+                "405 Method Not Allowed",
+                api::error("method_not_allowed", "lecture seule : utilise GET"),
+            ),
+            _ => (
+                "404 Not Found",
+                api::error("not_found", "cette adresse n'existe pas dans l'API"),
+            ),
         }
     }
 

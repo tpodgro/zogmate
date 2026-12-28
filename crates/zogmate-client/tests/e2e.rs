@@ -5606,3 +5606,155 @@ fn a_game_in_a_hidden_channel_stays_there() {
         _ => None,
     });
 }
+
+/// L'API publique montre l'arbre des canaux et les connectés, directement et
+/// par la passerelle, sans rien dire des canaux privés. Éteinte par défaut.
+#[test]
+fn public_api_shows_activity_but_nothing_private() {
+    use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+    use zogmate_server::gateway::{self, Options};
+
+    async fn ask(mut http: impl AsyncRead + AsyncWrite + Unpin, request: &str) -> (String, String) {
+        let request = format!("{request} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        http.write_all(request.as_bytes()).await.unwrap();
+        // Sans `Connection: close` : c'est au serveur de fermer.
+        let mut reply = Vec::new();
+        let read = http.read_to_end(&mut reply);
+        let _ = tokio::time::timeout(Duration::from_secs(10), read)
+            .await
+            .expect("connexion gardée ouverte");
+        let reply = String::from_utf8(reply).unwrap();
+        let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+        (head.to_string(), body.to_string())
+    }
+    async fn direct(srv: &TestServer, request: &str) -> (String, String) {
+        let provider = zogmate_client::net::crypto_provider();
+        let tls = rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(NoVerify(provider)))
+            .with_no_client_auth();
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(tls));
+        let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+        let port = srv.web_port.unwrap();
+        let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await;
+        ask(
+            connector.connect(name, tcp.unwrap()).await.unwrap(),
+            request,
+        )
+        .await
+    }
+
+    let shut = server("api-eteinte", |_| {});
+    let srv = server("api", |cfg| {
+        cfg.api.public = true;
+        cfg.name = "Le <b>club</b>".into();
+    });
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    become_admin(&srv, &alice);
+    alice.s.msg(ClientMsg::CreatePrivateChannel {
+        name: "Cachette".into(),
+        parent: None,
+        password: None,
+        permanent: true,
+        text_only: false,
+        guests: vec![person(&bob, "Bob")],
+    });
+    let den = hear(&bob, "canal privé", |m| match m {
+        ServerMsg::ChannelCreated(c) if c.name == "Cachette" => Some(c.id),
+        _ => None,
+    });
+    // Un sous-canal ordinaire d'un canal privé est caché avec lui.
+    alice.s.msg(ClientMsg::CreateChannel {
+        name: "Recoin".into(),
+        parent: Some(den),
+        password: None,
+        permanent: true,
+    });
+    let nook = hear(&bob, "sous-canal", |m| match m {
+        ServerMsg::ChannelCreated(c) if c.name == "Recoin" => Some(c.id),
+        _ => None,
+    });
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let options = Options {
+            allow_private: true,
+            ..Default::default()
+        };
+        tokio::spawn(gateway::serve(listener, options));
+        let relayed = async |srv: &TestServer| {
+            let server = srv.addr.replace(':', "%3A");
+            let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await;
+            let request = format!("GET /app/gw/{server}/api/v1/server");
+            ask(tcp.unwrap(), &request).await
+        };
+
+        let (head, body) = direct(&srv, "GET /api/v1/server").await;
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert!(head.contains("Access-Control-Allow-Origin: *"), "{head}");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["name"], "Le <b>club</b>");
+        assert_eq!(v["online"], 2);
+        assert_eq!(v["password"], false);
+        let home = &v["channels"][0];
+        assert_eq!(home["name"], "Accueil");
+        assert_eq!(home["members"][0]["name"], "Alice");
+        assert_eq!(home["members"][0]["role"]["name"], "Administrateur");
+        assert_eq!(home["members"][1]["name"], "Bob");
+        assert_eq!(home["members"][1]["channel"], home["id"]);
+        let games = &v["channels"][2];
+        assert_eq!(games["channels"][1]["name"], "Escouade 2");
+        assert_eq!(games["channels"][1]["parent"], games["id"]);
+        for secret in [
+            "Cachette",
+            "Recoin",
+            &alice.identity,
+            &bob.identity,
+            "127.0.0.1",
+        ] {
+            assert!(!body.contains(secret), "{secret} : {body}");
+        }
+
+        // Entré dans le sous-canal caché, Bob n'est plus là pour personne.
+        bob.s.msg(ClientMsg::JoinChannel {
+            channel: nook,
+            password: None,
+        });
+        hear(&alice, "déplacement", |m| match m {
+            ServerMsg::ClientMoved { id, channel } if id == bob.me => {
+                assert_eq!(channel, nook);
+                Some(())
+            }
+            _ => None,
+        });
+        let (_, body) = direct(&srv, "GET /api/v1/server").await;
+        assert!(!body.contains("Bob"), "{body}");
+        assert!(body.contains("\"online\":1,"), "{body}");
+
+        // Par la passerelle : la même chose, lisible par un autre site.
+        let (head, body) = relayed(&srv).await;
+        assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+        assert!(head.contains("Access-Control-Allow-Origin: *"), "{head}");
+        assert!(body.contains("Alice") && !body.contains("Bob"), "{body}");
+
+        // Rien ne s'écrit par là, et rien ne se lit tant que c'est éteint.
+        let (head, _) = direct(&srv, "POST /api/v1/server").await;
+        assert!(head.starts_with("HTTP/1.1 405"), "{head}");
+        for (head, body) in [
+            direct(&shut, "GET /api/v1/server").await,
+            relayed(&shut).await,
+        ] {
+            assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+            assert!(body.contains("api_disabled"), "{body}");
+        }
+    });
+}

@@ -165,6 +165,9 @@ async fn run(args: Args) -> Result<()> {
                 "     puis « Continuer ». Un certificat peut être fourni avec web_cert/web_key.)"
             );
         }
+        if cfg.api.public {
+            println!("  API publique         : https://{host}:{wp}/api/v1/server");
+        }
         if behind_box && mapping.as_ref().is_some_and(|m| !m.tcp) {
             println!(
                 "    Le port TCP {wp} n'a pas pu être ouvert sur la box : accès web limité au réseau local."
