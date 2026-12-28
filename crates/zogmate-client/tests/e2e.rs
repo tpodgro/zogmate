@@ -5767,6 +5767,109 @@ fn a_poker_game_ends() {
     });
 }
 
+fn recess<T>(c: &Client, what: &str, mut f: impl FnMut(&games::Recess) -> Option<T>) -> T {
+    wait(&c.s, what, |ev| match ev {
+        Event::Server(ServerMsg::Recess(r)) => f(&r),
+        _ => None,
+    })
+}
+
+/// Le gérant met la partie en pause : l'heure s'arrête, personne ne joue, puis tout
+/// reprend. Les autres joueurs votent, et il faut plus de la moitié des voix.
+#[test]
+fn a_game_takes_a_break() {
+    let srv = server("pause", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoé"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&zoe, Act::Join);
+    table(&ana, "trois joueurs", |t| {
+        (t.seats.len() == 3).then_some(())
+    });
+    // Rien à mettre en pause avant le début.
+    play(&ana, Act::Pause(true));
+    assert!(refusal(&ana).contains("rien à mettre en pause"));
+    play(&ana, Act::Start);
+    let turn = |t: &Table| match &t.stage {
+        Stage::Poker(p) => p.turn,
+        _ => None,
+    };
+    let first = table(&ana, "départ", turn);
+    let players = [&ana, &bob, &zoe];
+
+    play(&ana, Act::Pause(true));
+    let by = recess(&bob, "en pause", |r| r.paused.clone());
+    assert_eq!((by.by.as_str(), by.voted), ("Ana", false));
+    let left = table(&bob, "heure arrêtée", |t| Some(t.left));
+    let actor = players[usize::from(first)];
+    play(actor, Act::Play(Move::Fold));
+    assert!(refusal(actor).contains("en pause"));
+    std::thread::sleep(Duration::from_millis(1500));
+    // Une nouvelle vue de la table montre la même heure.
+    play(&ana, Act::Remove(zoe.identity.clone()));
+    let now = table(&bob, "toujours arrêtée", |t| Some(t.left));
+    assert!(now.abs_diff(left) < 100 || now == 30_000, "{left} {now}");
+    play(&ana, Act::Pause(false));
+    recess(&bob, "reprise", |r| r.paused.is_none().then_some(()));
+    let (turned, left) = table(&bob, "à quelqu'un", |t| Some((turn(t)?, t.left)));
+    assert!(left > 25_000, "{left}");
+    play(players[usize::from(turned)], Act::Play(Move::Fold));
+    table(&bob, "le coup se joue", |t| {
+        matches!(&t.stage, Stage::Poker(p) if p.over).then_some(())
+    });
+
+    // À deux, il faut les deux voix. Qui regarde ne vote pas.
+    play(&bob, Act::Pause(true));
+    let vote = recess(&ana, "vote", |r| r.ballot.clone());
+    assert!(vote.pause && vote.mine.is_none());
+    assert_eq!((vote.yes, vote.no, vote.voters), (1, 0, 2));
+    play(&zoe, Act::Ballot(true));
+    assert!(refusal(&zoe).contains("joues pas"));
+    play(&ana, Act::Ballot(false));
+    recess(&bob, "refusée", |r| {
+        (r.ballot.is_none() && r.paused.is_none()).then_some(())
+    });
+    play(&bob, Act::Pause(true));
+    assert!(refusal(&bob).contains("refusée"));
+}
+
+/// Deux voix sur trois mettent un dessin en pause, puis le reprennent.
+#[test]
+fn a_majority_pauses_a_game() {
+    let srv = server("majorite", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoé"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Draw)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    play(&zoe, Act::Join);
+    table(&ana, "trois joueurs", |t| {
+        (t.seats.len() == 3).then_some(())
+    });
+    play(&ana, Act::Start);
+    table(&bob, "départ", |t| drawing(t).map(|_| ()));
+    play(&bob, Act::Pause(true));
+    recess(&zoe, "vote", |r| r.ballot.clone());
+    play(&zoe, Act::Ballot(true));
+    let by = recess(&ana, "votée", |r| r.paused.clone());
+    assert_eq!((by.by.as_str(), by.voted), ("Bob", true));
+    play(&ana, Act::Pick(0));
+    assert!(refusal(&ana).contains("en pause"));
+    // On vote aussi la reprise, sans attendre le gérant.
+    play(&zoe, Act::Pause(false));
+    let vote = recess(&bob, "vote de reprise", |r| {
+        r.ballot.clone().filter(|b| !b.pause)
+    });
+    assert_eq!((vote.by.as_str(), vote.voters), ("Zoé", 3));
+    play(&bob, Act::Ballot(true));
+    recess(&ana, "reprise", |r| r.paused.is_none().then_some(()));
+    play(&ana, Act::Pick(0));
+    table(&bob, "le dessin reprend", |t| {
+        (drawing(t)?.phase == DrawPhase::Drawing).then_some(())
+    });
+}
+
 /// Un joueur réagit devant tout son canal, sans pouvoir le noyer.
 #[test]
 fn players_cheer_without_flooding() {

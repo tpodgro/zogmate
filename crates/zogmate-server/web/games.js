@@ -10,6 +10,8 @@ const G = {
   tool: 'brush', ink: 1, width: 12,
   // Le reste d'une table de poker (recaves, cashgame), et l'historique des mains.
   felt: null, hands: [], history: false,
+  // La pause et son vote, leur arrivée, et l'état d'avant tant que la table n'a pas suivi.
+  recess: null, recessAt: 0, recessOld: null,
 };
 // « Poker » reste tel quel : traduit, il deviendrait l'action de poker quelqu'un.
 const GAME_NAMES = { Draw: tr('Gribouille'), Poker: 'Poker', Refuge: tr('Qui a soufflé ?') };
@@ -177,7 +179,7 @@ function onTable(table, felt = null) {
   G.table = table; G.at = performance.now();
   // Une nouvelle partie part d'une carte vide.
   if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
-  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
+  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.recess = G.recessOld = null; G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
   const game = GAME_NAMES[kindOf(table)];
   let news = null;
@@ -207,8 +209,9 @@ function onTable(table, felt = null) {
   // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
   const turn = (now === 'Refuge' && seated && ['Roles', 'Meeting'].includes(table.stage.Refuge.phase)) || now === 'Poker' && table.stage.Poker.turn !== null && table.stage.Poker.turn === table.me;
   const draw = now === 'Draw' && table.stage.Draw.phase === 'Choosing' && table.stage.Draw.artist === table.me;
-  dropAlerts(({ alert }) => (alert === 'gamenew' && (seated || now !== 'Waiting')) || (alert === 'gameturn' && !turn) || (alert === 'gamedraw' && !draw));
+  dropAlerts(({ alert, who }) => who !== 'pause' && ((alert === 'gamenew' && (seated || now !== 'Waiting')) || (alert === 'gameturn' && !turn) || (alert === 'gamedraw' && !draw)));
   if (news) alertGame(...news);
+  tellRecess();
   renderGame();
 }
 // La connexion s'arrête, ou reprend sur un serveur qui dira où on en est.
@@ -265,13 +268,16 @@ function renderGame() {
     G.nodes = { stage, strip, body };
   }
   renderStrip();
+  renderRecess();
   if (stage === 'Waiting') renderWaiting();
   else if (stage === 'Draw') renderSketch();
   else if (stage === 'Poker') renderPoker();
   else if (stage === 'Refuge') renderRefuge();
   else renderOver();
 }
-const timeLeft = () => Math.max(0, G.table.left - (performance.now() - G.at));
+// Millisecondes depuis cette vue de la table. Rien ne passe pendant une pause.
+const tableAge = () => (paused() ? 0 : performance.now() - G.at);
+const timeLeft = () => Math.max(0, G.table.left - tableAge());
 function renderStrip() {
   const t = G.table, stage = stageOf(t), { strip } = G.nodes, kind = kindOf(t);
   strip.textContent = '';
@@ -296,6 +302,11 @@ function renderStrip() {
   }
   if (t.me !== null && mayHere(R.REACT) && mayCheer(t)) strip.append(cheerButton());
   const tool = (glyph, tip, fn) => { const b = el('button', 'ghost sq'); b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip); setIcon(b, glyph, 20); b.onclick = fn; strip.append(b); };
+  if (mayPause() && !paused()) {
+    tool('pause', hosting() ? tr('Mettre la partie en pause') : tr('Proposer une pause aux joueurs'), () => act({ Pause: true }));
+    // Un vote à la fois ; le gérant, lui, peut trancher.
+    strip.lastChild.disabled = !hosting() && !!G.recess.ballot;
+  }
   if (t.me !== null) {
     tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' || (stage === 'Refuge' && t.stage.Refuge.phase === 'Over') ? act('Leave') : askGame(inCash() ? tr('Quitter la table ? Tu repars avec tes jetons, ce coup-ci est abandonné.') : stage === 'Poker' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
   }
@@ -344,12 +355,79 @@ function tickGame() {
   else if (stage === 'Draw') sub = tr`Manche ${t.stage.Draw.round} sur ${setupOf(t).rounds}`;
   else if (stage === 'Refuge') sub = refugeState(t.stage.Refuge);
   else {
-    const p = t.stage.Poker, up = Math.max(0, p.raise_in - (performance.now() - G.at)), secs = Math.floor(up / 1000), [small, big] = p.blinds;
+    const p = t.stage.Poker, up = Math.max(0, p.raise_in - tableAge()), secs = Math.floor(up / 1000), [small, big] = p.blinds;
     sub = inCash() ? tr`Cashgame, blindes ${small} / ${big}` : up ? tr`Blindes ${small} / ${big}, elles montent dans ${`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`}` : tr`Blindes ${small} / ${big}, elles montent au prochain coup`;
   }
   if (n.sub.textContent !== sub) n.sub.textContent = sub;
+  tickRecess();
 }
 setInterval(() => { if (!document.hidden) tickGame(); }, 200);
+
+// --- La pause -------------------------------------------------------------------------------------
+// Comme dans l'application (`gui/recess.rs`) : le gérant décide, un autre joueur propose et on vote.
+// Le serveur envoie `Recess` juste avant chaque table, s'il connaît la pause (protocole 39).
+const paused = () => !!G.recess && !!G.recess.paused;
+const gameRuns = (t) => { const stage = stageOf(t); return stage === 'Draw' || stage === 'Poker' || (stage === 'Refuge' && t.stage.Refuge.phase !== 'Over'); };
+const mayPause = () => !!G.recess && gameRuns(G.table) && (G.table.me !== null || hosting());
+const ballotText = (b) => (b.pause ? tr`${b.by} propose une pause` : tr`${b.by} propose de reprendre la partie`);
+const pausedText = (p) => (p.voted ? tr`Pause proposée par ${p.by}, et votée` : tr`${p.by} a mis la partie en pause`);
+function onRecess(now) {
+  G.recessOld = G.recessOld || G.recess || { paused: null, ballot: null };
+  G.recess = now; G.recessAt = performance.now();
+}
+// Prévient de ce qui vient de changer, une fois la table arrivée.
+function tellRecess() {
+  const old = G.recessOld, now = G.recess;
+  G.recessOld = null;
+  if (!old) return;
+  if (!now.ballot || now.ballot.mine !== null) dropAlerts((d) => d.who === 'pause');
+  if (now.paused && !old.paused) { pen.stop(); night.keys.clear(); night.goal = null; night.pressed = false; if (refugeOn() && night.doing !== false) closeChore(); }
+  if (G.table.me === null || !gameRuns(G.table)) return;
+  const tell = (text) => { if (!G.shown) alertOf('gameturn', 'pause', text, { go: openGames }); };
+  if (now.paused && !old.paused) tell(pausedText(now.paused));
+  else if (!now.paused && old.paused) { beep('gameturn'); tell(tr('La partie reprend')); }
+  else if (now.ballot && !old.ballot && now.ballot.mine === null) { beep('gameturn'); tell(ballotText(now.ballot)); }
+  else if (!now.ballot && old.ballot) toast(old.ballot.pause ? tr('La pause est refusée : la partie continue.') : tr('La reprise est refusée : la pause continue.'));
+}
+// L'écran de pause cache le jeu : personne n'étudie son dessin ni ses cartes pendant ce temps.
+function renderRecess() {
+  const n = G.nodes, box = $('game'), r = G.recess, off = paused();
+  n.body.inert = off;
+  if (!off && n.rest) { n.rest.remove(); n.rest = null; }
+  if (off) {
+    const rest = el('div', 'game-rest'), faces = el('div', 'faces');
+    G.table.seats.forEach((_, i) => { const f = el('div'); f.dataset.seat = i; f.append(gameFace(i, 46, true)); faces.append(f); });
+    rest.append(faces, el('h2', '', tr('Partie en pause')), el('p', '', pausedText(r.paused)), el('p', 'muted since'));
+    if (mayPause()) {
+      const b = el('button', 'primary big with-icon'); b.type = 'button';
+      b.append(icon('play', 20), hosting() ? tr('Reprendre la partie') : tr('Proposer de reprendre'));
+      b.disabled = !hosting() && !!r.ballot; b.onclick = () => act({ Pause: false });
+      rest.append(b);
+      if (!hosting()) rest.append(el('p', 'muted small', tr('Le gérant peut aussi reprendre la partie quand il veut.')));
+    }
+    if (n.rest) n.rest.replaceWith(rest); else box.append(rest);
+    n.rest = rest;
+  }
+  if (n.ballot) { n.ballot.remove(); n.ballot = null; }
+  if (r && r.ballot) {
+    const b = r.ballot, card = el('div', 'game-ballot'); card.setAttribute('role', 'status');
+    card.append(el('b', '', ballotText(b)), el('span', 'muted small count'));
+    if (b.mine !== null) card.append(el('span', 'muted small', b.mine ? tr('Tu as voté oui.') : tr('Tu as voté non.')));
+    else if (G.table.me !== null) {
+      const row = el('div', 'row');
+      for (const yes of [true, false]) { const v = el('button', yes ? 'primary' : '', yes ? tr('Oui') : tr('Non')); v.type = 'button'; v.onclick = () => act({ Ballot: yes }); row.append(v); }
+      card.append(row);
+    }
+    box.append(card); n.ballot = card;
+  }
+  tickRecess();
+}
+function tickRecess() {
+  const n = G.nodes, r = G.recess, age = performance.now() - G.recessAt;
+  // Le bandeau se refait avant l'écran de pause : celui-ci peut dater de la table d'avant.
+  if (n.rest && paused()) { const s = Math.floor((r.paused.since + age) / 1000); n.rest.querySelector('.since').textContent = tr`Depuis ${`${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`}`; }
+  if (n.ballot && r && r.ballot) { const b = r.ballot; n.ballot.querySelector('.count').textContent = `${tr`${b.yes} pour, ${b.no} contre, sur ${b.voters} joueurs`} · ${Math.ceil(Math.max(0, b.left - age) / 1000)} s`; }
+}
 
 // La flamme d'un joueur, avec son humeur et sa voix s'il est là.
 function gameFace(i, size, asleep = false) {
@@ -471,7 +549,7 @@ function gameSetup(t, kind) {
 }
 
 // --- Gribouille ----------------------------------------------------------------------------------
-const drawingNow = () => !!G.table && stageOf(G.table) === 'Draw' && G.table.stage.Draw.phase === 'Drawing' && G.table.me === G.table.stage.Draw.artist;
+const drawingNow = () => !!G.table && !paused() && stageOf(G.table) === 'Draw' && G.table.stage.Draw.phase === 'Drawing' && G.table.me === G.table.stage.Draw.artist;
 // Du premier au dernier ; à égalité, le même rang.
 function ranking() {
   const { seats } = G.table, order = seats.map((_, i) => i).filter((i) => seats[i].here || seats[i].score > 0).sort((a, b) => seats[b].score - seats[a].score), out = [];

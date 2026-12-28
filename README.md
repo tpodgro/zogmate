@@ -231,6 +231,9 @@ complémentaires* puis *Exécuter quand même*.
   notifications n'y changent rien.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa
   flamme : une réaction toutes les deux secondes, parmi douze.
+  Une partie se met en **pause** : le gérant le décide seul, un autre joueur le propose et
+  les joueurs présents votent (plus de la moitié des voix, en 30 secondes). La reprise
+  marche pareil. Tout s'arrête pendant ce temps, et le jeu est caché.
 - **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue
   par un son et une notification, même si elle est dans un autre canal (sauf si ce
   canal lui est fermé).

@@ -238,6 +238,8 @@ const V36: u32 = 36;
 const V37: u32 = 37;
 /// Protocole de la limite de pokes.
 const V38: u32 = 38;
+/// Protocole de la pause des jeux.
+const V39: u32 = 39;
 /// Durée sur laquelle les pokes d'une même personne se comptent.
 const POKE_WINDOW: Duration = Duration::from_secs(60);
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.

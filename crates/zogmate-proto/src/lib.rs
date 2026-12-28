@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 38;
+pub const PROTOCOL_VERSION: u32 = 39;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -36,8 +36,8 @@ pub const PROTOCOL_VERSION: u32 = 38;
 /// réactions pendant les jeux ; la 34 les recaves et le cashgame au poker ; la 35 le jeu « Qui a
 /// soufflé ? » ; la 36 les bots, et les chuchotements réglés canal par canal, ou vers quelqu'un
 /// qu'on ne voit pas ; la 37 qui déplace quelqu'un ou le rend muet ; la 38 la limite
-/// de pokes. Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un
-/// serveur plus ancien se reconnecte avec la version d'avant.
+/// de pokes ; la 39 la pause des jeux. Le serveur n'envoie à un client que ce qu'il comprend, et un
+/// client refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Minutes d'inactivité avant que la flamme de quelqu'un s'endorme.
 pub const SLEEP_MINUTES: u64 = 5;
@@ -1726,6 +1726,9 @@ pub enum ServerMsg {
     // ---- Protocole 38 ----
     /// Limite de pokes du serveur (voir `ClientMsg::SetPokeLimit`).
     PokeLimit(u16),
+    // ---- Protocole 39 ----
+    /// La pause de la partie de mon canal. Vient juste avant chaque table.
+    Recess(games::Recess),
 }
 
 // ---------------------------------------------------------------------------
