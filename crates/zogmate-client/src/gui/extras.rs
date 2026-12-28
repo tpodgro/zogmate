@@ -642,32 +642,31 @@ impl App {
             }
         }
         // Demandes reçues grâce à mon code ami, sans serveur commun.
-        for ask in &self.calls.asks {
+        for ask in &self.settings.asks {
             if let Some(yes) = friend_ask(ui, &ask.name, &ask.identity) {
                 actions.push(Action::AnswerAsk(ask.identity.clone(), yes));
             }
         }
-        // Ajoutés avec leur code, pas encore retrouvés.
+        // Mes demandes sans réponse : personnes pas encore retrouvées, puis
+        // celles qui n'ont pas encore accepté.
         for invite in &self.settings.invites {
-            let r = person_row(
-                ui,
-                &invite.label(),
-                Face::default(),
-                p.dim,
-                tr("Recherche en cours…"),
-                false,
-                Some(false),
-            )
-            .on_hover_text(tr(
-                "Ta demande partira dès que son application, à jour, sera ouverte. Clic droit \
-                 pour annuler.",
-            ));
-            r.context_menu(|ui| {
-                if icons::line(ui, tr("Annuler la demande")).clicked() {
-                    actions.push(Action::DropInvite(invite.code.clone()));
-                    ui.close();
-                }
-            });
+            let tip = tr(
+                "Ta demande partira dès que son application, à jour, sera ouverte. Tu n'as rien \
+                 à renvoyer.",
+            );
+            if awaited_row(ui, &invite.label(), tip) {
+                actions.push(Action::DropInvite(invite.code.clone()));
+            }
+        }
+        for f in self.settings.friends.iter().filter(|f| f.awaited()) {
+            let tip = tf!(
+                "{}#{} n'a pas encore accepté ta demande. Tu n'as rien à renvoyer.",
+                f.name,
+                f.tag()
+            );
+            if awaited_row(ui, &f.name, &tip) {
+                actions.push(Action::RemoveFriend(f.identity.clone()));
+            }
         }
         if self.settings.friends.is_empty() && self.settings.invites.is_empty() {
             ui.add_space((ui.available_height() / 2.0 - 90.0).max(12.0));
@@ -679,6 +678,7 @@ impl App {
             .settings
             .friends
             .iter()
+            .filter(|f| !f.awaited())
             .map(|f| {
                 let c = self
                     .view
@@ -956,16 +956,35 @@ pub(super) fn friend_shield(ctx: &egui::Context) {
         });
 }
 
+/// Une demande d'ami sans réponse. Vrai si on l'annule.
+fn awaited_row(ui: &mut egui::Ui, name: &str, tip: &str) -> bool {
+    let sub = tr("En attente");
+    let row = person_row(ui, name, Face::default(), pal().dim, sub, false, None);
+    let label = tr("Annuler la demande");
+    let mut cancel = end_button(ui, &row, icons::CLOSE, label);
+    row.on_hover_text(tip).context_menu(|ui| {
+        if icons::line(ui, label).clicked() {
+            cancel = true;
+            ui.close();
+        }
+    });
+    cancel
+}
+
 /// Le bouton d'appel au bout de la ligne d'un ami.
 fn call_button(ui: &mut egui::Ui, row: &egui::Response, tip: &str) -> bool {
+    end_button(ui, row, icons::CALL, tip)
+}
+
+fn end_button(ui: &mut egui::Ui, row: &egui::Response, icon: &str, tip: &str) -> bool {
     let at = egui::pos2(row.rect.right() - 24.0, row.rect.center().y);
     let rect = egui::Rect::from_center_size(at, egui::Vec2::splat(36.0));
-    let r = ui.interact(rect, row.id.with("appel"), egui::Sense::click());
+    let r = ui.interact(rect, row.id.with("bout"), egui::Sense::click());
     if r.hovered() || r.has_focus() {
         ui.painter().circle_filled(at, 18.0, pal().hover);
     }
     let ink = if r.hovered() { pal().strong } else { pal().dim };
-    icons::paint(ui.painter(), icons::CALL, at, 18.0, ink);
+    icons::paint(ui.painter(), icon, at, 18.0, ink);
     r.on_hover_text(tip)
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()

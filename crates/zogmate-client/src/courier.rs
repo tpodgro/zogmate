@@ -16,15 +16,27 @@ use zogmate_server::names::{self, Directory};
 
 /// Une entrée de l'annuaire vit deux heures environ : on redépose bien avant.
 const REFRESH: Duration = Duration::from_secs(20 * 60);
+/// Une demande sans réponse est redéposée de moins en moins souvent, mais assez
+/// pour être encore là quand l'ami ouvre son application.
+const REFRESH_MAX: Duration = Duration::from_secs(60 * 60);
 /// Pause entre deux relèves, quand une demande est attendue et sinon.
 const EAGER: Duration = Duration::from_secs(15);
 const CALM: Duration = Duration::from_secs(150);
+/// Quelqu'un d'introuvable est cherché de moins en moins souvent, jusque-là. Sa
+/// carte lui survit deux heures : on ne le manque pas.
+const LOOK_MAX: Duration = Duration::from_secs(15 * 60);
 /// Durée pendant laquelle on relève souvent après un geste de la personne.
 const EAGER_FOR: Duration = Duration::from_secs(10 * 60);
 /// Après un échec (réseau coupé…).
 const RETRY: Duration = Duration::from_secs(30);
 /// Recherches menées de front.
 const AT_ONCE: usize = 4;
+
+/// Attente avant de recommencer, après `tries` essais de plus : elle double à
+/// chaque fois, sans dépasser `most`.
+pub fn spaced(first: Duration, tries: u32, most: Duration) -> Duration {
+    first.saturating_mul(1 << tries.min(16)).min(most)
+}
 
 /// Ce que l'interface demande au facteur.
 #[derive(Clone, Default)]
@@ -173,11 +185,11 @@ struct Round {
     /// Ma carte : date du dépôt et pseudo inscrit.
     card: Option<(Instant, String)>,
     collected: Option<Instant>,
-    /// Dernière recherche de chaque code.
-    looked: HashMap<String, Instant>,
+    /// Dernière recherche de chaque code, et combien au rythme calme.
+    looked: HashMap<String, (Instant, u32)>,
     cards: HashMap<String, Card>,
-    /// Dernière demande remise à chaque identité.
-    sent: HashMap<String, Instant>,
+    /// Dernier dépôt de ma demande à chaque identité, et combien avant lui.
+    sent: HashMap<String, (Instant, u32)>,
     replies: HashSet<String>,
     /// Date de la dernière lettre lue de chaque auteur.
     read: HashMap<String, u64>,
@@ -185,6 +197,23 @@ struct Round {
 
 fn older(at: Option<&Instant>, than: Duration) -> bool {
     at.is_none_or(|t| t.elapsed() >= than)
+}
+
+/// Faut-il redéposer cette demande ?
+fn resend(last: Option<&(Instant, u32)>) -> bool {
+    last.is_none_or(|(at, tries)| at.elapsed() >= spaced(REFRESH, *tries, REFRESH_MAX))
+}
+
+/// Faut-il chercher de nouveau cette personne ?
+fn look_again(last: Option<&(Instant, u32)>, eager: bool) -> bool {
+    last.is_none_or(|(at, tries)| {
+        let pause = if eager {
+            EAGER
+        } else {
+            spaced(CALM, tries.saturating_sub(1), LOOK_MAX)
+        };
+        at.elapsed() >= pause
+    })
 }
 
 impl Round {
@@ -228,14 +257,14 @@ impl Round {
         mail.extend(
             desk.pending
                 .iter()
-                .filter(|id| !self.replies.contains(*id) && older(self.sent.get(*id), REFRESH))
+                .filter(|id| !self.replies.contains(*id) && resend(self.sent.get(*id)))
                 .map(|id| (id.clone(), false)),
         );
 
         // Cartes à retrouver : codes saisis, et destinataires pas encore connus.
         let mut codes: Vec<String> = desk.wanted.clone();
         codes.extend(mail.iter().map(|(id, _)| names::code_of(id)));
-        codes.retain(|c| !self.cards.contains_key(c) && older(self.looked.get(c), pause));
+        codes.retain(|c| !self.cards.contains_key(c) && look_again(self.looked.get(c), eager));
         codes.sort();
         codes.dedup();
         let found: Vec<(String, Result<Option<Card>>)> = stream::iter(codes)
@@ -247,7 +276,11 @@ impl Round {
             .collect()
             .await;
         for (code, card) in found {
-            self.looked.insert(code.clone(), Instant::now());
+            let tries = match self.looked.get(&code) {
+                Some((_, tries)) if !eager => tries + 1,
+                _ => u32::from(!eager),
+            };
+            self.looked.insert(code.clone(), (Instant::now(), tries));
             match card {
                 Ok(Some(card)) => {
                     self.cards.insert(code, card);
@@ -277,7 +310,8 @@ impl Round {
             me.send(dir, card, &desk.name, &desk.rendezvous, answer)
                 .await?;
             // Une réponse porte aussi ma clé : inutile de redemander aussitôt.
-            self.sent.insert(identity.clone(), Instant::now());
+            let tries = self.sent.get(&identity).map_or(0, |(_, tries)| tries + 1);
+            self.sent.insert(identity.clone(), (Instant::now(), tries));
             self.replies.remove(&identity);
             if !answer {
                 tell(Event::Sent(identity));
@@ -290,6 +324,27 @@ impl Round {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unanswered_request_is_repeated_less_and_less() {
+        let ago = |minutes: u64, tries: u32| {
+            let at = Instant::now().checked_sub(Duration::from_secs(minutes * 60));
+            Some((at.unwrap(), tries))
+        };
+        assert!(resend(None));
+        assert!(!resend(ago(19, 0).as_ref()) && resend(ago(20, 0).as_ref()));
+        assert!(!resend(ago(39, 1).as_ref()) && resend(ago(40, 1).as_ref()));
+        // Jamais plus d'une heure : l'annuaire oublie au bout de deux.
+        assert!(!resend(ago(59, 50).as_ref()) && resend(ago(60, 50).as_ref()));
+
+        assert!(look_again(None, false));
+        assert!(!look_again(ago(2, 1).as_ref(), false) && look_again(ago(3, 1).as_ref(), false));
+        assert!(!look_again(ago(4, 2).as_ref(), false) && look_again(ago(5, 2).as_ref(), false));
+        assert!(!look_again(ago(14, 50).as_ref(), false));
+        assert!(look_again(ago(15, 50).as_ref(), false));
+        // Un geste de la personne relance aussitôt la recherche.
+        assert!(look_again(ago(1, 50).as_ref(), true));
+    }
 
     /// Attend un évènement précis d'un des facteurs.
     fn wait<T>(courier: &Courier, pick: impl Fn(&Event) -> Option<T>) -> T {
