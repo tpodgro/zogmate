@@ -358,7 +358,11 @@ mod tests {
             (1200.0, 600.0, false)
         );
         let raw = std::fs::read(dir.join("images").join(format!("{id}.img"))).unwrap();
-        assert!(!raw.windows(4).any(|w| w == b"IHDR"), "image en clair");
+        // Une suite assez longue : quatre octets chiffrés tombent parfois juste par hasard.
+        assert!(
+            !raw.windows(16).any(|w| w == &bytes[..16]),
+            "image en clair"
+        );
 
         v.put_image(&light, &photo(40)).unwrap();
         v.reduce(&id);
