@@ -38,6 +38,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Accueil : amis et serveurs", "Home: friends and servers"),
     ("{}\nHébergé sur ce PC : {}", "{}\nHosted on this PC: {}"),
     ("{}\nConnecté", "{}\nConnected"),
+    ("{}\nConnecté. Pas dans tes favoris : il quittera la barre avec toi.", "{}\nConnected. Not in your favorites: it will leave the bar when you do."),
     ("Retirer des favoris", "Remove from favorites"),
     ("Ajouter un serveur ou un ami", "Add a server or a friend"),
     ("Réglages", "Settings"),
