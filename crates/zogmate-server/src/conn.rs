@@ -194,6 +194,7 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
             | ClientMsg::SetProfile { .. }
             | ClientMsg::CanH264(_)
             | ClientMsg::KeepPrivate { .. }
+            | ClientMsg::ListBots
     ) {
         server.touch(id);
     }
@@ -403,6 +404,14 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
         ClientMsg::LoadOlder { channel, before } => server.load_older(id, channel, before),
         ClientMsg::Game(act) => server.game(id, act),
         ClientMsg::Cheer(emoji) => server.cheer(id, emoji),
+        ClientMsg::ListBots => server.list_bots(id),
+        ClientMsg::SaveBot {
+            identity,
+            name,
+            reads_all,
+        } => server.save_bot(id, identity.as_deref(), &name, reads_all),
+        ClientMsg::RenewBot { identity } => server.renew_bot(id, &identity),
+        ClientMsg::RemoveBot { identity } => server.remove_bot(id, &identity),
         ClientMsg::CanH264(can) => {
             server.set_h264(id, can);
             Ok(())

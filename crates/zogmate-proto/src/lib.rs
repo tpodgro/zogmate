@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 35;
+pub const PROTOCOL_VERSION: u32 = 36;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -34,7 +34,7 @@ pub const PROTOCOL_VERSION: u32 = 35;
 /// personnes endormies ; la 30 les jeux d'un canal ; la 31 les canaux privés ; la 32 l'animation
 /// de qui se fait poker, la force d'entrée des rôles et la protection des canaux ; la 33 les
 /// réactions pendant les jeux ; la 34 les recaves et le cashgame au poker ; la 35 le jeu « Qui a
-/// soufflé ? ». Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un
+/// soufflé ? » ; la 36 les bots. Le serveur n'envoie à un client que ce qu'il comprend, et un client refusé par un
 /// serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Minutes d'inactivité avant que la flamme de quelqu'un s'endorme.
@@ -95,6 +95,7 @@ pub const MAX_CHAT: usize = 8000;
 /// Longueur d'une recherche dans les messages, en caractères.
 pub const MAX_SEARCH: usize = 100;
 
+pub mod bots;
 pub mod card;
 pub mod format;
 pub mod games;
@@ -1323,6 +1324,22 @@ pub enum ClientMsg {
     // ---- Protocole 33 ----
     /// Je réagis dans la partie de mon canal, avec un émoji de `games::CHEERS`.
     Cheer(String),
+    // ---- Protocole 36 ----
+    /// Demande la liste des bots du serveur (administrateur, comme les suivants).
+    ListBots,
+    /// Crée un bot, ou modifie celui qui porte cette identité.
+    SaveBot {
+        identity: Option<String>,
+        name: String,
+        reads_all: bool,
+    },
+    /// Donne un nouveau jeton à un bot : l'ancien ne marche plus.
+    RenewBot {
+        identity: String,
+    },
+    RemoveBot {
+        identity: String,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1640,6 +1657,17 @@ pub enum ServerMsg {
     Poker(Box<games::Table>, Box<games::Felt>),
     /// Où sont les flammes que je vois, plusieurs fois par seconde.
     Steps(refuge::Steps),
+    // ---- Protocole 36 ----
+    /// Identités des bots du serveur, connectés ou non (liste complète).
+    BotIdentities(Vec<String>),
+    /// Réponse à `ListBots`, et après chaque changement demandé.
+    Bots(Vec<bots::BotInfo>),
+    /// Le jeton d'un bot, montré une seule fois : le serveur n'en garde qu'une
+    /// empreinte.
+    BotToken {
+        identity: String,
+        token: String,
+    },
 }
 
 // ---------------------------------------------------------------------------

@@ -3,6 +3,7 @@
 //!
 //! * `GET /`            page du client (fichiers embarqués dans l'exécutable)
 //! * `GET /ws`          WebSocket : contrôle en JSON, voix et écran en binaire
+//! * `GET /api/v1/bot` WebSocket des bots (voir `bots.rs`)
 //! * `POST /upload`     envoi d'un fichier (jeton de session requis)
 //! * `GET /file/<id>`   téléchargement d'un fichier (jeton de session requis)
 //!
@@ -461,7 +462,26 @@ impl Web {
                     )
                     .await?
                 }
-                ("GET", "/ws") => return self.websocket(stream, req, remote).await,
+                ("GET", "/ws") => {
+                    // Refuse les pages d'autres sites qui tenteraient d'utiliser ce serveur.
+                    if let (Some(origin), Some(host)) =
+                        (req.headers.get("origin"), req.headers.get("host"))
+                        && origin.split("://").nth(1) != Some(host.as_str())
+                    {
+                        return respond_error(&mut stream, "403 Forbidden", "origine refusée")
+                            .await;
+                    }
+                    let Some((ws, origin)) = self.websocket(stream, req, remote).await? else {
+                        return Ok(());
+                    };
+                    return self.session(ws, origin).await;
+                }
+                ("GET", zogmate_proto::bots::BOT_PATH) => {
+                    let Some((ws, origin)) = self.websocket(stream, req, remote).await? else {
+                        return Ok(());
+                    };
+                    return crate::bots::session(self.server.clone(), ws, origin).await;
+                }
                 ("POST", "/upload") => {
                     if !self.upload(&mut stream, &req).await? {
                         // Corps non lu : la connexion ne peut pas être réutilisée.
@@ -576,25 +596,22 @@ Cache-Control: private, max-age=3600\r\n{SECURITY_HEADERS}\r\n",
         stream.flush().await.map_err(|e| e.to_string())
     }
 
+    /// Passe la connexion en WebSocket. `None` : ce n'en était pas une demande,
+    /// et on l'a dit.
     async fn websocket(
-        self: Arc<Self>,
+        &self,
         mut stream: Stream,
         req: Request,
         remote: SocketAddr,
-    ) -> Result<(), String> {
+    ) -> Result<Option<(WebSocketStream<Stream>, Origin)>, String> {
         let is_upgrade = req
             .headers
             .get("upgrade")
             .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
         let Some(key) = req.headers.get("sec-websocket-key").filter(|_| is_upgrade) else {
-            return respond_error(&mut stream, "400 Bad Request", "WebSocket attendu").await;
+            respond_error(&mut stream, "400 Bad Request", "WebSocket attendu").await?;
+            return Ok(None);
         };
-        // Refuse les pages d'autres sites qui tenteraient d'utiliser ce serveur.
-        if let (Some(origin), Some(host)) = (req.headers.get("origin"), req.headers.get("host"))
-            && origin.split("://").nth(1) != Some(host.as_str())
-        {
-            return respond_error(&mut stream, "403 Forbidden", "origine refusée").await;
-        }
         let head = format!(
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
 Sec-WebSocket-Accept: {}\r\n\r\n",
@@ -619,7 +636,7 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
                 claimed.map(String::as_str),
             )
             .await;
-        self.session(ws, origin).await
+        Ok(Some((ws, origin)))
     }
 
     async fn session(

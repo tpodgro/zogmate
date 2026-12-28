@@ -169,6 +169,8 @@ pub struct Settings {
     /// enregistré même par qui n'y avait jamais touché, ne dit rien.
     #[serde(rename = "share_channel_voices")]
     pub share_voices: bool,
+    /// Mode Développeur : les bots, et les identifiants à leur donner.
+    pub developer: bool,
     /// Mes spectateurs m'entendent même quand mon micro est coupé.
     pub stream_voice: bool,
     /// Disposition des partages regardés en même temps.
@@ -391,6 +393,7 @@ impl Default for Settings {
             camera_place: Default::default(),
             camera_size: Default::default(),
             share_voices: true,
+            developer: false,
             stream_voice: true,
             stage_layout: Default::default(),
             stage_rect: None,

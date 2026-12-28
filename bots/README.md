@@ -1,0 +1,124 @@
+# Écrire un bot pour son serveur Zogmate
+
+Un bot est un programme que tu fais tourner toi-même, sur ton PC ou à côté du
+serveur. Il reçoit ce qui se passe et peut agir : écrire, réagir, déplacer
+quelqu'un, créer un canal… Il faut un serveur Zogmate 0.32 ou plus récent, avec
+son client web actif (`web = true`, le réglage de départ).
+
+## Démarrer
+
+1. Dans l'application : Réglages, « Développeur », active le **mode Développeur**.
+2. Réglages du serveur, « Bots » : donne un nom, puis « Créer ». Il faut être
+   administrateur du serveur.
+3. « Copier les réglages du bot », et colle-les dans un fichier `bot.env` de ce
+   dossier. Si tu as rejoint le serveur par son nom (`Nom#CODE`), remplace
+   `ADRESSE-DU-SERVEUR` par l'adresse de sa machine.
+4. Avec [Node.js](https://nodejs.org) 20.6 ou plus récent, dans ce dossier :
+
+```sh
+npm install
+npm start
+```
+
+Écris `!aide` dans le tchat : le bot répond. Son code est dans
+[`exemple.mjs`](exemple.mjs), à modifier comme tu veux.
+
+**Le jeton est un mot de passe.** Ne le publie pas et ne le mets pas dans Git.
+S'il a fuité, « Nouveau jeton » rend l'ancien inutilisable.
+
+## Ce qu'un bot voit et peut faire
+
+- **Droits** : ceux du rôle que tu lui donnes, comme pour une personne. Le rôle de
+  base suffit pour répondre dans le tchat. Évite « administrateur ».
+- **Canaux privés** : il n'en voit ni le nom, ni les occupants, tant qu'il n'y est
+  pas invité. Un canal à mot de passe reste fermé, sauf si le bot y est invité.
+- **Messages** : au départ, il ne reçoit que ses messages privés, ceux qui le
+  taguent (`@SonNom`) et ceux qui commencent par `!`. « Lire tous les messages » lui
+  donne le reste, dans les canaux où il peut entrer et dans Global.
+- **Voix** : il n'entend rien et ne parle pas. Il apparaît, micro et son coupés, dans le
+  canal d'arrivée ; `join` l'envoie ailleurs.
+- **Badge** : tout le monde voit « BOT » à côté de son nom.
+- **Limites** : 6 messages d'affilée, puis un par seconde. 50 bots par serveur.
+
+## Le protocole
+
+Un WebSocket sur `wss://adresse:port/api/v1/bot`, le port du client web. Chaque
+message est un objet JSON. Le premier donne le jeton :
+
+```json
+{ "token": "zogbot_…" }
+```
+
+Le serveur répond par `ready`, ou par `closed` si le jeton est refusé.
+
+Sans certificat reconnu (`web_cert`), celui du serveur est fait par lui-même. Vérifie
+alors que son empreinte SHA-256 est celle de `ZOGMATE_FINGERPRINT` **avant**
+d'envoyer le jeton, comme le fait [`zogmate.mjs`](zogmate.mjs).
+
+De nouveaux champs et de nouveaux évènements peuvent s'ajouter : ignore ceux que tu
+ne connais pas. Le serveur envoie un ping toutes les 20 secondes, auquel les
+bibliothèques WebSocket répondent d'elles-mêmes.
+
+### Évènements reçus
+
+| `type` | Contenu |
+|---|---|
+| `ready` | `api`, `server.name`, `bot` (`id`, `name`, `reads_all`), `channels`, `members` |
+| `message` | un message d'un autre |
+| `sent` | un message du bot, avec son `id`, pour le modifier ensuite |
+| `message_edited` | `id`, `text` |
+| `message_deleted` | `id` |
+| `reactions` | `id`, `reactions` : liste complète de `{emoji, names}` |
+| `member_joined`, `member_moved`, `member_updated` | `member` |
+| `member_left` | `id`, `name`, `reason` |
+| `channel_created`, `channel_updated` | `channel` |
+| `channel_deleted` | `id` |
+| `poke` | `id` et `name` de l'auteur, `text` |
+| `ok`, `error` | réponse à une demande : `ref`, et `message` pour une erreur |
+| `closed` | `reason` ; `retry` dit s'il est utile de se reconnecter |
+
+Les modifications, suppressions et réactions ne concernent que les messages reçus
+pendant cette connexion.
+
+```json
+{
+  "type": "message", "id": 812, "time": 1798430000,
+  "place": { "channel": 3 },
+  "author": { "id": 7, "identity": "9f2c…", "name": "Zoé", "bot": false },
+  "text": "!de 20",
+  "file": null
+}
+```
+
+- **`place`** : où répondre. `"global"`, `{"channel": 3}`, ou `{"member": 7}` pour un
+  message privé.
+- **Membre** : `id`, `identity`, `name`, `channel`, `muted`, `deafened`, `sharing`,
+  `bot`. `id` change à chaque connexion ; `identity` reste, garde-la pour reconnaître
+  quelqu'un.
+- **Canal** : `id`, `parent`, `name`, `topic`, `position`, `text_only`, `locked` (le bot
+  ne peut pas y entrer), `max_members`. `id` peut changer quand le serveur redémarre.
+
+### Demandes
+
+Ajoute un `ref` de ton choix pour recevoir `ok`, ou pour savoir quelle demande a
+échoué.
+
+| `type` | Champs |
+|---|---|
+| `send` | `place`, `text` |
+| `edit` | `message`, `text` |
+| `delete` | `message` |
+| `react` | `message`, `emoji` ; une deuxième fois, la réaction s'enlève |
+| `join` | `channel`, `password` si besoin |
+| `move` | `member`, `channel` |
+| `kick` | `member`, `reason` |
+| `poke` | `member`, `text` |
+| `create_channel` | `name`, `parent`, `permanent` (sinon il disparaît une fois quitté) |
+| `delete_channel` | `channel` |
+
+```json
+{ "type": "send", "place": { "channel": 3 }, "text": "Bonjour !", "ref": 1 }
+```
+
+Au clic droit sur un canal ou une personne, le mode Développeur ajoute « Copier
+l'identifiant ».

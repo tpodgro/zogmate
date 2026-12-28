@@ -1645,6 +1645,13 @@ impl App {
                                     if r.clicked() && !m.from_identity.is_empty() {
                                         msg_actions.push(card_of(m, r.rect));
                                     }
+                                    if v.bot_ids.contains(&m.from_identity) {
+                                        ui.label(
+                                            theme::bold(tr("BOT"), 11.0)
+                                                .color(p.strong)
+                                                .background_color(p.hover),
+                                        );
+                                    }
                                     ui.label(RichText::new(fmt_time(m.time)).color(p.dim).small());
                                 });
                             }

@@ -4,7 +4,7 @@
 //! Un réglage ajouté à une page doit l'être aussi à [`SPOTS`] : un test le vérifie.
 use super::form::Section;
 use super::i18n::tr;
-use super::prefs::{CHAT, CONTACTS, DEVICES, KEYS, LOOK, NOTICES, OVERLAY};
+use super::prefs::{CHAT, CONTACTS, DEVELOPER, DEVICES, KEYS, LOOK, NOTICES, OVERLAY};
 use super::prefs::{PROFILE, SCREEN, SPARKS, UPDATES, VOICE};
 use super::theme;
 use eframe::egui::{self, Id};
@@ -52,6 +52,7 @@ pub const SPOTS: &[Spot] = &[
     at(PROFILE, "Ma flamme", "couleur pseudo avatar apparence tenue chapeau lunettes barbe yeux color outfit hat glasses beard"),
     at(PROFILE, "À propos de moi", "texte présentation bio description"),
     at(PROFILE, "Ma chaîne Twitch", "stream direct live"),
+    at(DEVELOPER, "Mode Développeur", "bot bots api application identifiant développer developer"),
     at(SPARKS, "Gagner des Sparks", "activer désactiver enable disable"),
     at(SPARKS, "Parrainage", "code parrain inviter sponsor invite"),
     at(SPARKS, "Code cadeau", "gift"),

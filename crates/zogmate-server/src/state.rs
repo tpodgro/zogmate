@@ -1,6 +1,9 @@
 //! État partagé du serveur : canaux, clients, rôles, relais voix et écran.
 
+mod bots;
 mod table;
+
+pub use bots::ELSEWHERE;
 
 use crate::config::Config;
 use crate::link::{self, Link};
@@ -122,6 +125,8 @@ impl Drop for Share {
 
 struct Client {
     info: ClientInfo,
+    /// Un programme, pas une personne (voir `state/bots.rs`).
+    bot: bool,
     /// Rôle précis (`info.role` n'en donne que la base).
     key: RoleKey,
     link: Link,
@@ -222,6 +227,8 @@ const V33: u32 = 33;
 const V34: u32 = 34;
 /// Protocole du refuge (« Qui a soufflé ? »).
 const V35: u32 = 35;
+/// Protocole des bots.
+const V36: u32 = 36;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -1450,7 +1457,10 @@ impl Server {
     ) -> Result<(ClientId, Vec<ServerMsg>), String> {
         let origin = link.origin();
         let mut st = self.lock();
-        if let Some(ban) = st.store.find_ban(&identity, &origin) {
+        // Un administrateur l'a créé : ni limite de places, ni bannissement de
+        // l'adresse où il tourne.
+        let bot = st.store.bot(&identity).is_some();
+        if !bot && let Some(ban) = st.store.find_ban(&identity, &origin) {
             let until = match ban.until {
                 Some(u) => format!(" (encore {} min)", u.saturating_sub(now()) / 60 + 1),
                 None => String::new(),
@@ -1458,15 +1468,16 @@ impl Server {
             return Err(format!("tu es banni de ce serveur{until} : {}", ban.reason));
         }
         let settings = self.settings();
-        if settings.max_clients > 0 && st.clients.len() as u32 >= settings.max_clients {
+        let people = st.clients.values().filter(|c| !c.bot).count() as u32;
+        if !bot && settings.max_clients > 0 && people >= settings.max_clients {
             return Err("serveur plein".into());
         }
-        if self.max_connections_per_ip > 0 {
+        if !bot && self.max_connections_per_ip > 0 {
             let group = crate::visitor::net_key(origin.ip);
             let same = st
                 .clients
                 .values()
-                .filter(|c| crate::visitor::net_key(c.origin.ip) == group)
+                .filter(|c| !c.bot && crate::visitor::net_key(c.origin.ip) == group)
                 .count() as u32;
             if same >= self.max_connections_per_ip {
                 return Err("trop de connexions depuis cette adresse".into());
@@ -1497,8 +1508,9 @@ impl Server {
             id,
             nickname: nick,
             channel: st.default_channel,
-            muted: false,
-            deafened: false,
+            // Un bot écrit, il ne parle ni n'écoute.
+            muted: bot,
+            deafened: bot,
             role,
             sharing: false,
             identity,
@@ -1512,6 +1524,7 @@ impl Server {
             id,
             Client {
                 info,
+                bot,
                 key,
                 link,
                 tx,
@@ -1590,6 +1603,9 @@ impl Server {
                 .map(|p| ServerMsg::Profiles(p.to_vec())),
         );
         out.push(ServerMsg::CustomRoles(st.store.custom_roles().to_vec()));
+        if protocol >= V36 {
+            out.push(Self::bot_identities_msg(&st));
+        }
         if protocol >= V16 {
             out.push(self.role_rights_msg(&st));
         }
@@ -3745,7 +3761,10 @@ impl Server {
         st.clients
             .values()
             .filter(|c| {
-                c.share.is_none() && !watching.contains(&c.info.id) && c.active.elapsed() >= limit
+                !c.bot
+                    && c.share.is_none()
+                    && !watching.contains(&c.info.id)
+                    && c.active.elapsed() >= limit
             })
             .map(|c| c.info.id)
             .collect()
@@ -4301,6 +4320,11 @@ impl Server {
         if actor == target {
             return Err("tu ne peux pas te bannir toi-même".into());
         }
+        // Le bannir viserait aussi l'adresse où il tourne, parfois celle d'un
+        // administrateur.
+        if st.clients.get(&target).is_some_and(|t| t.bot) {
+            return Err("un bot ne se bannit pas : un administrateur peut le supprimer".into());
+        }
         let limit = st
             .clients
             .get(&actor)
@@ -4473,7 +4497,10 @@ impl Server {
                 let known = st.store.staff();
                 match known.into_iter().find(|s| s.person.identity == identity) {
                     Some(s) => s.person.name,
-                    None => return Err("utilisateur déconnecté".into()),
+                    None => match st.store.bot(identity) {
+                        Some(b) => b.name.clone(),
+                        None => return Err("utilisateur déconnecté".into()),
+                    },
                 }
             }
         };
@@ -4502,6 +4529,9 @@ impl Server {
         }
         if let Some(a) = st.clients.get(&actor).filter(|a| a.protocol >= V16) {
             Self::send_to(a, &ServerMsg::Staff(st.store.staff()));
+        }
+        if st.store.bot(&identity).is_some() {
+            Self::send_bots(&st, actor);
         }
         Ok(())
     }

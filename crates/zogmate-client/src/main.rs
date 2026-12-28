@@ -395,6 +395,15 @@ struct ServerView {
     accesses: HashMap<ChannelId, zogmate_proto::rights::Access>,
     /// Personnes rendues muettes.
     muzzled: HashSet<ClientId>,
+    /// Identités des bots, connectés ou non.
+    bot_ids: HashSet<String>,
+    /// Bots du serveur, pour ses administrateurs (réponse à une demande).
+    bots: Option<Vec<zogmate_proto::bots::BotInfo>>,
+    /// Jeton qui vient d'être créé, et l'identité de son bot. Il ne se montre
+    /// qu'une fois.
+    bot_token: Option<(String, String)>,
+    /// Le mode Développeur est actif.
+    developer: bool,
     /// Qui a un rôle, connecté ou non (réponse à une demande).
     staff: Option<Vec<zogmate_proto::rights::Staff>>,
     /// Qui regarde chaque partage d'écran, si le serveur le dit.
@@ -1490,6 +1499,10 @@ impl App {
                 role_rights: HashMap::new(),
                 accesses: HashMap::new(),
                 muzzled: HashSet::new(),
+                bot_ids: HashSet::new(),
+                bots: None,
+                bot_token: None,
+                developer: self.settings.developer,
                 staff: None,
                 custom_roles: Vec::new(),
                 role_keys: HashMap::new(),
@@ -1687,6 +1700,9 @@ impl App {
                 }
             }
             ServerMsg::Staff(list) => v.staff = Some(list),
+            ServerMsg::BotIdentities(list) => v.bot_ids = list.into_iter().collect(),
+            ServerMsg::Bots(list) => v.bots = Some(list),
+            ServerMsg::BotToken { identity, token } => v.bot_token = Some((identity, token)),
             ServerMsg::RoleIcons(list) => {
                 v.role_icons = list.into_iter().collect();
                 v.looks.get_or_insert_default();
@@ -6268,6 +6284,7 @@ fn user_items(
     actions: &mut Vec<Action>,
 ) {
     let p = pal();
+    let bot = v.bot_ids.contains(&c.identity);
     ui.set_max_width(260.0);
     emoji::title(ui, &c.nickname, 14.5);
     ui.label(
@@ -6307,7 +6324,8 @@ fn user_items(
         actions.push(Action::WatchTwitch(c.id));
         ui.close();
     }
-    if v.may(rights::WHISPER)
+    if !bot
+        && v.may(rights::WHISPER)
         && icons::item(ui, icons::KEY, tr("Touche pour chuchoter"))
             .on_hover_text(tr(
                 "Une touche rien que pour cette personne, gardée d'une fois sur l'autre",
@@ -6330,44 +6348,12 @@ fn user_items(
             ui.close();
         }
     }
-    let (pokes, whispers) = controls.blocked(c.id);
-    let mut wanted = (pokes, whispers);
-    if icons::check(ui, icons::POKE, tr("Bloquer ses pokes"), pokes)
-        .on_hover_text(tr("Tu ne verras ni n'entendras plus ses pokes"))
-        .clicked()
-    {
-        wanted.0 = !pokes;
+    if !bot {
+        person_items(ui, v, c, controls, friends, actions);
     }
-    if icons::check(
-        ui,
-        icons::WHISPER,
-        tr("Bloquer ses chuchotements"),
-        whispers,
-    )
-    .on_hover_text(tr("Tu n'entendras plus ce que cette personne te chuchote"))
-    .clicked()
-    {
-        wanted.1 = !whispers;
+    if v.developer {
+        copy_id(ui, c.id);
     }
-    if wanted != (pokes, whispers) {
-        actions.push(Action::Block(c.id, wanted.0, wanted.1));
-        ui.close();
-    }
-    if friends.contains(&c.identity) {
-        if icons::item(ui, icons::HEART, tr("Retirer des amis")).clicked() {
-            actions.push(Action::RemoveFriend(c.identity.clone()));
-            ui.close();
-        }
-    } else if v.sent_requests.contains(&c.id) {
-        ui.add_enabled(
-            false,
-            egui::Button::new(icons::text(icons::CHECK, tr("Demande d'ami envoyée"))),
-        );
-    } else if icons::item(ui, icons::PERSON_ADD, tr("Ajouter en ami")).clicked() {
-        actions.push(Action::AddFriend(c.id));
-        ui.close();
-    }
-    profile::volume_row(ui, controls, c.id, Some(&c.identity), 110.0);
     channel_menu(ui, v, c, actions);
     let muzzle = can_muzzle(v, c);
     if can_move(v, c) || can_kick(v, c) || can_ban(v, c) || muzzle {
@@ -6422,6 +6408,66 @@ fn user_items(
     }
     if can_ban(v, c) && icons::danger(ui, icons::BLOCK, tr("Bannir")).clicked() {
         actions.push(Action::Ban(c.id));
+        ui.close();
+    }
+}
+
+/// Ce qui n'a de sens qu'avec une personne : un bot n'a ni voix, ni liste d'amis.
+fn person_items(
+    ui: &mut egui::Ui,
+    v: &ServerView,
+    c: &ClientInfo,
+    controls: &Controls,
+    friends: &HashSet<String>,
+    actions: &mut Vec<Action>,
+) {
+    let (pokes, whispers) = controls.blocked(c.id);
+    let mut wanted = (pokes, whispers);
+    if icons::check(ui, icons::POKE, tr("Bloquer ses pokes"), pokes)
+        .on_hover_text(tr("Tu ne verras ni n'entendras plus ses pokes"))
+        .clicked()
+    {
+        wanted.0 = !pokes;
+    }
+    if icons::check(
+        ui,
+        icons::WHISPER,
+        tr("Bloquer ses chuchotements"),
+        whispers,
+    )
+    .on_hover_text(tr("Tu n'entendras plus ce que cette personne te chuchote"))
+    .clicked()
+    {
+        wanted.1 = !whispers;
+    }
+    if wanted != (pokes, whispers) {
+        actions.push(Action::Block(c.id, wanted.0, wanted.1));
+        ui.close();
+    }
+    if friends.contains(&c.identity) {
+        if icons::item(ui, icons::HEART, tr("Retirer des amis")).clicked() {
+            actions.push(Action::RemoveFriend(c.identity.clone()));
+            ui.close();
+        }
+    } else if v.sent_requests.contains(&c.id) {
+        ui.add_enabled(
+            false,
+            egui::Button::new(icons::text(icons::CHECK, tr("Demande d'ami envoyée"))),
+        );
+    } else if icons::item(ui, icons::PERSON_ADD, tr("Ajouter en ami")).clicked() {
+        actions.push(Action::AddFriend(c.id));
+        ui.close();
+    }
+    profile::volume_row(ui, controls, c.id, Some(&c.identity), 110.0);
+}
+
+/// Copie le numéro qu'un bot attend pour ce canal ou cette personne.
+fn copy_id(ui: &mut egui::Ui, id: u32) {
+    if icons::item(ui, icons::CODE, tr("Copier l'identifiant"))
+        .on_hover_text(tr("Le numéro à donner à un bot"))
+        .clicked()
+    {
+        ui.ctx().copy_text(id.to_string());
         ui.close();
     }
 }

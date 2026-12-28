@@ -24,6 +24,12 @@ pub const ROLES: usize = 4;
 const STAFF: usize = 5;
 const CHANNELS: usize = 6;
 pub const BANS: usize = 7;
+const BOTS: usize = 8;
+
+/// Comment écrire un bot.
+pub const BOT_GUIDE: &str = "https://github.com/tpodgro/zogmate/tree/main/bots";
+/// Nom d'un bot, en caractères.
+const BOT_NAME: usize = 32;
 
 /// Ce qui s'enregistre d'un coup.
 #[derive(Clone, PartialEq)]
@@ -44,6 +50,10 @@ pub struct ServerEdit {
     role: RoleKey,
     /// Rubrique dont la liste a été demandée au serveur.
     asked: Option<usize>,
+    /// Nom du bot à créer.
+    bot_name: String,
+    /// Bot dont on s'apprête à changer le jeton, ou à le supprimer (`true`).
+    bot_sure: Option<(String, bool)>,
 }
 
 /// Personnes qu'on peut ajouter à une liste : connectées, amis, puis équipe.
@@ -201,6 +211,8 @@ impl App {
             tab: std::mem::take(&mut self.desk_tab),
             role: Role::Member as RoleKey,
             asked: None,
+            bot_name: String::new(),
+            bot_sure: None,
         }));
     }
 
@@ -297,6 +309,17 @@ impl App {
                 )],
             ));
         }
+        if self.settings.developer && v.protocol >= 36 && v.my_role() == Role::Admin {
+            sections.push((
+                tr("Développeur"),
+                vec![page(
+                    BOTS,
+                    icons::ROBOT,
+                    tr("Bots"),
+                    tr("Des programmes qui ajoutent des fonctions au serveur"),
+                )],
+            ));
+        }
         if !sections.iter().flat_map(|s| &s.1).any(|p| p.id == desk.tab)
             && let Some(first) = sections.iter().flat_map(|s| &s.1).next()
         {
@@ -307,6 +330,7 @@ impl App {
             match desk.tab {
                 STAFF => self.send(ClientMsg::GetStaff),
                 BANS => self.send(ClientMsg::ListBans),
+                BOTS => self.send(ClientMsg::ListBots),
                 _ => {}
             }
         }
@@ -335,6 +359,12 @@ impl App {
         }
         for m in out.send {
             self.send(m);
+        }
+        // Le jeton ne reste pas à l'écran une fois la page quittée.
+        if (out.forget_token || !open || tab != BOTS)
+            && let Some(v) = &mut self.view
+        {
+            v.bot_token = None;
         }
         match foot {
             Foot::Save => {
@@ -584,6 +614,7 @@ impl App {
             ROLES => self.roles_page(ui, desk),
             STAFF => self.staff_page(ui, v, out),
             CHANNELS => channels_page(ui, v, out),
+            BOTS => bots_page(ui, v, desk, out),
             _ => bans_page(ui, v, out),
         }
     }
@@ -862,6 +893,8 @@ struct Asked {
     pick_icon: bool,
     pick_banner: bool,
     send: Vec<ClientMsg>,
+    /// Le jeton montré a été noté.
+    forget_token: bool,
     /// Passer aux réglages de ce canal.
     channel: Option<ChannelId>,
 }
@@ -1110,6 +1143,151 @@ fn channels_page(ui: &mut egui::Ui, v: &ServerView, out: &mut Asked) {
             });
         }
     });
+}
+
+/// De quoi lancer un bot : son fichier de réglages, `bot.env`.
+fn bot_env(v: &ServerView, token: &str) -> String {
+    let host = if v.address.contains('#') {
+        // Le nom d'un serveur ne donne pas son adresse.
+        "ADRESSE-DU-SERVEUR".to_string()
+    } else {
+        super::host_only(&v.address)
+    };
+    format!(
+        "ZOGMATE_URL=wss://{host}:{}{}\nZOGMATE_TOKEN={token}\nZOGMATE_FINGERPRINT={}\n",
+        v.web_port,
+        zogmate_proto::bots::BOT_PATH,
+        v.fingerprint
+    )
+}
+
+fn token_group(ui: &mut egui::Ui, v: &ServerView, out: &mut Asked) {
+    let Some((identity, token)) = &v.bot_token else {
+        return;
+    };
+    let bots = v.bots.iter().flatten();
+    let name = bots.clone().find(|b| b.identity == *identity);
+    let title = tf!("Jeton de {}", name.map_or("", |b| &b.name));
+    form::group(ui, &title, |ui| {
+        ui.add_space(10.0);
+        form::note(
+            ui,
+            tr(
+                "Copie ces réglages dans un fichier « bot.env », à côté de ton bot. Le jeton ne sera plus jamais affiché. Ne le montre à personne : qui l'a peut agir à la place du bot.",
+            ),
+        );
+        if v.address.contains('#') {
+            form::note(
+                ui,
+                tr("Remplace ADRESSE-DU-SERVEUR par l'adresse de la machine du serveur."),
+            );
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let copy = Btn::main(tr("Copier les réglages du bot")).icon(icons::COPY);
+            if copy.small().copies().show(ui) {
+                ui.ctx().copy_text(bot_env(v, token));
+            }
+            if Btn::plain(tr("C'est noté")).small().show(ui) {
+                out.forget_token = true;
+            }
+        });
+        ui.add_space(10.0);
+    });
+}
+
+fn bots_page(ui: &mut egui::Ui, v: &ServerView, desk: &mut ServerEdit, out: &mut Asked) {
+    let Some(bots) = &v.bots else {
+        ui.spinner();
+        return;
+    };
+    if v.web_port == 0 {
+        form::note(
+            ui,
+            tr(
+                "Les bots se connectent par le client web, qui est coupé sur ce serveur : mets « web = true » dans sa configuration.",
+            ),
+        );
+    }
+    token_group(ui, v, out);
+    for b in bots {
+        form::group(ui, "", |ui| {
+            let (state, tint) = if b.online {
+                (tr("Connecté"), pal().accent)
+            } else {
+                (tr("Absent"), pal().dim)
+            };
+            form::row_from(ui, icons::ROBOT, tint, &b.name, state, 210.0, |ui| {
+                if let Some(role) = role_combo(ui, v, &b.identity, b.role) {
+                    out.send.push(ClientMsg::AssignIdentity {
+                        identity: b.identity.clone(),
+                        role,
+                    });
+                }
+            });
+            // Les lignes de deux bots portent les mêmes noms.
+            ui.push_id(&b.identity, |ui| {
+                let mut all = b.reads_all;
+                let hint = tr("Dans les canaux où il peut entrer. Sinon, il ne reçoit que ses messages privés, ceux qui le taguent et ceux qui commencent par « ! »");
+                if form::toggle(ui, &mut all, tr("Lire tous les messages"), hint) {
+                    out.send.push(ClientMsg::SaveBot {
+                        identity: Some(b.identity.clone()),
+                        name: b.name.clone(),
+                        reads_all: all,
+                    });
+                }
+                let asked = desk.bot_sure.as_ref().filter(|(id, _)| *id == b.identity);
+                let asked = asked.map(|(_, remove)| *remove);
+                let hint = match asked {
+                    Some(true) => tr("Il sera déconnecté, et son jeton ne marchera plus."),
+                    Some(false) => tr("L'ancien jeton cessera aussitôt de marcher."),
+                    None => "",
+                };
+                form::row(ui, tr("Accès"), hint, 330.0, |ui| match asked {
+                    Some(remove) => {
+                        let label = if remove { tr("Supprimer") } else { tr("Changer") };
+                        if Btn::danger(label).small().show(ui) {
+                            let identity = b.identity.clone();
+                            out.send.push(if remove {
+                                ClientMsg::RemoveBot { identity }
+                            } else {
+                                ClientMsg::RenewBot { identity }
+                            });
+                            desk.bot_sure = None;
+                        }
+                        if Btn::plain(tr("Annuler")).small().show(ui) {
+                            desk.bot_sure = None;
+                        }
+                    }
+                    None => {
+                        if Btn::remove(tr("Supprimer")).small().show(ui) {
+                            desk.bot_sure = Some((b.identity.clone(), true));
+                        }
+                        if Btn::plain(tr("Nouveau jeton")).small().show(ui) {
+                            desk.bot_sure = Some((b.identity.clone(), false));
+                        }
+                    }
+                });
+            });
+        });
+    }
+    form::group(ui, tr("Ajouter un bot"), |ui| {
+        let hint = tr("Il commence avec le rôle de base, sans lire tous les messages");
+        form::row(ui, tr("Nom"), hint, 330.0, |ui| {
+            let ready = !desk.bot_name.trim().is_empty();
+            let add = Btn::main(tr("Créer")).small().enabled(ready).show(ui);
+            let field = form::text(&mut desk.bot_name, "", 210.0).char_limit(BOT_NAME);
+            let enter = ui.add(field).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if ready && (add || enter) {
+                out.send.push(ClientMsg::SaveBot {
+                    identity: None,
+                    name: std::mem::take(&mut desk.bot_name),
+                    reads_all: false,
+                });
+            }
+        });
+    });
+    ui.hyperlink_to(tr("Écrire son premier bot"), BOT_GUIDE);
 }
 
 fn bans_page(ui: &mut egui::Ui, v: &ServerView, out: &mut Asked) {

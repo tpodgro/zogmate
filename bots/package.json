@@ -1,0 +1,8 @@
+{
+  "name": "zogmate-bot",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20.6" },
+  "scripts": { "start": "node --env-file=bot.env exemple.mjs" },
+  "dependencies": { "ws": "^8.18.0" }
+}
