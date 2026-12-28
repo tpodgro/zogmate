@@ -402,6 +402,14 @@ impl App {
                 tr("Étirer l'image"),
                 tr("Un jeu en 4/3 remplit l'image, sans bandes noires"),
             );
+            if !s.sparks_off {
+                changed.any |= form::toggle(
+                    ui,
+                    &mut s.share_hides_sparks,
+                    tr("Cacher mon solde de Sparks"),
+                    tr("Il disparaît de Zogmate tant que tu partages ton écran"),
+                );
+            }
         });
         let more = tr("Choisir la résolution et les images par seconde");
         form::fold(ui, finder::QUALITY, more, |ui| {
@@ -551,6 +559,7 @@ impl App {
     fn voices_list(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
         let now = self.announcer();
         let balance = self.sparks_balance();
+        let veiled = self.sparks_veiled();
         let ready = !self.sparks_busy();
         let (mut hear, mut choose, mut buy) = (None, None, None);
         // Toujours là, repliée : les réglages dessous ne bougent pas quand on choisit « Voix ».
@@ -564,7 +573,7 @@ impl App {
                         let owned = self.voice_owned(v.id);
                         let price = self.voice_price(v.id);
                         let hint = match (price, balance) {
-                            (Some(p), Some(b)) if b < p => {
+                            (Some(p), Some(b)) if b < p && !veiled => {
                                 format!(
                                     "{}. {}",
                                     tf!("{} Sparks", p),

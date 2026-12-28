@@ -425,11 +425,16 @@ fn paid(ui: &mut egui::Ui, label: &str, hint: &str, amount: u32, done: bool, hid
     gone
 }
 
+/// Ce qui se lit à la place de mon solde quand je le cache.
+pub const VEILED: &str = "Ton solde est caché pendant ton partage.";
+
 /// Mon solde, à côté de ma flamme : la pièce et le nombre. Un clic ouvre la page
 /// Sparks.
 pub struct Purse {
     coin: egui::TextureHandle,
     balance: u32,
+    /// Je partage mon écran, et je cache mon solde : des points à la place.
+    veiled: bool,
 }
 
 impl Purse {
@@ -437,6 +442,7 @@ impl Purse {
 
     fn text(&self, ui: &egui::Ui) -> std::sync::Arc<egui::Galley> {
         let text = match self.balance {
+            _ if self.veiled => "•••".to_string(),
             // Au-delà, le nom n'aurait plus de place. L'infobulle dit tout.
             100_000.. => format!("{}k", self.balance / 1_000),
             n => n.to_string(),
@@ -455,10 +461,14 @@ impl Purse {
         let text = self.text(ui);
         let size = egui::vec2(self.width(ui), Self::HEIGHT);
         let (at, r) = ui.allocate_exact_size(size, egui::Sense::click());
-        let tip = tf!(
-            "{} Sparks. Clique pour voir comment en gagner",
-            self.balance
-        );
+        let tip = if self.veiled {
+            tr(VEILED).to_string()
+        } else {
+            tf!(
+                "{} Sparks. Clique pour voir comment en gagner",
+                self.balance
+            )
+        };
         let r = r
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .on_hover_text(tip);
@@ -602,7 +612,21 @@ impl App {
     pub(super) fn purse(&mut self) -> Option<Purse> {
         let balance = self.sparks_balance()?;
         let coin = self.coin();
-        Some(Purse { coin, balance })
+        let veiled = self.sparks_veiled();
+        Some(Purse {
+            coin,
+            balance,
+            veiled,
+        })
+    }
+
+    /// Je partage mon écran, et j'ai choisi de ne pas y montrer mon solde. Une webcam
+    /// seule ne montre pas Zogmate.
+    pub(super) fn sparks_veiled(&self) -> bool {
+        let shared = [&self.stage.sharing, &self.stage.next_sharing];
+        let mut shared = shared.into_iter().flatten();
+        self.settings.share_hides_sparks
+            && shared.any(|s| !matches!(s.source, zogmate_client::screen::Source::Camera(_)))
     }
 
     /// Une demande faite d'un clic attend sa réponse.
@@ -1120,6 +1144,7 @@ impl App {
         let p = pal();
         let on = !self.settings.sparks_off;
         let balance = self.sparks_balance();
+        let veiled = self.sparks_veiled();
         let (mut buy, mut leave) = (false, false);
         let frame = egui::Frame::new()
             .fill(p.panel)
@@ -1157,8 +1182,8 @@ impl App {
                         (Some((t, Cost::Sparks(price))), _) => {
                             tf!("{} : {} Sparks", tr(t.name()), price)
                         }
-                        (None, Some(b)) => tf!("{} Sparks", b),
-                        (None, None) => "Sparks".to_string(),
+                        (None, Some(b)) if !veiled => tf!("{} Sparks", b),
+                        (None, _) => "Sparks".to_string(),
                     };
                     ui.label(theme::bold(&title, 15.0));
                     let hint = match (trying, balance) {
@@ -1174,6 +1199,7 @@ impl App {
                         }
                         (_, None) => tr("Je demande ton solde…").to_string(),
                         (None, _) => tr("Clique sur un objet pour l'essayer.").to_string(),
+                        _ if veiled => tr(VEILED).to_string(),
                         (Some((_, Cost::Sparks(price))), Some(b)) if b < price => {
                             tf!("Il t'en manque {}.", price - b)
                         }
@@ -1366,6 +1392,7 @@ impl App {
             .clone();
         let on = !self.settings.sparks_off;
         let state = self.sparks.state.clone().filter(|_| on);
+        let veiled = self.sparks_veiled();
         let all = self.sparks.owned.as_ref().is_some_and(|o| o.all);
         ui.horizontal(|ui| {
             let size = egui::Vec2::splat(72.0);
@@ -1375,6 +1402,7 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 ui.add_space(12.0);
                 let (title, hint) = match &state {
+                    Some(_) if veiled => ("Sparks".to_string(), tr(VEILED).to_string()),
                     Some(s) => (
                         tf!("{} Sparks", s.balance),
                         tf!("{} sur {} aujourd'hui", s.today, rules::DAILY),
@@ -1468,6 +1496,7 @@ impl App {
             found.map(|(_, name)| name.as_str())
         };
         let mut confirmed = None;
+        let veiled = self.sparks_veiled();
         let send = &mut self.sparks.send;
         form::group(ui, tr("Envoyer des Sparks"), |ui| {
             if wait > 0 {
@@ -1514,7 +1543,9 @@ impl App {
                         }
                     });
             });
-            let hint = if amount > state.balance {
+            let hint = if veiled {
+                tr(VEILED).to_string()
+            } else if amount > state.balance {
                 tf!("Il t'en manque {}.", amount - state.balance)
             } else {
                 tf!("Encore {} aujourd'hui au plus", sending.left)
