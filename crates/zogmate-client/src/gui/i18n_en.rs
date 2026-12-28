@@ -87,7 +87,6 @@ pub static EN: &[(&str, &str)] = &[
     ("TOMAZKI#K7QF2M9XTB", "TOMAZKI#K7QF2M9XTB"),
     ("Couper le micro", "Mute microphone"),
     ("Réactiver le son", "Turn sound back on"),
-    ("Couper le son", "Turn sound off"),
     ("Arrêter le partage d'écran", "Stop sharing your screen"),
     ("Partager ton écran avec le canal", "Share your screen with the channel"),
     ("Maintenir « {} » pour parler", "Hold \"{}\" to talk"),

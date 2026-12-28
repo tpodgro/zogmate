@@ -213,9 +213,12 @@ fn takes_turn<T>(line: &mut Vec<T>, phrase: impl Fn(&T) -> Option<bool>) -> bool
 pub struct Controls {
     pub muted: AtomicBool,
     pub deafened: AtomicBool,
-    /// Le serveur date d'avant le protocole 22 : couper le son y coupe aussi
-    /// le micro.
-    pub deaf_mutes: AtomicBool,
+    /// Le micro était déjà coupé quand j'ai coupé le son : il le reste quand
+    /// le son revient.
+    muted_before: AtomicBool,
+    /// Le serveur date d'avant le protocole 22 : micro coupé, mes spectateurs
+    /// ne m'y entendent pas.
+    pub no_on_air: AtomicBool,
     /// Je partage mon écran et mes spectateurs m'entendent même micro coupé.
     pub on_air: AtomicBool,
     /// Je viens de parler micro coupé : l'interface me le signale, puis l'efface.
@@ -328,7 +331,8 @@ impl Controls {
         Arc::new(Self {
             muted: AtomicBool::new(false),
             deafened: AtomicBool::new(false),
-            deaf_mutes: AtomicBool::new(false),
+            muted_before: AtomicBool::new(false),
+            no_on_air: AtomicBool::new(false),
             on_air: AtomicBool::new(false),
             to_viewers: AtomicBool::new(false),
             catching_up: AtomicBool::new(false),
@@ -397,24 +401,37 @@ impl Controls {
     pub fn set_mode(&self, m: TransmitMode) {
         self.mode.store(m.to_u8(), Ordering::Relaxed);
     }
-    /// Coupe ou réactive le micro, sans toucher au son.
+    /// Coupe ou réactive le micro. Le réactiver rend aussi le son.
     pub fn toggle_muted(&self) {
         let now = !self.muted.load(Ordering::Relaxed);
         self.play(if now { Sound::Mute } else { Sound::Unmute });
         self.muted.store(now, Ordering::Relaxed);
-        if !now && self.deaf_mutes.load(Ordering::Relaxed) {
+        if !now {
             self.deafened.store(false, Ordering::Relaxed);
         }
     }
 
-    /// Coupe ou réactive le son, sans toucher au micro.
+    /// Coupe le son et le micro, ou rend le son et remet le micro comme il était.
     pub fn toggle_deafened(&self) {
         let now = !self.deafened.load(Ordering::Relaxed);
         self.play(if now { Sound::Deafen } else { Sound::Undeafen });
-        self.deafened.store(now, Ordering::Relaxed);
-        if self.deaf_mutes.load(Ordering::Relaxed) {
-            self.muted.store(now, Ordering::Relaxed);
+        self.set_cut(self.mic_cut(), now);
+    }
+
+    /// Le micro est-il coupé pour lui-même, et pas seulement avec le son ?
+    pub fn mic_cut(&self) -> bool {
+        if self.deafened.load(Ordering::Relaxed) {
+            self.muted_before.load(Ordering::Relaxed)
+        } else {
+            self.muted.load(Ordering::Relaxed)
         }
+    }
+
+    /// `mic` : le micro est coupé pour lui-même. Le son coupé le coupe aussi.
+    pub fn set_cut(&self, mic: bool, sound: bool) {
+        self.muted_before.store(mic, Ordering::Relaxed);
+        self.muted.store(mic || sound, Ordering::Relaxed);
+        self.deafened.store(sound, Ordering::Relaxed);
     }
 
     pub fn volume(&self) -> f32 {
@@ -2142,6 +2159,35 @@ mod tests {
                 assert!(sides.iter().all(|s| s.abs() < 0.95));
             }
         }
+    }
+
+    /// Couper le son coupe le micro, et le rendre remet le micro comme il était.
+    #[test]
+    fn cutting_the_sound_cuts_the_mic() {
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        let now = || {
+            let read = |b: &AtomicBool| b.load(Ordering::Relaxed);
+            (read(&c.muted), read(&c.deafened))
+        };
+        c.toggle_deafened();
+        assert_eq!(now(), (true, true));
+        c.toggle_deafened();
+        assert_eq!(now(), (false, false));
+        // Déjà coupé : il ne se rouvre pas avec le son.
+        c.toggle_muted();
+        c.toggle_deafened();
+        assert!(c.mic_cut());
+        c.toggle_deafened();
+        assert_eq!(now(), (true, false));
+        // Réactiver le micro rend aussi le son.
+        c.toggle_deafened();
+        c.toggle_muted();
+        assert_eq!(now(), (false, false));
+        // Repris après un redémarrage.
+        c.set_cut(false, true);
+        assert_eq!(now(), (true, true));
+        c.toggle_deafened();
+        assert_eq!(now(), (false, false));
     }
 
     #[test]

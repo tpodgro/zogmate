@@ -1635,7 +1635,7 @@ impl App {
                 self.resumed(r, before);
             }
             self.controls
-                .deaf_mutes
+                .no_on_air
                 .store(protocol < 22, Ordering::Relaxed);
             // Applique l'état micro/son déjà choisi.
             self.sync_state();
@@ -2870,7 +2870,7 @@ impl eframe::App for App {
             self.view.as_ref().is_some_and(|v| v.unheard().is_some()) || self.calibrate.is_some();
         self.controls.silenced.store(silent, Ordering::Relaxed);
         let on_air = self.settings.stream_voice
-            && !self.controls.deaf_mutes.load(Ordering::Relaxed)
+            && !self.controls.no_on_air.load(Ordering::Relaxed)
             && self.view.as_ref().is_some_and(|v| v.sharing);
         self.controls.on_air.store(on_air, Ordering::Relaxed);
         if std::mem::take(&mut self.confirm_leave) && self.view.is_some() {
@@ -4046,10 +4046,8 @@ impl App {
         }
         let (icon, tip) = if deaf {
             (icons::HEADSET_OFF, tr("Réactiver le son"))
-        } else if self.controls.deaf_mutes.load(Ordering::Relaxed) {
-            (icons::HEADSET, tr("Couper le son (et le micro)"))
         } else {
-            (icons::HEADSET, tr("Couper le son"))
+            (icons::HEADSET, tr("Couper le son (et le micro)"))
         };
         let tip = self.with_shortcut(tip, keys::Act::Deafen);
         let sound = round_button(ui, icon, &tip, deaf.then_some(p.red), size);
