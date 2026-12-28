@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 39;
+pub const PROTOCOL_VERSION: u32 = 40;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -36,8 +36,9 @@ pub const PROTOCOL_VERSION: u32 = 39;
 /// réactions pendant les jeux ; la 34 les recaves et le cashgame au poker ; la 35 le jeu « Qui a
 /// soufflé ? » ; la 36 les bots, et les chuchotements réglés canal par canal, ou vers quelqu'un
 /// qu'on ne voit pas ; la 37 qui déplace quelqu'un ou le rend muet ; la 38 la limite
-/// de pokes ; la 39 la pause des jeux. Le serveur n'envoie à un client que ce qu'il comprend, et un
-/// client refusé par un serveur plus ancien se reconnecte avec la version d'avant.
+/// de pokes ; la 39 la pause des jeux ; la 40 les partages d'écran montrés à tout le serveur, ou
+/// seulement à son canal. Le serveur n'envoie à un client que ce qu'il comprend, et un client
+/// refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
 /// Minutes d'inactivité avant que la flamme de quelqu'un s'endorme.
 pub const SLEEP_MINUTES: u64 = 5;
@@ -545,6 +546,24 @@ pub struct ClientInfo {
     /// Partage son écran en ce moment.
     pub sharing: bool,
     /// Empreinte de l'identité (clé publique) : stable d'une connexion à l'autre.
+    pub identity: String,
+}
+
+/// À qui se montre un partage d'écran.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Reach {
+    /// À tout le serveur, même à ceux qui ne peuvent pas entrer dans le canal.
+    Server,
+    /// Aux seules personnes présentes dans le canal.
+    Channel,
+}
+
+/// Un partage montré à tout le serveur. Il dit qui partage, jamais dans quel
+/// canal : ceux qui ne voient pas ce canal le reçoivent aussi.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OpenShare {
+    pub sharer: ClientId,
+    pub nickname: String,
     pub identity: String,
 }
 
@@ -1371,6 +1390,13 @@ pub enum ClientMsg {
     /// La mienne, qui passe avant celle du serveur, plus basse ou plus haute
     /// (0 = sans limite). Rien : celle du serveur.
     LimitPokes(Option<u16>),
+    // ---- Protocole 40 ----
+    /// À qui se montre maintenant mon partage en cours. `channel` : le canal où
+    /// j'étais en choisissant (voir `StreamRequest::ScreenShareTo`).
+    SetShareReach {
+        reach: Reach,
+        channel: ChannelId,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1729,6 +1755,14 @@ pub enum ServerMsg {
     // ---- Protocole 39 ----
     /// La pause de la partie de mon canal. Vient juste avant chaque table.
     Recess(games::Recess),
+    // ---- Protocole 40 ----
+    /// Partages dont la portée a été choisie (listes complètes) : ceux montrés à
+    /// tout le serveur, et ceux réservés à leur canal. Les autres, venus d'une
+    /// version d'avant, se montrent à qui peut entrer dans le canal.
+    ShareReaches {
+        open: Vec<OpenShare>,
+        narrow: Vec<ClientId>,
+    },
 }
 
 // ---------------------------------------------------------------------------
@@ -1749,6 +1783,13 @@ pub enum StreamRequest {
     },
     /// Suivi de trames d'écran (`write_screen_frame`).
     ScreenShare,
+    /// Le même, en disant à qui il se montre. `channel` : le canal où j'étais en
+    /// choisissant. Arrivé entre-temps dans un canal fermé, le partage n'y est
+    /// montré qu'au canal. Protocole 40.
+    ScreenShareTo {
+        reach: Reach,
+        channel: ChannelId,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

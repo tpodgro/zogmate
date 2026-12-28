@@ -15,8 +15,8 @@
 use crate::api;
 use crate::conn::{dispatch, store_upload};
 use crate::link::{
-    Link, SHARE_H264, SHARE_HELLO, SHARE_JPEG, SHARE_KEY, SHARE_START, SHARE_STOP, WEB_QUEUE,
-    WEB_SCREEN, WEB_SHARE, WEB_VOICE, WebLink,
+    Link, SHARE_H264, SHARE_HELLO, SHARE_JPEG, SHARE_KEY, SHARE_START, SHARE_START_TO, SHARE_STOP,
+    WEB_QUEUE, WEB_SCREEN, WEB_SHARE, WEB_VOICE, WebLink,
 };
 use crate::scenes;
 use crate::state::{CLIENT_QUEUE, Server};
@@ -41,7 +41,8 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::derive_accept_key;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 use zogmate_proto::{
-    ClientId, ClientMsg, MAX_CLIENT_FRAME, ServerMsg, StreamResponse, screen_frame_key,
+    ChannelId, ClientId, ClientMsg, MAX_CLIENT_FRAME, Reach, ServerMsg, StreamResponse,
+    screen_frame_key,
 };
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
@@ -836,9 +837,10 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
                                     server.hear_shares(id);
                                     send_share(&mut ws, SHARE_HELLO).await?;
                                 }
-                                [WEB_SHARE, SHARE_START] => {
+                                [WEB_SHARE, SHARE_START] | [WEB_SHARE, SHARE_START_TO, _, _, _, _, _] => {
                                     picture.clear();
-                                    match server.start_share(id, ctrl_tx.clone()) {
+                                    let reach = share_reach(&data);
+                                    match server.start_share(id, reach, ctrl_tx.clone()) {
                                         Ok(generation) => {
                                             sharing = Some(generation);
                                             send_share(&mut ws, SHARE_START).await?;
@@ -882,6 +884,19 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
         let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(None)).await;
         Ok(())
     }
+}
+
+/// À qui montrer un partage, dans une demande `SHARE_START_TO`.
+fn share_reach(order: &[u8]) -> Option<(Reach, ChannelId)> {
+    let [WEB_SHARE, SHARE_START_TO, all, channel @ ..] = order else {
+        return None;
+    };
+    let reach = if *all == 1 {
+        Reach::Server
+    } else {
+        Reach::Channel
+    };
+    Some((reach, u32::from_le_bytes(channel.try_into().ok()?)))
 }
 
 async fn send_share(ws: &mut WebSocketStream<Stream>, order: u8) -> Result<(), String> {

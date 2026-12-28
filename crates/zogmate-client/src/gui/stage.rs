@@ -19,7 +19,7 @@ use zogmate_client::screen::{
 };
 use zogmate_client::session::Command;
 use zogmate_client::share_audio::Hearing;
-use zogmate_proto::{ClientId, ClientMsg};
+use zogmate_proto::{ClientId, ClientMsg, Reach};
 
 /// Disposition des partages regardés en même temps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -235,6 +235,8 @@ pub struct Sharing {
     pub hearing: Option<Hearing>,
     pub failed: Option<String>,
     pub camera: Option<CameraOptions>,
+    /// À qui je le montre, si le serveur connaît ce choix.
+    pub reach: Reach,
 }
 
 struct Item {
@@ -264,6 +266,7 @@ struct Picker {
     audio: bool,
     all_sound: bool,
     voices: bool,
+    reach: Reach,
     /// Webcam jointe à l'écran.
     with_camera: bool,
     camera: Option<u64>,
@@ -371,7 +374,8 @@ impl App {
         let Some(sharing) = &self.stage.sharing else {
             return;
         };
-        let (source, camera) = (sharing.source, sharing.camera);
+        let (source, camera, reach) = (sharing.source, sharing.camera, sharing.reach);
+        let asked = self.reach_here(reach);
         self.stage.next_sharing = Some(Sharing {
             source,
             title: sharing.title.clone(),
@@ -380,6 +384,7 @@ impl App {
             hearing: None,
             failed: None,
             camera,
+            reach,
         });
         self.cmd(Command::ChangeShare(ShareOptions {
             source,
@@ -390,6 +395,7 @@ impl App {
             fps: self.settings.share_fps,
             quality: 70,
             camera,
+            reach: asked,
         }));
     }
 
@@ -405,6 +411,10 @@ impl App {
             audio: self.settings.share_audio,
             all_sound: self.settings.share_all_sound,
             voices: self.settings.share_voices,
+            reach: match &self.stage.sharing {
+                Some(s) => s.reach,
+                None => self.first_reach(),
+            },
             with_camera: match &self.stage.sharing {
                 Some(s) => s.camera.is_some(),
                 None => self.settings.share_camera,
@@ -608,12 +618,22 @@ impl App {
                             &picker.cameras,
                         );
                     }
-                    if can_voice {
+                    let v = self.view.as_ref();
+                    let aimed = v.filter(|v| v.reaches.is_some());
+                    if let Some(v) = aimed {
+                        super::reach::choice(ui, v, &mut picker.reach);
+                    }
+                    let reach = aimed.map(|_| picker.reach);
+                    // Réservé au canal, personne n'écoute d'ailleurs.
+                    if can_voice
+                        && reach != Some(Reach::Channel)
+                        && let Some(v) = v
+                    {
                         form::toggle(
                             ui,
                             &mut wanted,
                             tr("Partager les voix de mon canal"),
-                            tr("Ceux qui regardent d'un autre canal vous entendent"),
+                            super::reach::voices_hint(v, reach),
                         );
                     }
                     let s = &mut self.settings;
@@ -700,6 +720,7 @@ impl App {
             self.settings.camera_size = picker.size;
             self.settings.save();
             self.set_share_voices(picker.voices);
+            let asked = self.reach_here(picker.reach);
             let camera = picker
                 .camera
                 .filter(|_| picker.with_camera && picker.tab != 2)
@@ -716,6 +737,7 @@ impl App {
                 hearing: None,
                 failed: None,
                 camera,
+                reach: picker.reach,
             };
             let opts = ShareOptions {
                 source,
@@ -726,12 +748,17 @@ impl App {
                 fps: self.settings.share_fps,
                 quality: 70,
                 camera,
+                reach: asked,
             };
             // Le partage a pu s'arrêter pendant le choix : on en démarre un.
             if self.view.as_ref().is_some_and(|v| v.sharing) {
+                self.set_share_reach(picker.reach);
                 self.stage.next_sharing = Some(sharing);
                 self.cmd(Command::ChangeShare(opts));
             } else {
+                if asked.is_some() {
+                    self.keep_reach(picker.reach);
+                }
                 self.stage.sharing = Some(sharing);
                 self.cmd(Command::StartShare(opts));
             }
