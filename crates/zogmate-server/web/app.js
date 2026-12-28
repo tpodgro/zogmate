@@ -76,6 +76,7 @@ const roleOrder = () => {
 const THEMES = [['zogmate', tr('Sombre')], ['clair', tr('Clair')], ['systeme', tr('Comme ton appareil')]];
 
 const S = {
+  carriers: new Set(), // ceux qui, on me l'a dit, emportent ma voix avec leur partage
   ws: null, token: '', me: 0, identity: '', closing: false, serverName: '',
   channels: new Map(), clients: new Map(), perms: {},
   // Discussions : « s » pour Global, « c12 » pour un canal, « d3 » pour une personne.
@@ -422,7 +423,9 @@ const alerting = (kind) => S.settings.alerts !== false && alertChoice(kind);
 const shownAlerts = () => [...$('toasts').children].filter((t) => t.dataset.alert);
 // `who` : une nouvelle alerte remplace celle du même évènement pour la même personne.
 function alertOf(kind, who, text, opts = {}) {
-  if (!alerting(kind)) return;
+  if (alerting(kind)) showAlert(kind, who, text, opts);
+}
+function showAlert(kind, who, text, opts = {}) {
   dropAlert(kind, who);
   for (const old of shownAlerts().slice(0, 1 - MOST_ALERTS)) old.remove();
   const t = toast(text, { icon: ALERTS[kind][0], wait: true, ...opts });
@@ -430,6 +433,8 @@ function alertOf(kind, who, text, opts = {}) {
 }
 function dropAlerts(stale) { for (const t of shownAlerts()) if (stale(t.dataset)) t.remove(); }
 const dropAlert = (kind, who) => dropAlerts((d) => d.alert === kind && d.who === String(who));
+// Une alerte qui mène à un partage d'écran, s'il est encore là.
+const toShare = (id) => ({ go: () => { const u = S.clients.get(id); if (u && u.sharing && mayWatch(u.channel)) watch(u.id); } });
 // Une alerte qui mène à un message, tant qu'on ne l'a pas lu.
 const toMessage = (tab, id) => ({ tab, message: id, go: () => (id ? goTo(id) : selectTab(tab)) });
 
@@ -1020,7 +1025,7 @@ function onControl(m) {
       }
       if (old && !old.sharing && v.sharing && v.channel === myChannel() && v.id !== S.me) {
         beep('share');
-        alertOf('share', v.id, tr`${v.nickname} partage son écran`, { go: () => { const u = S.clients.get(v.id); if (u && u.sharing && mayWatch(u.channel)) watch(u.id); } });
+        alertOf('share', v.id, tr`${v.nickname} partage son écran`, toShare(v.id));
         sys(here(), tr`${v.nickname} partage son écran : clique sur « ÉCRAN » à côté de son nom pour regarder`);
       }
       renderAll(); break;
@@ -1176,6 +1181,7 @@ function onControl(m) {
       break;
     }
   }
+  tellCarriers();
 }
 
 function noteFriend(c, add = false) {
@@ -1241,7 +1247,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.guards = null; S.entryPowers = new Map(); S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.staff = null;
-  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null;
+  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
   dropAlerts(() => true); // chacun a un nouvel identifiant
@@ -4922,13 +4928,6 @@ function renderVoiceStatus() {
     line.append(icon('micOff', 16, 'gold'), el('span', 'grow', why));
     box.append(line);
   }
-  // Un stream emporte aussi ma voix ailleurs : il faut le savoir.
-  const carrier = [...(S.voiced || [])].map((id) => S.clients.get(id)).find((c) => c && c.sharing && c.id !== S.me && c.channel === myChannel());
-  if (carrier) {
-    const line = el('div', 'vs-line');
-    line.append(icon('people', 16, 'accent'), el('span', 'grow', tr`Les spectateurs de ${carrier.nickname} t'entendent aussi.`));
-    box.append(line);
-  }
   const ch = S.listening.get(S.me);
   if (ch) {
     const c = S.channels.get(ch);
@@ -5511,7 +5510,8 @@ async function openCalibration() {
 function renderButtons() {
   const micBtn = $('btn-mic'), deaf = $('btn-deaf');
   setIcon(micBtn, S.muted ? 'micOff' : 'mic', 20);
-  micBtn.title = withShortcut(S.muted ? tr('Réactiver le micro') : tr('Couper le micro'), 'mute');
+  // L'alerte est passée : le micro le rappelle à qui le survole.
+  micBtn.title = [withShortcut(S.muted ? tr('Réactiver le micro') : tr('Couper le micro'), 'mute'), ...[...S.carriers].map(carriedBy)].join('\n');
   micBtn.classList.toggle('off', S.muted);
   setIcon(deaf, S.deafened ? 'headsetOff' : 'headset', 20);
   deaf.title = withShortcut(S.deafened ? tr('Réactiver le son') : S.deafMutes ? tr('Couper le son (et le micro)') : tr('Couper le son'), 'deafen');
@@ -6424,6 +6424,18 @@ setInterval(() => {
 // Dans mon canal, chacun sait que sa voix part avec le partage de quelqu'un.
 // Mon partage emporte les voix de mon canal, sauf si je l'ai refusé.
 const carries = () => S.settings.shareRoom !== false;
+// Un stream emporte aussi ma voix ailleurs : on me le dit, même sans alertes. La
+// bulle prend la place de celle du partage, et part avec lui.
+const carriedBy = (id) => tr`Les spectateurs de ${nick(id)} t'entendent aussi.`;
+function tellCarriers() {
+  const old = S.carriers;
+  const now = new Set([...(S.voiced || [])].filter((id) => { const c = S.clients.get(id); return c && c.sharing && id !== S.me && c.channel === myChannel(); }));
+  if (now.size === old.size && [...now].every((id) => old.has(id))) return;
+  S.carriers = now;
+  for (const id of old) if (!now.has(id)) dropAlert('share', id);
+  for (const id of now) if (!old.has(id)) showAlert('share', id, carriedBy(id), toShare(id));
+  renderButtons();
+}
 function tellVoiced(c) {
   if (c && c.sharing && c.id !== S.me && c.channel === myChannel()) sys(here(), tr`Le partage de ${c.nickname} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs`);
 }

@@ -320,7 +320,11 @@ impl App {
                 (tr("Afficher qui parle dans OBS"), finder::OBS)
             }
             (_, "Installer les mises à jour dès qu'elles arrivent") if !store => return None,
-            (UPDATES, label) if store && !label.starts_with("Installer les") => return None,
+            (
+                UPDATES,
+                "Installer les mises à jour dès qu'elles arrivent" | "Vérifier maintenant",
+            ) if store => there(true, ""),
+            (UPDATES, _) if store => return None,
             (_, "L'installer automatiquement") if !self.updates.installed() => return None,
             _ => there(true, ""),
         })

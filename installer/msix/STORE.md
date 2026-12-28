@@ -37,7 +37,11 @@ sans avertissement SmartScreen. L'inscription est gratuite pour un particulier.
   (`zogmate-server.exe`) reste dans l'installeur du site.
 - Pas de règle de pare-feu ajoutée à l'installation : Windows pose la question
   la première fois que vous hébergez.
-- Les mises à jour passent par le Store.
+- Les mises à jour passent par le Store, mais se lancent depuis Zogmate : il les
+  télécharge, prévient, puis Windows le ferme, le remplace et le rouvre. Le Store
+  ne les propose qu'une fois la soumission validée, parfois quelques heures après.
+  Pour l'essayer, il faut deux versions publiées de suite : la mise à jour est
+  faite par la version déjà installée, pas par la nouvelle.
 - Les réglages et l'identité sont rangés dans l'espace de l'application
   Store : ils ne sont pas partagés avec une installation faite par le site.
   Pour passer de l'une à l'autre, utilisez Réglages, Mes appareils (code
@@ -134,7 +138,7 @@ note, réponds comme ci-dessus.
 **What's new in this version**
 
 > WHO BLEW IT?: a new game for 4 to 12 players. A Blower hides among the flames of a mountain lodge and puts them out: talk, vote and unmask them.
-> SEASON: from January 4, challenges earn stars that unlock Sparks and exclusive items. Free, nothing to buy.
+> SEASON: challenges earn stars that unlock Sparks and exclusive items. Free, nothing to buy.
 > POKER: cash games and rebuys with Sparks, hand history, rules at hand. Sparks can't be bought or turned into money.
 > GAMES: each has its own look and sounds, and you can react with an emoji.
 > SETTINGS: search any setting by name.
@@ -211,7 +215,7 @@ open source, team chat
 **Nouveautés de cette version**
 
 > QUI A SOUFFLÉ ? : un nouveau jeu, de 4 à 12 joueurs. Un Souffleur se cache parmi les flammes d'un refuge de montagne et les éteint : parlez, votez, démasquez-le.
-> LA SAISON : dès le 4 janvier, des défis donnent des étoiles, qui débloquent des Sparks et des objets exclusifs. C'est gratuit, il n'y a rien à acheter.
+> LA SAISON : des défis donnent des étoiles, qui débloquent des Sparks et des objets exclusifs. C'est gratuit, il n'y a rien à acheter.
 > LE POKER : cashgame et recave en Sparks, historique des mains, règles sous la main. Les Sparks ne s'achètent pas et ne se changent pas en argent.
 > LES JEUX : chacun a son style et ses bruitages, et tu peux réagir d'un émoji.
 > LES RÉGLAGES : cherche n'importe quel réglage par son nom.

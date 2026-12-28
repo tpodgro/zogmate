@@ -381,8 +381,10 @@ complémentaires* puis *Exécuter quand même*.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour
-  repousser, puis se met à jour et se relance. La version du Microsoft Store est
-  mise à jour par le Store.
+  repousser, puis se met à jour et se relance. La version du Microsoft Store
+  fait pareil, par le Store. Si Windows refuse de le faire tout seul (mises à jour
+  automatiques coupées dans le Store, connexion limitée), un bandeau propose
+  « Mettre à jour », sans quitter Zogmate.
 - **Depuis un navigateur** : tes amis rejoignent le serveur sans rien installer, à
   l'adresse `https://adresse-du-serveur:9987`, avec la même interface. Sur
   téléphone, la voix passe d'abord, et une barre en bas garde sous le pouce le
