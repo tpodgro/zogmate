@@ -151,6 +151,8 @@ pub struct Settings {
     pub share_fps: u32,
     /// Mode étiré : pas de bandes noires autour d'un jeu en 4/3.
     pub share_stretched: bool,
+    /// Pendant que je partage mon écran, mon solde de Sparks ne s'affiche nulle part.
+    pub share_hides_sparks: bool,
     /// Masquer l'aperçu de mon propre partage (il n'est alors plus calculé).
     pub hide_share_preview: bool,
     /// Partager le son avec l'écran (dernier choix).
@@ -380,6 +382,7 @@ impl Default for Settings {
             share_height: 1080,
             share_fps: 15,
             share_stretched: false,
+            share_hides_sparks: false,
             hide_share_preview: false,
             share_audio: true,
             share_all_sound: false,

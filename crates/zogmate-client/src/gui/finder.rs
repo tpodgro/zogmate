@@ -83,6 +83,7 @@ pub const SPOTS: &[Spot] = &[
     inside(VOICE, ADVANCED, "Qualité de la voix", "débit kbit bitrate opus"),
     at(SCREEN, "Partager aussi le son", "audio stream"),
     at(SCREEN, "Étirer l'image", "4/3 bandes noires stretched black bars"),
+    at(SCREEN, "Cacher mon solde de Sparks", "masquer stream points hide balance"),
     inside(SCREEN, QUALITY, "Résolution", "qualité 720p 1080p native quality"),
     inside(SCREEN, QUALITY, "Images par seconde", "fps fluide qualité ips smooth quality"),
     at(OVERLAY, "Afficher l'overlay", "en jeu superposition ingame"),

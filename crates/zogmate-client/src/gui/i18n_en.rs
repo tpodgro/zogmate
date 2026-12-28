@@ -138,6 +138,16 @@ pub static EN: &[(&str, &str)] = &[
     ("Native", "Native"),
     ("Images par seconde", "Frames per second"),
     ("Étirer l'image", "Stretch the picture"),
+    ("Cacher mon solde de Sparks", "Hide my Sparks balance"),
+    (
+        "Il disparaît de Zogmate tant que tu partages ton écran",
+        "Zogmate stops showing it while you share your screen",
+    ),
+    ("Ton solde est caché pendant ton partage.", "Your balance is hidden while you share."),
+    (
+        "Un jeton vaut un Spark : tu repars avec tes jetons quand tu veux.",
+        "One chip is worth one Spark: you leave with your chips whenever you like.",
+    ),
     (
         "Un jeu en 4/3 remplit l'image, sans bandes noires",
         "A 4:3 game fills the picture, without black bars",

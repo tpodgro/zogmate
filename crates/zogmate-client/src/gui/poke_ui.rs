@@ -124,6 +124,7 @@ impl App {
                 tr("Pour en gagner, réactive-les dans Réglages, Sparks.").into()
             }
             (Some(_), None) => tr("Je demande ton solde…").into(),
+            _ if self.sparks_veiled() => tr(sparks::VEILED).into(),
             (Some(p), Some(b)) if b < p => tf!("Il t'en manque {}.", p - b),
             (Some(_), Some(b)) => tf!("Tu en as {}.", b),
         };

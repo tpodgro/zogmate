@@ -162,12 +162,17 @@ impl App {
             form::note(ui, tr("Tu as déjà le maximum de jetons pour cette table."));
             return;
         }
+        let veiled = self.sparks_veiled();
         if balance < least {
-            let text = tf!(
-                "Tu as {} Sparks, il t'en manque {}.",
-                balance,
-                least - balance
-            );
+            let text = if veiled {
+                tr(sparks::VEILED).to_string()
+            } else {
+                tf!(
+                    "Tu as {} Sparks, il t'en manque {}.",
+                    balance,
+                    least - balance
+                )
+            };
             form::note(ui, &text);
             return;
         }
@@ -194,10 +199,14 @@ impl App {
                 before: self.play.felt.brought,
             });
         }
-        let text = tf!(
-            "Tu as {} Sparks. Un jeton vaut un Spark : tu repars avec tes jetons quand tu veux.",
-            amount(balance)
-        );
+        let text = if veiled {
+            tr("Un jeton vaut un Spark : tu repars avec tes jetons quand tu veux.").to_string()
+        } else {
+            tf!(
+                "Tu as {} Sparks. Un jeton vaut un Spark : tu repars avec tes jetons quand tu veux.",
+                amount(balance)
+            )
+        };
         form::note(ui, &text);
         self.ui_sparks_message(ui);
     }

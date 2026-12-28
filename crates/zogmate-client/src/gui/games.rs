@@ -1165,6 +1165,7 @@ impl App {
         if stake > 0 && !paid {
             let coin = self.coin();
             let balance = self.sparks_balance();
+            let veiled = self.sparks_veiled();
             let label = tf!("Miser {} Sparks", stake);
             let enough = balance.is_some_and(|b| b >= stake) && sparks::live();
             let busy = self.sparks_busy() || self.play.wager.is_some();
@@ -1185,6 +1186,7 @@ impl App {
                 ui.painter().image(coin.id(), at, whole, Color32::WHITE);
                 let text = match balance {
                     None => tr("Active les Sparks dans les réglages pour miser.").to_string(),
+                    Some(_) if veiled => tr(sparks::VEILED).to_string(),
                     Some(b) if b < stake => tf!("Tu as {} Sparks, il t'en manque {}.", b, stake - b),
                     Some(b) => tf!("Tu as {} Sparks. Le dernier en jeu emporte tout, et chacun retrouve sa mise si la partie n'a pas lieu.", b),
                 };
