@@ -108,7 +108,10 @@ impl App {
         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
         let (outside, away) = (self.alerts_go_out(), !self.focused);
         let full = self.settings.alerts_full;
-        let hidden = outside && (front::exclusive() || !full && front::busy());
+        // Quand l'explorateur de Windows est bloqué, elles attendent aussi : ouvrir leur
+        // fenêtre gèlerait Zogmate avec lui.
+        let hidden =
+            outside && (front::shell_stuck() || front::exclusive() || !full && front::busy());
         for t in &mut self.toasts {
             // Les alertes et les Sparks gagnés attendent qu'on puisse les voir. Sur
             // un deuxième écran, on les voit : sans bulles au dehors, elles passent.

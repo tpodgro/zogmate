@@ -201,8 +201,103 @@ pub fn exclusive() -> bool {
 #[cfg(windows)]
 fn state() -> Option<i32> {
     use windows_sys::Win32::UI::Shell::SHQueryUserNotificationState;
-    let mut state = 0;
-    (unsafe { SHQueryUserNotificationState(&mut state) } == 0).then_some(state)
+    STATE.ask(|| {
+        let mut state = 0;
+        (unsafe { SHQueryUserNotificationState(&mut state) } == 0).then_some(state)
+    })
+}
+
+#[cfg(windows)]
+static STATE: Asked = Asked::new();
+
+/// L'explorateur de Windows tarde-t-il à répondre ? Montrer une fenêtre sans bouton
+/// dans la barre des tâches l'attendrait sans limite.
+#[cfg(windows)]
+pub fn shell_stuck() -> bool {
+    state();
+    STATE.late()
+}
+
+#[cfg(not(windows))]
+pub fn shell_stuck() -> bool {
+    false
+}
+
+/// Une question à l'explorateur de Windows, posée sur un autre fil : il répond en
+/// quelques millisecondes, mais s'il est bloqué Windows l'attend 7 secondes à chaque
+/// fois, et la fenêtre de Zogmate gelait avec lui.
+#[cfg(any(windows, test))]
+struct Asked {
+    now: std::sync::Mutex<Answer>,
+    bell: std::sync::Condvar,
+}
+
+#[cfg(any(windows, test))]
+struct Answer {
+    last: Option<i32>,
+    at: Option<std::time::Instant>,
+    /// Quand la question a été posée, tant que la réponse n'est pas là.
+    asked: Option<std::time::Instant>,
+    /// La dernière réponse a trop tardé : rien ne dit qu'il est débloqué.
+    slow: bool,
+}
+
+#[cfg(any(windows, test))]
+impl Asked {
+    /// Une réponse sert pendant ce temps.
+    const FRESH: std::time::Duration = std::time::Duration::from_millis(100);
+    /// On n'attend jamais plus que ça, tous appels compris, avant de le dire bloqué.
+    const PATIENCE: std::time::Duration = std::time::Duration::from_millis(150);
+
+    const fn new() -> Self {
+        Self {
+            now: std::sync::Mutex::new(Answer {
+                last: None,
+                at: None,
+                asked: None,
+                slow: false,
+            }),
+            bell: std::sync::Condvar::new(),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Answer> {
+        self.now.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// La réponse, ou la dernière connue si celle-ci tarde.
+    fn ask(&'static self, question: fn() -> Option<i32>) -> Option<i32> {
+        let mut now = self.lock();
+        if now.at.is_some_and(|t| t.elapsed() < Self::FRESH) {
+            return now.last;
+        }
+        if now.asked.is_none() {
+            let thread = std::thread::Builder::new().name("zog-explorateur".into());
+            let asked = thread.spawn(move || {
+                let answer = question();
+                let mut now = self.lock();
+                (now.last, now.at) = (answer, Some(std::time::Instant::now()));
+                let asked = now.asked.take();
+                now.slow = asked.is_some_and(|t| t.elapsed() >= Self::PATIENCE);
+                self.bell.notify_all();
+            });
+            if asked.is_err() {
+                return now.last;
+            }
+            now.asked = Some(std::time::Instant::now());
+        }
+        let past = now.asked.map_or(Self::PATIENCE, |t| t.elapsed());
+        let left = Self::PATIENCE.saturating_sub(past);
+        let wait = self
+            .bell
+            .wait_timeout_while(now, left, |n| n.asked.is_some());
+        wait.unwrap_or_else(|e| e.into_inner()).0.last
+    }
+
+    fn late(&self) -> bool {
+        let now = self.lock();
+        now.slow || now.asked.is_some_and(|t| t.elapsed() >= Self::PATIENCE)
+    }
 }
 
 #[cfg(not(windows))]
@@ -239,6 +334,41 @@ pub fn title() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un explorateur bloqué ne bloque pas Zogmate, et sa réponse finit par servir.
+    #[test]
+    fn a_stuck_shell_does_not_freeze_us() {
+        use std::time::{Duration, Instant};
+        static QUICK: Asked = Asked::new();
+        let start = Instant::now();
+        while QUICK.ask(|| Some(3)) != Some(3) {
+            assert!(start.elapsed() < Duration::from_secs(20));
+        }
+        assert!(!QUICK.late());
+
+        static SLOW: Asked = Asked::new();
+        let slow = || {
+            std::thread::sleep(Duration::from_secs(2));
+            Some(5)
+        };
+        let start = Instant::now();
+        for _ in 0..100 {
+            assert_eq!(SLOW.ask(slow), None);
+        }
+        assert!(start.elapsed() < Duration::from_millis(1500));
+        assert!(SLOW.late());
+        while SLOW.lock().asked.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(SLOW.lock().last, Some(5));
+        // Une réponse si tardive ne dit pas qu'il est débloqué ; une rapide, si.
+        assert!(SLOW.late());
+        while SLOW.late() {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            SLOW.ask(|| Some(5));
+        }
+    }
 
     #[test]
     fn the_desktop_is_not_a_game() {
