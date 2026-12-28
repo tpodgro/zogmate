@@ -5760,6 +5760,7 @@ dependencies = [
  "wasapi",
  "webpki-roots 1.0.12",
  "windows",
+ "windows-collections",
  "windows-core",
  "windows-sys 0.59.0",
  "winresource",

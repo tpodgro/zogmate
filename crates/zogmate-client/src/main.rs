@@ -187,6 +187,7 @@ use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::net;
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session};
 use zogmate_client::sounds::Sound;
+use zogmate_client::update;
 use zogmate_proto::rights;
 use zogmate_proto::{
     BanInfo, Banner, ChannelExtra, ChannelId, ChannelInfo, ChatMessage, ChatTarget, ClientId,
@@ -227,6 +228,9 @@ fn main() -> eframe::Result {
     }
     report::start_log();
     twitch::forget_player();
+    if update::kind() == update::Kind::Store {
+        update::store::reopen_after_update();
+    }
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(WINDOW_TITLE)

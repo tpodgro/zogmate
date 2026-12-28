@@ -21,6 +21,8 @@ pub(super) enum Ask {
     Update,
     Thanks,
     Quit,
+    /// Windows ferme Zogmate pour le mettre à jour : rien à demander.
+    Leave,
 }
 
 /// Partagé avec le fil de l'icône.
@@ -70,6 +72,11 @@ impl Tray {
         self.shared.shown.load(Ordering::Relaxed) && self.window.known()
     }
 
+    /// La fenêtre de Zogmate, pour les dialogues que Windows ouvre devant elle.
+    pub fn handle(&self) -> isize {
+        self.window.handle()
+    }
+
     fn away(&self) -> bool {
         self.shared.away.load(Ordering::Relaxed)
     }
@@ -109,6 +116,10 @@ impl App {
                     self.thanks = true;
                 }
                 Ask::Quit => self.quit(ctx),
+                Ask::Leave => {
+                    self.remember_place();
+                    self.close_now(ctx);
+                }
             }
         }
         // Un appel ou un poke : le bouton revient clignoter dans la barre des
@@ -180,6 +191,9 @@ mod imp {
         }
         pub fn known(&self) -> bool {
             false
+        }
+        pub fn handle(&self) -> isize {
+            0
         }
         pub fn away(&self) {}
         pub fn back(&self) {}

@@ -24,6 +24,9 @@ const LAUNCHED: usize = 0x5A06;
 /// Plus long qu'aucun lien d'invitation.
 const LINK_MAX: usize = 4096;
 
+/// Temps laissé à Zogmate pour se fermer quand Windows le met à jour.
+const LEAVING: Duration = Duration::from_secs(5);
+
 const UPDATE: usize = 1;
 const THANKS: usize = 2;
 const QUIT: usize = 3;
@@ -62,6 +65,10 @@ impl Window {
 
     pub fn known(&self) -> bool {
         !self.0.is_null()
+    }
+
+    pub fn handle(&self) -> isize {
+        self.0 as isize
     }
 
     /// Réduit la fenêtre et retire son bouton de la barre des tâches.
@@ -233,6 +240,16 @@ unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
         },
         // L'installeur a besoin de remplacer l'application.
         WM_CLOSE => shared.ask(Ask::Quit),
+        // Windows (ou le Store) remplace l'application et lui demande de se
+        // fermer. La fenêtre, elle, se rangerait près de l'horloge : le fichier
+        // resterait occupé et la mise à jour échouerait. L'arrêt du PC, sans
+        // cette marque, garde le traitement par défaut.
+        WM_ENDSESSION if w != 0 && l as u32 & ENDSESSION_CLOSEAPP != 0 => {
+            shared.ask(Ask::Leave);
+            // Windows peut arrêter l'application dès la réponse : on la donne
+            // le plus tard possible. Le programme se termine pendant l'attente.
+            std::thread::sleep(LEAVING);
+        }
         WM_COPYDATA => {
             // SAFETY : Windows garde ces données en vie pendant le message.
             let invite = unsafe { received(l) };
@@ -338,4 +355,40 @@ unsafe fn received(l: LPARAM) -> Option<String> {
     // SAFETY : Windows a copié `cbData` octets à cette adresse.
     let bytes = unsafe { std::slice::from_raw_parts(data.lpData as *const u8, size) };
     String::from_utf8(bytes.to_vec()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Une mise à jour lancée depuis le Store ferme Zogmate pour de bon ; la
+    /// simple question de Windows, ou l'arrêt du PC, ne demande rien.
+    #[test]
+    fn leaves_when_windows_updates_the_app() {
+        let shared = Arc::new(Shared {
+            ctx: Default::default(),
+            asked: Default::default(),
+            shown: Default::default(),
+            away: Default::default(),
+        });
+        start(shared.clone());
+        let mut waited = 0;
+        while HOST.load(Ordering::Relaxed) == 0 && waited < 100 {
+            std::thread::sleep(Duration::from_millis(50));
+            waited += 1;
+        }
+        let hwnd = HOST.load(Ordering::Relaxed) as HWND;
+        assert!(!hwnd.is_null());
+        let update = ENDSESSION_CLOSEAPP as LPARAM;
+        // SAFETY : la fenêtre du fil lancé plus haut.
+        unsafe {
+            assert_eq!(SendMessageW(hwnd, WM_QUERYENDSESSION, 0, update), 1);
+            SendMessageW(hwnd, WM_ENDSESSION, 0, update);
+            SendMessageW(hwnd, WM_ENDSESSION, 1, 0);
+            assert!(shared.asked.lock().unwrap().is_empty());
+            SendMessageW(hwnd, WM_ENDSESSION, 1, update);
+        }
+        let asked = shared.asked.lock().unwrap();
+        assert!(matches!(asked[..], [Ask::Leave]));
+    }
 }

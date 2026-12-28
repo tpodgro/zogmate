@@ -16,37 +16,125 @@ use std::time::Duration;
 /// Mises à jour de la version du Microsoft Store.
 #[cfg(windows)]
 pub mod store {
+    use super::{CURRENT, newer};
     use anyhow::{Context, Result, bail};
-    use windows::Services::Store::{StoreContext, StorePackageUpdateState};
+    use std::ffi::c_void;
+    use windows::Services::Store::{
+        StoreContext, StorePackageUpdate, StorePackageUpdateResult, StorePackageUpdateState,
+    };
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::Shell::IInitializeWithWindow;
+    use windows::core::{AgileReference, Interface};
+    use windows_collections::IVectorView;
 
-    /// Télécharge en silence la nouvelle version, s'il y en a une, et renvoie
-    /// son numéro. Rien si l'utilisateur a coupé les mises à jour automatiques
-    /// du Store, ou si sa connexion est limitée.
-    pub fn download() -> Result<Option<String>> {
-        let store = StoreContext::GetDefault()?;
-        if !store.CanSilentlyDownloadStorePackageUpdates()? {
-            return Ok(None);
-        }
-        let updates = store.GetAppAndOptionalStorePackageUpdatesAsync()?.join()?;
-        if updates.Size()? == 0 {
-            return Ok(None);
-        }
-        let version = updates.GetAt(0)?.Package()?.Id()?.Version()?;
-        let done = store
-            .TrySilentDownloadStorePackageUpdatesAsync(&updates)?
-            .join()?;
-        if done.OverallState()? != StorePackageUpdateState::Completed {
-            return Ok(None);
-        }
-        Ok(Some(format!(
-            "{}.{}.{}",
-            version.Major, version.Minor, version.Build
-        )))
+    /// Une nouvelle version, telle que le Store la propose.
+    pub struct Offer {
+        /// Vide si le Store ne donne pas le numéro de la nouvelle version.
+        pub version: String,
+        updates: AgileReference<IVectorView<StorePackageUpdate>>,
     }
 
-    /// Installe ce qui a été téléchargé. Windows ferme l'application, puis la
-    /// rouvre : on ne revient ici qu'en cas d'échec.
-    pub fn install() -> Result<()> {
+    pub enum Found {
+        Nothing,
+        /// Téléchargée, prête à installer.
+        Downloaded(Offer),
+        /// Il faut l'accord de l'utilisateur, dans une fenêtre de Windows.
+        Waiting(Offer),
+    }
+
+    /// Cherche une nouvelle version. Avec `silent`, la télécharge aussi si le
+    /// Store le permet : pas quand ses mises à jour automatiques sont coupées,
+    /// ni sur une connexion limitée.
+    pub fn look(silent: bool) -> Result<Found> {
+        let store = StoreContext::GetDefault()?;
+        let updates = store.GetAppAndOptionalStorePackageUpdatesAsync()?.join()?;
+        if updates.Size()? == 0 {
+            return Ok(Found::Nothing);
+        }
+        let v = updates.GetAt(0)?.Package()?.Id()?.Version()?;
+        let version = format!("{}.{}.{}", v.Major, v.Minor, v.Build);
+        tracing::info!("Microsoft Store : mise à jour proposée ({version})");
+        let offer = Offer {
+            version: Some(version)
+                .filter(|v| newer(CURRENT, v))
+                .unwrap_or_default(),
+            updates: AgileReference::new(&updates)?,
+        };
+        if !silent {
+            return Ok(Found::Waiting(offer));
+        }
+        if !store.CanSilentlyDownloadStorePackageUpdates()? {
+            tracing::info!("Microsoft Store : téléchargement automatique refusé par Windows");
+            return Ok(Found::Waiting(offer));
+        }
+        let done = store
+            .TrySilentDownloadStorePackageUpdatesAsync(&updates)
+            .and_then(|wait| wait.join())
+            .and_then(|done| done.OverallState());
+        Ok(match done {
+            Ok(StorePackageUpdateState::Completed) => Found::Downloaded(offer),
+            other => {
+                tracing::warn!("Microsoft Store : téléchargement automatique : {other:?}");
+                Found::Waiting(offer)
+            }
+        })
+    }
+
+    /// Vrai si c'est installé, faux si l'utilisateur a refusé.
+    fn outcome(done: &StorePackageUpdateResult) -> Result<bool> {
+        match done.OverallState()? {
+            StorePackageUpdateState::Completed => Ok(true),
+            StorePackageUpdateState::Canceled => Ok(false),
+            state => {
+                tracing::warn!("Microsoft Store : installation : {state:?}");
+                bail!("le Microsoft Store n'a pas installé la mise à jour")
+            }
+        }
+    }
+
+    impl Offer {
+        /// Installe ce qui a été téléchargé. Windows ferme l'application, puis
+        /// la rouvre : on ne revient ici qu'en cas d'échec.
+        pub fn install(&self) -> Result<bool> {
+            let updates = self.updates.resolve()?;
+            let done = StoreContext::GetDefault()?
+                .TrySilentDownloadAndInstallStorePackageUpdatesAsync(&updates)?
+                .join()
+                .context("le Microsoft Store n'a pas installé la mise à jour")?;
+            outcome(&done)
+        }
+
+        /// Télécharge et installe, avec les fenêtres de Windows qui demandent
+        /// l'accord. À appeler sur le fil de `window` ; `done` reçoit la suite
+        /// sur un autre fil.
+        pub fn ask(
+            &self,
+            window: isize,
+            done: impl FnOnce(Result<bool>) + Send + 'static,
+        ) -> Result<()> {
+            let store = StoreContext::GetDefault()?;
+            // SAFETY : la fenêtre de l'application, sur son propre fil.
+            unsafe {
+                store
+                    .cast::<IInitializeWithWindow>()?
+                    .Initialize(HWND(window as *mut c_void))?;
+            }
+            let updates = self.updates.resolve()?;
+            store
+                .RequestDownloadAndInstallStorePackageUpdatesAsync(&updates)?
+                .when(move |result| {
+                    let result = result
+                        .context("le Microsoft Store n'a pas installé la mise à jour")
+                        .and_then(|r| outcome(&r));
+                    done(result);
+                })?;
+            Ok(())
+        }
+    }
+
+    /// Demande à Windows de rouvrir l'application s'il la ferme pour la mettre
+    /// à jour, même quand la mise à jour est lancée depuis le Store.
+    pub fn reopen_after_update() {
         use windows_sys::Win32::System::Recovery::{
             RESTART_NO_CRASH, RESTART_NO_HANG, RESTART_NO_REBOOT, RegisterApplicationRestart,
         };
@@ -57,28 +145,60 @@ pub mod store {
                 RESTART_NO_CRASH | RESTART_NO_HANG | RESTART_NO_REBOOT,
             );
         }
-        let store = StoreContext::GetDefault()?;
-        let updates = store.GetAppAndOptionalStorePackageUpdatesAsync()?.join()?;
-        let done = store
-            .TrySilentDownloadAndInstallStorePackageUpdatesAsync(&updates)?
-            .join()
-            .context("installation par le Microsoft Store")?;
-        if done.OverallState()? != StorePackageUpdateState::Completed {
-            bail!("le Microsoft Store n'a pas installé la mise à jour");
-        }
-        Ok(())
     }
 }
 
+/// Ailleurs que sous Windows, il n'y a pas de Store. En développement,
+/// `ZOGMATE_FAKE_STORE` (« pret » ou « accord ») montre ce qu'on y verrait ;
+/// l'installation échoue toujours.
 #[cfg(not(windows))]
 pub mod store {
-    pub fn download() -> anyhow::Result<Option<String>> {
-        Ok(None)
+    use anyhow::{Result, bail};
+
+    pub struct Offer {
+        pub version: String,
     }
-    pub fn install() -> anyhow::Result<()> {
-        Ok(())
+
+    pub enum Found {
+        Nothing,
+        Downloaded(Offer),
+        Waiting(Offer),
     }
+
+    pub fn look(_silent: bool) -> Result<Found> {
+        #[cfg(debug_assertions)]
+        if let Ok(fake) = std::env::var("ZOGMATE_FAKE_STORE") {
+            let offer = Offer {
+                version: "9.9.9".into(),
+            };
+            return Ok(match fake.as_str() {
+                "pret" if _silent => Found::Downloaded(offer),
+                _ => Found::Waiting(offer),
+            });
+        }
+        Ok(Found::Nothing)
+    }
+
+    impl Offer {
+        pub fn install(&self) -> Result<bool> {
+            bail!("le Microsoft Store n'a pas installé la mise à jour")
+        }
+
+        pub fn ask(
+            &self,
+            _window: isize,
+            done: impl FnOnce(Result<bool>) + Send + 'static,
+        ) -> Result<()> {
+            done(self.install());
+            Ok(())
+        }
+    }
+
+    pub fn reopen_after_update() {}
 }
+
+/// La fiche de Zogmate, ouverte directement dans l'application du Store.
+pub const STORE_PAGE: &str = "ms-windows-store://pdp/?ProductId=9PPCV5705M6T";
 
 /// Dernière version publiée du projet.
 const LATEST: &str = "https://api.github.com/repos/tpodgro/zogmate/releases/latest";
@@ -124,6 +244,10 @@ pub fn kind() -> Kind {
     #[cfg(debug_assertions)]
     if std::env::var_os("ZOGMATE_UPDATE_URL").is_some() {
         return Kind::Installed;
+    }
+    #[cfg(debug_assertions)]
+    if std::env::var_os("ZOGMATE_FAKE_STORE").is_some() {
+        return Kind::Store;
     }
     let Ok(exe) = std::env::current_exe() else {
         return Kind::Manual;
