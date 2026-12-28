@@ -4056,26 +4056,30 @@ function messageMenu(m, ev) {
   openMenu(ev, (menu) => menu.item(tr('Copier le message'), () => copy(m.text, tr('Message copié.')), { icon: 'copy' }));
 }
 // Outils au survol : réagir, modifier, copier le lien, épingler, supprimer.
-// Un seul bouton reste à côté du texte ; il se déplie quand on le vise, pour ne
-// jamais cacher un message ni le « Copier » d'un bloc de code (style.css).
+// Un seul bouton reste à côté du texte ; quand on le vise, il déplie une barre
+// au-dessus du message, qui n'en cache rien. Au téléphone, tout tient sur une
+// rangée sous le message (style.css).
 function messageTools(m) {
   if (!m.id) return null;
   const mine = m.from_identity && m.from_identity === S.identity;
   const dm = m.target !== 'Server' && m.target.Channel === undefined;
-  const tools = el('div', 'tools');
+  const tools = el('div', 'tools'), bar = el('div', 'tool-bar');
   const add = (name, tip, fn, cls = '') => {
     const b = el('button', cls); b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip);
     setIcon(b, name, 18);
     b.onclick = fn;
-    tools.append(b);
+    bar.append(b);
   };
   if (dm || mayHere(R.REACT)) {
     for (const q of QUICK_REACTIONS) {
       const b = el('button', 'react', q); b.type = 'button'; b.title = tr('Réagir');
       b.onclick = () => react(m.id, q);
-      tools.append(b);
+      bar.append(b);
     }
-    add('react', tr('Réagir avec un autre émoji'), (ev) => openPicker(ev, (menu) => buildEmojiPicker(menu, (e) => { closeMenu(); react(m.id, e); })));
+    add('react', tr('Réagir avec un autre émoji'), (ev) => {
+      openPicker(ev, (menu) => buildEmojiPicker(menu, (e) => { closeMenu(); react(m.id, e); }));
+      if (bar.popover) bar.hidePopover(); // sinon elle passe devant le sélecteur
+    });
   }
   if (mine && m.text && !S.cards.has(m.id) && !tabClosed() && !veiled(m.id)) add('edit', tr('Modifier mon message'), () => startEdit(m.id));
   if (S.tag && !dm) add('link', tr('Copier le lien du message'), () => copyLink(m.id));
@@ -4084,8 +4088,38 @@ function messageTools(m) {
     add(on ? 'pinOff' : 'pin', on ? tr('Détacher ce message') : tr('Épingler ce message'), () => send({ PinMessage: { id: m.id, pinned: !on } }));
   }
   if (mine || (!dm && mayHere(R.DELETE))) add('delete', mine ? tr('Supprimer mon message') : tr('Supprimer ce message (modération)'), () => keep.drop(m.id), 'danger');
-  if (tools.childElementCount) add('more', tr('Autres actions'), () => {}, 'unfold');
+  if (!bar.childElementCount) return tools;
+  const more = el('button', 'unfold'); more.type = 'button'; more.setAttribute('aria-label', tr('Autres actions'));
+  setIcon(more, 'more', 18);
+  tools.append(more, bar);
+  unfoldTools(tools, more, bar);
   return tools;
+}
+// La barre passe devant tout le reste : la discussion, qui défile, la couperait
+// au-dessus du premier message affiché.
+function unfoldTools(tools, more, bar) {
+  if (!bar.showPopover) return;
+  let timer = 0;
+  const list = $('messages');
+  const place = () => {
+    const top = Math.max(tools.parentElement.getBoundingClientRect().top, list.getBoundingClientRect().top);
+    bar.style.left = Math.max(4, more.getBoundingClientRect().right - bar.offsetWidth) + 'px';
+    bar.style.top = Math.max(4, top - bar.offsetHeight) + 'px';
+  };
+  const open = () => {
+    clearTimeout(timer);
+    if (document.documentElement.classList.contains('phone') || bar.matches(':popover-open')) return;
+    bar.popover = 'auto';
+    bar.showPopover();
+    place();
+    list.addEventListener('scroll', place); // une réaction ajoutée déplace le message
+  };
+  const close = () => { clearTimeout(timer); if (bar.popover) { bar.hidePopover(); bar.popover = null; } };
+  more.onclick = open;
+  tools.onpointerenter = (e) => { if (e.pointerType !== 'touch') open(); };
+  // Le temps d'aller du bouton à la barre en coupant par le message.
+  tools.onpointerleave = (e) => { if (e.pointerType !== 'touch') timer = setTimeout(close, 300); };
+  bar.ontoggle = (e) => { if (e.newState === 'closed') { list.removeEventListener('scroll', place); bar.popover = null; } };
 }
 function refreshTools() {
   for (const row of document.querySelectorAll('#messages .msg[data-id]')) {

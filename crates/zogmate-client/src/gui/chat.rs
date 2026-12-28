@@ -29,11 +29,30 @@ pub const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// il ne passe jamais sur le texte, ni sur le « Copier » d'un bloc de code.
 const TOOLS_GUTTER: f32 = 32.0;
 
+/// Outils affichés d'un message : son bouton, et la barre qu'il déplie.
+struct Tools {
+    message: u64,
+    button: egui::LayerId,
+    /// Calque de la barre dépliée, et le passage du bouton jusqu'à elle : elle
+    /// ne se replie pas quand la souris coupe par la première ligne.
+    bar: Option<(egui::LayerId, egui::Rect)>,
+}
+
+impl Tools {
+    /// La souris, sur le calque `top`, vise-t-elle ces outils ?
+    fn aimed(&self, pos: egui::Pos2, top: Option<egui::LayerId>, chat: egui::LayerId) -> bool {
+        top == Some(self.button)
+            || self.bar.is_some_and(|(bar, way)| {
+                top == Some(bar) || top.is_none_or(|l| l == chat) && way.contains(pos)
+            })
+    }
+}
+
 /// État du tchat propre à l'affichage.
 #[derive(Default)]
 pub struct ChatUi {
-    /// Message dont les outils sont affichés, et leur calque.
-    tools: Option<(u64, egui::LayerId)>,
+    /// Message dont les outils sont affichés, à l'image précédente.
+    tools: Option<Tools>,
     /// Message en cours de modification et son nouveau texte.
     editing: Option<(u64, String)>,
     /// Donner le focus au champ de modification à la prochaine image.
@@ -1486,8 +1505,8 @@ impl App {
             let on_tools = chat
                 .tools
                 .take()
-                .filter(|(_, layer)| top.is_some_and(|(_, l)| l == Some(*layer)))
-                .map(|(id, _)| id);
+                .filter(|t| top.is_some_and(|(pos, l)| t.aimed(pos, l, ui.layer_id())))
+                .map(|t| t.message);
             let mut hovered_msg: Option<(egui::Rect, &ChatMessage)> = None;
             // Le sélecteur de réaction ouvert garde les outils de son message.
             let held = self
@@ -1850,8 +1869,8 @@ impl App {
             });
             chat.menu.show(ui, clicked.map(|(_, m)| m.text.as_str()));
 
-            // Outils du message survolé : un seul bouton à côté du texte, qui se
-            // déplie quand on le vise. Rien pendant qu'on sélectionne du texte.
+            // Outils du message survolé : un seul bouton à côté du texte, qui
+            // déplie une barre au-dessus du message quand on le vise. Rien pendant qu'on sélectionne du texte.
             let tools = held_msg
                 .or(hovered_msg.filter(|_| ui.ctx().dragged_id().is_none()))
                 .filter(|(_, m)| chat.editing.as_ref().is_none_or(|(id, _)| *id != m.id));
@@ -1870,100 +1889,112 @@ impl App {
                 let y = (rect.top() + 10.0)
                     .max(view.top() + 14.0)
                     .min(view.bottom() - 14.0);
-                // Le cadre ajoute sa marge à droite du bouton.
-                let right = rect.right() + if unfolded { 2.0 } else { -2.0 };
-                // Une zone par jeu de boutons : chacune garde sa largeur, et le
-                // bouton visé ne bouge pas quand les autres apparaissent.
-                let buttons = (unfolded, can_edit, can_link, can_pin, can_delete);
-                let area = egui::Area::new(egui::Id::new(("msg_tools", buttons)))
+                let button = egui::Area::new(egui::Id::new("msg_more"))
                     .order(egui::Order::Middle)
                     .pivot(egui::Align2::RIGHT_CENTER)
-                    .fixed_pos(egui::pos2(right, y))
-                    .show(ui.ctx(), |ui| {
-                        if !unfolded {
-                            more_button(ui, 22.0, false);
-                            return;
-                        }
-                        egui::Frame::new()
-                            .fill(p.panel)
-                            .stroke(egui::Stroke::new(1.0_f32, p.line))
-                            .corner_radius(9)
-                            .inner_margin(3)
-                            .show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 1.0;
-                                    for q in QUICK_REACTIONS {
-                                        if emoji::emoji_button(ui, q, 18.0, tr("Réagir")) {
-                                            msg_actions.push(Action::React(m.id, q.to_string()));
+                    .fixed_pos(egui::pos2(rect.right() - 2.0, y))
+                    .show(ui.ctx(), |ui| more_button(ui, 22.0, unfolded));
+                // Posée sur le haut du message, ou de ce qu'on en voit : elle
+                // n'en cache rien. Une zone par jeu de boutons : chacune garde
+                // sa taille.
+                let foot = rect.top().max(view.top());
+                let buttons = (can_edit, can_link, can_pin, can_delete);
+                let bar = unfolded.then(|| {
+                    egui::Area::new(egui::Id::new(("msg_tools", buttons)))
+                        .order(egui::Order::Middle)
+                        .pivot(egui::Align2::RIGHT_BOTTOM)
+                        .fixed_pos(egui::pos2(rect.right() - 2.0, foot))
+                        .show(ui.ctx(), |ui| {
+                            egui::Frame::new()
+                                .fill(p.panel)
+                                .stroke(egui::Stroke::new(1.0_f32, p.line))
+                                .corner_radius(9)
+                                .inner_margin(3)
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 1.0;
+                                        for q in QUICK_REACTIONS {
+                                            if emoji::emoji_button(ui, q, 18.0, tr("Réagir")) {
+                                                msg_actions
+                                                    .push(Action::React(m.id, q.to_string()));
+                                            }
                                         }
-                                    }
-                                    if let Some(e) = emoji::picker_button(
-                                        ui,
-                                        &mut self.extras.react_picker,
-                                        &self.settings.recent_emojis,
-                                        icons::REACT,
-                                        tr("Réagir avec un autre émoji"),
-                                        egui::vec2(28.0, 28.0),
-                                    ) {
-                                        msg_actions.push(Action::React(m.id, e.to_string()));
-                                    }
-                                    if self.extras.react_picker.is_open() {
-                                        react_open = Some(m.id);
-                                    }
-                                    if can_edit
-                                        && icons::button(
+                                        if let Some(e) = emoji::picker_button(
                                             ui,
-                                            icons::EDIT,
-                                            tr("Modifier mon message"),
-                                        )
-                                        .clicked()
-                                    {
-                                        start_edit = Some((m.id, m.text.clone()));
-                                    }
-                                    if can_link
-                                        && icons::button(
-                                            ui,
-                                            icons::LINK,
-                                            tr("Copier le lien du message"),
-                                        )
-                                        .clicked()
-                                    {
-                                        msg_actions.push(Action::CopyLink(m.id));
-                                    }
-                                    if can_pin {
-                                        let on =
-                                            pins.is_some_and(|l| l.iter().any(|x| x.id == m.id));
-                                        let (icon, tip) = if on {
-                                            (icons::PIN_OFF, tr("Détacher ce message"))
-                                        } else {
-                                            (icons::PIN, tr("Épingler ce message"))
-                                        };
-                                        if icons::button(ui, icon, tip).clicked() {
-                                            msg_actions.push(Action::Pin(m.id, !on));
+                                            &mut self.extras.react_picker,
+                                            &self.settings.recent_emojis,
+                                            icons::REACT,
+                                            tr("Réagir avec un autre émoji"),
+                                            egui::vec2(28.0, 28.0),
+                                        ) {
+                                            msg_actions.push(Action::React(m.id, e.to_string()));
                                         }
-                                    }
-                                    if can_delete
-                                        && icons::button_with(
-                                            ui,
-                                            icons::DELETE,
-                                            if mine {
-                                                tr("Supprimer mon message")
+                                        if self.extras.react_picker.is_open() {
+                                            react_open = Some(m.id);
+                                        }
+                                        if can_edit
+                                            && icons::button(
+                                                ui,
+                                                icons::EDIT,
+                                                tr("Modifier mon message"),
+                                            )
+                                            .clicked()
+                                        {
+                                            start_edit = Some((m.id, m.text.clone()));
+                                        }
+                                        if can_link
+                                            && icons::button(
+                                                ui,
+                                                icons::LINK,
+                                                tr("Copier le lien du message"),
+                                            )
+                                            .clicked()
+                                        {
+                                            msg_actions.push(Action::CopyLink(m.id));
+                                        }
+                                        if can_pin {
+                                            let on = pins
+                                                .is_some_and(|l| l.iter().any(|x| x.id == m.id));
+                                            let (icon, tip) = if on {
+                                                (icons::PIN_OFF, tr("Détacher ce message"))
                                             } else {
-                                                tr("Supprimer ce message (modération)")
-                                            },
-                                            28.0,
-                                            Some(p.red),
-                                            false,
-                                        )
-                                        .clicked()
-                                    {
-                                        msg_actions.push(Action::DeleteMessage(m.id));
-                                    }
-                                    more_button(ui, 28.0, true);
+                                                (icons::PIN, tr("Épingler ce message"))
+                                            };
+                                            if icons::button(ui, icon, tip).clicked() {
+                                                msg_actions.push(Action::Pin(m.id, !on));
+                                            }
+                                        }
+                                        if can_delete
+                                            && icons::button_with(
+                                                ui,
+                                                icons::DELETE,
+                                                if mine {
+                                                    tr("Supprimer mon message")
+                                                } else {
+                                                    tr("Supprimer ce message (modération)")
+                                                },
+                                                28.0,
+                                                Some(p.red),
+                                                false,
+                                            )
+                                            .clicked()
+                                        {
+                                            msg_actions.push(Action::DeleteMessage(m.id));
+                                        }
+                                    });
                                 });
-                            });
-                    });
-                chat.tools = Some((m.id, area.response.layer_id));
+                        })
+                        .response
+                });
+                chat.tools = Some(Tools {
+                    message: m.id,
+                    button: button.response.layer_id,
+                    bar: bar.map(|r| {
+                        let end = button.response.rect.right_bottom();
+                        let way = egui::Rect::from_min_max(egui::pos2(r.rect.left(), foot), end);
+                        (r.layer_id, way)
+                    }),
+                });
             }
         }
 
