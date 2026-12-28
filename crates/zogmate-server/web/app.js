@@ -834,6 +834,9 @@ const textOnly = (id) => !!(S.extras.get(id) || {}).text_only;
 const reads = (id) => id === myChannel() || S.opened.includes(id);
 const canPin = () => mayHere(R.PIN);
 
+// Ce que dit le canal d'une personne qui quitte le serveur.
+const goneText = (name, reason) => /^(expulsé|banni) par /.test(reason) ? tr`${name} a été ${td(reason)}` : tr`${name} est parti (${td(reason)})`;
+
 function sys(key, text) {
   if (!S.chats.has(key)) S.chats.set(key, []);
   const line = { sys: text };
@@ -968,7 +971,7 @@ function onControl(m) {
       if (c) {
         departed(c);
         dropAlert('share', v.id);
-        if (c.channel === myChannel() && v.id !== S.me && !isBot(c)) { beep('leave'); alertOf('leave', v.id, tr`${c.nickname} a quitté le canal`); sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
+        if (c.channel === myChannel() && v.id !== S.me && !isBot(c)) { beep('leave'); alertOf('leave', v.id, tr`${c.nickname} a quitté le canal`); sys(here(), goneText(c.nickname, v.reason)); }
         if (S.dms.includes('d' + v.id)) sys('d' + v.id, tr`${c.nickname} s'est déconnecté`);
       }
       S.friendRequests = S.friendRequests.filter((id) => id !== v.id);
@@ -982,6 +985,8 @@ function onControl(m) {
       const c = S.clients.get(v.id);
       if (!c) break;
       const mine = myChannel(), old = c.channel;
+      const by = S.movedBy && S.movedBy.client === v.id ? S.movedBy.by : null;
+      S.movedBy = null;
       departed(c); arrived(v.id);
       c.channel = v.channel;
       applyVolumes();
@@ -999,10 +1004,32 @@ function onControl(m) {
         if (phone()) showTree(false);
         beep('moved');
       } else if (isBot(c)) { /* montré dans aucun canal : rien à annoncer */ }
-      else if (v.channel === mine) { beep('join'); const text = tr`${c.nickname} a rejoint le canal`; alertOf('join', c.id, text); sys(here(), text); }
-      else if (old === mine) { beep('leave'); const text = tr`${c.nickname} a quitté le canal`; alertOf('leave', c.id, text); sys(here(), text); }
+      else if (v.channel === mine) {
+        beep('join');
+        const text = by === null ? tr`${c.nickname} a rejoint le canal` : by ? tr`${c.nickname} a été déplacé ici par ${by}` : tr`${c.nickname} a été déplacé ici`;
+        alertOf('join', c.id, text); sys(here(), text);
+      }
+      else if (old === mine) {
+        beep('leave');
+        const to = S.channels.get(v.channel)?.name || '';
+        const text = by === null ? tr`${c.nickname} a quitté le canal` : by ? tr`${c.nickname} a été déplacé vers « ${to} » par ${by}` : tr`${c.nickname} a été déplacé vers « ${to} »`;
+        alertOf('leave', c.id, text); sys(here(), text);
+      }
       if (S.wall.includes(v.id) && !mayWatch(v.channel)) unwatch(v.id);
       renderAll(); if (v.id === S.me) renderChat(); break;
+    }
+    case 'MovedBy': {
+      if (v.client !== S.me) { S.movedBy = v; break; }
+      const from = S.channels.get(v.from)?.name, to = S.channels.get(myChannel())?.name || '';
+      const text = from ? tr`${v.by} t'a déplacé de « ${from} » vers « ${to} »` : tr`${v.by} t'a déplacé vers « ${to} »`;
+      sys(here(), text); toast(text); break;
+    }
+    case 'MuzzledBy': {
+      const name = S.clients.get(v.client)?.nickname || '?';
+      sys(here(), v.on
+        ? v.by ? tr`${name} a été rendu muet par ${v.by}` : tr`${name} a été rendu muet`
+        : v.by ? tr`${v.by} a rendu la parole à ${name}` : tr`${name} a retrouvé la parole`);
+      break;
     }
     case 'ClientState': {
       const c = S.clients.get(v.id);

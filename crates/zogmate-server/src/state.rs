@@ -230,6 +230,8 @@ const V34: u32 = 34;
 const V35: u32 = 35;
 /// Protocole des bots et des chuchotements réglés canal par canal.
 const V36: u32 = 36;
+/// Protocole qui dit qui a déplacé quelqu'un ou l'a rendu muet.
+const V37: u32 = 37;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -966,7 +968,7 @@ impl Server {
             }
         }
         for id in out {
-            let _ = self.join_locked(st, id, default, None, true);
+            let _ = self.join_locked(st, id, default, None, true, None);
         }
         for id in shares {
             Self::stop_share_locked(st, id);
@@ -1409,6 +1411,17 @@ impl Server {
                     format!("{by} t'a rendu la parole.")
                 };
                 Self::send_to(t, &ServerMsg::Notice { message });
+                let here = t.info.channel;
+                let near = st
+                    .clients
+                    .values()
+                    .filter(|c| c.protocol >= V37 && c.info.channel == here && c.info.id != target);
+                for c in near {
+                    let by = (st.clients.get(&actor)).map(|a| Self::name_for(&st, c, a));
+                    let by = by.unwrap_or_default();
+                    let client = target;
+                    Self::send_to(c, &ServerMsg::MuzzledBy { client, by, on });
+                }
             }
         }
         Ok(())
@@ -2316,9 +2329,10 @@ impl Server {
 
     pub fn join_channel(&self, id: ClientId, channel: ChannelId, password: Option<&str>) -> Res {
         let mut st = self.lock();
-        self.join_locked(&mut st, id, channel, password, false)
+        self.join_locked(&mut st, id, channel, password, false, None)
     }
 
+    /// `by` : celui qui l'y envoie, s'il n'y va pas de lui-même.
     fn join_locked(
         &self,
         st: &mut Inner,
@@ -2326,6 +2340,7 @@ impl Server {
         channel: ChannelId,
         password: Option<&str>,
         force: bool,
+        by: Option<ClientId>,
     ) -> Res {
         let Some(ch) = st.channels.get(&channel) else {
             return Err("canal inconnu".into());
@@ -2375,6 +2390,24 @@ impl Server {
             return Ok(());
         }
         let already_reading = client.reading.contains(&channel);
+        let by = by.filter(|b| *b != id);
+        let mover = by.and_then(|b| st.clients.get(&b));
+        if let Some(mover) = mover {
+            // Seulement à qui le voit partir et arriver : pour les autres, il
+            // se connecte ou se déconnecte.
+            let near = st.clients.values().filter(|c| {
+                c.info.id != id
+                    && (c.info.channel == old || c.info.channel == channel)
+                    && st.shows(c, old)
+                    && st.shows(c, channel)
+            });
+            for c in near {
+                let by = Self::name_for(st, c, mover);
+                Self::send_moved_by(c, id, old, by);
+            }
+        }
+        // Lui sait toujours qui l'a déplacé.
+        let mover = mover.map(|m| m.info.nickname.clone());
         if let Some(c) = st.clients.get_mut(&id) {
             c.info.channel = channel;
             c.unlocked.insert(channel);
@@ -2404,8 +2437,27 @@ impl Server {
                 Self::send_to(c, &m);
             }
         }
+        // Après l'historique, qui remplace ce que le canal affichait.
+        if let (Some(c), Some(by)) = (st.clients.get(&id), mover) {
+            Self::send_moved_by(c, id, old, by);
+        }
         Self::cleanup_channel_locked(st, old);
         Ok(())
+    }
+
+    fn send_moved_by(c: &Client, client: ClientId, from: ChannelId, by: String) {
+        if c.protocol >= V37 {
+            Self::send_to(c, &ServerMsg::MovedBy { client, from, by });
+        }
+    }
+
+    /// Le pseudo de `who` tel qu'on peut le dire à `c` : vide s'il ne le voit pas.
+    fn name_for(st: &Inner, c: &Client, who: &Client) -> String {
+        if st.meets(c, who) {
+            who.info.nickname.clone()
+        } else {
+            String::new()
+        }
     }
 
     pub fn create_channel(
@@ -2575,7 +2627,7 @@ impl Server {
             Self::save_layout_locked(&mut st);
         } else {
             // Le créateur rejoint directement son canal temporaire.
-            self.join_locked(&mut st, id, new_id, None, true)?;
+            self.join_locked(&mut st, id, new_id, None, true, None)?;
         }
         Ok(())
     }
@@ -2617,7 +2669,7 @@ impl Server {
             c.info.permanent = true;
         }
         for m in members {
-            let _ = self.join_locked(&mut st, m, default, None, true);
+            let _ = self.join_locked(&mut st, m, default, None, true, Some(id));
         }
         let key = Self::channel_key(&st, channel);
         // Une sauvegarde peut ramener ce canal : ses fichiers attendent un peu.
@@ -3503,7 +3555,7 @@ impl Server {
                 .map(|c| c.info.id)
                 .collect();
             for m in members {
-                let _ = self.join_locked(&mut st, m, default, None, true);
+                let _ = self.join_locked(&mut st, m, default, None, true, Some(actor));
             }
             Self::check_listeners_locked(&mut st);
             Self::broadcast_locked(&st, &Self::open_channels_msg(&st));
@@ -3868,7 +3920,7 @@ impl Server {
         let name = st.channels[&afk].info.name.clone();
         for id in idle {
             if st.clients.get(&id).is_some_and(|c| c.info.channel != afk)
-                && self.join_locked(&mut st, id, afk, None, true).is_ok()
+                && self.join_locked(&mut st, id, afk, None, true, None).is_ok()
                 && let Some(c) = st.clients.get(&id)
             {
                 Self::send_to(
@@ -4476,7 +4528,7 @@ impl Server {
         let mut st = self.lock();
         if actor == target {
             // Se déplacer soi-même, c'est rejoindre le canal.
-            return self.join_locked(&mut st, actor, channel, None, false);
+            return self.join_locked(&mut st, actor, channel, None, false, None);
         }
         // Dans son canal, un administrateur de canal fait sortir qui il veut,
         // sauf un autre administrateur.
@@ -4505,7 +4557,7 @@ impl Server {
                 return Err("ce canal demande un mot de passe : entre-le d'abord".into());
             }
         }
-        self.join_locked(&mut st, target, channel, None, true)
+        self.join_locked(&mut st, target, channel, None, true, Some(actor))
     }
 
     pub fn set_role(&self, actor: ClientId, target: ClientId, role: Role) -> Res {

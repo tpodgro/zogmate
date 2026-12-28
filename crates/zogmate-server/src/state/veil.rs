@@ -425,7 +425,7 @@ impl Server {
         let still = st.admitted(channel);
         let default = st.default_channel;
         for id in before.into_iter().filter(|id| !still.contains(id)) {
-            let _ = self.join_locked(st, id, default, None, true);
+            let _ = self.join_locked(st, id, default, None, true, None);
         }
     }
 
