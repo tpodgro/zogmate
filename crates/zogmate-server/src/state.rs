@@ -331,7 +331,7 @@ struct Channel {
     no_whispers: bool,
     /// Canal où vont les personnes inactives.
     afk: bool,
-    /// Administrateurs du canal, invités, exclus, et droits changés ici.
+    /// Administrateurs du canal, invités, et droits changés ici.
     access: Access,
     /// Identités qui ont donné le mot de passe actuel, ou étaient là quand il a
     /// été posé : on ne le leur redemande pas après une coupure.
@@ -361,20 +361,10 @@ impl Channel {
         if c.info.role == Role::Admin || self.access.is_welcome(&c.info.identity) {
             return true;
         }
-        if self.shuts_out(c) {
-            return false;
-        }
         match &self.lock {
             Some(keys) => keys.contains(&c.key) || self.bypassed(c, rights::NO_LOCK),
             None => c.may(rights::ENTER),
         }
-    }
-
-    /// Est-il exclu de ce canal, lui en particulier ?
-    fn shuts_out(&self, c: &Client) -> bool {
-        c.info.role != Role::Admin
-            && !self.access.is_welcome(&c.info.identity)
-            && self.access.is_banned(&c.info.identity)
     }
 
     /// Peut-il entrer sans donner le mot de passe ?
@@ -460,6 +450,17 @@ impl Inner {
     }
 
     /// Vérifie que cette personne peut régler ce canal.
+    /// Qui règle un canal en fait sortir qui il veut, sauf un administrateur.
+    fn may_oust(&self, actor: ClientId, target: &Client) -> bool {
+        let here = target.info.channel;
+        target.info.role != Role::Admin
+            && self.check_manager(actor, here).is_ok()
+            && !self
+                .channels
+                .get(&here)
+                .is_some_and(|ch| ch.access.is_admin(&target.info.identity))
+    }
+
     fn check_manager(&self, id: ClientId, channel: ChannelId) -> Res {
         let ch = self.channels.get(&channel).ok_or("canal inconnu")?;
         if self.clients.get(&id).is_some_and(|c| ch.managed_by(c)) {
@@ -482,7 +483,6 @@ fn short_pin(mut m: ChatMessage) -> ChatMessage {
 const NO_SERVER: &str = "ton rôle ne peut pas modifier le serveur";
 const NO_LINKS: &str = "ton rôle ne permet pas d'envoyer de lien ici";
 const NO_TEXT: &str = "les messages sont désactivés dans ce canal";
-const EXCLUDED: &str = "tu es exclu de ce canal";
 const LOCKED: &str = "ce canal est verrouillé : tu n'as pas le droit d'y entrer";
 
 pub struct Server {
@@ -573,7 +573,11 @@ impl Server {
                         no_voice: ch.no_voice,
                         no_whispers: ch.no_whispers,
                         afk: ch.afk,
-                        access: ch.access.clone(),
+                        // Avant, une exclusion durait : on oublie celles qui restent.
+                        access: Access {
+                            banned: Vec::new(),
+                            ..ch.access.clone()
+                        },
                         known: ch.known.clone(),
                     },
                 );
@@ -1005,36 +1009,14 @@ impl Server {
         self.enforce_locked(st);
     }
 
-    /// Arrête les lectures, écoutes et partages qui ne sont plus permis, et
-    /// fait sortir ceux qui viennent d'être exclus d'un canal. Les autres
-    /// restent où ils sont.
+    /// Arrête les lectures, écoutes et partages qui ne sont plus permis.
+    /// Personne ne change de canal.
     fn enforce_locked(&self, st: &mut Inner) {
-        let default = st.default_channel;
-        let mut out = Vec::new();
         let mut shares = Vec::new();
         for c in st.clients.values() {
-            let admin = c.info.role == Role::Admin;
-            let here = st.channels.get(&c.info.channel);
-            if !admin
-                && c.info.channel != default
-                && here.is_some_and(|ch| ch.access.is_banned(&c.info.identity))
-            {
-                out.push(c.info.id);
-            }
             if c.share.is_some() && st.rights_in(c, c.info.channel) & rights::SHARE == 0 {
                 shares.push(c.info.id);
             }
-        }
-        for id in out {
-            if let Some(c) = st.clients.get(&id) {
-                Self::send_to(
-                    c,
-                    &ServerMsg::Error {
-                        message: EXCLUDED.into(),
-                    },
-                );
-            }
-            let _ = self.join_locked(st, id, default, None, true, None);
         }
         for id in shares {
             Self::stop_share_locked(st, id);
@@ -1368,14 +1350,18 @@ impl Server {
         )
     }
 
-    /// Règle les administrateurs, les invités, les exclus et les droits d'un canal.
+    /// Règle les administrateurs, les invités et les droits d'un canal.
+    ///
+    /// Une application d'avant y met aussi des personnes exclues. Exclure ne
+    /// dure pas : elles sortent une fois, et rien n'en est retenu.
     pub fn set_channel_access(&self, actor: ClientId, wanted: ChannelAccess) -> Res {
         let channel = wanted.channel;
         let mut access = wanted.access;
         let mut st = self.lock();
         st.check_manager(actor, channel)?;
+        let expelled = std::mem::take(&mut access.banned);
         access.sanitize(|k| k <= Role::Moderator as RoleKey || st.store.custom_role(k).is_some());
-        if channel == st.default_channel && !access.banned.is_empty() {
+        if channel == st.default_channel && !expelled.is_empty() {
             return Err("personne ne peut être exclu du canal d'accueil".into());
         }
         let mine = st
@@ -1385,6 +1371,13 @@ impl Server {
         let Some(ch) = st.channels.get_mut(&channel) else {
             return Ok(());
         };
+        // Ces applications retirent de ses invités celui qu'elles excluent.
+        for p in ch.access.guests.iter() {
+            let id = &p.identity;
+            if expelled.iter().any(|e| e.identity == *id) && !access.is_welcome(id) {
+                access.guests.push(p.clone());
+            }
+        }
         // On n'accorde pas chez soi un droit qu'on n'a pas.
         let before = |key| {
             let rule = ch.access.rules.iter().find(|r| r.role == key);
@@ -1398,20 +1391,11 @@ impl Server {
             return Err("tu n'as pas ce droit : tu ne peux pas l'accorder".into());
         }
         if ch.access == access {
+            self.expel_locked(&mut st, actor, channel, &expelled);
             return Ok(());
         }
         let inside = Self::private_guests_locked(&st, channel);
         if let Some(ch) = st.channels.get_mut(&channel) {
-            // De quoi retrouver, après coup, qui a exclu qui.
-            for (now, before, what) in [
-                (&access, &ch.access, "exclu du canal"),
-                (&ch.access, &access, "exclusion du canal levée"),
-            ] {
-                for p in now.banned.iter().filter(|p| !before.is_banned(&p.identity)) {
-                    let (tag, name) = (zogmate_proto::tag_of(&p.identity), &ch.info.name);
-                    tracing::info!(client = actor, canal = %name, personne = %tag, "{what}");
-                }
-            }
             ch.access = access;
         }
         self.keep_manager_locked(&mut st, actor, channel);
@@ -1421,7 +1405,32 @@ impl Server {
         if st.channels.get(&channel).is_some_and(|c| c.info.permanent) {
             Self::save_layout_locked(&mut st);
         }
+        self.expel_locked(&mut st, actor, channel, &expelled);
         Ok(())
+    }
+
+    /// Fait sortir ces personnes du canal, une fois : elles peuvent y revenir.
+    fn expel_locked(
+        &self,
+        st: &mut Inner,
+        actor: ClientId,
+        channel: ChannelId,
+        people: &[rights::Person],
+    ) {
+        let home = st.default_channel;
+        let out: Vec<ClientId> = st
+            .clients
+            .values()
+            .filter(|c| {
+                c.info.channel == channel
+                    && people.iter().any(|p| p.identity == c.info.identity)
+                    && st.may_oust(actor, c)
+            })
+            .map(|c| c.info.id)
+            .collect();
+        for id in out {
+            let _ = self.join_locked(st, id, home, None, true, Some(actor));
+        }
     }
 
     /// Celui qui règle un canal ne s'enferme pas dehors : s'il vient de perdre
@@ -1435,7 +1444,6 @@ impl Server {
         };
         if let Some(ch) = st.channels.get_mut(&channel) {
             ch.access.guests.retain(|p| p.identity != me.identity);
-            ch.access.banned.retain(|p| p.identity != me.identity);
             ch.access.admins.push(me);
         }
     }
@@ -2453,9 +2461,7 @@ impl Server {
             let inside = st.clients.get(&id).map(|c| c.info.channel) == Some(channel);
             let home = channel == st.default_channel;
             if !inside && !home && !lets_in {
-                let me = st.clients.get(&id);
-                let out = me.is_some_and(|c| ch.shuts_out(c) && st.shows(c, channel));
-                return Err(if out { EXCLUDED } else { LOCKED }.into());
+                return Err(LOCKED.into());
             }
             if needs_password {
                 Self::check_channel_password(st, id, channel, password)?;
@@ -4693,20 +4699,11 @@ impl Server {
             // Se déplacer soi-même, c'est rejoindre le canal.
             return self.join_locked(&mut st, actor, channel, None, false, None);
         }
-        // Dans son canal, un administrateur de canal fait sortir qui il veut,
-        // sauf un autre administrateur.
-        let here = st
-            .clients
-            .get(&target)
-            .and_then(|t| Some((t, st.channels.get(&t.info.channel)?)));
         let ousted = channel == st.default_channel
-            && here.is_some_and(|(t, ch)| {
-                st.clients
-                    .get(&actor)
-                    .is_some_and(|a| ch.access.is_admin(&a.info.identity))
-                    && t.info.role != Role::Admin
-                    && !ch.access.is_admin(&t.info.identity)
-            });
+            && st
+                .clients
+                .get(&target)
+                .is_some_and(|t| st.may_oust(actor, t));
         if !ousted {
             self.check_power(&st, actor, target, |p| (p.move_users, p.move_power))?;
         }
@@ -4719,14 +4716,6 @@ impl Server {
             if !ch.trusts(a) {
                 return Err("ce canal demande un mot de passe : entre-le d'abord".into());
             }
-        }
-        // Amené là malgré son exclusion, il en ressortirait tout seul au premier
-        // réglage changé.
-        let shut = |t: &Client| st.channels.get(&channel).is_some_and(|ch| ch.shuts_out(t));
-        if channel != st.default_channel && st.clients.get(&target).is_some_and(shut) {
-            return Err(
-                "cette personne est exclue de ce canal : retire-la d'abord des personnes exclues, dans ses réglages".into(),
-            );
         }
         self.join_locked(&mut st, target, channel, None, true, Some(actor))
     }

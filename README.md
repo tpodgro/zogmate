@@ -935,7 +935,7 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - Une application ou un serveur plus anciens que la 0.17 ne se connectent plus : il
   faut les mettre à jour. Entre deux versions acceptées, chacune ne montre que ce que
   l'autre comprend.
-- Les droits précis, les canaux privés avec invités et exclus, les
+- Les droits précis, les canaux privés avec invités, les
   administrateurs de canal et « Rendre muet » demandent un serveur 0.18 ou plus
   récent.
 - Rendre un canal privé invisible demande un serveur 0.29 ou plus récent. Une

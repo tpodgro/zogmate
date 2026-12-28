@@ -1134,9 +1134,6 @@ fn access_summary(v: &ServerView, channel: ChannelId) -> String {
         if !a.guests.is_empty() {
             facts.push(tf!("{} invité(s)", a.guests.len()));
         }
-        if !a.banned.is_empty() {
-            facts.push(tf!("{} exclu(s)", a.banned.len()));
-        }
         if !a.rules.is_empty() {
             facts.push(tr("droits modifiés").into());
         }
@@ -1883,18 +1880,6 @@ impl App {
                 );
             });
             form::note(ui, &overriders(v, *guard));
-        }
-        if v.fine() && !home {
-            ui.add_space(8.0);
-            ui.label(bold(tr("Personnes exclues"), 14.5));
-            person_list(
-                ui,
-                v,
-                &mut now.access.banned,
-                &from,
-                tr("Exclure"),
-                tr("Une personne exclue n'entre jamais, même avec le mot de passe"),
-            );
         }
     }
 }

@@ -6709,7 +6709,7 @@ fn channel_menu(ui: &mut egui::Ui, v: &ServerView, c: &ClientInfo, actions: &mut
         return;
     };
     let boss = v.is_boss(channel, &c.identity);
-    let home = v.is_home(channel);
+    let home = v.home().filter(|h| *h != channel);
     if c.id == v.me || c.role == Role::Admin {
         return;
     }
@@ -6717,7 +6717,7 @@ fn channel_menu(ui: &mut egui::Ui, v: &ServerView, c: &ClientInfo, actions: &mut
     let set =
         |change: &dyn Fn(&mut zogmate_proto::rights::Access, zogmate_proto::rights::Person)| {
             let mut access = v.access(channel).cloned().unwrap_or_default();
-            for list in [&mut access.admins, &mut access.guests, &mut access.banned] {
+            for list in [&mut access.admins, &mut access.guests] {
                 list.retain(|p| p.identity != c.identity);
             }
             let person = zogmate_proto::rights::Person {
@@ -6742,19 +6742,19 @@ fn channel_menu(ui: &mut egui::Ui, v: &ServerView, c: &ClientInfo, actions: &mut
         }));
         ui.close();
     }
-    if !home
+    if let Some(home) = home
         && !boss
         && icons::danger(
             ui,
-            icons::BLOCK,
+            icons::LEAVE,
             &tf!("Exclure de « {} »", v.channel_name(channel)),
         )
         .on_hover_text(tr(
-            "La personne sort et ne peut plus revenir, même modérateur, tant qu'elle reste dans les « Personnes exclues » des réglages du canal",
+            "La personne sort du canal, une fois : elle peut y revenir",
         ))
-            .clicked()
+        .clicked()
     {
-        actions.push(set(&|a, p| a.banned.push(p)));
+        actions.push(Action::Move(c.id, home));
         ui.close();
     }
 }

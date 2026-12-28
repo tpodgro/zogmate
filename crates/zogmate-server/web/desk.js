@@ -607,7 +607,6 @@ function accessSummary(c) {
   if (c.has_password) facts.push(tr('mot de passe'));
   if (a && a.admins.length) facts.push(tr`administré par ${a.admins.map((p) => p.name).join(', ')}`);
   if (a && a.guests.length) facts.push(tr`${a.guests.length} invité${a.guests.length > 1 ? 's' : ''}`);
-  if (a && a.banned.length) facts.push(tr`${a.banned.length} exclu${a.banned.length > 1 ? 's' : ''}`);
   if (a && a.rules.length) facts.push(tr('droits modifiés'));
   return facts.join(' · ');
 }
@@ -741,10 +740,6 @@ const CHANNEL_PAGES = {
       const p = deskGroup(box, tr('Force et protection')), note = el('div', 'muted small desk-note', overriders(now.guard));
       deskSlide(p, tr('Protection du canal'), tr("Force d'entrée à dépasser pour ignorer le verrou, le mot de passe ou la limite"), now.guard, [0, 100], '', (v) => { now.guard = v; note.textContent = overriders(v); });
       box.append(note);
-    }
-    if (fine() && !home) {
-      box.append(el('h3', '', tr('Personnes exclues')));
-      deskPersons(box, now.access.banned, tr('Exclure'), tr("Une personne exclue n'entre jamais, même avec le mot de passe"));
     }
   },
   rights(box, now, d) {

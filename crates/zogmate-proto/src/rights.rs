@@ -155,7 +155,8 @@ pub struct Access {
     pub admins: Vec<Person>,
     /// Entrent toujours, malgré le verrou, le mot de passe et le nombre de places.
     pub guests: Vec<Person>,
-    /// N'entrent jamais.
+    /// N'entrent jamais, sur un serveur d'avant la 0.32.6. Depuis, exclure fait
+    /// sortir une fois, et le serveur vide cette liste.
     pub banned: Vec<Person>,
     pub rules: Vec<RoleRule>,
 }

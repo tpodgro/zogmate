@@ -140,7 +140,11 @@ impl ServerView {
 
     /// Le canal où l'on arrive en se connectant.
     pub fn is_home(&self, channel: ChannelId) -> bool {
-        self.channels.keys().find(|c| !self.text_only(**c)) == Some(&channel)
+        self.home() == Some(channel)
+    }
+
+    pub fn home(&self) -> Option<ChannelId> {
+        self.channels.keys().copied().find(|c| !self.text_only(*c))
     }
 
     pub fn quiet(&self, channel: ChannelId) -> bool {

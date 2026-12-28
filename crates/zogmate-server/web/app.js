@@ -772,7 +772,8 @@ function mayAssign(key) {
   const guard = (k) => (roleStyle(k) || {}).protection || 0;
   return fine() && may(R.ROLES) && key !== 2 && !(rightsOf(key) & ~rightsOf(myKey())) && guard(key) <= guard(myKey());
 }
-const isHome = (id) => [...S.channels.keys()].sort((a, b) => a - b).find((c) => !textOnly(c)) === id;
+const homeChannel = () => [...S.channels.keys()].sort((a, b) => a - b).find((c) => !textOnly(c));
+const isHome = (id) => homeChannel() === id;
 const myKey = () => { const me = S.clients.get(S.me); return me ? keyOf(me) : 0; };
 // Règles d'un canal : verrou (les rôles qui passent) et « Ne pas déranger ».
 const lockOf = (id) => (S.channelRules.get(id) || {}).lock || null;
@@ -2013,13 +2014,14 @@ function channelItems(m, u) {
   if (!fine() || !managesChannel(id) || u.id === S.me || u.role === 'Admin') return;
   const change = (list) => {
     const access = JSON.parse(JSON.stringify(S.access.get(id) || NO_ACCESS));
-    for (const k of ['admins', 'guests', 'banned']) access[k] = access[k].filter((p) => p.identity !== u.identity);
+    for (const k of ['admins', 'guests']) access[k] = access[k].filter((p) => p.identity !== u.identity);
     if (list) access[list].push({ identity: u.identity, name: u.nickname });
     send({ SetChannelAccess: { channel: id, access } });
   };
   m.sep();
   m.item(tr('Administrateur de ce canal'), () => change(boss ? '' : 'admins'), { icon: 'crown', checked: boss }).title = tr('Règle ce canal et choisit qui y entre, sans aucun droit sur le reste du serveur');
-  if (!boss && !isHome(id)) m.item(tr`Exclure de « ${channelName(id)} »`, () => change('banned'), { icon: 'block', cls: 'danger' }).title = tr("La personne sort et ne peut plus revenir, même modérateur, tant qu'elle reste dans les « Personnes exclues » des réglages du canal");
+  const home = homeChannel();
+  if (!boss && home !== id) m.item(tr`Exclure de « ${channelName(id)} »`, () => send({ Move: { client: u.id, channel: home } }), { icon: 'leave', cls: 'danger' }).title = tr('La personne sort du canal, une fois : elle peut y revenir');
 }
 const blocks = (u, what) => !!(u && (S.blocked[u.identity] || {})[what]);
 function setBlock(identity, name, change) {
