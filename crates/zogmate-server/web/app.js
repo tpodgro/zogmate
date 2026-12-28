@@ -5774,6 +5774,27 @@ function duration(secs) {
   if (secs < 86400) return tr`${Math.floor(secs / 3600)} h ${String(Math.floor((secs % 3600) / 60)).padStart(2, '0')}`;
   return tr`${Math.floor(secs / 86400)} j ${Math.floor((secs % 86400) / 3600)} h`;
 }
+// Ce que sait faire un bot. Une ligne « !commande Pseudo : ce qu'elle fait »
+// devient un bouton, qui écrit la commande dans le tchat.
+function botAbout(body, about) {
+  for (const line of about.split('\n').map((l) => l.trim()).filter(Boolean)) {
+    if (!/^[!/][\p{L}\p{N}]/u.test(line)) { const p = el('div', 'profile-about'); linkify(p, line); body.append(p); continue; }
+    const cut = line.indexOf(' : '), command = cut < 0 ? line : line.slice(0, cut).trim(), what = cut < 0 ? '' : line.slice(cut + 3).trim();
+    const b = el('button', 'bot-command'); b.type = 'button';
+    b.append(el('span', 'strong clip', command));
+    if (what) b.append(el('span', 'muted small', what));
+    b.title = tr("Clique pour l'écrire dans le tchat");
+    b.onclick = () => { closeCard(); typeCommand(command); };
+    body.append(b);
+  }
+}
+function typeCommand(command) {
+  const input = $('chat-input'), [name, more] = command.split(/\s+/);
+  // Un message commencé n'est pas perdu, sauf une autre commande.
+  if (!input.value.trim() || /^[!/]/.test(input.value)) { input.value = more ? name + ' ' : name; input.oninput(); }
+  if (phone()) showTree(false); else if (!S.centred) openPanel('chat');
+  input.focus();
+}
 // Flamme, nom, rôle, texte, présence et gestes utiles.
 function profileView(identity, fallback) {
   const u = personHere(identity), name = u ? u.nickname : fallback, me = u && u.id === S.me;
@@ -5801,7 +5822,9 @@ function profileView(identity, fallback) {
   const who = el('div', 'profile-name strong clip', name); who.style.color = nameColor(name, lookOf(identity));
   body.append(top, who, el('div', 'muted small', '#' + tagOf(identity)));
   const about = (S.profiles.get(identity) || {}).about;
-  if (about) { const p = el('div', 'profile-about'); linkify(p, about); body.append(p); }
+  const bot = S.botIds.has(identity);
+  if (bot) botAbout(body, about || '');
+  else if (about) { const p = el('div', 'profile-about'); linkify(p, about); body.append(p); }
   const channel = twitchOf(identity);
   if (channel && u && onTwitch(u)) {
     const b = el('button', 'twitch-watch with-icon'); b.append(icon('live', 16), tr('Regarder son stream Twitch'));
@@ -5814,9 +5837,9 @@ function profileView(identity, fallback) {
   const fact = (glyph, text) => { const l = el('div', 'fact'); l.append(icon(glyph, 15), el('span', 'clip', text)); body.append(l); };
   view.append(band, body);
   if (!u) { fact('power', tr('Pas connecté en ce moment')); return view; }
-  // Un bot n'est montré dans aucun canal, et ne parle pas.
-  if (!isBot(u)) fact('volume', channelName(u.channel));
-  const s = S.presence.get(u.id);
+  // Un bot n'est montré dans aucun canal, et sa présence ne dit rien.
+  if (!bot) fact('volume', channelName(u.channel));
+  const s = !bot && S.presence.get(u.id);
   if (s) {
     const since = s.connected + Math.floor((Date.now() - s.at) / 1000);
     fact('power', since < 60 ? tr('Vient de se connecter') : tr`Connecté depuis ${duration(since)}`);
@@ -5829,7 +5852,7 @@ function profileView(identity, fallback) {
     b.onclick = () => { closeCard(); openSettings('profile'); };
     row.append(b);
   } else {
-    if (!isBot(u)) {
+    if (!bot) {
       const slide = volumeRow(u), vol = slide.querySelector('input');
       vol.onchange = () => vol.blur();
       body.append(slide);
@@ -5837,7 +5860,7 @@ function profileView(identity, fallback) {
     const talk = el('button', 'primary with-icon'); talk.append(icon('mail', 16), tr('Message'));
     talk.onclick = () => { closeCard(); openDm(u.id); };
     row.append(talk);
-    if (S.perms.poke) {
+    if (S.perms.poke && !bot) {
       const b = el('button', 'with-icon'); b.append(icon('poke', 16), tr('Poke'));
       b.disabled = !!noPoke(u); b.title = noPoke(u);
       b.onclick = () => { closeCard(); pokeDialog(u); };

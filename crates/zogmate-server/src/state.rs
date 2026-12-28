@@ -3539,10 +3539,15 @@ impl Server {
             return Ok(());
         };
         Self::take_chat_token(c)?;
+        let max = if c.bot {
+            zogmate_proto::MAX_BOT_ABOUT
+        } else {
+            zogmate_proto::MAX_ABOUT
+        };
         let profile = Profile {
             identity: c.info.identity.clone(),
             avatar,
-            about: zogmate_proto::clean_text(about, zogmate_proto::MAX_ABOUT),
+            about: zogmate_proto::clean_text(about, max),
         };
         if st.store.set_profile(profile.clone()) {
             Self::broadcast_locked(&st, &ServerMsg::Profiles(vec![profile]));

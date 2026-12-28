@@ -2804,6 +2804,10 @@ pub static EN: &[(&str, &str)] = &[
     ("Retenu", "Accepted"),
     ("Traité", "Completed"),
     ("BOT", "BOT"),
+    (
+        "Clique pour l'écrire dans le tchat",
+        "Click to write it in the chat",
+    ),
     ("Un programme, ajouté par un administrateur", "A program, added by an administrator"),
     ("Copier l'identifiant", "Copy ID"),
     ("Le numéro à donner à un bot", "The number to give to a bot"),

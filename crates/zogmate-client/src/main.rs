@@ -4337,6 +4337,14 @@ impl App {
                 self.open_dm(id, identity, name);
             }
             Action::WriteTo(identity) => self.write_to(&identity),
+            Action::Type(text) => {
+                // Un message commencé n'est pas perdu, sauf une autre commande.
+                if self.chat_input.trim().is_empty() || self.chat_input.starts_with(['!', '/']) {
+                    self.chat_input = text;
+                }
+                self.show_chat();
+                self.chat.write_focus = true;
+            }
             Action::Send(msg) => self.send(msg),
             Action::Watch(id) => self.tune(id, false),
             Action::WatchTwitch(id) => self.open_twitch(id),
@@ -5304,6 +5312,8 @@ enum Action {
     },
     DeleteChannel(ChannelId),
     OpenDm(ClientId),
+    /// Écrit ce texte dans la zone de saisie, sans l'envoyer.
+    Type(String),
     /// Écrire à un ami, qu'il soit là ou non (son identité).
     WriteTo(String),
     Watch(ClientId),

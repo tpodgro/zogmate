@@ -6049,13 +6049,14 @@ fn a_bot_answers_and_hears_only_its_share() {
         assert_eq!(event["place"], json!({ "member": bob.me }));
 
         // Sa fiche dit ce qu'il sait faire, à qui clique sur lui.
-        bot.ask(json!({ "type": "profile", "about": "!aide", "ref": "p" }))
+        let about = "!aide\n".repeat(100);
+        bot.ask(json!({ "type": "profile", "about": about, "ref": "p" }))
             .await;
         assert_eq!(bot.until("ok").await.0["ref"], "p");
         hear(&bob, "fiche du bot", |m| match m {
             ServerMsg::Profiles(p) => p
                 .iter()
-                .any(|p| p.identity == identity && p.about == "!aide")
+                .any(|p| p.identity == identity && p.about == about.trim())
                 .then_some(()),
             _ => None,
         });

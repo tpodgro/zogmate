@@ -185,6 +185,8 @@ pub const MAX_AVATAR_BYTES: u64 = 512 * 1024;
 /// Longueurs maximales d'un texte de profil et de la description d'un canal,
 /// en caractères.
 pub const MAX_ABOUT: usize = 190;
+/// Celui d'un bot contient la liste de ses commandes.
+pub const MAX_BOT_ABOUT: usize = 1000;
 pub const MAX_CHANNEL_ABOUT: usize = 2000;
 /// Nombre maximal de messages épinglés par canal.
 pub const MAX_PINS: usize = 50;

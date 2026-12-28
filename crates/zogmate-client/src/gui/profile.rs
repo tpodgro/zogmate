@@ -322,7 +322,10 @@ impl App {
                         .small(),
                 );
                 let about = v.profiles.get(identity).map_or("", |p| p.about.as_str());
-                if !about.is_empty() {
+                let bot = v.bot_ids.contains(identity);
+                if bot {
+                    bot_about(ui, about, actions);
+                } else if !about.is_empty() {
                     ui.add_space(3.0);
                     emoji::paragraph(ui, about, 13.5, p.text);
                 }
@@ -347,12 +350,11 @@ impl App {
                     fact(ui, icons::POWER, tr("Pas connecté en ce moment"));
                     return;
                 };
-                // Un bot n'est montré dans aucun canal, et ne parle pas.
-                let bot = v.is_bot(c);
+                // Un bot n'est montré dans aucun canal, et sa présence ne dit rien.
                 if !bot {
                     fact(ui, icons::VOLUME, &v.channel_name(c.channel));
                 }
-                if let Some(s) = v.presence.get(&c.id) {
+                if let Some(s) = v.presence.get(&c.id).filter(|_| !bot) {
                     let more = s.at.elapsed().as_secs();
                     let since = match s.connected + more {
                         0..60 => tr("Vient de se connecter").to_string(),
@@ -395,6 +397,9 @@ impl App {
                     .min_size(egui::vec2(0.0, 32.0));
                     if tinted(ui, true, p.accent, b).clicked() {
                         actions.push(Action::OpenDm(c.id));
+                    }
+                    if bot {
+                        return;
                     }
                     if v.may(rights::POKE) {
                         let b = egui::Button::new(icons::text_sized(
@@ -805,9 +810,104 @@ pub fn percent(value: &mut f32, max: f32) -> egui::Slider<'_> {
         })
 }
 
+/// Une ligne du texte d'un bot.
+#[derive(Debug, PartialEq)]
+enum BotLine<'a> {
+    /// « !commande Pseudo : ce qu'elle fait »
+    Command(&'a str, &'a str),
+    Text(&'a str),
+}
+
+fn bot_lines(about: &str) -> Vec<BotLine<'_>> {
+    let lines = about.lines().map(str::trim).filter(|l| !l.is_empty());
+    lines
+        .map(|line| {
+            let name = line.strip_prefix(['!', '/']);
+            if !name.is_some_and(|n| n.starts_with(char::is_alphanumeric)) {
+                return BotLine::Text(line);
+            }
+            let (command, what) = line.split_once(" : ").unwrap_or((line, ""));
+            BotLine::Command(command.trim(), what.trim())
+        })
+        .collect()
+}
+
+/// Ce qu'un clic sur une commande écrit : son nom, et une espace s'il reste
+/// quelque chose à préciser.
+fn typed(command: &str) -> String {
+    match command.split_once(char::is_whitespace) {
+        Some((name, _)) => format!("{name} "),
+        None => command.to_string(),
+    }
+}
+
+/// Ce que sait faire un bot : ses commandes, à écrire d'un clic.
+fn bot_about(ui: &mut egui::Ui, about: &str, actions: &mut Vec<Action>) {
+    let p = pal();
+    ui.add_space(3.0);
+    for (i, line) in bot_lines(about).into_iter().enumerate() {
+        let (command, what) = match line {
+            BotLine::Text(text) => {
+                emoji::paragraph(ui, text, 13.5, p.text);
+                continue;
+            }
+            BotLine::Command(command, what) => (command, what),
+        };
+        let tall = if what.is_empty() { 28.0 } else { 44.0 };
+        let size = egui::vec2(ui.available_width(), tall);
+        let (_, rect) = ui.allocate_space(size);
+        let r = ui.interact(rect, ui.id().with(("commande", i)), egui::Sense::click());
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, command));
+        let lit = r.hovered() || r.has_focus();
+        let fill = if lit { p.hover } else { p.panel };
+        ui.painter().rect_filled(rect, 9.0, fill);
+        let (left, room) = (rect.left() + 10.0, rect.width() - 20.0);
+        let y = if what.is_empty() {
+            rect.center().y
+        } else {
+            rect.top() + 14.5
+        };
+        let font = theme::bold_font(13.5);
+        emoji::paint_line(ui, egui::pos2(left, y), command, font, p.strong, room);
+        let font = egui::FontId::proportional(12.5);
+        let at = egui::pos2(left, rect.top() + 31.0);
+        emoji::paint_line(ui, at, what, font, p.dim, room);
+        let tip = tr("Clique pour l'écrire dans le tchat");
+        let tip = if what.is_empty() {
+            tip.to_string()
+        } else {
+            format!("{what}\n{tip}")
+        };
+        if emoji::tip(r, tip).clicked() {
+            actions.push(Action::Type(typed(command)));
+        }
+    }
+    ui.add_space(3.0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bot_lists_its_commands() {
+        let about = "Stats du club :\n!club : le classement\n\n!stats Pseudo : élo\n!aide\n!!";
+        assert_eq!(
+            bot_lines(about),
+            [
+                BotLine::Text("Stats du club :"),
+                BotLine::Command("!club", "le classement"),
+                BotLine::Command("!stats Pseudo", "élo"),
+                BotLine::Command("!aide", ""),
+                BotLine::Text("!!"),
+            ]
+        );
+        assert_eq!(
+            (typed("!club"), typed("!stats Pseudo")),
+            ("!club".into(), "!stats ".into())
+        );
+    }
+
     use zogmate_client::audio::TransmitMode;
 
     /// Un clic sur l'icône coupe la personne, le suivant lui rend son volume.

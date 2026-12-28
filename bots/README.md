@@ -40,8 +40,9 @@ S'il a fuité, « Nouveau jeton » rend l'ancien inutilisable.
   canal limité. Jusqu'à la 0.32.0, il apparaît, micro et son coupés, dans le canal
   d'arrivée ; `join` l'envoie ailleurs.
 - **Badge** : tout le monde voit « BOT » à côté de son nom.
-- **Fiche** : elle s'ouvre d'un clic sur le bot. `profile` y écrit un petit texte, par
-  exemple la liste de ses commandes.
+- **Fiche** : elle s'ouvre d'un clic sur le bot. `profile` y écrit un petit texte.
+  Une ligne `!commande Pseudo : ce qu'elle fait` y devient un bouton, qui écrit la
+  commande dans le tchat.
 - **Limites** : 6 messages d'affilée, puis un par seconde. 50 bots par serveur.
 
 ## Le protocole
@@ -119,7 +120,7 @@ Ajoute un `ref` de ton choix pour recevoir `ok`, ou pour savoir quelle demande a
 | `poke` | `member`, `text` |
 | `create_channel` | `name`, `parent`, `permanent` (sinon il disparaît une fois quitté) |
 | `delete_channel` | `channel` |
-| `profile` | `about` : le texte de sa fiche, 190 caractères au plus (serveur plus récent que la 0.32.0) |
+| `profile` | `about` : le texte de sa fiche, 1000 caractères au plus (190 en 0.32.1, absent avant) |
 
 ```json
 { "type": "send", "place": { "channel": 3 }, "text": "Bonjour !", "ref": 1 }
