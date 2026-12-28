@@ -8,7 +8,7 @@ use super::twitch;
 use super::{Action, DragUser, ServerView, can_move, chat, emoji, icons, profile, user_menu};
 use super::{blaze, motion};
 use eframe::egui::{self, Color32, FontFamily, FontId};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::Ordering;
 use zogmate_client::audio::Controls;
 use zogmate_proto::rights;
@@ -41,6 +41,38 @@ pub struct Tree<'a> {
     gone: Vec<Gone>,
     /// La place du fond du canal lu, dessiné sous toutes les lignes.
     back: egui::layers::ShapeIdx,
+    /// Canaux que j'ai repliés.
+    folded: HashSet<ChannelId>,
+}
+
+/// Ce qu'un canal replié cache, lui compris.
+#[derive(Default, Debug, PartialEq)]
+struct Tucked {
+    people: usize,
+    /// J'y suis.
+    mine: bool,
+    /// Du nouveau dans l'un de ses sous-canaux.
+    news: bool,
+}
+
+/// Un canal et tous ses sous-canaux, d'après le parent de chacun.
+fn family(
+    channels: impl Iterator<Item = (ChannelId, Option<ChannelId>)>,
+    root: ChannelId,
+) -> HashSet<ChannelId> {
+    let channels: Vec<_> = channels.collect();
+    let mut found = HashSet::from([root]);
+    loop {
+        let before = found.len();
+        for (id, parent) in &channels {
+            if parent.is_some_and(|p| found.contains(&p)) {
+                found.insert(*id);
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
 }
 
 /// Menu ouvert par le bouton « ⋯ » d'un canal.
@@ -69,7 +101,47 @@ impl<'a> Tree<'a> {
             aside: controls.aside(v.me),
             gone: fading(ui.ctx()),
             back: ui.painter().add(egui::Shape::Noop),
+            folded: HashSet::new(),
         }
+    }
+
+    /// Replie les canaux de ces chemins.
+    pub fn folding(mut self, paths: Option<&BTreeSet<String>>) -> Self {
+        if let Some(paths) = paths {
+            let ids = self.v.channels.keys().copied();
+            self.folded = ids
+                .filter(|&id| paths.contains(&self.v.channel_path(id)))
+                .collect();
+        }
+        self
+    }
+
+    fn tucked(&self, ch: ChannelId) -> Tucked {
+        let v = self.v;
+        let inside = family(v.channels.values().map(|c| (c.id, c.parent)), ch);
+        Tucked {
+            people: v
+                .clients
+                .values()
+                .filter(|c| inside.contains(&c.channel))
+                .count(),
+            mine: inside.contains(&v.my_channel()),
+            news: inside.iter().any(|&c| c != ch && self.news(c)),
+        }
+    }
+
+    /// Du nouveau que je n'ai pas vu.
+    fn news(&self, ch: ChannelId) -> bool {
+        let v = self.v;
+        v.activity.contains(&ch) || v.logs.get(&ch).is_some_and(|l| l.unread > 0)
+    }
+
+    /// A-t-il quelque chose à replier : des sous-canaux, des gens, des oreilles ?
+    fn foldable(&self, ch: ChannelId) -> bool {
+        let v = self.v;
+        v.channels.values().any(|c| c.parent == Some(ch))
+            || v.clients.values().any(|c| c.channel == ch)
+            || v.listening.values().any(|l| *l == ch)
     }
 
     /// Peut-on déposer cette personne dans ce canal ?
@@ -100,11 +172,13 @@ impl<'a> Tree<'a> {
             // Fond de tout le bloc (canal et occupants), décidé à la fin.
             let block = ui.painter().add(egui::Shape::Noop);
             self.channel(ui, ch, &children[rank + 1..], indent, actions);
+            let folded = self.folded.contains(&ch.id);
             let here = self.v.clients.values().filter(|c| c.channel == ch.id);
             let gone = self.gone.iter().filter(|g| g.who.channel == ch.id);
             let mut members: Vec<(&ClientInfo, Option<f32>)> = here
                 .map(|c| (c, None))
                 .chain(gone.map(|g| (&g.who, Some(g.left()))))
+                .filter(|_| !folded)
                 .collect();
             members.sort_by_key(|(c, left)| (c.nickname.to_lowercase(), left.is_some()));
             for (c, left) in members {
@@ -113,13 +187,17 @@ impl<'a> Tree<'a> {
                     None => self.member(ui, ch, c, indent, actions),
                 }
             }
-            self.listeners(ui, ch, indent, actions);
+            if !folded {
+                self.listeners(ui, ch, indent, actions);
+            }
             let rect = egui::Rect::from_min_max(
                 egui::pos2(ui.max_rect().left() + indent, top),
                 egui::pos2(ui.max_rect().right(), ui.cursor().top() - 2.0),
             );
             self.drop_zone(ui, ch, rect, block, actions);
-            self.show(ui, Some(ch.id), depth + 1, actions);
+            if !folded {
+                self.show(ui, Some(ch.id), depth + 1, actions);
+            }
         }
     }
 
@@ -187,7 +265,14 @@ impl<'a> Tree<'a> {
         let opened = v.opened.contains(&ch.id);
         let open = v.open_channels.contains(&ch.id);
         let listened = v.listening.get(&v.me) == Some(&ch.id);
-        let news = v.activity.contains(&ch.id) || v.logs.get(&ch.id).is_some_and(|l| l.unread > 0);
+        let folded = self.folded.contains(&ch.id);
+        // Replié, il répond pour tout ce qu'il cache.
+        let tucked = if folded {
+            self.tucked(ch.id)
+        } else {
+            Tucked::default()
+        };
+        let news = self.news(ch.id) || tucked.news;
 
         // Un administrateur peut saisir un canal pour le changer de place.
         let sense = if manage {
@@ -226,15 +311,38 @@ impl<'a> Tree<'a> {
             p.dim
         };
         let icon = if text_only { icons::TAG } else { icons::VOLUME };
-        let tint = if mine { theme::ORANGE } else { ink };
+        let tint = if mine || tucked.mine {
+            theme::ORANGE
+        } else {
+            ink
+        };
         icons::paint(
             ui.painter(),
             icon,
-            egui::pos2(row.left() + 18.0, y),
+            egui::pos2(row.left() + 29.0, y),
             18.0,
             tint,
         );
-        // À droite, du bord vers le nom : places, cadenas, écoute ouverte.
+        // Le chevron, à gauche de l'icône : replier ou déplier.
+        let foldable = self.foldable(ch.id);
+        let chevron = foldable.then(|| {
+            let area = egui::Rect::from_min_size(row.min, egui::vec2(20.0, ROW));
+            let id = egui::Id::new(("canal-chevron", ch.id));
+            let b = ui.interact(area, id, egui::Sense::click());
+            let tint = if b.hovered() { p.strong } else { p.dim };
+            let turn = motion::toward(ui.ctx(), id, !folded, motion::NORMAL);
+            let at = egui::pos2(row.left() + 11.0, y);
+            icons::chevron(ui.painter(), at, motion::glide(turn), tint);
+            b.on_hover_text(if folded {
+                tr("Déplier")
+            } else {
+                tr("Replier")
+            })
+        });
+        if chevron.as_ref().is_some_and(|b| b.clicked()) {
+            actions.push(Action::Fold(ch.id, !folded));
+        }
+        // À droite, du bord vers le nom : places, personnes cachées, cadenas, écoute ouverte.
         let mut right = row.right() - 10.0;
         if let Some(max) = ch.max_clients.filter(|_| !text_only) {
             let n = v.clients.values().filter(|c| c.channel == ch.id).count();
@@ -246,6 +354,21 @@ impl<'a> Tree<'a> {
                 p.dim,
             );
             right = r.left() - 6.0;
+        }
+        let own = v.clients.values().filter(|c| c.channel == ch.id).count();
+        // Les places disent déjà combien ils sont, sauf dans les sous-canaux.
+        let told = ch.max_clients.is_some() && !text_only && tucked.people == own;
+        if tucked.people > 0 && !told {
+            let r = ui.painter().text(
+                egui::pos2(right, y),
+                egui::Align2::RIGHT_CENTER,
+                tucked.people.to_string(),
+                FontId::proportional(13.0),
+                p.dim,
+            );
+            let at = egui::pos2(r.left() - 11.0, y);
+            icons::paint(ui.painter(), icons::PEOPLE, at, 15.0, p.dim);
+            right = at.x - 13.0;
         }
         // Au survol : entrer et autres actions, sans double clic ni clic droit.
         let over = !dragging && ui.rect_contains_pointer(row);
@@ -277,7 +400,7 @@ impl<'a> Tree<'a> {
         if enter.as_ref().is_some_and(|b| b.clicked()) {
             actions.push(Action::Join(ch.id));
         }
-        let on_button = [&enter, &more]
+        let on_button = [&enter, &more, &chevron]
             .into_iter()
             .flatten()
             .any(|b| b.contains_pointer());
@@ -313,7 +436,7 @@ impl<'a> Tree<'a> {
         } else {
             FontId::proportional(14.5)
         };
-        let left = row.left() + 34.0;
+        let left = row.left() + 45.0;
         let room = right - left - if news { 16.0 } else { 0.0 };
         let name = emoji::paint_line(ui, egui::pos2(left, y), &ch.name, font, ink, room);
         // Du nouveau que je n'ai pas vu : un point à côté du nom.
@@ -359,6 +482,9 @@ impl<'a> Tree<'a> {
         if v.quiet(ch.id) {
             hint.push('\n');
             hint.push_str(tr("Ne pas déranger : pas de poke venu d'un autre canal"));
+        } else if v.no_whispers.as_ref().is_some_and(|n| n.contains(&ch.id)) {
+            hint.push('\n');
+            hint.push_str(tr("Pas de chuchotements venus d'un autre canal"));
         }
         if silence.text {
             hint.push('\n');
@@ -449,6 +575,27 @@ impl<'a> Tree<'a> {
                     ui.close();
                 }
             }
+            ui.separator();
+            if foldable {
+                let (icon, label) = if folded {
+                    (icons::FOLDER_OPEN, tr("Déplier"))
+                } else {
+                    (icons::FOLDER, tr("Replier"))
+                };
+                if icons::item(ui, icon, label).clicked() {
+                    actions.push(Action::Fold(ch.id, !folded));
+                    ui.close();
+                }
+            }
+            for (icon, label, fold) in [
+                (icons::FOLDER, tr("Tout replier"), true),
+                (icons::FOLDER_OPEN, tr("Tout déplier"), false),
+            ] {
+                if icons::item(ui, icon, label).clicked() {
+                    actions.push(Action::FoldAll(fold));
+                    ui.close();
+                }
+            }
             let create = v.may(rights::CREATE | rights::CHANNELS);
             if edit || create {
                 ui.separator();
@@ -467,6 +614,9 @@ impl<'a> Tree<'a> {
             if edit && icons::item(ui, icons::EDIT, tr("Régler le canal")).clicked() {
                 actions.push(Action::EditChannel(ch.id));
                 ui.close();
+            }
+            if v.developer {
+                super::copy_id(ui, ch.id);
             }
             if create && icons::item(ui, icons::ADD, tr("Créer un sous-canal")).clicked() {
                 actions.push(Action::CreateSub(ch.id));
@@ -704,6 +854,16 @@ impl<'a> Tree<'a> {
             painter.galley(pill.center() - galley.size() / 2.0, galley, ink);
             right -= w + 6.0;
             live = Some(pill);
+        }
+        if v.bot_ids.contains(&c.identity) {
+            let galley = painter.layout_no_wrap(tr("BOT").into(), bold(11.0), Color32::PLACEHOLDER);
+            let w = galley.size().x + 14.0;
+            let pill =
+                egui::Rect::from_min_size(egui::pos2(right - w, y - 9.0), egui::vec2(w, 18.0));
+            painter.rect_filled(pill, 9.0, p.hover);
+            painter.galley(pill.center() - galley.size() / 2.0, galley, p.strong);
+            right -= w + 6.0;
+            states.push(tr("Un programme, ajouté par un administrateur"));
         }
         let mut on_air = None;
         if v.on_twitch(&c.identity) {
@@ -1028,5 +1188,26 @@ pub fn channel_ghost(ctx: &egui::Context, v: &ServerView) {
             &c.name,
             "",
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folded_channel_answers_for_all_its_descendants() {
+        // Le petit-fils arrive avant son parent ; 5 et 6 forment une boucle.
+        let tree = [
+            (4, Some(2)),
+            (1, None),
+            (2, Some(1)),
+            (3, None),
+            (5, Some(6)),
+            (6, Some(5)),
+        ];
+        assert_eq!(family(tree.into_iter(), 1), HashSet::from([1, 2, 4]));
+        assert_eq!(family(tree.into_iter(), 3), HashSet::from([3]));
+        assert_eq!(family(tree.into_iter(), 5), HashSet::from([5, 6]));
     }
 }

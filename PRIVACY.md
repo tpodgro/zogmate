@@ -22,6 +22,11 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   code du nom, dans la table de hachage distribuée publique Mainline. Les
   machines de ce réseau voient l'adresse IP qui dépose l'annonce, comme tout
   pair d'un réseau pair à pair, mais ne peuvent pas lire son contenu.
+- **Activité publique d'un serveur** (désactivée par défaut) : la personne qui
+  héberge un serveur peut le montrer sur un site web. N'importe qui voit alors ses
+  canaux et, pour chaque personne connectée, son pseudo, son rôle, sa couleur, son
+  temps de connexion et son état (micro, son, partage d'écran, inactivité). Jamais les canaux privés ni ceux qui s'y
+  trouvent, les messages, les identités ou les adresses IP.
 - **Appels directs** (désactivables dans les réglages) : l'adresse de ton
   salon privé est déposée de la même façon, chiffrée avec une clé connue de
   tes seuls amis. Un appel va directement de ta machine à celle de ton
@@ -29,7 +34,9 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   interroge aussi deux serveurs STUN publics (`stun.l.google.com` et
   `stun.cloudflare.com`), qui voient ton adresse IP, rien d'autre. Si la box
   d'un ami bloque ton appel, ton adresse lui est laissée dans cette même table,
-  chiffrée avec sa clé.
+  chiffrée avec sa clé. Pour qu'un appel sonne aussitôt, ton application et
+  celles de tes amis en ligne s'envoient aussi un petit paquet toutes les
+  quinze secondes : ils peuvent donc voir ton adresse IP sans appel en cours.
 - **Mises à jour** (désactivables dans Réglages, Apparence) : au lancement
   puis toutes les six heures, l'application demande à GitHub
   (`api.github.com`) le numéro de la dernière version publiée. GitHub voit

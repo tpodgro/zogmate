@@ -3,12 +3,16 @@
 //!
 //! * `GET /`            page du client (fichiers embarqués dans l'exécutable)
 //! * `GET /ws`          WebSocket : contrôle en JSON, voix et écran en binaire
+//! * `GET /api/v1/bot` WebSocket des bots (voir `bots.rs`)
 //! * `POST /upload`     envoi d'un fichier (jeton de session requis)
 //! * `GET /file/<id>`   téléchargement d'un fichier (jeton de session requis)
+//! * `GET /api/v1/…`    API publique, si elle est activée (voir `api.rs`)
+//! * `GET /widget.js`   affiche l'activité du serveur sur un autre site
 //!
 //! Un navigateur n'a pas de certificat client : son identité est dérivée d'un
 //! secret aléatoire qu'il conserve (`localStorage`).
 
+use crate::api;
 use crate::conn::{dispatch, store_upload};
 use crate::link::{
     Link, SHARE_H264, SHARE_HELLO, SHARE_JPEG, SHARE_KEY, SHARE_START, SHARE_STOP, WEB_QUEUE,
@@ -109,6 +113,8 @@ const CLIP_JS: &str = include_str!("../web/clip.js");
 /// Vérifie que le vocal marche, et redemande le micro.
 const CHECK_JS: &str = include_str!("../web/check.js");
 const TOUR_JS: &str = include_str!("../web/tour.js");
+/// À poser sur un autre site : affiche les canaux et les connectés.
+const WIDGET_JS: &str = include_str!("../web/widget.js");
 const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 /// Rubik, d'un seul fichier pour toutes les graisses ; les lettres rares à part.
 const FONT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable.woff2");
@@ -154,6 +160,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "feu.glsl" => ("text/plain; charset=utf-8", FRESH, FIRE_GLSL.as_bytes()),
         "clip.js" => (JS, FRESH, CLIP_JS.as_bytes()),
         "check.js" => (JS, FRESH, CHECK_JS.as_bytes()),
+        "widget.js" => (JS, FRESH, WIDGET_JS.as_bytes()),
         "tour.js" => (JS, FRESH, TOUR_JS.as_bytes()),
         "desk.js" => (JS, FRESH, DESK_JS.as_bytes()),
         "lang.js" => (JS, FRESH, LANG_JS.as_bytes()),
@@ -215,6 +222,8 @@ pub struct Web {
     tokens: Mutex<HashMap<String, ClientId>>,
     connections: AtomicUsize,
     gateways: Gateways,
+    /// L'API publique est activée.
+    public_api: bool,
 }
 
 type Stream = BufReader<tokio_rustls::server::TlsStream<TcpStream>>;
@@ -224,6 +233,7 @@ pub fn spawn(
     tls: rustls::ServerConfig,
     server: Arc<Server>,
     gateways: Gateways,
+    public_api: bool,
 ) {
     let acceptor = TlsAcceptor::from(Arc::new(tls));
     let web = Arc::new(Web {
@@ -231,6 +241,7 @@ pub fn spawn(
         tokens: Mutex::new(HashMap::new()),
         connections: AtomicUsize::new(0),
         gateways,
+        public_api,
     });
     tokio::spawn(async move {
         loop {
@@ -461,7 +472,34 @@ impl Web {
                     )
                     .await?
                 }
-                ("GET", "/ws") => return self.websocket(stream, req, remote).await,
+                ("GET", "/ws") => {
+                    // Refuse les pages d'autres sites qui tenteraient d'utiliser ce serveur.
+                    if let (Some(origin), Some(host)) =
+                        (req.headers.get("origin"), req.headers.get("host"))
+                        && origin.split("://").nth(1) != Some(host.as_str())
+                    {
+                        return respond_error(&mut stream, "403 Forbidden", "origine refusée")
+                            .await;
+                    }
+                    let Some((ws, origin)) = self.websocket(stream, req, remote).await? else {
+                        return Ok(());
+                    };
+                    return self.session(ws, origin).await;
+                }
+                ("GET", zogmate_proto::bots::BOT_PATH) => {
+                    let Some((ws, origin)) = self.websocket(stream, req, remote).await? else {
+                        return Ok(());
+                    };
+                    return crate::bots::session(self.server.clone(), ws, origin).await;
+                }
+                // Après le chemin des bots, qui commence pareil.
+                (method, p) if let Some(route) = p.strip_prefix(api::PREFIX) => {
+                    let (status, body) = self.api(method, route);
+                    let extra = format!("{}Connection: close\r\n", api::HEADERS);
+                    respond(&mut stream, status, api::JSON, &extra, &body).await?;
+                    // Un site qui se rafraîchit ne garde pas une place prise.
+                    return Ok(());
+                }
                 ("POST", "/upload") => {
                     if !self.upload(&mut stream, &req).await? {
                         // Corps non lu : la connexion ne peut pas être réutilisée.
@@ -474,6 +512,30 @@ impl Web {
                 }
                 _ => respond_error(&mut stream, "404 Not Found", "introuvable").await?,
             }
+        }
+    }
+
+    /// Répond à une demande faite à l'API : statut et corps en JSON.
+    fn api(&self, method: &str, route: &str) -> (&'static str, Vec<u8>) {
+        if !self.public_api {
+            return ("404 Not Found", api::disabled());
+        }
+        match (method, route) {
+            ("GET", api::SERVER) => match serde_json::to_vec(&self.server.overview()) {
+                Ok(body) => ("200 OK", body),
+                Err(e) => (
+                    "500 Internal Server Error",
+                    api::error("internal", &e.to_string()),
+                ),
+            },
+            (_, api::SERVER) => (
+                "405 Method Not Allowed",
+                api::error("method_not_allowed", "lecture seule : utilise GET"),
+            ),
+            _ => (
+                "404 Not Found",
+                api::error("not_found", "cette adresse n'existe pas dans l'API"),
+            ),
         }
     }
 
@@ -576,25 +638,22 @@ Cache-Control: private, max-age=3600\r\n{SECURITY_HEADERS}\r\n",
         stream.flush().await.map_err(|e| e.to_string())
     }
 
+    /// Passe la connexion en WebSocket. `None` : ce n'en était pas une demande,
+    /// et on l'a dit.
     async fn websocket(
-        self: Arc<Self>,
+        &self,
         mut stream: Stream,
         req: Request,
         remote: SocketAddr,
-    ) -> Result<(), String> {
+    ) -> Result<Option<(WebSocketStream<Stream>, Origin)>, String> {
         let is_upgrade = req
             .headers
             .get("upgrade")
             .is_some_and(|v| v.eq_ignore_ascii_case("websocket"));
         let Some(key) = req.headers.get("sec-websocket-key").filter(|_| is_upgrade) else {
-            return respond_error(&mut stream, "400 Bad Request", "WebSocket attendu").await;
+            respond_error(&mut stream, "400 Bad Request", "WebSocket attendu").await?;
+            return Ok(None);
         };
-        // Refuse les pages d'autres sites qui tenteraient d'utiliser ce serveur.
-        if let (Some(origin), Some(host)) = (req.headers.get("origin"), req.headers.get("host"))
-            && origin.split("://").nth(1) != Some(host.as_str())
-        {
-            return respond_error(&mut stream, "403 Forbidden", "origine refusée").await;
-        }
         let head = format!(
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
 Sec-WebSocket-Accept: {}\r\n\r\n",
@@ -619,7 +678,7 @@ Sec-WebSocket-Accept: {}\r\n\r\n",
                 claimed.map(String::as_str),
             )
             .await;
-        self.session(ws, origin).await
+        Ok(Some((ws, origin)))
     }
 
     async fn session(

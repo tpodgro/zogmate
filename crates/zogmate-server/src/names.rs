@@ -80,7 +80,7 @@ pub fn friend_secret(rendezvous: &str) -> String {
     format!("zogmate-ami:{rendezvous}")
 }
 
-fn derive(label: &str, secret: &str) -> [u8; 32] {
+pub(crate) fn derive(label: &str, secret: &str) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(label.as_bytes());
     h.update([0]);

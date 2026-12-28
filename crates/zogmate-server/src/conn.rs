@@ -194,6 +194,7 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
             | ClientMsg::SetProfile { .. }
             | ClientMsg::CanH264(_)
             | ClientMsg::KeepPrivate { .. }
+            | ClientMsg::ListBots
     ) {
         server.touch(id);
     }
@@ -297,6 +298,10 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
         ClientMsg::DeleteMessage { id: message } => server.delete_message(id, message),
         ClientMsg::React { id: message, emoji } => server.react(id, message, &emoji),
         ClientMsg::SetWhisper { target } => server.set_whisper(id, target),
+        ClientMsg::SetWhisperAway { identity } => server.set_whisper_away(id, identity),
+        ClientMsg::SetChannelWhispers { channel, allowed } => {
+            server.set_channel_whispers(id, channel, allowed)
+        }
         ClientMsg::SetOpenListen { channel, open } => server.set_open_listen(id, channel, open),
         ClientMsg::Listen { channel } => server.listen(id, channel),
         ClientMsg::EditMessage { id: message, text } => server.edit_message(id, message, &text),
@@ -403,6 +408,14 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
         ClientMsg::LoadOlder { channel, before } => server.load_older(id, channel, before),
         ClientMsg::Game(act) => server.game(id, act),
         ClientMsg::Cheer(emoji) => server.cheer(id, emoji),
+        ClientMsg::ListBots => server.list_bots(id),
+        ClientMsg::SaveBot {
+            identity,
+            name,
+            reads_all,
+        } => server.save_bot(id, identity.as_deref(), &name, reads_all),
+        ClientMsg::RenewBot { identity } => server.renew_bot(id, &identity),
+        ClientMsg::RemoveBot { identity } => server.remove_bot(id, &identity),
         ClientMsg::CanH264(can) => {
             server.set_h264(id, can);
             Ok(())

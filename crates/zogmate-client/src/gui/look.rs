@@ -350,11 +350,89 @@ const REACH: egui::Vec2 = egui::vec2(2.05, 1.75);
 const BELOW: f32 = 1.55;
 /// Rayon le plus grand de ma flamme dans l'atelier.
 const BIG: f32 = 100.0;
-/// Quand ma tenue a changé pour la dernière fois.
+/// Quand j'ai choisi ou essayé quelque chose pour la dernière fois.
 const CHOSEN: &str = "atelier-choix";
 
 /// Ma flamme telle que l'atelier la montre : silhouette et visage, puis tenue.
 type Outfit = (u8, Vec<u8>);
+
+/// Tout ce qui se choisit dans l'atelier : la couleur de ma flamme, et le reste.
+#[derive(Clone, PartialEq, Debug)]
+struct Dressed {
+    color: Option<u32>,
+    outfit: Outfit,
+}
+
+/// Ce qu'un clic change dans l'atelier.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Part {
+    Color,
+    Shape,
+    Slot(usize),
+    BeardColor,
+    Pack,
+    /// « Au hasard » et « Tout enlever ».
+    Whole,
+}
+
+/// Une tenue à l'essai : moi seul la vois, jusqu'à « Valider ».
+#[derive(Clone, Debug)]
+pub(super) struct Fitting {
+    now: Dressed,
+    /// Ce que j'essaie en ce moment, et ma tenue avant : un clic dans le vide y
+    /// revient.
+    held: Option<(Part, Dressed)>,
+}
+
+impl Fitting {
+    /// L'essai une fois `part` changée. Rien s'il ne reste rien à valider.
+    fn next(this: Option<&Self>, worn: &Dressed, part: Part, to: Dressed) -> Option<Self> {
+        let now = this.map_or(worn, |f| &f.now);
+        // Essayer dix chapeaux à la suite, c'est toujours essayer un chapeau.
+        let before = match this.and_then(|f| f.held.as_ref()) {
+            Some((held, before)) if *held == part => before,
+            _ => now,
+        };
+        let held = (to != *before).then(|| (part, before.clone()));
+        (to != *worn).then_some(Self { now: to, held })
+    }
+
+    /// Enlève ce que j'essaie en ce moment, et garde le reste.
+    fn put_down(self, worn: &Dressed) -> Option<Self> {
+        let now = self.held.map_or(self.now, |(_, before)| before);
+        (now != *worn).then_some(Self { now, held: None })
+    }
+}
+
+fn item_in(skin: &[u8], slot: usize) -> u8 {
+    skin.get(slot).copied().unwrap_or(0)
+}
+
+/// Les objets de `skin` à débloquer avant de la porter. Ce que je porte déjà ne
+/// compte pas : mon reçu n'est peut-être pas encore arrivé.
+fn lacking(skin: &[u8], worn: &[u8], locked: impl Fn(usize, u8) -> bool) -> Vec<(usize, u8)> {
+    (0..slots::SLOTS.len())
+        .map(|slot| (slot, item_in(skin, slot)))
+        .filter(|(slot, n)| *n != 0 && *n != item_in(worn, *slot) && locked(*slot, *n))
+        .collect()
+}
+
+/// Ce qu'il faut débloquer d'abord : l'objet en main, sinon un pack porté en
+/// entier, moins cher, sinon le premier objet venu.
+fn to_unlock(skin: &[u8], lacking: &[(usize, u8)], held: Option<Part>) -> Option<Trying> {
+    let first = lacking.first()?;
+    if let Some((slot, n)) = (lacking.iter()).find(|(slot, _)| held == Some(Part::Slot(*slot))) {
+        return Some(Trying::Item(*slot, *n));
+    }
+    let whole = |pack: &[u8]| {
+        slots::pack_items(pack)
+            .filter(|(slot, _)| *slot < slots::SLOTS.len())
+            .all(|(slot, n)| item_in(skin, slot) == n)
+            && slots::pack_items(pack).any(|item| lacking.contains(&item))
+    };
+    let pack = (1..).zip(slots::packs()).find(|(_, (_, pack))| whole(pack));
+    Some(pack.map_or(Trying::Item(first.0, first.1), |(n, _)| Trying::Pack(n)))
+}
 
 /// Ma flamme dans l'atelier, et la pièce qui marque un prix.
 struct Model<'a> {
@@ -851,38 +929,52 @@ fn beard_colors(ui: &mut egui::Ui, skin: &[u8]) -> Option<Vec<u8>> {
 }
 
 impl App {
-    /// Réglages de mon apparence, dans la page du profil.
-    pub(super) fn ui_look_settings(&mut self, ui: &mut egui::Ui) {
+    /// Réglages de mon apparence, dans la page du profil. `gutter` : ils sont dans
+    /// leur colonne, à cette distance de l'autre, et rien ne les suit.
+    pub(super) fn ui_look_settings(&mut self, ui: &mut egui::Ui, gutter: Option<f32>) {
         let p = pal();
+        // Le vide autour des objets, sous tout le reste. Sa hauteur est celle de
+        // l'image d'avant.
+        let id = egui::Id::new("atelier-vide");
+        let (top, clip) = (ui.cursor().min, ui.clip_rect());
+        let tall: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0);
+        let left = gutter.map_or(clip.left(), |gutter| top.x - gutter);
+        let foot = gutter.map_or(top.y + tall, |_| clip.bottom());
+        let void = egui::Rect::from_min_max(
+            egui::pos2(left, top.y),
+            egui::pos2(clip.right(), foot.max(top.y)),
+        );
+        // Sans `Sense::click()` : le clavier ne s'y arrête pas.
+        if ui.interact(void, id, egui::Sense::CLICK).clicked() {
+            self.put_down();
+        }
         let nick = self.settings.nickname.clone();
-        let look = &mut self.settings.look;
-        let mut changed = false;
+        let look = self.fitted_look();
+        let mut color = None;
         super::finder::title(ui, tr("Ma flamme"));
         ui.label(theme::title(tr("Ma flamme")));
         form::note(ui, tr("Sa couleur est aussi celle de ton pseudo."));
         ui.horizontal_wrapped(|ui| {
-            let now = badge_color(&nick, Some(look));
+            let now = badge_color(&nick, Some(&look));
             for c in FLAMES {
                 if swatch(ui, c, now == c).clicked() {
-                    look.badge = Some(packed([c.r(), c.g(), c.b()]));
-                    changed = true;
+                    color = Some(packed([c.r(), c.g(), c.b()]));
                 }
             }
             // La sienne, au bout des cinq autres, puis de quoi la choisir.
             let own = (!FLAMES.contains(&now)).then_some(now);
-            let start = chosen(Some(look)).map_or(now, rgb);
+            let start = chosen(Some(&look)).map_or(now, rgb);
             if let Some(c) = own_color(ui, "couleur-personnalisee", own, start) {
-                look.badge = Some(packed([c.r(), c.g(), c.b()]));
-                changed = true;
+                color = Some(packed([c.r(), c.g(), c.b()]));
             }
         });
-        if changed {
-            // Les versions d'avant la 0.23 lisent encore la couleur du pseudo.
-            look.name = look.badge;
-        }
         ui.add_space(6.0);
-        if changed {
-            self.look_chosen();
+        if color.is_some() {
+            let to = Dressed {
+                color,
+                ..self.fitted()
+            };
+            self.try_on(ui, Part::Color, to);
         }
         self.ui_wardrobe(ui);
         if self.view.as_ref().is_some_and(|v| v.looks.is_none()) {
@@ -894,14 +986,18 @@ impl App {
                 .small(),
             );
         }
+        let tall = ui.min_rect().bottom() - top.y;
+        ui.data_mut(|d| d.insert_temp(id, tall));
     }
 
     /// Ma flamme en grand et entière, mon pseudo, puis les Sparks pour l'habiller.
     pub(super) fn ui_flame_preview(&mut self, ui: &mut egui::Ui) {
         let nick = self.settings.nickname.clone();
-        let before: Outfit = (self.settings.shape, self.settings.skin.clone());
-        let mut now = before.clone();
-        let mut trying = self.sparks.trying;
+        let look = self.fitted_look();
+        let mut now = self.fitted();
+        let fitting = self.profile.fitting.is_some();
+        let ready = fitting && self.to_unlock().is_none();
+        let (mut empty, mut whole, mut keep, mut cancel) = (false, false, false, false);
         let frame = egui::Frame::new()
             .fill(pal().panel)
             .corner_radius(20)
@@ -912,13 +1008,13 @@ impl App {
             // Un outil peut passer sur les marges, pas sortir du cadre.
             let radius = ((width + 28.0) / (2.0 * REACH.x)).min(BIG);
             let size = egui::vec2(width, (REACH.y + BELOW) * radius);
-            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::hover());
-            let shown = trying.map(|t| t.on(&now.1));
+            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::CLICK);
+            empty = r.clicked();
             let face = Face {
-                look: Some(&self.settings.look),
+                look: Some(&look),
                 key: &self.my_identity,
-                shape: now.0,
-                skin: shown.as_deref().unwrap_or(&now.1),
+                shape: now.outfit.0,
+                skin: &now.outfit.1,
             };
             // Elle vit toujours ; elle parle un moment après un choix, ou survolée.
             let time = ui.input(|i| i.time);
@@ -932,46 +1028,48 @@ impl App {
             let at = rect.center_top() + egui::vec2(0.0, REACH.y * radius);
             paint_moving(ui, (at, radius), &nick, face, mood, Some(level));
             ui.vertical_centered(|ui| emoji::title(ui, &nick, 19.0));
+            // Toujours une ligne : les boutons ne bougent pas quand on essaie.
+            let state = match (fitting, ready) {
+                (false, _) => tr("Ta tenue du moment"),
+                (_, true) => tr("À l'essai : valide pour la porter"),
+                _ => tr("À débloquer avant de valider"),
+            };
+            ui.vertical_centered(|ui| form::note(ui, state));
             ui.add_space(2.0);
+            ui.columns(2, |halves| {
+                let back = form::Btn::plain(tr("Annuler")).small().wide();
+                cancel = back.enabled(fitting).show(&mut halves[0]);
+                let valid = form::Btn::main(tr("Valider")).small().wide();
+                keep = valid.enabled(ready).show(&mut halves[1]);
+            });
             ui.columns(2, |halves| {
                 let random = form::Btn::plain(tr("Au hasard")).small().wide();
                 if random.show(&mut halves[0]) {
-                    now = surprise(|slot, item| self.owns(slot, item));
-                    trying = None;
+                    now.outfit = surprise(|slot, item| self.owns(slot, item));
+                    whole = true;
                 }
                 // Une coupe est une silhouette, pas un habit.
-                let cut = now.1.get(slots::CUT).copied().unwrap_or(0);
+                let cut = item_in(&now.outfit.1, slots::CUT);
                 let stripped = wearing(&[], slots::CUT, cut);
-                let bare = now.1 == stripped;
+                let bare = now.outfit.1 == stripped;
                 let strip = form::Btn::quiet(tr("Tout enlever")).small().wide();
                 if strip.enabled(!bare).show(&mut halves[1]) {
-                    now.1 = stripped;
-                    trying = None;
+                    now.outfit.1 = stripped;
+                    whole = true;
                 }
             });
         });
-        self.wear(ui, before, now, trying);
-        self.ui_buy(ui);
-    }
-
-    /// Garde ce qui vient d'être choisi ou essayé. Vrai si ma flamme a changé.
-    fn wear(&mut self, ui: &egui::Ui, before: Outfit, now: Outfit, trying: Option<Trying>) -> bool {
-        let tried = trying != self.sparks.trying;
-        if now != before || tried && trying.is_some() {
-            let time = ui.input(|i| i.time);
-            ui.data_mut(|d| d.insert_temp(egui::Id::new(CHOSEN), time));
-        }
-        if tried {
+        if whole {
+            self.try_on(ui, Part::Whole, now);
+        } else if keep {
+            self.wear_fitting();
+        } else if cancel {
+            self.profile.fitting = None;
             self.sparks.message = None;
-            self.sparks.trying = trying;
+        } else if empty {
+            self.put_down();
         }
-        if now == before {
-            return false;
-        }
-        self.settings.skin_set |= now.1 != before.1;
-        (self.settings.shape, self.settings.skin) = now;
-        self.look_chosen();
-        true
+        self.ui_buy(ui);
     }
 
     /// Mon apparence a changé : elle part une fois le choix posé.
@@ -979,6 +1077,110 @@ impl App {
         self.settings.look_set = true;
         self.profile.look_changed = Some(Instant::now());
         self.sparks_did(Deed::Quest(Quest::Dress));
+    }
+
+    /// Ce que je porte, tel que les autres le voient.
+    fn worn(&self) -> Dressed {
+        Dressed {
+            color: chosen(Some(&self.settings.look)),
+            outfit: (self.settings.shape, self.settings.skin.clone()),
+        }
+    }
+
+    /// Ce que montre l'atelier : l'essai en cours, ou ce que je porte.
+    fn fitted(&self) -> Dressed {
+        let fitting = self.profile.fitting.as_ref();
+        fitting.map_or_else(|| self.worn(), |f| f.now.clone())
+    }
+
+    /// Mon apparence, avec la couleur à l'essai.
+    fn fitted_look(&self) -> Look {
+        let mut look = self.settings.look.clone();
+        if let Some(fitting) = &self.profile.fitting {
+            look.badge = fitting.now.color;
+            // Les versions d'avant la 0.23 lisent encore la couleur du pseudo.
+            look.name = look.badge;
+        }
+        look
+    }
+
+    /// Essaie sans rien porter : les autres ne voient pas de différence.
+    fn try_on(&mut self, ui: &egui::Ui, part: Part, to: Dressed) {
+        if to == self.fitted() {
+            return;
+        }
+        let time = ui.input(|i| i.time);
+        ui.data_mut(|d| d.insert_temp(egui::Id::new(CHOSEN), time));
+        self.sparks.message = None;
+        let next = Fitting::next(self.profile.fitting.as_ref(), &self.worn(), part, to);
+        self.profile.fitting = next;
+    }
+
+    /// Un clic dans le vide : enlève ce que j'essaie en ce moment.
+    fn put_down(&mut self) {
+        if let Some(fitting) = self.profile.fitting.take() {
+            self.profile.fitting = fitting.put_down(&self.worn());
+            self.sparks.message = None;
+        }
+    }
+
+    /// Les objets de l'essai qui ne sont pas à moi.
+    fn lacking(&self) -> Vec<(usize, u8)> {
+        let Some(fitting) = &self.profile.fitting else {
+            return Vec::new();
+        };
+        let locked = |slot, n| self.trying_price(Trying::Item(slot, n)).is_some();
+        lacking(&fitting.now.outfit.1, &self.settings.skin, locked)
+    }
+
+    /// Ce qu'il me reste à débloquer pour porter l'essai.
+    pub(super) fn to_unlock(&self) -> Option<Trying> {
+        let fitting = self.profile.fitting.as_ref()?;
+        let held = fitting.held.as_ref().map(|(part, _)| *part);
+        to_unlock(&fitting.now.outfit.1, &self.lacking(), held)
+    }
+
+    /// Enlève de l'essai cet objet, ou ce pack, que je n'ai pas.
+    pub(super) fn take_off(&mut self, what: Trying) {
+        let held = (self.profile.fitting.as_ref()).and_then(|f| f.held.as_ref());
+        let in_hand = held.is_some_and(|(part, _)| match what {
+            Trying::Item(slot, _) => *part == Part::Slot(slot),
+            Trying::Pack(_) => *part == Part::Pack,
+        });
+        if in_hand {
+            self.put_down();
+            return;
+        }
+        // Essayé plus tôt : je retrouve à sa place ce que je porte.
+        let lacking = self.lacking();
+        let worn = self.worn();
+        if let Some(mut fitting) = self.profile.fitting.take() {
+            for (slot, n) in lacking {
+                if matches!(what, Trying::Pack(_)) || what == Trying::Item(slot, n) {
+                    let own = item_in(&worn.outfit.1, slot);
+                    fitting.now.outfit.1 = wearing(&fitting.now.outfit.1, slot, own);
+                }
+            }
+            fitting.held = None;
+            self.profile.fitting = fitting.put_down(&worn);
+        }
+        self.sparks.message = None;
+    }
+
+    /// « Valider » : l'essai devient ma tenue, pour tout le monde.
+    fn wear_fitting(&mut self) {
+        if self.to_unlock().is_some() {
+            return;
+        }
+        let look = self.fitted_look();
+        let Some(Fitting { now, .. }) = self.profile.fitting.take() else {
+            return;
+        };
+        self.settings.look = look;
+        self.settings.skin_set |= now.outfit.1 != self.settings.skin;
+        (self.settings.shape, self.settings.skin) = now.outfit;
+        self.sparks.message = None;
+        self.look_chosen();
     }
 
     /// Ouvre l'atelier à la page de cette famille.
@@ -994,11 +1196,14 @@ impl App {
     /// L'atelier : une page par partie de la tenue.
     fn ui_wardrobe(&mut self, ui: &mut egui::Ui) {
         let nick = self.settings.nickname.clone();
-        let look = self.settings.look.clone();
+        let look = self.fitted_look();
         let key = self.my_identity.clone();
-        let before: Outfit = (self.settings.shape, self.settings.skin.clone());
+        let Dressed {
+            color,
+            outfit: before,
+        } = self.fitted();
         let mut now = before.clone();
-        let mut trying = self.sparks.trying;
+        let mut part = Part::Whole;
         let id = egui::Id::new(WARDROBE_PAGE);
         let mut page = ui.data(|d| d.get_temp(id)).unwrap_or(0_usize);
         ui.horizontal_wrapped(|ui| {
@@ -1041,28 +1246,26 @@ impl App {
                 );
                 form::note(ui, &said);
                 ui.add_space(4.0);
-                let worn = |n| wearing_pack(&skin, n);
+                // Un pack essayé après un autre ne garde rien du premier.
+                let held = (self.profile.fitting.as_ref()).and_then(|f| f.held.as_ref());
+                let base = match held {
+                    Some((Part::Pack, before)) => before.outfit.1.clone(),
+                    _ => skin.clone(),
+                };
+                let worn = |n| wearing_pack(&base, n);
                 let packs = (1..).zip(slots::packs());
                 let packs = packs.map(|(n, (name, _))| {
                     let price = self.pack_price(n).map(Cost::Sparks);
                     (n, name.as_str(), None, price)
                 });
-                let on = match trying {
-                    Some(Trying::Pack(n)) => n,
-                    Some(_) => 0,
-                    None => (1..)
-                        .zip(slots::packs())
-                        .find(|(n, _)| worn(*n) == skin)
-                        .map_or(0, |(n, _)| n),
-                };
+                let on = (1..)
+                    .zip(slots::packs())
+                    .find(|(n, _)| worn(*n) == skin)
+                    .map_or(0, |(n, _)| n);
                 let make = |n| (now.0, worn(n));
                 if let Some(n) = pick_flame(ui, &me, packs, on, make) {
-                    if self.pack_price(n).is_some() {
-                        trying = Some(Trying::Pack(n));
-                    } else {
-                        trying = None;
-                        now.1 = worn(n);
-                    }
+                    part = Part::Pack;
+                    now.1 = worn(n);
                 }
             }
             Page::Locks => {
@@ -1082,6 +1285,7 @@ impl App {
                 };
                 let make = |n| made(n, mine);
                 if let Some(n) = pick_flame(ui, &me, all.chain(cuts), worn, make) {
+                    part = Part::Shape;
                     now = made(n, face);
                 }
                 ui.add_space(6.0);
@@ -1098,6 +1302,7 @@ impl App {
                 });
                 let make = |n| (now.0, wearing(&skin, slot, n));
                 if let Some(n) = pick_flame(ui, &me, all, worn, make) {
+                    part = Part::Slot(slot);
                     now.1 = wearing(&skin, slot, n);
                 }
             }
@@ -1105,6 +1310,7 @@ impl App {
                 if slot == slots::BEARD
                     && let Some(dyed) = beard_colors(ui, &skin)
                 {
+                    part = Part::BeardColor;
                     now.1 = dyed;
                 }
                 if slot == slots::MATTER {
@@ -1117,8 +1323,8 @@ impl App {
                     ui.add_space(4.0);
                 }
                 // Un visage d'avant se défait en éléments dès qu'on en touche un.
-                let part = matches!(slot, slots::EYES | slots::MOUTH | slots::TRIM);
-                let (shape, skin) = if part {
+                let facial = matches!(slot, slots::EYES | slots::MOUTH | slots::TRIM);
+                let (shape, skin) = if facial {
                     separated(mine, &now)
                 } else {
                     now.clone()
@@ -1136,17 +1342,9 @@ impl App {
                     .then(|| (0, nothing(slot), Some(u8::MAX), None));
                 let all = none.into_iter().chain(items);
                 let make = |n| (shape, wearing(&skin, slot, n));
-                let worn = match trying {
-                    Some(Trying::Item(s, n)) if s == slot => n,
-                    _ => worn,
-                };
                 if let Some(n) = pick_flame(ui, &me, all, worn, make) {
-                    if price(n).is_some() {
-                        trying = Some(Trying::Item(slot, n));
-                    } else {
-                        trying = None;
-                        now = (shape, wearing(&skin, slot, n));
-                    }
+                    part = Part::Slot(slot);
+                    now = (shape, wearing(&skin, slot, n));
                 }
             }
         }
@@ -1156,7 +1354,10 @@ impl App {
                 tr("Ce serveur est trop ancien pour montrer ta tenue aux autres."),
             );
         }
-        self.wear(ui, before, now, trying);
+        // Sans clic, rien n'a changé.
+        if now != before {
+            self.try_on(ui, part, Dressed { color, outfit: now });
+        }
     }
 
     /// Enregistre et envoie mon apparence une fois le choix posé.
@@ -1272,6 +1473,66 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dressed(skin: &[(usize, u8)]) -> Dressed {
+        let skin = (skin.iter()).fold(Vec::new(), |s, (slot, n)| wearing(&s, *slot, *n));
+        Dressed {
+            color: None,
+            outfit: (1, skin),
+        }
+    }
+
+    /// Le vide enlève ce que j'essaie, et garde ce que j'avais essayé avant.
+    #[test]
+    fn the_void_only_takes_off_what_is_held() {
+        let (hat, glasses) = (Part::Slot(slots::HEAD), Part::Slot(slots::GLASSES));
+        let worn = dressed(&[]);
+        let hatted = dressed(&[(slots::HEAD, 2)]);
+        let on = |f: Option<Fitting>, part, to: &Dressed| {
+            Fitting::next(f.as_ref(), &worn, part, to.clone())
+        };
+        let f = on(None, hat, &dressed(&[(slots::HEAD, 1)]));
+        let f = on(f, hat, &hatted);
+        // Deux chapeaux de suite : le vide n'en remet aucun.
+        assert!(f.clone().and_then(|f| f.put_down(&worn)).is_none());
+        let both = dressed(&[(slots::HEAD, 2), (slots::GLASSES, 1)]);
+        let f = on(f, glasses, &both).and_then(|f| f.put_down(&worn));
+        assert_eq!(f.as_ref().map(|f| &f.now), Some(&hatted));
+        // Plus rien en main : un autre clic dans le vide ne défait rien.
+        let f = f.and_then(|f| f.put_down(&worn));
+        assert_eq!(f.as_ref().map(|f| &f.now), Some(&hatted));
+        // Revenu à ce que je porte : plus rien à valider.
+        assert!(on(f, hat, &worn).is_none());
+    }
+
+    /// Un objet qui n'est pas à moi bloque « Valider », sauf si je le porte déjà.
+    #[test]
+    fn what_is_not_mine_must_be_unlocked() {
+        let skin = dressed(&[(slots::HEAD, 2), (slots::GLASSES, 3)]).outfit.1;
+        let locked = |_, _| true;
+        let all = lacking(&skin, &[], locked);
+        assert_eq!(all, [(slots::GLASSES, 3), (slots::HEAD, 2)]);
+        assert!(lacking(&skin, &[], |_, _| false).is_empty());
+        assert!(lacking(&skin, &skin, locked).is_empty());
+        // L'objet en main passe devant.
+        let held = Some(Part::Slot(slots::HEAD));
+        assert_eq!(
+            to_unlock(&skin, &all, held),
+            Some(Trying::Item(slots::HEAD, 2))
+        );
+        assert_eq!(to_unlock(&skin, &[], held), None);
+    }
+
+    /// Un pack porté en entier s'achète comme un pack, moins cher.
+    #[test]
+    fn a_whole_pack_is_unlocked_as_a_pack() {
+        for (n, _) in (1..).zip(slots::packs()) {
+            let skin = wearing_pack(&[], n);
+            let all = lacking(&skin, &[], |_, _| true);
+            let first = to_unlock(&skin, &all, Some(Part::Pack));
+            assert_eq!(first, Some(Trying::Pack(n)));
+        }
+    }
 
     /// Un dessin qu'on ne voit plus est oublié, celui qu'on voit reste.
     #[test]

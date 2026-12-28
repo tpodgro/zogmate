@@ -15,6 +15,9 @@
 //!
 //! Pour que l'ami perce au même moment, on lui laisse un mot chiffré dans
 //! l'annuaire (voir [`names::Knock`]), qu'il relève régulièrement.
+//!
+//! Relever un mot prend du temps : entre amis présents tous les deux, le
+//! passage est donc ouvert d'avance et entretenu, et l'appel sonne aussitôt.
 
 use crate::names::{self, Knock, Published};
 use crate::{Running, config::Config, host, upnp};
@@ -49,6 +52,15 @@ const PUNCH: Duration = Duration::from_millis(500);
 /// Un passage trouvé reste ouvert le temps que l'appelé réponde.
 const HOLD: Duration = Duration::from_secs(120);
 const HOLD_PUNCH: Duration = Duration::from_secs(10);
+/// Entretien du passage vers un ami : moins de 30 secondes, voir plus haut.
+const NEAR_PUNCH: Duration = Duration::from_secs(15);
+/// Sans nouvelles depuis ce temps, le passage est tenu pour fermé.
+const NEAR_ALIVE: Duration = Duration::from_secs(40);
+/// Adresses d'un ami cherchées à nouveau dans l'annuaire. Celui qui arrive ou
+/// change de réseau prévient les autres : pas besoin de le guetter.
+const NEAR_REFRESH: Duration = Duration::from_secs(10 * 60);
+/// Temps laissé à un ami pour se manifester avant de lui laisser un mot.
+const NEAR_WAIT: Duration = Duration::from_secs(8);
 /// Adresses visées au plus pour un même passage.
 const MAX_PEERS: usize = 12;
 
@@ -79,8 +91,9 @@ fn aimable(a: &SocketAddr) -> bool {
 #[derive(Debug)]
 struct Passage {
     peers: Vec<SocketAddr>,
-    /// Adresses d'où l'autre nous a atteints : le passage est ouvert.
-    seen: Vec<SocketAddr>,
+    /// Adresses d'où l'autre nous a atteints, et quand pour la dernière fois :
+    /// le passage est ouvert.
+    seen: Vec<(SocketAddr, Instant)>,
     tell: Option<mpsc::UnboundedSender<SocketAddr>>,
     every: Duration,
     next: Instant,
@@ -148,10 +161,20 @@ impl Wire {
             let Some(p) = passages.get_mut(&token) else {
                 return;
             };
-            if p.seen.contains(&from) || p.seen.len() >= MAX_PEERS {
+            let now = Instant::now();
+            p.seen
+                .retain(|(a, at)| *a == from || at.elapsed() < NEAR_ALIVE);
+            if let Some((_, at)) = p.seen.iter_mut().find(|(a, _)| *a == from) {
+                let quiet = at.elapsed() > NEAR_ALIVE;
+                *at = now;
+                if !quiet {
+                    return;
+                }
+            } else if p.seen.len() < MAX_PEERS {
+                p.seen.push((from, now));
+            } else {
                 return;
             }
-            p.seen.push(from);
             // Une box peut avoir changé de port en route : on vise celui-ci.
             if !p.peers.contains(&from) && p.peers.len() < MAX_PEERS {
                 p.peers.push(from);
@@ -183,6 +206,35 @@ impl Wire {
         };
         lock(&self.passages).insert(token, passage);
         self.added.notify_one();
+    }
+
+    /// Entretient un passage durable vers `peers`, sans oublier par où l'autre
+    /// est déjà arrivé.
+    fn keep(&self, token: Token, peers: &[SocketAddr]) {
+        let mut all = peers.to_vec();
+        let mut seen = Vec::new();
+        if let Some(old) = lock(&self.passages).remove(&token) {
+            seen = old.seen;
+            seen.retain(|(_, at)| at.elapsed() < NEAR_ALIVE);
+        }
+        for (a, _) in &seen {
+            if !all.contains(a) {
+                all.insert(0, *a);
+            }
+        }
+        self.open(token, &all, (NEAR_PUNCH, NEAR_REFRESH * 2), None);
+        if let Some(p) = lock(&self.passages).get_mut(&token) {
+            p.seen.extend(seen);
+        }
+    }
+
+    /// Par où l'autre nous a atteints récemment, le plus récent d'abord.
+    fn alive(&self, token: &Token) -> Vec<SocketAddr> {
+        let passages = lock(&self.passages);
+        let mut seen = passages.get(token).map_or(Vec::new(), |p| p.seen.clone());
+        seen.retain(|(_, at)| at.elapsed() < NEAR_ALIVE);
+        seen.sort_by_key(|(_, at)| at.elapsed());
+        seen.into_iter().map(|(a, _)| a).collect()
     }
 
     /// Envoie ce qui est dû, et dit quand revenir.
@@ -373,6 +425,25 @@ impl Direct {
         *lock(&self.friends) = friends;
     }
 
+    /// Numéro du passage entre deux amis : le même des deux côtés, et connu
+    /// d'eux seuls.
+    fn pair(&self, theirs: &str) -> Token {
+        let mut keys = [self.rendezvous.as_str(), theirs];
+        keys.sort_unstable();
+        let hash = names::derive("zogmate-passage", &keys.join("/"));
+        let mut token = [0; 12];
+        token.copy_from_slice(&hash[..12]);
+        token
+    }
+
+    /// Adresses d'un ami vers qui le passage est déjà ouvert.
+    pub fn near(&self, identity: &str) -> Vec<SocketAddr> {
+        match self.rendezvous_of(identity) {
+            Some(key) => self.wire.alive(&self.pair(&key)),
+            None => Vec::new(),
+        }
+    }
+
     /// Clé de rendez-vous d'un ami.
     pub fn rendezvous_of(&self, identity: &str) -> Option<String> {
         lock(&self.friends)
@@ -388,6 +459,7 @@ impl Direct {
             self.wire.keep_punching(),
             self.announce(stun),
             self.answer_knocks(),
+            self.stay_near(),
             async {
                 if open_port {
                     self.keep_port_open().await;
@@ -527,19 +599,92 @@ impl Direct {
         }
     }
 
+    /// Ouvre d'avance un passage vers chaque ami.
+    async fn stay_near(&self) {
+        use futures_util::StreamExt;
+        // Mes adresses la dernière fois, et la date de chaque recherche.
+        let mut mine = Vec::new();
+        let mut looked: HashMap<String, Instant> = HashMap::new();
+        loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            if self.published() != Published::Ok {
+                continue;
+            }
+            let now = self.addresses();
+            if now != mine {
+                mine = now;
+                looked.clear();
+            }
+            let keys: HashSet<String> = lock(&self.friends)
+                .values()
+                .filter(|k| !k.is_empty())
+                .cloned()
+                .collect();
+            looked.retain(|k, at| {
+                let kept = keys.contains(k);
+                if !kept {
+                    // Il n'est plus dans mes amis.
+                    lock(&self.wire.passages).remove(&self.pair(k));
+                }
+                kept && at.elapsed() < NEAR_REFRESH
+            });
+            let due: Vec<String> = keys
+                .into_iter()
+                .filter(|k| !looked.contains_key(k))
+                .collect();
+            for k in &due {
+                looked.insert(k.clone(), Instant::now());
+            }
+            let mine = &mine;
+            futures_util::stream::iter(due)
+                .for_each_concurrent(4, |key| self.approach(key, mine))
+                .await;
+        }
+    }
+
+    async fn approach(&self, key: String, mine: &[SocketAddr]) {
+        let token = self.pair(&key);
+        let Ok(directory) = names::directory() else {
+            return;
+        };
+        let secret = names::friend_secret(&key);
+        let mut peers = directory.resolve(&secret).await.unwrap_or_default();
+        let known = !peers.is_empty();
+        peers.retain(|a| !mine.contains(a));
+        self.wire.keep(token, &peers);
+        if !known {
+            return;
+        }
+        tokio::time::sleep(NEAR_WAIT).await;
+        // Il ne sait peut-être pas encore où je suis.
+        if self.wire.alive(&token).is_empty() {
+            let knock = Knock::new(token, mine.to_vec());
+            if let Err(e) = directory.knock(&key, &knock).await {
+                tracing::debug!("mot à un ami : {e:#}");
+            }
+        }
+    }
+
     /// Perce vers ceux qui n'arrivent pas à nous joindre.
     async fn answer_knocks(&self) {
-        let mut answered: HashSet<Token> = HashSet::new();
+        let mut answered: HashSet<(Token, u64)> = HashSet::new();
         loop {
             let knocks = match names::directory() {
                 Ok(d) => d.knocks(&self.rendezvous).await,
                 Err(e) => Err(e),
             };
             if let Ok(knocks) = knocks {
-                let present: HashSet<Token> = knocks.iter().map(|k| k.token).collect();
+                let present: HashSet<_> = knocks.iter().map(|k| (k.token, k.at)).collect();
                 for k in knocks.into_iter().filter(Knock::recent) {
-                    if answered.insert(k.token) {
-                        tracing::debug!("appel à travers la box : {:?}", k.addrs);
+                    if !answered.insert((k.token, k.at)) {
+                        continue;
+                    }
+                    let friend = lock(&self.friends)
+                        .values()
+                        .any(|key| self.pair(key) == k.token);
+                    if friend {
+                        self.wire.keep(k.token, &k.addrs);
+                    } else {
                         self.wire.open(k.token, &k.addrs, (PUNCH, OPENING), None);
                     }
                 }

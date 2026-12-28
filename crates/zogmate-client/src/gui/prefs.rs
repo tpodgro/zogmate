@@ -26,6 +26,7 @@ pub const CONTACTS: usize = 10;
 const REPORT: usize = 11;
 pub const SPARKS: usize = 12;
 const FEEDBACK: usize = 13;
+pub const DEVELOPER: usize = 14;
 
 fn sections() -> Vec<Section<'static>> {
     let page = |id, icon, label, hint| Page {
@@ -114,6 +115,12 @@ fn sections() -> Vec<Section<'static>> {
                     icons::DOWNLOAD,
                     tr("Mises à jour"),
                     tr("Garder Zogmate à jour"),
+                ),
+                page(
+                    DEVELOPER,
+                    icons::CODE,
+                    tr("Développeur"),
+                    tr("Ajouter des bots et des fonctions à ton serveur"),
                 ),
                 page(
                     REPORT,
@@ -345,6 +352,7 @@ impl App {
             OVERLAY => self.ui_overlay_settings(ui),
             KEYS => self.ui_keys(ui),
             REPORT => self.ui_report(ui),
+            DEVELOPER => self.developer_page(ui, changed),
             FEEDBACK => self.ui_feedback(ui),
             SPARKS => self.ui_sparks(ui),
             UPDATES => {
@@ -929,6 +937,30 @@ impl App {
             });
         });
         form::note(ui, tr("La recherche de GIF passe par GIPHY."));
+    }
+
+    fn developer_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+        form::group(ui, "", |ui| {
+            changed.any |= form::toggle(
+                ui,
+                &mut self.settings.developer,
+                tr("Mode Développeur"),
+                tr(
+                    "Montre la page « Bots » des réglages du serveur, et « Copier l'identifiant » au clic droit",
+                ),
+            );
+        });
+        if let Some(v) = &mut self.view {
+            v.developer = self.settings.developer;
+        }
+        form::note(
+            ui,
+            tr(
+                "Un bot est un programme que tu écris et que tu fais tourner toi-même. Il lit le tchat, y répond, et agit avec les droits du rôle que tu lui donnes. Seul un administrateur peut en ajouter un à un serveur.",
+            ),
+        );
+        ui.add_space(8.0);
+        ui.hyperlink_to(tr("Écrire son premier bot"), super::server_ui::BOT_GUIDE);
     }
 
     fn contacts_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {

@@ -111,6 +111,30 @@ impl ServerView {
         }
     }
 
+    /// Pourquoi on ne peut pas chuchoter à cette personne en ce moment.
+    pub fn no_whisper(&self, c: &ClientInfo) -> Option<String> {
+        // Un serveur d'avant le protocole 36 laisse tout passer.
+        let shut = self.no_whispers.as_ref()?;
+        if c.channel == self.my_channel() {
+            None
+        } else if self.quiet(c.channel) {
+            Some(tf!("{} est dans un canal « Ne pas déranger »", c.nickname))
+        } else if shut.contains(&c.channel) {
+            Some(tf!("{} est dans un canal sans chuchotements", c.nickname))
+        } else {
+            None
+        }
+    }
+
+    /// Ce que fait « Ne pas déranger » sur ce serveur.
+    pub fn quiet_tip(&self) -> &'static str {
+        tr(if self.no_whispers.is_some() {
+            QUIET_HERE
+        } else {
+            NO_POKE_HERE
+        })
+    }
+
     /// Le canal où l'on arrive en se connectant.
     pub fn is_home(&self, channel: ChannelId) -> bool {
         self.channels.keys().find(|c| !self.text_only(**c)) == Some(&channel)
@@ -384,7 +408,7 @@ impl ServerView {
             return ui.close();
         }
         if icons::check(ui, icons::QUIET, tr("Ne pas déranger"), rule.quiet)
-            .on_hover_text(tr(NO_POKE_HERE))
+            .on_hover_text(self.quiet_tip())
             .clicked()
         {
             rule.quiet = !rule.quiet;
@@ -413,6 +437,8 @@ impl ServerView {
 }
 
 pub const NO_POKE_HERE: &str = "Impossible de poker les personnes de ce canal, sauf entre elles";
+pub const QUIET_HERE: &str =
+    "Impossible de poker les personnes de ce canal ou de leur chuchoter, sauf entre elles";
 pub const TEXT_OFF: &str = "Messages interdits";
 pub const TEXT_OFF_TIP: &str =
     "Personne ne peut écrire dans ce canal, sauf ceux qui peuvent gérer les canaux";

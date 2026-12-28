@@ -604,7 +604,7 @@ function openChannelDesk(c, tab) {
   const room = {
     name: c.name, topic: c.topic || '', about: S.abouts.get(c.id) || '', password: null, limit: c.max_clients || 0,
     text_only: !!extra.text_only, banner: extra.banner ? { image: extra.banner.image, link: extra.banner.link } : null,
-    rule: S.channelRules.get(c.id) || { channel: c.id, quiet: false, lock: null }, hidden: isHidden(c.id), guard: S.guards ? guardOf(c.id) : null,
+    rule: S.channelRules.get(c.id) || { channel: c.id, quiet: false, lock: null }, hidden: isHidden(c.id), whispers: !S.noWhispers || !S.noWhispers.has(c.id), guard: S.guards ? guardOf(c.id) : null,
     silence: { channel: c.id, text: silenceOf(c.id).text, voice: silenceOf(c.id).voice },
     open: S.openChannels.has(c.id), access: S.access.get(c.id) || NO_ACCESS,
   };
@@ -642,6 +642,7 @@ function saveChannel({ channel, now, was }) {
   // Rouvert à tous, il n'est déjà plus privé.
   if (now.hidden !== was.hidden && now.rule.lock) send({ HideChannel: { channel, hidden: now.hidden } });
   if (now.guard !== was.guard) send({ SetChannelGuard: { channel, guard: now.guard } });
+  if (now.whispers !== was.whispers) send({ SetChannelWhispers: { channel, allowed: now.whispers } });
   if (!same(now.silence, was.silence)) send({ SetChannelSilence: now.silence });
   if (now.open !== was.open) send({ SetOpenListen: { channel, open: now.open } });
   if (now.text_only !== was.text_only || !same(now.banner, was.banner)) send({ SetChannelExtra: { channel, text_only: now.text_only, banner: sentBanner(now.banner) } });
@@ -669,7 +670,9 @@ const CHANNEL_PAGES = {
   },
   habits(box, now) {
     const g = deskGroup(box);
-    deskToggle(g, tr('Ne pas déranger'), tr('Impossible de poker les personnes de ce canal, sauf entre elles'), now.rule.quiet, (on) => { now.rule.quiet = on; });
+    deskToggle(g, tr('Ne pas déranger'), S.noWhispers ? tr('Impossible de poker les personnes de ce canal ou de leur chuchoter, sauf entre elles') : tr('Impossible de poker les personnes de ce canal, sauf entre elles'), now.rule.quiet, (on) => { now.rule.quiet = on; }, { redraw: true });
+    // « Ne pas déranger » les refuse déjà.
+    if (S.noWhispers && !now.text_only && !now.rule.quiet) deskToggle(g, tr('Chuchotements'), tr("Depuis un autre canal, on peut chuchoter aux personnes de celui-ci, même s'il est privé. Celui qui chuchote n'apprend pas si elles sont là."), now.whispers, (on) => { now.whispers = on; });
     deskToggle(g, tr('Messages interdits'), TEXT_OFF_TIP, now.silence.text, (on) => { now.silence.text = on; });
     if (now.text_only) return;
     deskToggle(g, tr('Voix interdite'), tr("Personne n'est entendu dans ce canal. Le son des partages d'écran et les chuchotements passent."), now.silence.voice, (on) => { now.silence.voice = on; });

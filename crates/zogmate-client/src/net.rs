@@ -264,6 +264,9 @@ pub async fn connect_from(
     // cas le salon doit présenter le certificat de cette personne.
     if let Some(rest) = server.strip_prefix("ami:") {
         let (rendezvous, identity) = rest.split_once(':').context("adresse d'ami invalide")?;
+        if let Some(c) = connect_near(lounge.as_ref(), identity, dir).await {
+            return Ok(c);
+        }
         let addrs = names::directory()?
             .resolve(&names::friend_secret(rendezvous))
             .await
@@ -276,6 +279,9 @@ pub async fn connect_from(
     }
     if let Some(rest) = server.strip_prefix("appel:") {
         let (identity, list) = rest.split_once('@').context("invitation invalide")?;
+        if let Some(c) = connect_near(lounge.as_ref(), identity, dir).await {
+            return Ok(c);
+        }
         let addrs: Vec<SocketAddr> = list
             .split(',')
             .filter_map(|a| a.trim().parse().ok())
@@ -335,6 +341,26 @@ type Lounge = (Arc<Direct>, Option<String>);
 /// Une box ouverte ou un même réseau répondent avant ce délai ; ensuite, on
 /// demande à l'ami de percer de son côté.
 const KNOCK_AFTER: Duration = Duration::from_secs(1);
+
+/// Un passage entretenu répond en un aller-retour.
+const NEAR_TIME: Duration = Duration::from_secs(3);
+
+/// Rejoint un ami par le passage déjà ouvert vers lui, s'il y en a un.
+async fn connect_near(
+    lounge: Option<&Arc<Direct>>,
+    identity: &str,
+    dir: &Path,
+) -> Option<Connected> {
+    let lounge = lounge?;
+    let addrs = lounge.near(identity);
+    if addrs.is_empty() {
+        return None;
+    }
+    let attempt = connect_identity(addrs, identity, dir, Some((lounge.clone(), None)));
+    let done = tokio::time::timeout(NEAR_TIME, attempt).await.ok()?.ok();
+    tracing::info!("appel par le passage déjà ouvert : {}", done.is_some());
+    done
+}
 
 async fn connect_identity(
     mut addrs: Vec<SocketAddr>,
@@ -410,6 +436,7 @@ async fn connect_any(
                 continue;
             }
             () = &mut knock, if friend.is_some() && !knocked => {
+                tracing::info!("appel bloqué par une box : ouverture d'un passage");
                 door = friend.map(|(l, rendezvous)| l.knock(rendezvous, &addrs));
                 knocked = true;
                 continue;

@@ -64,6 +64,7 @@ impl Veil {
                 | ServerMsg::LockedPlaces(_)
                 | ServerMsg::ScreenSizes(_)
                 | ServerMsg::HiddenChannels(_)
+                | ServerMsg::NoWhispers(_)
                 | ServerMsg::ChannelGuards(_)
                 | ServerMsg::Games(_)
                 | ServerMsg::Afk { .. }
@@ -91,7 +92,11 @@ impl Veil {
             ServerMsg::Places(l) | ServerMsg::ScreenSizes(l) | ServerMsg::ChannelGuards(l) => {
                 l.retain(|(id, _)| ch(id));
             }
-            ServerMsg::LockedPlaces(l) | ServerMsg::HiddenChannels(l) => l.retain(ch),
+            ServerMsg::LockedPlaces(l)
+            | ServerMsg::HiddenChannels(l)
+            | ServerMsg::NoWhispers(l) => {
+                l.retain(ch);
+            }
             ServerMsg::Games(l) => l.retain(|g| ch(&g.channel)),
             ServerMsg::Afk { channel, .. } => *channel = channel.filter(ch),
             ServerMsg::RoleKeys(l) => l.retain(|(id, _)| who(id)),
@@ -154,6 +159,27 @@ impl Inner {
     /// `a` voit-il `b` ?
     pub(super) fn meets(&self, a: &Client, b: &Client) -> bool {
         a.info.id == b.info.id || self.shows(a, b.info.channel)
+    }
+
+    /// `who` a-t-il visé `me` avec son dernier chuchotement ?
+    pub(super) fn called(&self, who: ClientId, me: ClientId) -> bool {
+        self.clients
+            .get(&who)
+            .is_some_and(|c| c.whisper == Some(me))
+    }
+
+    /// `to` entend-il ce que `from` lui chuchote ? `from` peut ne pas le voir :
+    /// il parle alors sans savoir si on l'entend. L'inverse non, car `to` ne
+    /// saurait pas qui lui parle, sauf si c'est la réponse à son appel.
+    pub(super) fn hears_whisper(&self, to: &Client, from: &Client) -> bool {
+        let open = |c: &Client| {
+            let ch = self.channels.get(&c.info.channel);
+            ch.is_some_and(|ch| !ch.quiet && !ch.no_whispers)
+        };
+        if to.info.channel == from.info.channel {
+            return true;
+        }
+        open(to) && (self.meets(to, from) || self.called(to.info.id, from.info.id) && open(from))
     }
 
     pub(super) fn veil_of(&self, c: &Client) -> Veil {
@@ -326,6 +352,8 @@ impl Server {
             (V30, Self::games_msg(st)),
             (V31, Self::hidden_msg(st)),
             (V32, Self::guards_msg(st)),
+            // Même vide, elle dit que ce serveur sait régler les chuchotements.
+            (V36, Self::no_whispers_msg(st)),
         ]);
         out
     }
@@ -404,7 +432,7 @@ impl Server {
     /// Personnes que n'importe qui voit en arrivant.
     pub fn visible_count(&self) -> usize {
         let st = self.lock();
-        let all = st.clients.values();
+        let all = st.clients.values().filter(|c| !c.bot);
         all.filter(|c| !st.is_private(c.info.channel)).count()
     }
 
@@ -443,7 +471,8 @@ impl Server {
             | ClientMsg::LockPlace { channel, .. }
             | ClientMsg::SetScreenSize { channel, .. }
             | ClientMsg::HideChannel { channel, .. }
-            | ClientMsg::SetChannelGuard { channel, .. } => ch(channel),
+            | ClientMsg::SetChannelGuard { channel, .. }
+            | ClientMsg::SetChannelWhispers { channel, .. } => ch(channel),
             ClientMsg::SetChannelRule(r) => ch(&mut r.channel),
             ClientMsg::SetChannelSilence(s) => ch(&mut s.channel),
             ClientMsg::SetChannelAccess(a) => ch(&mut a.channel),
@@ -498,7 +527,8 @@ impl Server {
                 who(client);
             }
             ClientMsg::SetWhisper { target } => {
-                *target = target.filter(|t| !apart(*t));
+                // Qui vient de m'appeler peut m'entendre lui répondre.
+                *target = target.filter(|&t| !apart(t) || st.called(t, id));
                 target.iter_mut().for_each(who);
             }
             _ => {}

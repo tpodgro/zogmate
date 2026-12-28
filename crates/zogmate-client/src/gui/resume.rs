@@ -146,8 +146,7 @@ impl App {
             s.clear();
         }
         self.note_interrupted();
-        self.stage.sharing = None;
-        self.stage.next_sharing = None;
+        self.stage.unshare();
         self.textures.clear();
         self.transfers.clear();
         self.downloads.clear();

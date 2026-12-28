@@ -126,6 +126,8 @@ complémentaires* puis *Exécuter quand même*.
   autre touche répond à la dernière personne qui t'a chuchoté. Pendant ce temps, vos
   deux pseudos passent à l'orange. Un son annonce un chuchotement juste avant la voix,
   même en jeu ; il se coupe dans Réglages, « Sons et alertes ».
+  On peut aussi chuchoter à quelqu'un qui est dans un canal privé : rien ne dit s'il
+  est là, sauf s'il répond.
 - **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un stream).
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
@@ -267,10 +269,15 @@ complémentaires* puis *Exécuter quand même*.
   canaux temporaires. Survole un canal pour y entrer (flèche) ou le régler (« ⋯ »,
   ou clic droit), clic droit dans le vide pour en créer un, et un administrateur
   les réorganise en les faisant glisser.
+- **Canaux repliés** : le chevron à gauche d'un canal cache ses sous-canaux et ceux
+  qui y sont. Leur nombre reste affiché, et un point signale les nouveaux messages.
+  « Tout replier » et « Tout déplier » sont dans son menu. Chacun a son
+  rangement, gardé d'une connexion à l'autre.
 - **Un serveur à ton image** : bannières avec lien pour le serveur ou un canal,
   description par canal, émojis dans les noms de canaux, les sujets et les
   pseudos. Le pseudo se change sans se reconnecter.
-- **Règles par canal** : « Ne pas déranger » refuse les pokes venus d'ailleurs,
+- **Règles par canal** : « Ne pas déranger » refuse les pokes et les chuchotements
+  venus d'ailleurs, « Chuchotements » les coupe seuls,
   « Privé » ne laisse plus entrer que les rôles et les personnes choisis,
   « Messages interdits » réserve l'écriture à ceux qui gèrent les canaux, et
   « Voix interdite » coupe les micros (les chuchotements passent).
@@ -291,6 +298,10 @@ complémentaires* puis *Exécuter quand même*.
   de passe, **nom et couleur des rôles**, **30 droits par rôle**, que chaque canal
   peut changer chez lui, et des rôles supplémentaires créés en **dupliquant** un
   rôle existant.
+- **Bots** : active le mode Développeur (**Réglages › Développeur**), puis crée un
+  bot dans les réglages de ton serveur. C'est un petit programme à toi, qui reçoit
+  ce qui se passe et peut écrire, réagir ou déplacer quelqu'un, avec les droits de
+  son rôle. [Écrire son premier bot](bots/README.md).
 - **Déplacer quelqu'un** : un modérateur le fait glisser sur un canal ; se glisser
   soi-même revient à changer de canal.
 
@@ -386,7 +397,10 @@ complémentaires* puis *Exécuter quand même*.
   repousser, puis se met à jour et se relance. La version du Microsoft Store
   fait pareil, par le Store. Si Windows refuse de le faire tout seul (mises à jour
   automatiques coupées dans le Store, connexion limitée), un bandeau propose
-  « Mettre à jour », sans quitter Zogmate.
+  « Mettre à jour », sans quitter Zogmate. « Rechercher une mise à jour » (clic droit
+  sur l'icône, ou « Vérifier maintenant » dans les réglages) l'installe aussitôt et
+  redémarre ; pendant un partage, un appel, une partie ou un envoi, ou si tu héberges
+  un serveur, il attend que ce soit fini.
 - **Depuis un navigateur** : tes amis rejoignent le serveur sans rien installer, à
   l'adresse `https://adresse-du-serveur:9987`, avec la même interface. Sur
   téléphone, la voix passe d'abord, et une barre en bas garde sous le pouce le
@@ -470,8 +484,13 @@ l'extérieur. Zogmate s'en occupe seul : il ouvre le port si la box l'accepte,
 utilise l'IPv6 s'il y en a, et sinon **perce** un passage. L'application qui
 appelle laisse un mot chiffré à l'autre dans l'annuaire, et les deux s'envoient
 des paquets au même moment : chaque box croit recevoir une réponse et laisse
-passer. Dans ce dernier cas, l'appel met jusqu'à 45 secondes à sonner, et les
-deux applications doivent être à jour.
+passer. Les applications de deux amis en ligne gardent ce passage ouvert à
+l'avance, donc l'appel sonne aussitôt. Juste après le démarrage, le temps de
+l'ouvrir, il peut encore mettre jusqu'à 45 secondes.
+
+Il n'y a jamais qu'un appel entre deux amis. Si vous vous appelez en même
+temps, vous arrivez dans le même ; raccrocher avant la réponse arrête la
+sonnerie chez l'autre. Les deux applications doivent être à jour.
 
 Pas besoin de s'être déjà croisés sur un serveur. Copie ton **code ami** (en
 bas de ta liste d'amis), envoie-le ; l'autre le colle dans « Ajouter », tu
@@ -614,6 +633,68 @@ en HTTPS. Le script retient les noms : pour une mise à jour,
 - derrière un nginx déjà en place, il faut la ligne
   `proxy_set_header X-Forwarded-For $remote_addr;` (elle est dans le bloc
   affiché par le script). Caddy le fait tout seul.
+
+### Afficher ton serveur sur un site
+
+Le serveur peut montrer ses canaux et qui est connecté sur n'importe quelle page
+web. C'est éteint par défaut. Pour l'activer, mets dans `zogmate-server.toml`, puis
+redémarre le serveur :
+
+```toml
+[api]
+public = true
+```
+
+La section existe déjà si le fichier a été créé par une version récente : change
+alors `false` en `true`. Colle ensuite ceci dans ta page, là où la liste doit
+apparaître, avec le nom de ton serveur :
+
+```html
+<script async src="https://app.zogmate.com/widget.js"
+        data-server="TonServeur#K7QF2M9XTB"></script>
+```
+
+L'affichage se met à jour tout seul, prend la police et la couleur du texte de ta
+page, et propose de rejoindre le serveur. Il fonctionne aussi pour un serveur sans
+certificat reconnu, puisque la passerelle lit l'activité à sa place. Options :
+`data-target="#zone"` (où l'afficher), `data-lang="en"`, `data-closed` (canaux vides
+repliés), `data-refresh="30"` (secondes). Couleurs, dans ton CSS :
+`zogmate-server { --zogmate-accent: #8b5cf6; --zogmate-line: #ffffff22; }`.
+
+**Ce qui devient public** : le nom du serveur, ses canaux et leur sujet, et pour chaque
+personne son pseudo, son rôle, sa couleur, son temps de connexion, et si elle a coupé
+son micro ou son son, partage son écran ou est inactive. C'est visible même si le
+serveur a un mot de passe : préviens tes membres. Les canaux privés, ceux qui s'y
+trouvent, les messages, les identités et les adresses IP n'y sont jamais.
+
+**Pour tes propres programmes**, la même chose en JSON, en lecture seule, depuis
+n'importe quel site ou script :
+
+```
+https://app.zogmate.com/gw/TonServeur%23K7QF2M9XTB/api/v1/server
+https://adresse-du-serveur:9987/api/v1/server
+```
+
+```json
+{
+  "name": "TonServeur", "online": 1, "max_members": null, "password": false, "version": "…",
+  "channels": [{
+    "id": 1, "parent": null, "name": "Accueil", "topic": "", "text_only": false,
+    "password": false, "locked": false, "max_members": null,
+    "members": [{
+      "id": 7, "name": "Alice", "channel": 1, "role": { "name": "Membre", "color": "#8d8f99" },
+      "color": "#ff502b", "muted": false, "deafened": false, "sharing": false,
+      "away": false, "connected_seconds": 3600
+    }],
+    "channels": []
+  }]
+}
+```
+
+`channels` contient les sous-canaux, dans l'ordre d'affichage. La réponse est gardée
+cinq secondes : inutile de demander plus souvent. En cas d'erreur, `error` vaut
+`api_disabled` (non activée) ou `unreachable` (serveur éteint). Les champs de
+`/api/v1` ne changeront pas de nom ; d'autres pourront s'ajouter.
 
 ### Avec Docker
 

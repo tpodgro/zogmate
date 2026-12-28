@@ -1,6 +1,8 @@
 //! Serveur vocal Zogmate (bibliothèque : utilisée par l'exécutable et les tests).
 
+pub mod api;
 pub mod backup;
+mod bots;
 pub mod config;
 mod conn;
 pub mod direct;
@@ -229,7 +231,7 @@ fn start_on(
                     .web_port
                     .store(port, std::sync::atomic::Ordering::Relaxed);
                 let gateways = visitor::Gateways::new(&cfg.trusted_gateways);
-                web::spawn(listener, tls, server.clone(), gateways);
+                web::spawn(listener, tls, server.clone(), gateways, cfg.api.public);
             }
             Err(e) => tracing::warn!("client web désactivé : port TCP {port} indisponible ({e})"),
         }

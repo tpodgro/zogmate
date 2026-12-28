@@ -1,7 +1,7 @@
 //! Réglages du client, enregistrés dans le dossier de configuration.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use zogmate_client::audio::TransmitMode;
@@ -169,6 +169,8 @@ pub struct Settings {
     /// enregistré même par qui n'y avait jamais touché, ne dit rien.
     #[serde(rename = "share_channel_voices")]
     pub share_voices: bool,
+    /// Mode Développeur : les bots, et les identifiants à leur donner.
+    pub developer: bool,
     /// Mes spectateurs m'entendent même quand mon micro est coupé.
     pub stream_voice: bool,
     /// Disposition des partages regardés en même temps.
@@ -190,6 +192,9 @@ pub struct Settings {
     pub auto_download_images: bool,
     /// Règlements acceptés : empreinte du serveur -> condensé du règlement.
     pub accepted_rules: BTreeMap<String, String>,
+    /// Canaux repliés : empreinte du serveur -> leurs chemins. Pas leurs numéros,
+    /// qui changent quand le serveur redémarre.
+    pub folded: BTreeMap<String, BTreeSet<String>>,
     /// Identifiant du thème (voir `theme::THEMES`).
     pub theme: String,
     pub sounds: bool,
@@ -391,6 +396,7 @@ impl Default for Settings {
             camera_place: Default::default(),
             camera_size: Default::default(),
             share_voices: true,
+            developer: false,
             stream_voice: true,
             stage_layout: Default::default(),
             stage_rect: None,
@@ -402,6 +408,7 @@ impl Default for Settings {
             media_volume: 1.0,
             auto_download_images: true,
             accepted_rules: BTreeMap::new(),
+            folded: BTreeMap::new(),
             theme: "zogmate".into(),
             sounds: true,
             game_sounds: true,
@@ -682,6 +689,7 @@ impl Settings {
         s.account_updated = 0;
         s.update_tried.clear();
         s.tray_told = d.tray_told;
+        s.folded = d.folded;
         s.language = d.language;
         s.servers.retain(|b| !b.hosted);
         // « Vu pour la dernière fois » change sans cesse : chaque appareil
@@ -740,6 +748,7 @@ impl Settings {
         r.account_updated = self.account_updated;
         r.update_tried = self.update_tried.clone();
         r.tray_told = self.tray_told;
+        r.folded = self.folded.clone();
         let mut servers: Vec<Bookmark> =
             self.servers.iter().filter(|b| b.hosted).cloned().collect();
         servers.extend(r.servers.into_iter().filter(|b| !b.hosted));

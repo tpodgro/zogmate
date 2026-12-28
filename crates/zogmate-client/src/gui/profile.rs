@@ -39,6 +39,8 @@ pub struct ProfileUi {
     pub(super) portrait: Option<super::portrait::Portrait>,
     /// Mon apparence vient de changer : elle part une fois le choix posé.
     pub(super) look_changed: Option<Instant>,
+    /// Ce que j'essaie dans l'atelier, pas encore validé.
+    pub(super) fitting: Option<look::Fitting>,
 }
 
 /// Depuis quand quelqu'un est connecté et inactif, tel que reçu.
@@ -429,7 +431,7 @@ impl App {
         if width < TWO_COLUMNS {
             self.ui_flame_preview(ui);
             ui.add_space(8.0);
-            self.ui_look_settings(ui);
+            self.ui_look_settings(ui, None);
             ui.add_space(10.0);
             self.ui_about(ui);
             return;
@@ -448,7 +450,7 @@ impl App {
             let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
             ui.set_width(width);
             if right {
-                self.ui_look_settings(&mut ui);
+                self.ui_look_settings(&mut ui, Some(GUTTER));
             } else {
                 self.ui_flame_preview(&mut ui);
                 ui.add_space(10.0);

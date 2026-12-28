@@ -38,6 +38,8 @@ mod copy;
 mod cues;
 #[path = "gui/decor.rs"]
 mod decor;
+#[path = "gui/dial.rs"]
+mod dial;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]
@@ -385,6 +387,9 @@ struct ServerView {
     /// Canaux privés, si le serveur connaît le protocole 31 : ceux qui ne peuvent
     /// pas y entrer ne les voient pas.
     hidden: Option<HashSet<ChannelId>>,
+    /// Canaux où l'on ne chuchote pas de l'extérieur. `None` : le serveur ne sait
+    /// pas régler les chuchotements.
+    no_whispers: Option<HashSet<ChannelId>>,
     /// Protection des canaux, si le serveur la connaît (protocole 32).
     guards: Option<HashMap<ChannelId, u8>>,
     /// Force d'entrée des rôles.
@@ -395,6 +400,15 @@ struct ServerView {
     accesses: HashMap<ChannelId, zogmate_proto::rights::Access>,
     /// Personnes rendues muettes.
     muzzled: HashSet<ClientId>,
+    /// Identités des bots, connectés ou non.
+    bot_ids: HashSet<String>,
+    /// Bots du serveur, pour ses administrateurs (réponse à une demande).
+    bots: Option<Vec<zogmate_proto::bots::BotInfo>>,
+    /// Jeton qui vient d'être créé, et l'identité de son bot. Il ne se montre
+    /// qu'une fois.
+    bot_token: Option<(String, String)>,
+    /// Le mode Développeur est actif.
+    developer: bool,
     /// Qui a un rôle, connecté ou non (réponse à une demande).
     staff: Option<Vec<zogmate_proto::rights::Staff>>,
     /// Qui regarde chaque partage d'écran, si le serveur le dit.
@@ -538,6 +552,17 @@ impl ServerView {
             .get(&id)
             .map(|c| c.name.clone())
             .unwrap_or_default()
+    }
+    /// Son chemin, de canal en sous-canal.
+    fn channel_path(&self, id: ChannelId) -> String {
+        let mut parts = Vec::new();
+        let mut next = self.channels.get(&id);
+        while let Some(c) = next.filter(|_| parts.len() < 16) {
+            parts.push(c.name.as_str());
+            next = c.parent.and_then(|p| self.channels.get(&p));
+        }
+        parts.reverse();
+        parts.join("/")
     }
     fn nick(&self, id: ClientId) -> String {
         self.clients
@@ -1150,6 +1175,8 @@ impl App {
         // Ce qu'elles montraient était sur ce serveur.
         self.toasts.retain(|t| t.go.is_none());
         self.stage.interrupted = None;
+        // La session part avec son dernier évènement : personne d'autre ne le dira.
+        self.stage.unshare();
         self.stage.missed.clear();
         self.keys.attach(None);
         self.resume = None;
@@ -1318,8 +1345,7 @@ impl App {
                     v.sharing = false;
                     self.controls.live.store(false, Ordering::Relaxed);
                 }
-                self.stage.sharing = None;
-                self.stage.next_sharing = None;
+                self.stage.unshare();
                 if let Some(e) = error {
                     tracing::warn!("partage arrêté : {e}");
                     let e = te(&e);
@@ -1490,11 +1516,16 @@ impl App {
                 role_rights: HashMap::new(),
                 accesses: HashMap::new(),
                 muzzled: HashSet::new(),
+                bot_ids: HashSet::new(),
+                bots: None,
+                bot_token: None,
+                developer: self.settings.developer,
                 staff: None,
                 custom_roles: Vec::new(),
                 role_keys: HashMap::new(),
                 channel_rules: HashMap::new(),
                 hidden: None,
+                no_whispers: None,
                 guards: None,
                 entry_powers: HashMap::new(),
                 afk: (0, None),
@@ -1651,7 +1682,8 @@ impl App {
             | ServerMsg::ChannelAbout { .. }
             | ServerMsg::Described { .. }
             | ServerMsg::Retired1
-            | ServerMsg::WhisperTo { .. } => {}
+            | ServerMsg::WhisperTo { .. }
+            | ServerMsg::WhisperAway { .. } => {}
             ServerMsg::CustomRoles(roles) => v.custom_roles = roles,
             ServerMsg::RoleKeys(keys) => v.role_keys.extend(keys),
             ServerMsg::Viewers { sharer, viewers } => {
@@ -1687,6 +1719,9 @@ impl App {
                 }
             }
             ServerMsg::Staff(list) => v.staff = Some(list),
+            ServerMsg::BotIdentities(list) => v.bot_ids = list.into_iter().collect(),
+            ServerMsg::Bots(list) => v.bots = Some(list),
+            ServerMsg::BotToken { identity, token } => v.bot_token = Some((identity, token)),
             ServerMsg::RoleIcons(list) => {
                 v.role_icons = list.into_iter().collect();
                 v.looks.get_or_insert_default();
@@ -1791,6 +1826,7 @@ impl App {
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
             ServerMsg::ChannelGuards(list) => v.guards = Some(list.into_iter().collect()),
             ServerMsg::EntryPowers(list) => v.entry_powers = list.into_iter().collect(),
+            ServerMsg::NoWhispers(list) => v.no_whispers = Some(list.into_iter().collect()),
             ServerMsg::HiddenChannels(list) => v.hidden = Some(list.into_iter().collect()),
             ServerMsg::Asleep(list) => v.asleep = list.into_iter().collect(),
             ServerMsg::Rejected { reason } => toast = Some((reason, true)),
@@ -3544,6 +3580,29 @@ impl App {
         }
     }
 
+    /// Replie ou déplie des canaux, et s'en souvient pour ce serveur.
+    fn fold(&mut self, channels: &[ChannelId], fold: bool) {
+        let Some(v) = &self.view else { return };
+        let here = self.settings.folded.entry(v.fingerprint.clone());
+        let folded = here.or_default();
+        let before = folded.clone();
+        for ch in channels {
+            let path = v.channel_path(*ch);
+            if fold {
+                folded.insert(path);
+            } else {
+                folded.remove(&path);
+            }
+        }
+        let changed = *folded != before;
+        if folded.is_empty() {
+            self.settings.folded.remove(&v.fingerprint);
+        }
+        if changed {
+            self.settings.save();
+        }
+    }
+
     fn ui_tree(&mut self, ctx: &egui::Context) {
         let p = pal();
         let speaking = self
@@ -3673,11 +3732,27 @@ impl App {
                 let status = self.view.as_ref().map(|v| {
                     let held = self.controls.whisper.target();
                     let person = held.and_then(|id| v.clients.get(&id));
+                    let active = self.controls.whispering.load(Ordering::Relaxed);
+                    let away = held.and_then(|id| self.controls.whisper.away_identity(id));
+                    // Ce que dit la ligne, et si ma voix part.
+                    let whisper = if held == Some(audio::NOBODY) {
+                        let text = tr("Personne au bout de cette touche : rien ne part");
+                        Some((text.to_string(), false))
+                    } else if let Some(identity) = away {
+                        let mut keys = self.settings.whisper_keys.iter();
+                        let key = keys.find(|k| k.identity == identity);
+                        let name = key.map_or("?", |k| k.name.as_str());
+                        let text = tf!("{} n'apparaît pas ici, mais t'entend peut-être", name);
+                        Some((text, active))
+                    } else {
+                        person.map(|c| match v.no_whisper(c) {
+                            Some(why) => (why, false),
+                            None if active => (tf!("Tu chuchotes à {}", c.nickname), true),
+                            None => (tf!("Chuchoter à {}", c.nickname), false),
+                        })
+                    };
                     (
-                        match held {
-                            Some(audio::NOBODY) => Some(None),
-                            _ => person.map(|c| Some(c.nickname.clone())),
-                        },
+                        whisper,
                         v.listening.get(&v.me).map(|ch| v.channel_name(*ch)),
                     )
                 });
@@ -3692,7 +3767,7 @@ impl App {
                                 .inner_margin(egui::Margin::symmetric(10, 6)),
                         )
                         .show_inside(ui, |ui| {
-                            if let Some(name) = whisper {
+                            if let Some((text, active)) = whisper {
                                 ui.horizontal(|ui| {
                                     ui.label(icons::text_sized(
                                         icons::WHISPER,
@@ -3700,15 +3775,6 @@ impl App {
                                         13.5,
                                         Some(p.accent),
                                     ));
-                                    let active = self.controls.whispering.load(Ordering::Relaxed);
-                                    let text = match name {
-                                        None => {
-                                            tr("Personne au bout de cette touche : rien ne part")
-                                                .to_string()
-                                        }
-                                        Some(n) if active => tf!("Tu chuchotes à {}", n),
-                                        Some(n) => tf!("Chuchoter à {}", n),
-                                    };
                                     ui.add(
                                         egui::Label::new(
                                             RichText::new(text).size(14.0).color(if active {
@@ -3770,6 +3836,7 @@ impl App {
                             .show(ui, |ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 tree::Tree::new(ui, v, &speaking, me_talking, &self.controls, &self.lobby, &friends)
+                                    .folding(self.settings.folded.get(&v.fingerprint))
                                     .show(ui, None, 0, &mut actions);
                                 // Le vide sous les canaux : clic droit pour créer un
                                 // canal, et dépôt d'un canal pour le mettre à la fin.
@@ -4211,7 +4278,18 @@ impl App {
             Action::OpenLink(link) => self.open_link(link),
             Action::CopyLink(id) => self.copy_link(id),
             Action::Games => self.open_games(),
+            Action::Fold(ch, fold) => self.fold(&[ch], fold),
+            Action::FoldAll(fold) => {
+                let all: Vec<ChannelId> = self
+                    .view
+                    .iter()
+                    .flat_map(|v| v.channels.keys().copied())
+                    .collect();
+                self.fold(&all, fold);
+            }
             Action::CreateSub(parent) => {
+                // Le nouveau canal doit se voir.
+                self.fold(&[parent], false);
                 let admin = self.view.as_ref().is_some_and(|v| v.may(rights::CHANNELS));
                 self.dialog = Dialog::CreateChannel {
                     parent: Some(parent),
@@ -4395,6 +4473,8 @@ impl App {
                 let Some(v) = &self.view else { return };
                 if v.sharing {
                     self.cmd(Command::StopShare);
+                    // Sans attendre que la capture ait fini de se fermer.
+                    self.stage.unshare();
                 } else {
                     self.open_share_picker();
                 }
@@ -5208,6 +5288,9 @@ enum Action {
     /// Propose un jeu dans mon canal, ou montre celui qui s'y joue.
     Games,
     CreateSub(ChannelId),
+    /// Replie un canal, ou le déplie.
+    Fold(ChannelId, bool),
+    FoldAll(bool),
     CreateRoot,
     EditChannel(ChannelId),
     /// Ses réglages, à la page de qui peut entrer.
@@ -6268,6 +6351,7 @@ fn user_items(
     actions: &mut Vec<Action>,
 ) {
     let p = pal();
+    let bot = v.bot_ids.contains(&c.identity);
     ui.set_max_width(260.0);
     emoji::title(ui, &c.nickname, 14.5);
     ui.label(
@@ -6307,7 +6391,8 @@ fn user_items(
         actions.push(Action::WatchTwitch(c.id));
         ui.close();
     }
-    if v.may(rights::WHISPER)
+    if !bot
+        && v.may(rights::WHISPER)
         && icons::item(ui, icons::KEY, tr("Touche pour chuchoter"))
             .on_hover_text(tr(
                 "Une touche rien que pour cette personne, gardée d'une fois sur l'autre",
@@ -6330,44 +6415,12 @@ fn user_items(
             ui.close();
         }
     }
-    let (pokes, whispers) = controls.blocked(c.id);
-    let mut wanted = (pokes, whispers);
-    if icons::check(ui, icons::POKE, tr("Bloquer ses pokes"), pokes)
-        .on_hover_text(tr("Tu ne verras ni n'entendras plus ses pokes"))
-        .clicked()
-    {
-        wanted.0 = !pokes;
+    if !bot {
+        person_items(ui, v, c, controls, friends, actions);
     }
-    if icons::check(
-        ui,
-        icons::WHISPER,
-        tr("Bloquer ses chuchotements"),
-        whispers,
-    )
-    .on_hover_text(tr("Tu n'entendras plus ce que cette personne te chuchote"))
-    .clicked()
-    {
-        wanted.1 = !whispers;
+    if v.developer {
+        copy_id(ui, c.id);
     }
-    if wanted != (pokes, whispers) {
-        actions.push(Action::Block(c.id, wanted.0, wanted.1));
-        ui.close();
-    }
-    if friends.contains(&c.identity) {
-        if icons::item(ui, icons::HEART, tr("Retirer des amis")).clicked() {
-            actions.push(Action::RemoveFriend(c.identity.clone()));
-            ui.close();
-        }
-    } else if v.sent_requests.contains(&c.id) {
-        ui.add_enabled(
-            false,
-            egui::Button::new(icons::text(icons::CHECK, tr("Demande d'ami envoyée"))),
-        );
-    } else if icons::item(ui, icons::PERSON_ADD, tr("Ajouter en ami")).clicked() {
-        actions.push(Action::AddFriend(c.id));
-        ui.close();
-    }
-    profile::volume_row(ui, controls, c.id, Some(&c.identity), 110.0);
     channel_menu(ui, v, c, actions);
     let muzzle = can_muzzle(v, c);
     if can_move(v, c) || can_kick(v, c) || can_ban(v, c) || muzzle {
@@ -6422,6 +6475,66 @@ fn user_items(
     }
     if can_ban(v, c) && icons::danger(ui, icons::BLOCK, tr("Bannir")).clicked() {
         actions.push(Action::Ban(c.id));
+        ui.close();
+    }
+}
+
+/// Ce qui n'a de sens qu'avec une personne : un bot n'a ni voix, ni liste d'amis.
+fn person_items(
+    ui: &mut egui::Ui,
+    v: &ServerView,
+    c: &ClientInfo,
+    controls: &Controls,
+    friends: &HashSet<String>,
+    actions: &mut Vec<Action>,
+) {
+    let (pokes, whispers) = controls.blocked(c.id);
+    let mut wanted = (pokes, whispers);
+    if icons::check(ui, icons::POKE, tr("Bloquer ses pokes"), pokes)
+        .on_hover_text(tr("Tu ne verras ni n'entendras plus ses pokes"))
+        .clicked()
+    {
+        wanted.0 = !pokes;
+    }
+    if icons::check(
+        ui,
+        icons::WHISPER,
+        tr("Bloquer ses chuchotements"),
+        whispers,
+    )
+    .on_hover_text(tr("Tu n'entendras plus ce que cette personne te chuchote"))
+    .clicked()
+    {
+        wanted.1 = !whispers;
+    }
+    if wanted != (pokes, whispers) {
+        actions.push(Action::Block(c.id, wanted.0, wanted.1));
+        ui.close();
+    }
+    if friends.contains(&c.identity) {
+        if icons::item(ui, icons::HEART, tr("Retirer des amis")).clicked() {
+            actions.push(Action::RemoveFriend(c.identity.clone()));
+            ui.close();
+        }
+    } else if v.sent_requests.contains(&c.id) {
+        ui.add_enabled(
+            false,
+            egui::Button::new(icons::text(icons::CHECK, tr("Demande d'ami envoyée"))),
+        );
+    } else if icons::item(ui, icons::PERSON_ADD, tr("Ajouter en ami")).clicked() {
+        actions.push(Action::AddFriend(c.id));
+        ui.close();
+    }
+    profile::volume_row(ui, controls, c.id, Some(&c.identity), 110.0);
+}
+
+/// Copie le numéro qu'un bot attend pour ce canal ou cette personne.
+fn copy_id(ui: &mut egui::Ui, id: u32) {
+    if icons::item(ui, icons::CODE, tr("Copier l'identifiant"))
+        .on_hover_text(tr("Le numéro à donner à un bot"))
+        .clicked()
+    {
+        ui.ctx().copy_text(id.to_string());
         ui.close();
     }
 }

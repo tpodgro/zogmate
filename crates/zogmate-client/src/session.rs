@@ -274,10 +274,30 @@ pub fn ring_blocking(
     nickname: &str,
     ticket: &str,
 ) -> Result<()> {
+    ring_if(server, home, nickname, ticket, || true)
+}
+
+/// Comme [`ring_blocking`], mais demande `still` une fois l'ami joint, juste
+/// avant de sonner : l'appel a pu être abandonné entre-temps.
+pub fn ring_if(
+    server: &str,
+    home: &std::path::Path,
+    nickname: &str,
+    ticket: &str,
+    still: impl FnOnce() -> bool,
+) -> Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
-    rt.block_on(async { ring(net::connect(server, home).await?, nickname, ticket).await })
+    rt.block_on(async {
+        let c = net::connect(server, home).await?;
+        if !still() {
+            c.conn.close(0u32.into(), b"");
+            let _ = tokio::time::timeout(Duration::from_secs(1), c.endpoint.wait_idle()).await;
+            return Ok(());
+        }
+        ring(c, nickname, ticket).await
+    })
 }
 
 /// Fait sonner le salon auquel on vient de se connecter.
@@ -475,6 +495,9 @@ async fn run(
                 Some(Ok(Some(ServerMsg::WhisperTo { target }))) => {
                     controls.whisper.answered(target.unwrap_or(0));
                 }
+                Some(Ok(Some(ServerMsg::WhisperAway { identity }))) => {
+                    controls.whisper.answered(controls.whisper.away(&identity));
+                }
                 Some(Ok(Some(m))) => ctx.emit(Event::Server(m)),
                 _ => break (close_reason(&conn), !dismissed(&conn)),
             },
@@ -482,7 +505,11 @@ async fn run(
                 None | Some(Command::Disconnect) => break (String::new(), false),
                 Some(Command::Send(m)) => { let _ = out_tx.send(m); }
                 Some(Command::Whisper(target)) => {
-                    let _ = out_tx.send(ClientMsg::SetWhisper { target });
+                    let away = target.and_then(|id| controls.whisper.away_identity(id));
+                    let _ = out_tx.send(match away {
+                        Some(identity) => ClientMsg::SetWhisperAway { identity },
+                        None => ClientMsg::SetWhisper { target },
+                    });
                 }
                 Some(Command::SendFile { target, path, text, marks }) => {
                     let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);
