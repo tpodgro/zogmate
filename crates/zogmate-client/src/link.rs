@@ -20,6 +20,16 @@ const SETTLE: Duration = Duration::from_millis(200);
 const RETRY: Duration = Duration::from_secs(1);
 /// Au plus, entre deux essais d'un appareil qui s'ouvre mais ne donne rien.
 const RETRY_MAX: Duration = Duration::from_secs(16);
+/// Un micro qui marche a toujours un peu de bruit : s'il ne donne que des zéros
+/// depuis son ouverture, Windows l'a mal ouvert. On le rouvre après ce temps,
+/// doublé à chaque essai.
+#[cfg(not(test))]
+const BLANK: Duration = Duration::from_secs(2);
+#[cfg(test)]
+const BLANK: Duration = Duration::from_millis(100);
+/// Ensuite on le garde : c'est sans doute le bouton muet du casque, et le son
+/// doit revenir dès qu'on le relâche.
+const BLANK_TRIES: u32 = 3;
 /// Coupure à partir de laquelle on prévient.
 const TELL_AFTER: Duration = Duration::from_secs(2);
 
@@ -34,7 +44,14 @@ pub struct Link {
     broken: AtomicBool,
     worked: AtomicBool,
     beat: AtomicU64,
+    /// Depuis quand un micro ne donne que des zéros ([`HEARD`] : il a donné du
+    /// son, ou ce n'est pas un micro).
+    blank: AtomicU64,
 }
+
+const HEARD: u64 = u64::MAX;
+/// Micro ouvert qui n'a encore rien donné du tout.
+const WAITING: u64 = u64::MAX - 1;
 
 impl Default for Link {
     fn default() -> Self {
@@ -42,11 +59,39 @@ impl Default for Link {
             broken: AtomicBool::new(false),
             worked: AtomicBool::new(false),
             beat: AtomicU64::new(now()),
+            blank: AtomicU64::new(HEARD),
         }
     }
 }
 
 impl Link {
+    /// Pour un micro : on surveille aussi qu'il donne autre chose que des zéros.
+    pub fn mic() -> Self {
+        Self {
+            blank: AtomicU64::new(WAITING),
+            ..Self::default()
+        }
+    }
+
+    /// Le micro vient de donner du son (`sound`), ou seulement des zéros.
+    pub fn captured(&self, sound: bool) {
+        self.beat();
+        match self.blank.load(Ordering::Relaxed) {
+            HEARD => {}
+            _ if sound => self.blank.store(HEARD, Ordering::Relaxed),
+            WAITING => self.blank.store(now(), Ordering::Relaxed),
+            _ => {}
+        }
+    }
+
+    /// Un micro qui ne donne que des zéros depuis plus de `patience`.
+    fn blank(&self, patience: Duration) -> bool {
+        match self.blank.load(Ordering::Relaxed) {
+            HEARD | WAITING => false,
+            since => now().saturating_sub(since) > patience.as_millis() as u64,
+        }
+    }
+
     /// La carte son vient de donner ou de demander du son.
     pub fn beat(&self) {
         self.worked.store(true, Ordering::Relaxed);
@@ -82,6 +127,16 @@ pub fn discard(stream: impl Send + 'static) {
     let _ = thread.spawn(move || drop(stream));
 }
 
+const STEP: Duration = Duration::from_millis(50);
+
+/// Attend, sauf si tout s'arrête.
+fn wait(running: &impl Fn() -> bool, pause: Duration) {
+    let since = Instant::now();
+    while running() && since.elapsed() < pause {
+        std::thread::sleep(STEP);
+    }
+}
+
 /// Garde un appareil ouvert tant que `running` : `open` l'ouvre et rend ce qui
 /// doit rester vivant, `gone` apprend qu'il est perdu, `tell` pourquoi il ne
 /// revient pas (une fois par coupure).
@@ -91,9 +146,10 @@ pub fn tend<K: Send + 'static>(
     mut gone: impl FnMut(),
     tell: impl Fn(String),
 ) {
-    const STEP: Duration = Duration::from_millis(50);
     let mut pause = SETTLE;
     let mut told = false;
+    // Réouvertures de suite d'un micro qui ne donne que des zéros.
+    let mut blanks = 0;
     // Au démarrage, on prévient sans attendre.
     let mut down: Option<Instant> = None;
     while running() {
@@ -102,15 +158,31 @@ pub fn tend<K: Send + 'static>(
                 if told || down.is_some() {
                     tracing::info!("appareil audio rouvert");
                 }
-                while running() && !link.lost() {
+                let blank = || blanks < BLANK_TRIES && link.blank(BLANK * 2u32.pow(blanks));
+                while running() && !link.lost() && !blank() {
                     std::thread::sleep(STEP);
                 }
                 if !running() {
                     return;
                 }
                 gone();
+                if !link.lost() {
+                    tracing::warn!("le micro ne donne que des zéros : on le rouvre");
+                    blanks += 1;
+                    // Fermé pour de bon avant d'être rouvert, comme en quittant
+                    // le serveur. Il répond encore : rien ne bloquera ici.
+                    drop(stream);
+                    pause = SETTLE;
+                    down = Some(Instant::now());
+                    wait(&running, pause);
+                    continue;
+                }
                 discard(stream);
+                if !link.worked() {
+                    tracing::warn!("appareil audio ouvert, mais il ne donne rien");
+                }
                 if link.worked() {
+                    blanks = 0;
                     (pause, told) = (SETTLE, false);
                     down = Some(Instant::now());
                 } else {
@@ -125,10 +197,7 @@ pub fn tend<K: Send + 'static>(
                 pause = RETRY;
             }
         }
-        let since = Instant::now();
-        while running() && since.elapsed() < pause {
-            std::thread::sleep(STEP);
-        }
+        wait(&running, pause);
     }
 }
 
@@ -184,5 +253,67 @@ mod tests {
         assert!(!link.lost());
         std::thread::sleep(STALLED + Duration::from_millis(100));
         assert!(link.lost());
+    }
+
+    /// Ouvre un micro qui ne donne que des zéros aux `bad` premières ouvertures,
+    /// et le garde `during`. Rend le nombre d'ouvertures, et vrai si jamais deux
+    /// flux n'ont été ouverts ensemble.
+    fn openings(bad: u32, during: Duration) -> (u32, bool) {
+        /// Le flux d'une carte son, qui donne une trame toutes les 10 ms.
+        struct Stream(Arc<AtomicBool>, Arc<AtomicU64>);
+        impl Drop for Stream {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+                self.1.fetch_sub(1, Ordering::Relaxed);
+            }
+        }
+        let (opened, alone) = (Cell::new(0), Cell::new(true));
+        let open: Arc<AtomicU64> = Arc::default();
+        let start = Instant::now();
+        tend(
+            || start.elapsed() < during,
+            || {
+                opened.set(opened.get() + 1);
+                alone.set(alone.get() && open.fetch_add(1, Ordering::Relaxed) == 0);
+                let (link, sound) = (Arc::new(Link::mic()), opened.get() > bad);
+                let closed = Arc::new(AtomicBool::new(false));
+                let (l, c) = (link.clone(), closed.clone());
+                std::thread::spawn(move || {
+                    while !c.load(Ordering::Relaxed) {
+                        l.captured(sound);
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                });
+                Ok((Stream(closed, open.clone()), link))
+            },
+            || {},
+            |_| {},
+        );
+        (opened.get(), alone.get())
+    }
+
+    /// De retour sur un serveur, Windows rend parfois un micro qui ne donne que
+    /// des zéros : il fallait quitter et revenir encore une fois.
+    #[test]
+    fn a_microphone_opened_mute_is_opened_again() {
+        assert_eq!(openings(1, Duration::from_millis(1500)), (2, true));
+    }
+
+    /// Bouton muet du casque : on n'insiste pas, sinon le micro serait fermé au
+    /// moment où on le relâche.
+    #[test]
+    fn a_headset_muted_by_hand_keeps_its_stream() {
+        let tries = BLANK_TRIES + 1;
+        assert_eq!(openings(99, Duration::from_millis(3000)), (tries, true));
+    }
+
+    /// Un micro coupé après avoir marché reste ouvert.
+    #[test]
+    fn a_microphone_that_worked_may_go_quiet() {
+        let link = Link::mic();
+        link.captured(true);
+        link.captured(false);
+        std::thread::sleep(BLANK * 2);
+        assert!(!link.blank(BLANK));
     }
 }
