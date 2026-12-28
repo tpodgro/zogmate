@@ -2065,6 +2065,10 @@ pub static EN: &[(&str, &str)] = &[
     ("D'origine", "Original"),
     ("Couleur de la barbe", "Beard color"),
     ("Toutes les couleurs sont gratuites", "All colors are free"),
+    (
+        "Une matière remplace la couleur de ta flamme : la changer n'a plus d'effet sur elle. Cette couleur reste celle de ton pseudo et de la bannière de ton profil.",
+        "A material replaces your flame's color: changing it no longer affects the flame. That color is still used for your nickname and your profile banner.",
+    ),
     ("Vampire", "Vampire"),
     ("Pixels", "Pixels"),
     ("Robot", "Robot"),

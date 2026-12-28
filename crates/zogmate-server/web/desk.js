@@ -861,7 +861,7 @@ function wardrobePage(g, me, nick, color) {
       WARDROBE.coupe.forEach(([name], i) => { const dress = wearing(skin, 'coupe', i + 1); tile(name, cut === i + 1, choice, dress, () => choose(choice, dress)); });
       shelf('Nombre'); slotPage('meches');
     }
-  } else { if (wardrobeAt === 'barbe') beardColors(g, skin, (dress) => choose(choice, dress)); g.append(list); slotPage(wardrobeAt); }
+  } else { if (wardrobeAt === 'barbe') beardColors(g, skin, (dress) => choose(choice, dress)); if (wardrobeAt === 'matiere') deskNote(g, tr("Une matière remplace la couleur de ta flamme : la changer n'a plus d'effet sur elle. Cette couleur reste celle de ton pseudo et de la bannière de ton profil.")); g.append(list); slotPage(wardrobeAt); }
 }
 // Icônes possibles d'un rôle, puis tous les émojis.
 function rolePicker(menu, key, staff, color, chosen) {
