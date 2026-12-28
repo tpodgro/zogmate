@@ -4074,6 +4074,8 @@ function messageMenu(m, ev) {
   openMenu(ev, (menu) => menu.item(tr('Copier le message'), () => copy(m.text, tr('Message copié.')), { icon: 'copy' }));
 }
 // Outils au survol : réagir, modifier, copier le lien, épingler, supprimer.
+// Un seul bouton reste à côté du texte ; il se déplie quand on le vise, pour ne
+// jamais cacher un message ni le « Copier » d'un bloc de code (style.css).
 function messageTools(m) {
   if (!m.id) return null;
   const mine = m.from_identity && m.from_identity === S.identity;
@@ -4100,6 +4102,7 @@ function messageTools(m) {
     add(on ? 'pinOff' : 'pin', on ? tr('Détacher ce message') : tr('Épingler ce message'), () => send({ PinMessage: { id: m.id, pinned: !on } }));
   }
   if (mine || (!dm && mayHere(R.DELETE))) add('delete', mine ? tr('Supprimer mon message') : tr('Supprimer ce message (modération)'), () => keep.drop(m.id), 'danger');
+  if (tools.childElementCount) add('more', tr('Autres actions'), () => {}, 'unfold');
   return tools;
 }
 function refreshTools() {

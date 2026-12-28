@@ -521,7 +521,12 @@ html { min-width: 320px; }
 }
 /* Outils d'un message (survol), émojis, poke */
 .msg { position: relative; }
-.msg .tools { display: none; position: absolute; right: 6px; top: -10px; gap: 2px; padding: 2px; background: var(--float); border-radius: 16px; box-shadow: var(--shadow); }
+/* Une colonne libre à droite du texte pour le bouton des outils : dépliés, ils
+   s'étendent vers la gauche sans que ce bouton bouge. */
+html:not(.phone) #messages .msg { padding-right: 36px; }
+.msg .tools { display: none; position: absolute; right: 2px; top: -4px; max-width: calc(100% - 4px); gap: 2px; padding: 2px; border-radius: 16px; }
+.msg .tools:is(:hover, :focus-within) { background: var(--float); box-shadow: var(--shadow); }
+html:not(.phone) .msg .tools:not(:hover, :focus-within) button:not(.unfold), html.phone .msg .tools .unfold { display: none; }
 .msg:hover { background: color-mix(in srgb, var(--chat), var(--raised) 30%); border-radius: 8px; }
 /* Arrivé hors de ma vue : surligné, puis estompé une fois vu. */
 .msg.fresh, .msg.fresh:hover { background: color-mix(in srgb, var(--chat), var(--accent) 22%); border-radius: 6px; }
@@ -577,7 +582,7 @@ body[data-theme="clair"] { --i0: #c62828; --i1: #b85c00; --i2: #8a6d00; --i3: #1
 .toast.go { cursor: pointer; }
 .toast.go .ic { color: var(--accent-text); }
 .msg:hover .tools { display: flex; z-index: 2; }
-.msg .tools button { width: 30px; height: 28px; display: grid; place-items: center; background: transparent; border: 0; color: color-mix(in srgb, var(--dim), var(--text) 45%); padding: 0; border-radius: 6px; cursor: pointer; }
+.msg .tools button { width: 30px; min-width: 0; height: 28px; display: grid; place-items: center; background: transparent; border: 0; color: color-mix(in srgb, var(--dim), var(--text) 45%); padding: 0; border-radius: 6px; cursor: pointer; }
 .msg .tools button:hover { background: var(--hover); color: var(--strong); }
 .msg .tools button.danger { color: var(--red); }
 .msg .tools button.react { font-size: 16px; line-height: 1; }
