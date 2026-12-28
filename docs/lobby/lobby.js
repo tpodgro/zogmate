@@ -1,7 +1,8 @@
 // Fait par tools/site-lobby.py à partir de la version web : ne pas modifier ici.
 (() => {
 'use strict';
-const tr = (s, ...v) => (typeof s === 'string' ? s : s.reduce((a, b, i) => a + v[i - 1] + b));
+const EN = { Toi: 'You', 'Te retourner': 'Turn around' };
+const tr = (s, ...v) => (typeof s === 'string' ? (document.documentElement.lang === 'en' && EN[s]) || s : s.reduce((a, b, i) => a + v[i - 1] + b));
 const FAUX = {}, $ = (id) => (id === 'spots' ? document.getElementById('places') : FAUX[id] ||= document.createElement(id === 'screen' ? 'canvas' : 'div'));
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const S = { me: 1, clients: new Map(), channels: new Map(), talking: new Set(), levels: new Map(), muzzled: new Set(), asleep: new Set(), afk: {}, settings: { lobbyPlace: 1 }, userVolume: {}, watching: 0 };
