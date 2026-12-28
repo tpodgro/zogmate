@@ -293,7 +293,8 @@ const partPath = ({ points, closed }) => 'M' + points.map(([a, b]) => `${a.toFix
 const partsSvg = (parts, color) => parts.map((p) => {
   if (p.image) {
     const [x, y, w, h] = WARDROBE.images[p.image - 1][3], [W, H] = WARDROBE.repos, [a, b, , d] = p.points, m = [(b[0] - a[0]) / w, (b[1] - a[1]) / w, (d[0] - a[0]) / h, (d[1] - a[1]) / h, a[0], a[1]];
-    return `<g transform="matrix(${m.map((v) => v.toFixed(4)).join(' ')})"><svg width="${w}" height="${h}" viewBox="${x} ${y} ${w} ${h}"><image href="outils/repos.webp" width="${W}" height="${H}"/></svg></g>`;
+    // Le style en ligne : la page donne sa taille à tout `svg`, et le laisse déborder.
+    return `<g transform="matrix(${m.map((v) => v.toFixed(4)).join(' ')})"><svg width="${w}" height="${h}" style="width:${w}px;height:${h}px;overflow:hidden" viewBox="${x} ${y} ${w} ${h}"><image href="outils/repos.webp" width="${W}" height="${H}"/></svg></g>`;
   }
   const ink = p.color === 'F' ? color(p) : p.color, soft = p.alpha < 1 ? ` opacity="${p.alpha.toFixed(2)}"` : '';
   return p.width ? `<path fill="none" stroke="${ink}"${soft} stroke-width="${p.width}" stroke-linecap="round" stroke-linejoin="round" d="${partPath(p)}"/>` : `<path fill="${ink}"${soft} d="${partPath(p)}"/>`;
