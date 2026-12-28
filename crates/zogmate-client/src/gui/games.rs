@@ -1196,7 +1196,8 @@ impl App {
             let balance = self.sparks_balance();
             let veiled = self.sparks_veiled();
             let label = tf!("Miser {} Sparks", stake);
-            let enough = balance.is_some_and(|b| b >= stake) && sparks::live();
+            let limited = self.played_enough(stake);
+            let enough = balance.is_some_and(|b| b >= stake) && !limited && sparks::live();
             let busy = self.sparks_busy() || self.play.wager.is_some();
             if Btn::main(&label)
                 .big()
@@ -1217,6 +1218,7 @@ impl App {
                     None => tr("Active les Sparks dans les réglages pour miser.").to_string(),
                     Some(_) if veiled => tr(sparks::VEILED).to_string(),
                     Some(b) if b < stake => tf!("Tu as {} Sparks, il t'en manque {}.", b, stake - b),
+                    Some(_) if limited => tr(sparks::PLAYED).to_string(),
                     Some(b) => tf!("Tu as {} Sparks. Le dernier en jeu emporte tout, et chacun retrouve sa mise si la partie n'a pas lieu.", b),
                 };
                 form::note(ui, &text);

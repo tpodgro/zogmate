@@ -52,13 +52,17 @@ pub const SPONSOR_DELAY: u64 = 7 * DAY;
 /// Parrainages récompensés par mois, pour le parrain.
 pub const SPONSOR_PER_MONTH: usize = 5;
 
-/// Dons entre personnes : ce qu'on peut envoyer, et recevoir, au plus en un
-/// jour, et combien de temps après son arrivée. Sans ces limites, quelqu'un qui
-/// ouvre des comptes à la chaîne pourrait réunir leurs gains sur un seul. Le
-/// panneau change ces limites pour tout le monde, ou l'envoi d'un seul compte.
+/// Dons entre personnes. Chacun choisit dans l'application ce qu'il peut envoyer
+/// en un jour ; `SEND_DAILY` vaut tant qu'il n'a rien choisi. Contre quelqu'un qui
+/// ouvre des comptes à la chaîne pour réunir leurs gains sur un seul, il reste
+/// l'attente à l'arrivée, et ce que le panneau peut abaisser : ce qu'on reçoit en
+/// un jour, ou l'envoi d'un seul compte.
 pub const SEND_DAILY: u32 = 500;
+/// La plus grande limite possible : autant dire aucune.
+pub const DAILY_MOST: u32 = 100_000;
 
-/// Les limites de dons valables pour tout le monde, par jour.
+/// Les limites de dons de tout le monde, par jour : l'envoi de qui n'a rien
+/// choisi, et ce que chacun peut recevoir.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendLimits {
     pub send: u32,
@@ -69,7 +73,7 @@ impl Default for SendLimits {
     fn default() -> Self {
         Self {
             send: SEND_DAILY,
-            receive: SEND_DAILY,
+            receive: DAILY_MOST,
         }
     }
 }

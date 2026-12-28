@@ -176,7 +176,13 @@ impl App {
             form::note(ui, &text);
             return;
         }
+        if self.played_enough(least) {
+            form::note(ui, tr(sparks::PLAYED));
+            self.ui_sparks_message(ui);
+            return;
+        }
         let most = most.min(balance);
+        let most = self.play_left().map_or(most, |left| most.min(left));
         let usual = self.play.felt.house.blinds().1 * 50;
         let n = self.play.cave.get_or_insert(usual);
         *n = (*n).clamp(least, most);
@@ -314,13 +320,18 @@ impl App {
                 Btn::main(tr("On dépose ta mise…")).enabled(false).show(ui);
             }
             Rebuy::Open => {
-                let able = stake == 0 || self.sparks_balance().is_some_and(|b| b >= stake);
+                let limited = stake > 0 && self.played_enough(stake);
+                let rich = self.sparks_balance().is_some_and(|b| b >= stake);
+                let able = stake == 0 || rich && !limited;
                 let label = match stake {
                     0 => tr("Se recaver").to_string(),
                     n => tf!("Se recaver : {} Sparks", amount(n)),
                 };
                 if Btn::main(&label).enabled(able).show(ui) {
                     self.act(Act::Rebuy);
+                }
+                if limited {
+                    form::note(ui, tr(sparks::PLAYED));
                 }
             }
         }

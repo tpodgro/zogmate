@@ -270,12 +270,12 @@ fn change(order: &Admin) -> Option<String> {
         Admin::Take { id, item } => format!("#{} : {} repris", who(id), item_name(*item)),
         Admin::ClearTier(id) => format!("#{} : palier retiré", who(id)),
         Admin::SetLimits(l) => format!(
-            "Limites de dons par jour : {} envoyés, {} reçus",
+            "Limites de dons par jour : {} envoyés au départ, {} reçus",
             l.send, l.receive
         ),
         Admin::SetSendLimit { id, limit } => match limit {
-            Some(limit) => format!("#{} : limite d'envoi de {limit} Sparks par jour", who(id)),
-            None => format!("#{} : limite d'envoi de tout le monde", who(id)),
+            Some(limit) => format!("#{} : envoi plafonné à {limit} Sparks par jour", who(id)),
+            None => format!("#{} : choisit de nouveau sa limite d'envoi", who(id)),
         },
         Admin::Judge { n, status } => format!("Feedback n° {n} {}", status_name(*status)),
         Admin::List
