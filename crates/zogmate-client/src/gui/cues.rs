@@ -10,23 +10,6 @@ use zogmate_proto::refuge::{RefugePhase, RefugeView};
 /// Les dernières secondes s'entendent.
 pub const LAST: u32 = 5;
 
-/// Ce qui m'appelle. Une notification jouée à la place le fait taire.
-pub fn calls(name: &str) -> bool {
-    matches!(
-        name,
-        "a_toi"
-            | "victoire"
-            | "fin"
-            | "flamme"
-            | "souffleur"
-            | "cloche"
-            | "cendres"
-            | "verdict"
-            | "eteinte"
-            | "tempete"
-    )
-}
-
 /// Une table, avec ce que le poker y ajoute.
 pub type Seen<'a> = (&'a Table, &'a Felt);
 

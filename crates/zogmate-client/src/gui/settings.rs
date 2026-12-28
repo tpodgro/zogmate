@@ -199,7 +199,7 @@ pub struct Settings {
     pub notices: BTreeMap<String, Notice>,
     /// Les bruitages des jeux : crayon, cartes, jetons.
     pub game_sounds: bool,
-    /// Leur volume, par-dessus celui des sons. Gardé quand on les coupe.
+    /// Leur volume, à part de celui des sons. Gardé quand on les coupe.
     pub game_volume: f32,
     /// Alertes à l'écran, et celles que j'ai réglées (`Sound::key`).
     pub alerts: bool,

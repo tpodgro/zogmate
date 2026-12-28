@@ -476,26 +476,20 @@ impl App {
         }
     }
 
-    /// Le bruitage du jeu remplace-t-il cette notification ? Une voix qui l'annonce
-    /// passe devant lui, et une notification coupée le reste.
-    fn effect_for(&self, sound: Sound) -> bool {
-        self.at_table()
-            && self.controls.effects_heard()
-            && self.controls.sfx_way(sound) == Notice::Sound
-    }
-
     fn news(&self, sound: Sound, effect: &'static str) {
-        if self.effect_for(sound) {
-            self.effects(&[effect]);
-        } else {
-            self.call(sound);
-        }
+        self.call(sound, true);
+        self.effects(&[effect]);
     }
 
-    /// Une notification de la partie. Qui a coupé le jeu et l'a sous les yeux n'en
-    /// entend plus rien ; dans une autre fenêtre, elle le prévient encore.
-    fn call(&self, sound: Sound) {
-        if !(self.controls.effects_muted() && self.focused && self.at_table()) {
+    /// Une notification de la partie. Le bruitage qui dit la même chose (`told`) prend
+    /// la place de son bip, mais une voix parle en plus de lui. Qui a coupé le jeu et
+    /// l'a sous les yeux n'entend plus rien ; dans une autre fenêtre, elle le prévient
+    /// encore.
+    fn call(&self, sound: Sound, told: bool) {
+        let voice = self.controls.sfx_way(sound) == Notice::Voice;
+        let told = told && !voice && self.controls.effects_heard();
+        let muted = self.controls.effects_muted() && self.focused;
+        if !(self.at_table() && (told || muted)) {
             self.controls.play(sound);
         }
     }
@@ -615,7 +609,7 @@ impl App {
             _ => {}
         }
         let same = before.as_ref().filter(|b| b.id == table.id);
-        let mut cues = same.map_or(vec![], |b| {
+        let cues = same.map_or(vec![], |b| {
             cues::heard((b, &then), (&table, &self.play.felt))
         });
         // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
@@ -633,11 +627,8 @@ impl App {
         };
         let waiting = table.stage == Stage::Waiting && !seated;
         self.play.table = Some(table);
-        if let Some(sound) = call
-            && !(self.effect_for(sound) && !cues.is_empty())
-        {
-            self.call(sound);
-            cues.retain(|c| !cues::calls(c));
+        if let Some(sound) = call {
+            self.call(sound, !cues.is_empty());
         }
         self.effects(&cues);
         self.drop_alerts(|(sound, _)| match sound {

@@ -221,7 +221,9 @@ complémentaires* puis *Exécuter quand même*.
   réunit pour voter. On n'entend que ceux qui sont près de soi, sauf réglage contraire.
   On y joue aussi depuis un navigateur ; seuls les Sparks demandent l'application.
   Chaque jeu a son style (couleurs, titres, motif) et ses bruitages, décrits dans
-  `assets/jeux/styles.json` et partagés par les deux clients. Le bandeau du jeu règle leur volume ou les coupe.
+  `assets/jeux/styles.json` et partagés par les deux clients. Seuls
+  les coupent le volume du jeu, dans son bandeau, et le son coupé : les réglages des
+  notifications n'y changent rien.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa
   flamme : une réaction toutes les deux secondes, parmi douze.
 - **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue

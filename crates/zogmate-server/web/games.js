@@ -201,8 +201,8 @@ function onTable(table, felt = null) {
     if (call && (v.phase === 'Roles' || v.phase === 'Meeting')) news = ['gameturn', refugeState(v)];
     if (call && v.phase === 'Over') news = ['gameover', tr`Partie terminée : ${game}`];
   } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) { call = 'gameover'; news = ['gameover', tr`Partie terminée : ${game}`]; }
-  let cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt) : [];
-  if (call && !(effectFor(call) && cues.length)) { gameCall(call); cues = cues.filter((c) => !CALLS.includes(c)); }
+  const cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt) : [];
+  if (call) gameCall(call, cues.length > 0);
   gameEffect(...cues);
   // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
   const turn = (now === 'Refuge' && seated && ['Roles', 'Meeting'].includes(table.stage.Refuge.phase)) || now === 'Poker' && table.stage.Poker.turn !== null && table.stage.Poker.turn === table.me;
