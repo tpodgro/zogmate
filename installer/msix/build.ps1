@@ -37,7 +37,7 @@ if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Force "$work/Assets" | Out-Null
 
 Copy-Item (Join-Path $root "$Bin/zogmate.exe") $work
-Copy-Item (Join-Path $root "LICENSE-MIT"), (Join-Path $root "LICENSE-APACHE") $work
+Copy-Item (Join-Path $root "LICENSE") $work
 Copy-Item (Join-Path $PSScriptRoot "Assets/*.png") "$work/Assets"
 
 # Le Store exige une version à quatre nombres dont le dernier vaut 0.

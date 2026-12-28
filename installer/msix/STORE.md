@@ -104,7 +104,7 @@ nouvelle note, réponds comme ci-dessus.
 
 > Zogmate brings back the spirit of classic voice chat servers with today's comfort. One small application is both the client and the server: host your own server in one click, talk with crystal-clear voice, share your screen and call your friends directly.
 >
-> No account, no seat limit, no ads. Zogmate is free and open source software (MIT / Apache 2.0), written in Rust.
+> No account, no seat limit, no ads. Zogmate is free and open source software (AGPL-3.0), written in Rust.
 >
 > THE LOBBY
 > Everyone sits around the fire as a 3D flame that moves its mouth and grows when they talk, so you see at a glance who is there. Ten places, from the living room to orbit, with light that follows the time of day.
@@ -168,7 +168,7 @@ nouvelle note, réponds comme ci-dessus.
 **Keywords** (7 au plus) : voice chat, voip, gaming, screen sharing, self-hosted,
 open source, team chat
 
-**Copyright and trademark info** : Free software, MIT / Apache 2.0 licences
+**Copyright and trademark info** : Free software, AGPL-3.0 licence. The Zogmate name and logo are not covered by it.
 
 ## Fiche en français (fr-fr)
 
@@ -182,7 +182,7 @@ open source, team chat
 
 > Zogmate retrouve l'esprit des serveurs vocaux d'autrefois avec le confort d'aujourd'hui. Une seule petite application fait à la fois client et serveur : héberge ton serveur en un clic, parle avec une voix limpide, partage ton écran et appelle tes amis directement.
 >
-> Sans compte, sans limite de places, sans publicité. Zogmate est un logiciel libre (MIT / Apache 2.0), écrit en Rust.
+> Sans compte, sans limite de places, sans publicité. Zogmate est un logiciel libre (AGPL-3.0), écrit en Rust.
 >
 > LE LOBBY
 > Chacun est une flamme en 3D assise autour du feu, qui remue la bouche et grandit quand il parle : tu vois d'un coup d'œil qui est là. Dix lieux, du salon à l'orbite, avec la lumière de l'heure qu'il est.

@@ -63,11 +63,11 @@ VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductName" "Zogmate"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "FileDescription" "Zogmate Setup"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${VERSION}"
-VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Free software (MIT / Apache-2.0)"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Free software (AGPL-3.0)"
 VIAddVersionKey /LANG=${LANG_FRENCH} "ProductName" "Zogmate"
 VIAddVersionKey /LANG=${LANG_FRENCH} "FileDescription" "Installation de Zogmate"
 VIAddVersionKey /LANG=${LANG_FRENCH} "FileVersion" "${VERSION}"
-VIAddVersionKey /LANG=${LANG_FRENCH} "LegalCopyright" "Logiciel libre (MIT / Apache-2.0)"
+VIAddVersionKey /LANG=${LANG_FRENCH} "LegalCopyright" "Logiciel libre (AGPL-3.0)"
 
 Function LaunchApp
   Exec '"$INSTDIR\zogmate.exe"'
@@ -136,8 +136,10 @@ Section "$(SEC_Client)" SecClient
   ; Servait au lecteur Twitch, jusqu'à la 0.29.
   Delete "$INSTDIR\WebView2Loader.dll"
   File /oname=LISEZMOI.txt "..\README.md"
-  File /oname=LICENCE-MIT.txt "..\LICENSE-MIT"
-  File /oname=LICENCE-APACHE.txt "..\LICENSE-APACHE"
+  File /oname=LICENCE.txt "..\LICENSE"
+  ; Les licences d'avant le passage à l'AGPL.
+  Delete "$INSTDIR\LICENCE-MIT.txt"
+  Delete "$INSTDIR\LICENCE-APACHE.txt"
 
   CreateDirectory "$SMPROGRAMS\Zogmate"
   CreateShortcut "$SMPROGRAMS\Zogmate\Zogmate.lnk" "$INSTDIR\zogmate.exe"
@@ -212,6 +214,7 @@ Section "Uninstall"
   Delete "$INSTDIR\zogmate-server.exe"
   Delete "$INSTDIR\zogmate-server.example.toml"
   Delete "$INSTDIR\LISEZMOI.txt"
+  Delete "$INSTDIR\LICENCE.txt"
   Delete "$INSTDIR\LICENCE-MIT.txt"
   Delete "$INSTDIR\LICENCE-APACHE.txt"
   Delete "$INSTDIR\Desinstaller.exe"
