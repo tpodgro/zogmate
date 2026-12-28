@@ -230,7 +230,7 @@ fn sending_limits_are_read_and_changed() {
     let s = site("bonne");
     let signed = s.enter();
     let (_, now) = s.order(&signed, r#""limits""#);
-    assert!(now.contains(r#"{"receive":500,"send":500}"#), "{now}");
+    assert!(now.contains(r#"{"receive":100000,"send":500}"#), "{now}");
     let set = r#"{"set_limits":{"send":800,"receive":2000}}"#;
     assert_eq!(s.order(&signed, set).0, 200);
     let one = r#"{"set_send_limit":{"id":"ab12","limit":5000}}"#;
@@ -245,8 +245,8 @@ fn sending_limits_are_read_and_changed() {
         assert_eq!(s.order(&signed, bad).0, 400, "{bad}");
     }
     let (_, seen) = s.send("POST /api/securite", &signed, "");
-    assert!(seen.contains("Limites de dons par jour : 800 envoyés, 2000 reçus"));
-    assert!(seen.contains("limite d'envoi de 5000 Sparks par jour"));
+    assert!(seen.contains("Limites de dons par jour : 800 envoyés au départ, 2000 reçus"));
+    assert!(seen.contains("envoi plafonné à 5000 Sparks par jour"));
 }
 
 #[test]

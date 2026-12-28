@@ -325,19 +325,19 @@ function itemsCard(s, { name, family, prices, packs }, change) {
     owns,
     left.length > 0 && form({ className: 'offrir' }, () => change(chosen.order, `${capital(chosen.name)} offert.`), el('div', { className: 'choix', role: 'radiogroup', 'aria-label': 'Objet ou pack à offrir' }, groups), give));
 }
-// La limite d'envoi d'un seul compte. `limits` : celles de tout le monde.
-function limitCard(s, limits, change) {
+// L'envoi d'un seul compte : ce que la personne a choisi, et le plafond fixé ici.
+function limitCard(s, change) {
   const own = s.send_limit !== null;
-  const most = own ? s.send_limit : limits.send;
+  const state = own ? 'Plafond fixé ici' : s.chosen !== null ? 'Choisie par cette personne' : 'Limite de départ';
   const today = Math.floor(Date.now() / 1000 / DAY);
   const sent = s.sent[0] === today ? s.sent[1] : 0;
-  const field = el('input', { type: 'number', min: 0, max: 100000, required: true, value: most });
-  return form({ className: 'carte' }, () => change({ set_send_limit: { id: s.id, limit: Number(field.value) } }, 'Limite changée pour ce compte.'),
-    el('div', { className: 'rang entre' }, el('h2', {}, "Limite d'envoi"), el('span', { className: 'etat' }, own ? 'Propre à ce compte' : 'Comme tout le monde')),
-    el('p', {}, `${count(sent, 'Spark envoyé', 'Sparks envoyés')} aujourd'hui sur ${number(most)}.`),
-    el('div', { className: 'rang bas' }, el('label', {}, 'Sparks par jour', field), el('button', {}, 'Changer pour ce compte'),
-      own && button('Remettre comme tout le monde', 'discret', () => change({ set_send_limit: { id: s.id, limit: null } }, 'Ce compte suit de nouveau la limite de tout le monde.'))),
-    el('p', { className: 'aide' }, "Au-dessus de la limite de tout le monde, ses envois passent même si la personne en face a déjà reçu son maximum du jour. Avec 0, ce compte ne peut plus rien envoyer."));
+  const field = el('input', { type: 'number', min: 0, max: 100000, required: true, value: own ? s.send_limit : s.limit });
+  return form({ className: 'carte' }, () => change({ set_send_limit: { id: s.id, limit: Number(field.value) } }, 'Plafond fixé pour ce compte.'),
+    el('div', { className: 'rang entre' }, el('h2', {}, "Limite d'envoi"), el('span', { className: 'etat' }, state)),
+    el('p', {}, `${count(sent, 'Spark envoyé', 'Sparks envoyés')} aujourd'hui sur ${number(s.limit)}.`),
+    el('div', { className: 'rang bas' }, el('label', {}, 'Plafond par jour', field), el('button', {}, 'Fixer ce plafond'),
+      own && button('Retirer le plafond', 'discret', () => change({ set_send_limit: { id: s.id, limit: null } }, 'Cette personne choisit de nouveau sa limite.'))),
+    el('p', { className: 'aide' }, "Chacun choisit sa limite dans Zogmate. Avec un plafond, cette personne ne peut pas choisir plus. Avec 0, elle ne peut plus rien envoyer."));
 }
 // Les limites de tout le monde.
 function limitsCard(limits, changed) {
@@ -347,8 +347,8 @@ function limitsCard(limits, changed) {
     changed(await ask({ set_limits: { send: Number(send.value), receive: Number(receive.value) } }));
     say('Limites changées pour tout le monde.');
   }, el('h2', {}, 'Limites de dons pour tout le monde'),
-  el('div', { className: 'grille' }, el('label', {}, 'Envoyés par jour', send), el('label', {}, 'Reçus par jour', receive), el('button', {}, 'Changer pour tous')),
-  el('p', { className: 'aide' }, `Les compteurs repartent de zéro à ${midnight()}. Ces limites empêchent quelqu'un d'ouvrir plusieurs comptes pour réunir leurs Sparks sur un seul : pour une personne de confiance, change plutôt la limite de son compte.`));
+  el('div', { className: 'grille' }, el('label', {}, 'Envoyés par jour, au départ', send), el('label', {}, 'Reçus par jour, au plus', receive), el('button', {}, 'Changer pour tous')),
+  el('p', { className: 'aide' }, `Les compteurs repartent de zéro à ${midnight()}. Chacun change sa limite d'envoi dans Zogmate, la première case ne vaut que pour qui n'a rien choisi. La seconde s'impose à tous : baisse-la si quelqu'un ouvre plusieurs comptes pour réunir leurs Sparks sur un seul.`));
 }
 function sheet(s, goods, limits, replace) {
   const change = async (order, done) => { replace(await ask(order)); say(done); };
@@ -365,7 +365,7 @@ function sheet(s, goods, limits, replace) {
     form({ className: 'carte' }, () => change({ adjust: { id: s.id, change: sign.value * amount.value, note: note.value.trim() } }, 'Solde corrigé.'),
       el('h2', {}, 'Corriger le solde'), el('div', { className: 'grille' }, el('label', {}, 'Action', sign), el('label', {}, 'Sparks', amount), el('label', {}, 'Raison', note), el('button', {}, 'Corriger le solde')),
       s.corrections.length > 0 && el('ul', { className: 'lignes serre' }, [...s.corrections].reverse().map((c) => el('li', {}, el('span', {}, el('strong', {}, `${c.change > 0 ? '+' : '−'}${number(Math.abs(c.change))}`), c.note && ` ${c.note}`), el('time', {}, moment(c.at)))))),
-    limits && limitCard(s, limits, change),
+    limits && limitCard(s, change),
     itemsCard(s, goods, change),
   ].filter(Boolean);
 }

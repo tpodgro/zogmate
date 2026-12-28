@@ -621,6 +621,8 @@ fn gifts_have_a_daily_limit_on_both_sides() {
     let dir = Dir::new();
     let mut l = dir.ledger();
     let ids = ["a", "b", "c"];
+    let (send, receive) = (500, 500);
+    l.set_limits(SendLimits { send, receive }, MONDAY).unwrap();
     for id in ids {
         open(&mut l, id, MONDAY);
         l.adjust(id, 2_000, "", MONDAY).unwrap();
@@ -649,6 +651,8 @@ fn daily_limits_change_for_everyone_or_for_one_account() {
         l.adjust(id, 9_000, "", MONDAY).unwrap();
     }
     let day = MONDAY + 7 * DAY;
+    let (send, receive) = (500, 500);
+    l.set_limits(SendLimits { send, receive }, day).unwrap();
     let still = |l: &mut Ledger, id: &str| open(l, id, day).sending.unwrap().left;
     give(&mut l, "a", "c", 500, day).unwrap();
     assert_eq!(give(&mut l, "a", "c", 1, day), Err(Refusal::SentEnough));
@@ -689,6 +693,48 @@ fn daily_limits_change_for_everyone_or_for_one_account() {
     assert_eq!(l.set_limits(over, day), Err(Refusal::BadRequest));
     assert!(l.set_send_limit("b", Some(100_001), day).is_err());
     assert!(l.set_send_limit("inconnu", None, day).is_err());
+}
+
+#[test]
+fn everyone_chooses_how_much_they_can_send() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    for id in ["a", "b"] {
+        open(&mut l, id, MONDAY);
+        l.adjust(id, 9_000, "", MONDAY).unwrap();
+    }
+    let day = MONDAY + 7 * DAY;
+    let choose = |l: &mut Ledger, limit| {
+        let state = l.act("a", Action::SendLimit(limit), day)?;
+        Ok::<_, Refusal>(state.sending.unwrap())
+    };
+    give(&mut l, "a", "b", 500, day).unwrap();
+    assert_eq!(give(&mut l, "a", "b", 1, day), Err(Refusal::SentEnough));
+    // Plus haut, sans attendre le lendemain ; et rien ne bloque de l'autre côté.
+    let sending = choose(&mut l, 5_000).unwrap();
+    assert_eq!(
+        (sending.left, sending.limit),
+        (4_500, Some((5_000, 100_000)))
+    );
+    give(&mut l, "a", "b", 4_500, day).unwrap();
+    // Plus bas que ce qui est déjà parti : plus rien aujourd'hui.
+    assert_eq!(choose(&mut l, 100).unwrap().left, 0);
+    assert_eq!(choose(&mut l, 100_001), Err(Refusal::BadRequest));
+    choose(&mut l, 100_000).unwrap();
+
+    // Le panneau garde le dernier mot : son plafond, et ce que l'autre reçoit.
+    l.set_send_limit("a", Some(6_000), day).unwrap();
+    assert_eq!(choose(&mut l, 6_001), Err(Refusal::BadRequest));
+    drop(l);
+    let mut l = dir.ledger();
+    let limit = |l: &mut Ledger| open(l, "a", day).sending.unwrap().limit;
+    assert_eq!(limit(&mut l), Some((6_000, 6_000)));
+    l.set_send_limit("a", None, day).unwrap();
+    assert_eq!(limit(&mut l), Some((100_000, 100_000)));
+    let (send, receive) = (500, 5_000);
+    l.set_limits(SendLimits { send, receive }, day).unwrap();
+    let full = give(&mut l, "a", "b", 1, day);
+    assert_eq!(full, Err(Refusal::ReceivedEnough));
 }
 
 #[test]
@@ -1320,6 +1366,61 @@ fn has(l: &mut Ledger, all: &[(&str, u32)]) {
     for (id, sparks) in all {
         assert_eq!(balance(l, id), *sparks, "{id}");
     }
+}
+
+#[test]
+fn a_play_limit_stops_what_i_can_lose_in_a_day() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    staked(&mut l, &["a", "b"]);
+    for id in ["a", "b"] {
+        l.adjust(id, 1_000, "", MONDAY).unwrap();
+    }
+    let play = |l: &mut Ledger, now| open(l, "a", now).play.unwrap();
+    assert_eq!(play(&mut l, MONDAY), Default::default());
+    // Baisser vaut tout de suite, et la mise déjà posée compte.
+    let limit = |n| Action::PlayLimit(n);
+    l.act("a", limit(Some(80)), MONDAY).unwrap();
+    assert_eq!(play(&mut l, MONDAY).left, Some(30));
+    let other = Action::Bring {
+        table: "cd".repeat(32),
+        amount: 40,
+        before: 0,
+    };
+    let refused = l.act("a", other.clone(), MONDAY);
+    assert_eq!(refused, Err(Refusal::PlayedEnough));
+    // Une recave aussi est une mise.
+    l.act("a", playing(2), MONDAY).unwrap();
+    l.act("b", playing(2), MONDAY).unwrap();
+    let (table, entry) = (TABLE.to_string(), 2);
+    let again = l.act("a", Action::Rebuy { table, entry }, MONDAY);
+    assert_eq!(again, Err(Refusal::PlayedEnough));
+    // Relever, ou enlever, attend le lendemain ; y renoncer est immédiat.
+    l.act("a", limit(None), MONDAY).unwrap();
+    let waiting = play(&mut l, MONDAY);
+    assert_eq!(waiting.next, Some((None, MONDAY + DAY)));
+    assert_eq!(waiting.limit, Some(80));
+    l.act("a", limit(Some(60)), MONDAY).unwrap();
+    assert_eq!(
+        (play(&mut l, MONDAY).limit, play(&mut l, MONDAY).next),
+        (Some(60), None)
+    );
+    l.act("a", limit(Some(500)), MONDAY).unwrap();
+    // « b » s'en va : le pot me revient, je n'ai rien perdu. Relu du journal.
+    let table = TABLE.to_string();
+    l.act("b", Action::Concede { table }, MONDAY).unwrap();
+    let table = TABLE.to_string();
+    l.act("a", Action::Claim { table }, MONDAY).unwrap();
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!(play(&mut l, MONDAY).left, Some(60));
+    l.act("a", other, MONDAY).unwrap();
+    assert_eq!(play(&mut l, MONDAY).left, Some(20));
+    let next = play(&mut l, MONDAY + DAY);
+    assert_eq!(
+        (next.limit, next.left, next.next),
+        (Some(500), Some(500), None)
+    );
 }
 
 #[test]

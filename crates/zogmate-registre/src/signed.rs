@@ -62,6 +62,10 @@ pub enum Action {
         to: String,
         amount: u32,
     },
+    /// Choisit ce que je peux donner en un jour.
+    SendLimit(u32),
+    /// Choisit ce que je peux perdre au jeu en un jour. Rien : pas de limite.
+    PlayLimit(Option<u32>),
     /// Dépose ma mise pour une partie, désignée par son numéro.
     Stake {
         table: String,

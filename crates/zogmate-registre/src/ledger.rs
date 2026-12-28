@@ -140,6 +140,16 @@ pub(crate) enum Event {
         id: String,
         limit: Option<u32>,
     },
+    /// Limite d'envoi que quelqu'un s'est choisie.
+    SendLimitChosen {
+        id: String,
+        limit: u32,
+    },
+    /// Limite de jeu que quelqu'un s'est choisie. Rien : aucune.
+    PlayLimitChosen {
+        id: String,
+        limit: Option<u32>,
+    },
     /// Mise déposée pour une partie (voir `pots`), puis ce qu'elle devient.
     Staked {
         id: String,
@@ -237,6 +247,8 @@ impl Event {
             | Event::Taken { id, .. }
             | Event::TierCleared { id }
             | Event::SendLimitSet { id, .. }
+            | Event::SendLimitChosen { id, .. }
+            | Event::PlayLimitChosen { id, .. }
             | Event::GiftUsed { id, .. }
             | Event::FeedbackSent { id, .. }
             | Event::FeedbackJudged { id, .. }
@@ -330,6 +342,8 @@ impl Event {
             | Event::Given { ref id, .. }
             | Event::Taken { ref id, .. }
             | Event::SendLimitSet { ref id, .. }
+            | Event::SendLimitChosen { ref id, .. }
+            | Event::PlayLimitChosen { ref id, .. }
             | Event::Conceded { ref id, .. }
             | Event::FeedbackJudged { ref id, .. }
             | Event::Starred { ref id, .. }
@@ -408,13 +422,49 @@ struct Account {
     /// Dernier jour où j'ai donné, et reçu, et combien ce jour-là.
     sent: (u64, u32),
     got: (u64, u32),
-    /// Ce que ce compte peut donner en un jour, à la place de la limite de tous.
+    /// Ce que ce compte peut donner en un jour : le plafond fixé depuis le
+    /// panneau, et ce que la personne a choisi.
     send_limit: Option<u32>,
+    chosen: Option<u32>,
+    play: PlayLimit,
+    /// Dernier jour joué, et ce que j'y ai perdu. Une mise compte comme perdue
+    /// jusqu'à ce qu'elle revienne.
+    lost: (u64, u32),
     /// Derniers dons reçus, du plus ancien au plus récent.
     received: Vec<Received>,
     /// Derniers objets offerts, dans le même ordre. Un objet repris y reste.
     presents: Vec<Present>,
     pass: Pass,
+}
+
+/// Ce que je peux perdre au jeu en un jour. Baisser cette limite vaut tout de
+/// suite ; la relever attend le lendemain, pour ne pas le faire en pleine partie.
+#[derive(Debug, Default)]
+struct PlayLimit {
+    now: Option<u32>,
+    /// Celle qui suivra, et à partir de quel jour.
+    next: Option<(u64, Option<u32>)>,
+}
+
+impl PlayLimit {
+    /// La limite de ce jour.
+    fn on(&self, day: u64) -> Option<u32> {
+        match self.next {
+            Some((from, next)) if day >= from => next,
+            _ => self.now,
+        }
+    }
+
+    fn choose(&mut self, limit: Option<u32>, day: u64) {
+        let most = |l: Option<u32>| l.unwrap_or(u32::MAX);
+        self.now = self.on(day);
+        self.next = None;
+        if most(limit) > most(self.now) {
+            self.next = Some((day + 1, limit));
+        } else {
+            self.now = limit;
+        }
+    }
 }
 
 /// Où j'en suis dans une saison. La suivante repart de zéro.
@@ -432,6 +482,17 @@ struct Pass {
 fn left(limit: u32, counted: (u64, u32), day: u64) -> u32 {
     let used = if counted.0 == day { counted.1 } else { 0 };
     limit.saturating_sub(used)
+}
+
+/// La plus grande limite d'envoi que cette personne peut choisir.
+fn most(account: &Account) -> u32 {
+    account.send_limit.unwrap_or(rules::DAILY_MOST)
+}
+
+/// Ce que ma limite de jeu laisse encore miser aujourd'hui.
+fn play_left(account: &Account, day: u64) -> Option<u32> {
+    let limit = account.play.on(day)?;
+    Some(left(limit, account.lost, day))
 }
 
 /// Ajoute `amount` au compte du jour.
@@ -560,8 +621,11 @@ pub struct Sheet {
     /// Parrainages récompensés.
     pub sponsorships: usize,
     pub corrections: Vec<Correction>,
-    /// Ce que ce compte peut donner en un jour, s'il a sa propre limite.
+    /// Ce que ce compte peut donner en un jour, le plafond fixé depuis le panneau
+    /// et ce que la personne a choisi.
+    pub limit: u32,
     pub send_limit: Option<u32>,
+    pub chosen: Option<u32>,
     /// Dernier jour où il a donné, compté depuis 1970, et combien ce jour-là.
     pub sent: (u64, u32),
 }
@@ -619,6 +683,8 @@ pub enum Refusal {
     /// Limite du jour atteinte, pour moi ou pour l'autre.
     SentEnough,
     ReceivedEnough,
+    /// Ma limite de jeu ne laisse pas miser autant aujourd'hui.
+    PlayedEnough,
     /// Cette partie ne prend plus de mise, ou pas celle-là.
     PotClosed,
     /// Ce feedback n'existe pas, ou plus.
@@ -659,6 +725,21 @@ pub struct Sending {
     pub from: u64,
     /// Encore aujourd'hui, quel que soit mon solde.
     pub left: u32,
+    /// Ma limite par jour, et la plus grande que je peux choisir. Rien : ce
+    /// registre ne me laisse pas la choisir.
+    #[serde(default)]
+    pub limit: Option<(u32, u32)>,
+}
+
+/// Ma limite de jeu.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Play {
+    /// Ce que je peux perdre en un jour, et encore aujourd'hui. Rien : pas de
+    /// limite.
+    pub limit: Option<u32>,
+    pub left: Option<u32>,
+    /// Celle qui la remplacera, et quand (secondes Unix).
+    pub next: Option<(Option<u32>, u64)>,
 }
 
 /// Où en est la journée : déjà payé ou non, et le temps compté, en secondes. Un
@@ -738,6 +819,9 @@ pub struct State {
     /// Rien : ce registre est d'avant les dons.
     #[serde(default)]
     pub sending: Option<Sending>,
+    /// Rien : ce registre ne connaît pas la limite de jeu.
+    #[serde(default)]
+    pub play: Option<Play>,
     /// Ma mise dans la partie dont parlait la demande.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stake: Option<Stake>,
@@ -1022,6 +1106,13 @@ impl Ledger {
             Event::SendLimitSet { id, limit } => {
                 self.accounts.entry(id.clone()).or_default().send_limit = *limit;
             }
+            Event::SendLimitChosen { id, limit } => {
+                self.accounts.entry(id.clone()).or_default().chosen = Some(*limit);
+            }
+            Event::PlayLimitChosen { id, limit } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.play.choose(*limit, day);
+            }
             Event::GiftMade {
                 code,
                 amount,
@@ -1076,6 +1167,13 @@ impl Ledger {
                     if let Some(account) = self.accounts.get_mut(&id) {
                         let balance = i64::from(account.balance) + change;
                         account.balance = balance.clamp(0, i64::from(u32::MAX)) as u32;
+                        let before = if account.lost.0 == day {
+                            i64::from(account.lost.1)
+                        } else {
+                            0
+                        };
+                        let lost = (before - change).clamp(0, i64::from(u32::MAX));
+                        account.lost = (day, lost as u32);
                         self.changed.insert(id);
                     }
                 }
@@ -1201,7 +1299,9 @@ impl Ledger {
             Action::Pack(n) => self.buy_pack(id, n)?,
             Action::Redeem(code) => self.redeem(id, &code, now)?,
             Action::Send { to, amount } => self.send(id, to, amount, now)?,
-            Action::Stake { table, amount } => self.stake(id, &table, amount)?,
+            Action::SendLimit(limit) => self.choose_limit(id, limit)?,
+            Action::PlayLimit(limit) => self.choose_play_limit(id, limit)?,
+            Action::Stake { table, amount } => self.stake(id, &table, amount, now)?,
             Action::Unstake { table } => self.pots.unstake(id, &table),
             Action::Playing { table, players } => self.pots.playing(id, &table, players, now),
             Action::Concede { table } => self.pots.concede(id, &table),
@@ -1209,12 +1309,12 @@ impl Ledger {
                 self.pots.claim(id, &table, now);
                 vec![]
             }
-            Action::Rebuy { table, entry } => self.rebuy(id, &table, entry)?,
+            Action::Rebuy { table, entry } => self.rebuy(id, &table, entry, now)?,
             Action::Bring {
                 table,
                 amount,
                 before,
-            } => self.bring(id, &table, amount, before)?,
+            } => self.bring(id, &table, amount, before, now)?,
             Action::Books { table, hand, nets } => {
                 self.tables.books(id, &table, hand, nets, false, now)?;
                 vec![]
@@ -1269,6 +1369,14 @@ impl Ledger {
             sending: Some(Sending {
                 from: rules::send_from(account.opened),
                 left: left(self.send_limit(account), account.sent, day),
+                limit: Some((self.send_limit(account), most(account))),
+            }),
+            play: Some(Play {
+                limit: account.play.on(day),
+                left: play_left(account, day),
+                next: (account.play.next)
+                    .filter(|(from, _)| day < *from)
+                    .map(|(from, limit)| (limit, from * DAY)),
             }),
             stake: table.and_then(|t| self.pots.view(id, &t).or_else(|| self.tables.view(id, &t))),
             feedbacks: Some(self.board.mine(id)),
@@ -1290,13 +1398,23 @@ impl Ledger {
         }
     }
 
-    fn rebuy(&self, id: &str, table: &str, entry: u8) -> Result<Vec<Event>, Refusal> {
+    /// Est-ce que ce compte peut mettre autant en jeu ?
+    fn can_play(&self, id: &str, amount: u32, now: u64) -> Result<(), Refusal> {
+        let account = &self.accounts[id];
+        if account.balance < amount {
+            return Err(Refusal::NotEnough);
+        }
+        if play_left(account, now / DAY).is_some_and(|left| left < amount) {
+            return Err(Refusal::PlayedEnough);
+        }
+        Ok(())
+    }
+
+    fn rebuy(&self, id: &str, table: &str, entry: u8, now: u64) -> Result<Vec<Event>, Refusal> {
         let Some(event) = self.pots.rebuy(id, table, entry)? else {
             return Ok(vec![]);
         };
-        if self.accounts[id].balance < self.pots.price(table) {
-            return Err(Refusal::NotEnough);
-        }
+        self.can_play(id, self.pots.price(table), now)?;
         Ok(vec![event])
     }
 
@@ -1306,24 +1424,20 @@ impl Ledger {
         table: &str,
         amount: u32,
         before: u32,
+        now: u64,
     ) -> Result<Vec<Event>, Refusal> {
         let Some(event) = self.tables.bring(id, table, amount, before)? else {
             return Ok(vec![]);
         };
-        if self.accounts[id].balance < amount {
-            return Err(Refusal::NotEnough);
-        }
+        self.can_play(id, amount, now)?;
         Ok(vec![event])
     }
 
-    fn stake(&self, id: &str, table: &str, amount: u32) -> Result<Vec<Event>, Refusal> {
+    fn stake(&self, id: &str, table: &str, amount: u32, now: u64) -> Result<Vec<Event>, Refusal> {
         let Some(event) = self.pots.stake(id, table, amount)? else {
             return Ok(vec![]);
         };
-        let account = &self.accounts[id];
-        if account.balance < amount {
-            return Err(Refusal::NotEnough);
-        }
+        self.can_play(id, amount, now)?;
         Ok(vec![event])
     }
 
@@ -1708,9 +1822,9 @@ impl Ledger {
         if left(limit, account.sent, day) < amount {
             return Err(Refusal::SentEnough);
         }
-        // Une limite relevée à la main vaut aussi pour la personne qui reçoit :
-        // sinon le don resterait bloqué de l'autre côté.
-        let raised = limit > self.limits.send;
+        // Un plafond relevé depuis le panneau vaut aussi pour la personne qui
+        // reçoit. Une limite choisie, non : ce serait contourner la sienne.
+        let raised = account.send_limit > Some(self.limits.send);
         if !raised && left(self.limits.receive, other.got, day) < amount {
             return Err(Refusal::ReceivedEnough);
         }
@@ -1720,7 +1834,32 @@ impl Ledger {
 
     /// Ce que ce compte peut donner en un jour.
     fn send_limit(&self, account: &Account) -> u32 {
-        account.send_limit.unwrap_or(self.limits.send)
+        let usual = account.send_limit.unwrap_or(self.limits.send);
+        account.chosen.unwrap_or(usual).min(most(account))
+    }
+
+    fn choose_limit(&self, id: &str, limit: u32) -> Result<Vec<Event>, Refusal> {
+        let account = &self.accounts[id];
+        if limit > most(account) {
+            return Err(Refusal::BadRequest);
+        }
+        if account.chosen == Some(limit) {
+            return Ok(vec![]);
+        }
+        let id = id.to_string();
+        Ok(vec![Event::SendLimitChosen { id, limit }])
+    }
+
+    fn choose_play_limit(&self, id: &str, limit: Option<u32>) -> Result<Vec<Event>, Refusal> {
+        if limit > Some(rules::DAILY_MOST) {
+            return Err(Refusal::BadRequest);
+        }
+        let play = &self.accounts[id].play;
+        if play.next.map_or(play.now, |(_, next)| next) == limit {
+            return Ok(vec![]);
+        }
+        let id = id.to_string();
+        Ok(vec![Event::PlayLimitChosen { id, limit }])
     }
 
     fn feedback(
@@ -1893,7 +2032,9 @@ impl Ledger {
             sponsored: account.sponsor.is_some(),
             sponsorships: account.sponsored.values().sum(),
             corrections: account.corrections.clone(),
+            limit: self.send_limit(account),
             send_limit: account.send_limit,
+            chosen: account.chosen,
             sent: account.sent,
         })
     }
@@ -1982,15 +2123,15 @@ impl Ledger {
     }
 
     pub fn set_limits(&mut self, limits: SendLimits, now: u64) -> Result<SendLimits, Refusal> {
-        if i64::from(limits.send.max(limits.receive)) > MAX_CHANGE {
+        if limits.send.max(limits.receive) > rules::DAILY_MOST {
             return Err(Refusal::BadRequest);
         }
         self.commit(now, vec![Event::LimitsSet { limits }])?;
         Ok(self.limits)
     }
 
-    /// Change ce qu'un seul compte peut donner en un jour, ou lui rend la limite
-    /// de tout le monde.
+    /// Fixe ce qu'un seul compte peut donner au plus en un jour, ou lui rend le
+    /// choix.
     pub fn set_send_limit(
         &mut self,
         id: &str,
@@ -1998,7 +2139,7 @@ impl Ledger {
         now: u64,
     ) -> Result<Sheet, Refusal> {
         self.sheet(id)?;
-        if limit.is_some_and(|l| i64::from(l) > MAX_CHANGE) {
+        if limit > Some(rules::DAILY_MOST) {
             return Err(Refusal::BadRequest);
         }
         let id = id.to_string();

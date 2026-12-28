@@ -146,6 +146,10 @@ struct Draft {
     /// Identité de la personne.
     to: String,
     amount: String,
+    /// La limite que je tape, tant qu'elle n'est pas enregistrée.
+    limit: Option<String>,
+    /// La limite de jeu, pareil. Vide : aucune.
+    play: Option<String>,
     /// J'ai cliqué sur « Envoyer », il reste à confirmer.
     sure: bool,
     /// Le message affiché parle de ce don.
@@ -201,6 +205,7 @@ fn refusal(code: &str) -> &'static str {
         "received_enough" => {
             tr("Cette personne a déjà beaucoup reçu aujourd'hui. Réessaie demain.")
         }
+        "played_enough" => tr(PLAYED),
         "pot_closed" => tr("Cette partie ne prend plus de mise."),
         "feedback_enough" => {
             tr("Tu as déjà envoyé beaucoup de feedbacks aujourd'hui. Réessaie demain.")
@@ -406,6 +411,9 @@ fn paid(ui: &mut egui::Ui, label: &str, hint: &str, amount: u32, done: bool, hid
     gone
 }
 
+/// Ce qui se dit quand ma limite de jeu arrête une mise.
+pub const PLAYED: &str = "Ta limite de jeu ne te laisse pas miser autant aujourd'hui.";
+
 /// Ce qui se lit à la place de mon solde quand je le cache.
 pub const VEILED: &str = "Ton solde est caché pendant ton partage.";
 
@@ -589,6 +597,16 @@ impl App {
         state.filter(|_| on).map(|s| s.balance)
     }
 
+    /// Ma limite de jeu m'empêche de miser autant aujourd'hui.
+    pub(super) fn played_enough(&self, amount: u32) -> bool {
+        self.play_left().is_some_and(|left| left < amount)
+    }
+
+    /// Ce que ma limite de jeu laisse encore miser. Rien : pas de limite.
+    pub(super) fn play_left(&self) -> Option<u32> {
+        self.sparks.state.as_ref()?.play.as_ref()?.left
+    }
+
     /// Mon solde, à montrer. Rien tant qu'il n'est pas connu.
     pub(super) fn purse(&mut self) -> Option<Purse> {
         let balance = self.sparks_balance()?;
@@ -767,6 +785,8 @@ impl App {
                 | Action::Redeem(_)
                 | Action::Sponsor(_)
                 | Action::Send { .. }
+                | Action::SendLimit(_)
+                | Action::PlayLimit(_)
                 | Action::Stake { .. }
                 | Action::Bring { .. }
                 | Action::Feedback { .. }
@@ -862,6 +882,8 @@ impl App {
                 self.sparks.message = Some((text, false));
                 self.sparks.send.amount.clear();
             }
+            Action::SendLimit(_) => self.sparks.send.limit = None,
+            Action::PlayLimit(_) => self.sparks.send.play = None,
             Action::Buy((voices::FAMILY, n)) => {
                 self.sparks.bought_voice = voices::sold(*n).map(|v| v.0);
             }
@@ -1418,6 +1440,7 @@ impl App {
                 self.ui_season(ui, season);
             }
             self.ui_send(ui, state);
+            self.ui_play_limit(ui, state);
         }
         if all {
             form::note(ui, tr("Tous les objets sont à toi, ceux à venir aussi."));
@@ -1474,7 +1497,7 @@ impl App {
             let found = people.iter().find(|(identity, _)| identity == to);
             found.map(|(_, name)| name.as_str())
         };
-        let mut confirmed = None;
+        let (mut confirmed, mut chosen) = (None, None);
         let veiled = self.sparks_veiled();
         let send = &mut self.sparks.send;
         form::group(ui, tr("Envoyer des Sparks"), |ui| {
@@ -1541,12 +1564,85 @@ impl App {
                     send.amount.retain(|c| c.is_ascii_digit());
                 }
             });
+            let Some((limit, most)) = sending.limit else {
+                return;
+            };
+            let hint = tf!("Tu la choisis, jusqu'à {}. Elle vaut tout de suite.", most);
+            form::row(ui, tr("Ta limite par jour"), &hint, 260.0, |ui| {
+                let mut typed = send.limit.clone().unwrap_or_else(|| limit.to_string());
+                let wanted = typed.parse::<u32>().ok();
+                let wanted = wanted.filter(|n| *n <= most && *n != limit);
+                let button = Btn::plain(tr("Modifier")).enabled(wanted.is_some() && ready);
+                if button.small().show(ui) {
+                    chosen = wanted;
+                }
+                if ui
+                    .add(form::text(&mut typed, "500", 90.0).char_limit(6))
+                    .changed()
+                {
+                    typed.retain(|c| c.is_ascii_digit());
+                    send.limit = Some(typed);
+                }
+            });
         });
         if self.sparks.send.spoke {
             self.ui_sparks_message(ui);
         }
         if let Some((to, amount)) = confirmed {
             self.click_sparks(Action::Send { to, amount });
+        }
+        if let Some(limit) = chosen {
+            self.click_sparks(Action::SendLimit(limit));
+        }
+    }
+
+    /// Ce que je peux perdre au jeu en un jour, si je veux une limite.
+    fn ui_play_limit(&mut self, ui: &mut egui::Ui, state: &State) {
+        let Some(play) = &state.play else {
+            return;
+        };
+        let ready = !self.sparks.busy;
+        let draft = &mut self.sparks.send.play;
+        let mut chosen = None;
+        form::group(ui, tr("Limite de jeu"), |ui| {
+            let hint = match (play.next, play.left) {
+                (Some((Some(n), _)), _) => tf!("Elle passe à {} demain.", n),
+                (Some((None, _)), _) => tr("Elle s'arrête demain.").to_string(),
+                (None, Some(left)) => tf!("Encore {} à miser aujourd'hui au plus", left),
+                (None, None) => tr("Aucune. Tape un nombre pour en choisir une.").to_string(),
+            };
+            form::row(ui, tr("Perdre au plus par jour"), &hint, 260.0, |ui| {
+                let show = |n: Option<u32>| n.map_or(String::new(), |n| n.to_string());
+                // Ce que j'ai demandé en dernier, même si ça attend demain.
+                let asked = play.next.map_or(play.limit, |(n, _)| n);
+                let mut typed = draft.clone().unwrap_or_else(|| show(asked));
+                let wanted = match typed.as_str() {
+                    "" => Some(None),
+                    n => n.parse().ok().filter(|n| *n <= rules::DAILY_MOST).map(Some),
+                };
+                let wanted = wanted.filter(|n| *n != asked);
+                let button = Btn::plain(tr("Modifier")).enabled(wanted.is_some() && ready);
+                if button.small().show(ui) {
+                    chosen = wanted;
+                }
+                if ui
+                    .add(form::text(&mut typed, tr("Aucune"), 90.0).char_limit(6))
+                    .changed()
+                {
+                    typed.retain(|c| c.is_ascii_digit());
+                    *draft = Some(typed);
+                }
+            });
+            form::note(
+                ui,
+                tr(
+                    "Tes mises comptent jusqu'à ce qu'elles te reviennent. Baisser la limite vaut tout de suite, l'augmenter ou l'enlever attend demain.",
+                ),
+            );
+            ui.add_space(8.0);
+        });
+        if let Some(limit) = chosen {
+            self.click_sparks(Action::PlayLimit(limit));
         }
     }
 
