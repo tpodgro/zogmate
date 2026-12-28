@@ -1144,7 +1144,7 @@ const PREF_PAGES = {
     const kinds = NOTICES.flatMap(([, list]) => list.map(([kind]) => kind)).filter((kind) => !SOUND_ONLY.includes(kind)), on = kinds.filter((kind) => noticeWay(kind) !== 'off');
     const common = on.length && on.every((kind) => noticeWay(kind) === noticeWay(on[0])) ? noticeWay(on[0]) : '';
     if (s.sounds) deskPick(g, tr('Tout annoncer par'), tr('Celles que tu as coupées le restent'), [['voice', tr('Voix')], ['sound', tr('Son')]], common, (way) => { setNotices(Object.fromEntries(kinds.map((kind) => [kind, on.includes(kind) ? way : 'off']))); drawDesk(true); });
-    deskToggle(deskGroup(box), tr("Alertes à l'écran"), tr("Une bulle dans un coin de la page. Un clic mène à ce qu'elle annonce"), s.alerts !== false, (on) => setPref('alerts', on), { redraw: true });
+    deskToggle(deskGroup(box), tr("Alertes à l'écran"), tr("Une bulle dans un coin de la page, ou au-dessus de la flamme dans le lobby. Un clic mène à ce qu'elle annonce"), s.alerts !== false, (on) => setPref('alerts', on), { redraw: true });
     deskRow(deskGroup(box), tr("Ne garder que l'important"), tr('Remet les sons et les alertes conseillés'), deskButton(tr('Remettre'), '', () => {
       setPref('notices', {}); setPref('alertChoices', {}); setPref('soundPresence', true);
       if (common === 'voice') setNotices(Object.fromEntries(kinds.filter((kind) => noticeWay(kind) !== 'off').map((kind) => [kind, 'voice'])));

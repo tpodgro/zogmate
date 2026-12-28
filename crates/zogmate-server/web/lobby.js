@@ -771,7 +771,7 @@ function namePlate(g, box, x, y, name, mood, talking, muzzled, eye, level, t, sh
 
 // --- La scène ---------------------------------------------------------------------------
 const lobby = {
-  people: new Map(), poked: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: 0, own: SCREEN_SIZE, against: 0, held: 0, full: 0, whole: false, facing: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
+  people: new Map(), poked: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: 0, own: SCREEN_SIZE, against: 0, held: 0, heads: [], full: 0, whole: false, facing: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
   // Un message écrit dans ce canal passe un instant au-dessus de la flamme.
   say(id, text) {
     const p = this.people.get(id), line = text.split('\n')[0], short = [...line].slice(0, 48).join('');
@@ -1146,12 +1146,12 @@ function lobbySpot(u, x, y, w, h) {
 
 function drawLobby(stamp) {
   requestAnimationFrame(drawLobby);
-  if ($('app').hidden || !S.clients.has(S.me)) return;
+  if ($('app').hidden || !S.clients.has(S.me)) return perchAlerts(0, 0);
   tuckViewer();
   $('on-air').hidden = !(S.muted && onAir());
   stirBadges(stamp);
   const stage = $('stage'), canvas = $('scene');
-  if (!plans || !stage.offsetParent || !stage.clientWidth || !stage.clientHeight) return;
+  if (!plans || !stage.offsetParent || !stage.clientWidth || !stage.clientHeight) return perchAlerts(0, 0);
   const band = stage.classList.contains('band');
   // Personne ne parle : la bande respire, plus lentement.
   if (stamp - lobby.drawn < (lobby.busy ? 12 : 31)) return;
@@ -1161,8 +1161,37 @@ function drawLobby(stamp) {
   if (lobby.w !== w || lobby.h !== h || lobby.ratio !== ratio) { Object.assign(lobby, { w, h, ratio, stale: true, before: null }); canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); }
   const { here, sum } = lobbyPeople(dt), g = canvas.getContext('2d');
   g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  lobby.heads = [];
   if (band) drawBand(g, here, w, h, t, dt); else drawScene(g, here, sum, w, h, ratio, t, dt);
   for (const [id, b] of lobby.spots) if (b.seen !== lobby.drawn) { b.remove(); lobby.spots.delete(id); }
+  perchAlerts(w, h);
+}
+
+// Un message privé ou un poke se montre au-dessus d'une flamme de la scène : celle
+// de qui me l'envoie s'il est là, sinon la mienne. Sans place pour elle, l'alerte
+// reste dans son coin. Mêmes règles que `perch.rs` dans l'application.
+const PERCH = { gap: 6, edge: 8, tail: 8 };
+function perchSpot(x, y, wide, tall, w, h, taken) {
+  const { gap, edge, tail } = PERCH;
+  if (wide > w - 2 * edge || tall + tail > h - 2 * edge) return null;
+  const left = clamp(x - wide / 2, edge, w - edge - wide);
+  let top = clamp(y - tail - tall, edge, h - edge - tail - tall);
+  for (let under; (under = taken.find((r) => left < r.left + r.wide + gap && r.left < left + wide + gap && top < r.top + r.tall + gap && r.top < top + tall + gap));) top = under.top - gap - tall;
+  return top < edge ? null : { left, top, wide, tall };
+}
+function perchAlerts(w, h) {
+  const notes = shownAlerts().filter((t) => t.dataset.alert === 'private' || t.dataset.alert === 'poke');
+  if (!notes.length) return;
+  const show = w && $('modal').hidden, box = show && $('stage').getBoundingClientRect(), taken = [], head = (id) => lobby.heads.find((p) => p.id === id);
+  for (const t of notes) {
+    const at = show && (head(+t.dataset.who.replace('d', '')) || head(S.me));
+    t.classList.toggle('perched', !!at);
+    const spot = at && perchSpot(at.x, at.y, t.offsetWidth, t.offsetHeight, w, h, taken);
+    if (!spot) { t.classList.remove('perched'); t.style.left = t.style.top = ''; continue; }
+    taken.push(spot);
+    t.style.left = Math.round(box.left + spot.left) + 'px'; t.style.top = Math.round(box.top + spot.top) + 'px';
+    t.style.setProperty('--tip', Math.round(clamp(at.x - spot.left, 26, spot.wide - 26)) + 'px');
+  }
 }
 
 // Taille de l'écran : celle que le canal donne à tous, sauf si j'ai choisi la
@@ -1175,11 +1204,12 @@ function screenGoal(now) {
 // Le dernier message de quelqu'un, un instant au-dessus de sa flamme.
 function paintBubble(g, p, x, y, size, w, now) {
   if (p.bubble && now - p.bubble.at > 4500) p.bubble = null;
-  if (!p.bubble) return;
+  if (!p.bubble) return false;
   g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle';
   const text = clipText(g, p.bubble.text, w - 48), half = g.measureText(text).width / 2 + 12, bx = clamp(x, half + 8, w - half - 8), by = Math.max(24, y - size * 1.05 - 20);
   pill(g, bx - half, by - 15, half * 2, 30, '#f4f4f6');
   g.fillStyle = '#141518'; g.fillText(text, bx - half + 12, by + 1);
+  return true;
 }
 
 function drawScene(g, here, sum, w, h, ratio, t, dt) {
@@ -1330,7 +1360,9 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   // Noms et bulles, jamais cachés par un voisin.
   for (const [id, p, x, y, size] of names) {
     namePlate(g, { x: 0, y: 0, w, h }, x, y + plateDrop(p.form, size, p.pose.sag), id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), eyeOf(id), p.smooth, t, clamp(p.life), !!S.aside?.has(id));
-    paintBubble(g, p, x, y, size, w, now);
+    // Ce qu'elle dit dans le canal reste lisible, juste sous les alertes.
+    const speaks = paintBubble(g, p, x, y, size, w, now);
+    if (!p.gone) lobby.heads.push({ id, x, y: y - size * 1.05 - (speaks ? 38 : 0) });
   }
   if (journey.old) paintJourney(g, now, voyage, w, h);
   lobby.busy = !calm && (sum > 0.02 || moving || lobby.fire > 0.3);
@@ -1358,6 +1390,7 @@ function drawCell(g, u, x, top, foot, step, tall, size, t, dt) {
   startleBend(g, x, foot, big, s, () => paintFlame(g, x, foot, big, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, lean: s.lean, shock: s.shock, shout: still() ? 0 : p.cry.now }, mood: p.mood, color: p.color, ...startleTurn(s) }));
   startlePaint(g, x, foot, big, s);
   lobbySpot(u, x - step / 2, top, step, tall);
+  lobby.heads.push({ id: u.id, x, y: foot - size * 1.05 });
   // Son nom vient après toutes les flammes : aucune ne doit le cacher.
   return () => namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot + plateDrop(p.form, size, p.pose.sag), u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), eyeOf(u.id), p.smooth, t, 1, !!S.aside?.has(u.id));
 }
