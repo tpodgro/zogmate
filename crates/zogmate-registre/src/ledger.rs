@@ -1627,6 +1627,26 @@ impl Ledger {
         self.correct(now, id.clone(), Event::Given { id, item })
     }
 
+    /// Offre un pack : ses objets payants que ce compte n'a pas. Dans le journal, ce
+    /// sont des objets offerts un par un, que l'application annonce comme les autres.
+    pub fn give_pack(&mut self, id: &str, n: u8, now: u64) -> Result<Sheet, Refusal> {
+        let sheet = self.sheet(id)?;
+        let pack = self.catalogue.pack(n).ok_or(Refusal::UnknownItem)?;
+        let mut events = vec![];
+        for item in pack {
+            let price = self.catalogue.price(*item).ok_or(Refusal::UnknownItem)?;
+            if price > 0 && !sheet.items.contains(item) {
+                let (id, item) = (id.to_string(), *item);
+                events.push(Event::Given { id, item });
+            }
+        }
+        if events.is_empty() {
+            return Err(Refusal::AlreadyOwned);
+        }
+        self.commit(now, events)?;
+        self.sheet(id)
+    }
+
     /// Reprend un objet. L'application le retire quand elle demande son
     /// prochain reçu ; l'ancien, sans date de fin, reste valable jusque-là.
     pub fn take(&mut self, id: &str, item: Item, now: u64) -> Result<Sheet, Refusal> {

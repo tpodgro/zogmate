@@ -68,6 +68,11 @@ pub enum Admin {
         id: String,
         item: Item,
     },
+    /// Pack de tenue, par son numéro : ses objets que ce compte n'a pas encore.
+    GivePack {
+        id: String,
+        pack: u8,
+    },
     ClearTier(String),
     /// Code qui donne un nombre de Sparks choisi, sans palier.
     MakeGift {
@@ -269,6 +274,7 @@ impl Service {
                 ledger.adjust(&id, change, &note, now).map(|s| json!(s))
             }
             Admin::Give { id, item } => ledger.give(&id, item, now).map(|s| json!(s)),
+            Admin::GivePack { id, pack } => ledger.give_pack(&id, pack, now).map(|s| json!(s)),
             Admin::Take { id, item } => ledger.take(&id, item, now).map(|s| json!(s)),
             Admin::MakeGift {
                 amount,

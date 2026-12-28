@@ -99,6 +99,9 @@ nav a[aria-current] svg { color: var(--orange); }
 .choix label:hover { background: var(--surface); }
 .choix label:has(:checked) { background: var(--surface-forte); }
 .choix label small { margin-left: auto; }
+.choix label:has(.contenu) { padding-block: 8px; }
+.choix label .contenu { display: block; margin: 0; }
+.choix label > small { flex: none; }
 .choix input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--orange); }
 
 .solde { display: flex; align-items: center; gap: 16px; }
