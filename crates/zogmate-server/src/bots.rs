@@ -341,6 +341,17 @@ async fn say_goodbye<S: AsyncRead + AsyncWrite + Unpin>(
     "déconnexion"
 }
 
+/// Ferme en laissant au bot le temps de lire le motif. Coupée aussitôt, avec un
+/// message du bot encore en route, la connexion serait annulée sous Windows, et
+/// le motif perdu avec elle.
+async fn hang_up<S: AsyncRead + AsyncWrite + Unpin>(ws: &mut Socket<S>) {
+    let _ = tokio::time::timeout(Duration::from_secs(2), async {
+        let _ = ws.close(None).await;
+        while let Some(Ok(_)) = ws.next().await {}
+    })
+    .await;
+}
+
 /// Une connexion de bot, du jeton à la déconnexion.
 pub async fn session<S: AsyncRead + AsyncWrite + Unpin>(
     server: Arc<Server>,
@@ -370,7 +381,7 @@ pub async fn session<S: AsyncRead + AsyncWrite + Unpin>(
             // Réessayer n'y changerait rien.
             let refused = json!({ "type": "closed", "reason": reason, "retry": false });
             let _ = send(&mut ws, &refused).await;
-            let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(None)).await;
+            hang_up(&mut ws).await;
             return Ok(());
         }
     };
@@ -438,7 +449,7 @@ pub async fn session<S: AsyncRead + AsyncWrite + Unpin>(
     });
     tracing::info!(%ip, id, "{reason}");
     server.unregister(id, reason);
-    let _ = tokio::time::timeout(Duration::from_secs(2), ws.close(None)).await;
+    hang_up(&mut ws).await;
     Ok(())
 }
 
