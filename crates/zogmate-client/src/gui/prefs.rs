@@ -631,7 +631,12 @@ impl App {
     fn sounds_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
         let s = &mut self.settings;
         form::group(ui, "", |ui| {
-            changed.any |= form::toggle(ui, &mut s.sounds, tr("Activer les sons"), "");
+            changed.any |= form::toggle(
+                ui,
+                &mut s.sounds,
+                tr("Activer les sons"),
+                tr("Le son d'un jeu se règle dans sa fenêtre"),
+            );
             ui.add_enabled_ui(s.sounds, |ui| {
                 let slider = egui::Slider::new(&mut s.sound_volume, 0.1..=1.5)
                     .custom_formatter(|v, _| format!("{:.0} %", v * 100.0));
@@ -703,15 +708,6 @@ impl App {
         ui.add_enabled_ui(s.sounds, |ui| {
             for (title, sounds) in notices() {
                 form::group(ui, title, |ui| {
-                    if title == tr("Jeux") {
-                        let label = tr("Bruitages des jeux");
-                        let hint = tr("Le crayon, les cartes, les jetons, pendant la partie");
-                        changed.any |= form::toggle(ui, &mut s.game_sounds, label, hint);
-                        ui.add_enabled_ui(s.game_sounds, |ui| {
-                            let slider = profile::percent(&mut s.game_volume, 1.0);
-                            changed.any |= form::slide(ui, tr("Volume des bruitages"), "", slider);
-                        });
-                    }
                     for (sound, label) in sounds {
                         let mut way = s.notice(sound);
                         if heard(ui, label, sound, &mut way, &mut changed.preview) {
