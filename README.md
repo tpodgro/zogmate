@@ -390,7 +390,10 @@ complémentaires* puis *Exécuter quand même*.
   repousser, puis se met à jour et se relance. La version du Microsoft Store
   fait pareil, par le Store. Si Windows refuse de le faire tout seul (mises à jour
   automatiques coupées dans le Store, connexion limitée), un bandeau propose
-  « Mettre à jour », sans quitter Zogmate.
+  « Mettre à jour », sans quitter Zogmate. « Rechercher une mise à jour » (clic droit
+  sur l'icône, ou « Vérifier maintenant » dans les réglages) l'installe aussitôt et
+  redémarre ; pendant un partage, un appel, une partie ou un envoi, ou si tu héberges
+  un serveur, il attend que ce soit fini.
 - **Depuis un navigateur** : tes amis rejoignent le serveur sans rien installer, à
   l'adresse `https://adresse-du-serveur:9987`, avec la même interface. Sur
   téléphone, la voix passe d'abord, et une barre en bas garde sous le pouce le

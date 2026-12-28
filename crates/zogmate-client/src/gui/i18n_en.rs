@@ -2448,6 +2448,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Ambassadeur", "Ambassador"),
     ("Ce que tu gagnes en parlant avec tes amis", "What you earn by talking with your friends"),
     ("Rechercher une mise à jour", "Check for updates"),
+    ("S'il y en a une, Zogmate l'installe tout de suite et redémarre.", "If there is one, Zogmate installs it right away and restarts."),
     ("Remerciements", "Acknowledgements"),
     ("Quitter Zogmate", "Quit Zogmate"),
     ("Zogmate reste ouvert ici", "Zogmate stays open here"),
