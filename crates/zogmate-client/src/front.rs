@@ -144,7 +144,7 @@ pub fn covered(window: isize) -> bool {
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
-        IsIconic, WS_EX_LAYERED,
+        IsIconic, WS_EX_LAYERED, WS_EX_TOPMOST,
     };
     unsafe {
         let front = GetForegroundWindow();
@@ -156,6 +156,8 @@ pub fn covered(window: isize) -> bool {
             || is_shell(&class_of(front))
             // Elle peut laisser voir ce qu'il y a derrière.
             || GetWindowLongW(front, GWL_EXSTYLE) as u32 & WS_EX_LAYERED != 0
+            // La nôtre reste devant toutes les autres.
+            || GetWindowLongW(window as _, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0
         {
             return false;
         }
@@ -242,6 +244,13 @@ mod tests {
     fn the_desktop_is_not_a_game() {
         assert!(is_shell("Progman") && is_shell("WorkerW") && is_shell("#32769"));
         assert!(!is_shell("SDL_app") && !is_shell(""));
+    }
+
+    /// Sans fenêtre, comme pendant l'essai, Windows répond quand même.
+    #[test]
+    fn asking_about_no_window_is_harmless() {
+        assert!(refresh_rate(0).is_none_or(|hertz| hertz >= 20));
+        assert!(!covered(0));
     }
 
     #[test]

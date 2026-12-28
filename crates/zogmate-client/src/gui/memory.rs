@@ -135,6 +135,14 @@ mod tests {
         assert!(wait([true, false, false], false));
     }
 
+    /// Rendre la mémoire ne perd rien de ce qu'elle contient.
+    #[test]
+    fn what_is_given_back_is_still_there() {
+        let kept: Vec<u32> = (0..1 << 20).collect();
+        trim();
+        assert!(kept.iter().enumerate().all(|(i, v)| i == *v as usize));
+    }
+
     #[test]
     fn measures_this_program() {
         assert!(cfg!(target_os = "macos") || measure() > 0);

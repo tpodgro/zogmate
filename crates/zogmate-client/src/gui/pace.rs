@@ -281,6 +281,17 @@ mod tests {
         assert!(!run(90, Duration::from_millis(2)));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_counts_what_a_thread_costs() {
+        let (from, start) = (spent().unwrap(), Instant::now());
+        while start.elapsed() < Duration::from_millis(200) {
+            std::hint::spin_loop();
+        }
+        let cost = spent().unwrap() - from;
+        assert!(cost > Duration::from_millis(40) && cost < Duration::from_secs(1));
+    }
+
     #[test]
     fn we_slow_down_when_nobody_looks() {
         let mut around = Around {
