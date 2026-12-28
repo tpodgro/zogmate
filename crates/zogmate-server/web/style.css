@@ -1126,7 +1126,7 @@ body[data-theme="zogmate"] .sk-sheet { background: #d1d1d1; } body[data-theme="z
 @media (min-width: 761px) { .rf-alert { left: 268px; right: 66px; top: 12px; width: auto; translate: none; } }
 @media (max-width: 760px) { .rf-deed kbd { left: 2px; } .rf-list { width: 152px; } .rf-list > b { display: none; } .rf-list > b.short { display: block; } .rf-list ul { display: none; } .rf-alert { top: 66px; } .rf-deed { min-width: 70px; } .rf-deed > i { width: 60px; height: 60px; } .rf-deed .ic { scale: .85; } }
 
-html.phone .game-strip { padding: 0 6px 0 12px; gap: 5px; height: 54px; } html.phone .game-names:has(+ .game-word:not(:empty)) { display: none; } html.phone .game-word i { font-size: clamp(11px, calc(200px / var(--n)), 19px); }
+html.phone .game-strip { padding: 0 6px 0 12px; gap: 5px; height: 54px; } html.phone .game-strip .sq { width: 36px; } html.phone .game-names:has(+ .game-word:not(:empty)) { display: none; } html.phone .game-word i { font-size: clamp(11px, calc(200px / var(--n)), 19px); }
 /* Les réactions des joueurs, au-dessus de leur flamme. */
 #game { position: relative; }
 .cheers { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 5; }
@@ -1137,6 +1137,10 @@ html.phone .game-strip { padding: 0 6px 0 12px; gap: 5px; height: 54px; } html.p
 @keyframes cheer-in { from { scale: 0; } } @keyframes cheer-out { to { opacity: 0; } }
 html.calm .cheer { animation: none; } @media (prefers-reduced-motion: reduce) { .cheer { animation: none; } }
 .cheer-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px; } .cheer-grid button { width: 44px; height: 44px; min-height: 0; padding: 0; background: none; font-size: 27px; line-height: 1; } .cheer-grid button:hover { background: var(--hover); }
+/* La pause : elle prend la place du jeu, et son vote flotte au-dessus. */
+.game-rest { position: absolute; inset: 58px 0 0; z-index: 4; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 10px; padding: 20px; text-align: center; background: var(--chat); color: var(--text); } html.phone .game-rest { top: 54px; }
+.game-rest .faces { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 8px; } .game-rest h2 { margin: 0; font: 400 32px/1.2 var(--title); color: var(--strong); } .game-rest p { margin: 0; } .game-rest .since { font-variant-numeric: tabular-nums; } .game-rest .primary { margin-top: 10px; }
+.game-ballot { position: absolute; z-index: 6; top: 70px; left: 50%; translate: -50% 0; width: min(340px, calc(100% - 24px)); display: grid; gap: 8px; padding: 14px 18px; border-radius: 20px; background: var(--raised); color: var(--strong); box-shadow: 0 8px 28px #0007; } .game-ballot .row { display: flex; gap: 8px; } .game-ballot .row button { flex: 1; } .game-ballot .row button:not(.primary) { background: var(--strongest); }
 html.phone .cheer-grid button { width: 100%; min-width: 0; height: 52px; font-size: 31px; }
 .cheer-button { position: relative; } .cheer-button svg:last-child:not(:first-child) { position: absolute; inset: 0; width: 100%; height: 100%; rotate: -90deg; }
 .cheer-button circle { fill: none; stroke: var(--accent); stroke-width: 3; stroke-dasharray: 100 100; animation: cheer-cool 2s linear var(--since); } @keyframes cheer-cool { from { stroke-dasharray: 0 100; } }

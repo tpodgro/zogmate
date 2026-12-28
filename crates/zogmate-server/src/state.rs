@@ -23,7 +23,7 @@ use zogmate_proto::sparks::Proof;
 use zogmate_proto::{
     BanInfo, Banner, BannerRef, ChannelExtra, ChannelId, ChannelInfo, ChannelRule, ChannelSilence,
     ChatMessage, ChatTarget, ClientId, ClientInfo, ClientMsg, CustomRole, FIRST_CUSTOM_ROLE, Look,
-    MAX_CHAT, MAX_SEARCH, Marks, Permissions, Profile, Role, RoleKey, RolePerms,
+    MAX_CHAT, MAX_SEARCH, Marks, OpenShare, Permissions, Profile, Reach, Role, RoleKey, RolePerms,
     ScreenStreamHeader, ServerMsg, ServerSettings, StreamResponse, TwitchLink, VoiceUp, ct_eq,
     sanitize_name,
 };
@@ -90,9 +90,23 @@ struct Share {
     /// Ce qu'on a dit à celui qui partage : le H.264 est-il permis ? `None` :
     /// son application ne connaît pas la question.
     h264: Option<bool>,
+    /// À qui il se montre. `None` : son application ne demande rien, et ceux qui
+    /// peuvent entrer dans le canal le voient.
+    reach: Option<Reach>,
+    /// Canal fermé depuis lequel on a voulu le montrer à tout le serveur. Dans un
+    /// autre canal fermé, il se referme (voir [`Server::narrow_shares_locked`]).
+    sealed: Option<ChannelId>,
 }
 
 impl Share {
+    /// Choisit à qui il se montre. `from` : le canal où ce choix a été fait ;
+    /// `here` : celui où est son auteur, et s'il est fermé.
+    fn aim(&mut self, reach: Reach, from: ChannelId, here: ChannelId, closed: bool) {
+        let elsewhere = closed && from != here;
+        self.reach = Some(if elsewhere { Reach::Channel } else { reach });
+        self.sealed = (closed && !elsewhere).then_some(here);
+    }
+
     /// Le H.264 n'est permis que si tous ceux qui regardent le lisent. Prévient
     /// celui qui partage quand cela change.
     fn choose_codec(&mut self) {
@@ -190,6 +204,12 @@ impl Client {
         self.info.channel == channel || self.reading.contains(&channel)
     }
 
+    /// Montre-t-il son écran à tout le serveur ?
+    fn shows_all(&self) -> bool {
+        let reach = self.share.as_ref().and_then(|s| s.reach);
+        reach == Some(Reach::Server)
+    }
+
     /// Son rôle lui donne-t-il ce droit ?
     fn may(&self, right: Rights) -> bool {
         self.rights & right != 0
@@ -238,8 +258,12 @@ const V36: u32 = 36;
 const V37: u32 = 37;
 /// Protocole de la limite de pokes.
 const V38: u32 = 38;
+/// Protocole de la pause des jeux.
+const V39: u32 = 39;
 /// Durée sur laquelle les pokes d'une même personne se comptent.
 const POKE_WINDOW: Duration = Duration::from_secs(60);
+/// Protocole des partages montrés à tout le serveur, ou à leur seul canal.
+const V40: u32 = 40;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -1884,7 +1908,9 @@ impl Server {
         }
         if let Some(old) = old {
             for c in st.clients.values_mut().filter(|c| c.info.channel == old) {
-                if let Some(share) = c.share.as_mut() {
+                if let Some(share) = c.share.as_mut()
+                    && share.reach != Some(Reach::Server)
+                {
                     share.viewers.remove(&id);
                 }
             }
@@ -3396,6 +3422,10 @@ impl Server {
         c.info.nickname = nick;
         let info = c.info.clone();
         Self::broadcast_locked(&st, &ServerMsg::ClientUpdated(info));
+        // Ceux qui ne le voient pas lisent son pseudo sur son partage.
+        if st.clients.get(&id).is_some_and(|c| c.shows_all()) {
+            Self::tell_reaches(&st);
+        }
         Ok(())
     }
 
@@ -4285,20 +4315,27 @@ impl Server {
             return;
         }
         // Partages de ce canal qui emportent ses voix.
-        let voiced: Vec<&Share> = st
+        let voiced: Vec<(ClientId, &Share)> = st
             .clients
             .values()
             .filter(|c| c.share_voices && c.info.channel == ch)
-            .filter_map(|c| c.share.as_ref())
+            .filter_map(|c| Some((c.info.id, c.share.as_ref()?)))
             .collect();
         let Some(me) = st.clients.get(&from) else {
             return;
         };
+        // Un partage montré à tout le serveur n'emporte, vers ceux qui ne
+        // pourraient pas entrer ici, que la voix de son auteur.
+        let through = |c: &Client| {
+            let mut shares = voiced.iter();
+            shares.any(|(sharer, s)| {
+                s.viewers.contains_key(&c.info.id)
+                    && (*sharer == from || Self::may_visit(&st, c, ch))
+            })
+        };
         for c in st.clients.values() {
             if c.info.id != from
-                && (c.info.channel == ch
-                    || c.listening == Some(ch)
-                    || voiced.iter().any(|s| s.viewers.contains_key(&c.info.id)))
+                && (c.info.channel == ch || c.listening == Some(ch) || through(c))
                 && !c.info.deafened
                 && Self::game_hears(&st, ch, c, me)
             {
@@ -4864,11 +4901,13 @@ impl Server {
     // Partage d'écran
     // -----------------------------------------------------------------------
 
-    /// Démarre un partage. Renvoie un numéro de génération à repasser aux
-    /// autres appels (protège contre les courses arrêt/redémarrage).
+    /// Démarre un partage. `asked` : à qui le montrer, et le canal où ce choix a
+    /// été fait. Renvoie un numéro de génération à repasser aux autres appels
+    /// (protège contre les courses arrêt/redémarrage).
     pub fn start_share(
         &self,
         id: ClientId,
+        asked: Option<(Reach, ChannelId)>,
         ctrl: mpsc::Sender<StreamResponse>,
     ) -> Result<u64, String> {
         let mut st = self.lock();
@@ -4878,6 +4917,8 @@ impl Server {
             .clients
             .get(&id)
             .is_some_and(|c| st.rights_in(c, c.info.channel) & rights::SHARE != 0);
+        let here = st.clients.get(&id).map_or(0, |c| c.info.channel);
+        let closed = st.is_closed(here);
         let Some(c) = st.clients.get_mut(&id) else {
             return Err("client inconnu".into());
         };
@@ -4892,11 +4933,20 @@ impl Server {
             last_key_request: None,
             last_key: None,
             h264: (c.protocol >= V20).then_some(false),
+            reach: None,
+            sealed: None,
         };
         share.choose_codec();
-        c.share = Some(share);
+        if let Some((reach, from)) = asked {
+            share.aim(reach, from, here, closed);
+        }
+        let old = c.share.replace(share);
         c.info.sharing = true;
         let info = c.info.clone();
+        // Avant l'annonce du partage : chacun sait alors s'il peut le regarder.
+        if asked.is_some() || old.is_some_and(|s| s.reach.is_some()) {
+            Self::tell_reaches(&st);
+        }
         Self::broadcast_locked(&st, &ServerMsg::ClientUpdated(info));
         Self::tell_viewers(&st, id);
         Ok(generation)
@@ -4929,10 +4979,84 @@ impl Server {
         let Some(c) = st.clients.get_mut(&id) else {
             return;
         };
-        if c.share.take().is_some() {
+        if let Some(share) = c.share.take() {
             c.info.sharing = false;
             let info = c.info.clone();
             Self::broadcast_locked(st, &ServerMsg::ClientUpdated(info));
+            if share.reach.is_some() {
+                Self::tell_reaches(st);
+            }
+        }
+    }
+
+    fn share_reaches_msg(st: &Inner) -> ServerMsg {
+        let (mut open, mut narrow) = (Vec::new(), Vec::new());
+        for c in st.clients.values() {
+            match c.share.as_ref().and_then(|s| s.reach) {
+                Some(Reach::Server) => open.push(OpenShare {
+                    sharer: c.info.id,
+                    nickname: c.info.nickname.clone(),
+                    identity: c.info.identity.clone(),
+                }),
+                Some(Reach::Channel) => narrow.push(c.info.id),
+                None => {}
+            }
+        }
+        open.sort_unstable_by_key(|s| s.sharer);
+        narrow.sort_unstable();
+        ServerMsg::ShareReaches { open, narrow }
+    }
+
+    fn tell_reaches(st: &Inner) {
+        Self::broadcast_since(st, V40, &Self::share_reaches_msg(st));
+    }
+
+    /// Montre le partage en cours de `id` à tout le serveur, ou à son seul canal.
+    /// `from` : le canal où ce choix a été fait.
+    pub fn set_share_reach(&self, id: ClientId, reach: Reach, from: ChannelId) -> Res {
+        let mut st = self.lock();
+        let here = st.clients.get(&id).map_or(0, |c| c.info.channel);
+        let closed = st.is_closed(here);
+        let Some(share) = st.clients.get_mut(&id).and_then(|c| c.share.as_mut()) else {
+            return Ok(());
+        };
+        share.aim(reach, from, here, closed);
+        Self::tell_reaches(&st);
+        Self::check_viewers_locked(&mut st);
+        Ok(())
+    }
+
+    /// Un partage montré à tout le serveur se referme sur son canal quand ce
+    /// canal devient privé, verrouillé ou protégé, ou que son auteur arrive dans
+    /// un canal qui l'est : il n'a pas choisi de se montrer depuis là.
+    fn narrow_shares_locked(st: &mut Inner) {
+        let mut narrowed = Vec::new();
+        let mut unsealed = Vec::new();
+        for c in st.clients.values() {
+            let Some(share) = c.share.as_ref() else {
+                continue;
+            };
+            if share.reach != Some(Reach::Server) {
+                continue;
+            }
+            if !st.is_closed(c.info.channel) {
+                unsealed.push(c.info.id);
+            } else if share.sealed != Some(c.info.channel) {
+                narrowed.push(c.info.id);
+            }
+        }
+        for id in unsealed {
+            if let Some(share) = st.clients.get_mut(&id).and_then(|c| c.share.as_mut()) {
+                share.sealed = None;
+            }
+        }
+        for id in &narrowed {
+            if let Some(share) = st.clients.get_mut(id).and_then(|c| c.share.as_mut()) {
+                share.reach = Some(Reach::Channel);
+            }
+        }
+        if !narrowed.is_empty() {
+            Self::tell_reaches(st);
         }
     }
 
@@ -5035,12 +5159,24 @@ impl Server {
         }
     }
 
-    /// Peut-on regarder les partages de ce canal ? Il faut y être, l'écouter,
-    /// ou avoir de quoi y entrer.
-    fn may_watch(st: &Inner, viewer: &Client, channel: ChannelId) -> bool {
-        if st.rights_in(viewer, channel) & rights::WATCH == 0 {
-            return false;
+    /// Peut-on regarder le partage de `sharer` ? Selon ce qu'il a choisi, il faut
+    /// être dans son canal, ou rien de plus que d'être sur le serveur. Sans choix
+    /// de sa part, il faut avoir accès au canal.
+    fn may_watch(st: &Inner, viewer: &Client, sharer: &Client) -> bool {
+        let channel = sharer.info.channel;
+        let near = viewer.info.channel == channel;
+        let reach = sharer.share.as_ref().and_then(|s| s.reach);
+        if reach == Some(Reach::Server) && !near {
+            // Les droits propres au canal ne valent que pour qui s'y trouve.
+            return viewer.may(rights::WATCH);
         }
+        st.rights_in(viewer, channel) & rights::WATCH != 0
+            && (near || reach.is_none() && Self::may_visit(st, viewer, channel))
+    }
+
+    /// A-t-on accès à ce qui se passe dans ce canal ? Il faut y être, l'écouter,
+    /// ou avoir de quoi y entrer.
+    fn may_visit(st: &Inner, viewer: &Client, channel: ChannelId) -> bool {
         if viewer.info.channel == channel || viewer.listening == Some(channel) {
             return true;
         }
@@ -5053,6 +5189,7 @@ impl Server {
 
     /// Retire les spectateurs qui n'ont plus accès au canal d'un partage.
     fn check_viewers_locked(st: &mut Inner) {
+        Self::narrow_shares_locked(st);
         let mut stale: Vec<(ClientId, ClientId)> = Vec::new();
         for c in st.clients.values() {
             let Some(share) = &c.share else { continue };
@@ -5060,7 +5197,7 @@ impl Server {
                 let ok = st
                     .clients
                     .get(id)
-                    .is_some_and(|v| Self::may_watch(st, v, c.info.channel));
+                    .is_some_and(|v| Self::may_watch(st, v, c));
                 if !ok {
                     stale.push((c.info.id, *id));
                 }
@@ -5084,8 +5221,8 @@ impl Server {
         };
         let v_link = v.link.clone();
         let h264 = v.h264;
-        let channel = st.clients.get(&sharer).map(|s| s.info.channel);
-        let allowed = channel.is_some_and(|ch| Self::may_watch(&st, v, ch));
+        let from = st.clients.get(&sharer);
+        let allowed = from.is_some_and(|s| Self::may_watch(&st, v, s));
         let Some(s) = st.clients.get_mut(&sharer) else {
             return Err("utilisateur déconnecté".into());
         };

@@ -12,7 +12,7 @@ use zogmate_proto::games::{
     self, Act, DrawPhase, Felt, House, Ink, Move, Rebuy, Said, Setup, Stage, Table,
 };
 use zogmate_proto::{
-    ChannelRule, ChannelSilence, ChatTarget, ClientId, ClientMsg, CustomRole, Marks, Role,
+    ChannelRule, ChannelSilence, ChatTarget, ClientId, ClientMsg, CustomRole, Marks, Reach, Role,
     ServerMsg,
 };
 use zogmate_server::config::Config;
@@ -1444,7 +1444,10 @@ fn web_client_joins_talks_and_chats() {
         }
 
         // Le navigateur partage son écran, en morceaux ; Bob le regarde.
-        ws.send(Message::binary(vec![3u8, 1])).await.unwrap();
+        let mut ask = vec![3u8, 6, 1];
+        ask.extend(bob.channel.to_le_bytes());
+        ws.send(Message::binary(ask)).await.unwrap();
+        reached(&bob, me as u32);
         wait(&bob.s, "partage du navigateur", |ev| match ev {
             Event::Server(ServerMsg::ClientUpdated(c)) if c.id as u64 == me && c.sharing => Some(()),
             _ => None,
@@ -3185,6 +3188,208 @@ fn a_share_carries_the_voices_of_its_channel_on_request() {
     until(&[alice.me, bob.me], "remises");
     carol.s.send(Command::Unwatch(bob.me));
     until(&[], "plus de partage, plus de voix");
+}
+
+/// Ce que `c` sait des partages dont la portée a été choisie : ceux montrés à
+/// tout le serveur, et ceux réservés à leur canal.
+fn reaches(c: &Client, what: &str, open: &[&Client], narrow: &[&Client]) {
+    let ids = |l: &[&Client]| l.iter().map(|c| c.me).collect::<Vec<_>>();
+    let wanted = (ids(open), ids(narrow));
+    hear(c, what, |m| match m {
+        ServerMsg::ShareReaches { open, narrow } => {
+            let open: Vec<ClientId> = open.iter().map(|s| s.sharer).collect();
+            ((open, narrow) == wanted).then_some(())
+        }
+        _ => None,
+    });
+}
+
+/// Ce partage, et lui seul, est montré à tout le serveur.
+fn reached(c: &Client, sharer: ClientId) {
+    hear(c, "portée du partage", |m| match m {
+        ServerMsg::ShareReaches { open, .. } => {
+            (open.len() == 1 && open[0].sharer == sharer).then_some(())
+        }
+        _ => None,
+    });
+}
+
+fn share_to(c: &Client, reach: Reach, channel: u32) {
+    c.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        fps: 20,
+        reach: Some((reach, channel)),
+        ..Default::default()
+    }));
+}
+
+/// `c` reçoit-il les images de `sharer` ?
+fn sees_images(c: &Client, sharer: ClientId) -> bool {
+    let version = || {
+        let screens = c.s.screens.lock().unwrap();
+        screens.get(&sharer).map_or(0, |s| s.version)
+    };
+    let (from, start) = (version(), Instant::now());
+    while start.elapsed() < Duration::from_secs(8) {
+        if version() >= from + 3 {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    false
+}
+
+/// Montré à tout le serveur depuis un canal privé, un partage dit qui partage et
+/// rien d'autre : ni le canal, ni qui s'y trouve, ni leurs voix.
+#[test]
+fn a_share_for_everyone_from_a_hidden_channel() {
+    let srv = server("pour-tous", |_| {});
+    let mut alice = join(&srv, "Alice");
+    let mut bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    become_admin(&srv, &alice);
+    carol.s.controls.muted.store(true, Ordering::Relaxed);
+    alice.s.msg(ClientMsg::CreatePrivateChannel {
+        name: "Cachette".into(),
+        parent: None,
+        password: None,
+        permanent: true,
+        text_only: false,
+        guests: vec![person(&bob, "Bob")],
+    });
+    let den = hear(&bob, "canal privé", |m| match m {
+        ServerMsg::ChannelCreated(c) if c.name == "Cachette" => Some(c.id),
+        _ => None,
+    });
+    move_to(&mut alice, den);
+    move_to(&mut bob, den);
+    overheard(&carol, 400);
+
+    // Réservé au canal : dehors, rien ne l'apprend, et le demander ne donne rien.
+    share_to(&alice, Reach::Channel, den);
+    reaches(&bob, "réservé au canal", &[], &[&alice]);
+    let traces = |all: Vec<ServerMsg>| -> Vec<String> {
+        let all = all.into_iter().map(|m| format!("{m:?}"));
+        all.filter(|m| m.contains("Alice") || m.contains("Cachette") || m.contains("Bob"))
+            .collect()
+    };
+    assert_eq!(traces(overheard(&carol, 300)), [""; 0]);
+    carol.s.send(Command::Watch(alice.me));
+    refusal(&carol);
+
+    // Ouvert à tous en cours de route : Carol lit le pseudo, sans le canal.
+    alice.s.msg(ClientMsg::ShareVoices(true));
+    alice.s.msg(ClientMsg::SetShareReach {
+        reach: Reach::Server,
+        channel: den,
+    });
+    let told = traces(overheard(&carol, 400));
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].starts_with("ShareReaches") && !told[0].contains("Bob"));
+    carol.s.send(Command::Watch(alice.me));
+    assert!(sees_images(&carol, alice.me), "vu sans voir son auteur");
+
+    // De ce canal, elle n'entend qu'Alice, jamais Bob.
+    let start = Instant::now();
+    let speaking = || carol.s.controls.speaking.lock().unwrap().clone();
+    while !speaking().contains(&alice.me) {
+        assert!(start.elapsed() < Duration::from_secs(8), "la voix d'Alice");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    for _ in 0..20 {
+        assert!(!speaking().contains(&bob.me), "la voix de Bob est sortie");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(traces(overheard(&carol, 100)), [""; 0]);
+
+    // Qui arrive ensuite le sait aussi.
+    let dave = join(&srv, "Dave");
+    reaches(&dave, "à l'arrivée", &[&alice], &[]);
+
+    // Refermé, il s'arrête chez elle.
+    alice.s.msg(ClientMsg::SetShareReach {
+        reach: Reach::Channel,
+        channel: den,
+    });
+    wait(&carol.s, "refermé", |ev| match ev {
+        Event::Server(ServerMsg::ScreenEnded { sharer }) => (sharer == alice.me).then_some(()),
+        _ => None,
+    });
+    carol.s.send(Command::Watch(alice.me));
+    refusal(&carol);
+}
+
+/// Réservé à son canal, un partage ne se regarde plus d'ailleurs. Ouvert à tous,
+/// il se referme quand son auteur arrive dans un canal fermé, ou que le sien se
+/// ferme : ce n'est pas depuis là qu'il a choisi de se montrer.
+#[test]
+fn a_share_for_everyone_shuts_in_a_closed_channel() {
+    let srv = server("portee", |_| {});
+    let alice = join(&srv, "Alice");
+    let mut bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    become_admin(&srv, &alice);
+    let (home, other) = (alice.channel, alice.channel + 1);
+    move_to(&mut bob, other);
+    let watch = |what: &str| {
+        carol.s.send(Command::Watch(bob.me));
+        assert!(sees_images(&carol, bob.me), "{what}");
+    };
+    let ended = |what: &str| {
+        hear(&carol, what, |m| match m {
+            ServerMsg::ScreenEnded { sharer } => (sharer == bob.me).then_some(()),
+            _ => None,
+        })
+    };
+    let set = |reach, channel| bob.s.msg(ClientMsg::SetShareReach { reach, channel });
+
+    share_to(&bob, Reach::Channel, other);
+    reaches(&carol, "réservé au canal", &[], &[&bob]);
+    carol.s.send(Command::Watch(bob.me));
+    refusal(&carol);
+    set(Reach::Server, other);
+    reaches(&carol, "ouvert à tous", &[&bob], &[]);
+    watch("d'un autre canal");
+
+    // Son canal reçoit un mot de passe.
+    let guard = |password: Option<&str>| {
+        alice.s.msg(ClientMsg::EditChannel {
+            channel: other,
+            name: "Porte".into(),
+            topic: String::new(),
+            password: password.map(Into::into),
+            keep_password: false,
+            max_clients: None,
+        })
+    };
+    guard(Some("sésame"));
+    reaches(&carol, "refermé avec le canal", &[], &[&bob]);
+    ended("coupé");
+
+    // Il l'ouvre de nouveau, en le sachant fermé.
+    set(Reach::Server, other);
+    reaches(&carol, "rouvert exprès", &[&bob], &[]);
+    watch("malgré le mot de passe");
+
+    // Un choix fait dans l'autre canal, arrivé trop tard, ne compte pas ici.
+    set(Reach::Server, home);
+    reaches(&carol, "choix d'un autre canal", &[], &[&bob]);
+    ended("coupé aussi");
+
+    // Ouvert à tous depuis l'accueil, puis il entre dans le canal fermé.
+    move_to(&mut bob, home);
+    bob.s.msg(ClientMsg::SetShareReach {
+        reach: Reach::Server,
+        channel: home,
+    });
+    reaches(&carol, "ouvert depuis l'accueil", &[&bob], &[]);
+    bob.s.msg(ClientMsg::JoinChannel {
+        channel: other,
+        password: Some("sésame".into()),
+    });
+    reaches(&carol, "refermé en entrant", &[], &[&bob]);
+    bob.s.send(Command::StopShare);
+    reaches(&carol, "fini", &[], &[]);
 }
 
 /// Micro coupé, une personne qui partage reste entendue de ses spectateurs, et
@@ -5764,6 +5969,109 @@ fn a_poker_game_ends() {
     play(&ana, Act::Again);
     table(&bob, "une autre", |t| {
         (t.stage == Stage::Waiting).then_some(())
+    });
+}
+
+fn recess<T>(c: &Client, what: &str, mut f: impl FnMut(&games::Recess) -> Option<T>) -> T {
+    wait(&c.s, what, |ev| match ev {
+        Event::Server(ServerMsg::Recess(r)) => f(&r),
+        _ => None,
+    })
+}
+
+/// Le gérant met la partie en pause : l'heure s'arrête, personne ne joue, puis tout
+/// reprend. Les autres joueurs votent, et il faut plus de la moitié des voix.
+#[test]
+fn a_game_takes_a_break() {
+    let srv = server("pause", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoé"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&zoe, Act::Join);
+    table(&ana, "trois joueurs", |t| {
+        (t.seats.len() == 3).then_some(())
+    });
+    // Rien à mettre en pause avant le début.
+    play(&ana, Act::Pause(true));
+    assert!(refusal(&ana).contains("rien à mettre en pause"));
+    play(&ana, Act::Start);
+    let turn = |t: &Table| match &t.stage {
+        Stage::Poker(p) => p.turn,
+        _ => None,
+    };
+    let first = table(&ana, "départ", turn);
+    let players = [&ana, &bob, &zoe];
+
+    play(&ana, Act::Pause(true));
+    let by = recess(&bob, "en pause", |r| r.paused.clone());
+    assert_eq!((by.by.as_str(), by.voted), ("Ana", false));
+    let left = table(&bob, "heure arrêtée", |t| Some(t.left));
+    let actor = players[usize::from(first)];
+    play(actor, Act::Play(Move::Fold));
+    assert!(refusal(actor).contains("en pause"));
+    std::thread::sleep(Duration::from_millis(1500));
+    // Une nouvelle vue de la table montre la même heure.
+    play(&ana, Act::Remove(zoe.identity.clone()));
+    let now = table(&bob, "toujours arrêtée", |t| Some(t.left));
+    assert!(now.abs_diff(left) < 100 || now == 30_000, "{left} {now}");
+    play(&ana, Act::Pause(false));
+    recess(&bob, "reprise", |r| r.paused.is_none().then_some(()));
+    let (turned, left) = table(&bob, "à quelqu'un", |t| Some((turn(t)?, t.left)));
+    assert!(left > 25_000, "{left}");
+    play(players[usize::from(turned)], Act::Play(Move::Fold));
+    table(&bob, "le coup se joue", |t| {
+        matches!(&t.stage, Stage::Poker(p) if p.over).then_some(())
+    });
+
+    // À deux, il faut les deux voix. Qui regarde ne vote pas.
+    play(&bob, Act::Pause(true));
+    let vote = recess(&ana, "vote", |r| r.ballot.clone());
+    assert!(vote.pause && vote.mine.is_none());
+    assert_eq!((vote.yes, vote.no, vote.voters), (1, 0, 2));
+    play(&zoe, Act::Ballot(true));
+    assert!(refusal(&zoe).contains("joues pas"));
+    play(&ana, Act::Ballot(false));
+    recess(&bob, "refusée", |r| {
+        (r.ballot.is_none() && r.paused.is_none()).then_some(())
+    });
+    play(&bob, Act::Pause(true));
+    assert!(refusal(&bob).contains("refusée"));
+}
+
+/// Deux voix sur trois mettent un dessin en pause, puis le reprennent.
+#[test]
+fn a_majority_pauses_a_game() {
+    let srv = server("majorite", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoé"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Draw)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    play(&zoe, Act::Join);
+    table(&ana, "trois joueurs", |t| {
+        (t.seats.len() == 3).then_some(())
+    });
+    play(&ana, Act::Start);
+    table(&bob, "départ", |t| drawing(t).map(|_| ()));
+    play(&bob, Act::Pause(true));
+    recess(&zoe, "vote", |r| r.ballot.clone());
+    play(&zoe, Act::Ballot(true));
+    let by = recess(&ana, "votée", |r| r.paused.clone());
+    assert_eq!((by.by.as_str(), by.voted), ("Bob", true));
+    play(&ana, Act::Pick(0));
+    assert!(refusal(&ana).contains("en pause"));
+    // On vote aussi la reprise, sans attendre le gérant.
+    play(&zoe, Act::Pause(false));
+    let vote = recess(&bob, "vote de reprise", |r| {
+        r.ballot.clone().filter(|b| !b.pause)
+    });
+    assert_eq!((vote.by.as_str(), vote.voters), ("Zoé", 3));
+    play(&bob, Act::Ballot(true));
+    recess(&ana, "reprise", |r| r.paused.is_none().then_some(()));
+    play(&ana, Act::Pick(0));
+    table(&bob, "le dessin reprend", |t| {
+        (drawing(t)?.phase == DrawPhase::Drawing).then_some(())
     });
 }
 

@@ -212,7 +212,7 @@ function stepNight(v, unit, dt) {
   const spot = night.at.map((d) => Math.round(d * 100)), now = performance.now();
   if (night.leap !== null && (!night.sent || (now - night.sentAt >= 90 && (spot[0] !== night.sent[0] || spot[1] !== night.sent[1])))) { night.sent = spot; night.sentAt = now; deed({ Walk: { at: spot, leap: night.leap } }); }
 }
-const nightKeys = (e) => refugeOn() && nightView().phase === 'Night' && G.table.me !== null && !typing() && $('modal').hidden && !e.ctrlKey && !e.metaKey && !e.altKey;
+const nightKeys = (e) => refugeOn() && !paused() && nightView().phase === 'Night' && G.table.me !== null && !typing() && $('modal').hidden && !e.ctrlKey && !e.metaKey && !e.altKey;
 addEventListener('keydown', (e) => {
   if (!nightKeys(e)) return;
   const key = e.key.toLowerCase();
@@ -230,7 +230,7 @@ addEventListener('blur', () => { night.pressed = false; night.keys.clear(); nigh
 
 // Ce que je peux faire ici et maintenant : [icône, texte, touche, action, attente, couleur].
 function nightDeeds(v) {
-  const p = plan(), me = G.table.me, ghost = gone(v, me), near = (at) => apart(night.at, at) <= HAND_REACH, age = performance.now() - G.at, secs = (ms) => Math.ceil(Math.max(0, ms - age) / 1000), out = [];
+  const p = plan(), me = G.table.me, ghost = gone(v, me), near = (at) => apart(night.at, at) <= HAND_REACH, age = tableAge(), secs = (ms) => Math.ceil(Math.max(0, ms - age) / 1000), out = [];
   if (v.flue !== null) {
     const net = p.cheminees[v.flue].reseau, ways = p.cheminees.map((f, i) => [f, i]).filter(([f, i]) => f.reseau === net && i !== v.flue);
     return [['leave', tr('Sortir'), 'c', { Flue: null }, 0, 'gold'], ...ways.map(([f, i], n) => ['home', roomAt(xy(f)), String(n + 1), { Flue: i }, 0, 'danger'])];
@@ -271,7 +271,7 @@ function paintNight(g, W, H, ratio, v, time, dt) {
   const n = G.nodes, me = G.table.me, p = plan(), ghost = gone(v, me), blower = blows(v, me), [mw, mh] = p.taille, room = parlorImage('refuge');
   // Qui regarde voit tout le refuge.
   const unit = me === null ? Math.min(W / mw, H / mh) : Math.max(Math.min(W, H) / 13.5, Math.max(W, H) / 24, phone() ? 34 : 0);
-  if (me !== null) stepNight(v, unit, dt);
+  if (me !== null && !paused()) stepNight(v, unit, dt);
   for (const o of night.others.values()) { const k = 1 - Math.exp(-dt * 14); o.at = o.at.map((d, i) => d + (o.to[i] - d) * k); }
   const eye = me === null ? [mw / 2, mh / 2] : night.at, see = ([x, y]) => [W / 2 + (x - eye[0]) * unit, H / 2 + (y - eye[1]) * unit], [ox, oy] = see([0, 0]);
   const sight = blower ? KEEN_SIGHT : v.trouble === 'Gust' ? DIM_SIGHT : SIGHT;
@@ -288,7 +288,7 @@ function paintNight(g, W, H, ratio, v, time, dt) {
   paintWalkers(g, W, H, ratio, see, unit, v, ghost, time);
   if (me !== null) paintGuides(g, W, H, see, v);
   if (me !== null) renderDeeds(v);
-  const secs = v.trouble === 'Storm' ? Math.ceil(Math.max(0, v.storm - (performance.now() - G.at)) / 1000) : 0;
+  const secs = v.trouble === 'Storm' ? Math.ceil(Math.max(0, v.storm - tableAge()) / 1000) : 0;
   once('alert', [v.trouble, secs, ghost], () => {
     n.alert.textContent = '';
     if (ghost) n.alert.append(el('p', '', tr("Tu es éteint : finis tes corvées. Seules les flammes éteintes t'entendent.")));

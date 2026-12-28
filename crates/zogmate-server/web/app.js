@@ -46,7 +46,7 @@ const api = (path) => (GATEWAY ? `gw/${encodeURIComponent(TARGET)}/${path}` : pa
 const MAX_TEXT = 8000; // caractères par message
 const VOICE = 1, SCREEN = 2, FLAG_END = 1, FLAG_SHARE = 2, FLAG_WHISPER = 4, FLAG_STREAM = 8;
 // Ordres du partage d'écran : les mêmes que dans `link.rs`.
-const SHARE = 3, SHARE_STOP = 0, SHARE_START = 1, SHARE_HELLO = 2, SHARE_KEY = 3, SHARE_JPEG = 4, SHARE_H264 = 5;
+const SHARE = 3, SHARE_STOP = 0, SHARE_START = 1, SHARE_HELLO = 2, SHARE_KEY = 3, SHARE_JPEG = 4, SHARE_H264 = 5, SHARE_START_TO = 6;
 const ROLE_RANK = { Member: 0, Moderator: 1, Admin: 2 };
 const ROLE_DEFAULT = [tr('Membre'), tr('Modérateur'), tr('Administrateur')];
 // Un rôle est désigné par un numéro : 0 membre, 1 modérateur, 2 administrateur,
@@ -434,7 +434,7 @@ function showAlert(kind, who, text, opts = {}) {
 function dropAlerts(stale) { for (const t of shownAlerts()) if (stale(t.dataset)) t.remove(); }
 const dropAlert = (kind, who) => dropAlerts((d) => d.alert === kind && d.who === String(who));
 // Une alerte qui mène à un partage d'écran, s'il est encore là.
-const toShare = (id) => ({ go: () => { const u = S.clients.get(id); if (u && u.sharing && mayWatch(u.channel)) watch(u.id); } });
+const toShare = (id) => ({ go: () => { const u = S.clients.get(id); if (u && u.sharing && maySee(u)) watch(u.id); } });
 // Une alerte qui mène à un message, tant qu'on ne l'a pas lu.
 const toMessage = (tab, id) => ({ tab, message: id, go: () => (id ? goTo(id) : selectTab(tab)) });
 
@@ -819,6 +819,42 @@ function mayWatch(id) {
   const c = S.channels.get(id);
   return !!c && !lockedOut(id) && !needsPassword(c);
 }
+// À qui se montre un partage (protocole 40) : à tout le serveur, à son seul
+// canal, ou, sans choix de son auteur, à qui peut entrer dans le canal.
+const showsAll = (id) => !!S.reaches && S.reaches.open.some((s) => s.sharer === id);
+const showsHere = (id) => !!S.reaches && S.reaches.narrow.includes(id);
+function maySee(u) {
+  const near = u.channel === myChannel();
+  if (showsAll(u.id) && !near) return may(R.WATCH);
+  if (showsHere(u.id) || showsAll(u.id)) return near && mayIn(u.channel, R.WATCH);
+  return mayWatch(u.channel);
+}
+// Partages montrés à tous depuis un canal que je ne vois pas.
+const unseenShares = () => (S.reaches && may(R.WATCH) ? S.reaches.open : []).filter((s) => s.sharer !== S.me && !S.clients.has(s.sharer))
+  .map((s) => ({ id: s.sharer, nickname: s.nickname, identity: s.identity, channel: 0, sharing: true, unseen: true }));
+const unseenShare = (id) => unseenShares().find((s) => s.id === id);
+// Privé, verrouillé ou protégé par un mot de passe, lui ou un canal privé autour.
+function isClosed(id) {
+  const c = S.channels.get(id);
+  if (!c) return false;
+  if (c.has_password || lockOf(id)) return true;
+  for (let at = c, n = 0; at && n < 20; at = S.channels.get(at.parent), n++) if (isHidden(at.id)) return true;
+  return false;
+}
+const tellOpened = (c) => sys(here(), tr`${c.nickname} montre son écran à tout le serveur. Ceux qui ne peuvent pas entrer ici n'entendent pas ta voix.`);
+function reachesChanged(v) {
+  const before = S.reaches || { open: [], narrow: [] };
+  S.reaches = v;
+  const was = (id) => before.open.some((s) => s.sharer === id);
+  if (isClosed(myChannel())) for (const c of S.clients.values()) if (c.sharing && c.id !== S.me && c.channel === myChannel() && showsAll(c.id) && !was(c.id)) tellOpened(c);
+  // Un partage dont je ne vois pas l'auteur n'a que cette liste pour dire qu'il est fini.
+  for (const id of [...S.wall]) if (!S.clients.has(id) && !unseenShare(id)) unwatch(id);
+  if (share && (showsAll(S.me) !== was(S.me) || showsHere(S.me) !== before.narrow.includes(S.me)) && (showsAll(S.me) || showsHere(S.me))) {
+    if (share.all && showsHere(S.me)) toast(tr("Ce canal est fermé : ton partage ne se voit plus que d'ici."));
+    share.all = showsAll(S.me);
+  }
+  renderTree(); renderRemote(); applyVolumes();
+}
 const LOCKED = tr("Ce canal est privé : tu n'as pas le droit d'y entrer.");
 // Un verrou posé en un clic ne laisse passer aucun rôle, pas même les
 // modérateurs. Qui le pose devient administrateur du canal s'il le faut (un
@@ -827,7 +863,7 @@ const defaultLock = () => (fine() || myKey() === 2 ? [] : [myKey()]);
 // Pourquoi cette personne ne peut pas être pokée en ce moment.
 const noPoke = (u) => (u.sharing ? tr('Cette personne partage son écran : pas de poke pendant un stream')
   : u.channel !== myChannel() && isQuiet(u.channel) ? tr('Cette personne est dans un canal « Ne pas déranger » : seuls ceux qui y sont peuvent la poker') : '');
-const nick = (id) => (S.clients.get(id) || {}).nickname || '?';
+const nick = (id) => (S.clients.get(id) || unseenShare(id) || {}).nickname || '?';
 const channelName = (id) => (S.channels.get(id) || {}).name || '';
 const capitalize = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -933,6 +969,7 @@ function onControl(m) {
     case 'WhisperTo': whisperReady(v.target || 0); break;
     case 'WhisperAway': whisperReady(awayId(v.identity)); break;
     case 'OpenChannels': S.openChannels = new Set(v.ids); renderTree(); break;
+    case 'ShareReaches': reachesChanged(v); break;
     case 'VoicedShares': {
       const first = !S.voiced, old = S.voiced || new Set();
       S.voiced = new Set(v);
@@ -974,7 +1011,8 @@ function onControl(m) {
     case 'ClientLeft': {
       keep.live.delete(v.id);
       const c = S.clients.get(v.id);
-      if (S.wall.includes(v.id)) missedShare([v.id]);
+      const left = !S.reaches || !showsAll(v.id); // sinon son partage se regarde sans le voir
+      if (left && S.wall.includes(v.id)) missedShare([v.id]);
       S.clients.delete(v.id);
       if (c) {
         departed(c);
@@ -985,8 +1023,7 @@ function onControl(m) {
       S.friendRequests = S.friendRequests.filter((id) => id !== v.id);
       S.sentRequests.delete(v.id);
       S.talking.delete(v.id); S.presence.delete(v.id); S.roleKeys.delete(v.id); S.viewers.delete(v.id);
-      dropPeer(v.id); dropPeer('s' + v.id);
-      unwatch(v.id);
+      if (left) { dropPeer(v.id); dropPeer('s' + v.id); unwatch(v.id); }
       renderAll(); break;
     }
     case 'ClientMoved': {
@@ -1023,7 +1060,7 @@ function onControl(m) {
         const text = by === null ? tr`${c.nickname} a quitté le canal` : by ? tr`${c.nickname} a été déplacé vers « ${to} » par ${by}` : tr`${c.nickname} a été déplacé vers « ${to} »`;
         alertOf('leave', c.id, text); sys(here(), text);
       }
-      if (S.wall.includes(v.id) && !mayWatch(v.channel)) unwatch(v.id);
+      if (S.wall.includes(v.id) && !maySee(S.clients.get(v.id))) unwatch(v.id);
       renderAll(); renderVoiceStatus(); if (v.id === S.me) renderChat(); break;
     }
     case 'MovedBy': {
@@ -1048,7 +1085,10 @@ function onControl(m) {
       const old = S.clients.get(v.id);
       S.clients.set(v.id, v);
       if (!v.sharing) S.viewers.delete(v.id);
-      else if (old && !old.sharing && S.voiced && S.voiced.has(v.id)) tellVoiced(v);
+      else if (old && !old.sharing) {
+        if (S.voiced && S.voiced.has(v.id)) tellVoiced(v);
+        if (v.id !== S.me && v.channel === myChannel() && showsAll(v.id) && isClosed(v.channel)) tellOpened(v);
+      }
       renderVoiceStatus();
       if (old && old.nickname !== v.nickname) {
         if (v.channel === myChannel()) sys(here(), tr`${old.nickname} s'appelle maintenant ${v.nickname}`);
@@ -1145,6 +1185,7 @@ function onControl(m) {
     case 'Said': onSaid(v); break;
     case 'Cheered': onCheered(v); break;
     case 'Steps': onSteps(v); break;
+    case 'Recess': onRecess(v); break;
     case 'Bans': S.bans = v; deskNews('bans'); break;
     case 'Notice': toast(td(v.message)); break;
     case 'Error': beep('error'); toast(capitalize(td(v.message)), { error: true }); break;
@@ -1291,7 +1332,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.guards = null; S.entryPowers = new Map(); S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.botIds = new Set(); S.staff = null;
-  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null;
+  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
   dropAlerts(() => true); // chacun a un nouvel identifiant
@@ -1514,6 +1555,12 @@ function renderTree() {
     }
   };
   add(0, 0);
+  const unseen = unseenShares().sort(byName);
+  if (unseen.length) {
+    const block = el('div', 'bots');
+    block.append(el('div', 'section', `${tr('Partages pour tous').toUpperCase()} · ${unseen.length}`), ...unseen.map(unseenRow));
+    tree.append(block);
+  }
   // Les bots, hors des canaux : le leur ne change rien à ce qu'ils entendent.
   const bots = [...S.clients.values()].filter(isBot).sort(byName);
   if (bots.length) {
@@ -1536,6 +1583,17 @@ function botBadge() {
   return badge;
 }
 
+// Un partage montré à tous par quelqu'un que je ne vois pas.
+function unseenRow(u) {
+  const line = el('div', 'user'), state = el('span', 'state');
+  const live = el('button', 'badge-live' + (S.wall.includes(u.id) ? ' watching' : ''), tr('ÉCRAN'));
+  live.title = tr('Montre son écran à tout le serveur. Clique pour regarder');
+  live.onclick = (ev) => watch(u.id, ev.ctrlKey || ev.metaKey);
+  state.append(live);
+  line.append(avatar(u.nickname, 26, u.identity, u), el('span', 'name grow clip', u.nickname), state);
+  return line;
+}
+
 function userRow(u, c, current) {
   const isMe = u.id === S.me;
   const bot = isBot(u), movable = isMe || (!bot && canMove(u));
@@ -1548,7 +1606,7 @@ function userRow(u, c, current) {
     const watched = audience(u.id);
     const live = el('button', 'badge-live' + (S.wall.includes(u.id) ? ' watching' : ''), watched.length ? tr`ÉCRAN · ${watched.length}` : tr('ÉCRAN'));
     if (watched.length) live.title = tr`Regardé par : ${watched.join(', ')}`;
-    if (!isMe && mayWatch(u.channel)) live.onclick = (ev) => { ev.stopPropagation(); watch(u.id, ev.ctrlKey || ev.metaKey); };
+    if (!isMe && maySee(u)) live.onclick = (ev) => { ev.stopPropagation(); watch(u.id, ev.ctrlKey || ev.metaKey); };
     else if (watched.length) live.onclick = (ev) => audienceMenu(ev, u.id);
     state.append(live);
   }
@@ -1572,7 +1630,7 @@ function userRow(u, c, current) {
   if (u.deafened && !bot) state.append(icon('headsetOff', 16, 'red', tr("Son coupé : n'entend personne")));
   line.append(state);
   line.title = `${u.nickname}#${tagOf(u.identity)}` + (u.sharing && !isMe
-    ? (mayWatch(u.channel) ? tr('\nClique sur ÉCRAN pour regarder son partage') : tr('\nEntre dans son canal pour regarder son écran'))
+    ? (maySee(u) ? tr('\nClique sur ÉCRAN pour regarder son partage') : tr('\nEntre dans son canal pour regarder son écran'))
     : isMe ? tr('\nClic : ton profil · glisse-toi sur un canal pour y entrer')
       : tr('\nClic : profil · double-clic : message privé') + (movable ? tr(' · glisse cette personne sur un canal pour la déplacer') : ''));
   onPerson(line, u);
@@ -1961,8 +2019,8 @@ function userMenu(u, ev) {
     m.title(u.nickname, '#' + tagOf(u.identity));
     m.sep();
     m.item(tr('Message privé'), () => openDm(u.id), { icon: 'mail' });
-    if (u.sharing && mayWatch(u.channel)) m.item(tr('Regarder son écran'), () => watch(u.id), { icon: 'eye' });
-    if (u.sharing && mayWatch(u.channel) && S.wall.length && !S.wall.includes(u.id)) m.item(tr('Regarder à côté'), () => watch(u.id, true), { icon: 'add' });
+    if (u.sharing && maySee(u)) m.item(tr('Regarder son écran'), () => watch(u.id), { icon: 'eye' });
+    if (u.sharing && maySee(u) && S.wall.length && !S.wall.includes(u.id)) m.item(tr('Regarder à côté'), () => watch(u.id, true), { icon: 'add' });
     if (onTwitch(u)) m.item(tr('Regarder son stream Twitch'), () => watchTwitch(u), { icon: 'live' });
     m.item(tr('Touche pour chuchoter…'), () => whisperKeyDialog(u), { icon: 'key' });
     for (const [what, label, glyph, tip] of [['pokes', tr('Bloquer ses pokes'), 'poke', tr("Tu ne verras ni n'entendras plus ses pokes")], ['whispers', tr('Bloquer ses chuchotements'), 'whisper', tr("Tu n'entendras plus ce que cette personne te chuchote")]]) {
@@ -2509,12 +2567,12 @@ $('scrim').onclick = () => { if (S.peopleOver) { S.peopleOver = false; renderPeo
 $('btn-mic2').onclick = () => $('btn-mic').click();
 
 // Les partages que je peux regarder : ceux de mon canal d'abord.
-const shares = () => [...S.clients.values()].filter((c) => c.sharing && c.id !== S.me && mayWatch(c.channel))
+const shares = () => [...S.clients.values(), ...unseenShares()].filter((c) => c.sharing && c.id !== S.me && (c.unseen || maySee(c)))
   .sort((a, b) => (b.channel === myChannel()) - (a.channel === myChannel()) || a.nickname.localeCompare(b.nickname));
 function shareCard(c) {
   const on = S.wall.includes(c.id), line = el('div', 'share-card' + (on ? ' on' : ''));
   const text = el('div', 'grow clip');
-  text.append(el('div', 'strong clip', c.nickname), el('div', 'muted small clip', tr`Partage son écran${c.channel === myChannel() ? '' : tr` dans « ${channelName(c.channel)} »`}`));
+  text.append(el('div', 'strong clip', c.nickname), el('div', 'muted small clip', tr`Partage son écran${c.unseen || c.channel === myChannel() ? '' : tr` dans « ${channelName(c.channel)} »`}`));
   const b = el('button', on ? '' : 'primary', on ? (mini ? tr('Rouvrir') : tr('Fermer')) : tr('Regarder')); b.type = 'button';
   b.onclick = () => { if (!on) watch(c.id); else if (mini) minimize(false); else unwatch(c.id); };
   line.append(icon('screen', 24, on ? 'green' : 'accent'), text, b);
@@ -4828,6 +4886,8 @@ const audible = (sharer) => sharer === S.watching || (allSounds && S.wall.includ
 // Vrai si je n'entends cette personne qu'à travers un partage que je regarde.
 function throughShare(id) {
   const c = S.clients.get(id);
+  // De quelqu'un que je ne vois pas, je n'entends que son partage.
+  if (!c && S.wall.includes(id)) return { heard: audible(id) };
   if (!c || !S.voiced || c.channel === myChannel() || c.channel === S.listening.get(S.me)) return null;
   const from = S.wall.filter((w) => S.voiced.has(w) && S.clients.get(w)?.channel === c.channel);
   return from.length ? { heard: from.some(audible) } : null;
@@ -6059,6 +6119,27 @@ const canScreen = () => !!(navigator.mediaDevices && navigator.mediaDevices.getD
 const canCamera = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 const canShare = () => !!S.canShare && mayIn(myChannel(), R.SHARE) && (canScreen() || canCamera()) && 'OffscreenCanvas' in window;
 const order = (what) => { if (S.ws && S.ws.readyState === 1) S.ws.send(new Uint8Array([SHARE, what])); };
+// À qui montrer mon partage. Depuis un canal fermé, on part toujours de « Mon
+// canal », et ouvrir à tous ne vaut que pour ce canal-là.
+let aimed = null;
+const reachAll = () => (share ? share.all : aimed && aimed.channel === myChannel() ? aimed.all : !isClosed(myChannel()) && !S.settings.shareHere);
+function setReach(all) {
+  const channel = myChannel();
+  aimed = { channel, all };
+  if (!isClosed(channel)) { S.settings.shareHere = !all; store.set('settings', S.settings); }
+  if (!share || share.all === all) return;
+  share.all = all;
+  send({ SetShareReach: { reach: all ? 'Server' : 'Channel', channel } });
+}
+// Commence mon partage, en disant à qui il se montre si le serveur le comprend.
+function orderStart() {
+  if (!S.reaches) { order(SHARE_START); return; }
+  if (!S.ws || S.ws.readyState !== 1) return;
+  const ask = new DataView(new ArrayBuffer(7));
+  [SHARE, SHARE_START_TO, share.all ? 1 : 0].forEach((b, i) => ask.setUint8(i, b));
+  ask.setUint32(3, myChannel(), true);
+  S.ws.send(ask.buffer);
+}
 const shareOpts = () => ({ height: S.settings.shareHeight, fps: S.settings.shareFps, stretch: !!S.settings.shareStretched && !(share && share.alone) });
 
 async function pickScreen() {
@@ -6160,10 +6241,11 @@ async function startShare(what = 'screen') {
   if (!S.ws || !canShare()) { stream.getTracks().forEach((t) => t.stop()); return; }
   if (!share) {
     const worker = new Worker('share.js');
-    share = { stream: null, worker, video: null, sound: null, live: false };
+    share = { stream: null, worker, video: null, sound: null, live: false, all: reachAll() };
+    aimed = null;
     worker.onmessage = ({ data }) => fromWorker(worker, data);
     worker.onerror = () => { if (share && share.worker === worker) { stopShare(); toast(tr('Le partage a été interrompu par le navigateur.'), { error: true }); } };
-    order(SHARE_START);
+    orderStart();
   }
   share.alone = what === 'camera';
   share.worker.postMessage({ opts: shareOpts() });
@@ -6288,7 +6370,7 @@ async function fromWorker(worker, data) {
 }
 const shareWatched = () => { if (share) share.worker.postMessage({ watched: share.live && audience(S.me).length > 0 }); renderShare(); };
 function onShare(what) {
-  if (what === SHARE_HELLO) { S.canShare = true; if (share) order(SHARE_START); renderShare(); }
+  if (what === SHARE_HELLO) { S.canShare = true; if (share) orderStart(); renderShare(); }
   if (!share) return;
   if (what === SHARE_START) { share.live = true; renderButtons(); share.whole = false; shareWatched(); }
   if (what === SHARE_H264 || what === SHARE_JPEG) share.worker.postMessage({ video: what === SHARE_H264 });
@@ -6337,12 +6419,22 @@ function shareMenu(ev) {
         for (const [v, name] of [['small', tr('Petite')], ['medium', tr('Moyenne')], ['large', tr('Grande')]]) n.item(name, () => pose('camSize', v), { checked: now.size === v });
       }, { icon: 'camera' });
     }
-    if (S.voiced) {
+    if (S.reaches) {
+      const all = reachAll(), closed = isClosed(myChannel());
+      let hidden = false;
+      for (let at = S.channels.get(myChannel()), n = 0; at && n < 20; at = S.channels.get(at.parent), n++) hidden = hidden || isHidden(at.id);
+      m.sep();
+      m.item(tr('Visible de tout le serveur'), () => setReach(true), { checked: all, icon: 'people' }).title = hidden ? tr('Tous voient ton pseudo et ton partage, jamais le nom du canal') : closed ? tr('Même ceux qui ne peuvent pas entrer dans ce canal') : tr('Tous ceux qui sont connectés');
+      m.item(tr('Visible de mon canal seulement'), () => setReach(false), { checked: !all, icon: 'lock' }).title = tr('Seulement ceux qui sont ici avec toi');
+      m.sep();
+    }
+    // Réservé au canal, personne n'écoute d'ailleurs.
+    if (S.voiced && !(S.reaches && !reachAll())) {
       m.item(tr("Faire entendre les voix de mon canal à ceux qui regardent d'un autre canal"), () => {
         S.settings.shareRoom = !carries();
         store.set('settings', S.settings);
         send({ ShareVoices: carries() });
-      }, { checked: carries(), icon: 'hearing' }).title = tr("Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.");
+      }, { checked: carries(), icon: 'hearing' }).title = S.reaches && isClosed(myChannel()) ? tr("Ceux qui ne peuvent pas entrer ici n'entendent que toi") : tr("Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.");
     }
     if (!S.deafMutes) m.item(tr("Mes spectateurs m'entendent toujours"), () => { S.settings.streamVoice = S.settings.streamVoice === false; store.set('settings', S.settings); renderButtons(); }, { checked: S.settings.streamVoice !== false, icon: 'mic' }).title = tr('Même quand mon micro est coupé dans le canal');
     const set = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (share) share.worker.postMessage({ opts: shareOpts() }); };
@@ -6609,7 +6701,7 @@ const carries = () => S.settings.shareRoom !== false;
 const carriedBy = (id) => tr`Les spectateurs de ${nick(id)} t'entendent aussi.`;
 function tellCarriers() {
   const old = S.carriers;
-  const now = new Set([...(S.voiced || [])].filter((id) => { const c = S.clients.get(id); return c && c.sharing && id !== S.me && c.channel === myChannel(); }));
+  const now = new Set([...(S.voiced || [])].filter((id) => { const c = S.clients.get(id); return c && c.sharing && !showsHere(id) && id !== S.me && c.channel === myChannel(); }));
   if (now.size === old.size && [...now].every((id) => old.has(id))) return;
   S.carriers = now;
   for (const id of old) if (!now.has(id)) dropAlert('share', id);
@@ -6617,7 +6709,7 @@ function tellCarriers() {
   renderButtons();
 }
 function tellVoiced(c) {
-  if (c && c.sharing && c.id !== S.me && c.channel === myChannel()) sys(here(), tr`Le partage de ${c.nickname} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs`);
+  if (c && c.sharing && !showsHere(c.id) && c.id !== S.me && c.channel === myChannel()) sys(here(), tr`Le partage de ${c.nickname} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs`);
 }
 // Pseudos de ceux qui regardent le partage de `id`.
 const audience = (id) => publicOf(id).map((c) => c.nickname);

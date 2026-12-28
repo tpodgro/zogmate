@@ -388,6 +388,12 @@ pub enum Act {
     Show,
     // ---- Protocole 35 ----
     Refuge(RefugeAct),
+    // ---- Protocole 39 ----
+    /// Met la partie en pause, ou la reprend (`false`). Le gérant le fait tout de
+    /// suite ; un autre joueur le propose, et les joueurs votent.
+    Pause(bool),
+    /// Ma voix dans ce vote.
+    Ballot(bool),
 }
 
 /// Une partie en cours sur le serveur, telle que tout le monde la voit.
@@ -569,6 +575,42 @@ pub struct Felt {
     /// ou perdu depuis son arrivée. Leur somme est nulle.
     pub hand: u32,
     pub nets: Vec<(String, i64)>,
+}
+
+/// Secondes pour voter une pause ou une reprise.
+pub const BALLOT: u64 = 30;
+
+/// La pause d'une partie (protocole 39).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Recess {
+    /// La partie est en pause : rien n'y avance.
+    pub paused: Option<Paused>,
+    pub ballot: Option<Ballot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paused {
+    /// Qui l'a décidée, ou proposée.
+    pub by: String,
+    pub voted: bool,
+    /// Millisecondes depuis son début.
+    pub since: u32,
+}
+
+/// Un vote en cours. Il passe avec plus de la moitié des joueurs présents.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ballot {
+    /// Pour une pause, ou pour reprendre.
+    pub pause: bool,
+    pub by: String,
+    pub yes: u8,
+    pub no: u8,
+    /// Joueurs présents.
+    pub voters: u8,
+    /// Ce que j'ai voté.
+    pub mine: Option<bool>,
+    /// Millisecondes qui restent.
+    pub left: u32,
 }
 
 /// Ce qui se dit pendant un dessin.

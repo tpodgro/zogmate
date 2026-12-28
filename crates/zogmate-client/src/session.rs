@@ -897,7 +897,11 @@ async fn share_screen(
     change: Arc<Mutex<Option<ShareOptions>>>,
 ) -> Result<()> {
     let (mut send, mut recv) = conn.open_bi().await?;
-    write_msg(&mut send, &StreamRequest::ScreenShare).await?;
+    let request = match opts.reach {
+        Some((reach, channel)) => StreamRequest::ScreenShareTo { reach, channel },
+        None => StreamRequest::ScreenShare,
+    };
+    write_msg(&mut send, &request).await?;
     match read_msg::<StreamResponse>(&mut recv)
         .await?
         .context("pas de réponse")?

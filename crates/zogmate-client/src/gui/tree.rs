@@ -18,10 +18,10 @@ use zogmate_proto::{ChannelId, ChannelInfo, ClientId, ClientInfo, Role};
 #[derive(Clone, Copy)]
 pub struct DragChannel(pub ChannelId);
 
-const ROW: f32 = 36.0;
+pub const ROW: f32 = 36.0;
 const INDENT: f32 = 14.0;
 
-fn bold(size: f32) -> FontId {
+pub fn bold(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("bold".into()))
 }
 
@@ -145,9 +145,11 @@ impl<'a> Tree<'a> {
         !self.v.text_only(ch) && self.v.clients.get(&user).is_some_and(|c| c.channel != ch)
     }
 
-    /// Les canaux et leurs occupants, puis les bots.
+    /// Les canaux et leurs occupants, puis les partages venus de canaux que je ne
+    /// vois pas, et les bots.
     pub fn show_all(&self, ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         self.show(ui, None, 0, actions);
+        super::reach::unseen(ui, self.v, actions);
         self.bots(ui, actions);
     }
 
@@ -725,7 +727,7 @@ impl<'a> Tree<'a> {
             self.speaking.contains(&c.id)
         };
         let bot = v.is_bot(c);
-        let can_watch = v.may_watch(c.channel);
+        let can_watch = v.may_watch(c);
         // On glisse quelqu'un vers un autre canal si on a le droit de le
         // déplacer ; se glisser soi-même revient à y entrer.
         let movable = is_me || !bot && can_move(v, c);

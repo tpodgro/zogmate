@@ -161,6 +161,12 @@ complémentaires* puis *Exécuter quand même*.
   flottante. Le bouton « − » le réduit en une bulle qui garde l'image en direct,
   comme quand tu vas sur une autre page : un clic la rouvre.
   Celui qui partage peut changer de canal sans couper son partage.
+- **Qui peut voir ton stream** : tout le serveur, ou seulement ton canal. Le choix se
+  fait au départ, et se change en cours de partage. Dans un canal privé, verrouillé
+  ou protégé, on part de « Mon canal ». Montré à tout le serveur depuis un canal
+  privé, il affiche ton pseudo, jamais le canal ni ceux qui y sont, et ceux qui ne
+  peuvent pas y entrer n'entendent que toi. Si tu passes ensuite dans un canal
+  fermé, ou que le tien se ferme, il redevient réservé au canal.
 - **Qui regarde** : passe la souris sur l'œil d'un stream, ou clique dessus, pour voir
   la liste de ceux qui le regardent. Un œil apparaît aussi à côté de leur nom, dans la
   liste des canaux et dans le lobby : en couleur, c'est ton stream qu'ils regardent.
@@ -231,6 +237,9 @@ complémentaires* puis *Exécuter quand même*.
   notifications n'y changent rien.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa
   flamme : une réaction toutes les deux secondes, parmi douze.
+  Une partie se met en **pause** : le gérant le décide seul, un autre joueur le propose et
+  les joueurs présents votent (plus de la moitié des voix, en 30 secondes). La reprise
+  marche pareil. Tout s'arrête pendant ce temps, et le jeu est caché.
 - **Taguer quelqu'un** : tape `@` et choisis son pseudo. La personne est prévenue
   par un son et une notification, même si elle est dans un autre canal (sauf si ce
   canal lui est fermé).
