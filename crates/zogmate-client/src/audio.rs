@@ -165,6 +165,10 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 /// Des bruitages déjà calculés, par jeu et par enchaînement.
 type Effects = HashMap<(Kind, Vec<&'static str>), Arc<[f32]>>;
 
+/// Un son en cours, où il en est, et son volume s'il a le sien. Sinon, il suit celui
+/// des notifications.
+type Playing = (Arc<[f32]>, usize, Option<f32>);
+
 /// Réglages partagés entre l'interface et les threads audio.
 pub struct Controls {
     pub muted: AtomicBool,
@@ -227,10 +231,10 @@ pub struct Controls {
     pub lost_frames: AtomicU64,
     pub stop: AtomicBool,
     /// Sons de notification en cours de lecture (échantillons, position).
-    sfx: Mutex<Vec<(Arc<[f32]>, usize)>>,
+    sfx: Mutex<Vec<Playing>>,
     sfx_bank: crate::sounds::SoundBank,
     /// Les bruitages des jeux : voulus ou non, et ceux déjà calculés.
-    /// Volume des bruitages des jeux, par-dessus celui des sons. À zéro, coupés.
+    /// Volume des bruitages des jeux, à part de celui des sons. À zéro, coupés.
     effects_volume_bits: AtomicU32,
     effects: Mutex<Effects>,
     /// Voix qui dit les notifications, s'il y en a une.
@@ -469,7 +473,11 @@ impl Controls {
         self.play_data(self.ringtone(sound));
     }
     fn play_data(&self, data: Arc<[f32]>) {
-        let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
+        self.play_at(data, None);
+    }
+    fn play_at(&self, data: Arc<[f32]>, own: Option<f32>) {
+        let notices = || f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
+        let volume = own.unwrap_or_else(notices);
         if volume <= 0.0 {
             return;
         }
@@ -479,7 +487,7 @@ impl Controls {
         if let Ok(mut q) = self.sfx.lock()
             && q.len() < 8
         {
-            q.push((data, 0));
+            q.push((data, 0, own));
         }
     }
     /// Volume des bruitages des jeux, de 0 (coupés) à 1.
@@ -494,9 +502,10 @@ impl Controls {
     pub fn effects_muted(&self) -> bool {
         self.effects_volume() <= 0.0
     }
-    /// Entend-on les bruitages des jeux en ce moment ?
+    /// Entend-on les bruitages des jeux en ce moment ? Seuls les coupent le son coupé
+    /// et le volume du jeu : les réglages des notifications n'y peuvent rien.
     pub fn effects_heard(&self) -> bool {
-        !self.effects_muted() && !self.hushed()
+        !self.effects_muted() && !self.deafened.load(Ordering::Relaxed)
     }
     /// Des bruitages de ce jeu, par leurs noms dans `styles.json`, l'un après l'autre.
     pub fn play_effects(&self, kind: Kind, names: &[&'static str]) {
@@ -513,12 +522,7 @@ impl Controls {
             all.entry(key).or_insert_with(made).clone()
         });
         if let Some(data) = data {
-            let volume = self.effects_volume();
-            self.play_data(if volume < 1.0 {
-                data.iter().map(|v| v * volume).collect()
-            } else {
-                data
-            });
+            self.play_at(data, Some(EFFECTS_FULL * self.effects_volume()));
         }
     }
     /// Plus de partie : ses bruitages rendent leur mémoire.
@@ -618,13 +622,14 @@ impl Controls {
     fn mix_sfx(&self, mix: &mut [f32]) {
         let vol = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
         let Ok(mut q) = self.sfx.lock() else { return };
-        for (data, pos) in q.iter_mut() {
+        for (data, pos, own) in q.iter_mut() {
+            let vol = own.unwrap_or(vol);
             for (sides, s) in mix.chunks_mut(2).zip(&data[*pos..]) {
                 sides.iter_mut().for_each(|m| *m += s * vol);
             }
             *pos = (*pos + mix.len() / 2).min(data.len());
         }
-        q.retain(|(data, pos)| *pos < data.len());
+        q.retain(|(data, pos, _)| *pos < data.len());
     }
     /// Volume que j'ai choisi pour cette personne.
     pub fn user_volume(&self, id: ClientId) -> f32 {
@@ -1108,6 +1113,10 @@ where
     )?;
     Ok(stream)
 }
+
+/// Volume des bruitages des jeux quand leur curseur est au bout : celui des
+/// notifications, sans réglage.
+const EFFECTS_FULL: f32 = 0.8;
 
 /// Joue un son sans être connecté à un serveur (appel entrant, par exemple) :
 /// ouvre brièvement la sortie audio, puis la referme.
@@ -2067,7 +2076,7 @@ mod tests {
         let heard = |sound| {
             c.sfx.lock().unwrap().clear();
             c.play(sound);
-            c.sfx.lock().unwrap().first().map(|(data, _)| data.clone())
+            c.sfx.lock().unwrap().first().map(|(data, ..)| data.clone())
         };
         for sound in Sound::ALL {
             let voice = c.sfx_voice.lock().unwrap().as_ref().unwrap().phrase(sound);
@@ -2146,28 +2155,38 @@ mod tests {
     }
 
     #[test]
-    fn game_effects_follow_their_setting_and_the_quiet_moments() {
+    fn game_effects_follow_their_volume_and_nothing_else() {
         let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
         c.mix_sounds(true);
-        let count = || c.sfx.lock().unwrap().len();
-        c.play_effects(Kind::Poker, &["suit"]);
-        c.play_effects(Kind::Poker, &[]);
-        assert_eq!(count(), 1);
-        let loudest = |i: usize| {
-            let q = c.sfx.lock().unwrap();
-            q[i].0.iter().fold(0.0_f32, |m, v| m.max(v.abs()))
+        // Combien de bruitages attendent, et ce qui en sort.
+        let play = || {
+            c.play_effects(Kind::Poker, &["suit"]);
+            let count = c.sfx.lock().unwrap().len();
+            let mut out = vec![0.0; 9600];
+            c.mix_sfx(&mut out);
+            c.sfx.lock().unwrap().clear();
+            (count, out.iter().fold(0.0_f32, |m, v| m.max(v.abs())))
         };
+        let (count, full) = play();
+        assert!(count == 1 && full > 0.01);
         c.set_effects(0.5);
-        c.play_effects(Kind::Poker, &["suit"]);
-        assert!((loudest(1) - loudest(0) / 2.0).abs() < 1e-4);
+        assert!((play().1 - full / 2.0).abs() < 1e-4);
+        c.set_effects(1.0);
+        // Notifications coupées, à zéro, et partage en cours : le jeu s'entend pareil.
+        c.set_sfx_ways(|_| Notice::Off);
+        c.set_sfx_volume(0.0);
+        c.set_quiet(true, true, true, true);
+        c.live.store(true, Ordering::Relaxed);
+        assert!(c.hushed());
+        assert_eq!(play(), (1, full));
+        // Mon son coupé fait taire le jeu, même si les notifications restent.
+        c.set_quiet(false, false, false, false);
+        c.deafened.store(true, Ordering::Relaxed);
+        assert_eq!(play().0, 0);
+        c.deafened.store(false, Ordering::Relaxed);
         c.set_effects(0.0);
         assert!(c.effects_muted());
-        c.play_effects(Kind::Poker, &["suit"]);
-        c.set_effects(1.0);
-        c.set_quiet(true, true, true, true);
-        c.deafened.store(true, Ordering::Relaxed);
-        c.play_effects(Kind::Poker, &["suit"]);
-        assert_eq!(count(), 2);
+        assert_eq!(play().0, 0);
     }
 
     #[test]

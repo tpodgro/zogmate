@@ -18,8 +18,8 @@ use std::time::{Duration, Instant};
 use zogmate_client::sounds::{Notice, Sound};
 use zogmate_client::styles;
 use zogmate_proto::games::{
-    Act, Brief, DrawPhase, DrawSetup, Felt, House, Kind, MAX_STAKE, MAX_WORDS, Move, PokerSetup,
-    Rebuy, Said, Seat, Setup, Stage, Status, Table,
+    self, Act, Brief, DrawPhase, DrawSetup, Felt, House, Kind, MAX_STAKE, MAX_WORDS, Move,
+    PokerSetup, Rebuy, Said, Seat, Setup, Stage, Status, Table,
 };
 use zogmate_proto::refuge::{RefugePhase, RefugeSetup, Voices};
 use zogmate_proto::{ClientMsg, ServerMsg};
@@ -79,6 +79,8 @@ pub struct Play {
     pub(super) raise: ((u32, usize, u32, u32), u32),
     /// Mots ajoutés, pendant qu'ils s'écrivent.
     words: Option<String>,
+    /// Durée d'un tour, pendant qu'elle s'écrit.
+    length: Option<String>,
     /// Où l'on en est au refuge.
     pub(super) night: refuge::Night,
     wager: Option<Wager>,
@@ -280,12 +282,18 @@ fn art(p: &egui::Painter, rect: Rect, kind: Kind) {
         Kind::Refuge => refuge::art(p, rect),
         Kind::Draw => {
             let p = &p.with_clip_rect(rect.intersect(p.clip_rect()));
-            p.rect_filled(rect, 20.0, look::rgb(0xf2b84b));
+            let dark = pal().dark;
+            let back = styles::of(kind).color("strip", dark);
+            p.rect_filled(rect, 20.0, look::rgb(back));
             let u = rect.height() / 150.0;
             let paper = Rect::from_center_size(rect.center(), vec2(190.0, 118.0) * u);
             let below = paper.translate(vec2(5.0, 6.0) * u);
-            p.rect_filled(below, 12.0 * u, look::rgb(0xc98f2a));
-            p.rect_filled(paper, 12.0 * u, Color32::WHITE);
+            p.rect_filled(
+                below,
+                12.0 * u,
+                look::rgb(if dark { 0x17111a } else { 0xc98f2a }),
+            );
+            p.rect_filled(paper, 12.0 * u, sketch::lit(Color32::WHITE));
             let at = |x: f32, y: f32| paper.center() + vec2(x, y) * u;
             let line = |points: &[(f32, f32)], width: f32, ink: u32| {
                 let ink = look::rgb(ink);
@@ -468,26 +476,20 @@ impl App {
         }
     }
 
-    /// Le bruitage du jeu remplace-t-il cette notification ? Une voix qui l'annonce
-    /// passe devant lui, et une notification coupée le reste.
-    fn effect_for(&self, sound: Sound) -> bool {
-        self.at_table()
-            && self.controls.effects_heard()
-            && self.controls.sfx_way(sound) == Notice::Sound
-    }
-
     fn news(&self, sound: Sound, effect: &'static str) {
-        if self.effect_for(sound) {
-            self.effects(&[effect]);
-        } else {
-            self.call(sound);
-        }
+        self.call(sound, true);
+        self.effects(&[effect]);
     }
 
-    /// Une notification de la partie. Qui a coupé le jeu et l'a sous les yeux n'en
-    /// entend plus rien ; dans une autre fenêtre, elle le prévient encore.
-    fn call(&self, sound: Sound) {
-        if !(self.controls.effects_muted() && self.focused && self.at_table()) {
+    /// Une notification de la partie. Le bruitage qui dit la même chose (`told`) prend
+    /// la place de son bip, mais une voix parle en plus de lui. Qui a coupé le jeu et
+    /// l'a sous les yeux n'entend plus rien ; dans une autre fenêtre, elle le prévient
+    /// encore.
+    fn call(&self, sound: Sound, told: bool) {
+        let voice = self.controls.sfx_way(sound) == Notice::Voice;
+        let told = told && !voice && self.controls.effects_heard();
+        let muted = self.controls.effects_muted() && self.focused;
+        if !(self.at_table() && (told || muted)) {
             self.controls.play(sound);
         }
     }
@@ -499,7 +501,7 @@ impl App {
         play.at = Some(Instant::now());
         let Some(table) = table else {
             play.shown = false;
-            play.words = None;
+            (play.words, play.length) = (None, None);
             (play.rules, play.caving) = (false, false);
             self.controls.forget_effects();
             self.drop_alerts(|(sound, _)| about_game(sound));
@@ -607,7 +609,7 @@ impl App {
             _ => {}
         }
         let same = before.as_ref().filter(|b| b.id == table.id);
-        let mut cues = same.map_or(vec![], |b| {
+        let cues = same.map_or(vec![], |b| {
             cues::heard((b, &then), (&table, &self.play.felt))
         });
         // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
@@ -625,11 +627,8 @@ impl App {
         };
         let waiting = table.stage == Stage::Waiting && !seated;
         self.play.table = Some(table);
-        if let Some(sound) = call
-            && !(self.effect_for(sound) && !cues.is_empty())
-        {
-            self.call(sound);
-            cues.retain(|c| !cues::calls(c));
+        if let Some(sound) = call {
+            self.call(sound, !cues.is_empty());
         }
         self.effects(&cues);
         self.drop_alerts(|(sound, _)| match sound {
@@ -792,7 +791,7 @@ impl App {
         let y = rect.center().y;
         let painter = ui.painter().clone();
         let style = styles::of(kind);
-        painter.rect_filled(rect, 0.0, look::rgb(style.color("strip")));
+        painter.rect_filled(rect, 0.0, look::rgb(style.color("strip", p.dark)));
         let edge = Stroke::new(2.0_f32, p.edge.unwrap_or(p.line));
         painter.hline(rect.x_range(), rect.bottom() - 1.0, edge);
         icons::paint(
@@ -1257,8 +1256,36 @@ impl App {
                 &mut new.rounds,
                 &rounds,
             );
-            let times = [60u16, 80, 120, 180].map(|n| (n, format!("{n} s")));
-            pills(ui, tr("Temps pour dessiner"), "", &mut new.seconds, &times);
+            let times = [60u16, 80, 120, 180].map(|n| (n, games::turn_label(n)));
+            let own = !times.iter().any(|(n, _)| *n == d.seconds);
+            pills_and(
+                ui,
+                tr("Temps pour dessiner et deviner"),
+                tr("Ou écris ta durée, de 10 s à 15 min"),
+                &mut new.seconds,
+                &times,
+                |ui, seconds| {
+                    let shown = || own.then(|| games::turn_label(d.seconds));
+                    let mut text = self.play.length.clone().or_else(shown).unwrap_or_default();
+                    let edit = egui::TextEdit::singleline(&mut text)
+                        .hint_text(tr("Ex. : 2 min 30"))
+                        .char_limit(16)
+                        .desired_width(110.0)
+                        .font(FontId::proportional(14.0))
+                        .margin(vec2(12.0, 8.0));
+                    let r = ui.add(edit);
+                    if r.changed() {
+                        self.play.length = Some(text);
+                    }
+                    if r.lost_focus() {
+                        // Ce qui ne se lit pas s'efface : la durée d'avant revient.
+                        let text = self.play.length.take();
+                        if let Some(n) = text.as_deref().and_then(games::read_turn) {
+                            *seconds = n;
+                        }
+                    }
+                },
+            );
             let langs = [
                 (false, "Français".to_string()),
                 (true, "English".to_string()),
@@ -1681,9 +1708,10 @@ fn ground(ui: &egui::Ui, kind: Kind, stage: &Stage) {
     if !matches!(stage, Stage::Waiting | Stage::Draw(_)) {
         return;
     }
-    let motif = &styles::of(kind).pattern;
+    let style = styles::of(kind);
+    let motif = &style.pattern;
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    let line = Stroke::new(motif.width, look::rgb(motif.color()));
+    let line = Stroke::new(motif.width, look::rgb(style.pattern_color(pal().dark)));
     let [w, h] = motif.step;
     for row in 0..(rect.height() / h).ceil() as usize {
         for col in 0..(rect.width() / w).ceil() as usize {
@@ -1730,6 +1758,18 @@ fn pills<T: PartialEq + Clone>(
     value: &mut T,
     choices: &[(T, String)],
 ) {
+    pills_and(ui, label, hint, value, choices, |_, _| {});
+}
+
+/// Les mêmes, avec autre chose au bout de la rangée.
+fn pills_and<T: PartialEq + Clone>(
+    ui: &mut egui::Ui,
+    label: &str,
+    hint: &str,
+    value: &mut T,
+    choices: &[(T, String)],
+    more: impl FnOnce(&mut egui::Ui, &mut T),
+) {
     ui.add_space(12.0);
     ui.label(theme::bold(label, 14.5));
     if !hint.is_empty() {
@@ -1744,6 +1784,7 @@ fn pills<T: PartialEq + Clone>(
                 *value = v.clone();
             }
         }
+        more(ui, value);
     });
     ui.add_space(12.0);
 }
@@ -1754,7 +1795,7 @@ fn ui_summary(ui: &mut egui::Ui, t: &Table, house: House) {
     match &t.setup {
         Setup::Draw(d) => {
             tags.push(tf!("{} manches", d.rounds));
-            tags.push(tf!("{} s par dessin", d.seconds));
+            tags.push(tf!("{} par dessin", games::turn_label(d.seconds)));
             tags.push(
                 if d.english {
                     tr("Mots en anglais")

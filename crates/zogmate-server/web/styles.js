@@ -17,14 +17,20 @@ function motifImage({ couleur, trait, pas: [w, h], formes }) {
 }
 {
   const sheet = document.createElement('style');
-  sheet.textContent = Object.entries(GAME_STYLES).map(([kind, style]) => {
+  const rule = (where, kind, style) => {
     const vars = Object.entries(style.couleurs).flatMap(([name, color]) => GAME_VARS[name].map((v) => `--${v}: ${color}`));
     const title = style.police === 'title' ? 'Rubik' : `Zogmate-${style.police}, Rubik`;
     vars.push(`--title: ${title}, system-ui, sans-serif`, `--motif: ${motifImage(style.motif)}`, `color-scheme: ${style.sombre ? 'dark' : 'light'}`);
-    return `[data-game="${kind}"] { ${vars.join('; ')}; }`;
+    return `${where}[data-game="${kind}"] { ${vars.join('; ')}; }`;
+  };
+  // Un jeu clair a sa version sombre (`nuit`), quand la page l'est.
+  sheet.textContent = Object.entries(GAME_STYLES).flatMap(([kind, style]) => {
+    const { nuit } = style, day = rule('', kind, style);
+    return nuit ? [day, rule('body[data-theme="zogmate"] ', kind, { ...style, sombre: true, couleurs: nuit.couleurs, motif: { ...style.motif, couleur: nuit.motif } })] : [day];
   }).join('\n');
   document.head.append(sheet);
 }
+const gameIsLight = (kind) => !GAME_STYLES[kind].sombre && !(GAME_STYLES[kind].nuit && !isLight());
 
 // --- Les bruitages ---------------------------------------------------------------------------------
 const EFFECT_PEAK = 0.26, effectBuffers = {};
@@ -52,13 +58,15 @@ function renderEffect(kind, name, rate) {
   const gain = EFFECT_PEAK * force / peak;
   return out.map((v) => v * gain);
 }
-// Leur volume, en pour cent, par-dessus celui des sons. Coupés, il attend qu'on les remette.
+// Leur volume, en pour cent. Coupés, il attend qu'on les remette.
 const gameVolume = () => (S.settings.gameSounds === false ? 0 : S.settings.gameVolume ?? 100);
 function setGameVolume(volume) {
   setPref('gameSounds', volume > 0);
   if (volume > 0) setPref('gameVolume', volume);
 }
-const effectsHeard = () => !!audio && S.settings.sounds && gameVolume() > 0 && !hushed();
+// Seuls les coupent le son coupé et le volume du jeu : les réglages des notifications
+// n'y peuvent rien.
+const effectsHeard = () => !!audio && gameVolume() > 0 && !S.deafened;
 // Des bruitages l'un après l'autre, chacun un peu avant la fin du précédent.
 function playEffects(kind, names) {
   if (!effectsHeard()) return;
@@ -79,19 +87,19 @@ function playEffects(kind, names) {
 }
 // Un bruitage du jeu, si on a la partie sous les yeux.
 const gameEffect = (...names) => { if (G.table && G.shown) playEffects(kindOf(G.table), names); };
-// Le bruitage du jeu remplace-t-il cette notification ? Une voix qui l'annonce passe
-// devant lui, et une notification coupée le reste.
-const effectFor = (notice) => !!G.table && G.shown && effectsHeard() && noticeWay(notice) === 'sound';
-function gameNews(notice, effect) { if (effectFor(notice)) gameEffect(effect); else gameCall(notice); }
-// Une notification de la partie. Qui a coupé le jeu et l'a sous les yeux n'en entend
-// plus rien ; dans une autre fenêtre, elle le prévient encore.
-function gameCall(notice) { if (gameVolume() > 0 || !G.shown || document.hidden || !document.hasFocus()) beep(notice); }
+function gameNews(notice, effect) { gameCall(notice, true); gameEffect(effect); }
+// Une notification de la partie. Le bruitage qui dit la même chose (`told`) prend la
+// place de son bip, mais une voix parle en plus de lui. Qui a coupé le jeu et l'a sous
+// les yeux n'entend plus rien ; dans une autre fenêtre, elle le prévient encore.
+function gameCall(notice, told) {
+  const replaced = told && noticeWay(notice) !== 'voice' && effectsHeard();
+  const muted = gameVolume() === 0 && !document.hidden && document.hasFocus();
+  if (!G.table || !G.shown || !(replaced || muted)) beep(notice);
+}
 
 // --- Ce qui vient de se passer à la table ------------------------------------------------------------
 // Les dernières secondes s'entendent.
 const LAST_SECONDS = 5;
-// Ce qui m'appelle. Une notification jouée à la place le fait taire.
-const CALLS = ['a_toi', 'victoire', 'fin', 'flamme', 'souffleur', 'cloche', 'cendres', 'verdict', 'eteinte', 'tempete'];
 // Ce qu'on entend en passant d'une vue à l'autre, dans l'ordre.
 function heardBetween(before, then, now, felt) {
   const was = stageOf(before), is = stageOf(now), { me } = now, out = [], brought = (f) => (f ? f.brought : 0);

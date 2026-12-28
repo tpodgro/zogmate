@@ -170,16 +170,18 @@ pub fn in_game() -> bool {
     GAME.get().is_some()
 }
 
-/// Le thème d'un jeu, d'après son style.
+/// Le thème d'un jeu, d'après son style et le thème de l'application : Gribouille est
+/// clair ou sombre comme elle.
 fn game(kind: Kind) -> &'static Theme {
-    static GAMES: [OnceLock<Theme>; 3] = [const { OnceLock::new() }; 3];
-    GAMES[kind as usize].get_or_init(|| {
+    static GAMES: [[OnceLock<Theme>; 2]; 3] = [const { [const { OnceLock::new() }; 2] }; 3];
+    let app = THEMES[CURRENT.load(Ordering::Relaxed) % THEMES.len()].dark;
+    GAMES[kind as usize][usize::from(app)].get_or_init(|| {
         let style = styles::of(kind);
-        let c = |name: &str| rgb(style.color(name));
+        let c = |name: &str| rgb(style.color(name, app));
         Theme {
             id: "jeu",
             name: "",
-            dark: style.dark,
+            dark: style.is_dark(app),
             rail: c("rail"),
             panel: c("panel"),
             chat: c("chat"),
@@ -550,7 +552,7 @@ mod tests {
         apply(&ctx, "zogmate");
         {
             let _style = dress(&ctx, Kind::Draw);
-            assert!(!pal().dark && pal().title == "atelier");
+            assert!(pal().dark && pal().title == "atelier");
             assert_eq!(ctx.style().visuals.panel_fill, pal().chat);
             {
                 let _card = dress(&ctx, Kind::Poker);
@@ -564,6 +566,15 @@ mod tests {
         }
         assert_eq!(pal().id, "zogmate");
         assert_eq!(ctx.style().visuals.panel_fill, pal().chat);
+        // Gribouille suit l'application ; le poker reste dans sa salle sombre.
+        apply(&ctx, "clair");
+        {
+            let _style = dress(&ctx, Kind::Draw);
+            assert!(!pal().dark);
+            let _card = dress(&ctx, Kind::Poker);
+            assert!(pal().dark);
+        }
+        apply(&ctx, "zogmate");
     }
 
     /// Encre sur les fonds colorés, texte courant et texte discret :

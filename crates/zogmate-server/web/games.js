@@ -6,7 +6,7 @@
 const G = {
   // Parties ouvertes sur le serveur (`null` : il ne connaît pas les jeux) et celle de mon canal.
   briefs: null, table: null, at: 0, shown: false,
-  said: [], raise: { key: '', to: 0 }, words: null, wordsOpen: false, nodes: null, turn: '',
+  said: [], raise: { key: '', to: 0 }, words: null, length: null, wordsOpen: false, nodes: null, turn: '',
   tool: 'brush', ink: 1, width: 12,
   // Le reste d'une table de poker (recaves, cashgame), et l'historique des mains.
   felt: null, hands: [], history: false,
@@ -41,6 +41,24 @@ const playable = () => !!G.briefs && S.afk.channel !== myChannel();
 const gameIn = (id) => (G.briefs || []).find((b) => b.channel === id);
 // Un nombre avec ses séparateurs.
 const amount = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, '\u202f');
+
+// Durée d'un tour de Gribouille, écrite à la main puis affichée : comme `read_turn` et
+// `turn_label` dans `zogmate-proto`.
+const TURN = [10, 900];
+function readTurn(text) {
+  let total = 0, rest = text.trim().toLowerCase().replaceAll(',', '.');
+  while (rest) {
+    const m = /^([\d.]+)\s*(\D*)/.exec(rest);
+    if (!m || !Number.isFinite(Number(m[1]))) return null;
+    const unit = m[2].trim().replace(/\.+$/, '');
+    if (/^(m|mn|mins?|minutes?|:)$/.test(unit)) total += m[1] * 60;
+    else if (/^(|s|secs?|secondes?|seconds?)$/.test(unit)) total += Number(m[1]);
+    else return null;
+    rest = rest.slice(m[0].length);
+  }
+  return total > 0 ? Math.max(TURN[0], Math.min(TURN[1], Math.round(total))) : null;
+}
+const turnLabel = (n) => (n < 120 ? `${n} s` : `${Math.floor(n / 60)} min${n % 60 ? ` ${String(n % 60).padStart(2, '0')}` : ''}`);
 
 // --- La feuille : des numéros de couleur, un par point ------------------------------------------
 // Chaque trait se calcule en nombres entiers, exactement comme dans `sketch.rs` :
@@ -159,7 +177,7 @@ function onTable(table, felt = null) {
   G.table = table; G.at = performance.now();
   // Une nouvelle partie part d'une carte vide.
   if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
-  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.shown = false; G.words = null; G.nodes = null; renderGame(); return; }
+  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
   const game = GAME_NAMES[kindOf(table)];
   let news = null;
@@ -183,8 +201,8 @@ function onTable(table, felt = null) {
     if (call && (v.phase === 'Roles' || v.phase === 'Meeting')) news = ['gameturn', refugeState(v)];
     if (call && v.phase === 'Over') news = ['gameover', tr`Partie terminée : ${game}`];
   } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) { call = 'gameover'; news = ['gameover', tr`Partie terminée : ${game}`]; }
-  let cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt) : [];
-  if (call && !(effectFor(call) && cues.length)) { gameCall(call); cues = cues.filter((c) => !CALLS.includes(c)); }
+  const cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt) : [];
+  if (call) gameCall(call, cues.length > 0);
   gameEffect(...cues);
   // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
   const turn = (now === 'Refuge' && seated && ['Roles', 'Meeting'].includes(table.stage.Refuge.phase)) || now === 'Poker' && table.stage.Poker.turn !== null && table.stage.Poker.turn === table.me;
@@ -344,8 +362,8 @@ function gameFace(i, size, asleep = false) {
 // --- La salle d'attente -------------------------------------------------------------------------
 function renderWaiting() {
   const t = G.table, { body } = G.nodes, kind = kindOf(t), stake = stakeOf(t), cash = inCash(), host = hosting(), most = GAME_MOST[kind], least = GAME_LEAST[kind];
-  const writing = body.contains(document.activeElement) && document.activeElement.tagName === 'TEXTAREA' ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
-  const scroll = body.scrollTop;
+  const writing = body.contains(document.activeElement) && document.activeElement.matches('textarea, .game-length') ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
+  const field = writing && document.activeElement.tagName === 'TEXTAREA' ? 'textarea' : '.game-length', scroll = body.scrollTop;
   body.textContent = '';
   const page = el('div', 'game-page');
   if (kind === 'Refuge') warmRefuge(); else { if (kind === 'Poker') warmParlor(); else warmDecor('atelier'); warmDecor('podium'); }
@@ -386,7 +404,7 @@ function renderWaiting() {
   } else {
     const s = setupOf(t), tags = el('div', 'game-tags');
     const all = kind === 'Draw'
-      ? [tr`${s.rounds} manches`, tr`${s.seconds} s par dessin`, s.english ? tr('Mots en anglais') : tr('Mots en français'), t.custom ? tr`${t.custom} mots ajoutés` : '']
+      ? [tr`${s.rounds} manches`, tr`${turnLabel(s.seconds)} par dessin`, s.english ? tr('Mots en anglais') : tr('Mots en français'), t.custom ? tr`${t.custom} mots ajoutés` : '']
       : cash ? [tr('Cashgame'), tr`Blindes ${G.felt.house.cash} / ${G.felt.house.cash * 2}`, tr`${s.seconds} s pour jouer`]
       : kind === 'Refuge' ? [{ Near: tr('Voix de près'), Meetings: tr('Voix aux réunions'), Always: tr('Voix toujours ouvertes') }[s.voices], tr`Souffleurs : ${blowersFor(s, Math.max(4, t.seats.length))}`, tr`${s.chores} corvées chacun`, tr`${s.talk} s pour voter`]
       : [G.felt && G.felt.house.rebuy ? tr`Recave jusqu'au niveau ${G.felt.house.rebuy}` : '', stake ? tr`Mise : ${stake} Sparks` : tr('Gratuit'), tr`${s.seconds} s pour jouer`, tr`Blindes toutes les ${s.level} min`];
@@ -396,7 +414,7 @@ function renderWaiting() {
   if (kind === 'Refuge') page.append(refugeRules());
   body.append(page);
   body.scrollTop = scroll;
-  if (writing) { const area = body.querySelector('textarea'); if (area) { area.focus(); area.setSelectionRange(...writing); } }
+  if (writing) { const area = body.querySelector(field); if (area) { area.focus(); area.setSelectionRange(...writing); } }
 }
 function gameSetup(t, kind) {
   const s = setupOf(t), box = el('div', 'game-setup');
@@ -408,11 +426,20 @@ function gameSetup(t, kind) {
       b.onclick = () => pick(value); row.append(b);
     }
     box.append(el('b', '', label)); if (hint) box.append(el('span', 'muted small', hint)); box.append(row);
+    return row;
   };
   const secs = (list) => list.map((n) => [n, `${n} s`]);
   if (kind === 'Draw') {
     pills(tr('Manches'), tr('Chacun dessine une fois par manche'), 'rounds', [2, 3, 5, 8].map((n) => [n, String(n)]));
-    pills(tr('Temps pour dessiner'), '', 'seconds', secs([60, 80, 120, 180]));
+    const times = [60, 80, 120, 180], row = pills(tr('Temps pour dessiner et deviner'), tr('Ou écris ta durée, de 10 s à 15 min'), 'seconds', times.map((n) => [n, turnLabel(n)]));
+    const length = el('input', 'game-length'), shown = times.includes(s.seconds) ? '' : turnLabel(s.seconds);
+    length.maxLength = 16; length.autocomplete = 'off'; length.enterKeyHint = 'done'; length.placeholder = tr('Ex. : 2 min 30'); length.setAttribute('aria-label', tr('Temps pour dessiner et deviner'));
+    length.value = G.length ?? shown;
+    length.oninput = () => { G.length = length.value; };
+    // Ce qui ne se lit pas s'efface : la durée d'avant revient.
+    length.onchange = () => { const n = readTurn(length.value); G.length = null; length.value = shown; if (n) change({ seconds: n }); };
+    length.onkeydown = (e) => { if (e.key === 'Enter') length.blur(); };
+    row.append(length);
     pills(tr('Langue des mots'), '', 'english', [[false, 'Français'], [true, 'English']]);
     const fold = el('details'), area = el('textarea'); fold.open = G.wordsOpen; fold.ontoggle = () => { G.wordsOpen = fold.open; };
     area.rows = 3; area.placeholder = tr('Séparés par des virgules : raclette, Bob en vacances, le chat de Zoé'); area.setAttribute('aria-label', tr('Ajouter mes mots'));
@@ -544,7 +571,7 @@ function renderGuesses() {
     if (l.found !== undefined) { p.className = 'found'; p.textContent = tr`${l.found} a trouvé !`; }
     else if (l.near !== undefined) { p.className = 'near'; p.textContent = tr`« ${l.near} » : tu y es presque !`; }
     else if (l.word !== undefined) { p.className = 'word'; p.textContent = tr`Le mot était : ${l.word}`; }
-    else { const who = el('b', '', l.name); who.style.color = nameColor(l.name, lookOf(l.identity), !GAME_STYLES[kindOf(G.table)].sombre); p.append(who, ' ' + l.text); if (l.secret) p.className = 'secret'; }
+    else { const who = el('b', '', l.name); who.style.color = nameColor(l.name, lookOf(l.identity), gameIsLight(kindOf(G.table))); p.append(who, ' ' + l.text); if (l.secret) p.className = 'secret'; }
     list.append(p);
   }
   if (low) list.scrollTop = list.scrollHeight;
@@ -650,7 +677,7 @@ function gameArt(kind) {
     const canvas = el('canvas'); canvas.width = 900; canvas.height = 450; box.append(canvas); refugeArt(canvas);
   } else {
     const stroke = (d, color, w = 5) => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
-    box.innerHTML = `<svg viewBox="-150 -75 300 150" aria-hidden="true"><rect x="-90" y="-53" width="190" height="118" rx="12" fill="#c98f2a"/><rect x="-95" y="-59" width="190" height="118" rx="12" fill="#fff"/><path transform="translate(-34 45) scale(.071)" fill="#ffb45c" d="${ICONS.fire}"/>${stroke('M0-52C8-34 34-18 35 10 36 32 20 42 0 42S-36 32-35 10C-34-18-8-34 0-52Z', '#ff502b')}${stroke('M-11 6V13M11 6V13', '#141518')}${stroke('M-8 24 0 29 8 24', '#141518', 4)}${stroke('M-78 40-66 34-56 42-44 35', '#1f6fd6')}${stroke('M52-34 62-44 72-34 82-44', '#2f8f4e')}</svg>`;
+    box.innerHTML = `<svg viewBox="-150 -75 300 150" aria-hidden="true"><rect class="under" x="-90" y="-53" width="190" height="118" rx="12"/><rect class="paper" x="-95" y="-59" width="190" height="118" rx="12"/><path transform="translate(-34 45) scale(.071)" fill="#ffb45c" d="${ICONS.fire}"/>${stroke('M0-52C8-34 34-18 35 10 36 32 20 42 0 42S-36 32-35 10C-34-18-8-34 0-52Z', '#ff502b')}${stroke('M-11 6V13M11 6V13', '#141518')}${stroke('M-8 24 0 29 8 24', '#141518', 4)}${stroke('M-78 40-66 34-56 42-44 35', '#1f6fd6')}${stroke('M52-34 62-44 72-34 82-44', '#2f8f4e')}</svg>`;
   }
   return box;
 }

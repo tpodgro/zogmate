@@ -800,9 +800,8 @@ const PREF_WORDS = Object.fromEntries([
   [tr('Réduire les animations'), 'calme mouvements performances motion'],
   [tr('Flammes en 3D dans le lobby'), 'carte graphique performances gpu graphics'],
   [tr("Langue de l'interface"), 'français anglais english french'],
-  [tr('Activer les sons'), 'couper notifications muet mute'],
+  [tr('Activer les sons'), 'jeux bruitages games couper notifications muet mute'],
   [tr("Alertes à l'écran"), 'notifications bulles popup bubbles'],
-  [tr('Bruitages des jeux'), 'effets effects'],
   [tr('Accepter les pokes'), 'désactiver refuser disable'],
   [tr("Lire à voix haute le message d'un poke"), 'synthèse vocale tts speech'],
   [tr('Répondre à qui vient de me chuchoter'), 'touche raccourci whisper key'],
@@ -1123,7 +1122,7 @@ const PREF_PAGES = {
   },
   sounds(box) {
     const s = S.settings, g = deskGroup(box);
-    deskToggle(g, tr('Activer les sons'), '', s.sounds, (on) => setPref('sounds', on), { redraw: true });
+    deskToggle(g, tr('Activer les sons'), tr("Le son d'un jeu se règle dans sa fenêtre"), s.sounds, (on) => setPref('sounds', on), { redraw: true });
     const kinds = NOTICES.flatMap(([, list]) => list.map(([kind]) => kind)).filter((kind) => !SOUND_ONLY.includes(kind)), on = kinds.filter((kind) => noticeWay(kind) !== 'off');
     const common = on.length && on.every((kind) => noticeWay(kind) === noticeWay(on[0])) ? noticeWay(on[0]) : '';
     if (s.sounds) deskPick(g, tr('Tout annoncer par'), tr('Celles que tu as coupées le restent'), [['voice', tr('Voix')], ['sound', tr('Son')]], common, (way) => { setNotices(Object.fromEntries(kinds.map((kind) => [kind, on.includes(kind) ? way : 'off']))); drawDesk(true); });
@@ -1163,8 +1162,6 @@ const PREF_PAGES = {
     }
     for (const [title, list] of s.sounds ? NOTICES : []) {
       const w = deskGroup(box, title);
-      if (title === tr('Jeux')) deskToggle(w, tr('Bruitages des jeux'), tr('Le crayon, les cartes, les jetons, pendant la partie'), s.gameSounds !== false, (on) => { setPref('gameSounds', on); drawDesk(true); });
-      if (title === tr('Jeux') && s.gameSounds !== false) deskSlide(w, tr('Volume des bruitages'), '', s.gameVolume ?? 100, [0, 100], ' %', (v) => setPref('gameVolume', v));
       for (const [kind, name] of list) {
         const row = deskPick(w, name, '', [['voice', tr('Voix')], ['sound', tr('Son')], ['off', tr('Rien')]].slice(SOUND_ONLY.includes(kind) ? 1 : 0), noticeWay(kind), (way) => {
           setNotices({ [kind]: way });
