@@ -35,8 +35,10 @@ S'il a fuité, « Nouveau jeton » rend l'ancien inutilisable.
 - **Messages** : au départ, il ne reçoit que ses messages privés, ceux qui le
   taguent (`@SonNom`) et ceux qui commencent par `!`. « Lire tous les messages » lui
   donne le reste, dans les canaux où il peut entrer et dans Global.
-- **Voix** : il n'entend rien et ne parle pas. Il apparaît, micro et son coupés, dans le
-  canal d'arrivée ; `join` l'envoie ailleurs.
+- **Voix** : il n'entend rien et ne parle pas.
+- **Place** : il est affiché à part, sous les canaux, et ne prend pas de place dans un
+  canal limité. Jusqu'à la 0.32.0, il apparaît, micro et son coupés, dans le canal
+  d'arrivée ; `join` l'envoie ailleurs.
 - **Badge** : tout le monde voit « BOT » à côté de son nom.
 - **Fiche** : elle s'ouvre d'un clic sur le bot. `profile` y écrit un petit texte, par
   exemple la liste de ses commandes.

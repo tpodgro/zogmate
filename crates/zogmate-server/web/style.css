@@ -200,6 +200,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .chan .count.tucked { display: inline-flex; align-items: center; gap: 4px; }
 .chan .count { font-size: 13px; color: var(--dim); font-weight: 400; }
 .user { padding: 0 9px 0 5px; margin-left: 16px; font-size: 14px; }
+.bots .user { margin-left: 0; }
 .user:hover { background: color-mix(in srgb, var(--panel), var(--raised) 60%); }
 #app.moving .chan:hover, #app.moving .user:hover { background: none; }
 .user.me .name { font-weight: 600; color: var(--strong); }

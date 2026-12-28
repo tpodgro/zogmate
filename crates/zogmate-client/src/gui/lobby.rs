@@ -703,7 +703,7 @@ impl Lobby {
         // Qui est là, et avec quelle voix.
         let levels = controls.levels.lock().map(|l| l.clone());
         let levels = levels.unwrap_or_default();
-        let mut here: Vec<_> = v.clients.values().filter(|c| c.channel == mine).collect();
+        let mut here: Vec<_> = v.humans_in(mine).collect();
         here.sort_by_key(|c| c.id);
         let ids: Vec<ClientId> = here.iter().map(|c| c.id).collect();
         let before = (self.people.iter()).map(|(id, p)| (*id, (p.seat, p.gone)));
@@ -2293,7 +2293,7 @@ impl App {
         let mine = v.my_channel();
         let levels = self.controls.levels.lock().map(|l| l.clone());
         let levels = levels.unwrap_or_default();
-        let mut here: Vec<_> = v.clients.values().filter(|c| c.channel == mine).collect();
+        let mut here: Vec<_> = v.humans_in(mine).collect();
         here.sort_by_key(|c| (c.id == v.me, c.nickname.to_lowercase()));
         let aside = self.controls.aside(v.me);
         let step = (area.width() / here.len().max(1) as f32).min(104.0);

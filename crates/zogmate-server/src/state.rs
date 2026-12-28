@@ -2339,7 +2339,8 @@ impl Server {
         let max_clients = ch.info.max_clients;
         let lets_in = st.clients.get(&id).is_some_and(|c| st.opens(c, channel));
         let unlimited = st.clients.get(&id).is_some_and(|c| {
-            ch.access.is_welcome(&c.info.identity) || ch.bypassed(c, rights::NO_LIMIT)
+            // Un bot n'occupe pas de place : un canal plein ne l'arrête pas.
+            c.bot || ch.access.is_welcome(&c.info.identity) || ch.bypassed(c, rights::NO_LIMIT)
         });
         let needs_password =
             ch.password.is_some() && !st.clients.get(&id).is_some_and(|c| ch.trusts(c));
@@ -2360,7 +2361,7 @@ impl Server {
             let n = st
                 .clients
                 .values()
-                .filter(|c| c.info.channel == channel)
+                .filter(|c| !c.bot && c.info.channel == channel)
                 .count() as u32;
             if n >= max {
                 return Err("canal plein".into());

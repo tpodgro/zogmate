@@ -347,7 +347,11 @@ impl App {
                     fact(ui, icons::POWER, tr("Pas connecté en ce moment"));
                     return;
                 };
-                fact(ui, icons::VOLUME, &v.channel_name(c.channel));
+                // Un bot n'est montré dans aucun canal, et ne parle pas.
+                let bot = v.is_bot(c);
+                if !bot {
+                    fact(ui, icons::VOLUME, &v.channel_name(c.channel));
+                }
                 if let Some(s) = v.presence.get(&c.id) {
                     let more = s.at.elapsed().as_secs();
                     let since = match s.connected + more {
@@ -374,7 +378,9 @@ impl App {
                     *edit |= tinted(ui, true, p.hover, b).clicked();
                     return;
                 }
-                volume_row(ui, &self.controls, c.id, Some(identity), 130.0);
+                if !bot {
+                    volume_row(ui, &self.controls, c.id, Some(identity), 130.0);
+                }
                 if self.trial.is_some() {
                     return;
                 }

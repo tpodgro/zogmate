@@ -2072,6 +2072,7 @@ const EN = new Map([
   ["Déblayer la neige", "Shovel the snow"],
   ["On se déplace en gardant le doigt appuyé là où l'on veut aller.", "Move by holding your finger where you want to go."],
   ["BOT", "BOT"],
+  ["Bots", "Bots"],
   ["Un programme, ajouté par un administrateur", "A program, added by an administrator"],
 ]);
 // Messages du serveur dont une partie change.

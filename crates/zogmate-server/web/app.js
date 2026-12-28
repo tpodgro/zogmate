@@ -945,7 +945,7 @@ function onControl(m) {
     case 'ChannelDeleted': S.channels.delete(v.id); S.activity.delete(v.id); forgetChannel(v.id); renderTree(); renderTabs(); break;
     case 'ClientJoined': {
       arrived(v.id);
-      if (v.channel === myChannel()) { beep('join'); alertOf('join', v.id, tr`${v.nickname} a rejoint le canal`); }
+      if (v.channel === myChannel() && !isBot(v)) { beep('join'); alertOf('join', v.id, tr`${v.nickname} a rejoint le canal`); }
       if (S.friends[v.identity]) noteFriend(v);
       // Il revient : sa conversation privée reprend sous son nouvel identifiant.
       const old = S.dms.find((k) => S.dmMeta.get(k)?.identity === v.identity && k !== 'd' + v.id && !S.clients.has(+k.slice(1)));
@@ -968,7 +968,7 @@ function onControl(m) {
       if (c) {
         departed(c);
         dropAlert('share', v.id);
-        if (c.channel === myChannel() && v.id !== S.me) { beep('leave'); alertOf('leave', v.id, tr`${c.nickname} a quitté le canal`); sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
+        if (c.channel === myChannel() && v.id !== S.me && !isBot(c)) { beep('leave'); alertOf('leave', v.id, tr`${c.nickname} a quitté le canal`); sys(here(), tr`${c.nickname} est parti (${td(v.reason)})`); }
         if (S.dms.includes('d' + v.id)) sys('d' + v.id, tr`${c.nickname} s'est déconnecté`);
       }
       S.friendRequests = S.friendRequests.filter((id) => id !== v.id);
@@ -998,7 +998,8 @@ function onControl(m) {
         movedAt = Date.now();
         if (phone()) showTree(false);
         beep('moved');
-      } else if (v.channel === mine) { beep('join'); const text = tr`${c.nickname} a rejoint le canal`; alertOf('join', c.id, text); sys(here(), text); }
+      } else if (isBot(c)) { /* montré dans aucun canal : rien à annoncer */ }
+      else if (v.channel === mine) { beep('join'); const text = tr`${c.nickname} a rejoint le canal`; alertOf('join', c.id, text); sys(here(), text); }
       else if (old === mine) { beep('leave'); const text = tr`${c.nickname} a quitté le canal`; alertOf('leave', c.id, text); sys(here(), text); }
       if (S.wall.includes(v.id) && !mayWatch(v.channel)) unwatch(v.id);
       renderAll(); if (v.id === S.me) renderChat(); break;
@@ -1364,6 +1365,11 @@ function foldChannels(channels, fold) {
   store.set('folded', all);
   renderTree();
 }
+// Les bots sont à part : ils n'occupent ni place ni canal, même si le serveur leur
+// en donne un.
+const isBot = (u) => S.botIds.has(u.identity);
+const people = () => [...S.clients.values()].filter((u) => !isBot(u));
+const peopleIn = (channel) => people().filter((u) => u.channel === channel);
 let treeDirty = false;
 function renderTree() {
   // Pas de reconstruction pendant un glisser-déposer : elle l'interromprait.
@@ -1379,7 +1385,7 @@ function renderTree() {
     byParent.get(k).push(c);
   }
   const byName = (a, b) => a.nickname.toLowerCase().localeCompare(b.nickname.toLowerCase());
-  const users = [...S.clients.values()].sort(byName);
+  const users = people().sort(byName);
   const folded = foldedHere();
   // Un canal et tous ses sous-canaux.
   const family = (id, depth = 0) => [id, ...(depth > 12 ? [] : (byParent.get(id) || []).flatMap((c) => family(c.id, depth + 1)))];
@@ -1457,7 +1463,7 @@ function renderTree() {
       row.oncontextmenu = (ev) => { ev.preventDefault(); ev.stopPropagation(); channelMenu(c, ev); };
       if (manages()) dragChannel(row, c);
       block.append(row);
-      const gone = [...leaving.values()].filter((u) => !fold && u.channel === c.id).map((u) => ({ ...u, left: true }));
+      const gone = [...leaving.values()].filter((u) => !fold && u.channel === c.id && !isBot(u)).map((u) => ({ ...u, left: true }));
       for (const u of [...(fold ? [] : members), ...gone].sort(byName)) block.append(u.left ? goneRow(u) : userRow(u, c, current || listened));
       // Ceux qui écoutent ce canal depuis le leur.
       for (const u of users.filter((x) => !fold && S.listening.get(x.id) === c.id)) {
@@ -1473,11 +1479,18 @@ function renderTree() {
     }
   };
   add(0, 0);
+  // Les bots, hors des canaux : le leur ne change rien à ce qu'ils entendent.
+  const bots = [...S.clients.values()].filter(isBot).sort(byName);
+  if (bots.length) {
+    const block = el('div', 'bots');
+    block.append(el('div', 'section', `${tr('Bots').toUpperCase()} · ${bots.length}`), ...bots.map((u) => userRow(u, { id: u.channel })));
+    tree.append(block);
+  }
   renderLive(); renderCentre();
   tree.scrollTop = scroll;
   slide(tree, '.chan.read', before);
   refocus();
-  const n = S.clients.size;
+  const n = people().length;
   const role = myKey();
   $('server-count').textContent = tr`${n} connecté${n > 1 ? 's' : ''}` + (role > 0 ? ` · ${roleName(role).toLowerCase()}` : '');
 }
@@ -1490,7 +1503,7 @@ function botBadge() {
 
 function userRow(u, c, current) {
   const isMe = u.id === S.me;
-  const movable = isMe || canMove(u);
+  const bot = isBot(u), movable = isMe || (!bot && canMove(u));
   const line = el('div', 'user' + (isMe ? ' me' : '') + (S.aside.has(u.id) ? ' aside' : ''));
   const av = avatar(u.nickname, 26, u.identity, u);
   av.id = 'av-' + u.id;
@@ -1504,7 +1517,7 @@ function userRow(u, c, current) {
     else if (watched.length) live.onclick = (ev) => audienceMenu(ev, u.id);
     state.append(live);
   }
-  if (S.botIds.has(u.identity)) state.append(botBadge());
+  if (bot) state.append(botBadge());
   if (onTwitch(u)) {
     const live = el('button', 'badge-live twitch', 'TWITCH');
     live.title = tr('En direct sur Twitch : clique pour regarder dans un autre onglet');
@@ -1519,8 +1532,9 @@ function userRow(u, c, current) {
   const eye = eyeOf(u.id); if (eye) state.append(icon('eye', 16, eye.mine ? 'accent' : 'muted', eye.tip));
   if (isWhispering(u.id) || (isMe && iWhisper())) state.append(icon('whisper', 16, 'accent', tr('Chuchote en ce moment')));
   if (S.muzzled.has(u.id)) state.append(icon('micOff', 16, 'gold', tr("Rendu muet par un modérateur : personne ne l'entend")));
-  else if (u.muted) state.append(icon('micOff', 16, 'red', tr('Micro coupé')));
-  if (u.deafened) state.append(icon('headsetOff', 16, 'red', tr("Son coupé : n'entend personne")));
+  // Un bot n'a ni micro ni son : inutile de les dire coupés.
+  else if (u.muted && !bot) state.append(icon('micOff', 16, 'red', tr('Micro coupé')));
+  if (u.deafened && !bot) state.append(icon('headsetOff', 16, 'red', tr("Son coupé : n'entend personne")));
   line.append(state);
   line.title = `${u.nickname}#${tagOf(u.identity)}` + (u.sharing && !isMe
     ? (mayWatch(u.channel) ? tr('\nClique sur ÉCRAN pour regarder son partage') : tr('\nEntre dans son canal pour regarder son écran'))
@@ -2331,14 +2345,14 @@ function renderPeople() {
       if (role) head.style.color = roleColor(role);
       list.append(head);
       for (const c of group) {
-        const row = personRow(c.nickname, channelName(c.channel), !!S.friends[c.identity], true, c.identity);
+        const row = personRow(c.nickname, isBot(c) ? tr('BOT') : channelName(c.channel), !!S.friends[c.identity], true, c.identity);
         if (role) row.querySelector('.name').style.color = roleColor(role);
         row.title = `${c.nickname}#${tagOf(c.identity)}`;
         onPerson(row, c);
         if (c.id !== S.me) {
           row.oncontextmenu = (ev) => { ev.preventDefault(); userMenu(c, ev); };
         } else row.oncontextmenu = (ev) => ev.preventDefault();
-        if (c.id === S.me || canMove(c)) makeDraggable(row, c);
+        if (c.id === S.me || (!isBot(c) && canMove(c))) makeDraggable(row, c);
         list.append(row);
       }
     }
@@ -5800,7 +5814,8 @@ function profileView(identity, fallback) {
   const fact = (glyph, text) => { const l = el('div', 'fact'); l.append(icon(glyph, 15), el('span', 'clip', text)); body.append(l); };
   view.append(band, body);
   if (!u) { fact('power', tr('Pas connecté en ce moment')); return view; }
-  fact('volume', channelName(u.channel));
+  // Un bot n'est montré dans aucun canal, et ne parle pas.
+  if (!isBot(u)) fact('volume', channelName(u.channel));
   const s = S.presence.get(u.id);
   if (s) {
     const since = s.connected + Math.floor((Date.now() - s.at) / 1000);
@@ -5814,9 +5829,11 @@ function profileView(identity, fallback) {
     b.onclick = () => { closeCard(); openSettings('profile'); };
     row.append(b);
   } else {
-    const slide = volumeRow(u), vol = slide.querySelector('input');
-    vol.onchange = () => vol.blur();
-    body.append(slide);
+    if (!isBot(u)) {
+      const slide = volumeRow(u), vol = slide.querySelector('input');
+      vol.onchange = () => vol.blur();
+      body.append(slide);
+    }
     const talk = el('button', 'primary with-icon'); talk.append(icon('mail', 16), tr('Message'));
     talk.onclick = () => { closeCard(); openDm(u.id); };
     row.append(talk);
@@ -5960,7 +5977,7 @@ function renderInfo() {
       const l = el('div', 'fact muted'); l.append(icon(glyph, 15), el('span', '', text)); box.append(l);
     }
   } else {
-    const n = S.clients.size;
+    const n = people().length;
     box.append(el('div', 'info-title strong', S.serverName), el('div', 'muted small', tr`${n} connecté${n > 1 ? 's' : ''}`));
     if (S.motd) section(tr('Bienvenue'), S.motd);
     if (S.rules) section(tr('Règlement'), S.rules);
@@ -6603,7 +6620,7 @@ $('btn-centre').onclick = () => { S.centred = true; renderCentre(); };
 $('btn-aside').onclick = () => { S.centred = false; openPanel('chat'); renderCentre(); };
 // Le centre : le lobby, ou le tchat d'un canal textuel.
 function renderCentre() {
-  const c = S.channels.get(myChannel()), id = tabChannel(), n = [...S.clients.values()].filter((u) => u.channel === myChannel()).length;
+  const c = S.channels.get(myChannel()), id = tabChannel(), n = peopleIn(myChannel()).length;
   const bare = !!S.settings.sceneHidden, fill = filling(), reading = !phone() && (bare ? fill : !!id && textOnly(id) && !!S.centred);
   if (reading) setWhole(false);
   $('app').classList.toggle('reading', reading);

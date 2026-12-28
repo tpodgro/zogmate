@@ -546,6 +546,18 @@ impl ServerView {
     fn my_channel(&self) -> ChannelId {
         self.my().map(|c| c.channel).unwrap_or(0)
     }
+    fn is_bot(&self, c: &ClientInfo) -> bool {
+        self.bot_ids.contains(&c.identity)
+    }
+    /// Les personnes connectées. Les bots sont à part : ils n'occupent ni place
+    /// ni canal, même si le serveur leur en donne un.
+    fn humans(&self) -> impl Iterator<Item = &ClientInfo> {
+        self.clients.values().filter(|c| !self.is_bot(c))
+    }
+    /// Les personnes d'un canal.
+    fn humans_in(&self, channel: ChannelId) -> impl Iterator<Item = &ClientInfo> {
+        self.humans().filter(move |c| c.channel == channel)
+    }
     fn my_role(&self) -> Role {
         self.my().map(|c| c.role).unwrap_or_default()
     }
@@ -1822,7 +1834,7 @@ impl App {
             }
             ServerMsg::ClientJoined(c) => {
                 let friend = friends.iter().any(|f| f.identity == c.identity);
-                let here = c.channel == v.my_channel();
+                let here = c.channel == v.my_channel() && !v.is_bot(&c);
                 if here {
                     controls.play(Sound::Join);
                     let text = tf!("{} a rejoint le canal", c.nickname);
@@ -1862,7 +1874,7 @@ impl App {
                         self.stage.missed.push(who);
                     }
                     stale = Some((Sound::ShareStart, id.into()));
-                    if c.channel == v.my_channel() {
+                    if c.channel == v.my_channel() && !v.is_bot(&c) {
                         controls.play(Sound::Leave);
                         let text = tf!("{} a quitté le canal", c.nickname);
                         alerts.push(Alert::new(Sound::Leave, id, text));
@@ -1882,6 +1894,7 @@ impl App {
             ServerMsg::ClientMoved { id, channel } => {
                 let mine = v.my_channel();
                 let name = v.nick(id);
+                let bot = v.clients.get(&id).is_some_and(|c| v.is_bot(c));
                 if let Some(c) = v.clients.get_mut(&id) {
                     let old = c.channel;
                     tree::note_gone(&self.ctx, c.clone());
@@ -1907,6 +1920,8 @@ impl App {
                         v.moved_at = Some(Instant::now());
                         self.scroll_to_bottom = true;
                         controls.play(Sound::Moved);
+                    } else if bot {
+                        // Il n'est montré dans aucun canal : rien à annoncer.
                     } else if channel == mine {
                         controls.play(Sound::Join);
                         let text = tf!("{} a rejoint le canal", name);
@@ -3201,7 +3216,7 @@ impl App {
         let text_only = v.text_only(id);
         let name = v.channel_name(id);
         let topic = v.channels.get(&id).map_or("", |c| c.topic.as_str());
-        let count = v.clients.values().filter(|c| c.channel == id).count();
+        let count = v.humans_in(id).count();
         let mut sub = if text_only {
             tr("Canal textuel").to_string()
         } else if count > 1 {
@@ -3626,7 +3641,7 @@ impl App {
                                 v.name.clone(),
                                 v.my_key(),
                                 v.fingerprint.clone(),
-                                v.clients.len(),
+                                v.humans().count(),
                             ),
                             None => return,
                         };
@@ -3819,7 +3834,7 @@ impl App {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 tree::Tree::new(ui, v, &speaking, me_talking, &self.controls, &self.lobby, &friends)
                                     .folding(self.settings.folded.get(&v.fingerprint))
-                                    .show(ui, None, 0, &mut actions);
+                                    .show_all(ui, &mut actions);
                                 // Le vide sous les canaux : clic droit pour créer un
                                 // canal, et dépôt d'un canal pour le mettre à la fin.
                                 let rest = egui::vec2(
@@ -4133,7 +4148,12 @@ impl App {
                         emoji::line(ui, &head, font, tone, egui::Sense::hover());
                     });
                     for c in list {
-                        let sub = v.channel_name(c.channel);
+                        let bot = v.is_bot(c);
+                        let sub = if bot {
+                            tr("BOT").to_string()
+                        } else {
+                            v.channel_name(c.channel)
+                        };
                         let r = person_row(
                             ui,
                             &c.nickname,
@@ -4143,7 +4163,7 @@ impl App {
                             friends.contains(&c.identity),
                             Some(true),
                         );
-                        if c.id == v.me || can_move(v, c) {
+                        if c.id == v.me || !bot && can_move(v, c) {
                             r.dnd_set_drag_payload(DragUser(c.id));
                         }
                         if r.double_clicked() && c.id != v.me {
@@ -6333,7 +6353,7 @@ fn user_items(
     actions: &mut Vec<Action>,
 ) {
     let p = pal();
-    let bot = v.bot_ids.contains(&c.identity);
+    let bot = v.is_bot(c);
     ui.set_max_width(260.0);
     emoji::title(ui, &c.nickname, 14.5);
     ui.label(
