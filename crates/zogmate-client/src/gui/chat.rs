@@ -782,7 +782,8 @@ impl App {
         let locked = self.needs_password(ch);
         let Some(v) = &mut self.view else { return };
         if !v.reads(ch) && v.locked_out(ch) {
-            self.toast(tr(crate::rules::LOCKED), true);
+            let why = v.why_locked_out(ch);
+            self.toast(why, true);
             return;
         }
         if v.reads(ch) {
