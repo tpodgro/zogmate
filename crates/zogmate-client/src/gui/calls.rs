@@ -86,15 +86,14 @@ pub struct Calls {
         std::sync::mpsc::Sender<RingResult>,
         std::sync::mpsc::Receiver<RingResult>,
     )>,
-    /// Demandes d'ami reçues sans serveur commun, en attente de réponse.
-    pub asks: Vec<FriendAsk>,
     /// Demandes d'ami que j'envoie : identité de l'ami, remise ou non.
     deliveries: Option<(
         std::sync::mpsc::Sender<Delivery>,
         std::sync::mpsc::Receiver<Delivery>,
     )>,
-    /// Dernière tentative de remise, et tentative en cours.
-    delivered_at: Option<Instant>,
+    /// Dernière tentative de remise à chaque ami, et combien avant elle.
+    tried: HashMap<String, (Instant, u32)>,
+    /// Tentatives en cours.
     delivering: usize,
     /// Appels que je passe, jusqu'à la réponse.
     dials: Vec<Dial>,
@@ -107,25 +106,36 @@ pub struct Calls {
     farewells: Vec<(String, dial::Phase)>,
     /// Porte les demandes d'ami quand on n'a aucun serveur en commun.
     courier: Option<Courier>,
-    /// Amis à qui l'envoi de ma demande a déjà été annoncé à l'écran.
-    told: HashSet<String>,
+    /// Personnes que je viens d'ajouter : le départ de ma demande sera annoncé.
+    fresh: HashSet<String>,
 }
 
 /// Issue de la remise d'une demande d'ami : identité de l'ami, remise ou non.
 type Delivery = (String, bool);
 
-/// Quelqu'un qui possède mon code ami demande à m'ajouter.
-pub struct FriendAsk {
-    pub identity: String,
-    pub name: String,
-    pub rendezvous: String,
-}
-
 /// Demandes refusées retenues, les plus récentes.
 const REFUSED_KEPT: usize = 200;
 
-/// Délai entre deux tentatives de remise des demandes d'ami en attente.
+/// Attente entre deux tentatives de remise directe d'une demande d'ami : elle
+/// double à chaque échec. Le facteur, lui, l'a déposée dans l'annuaire.
 const DELIVERY_PAUSE: Duration = Duration::from_secs(90);
+const DELIVERY_PAUSE_MAX: Duration = Duration::from_secs(60 * 60);
+
+fn in_waiting(name: &str) -> String {
+    tf!(
+        "Ta demande d'ami à {} est en attente. Elle arrivera dès que possible.",
+        name
+    )
+}
+
+/// Ce qu'on dit quand j'ajoute quelqu'un qui est déjà dans ma liste.
+fn already(f: &super::settings::Friend) -> String {
+    if f.awaited() {
+        in_waiting(&f.name)
+    } else {
+        tf!("{} est déjà dans tes amis.", f.name)
+    }
+}
 
 impl Calls {
     /// Quelqu'un m'appelle en ce moment.
@@ -652,10 +662,9 @@ impl App {
             .find(|f| f.identity.eq_ignore_ascii_case(&identity))
         {
             // Déjà dans mes amis : elle vaut accord, et donne sa clé.
-            let accepted = f.rendezvous.is_empty();
-            if f.rendezvous != key || f.pending {
-                f.rendezvous = key;
-                f.pending = false;
+            let accepted = f.rendezvous.is_empty() || f.waiting;
+            if f.rendezvous != key || f.pending || f.waiting {
+                f.accept(key);
                 self.settings.save();
             }
             if !answer && let Some(courier) = &self.calls.courier {
@@ -676,25 +685,39 @@ impl App {
         {
             return;
         }
-        if self.calls.asks.iter().any(|a| a.identity == identity) || self.calls.asks.len() >= 20 {
+        if let Some(ask) = (self.settings.asks.iter_mut()).find(|a| a.identity == identity) {
+            // La même demande, redéposée : seule sa clé peut avoir changé.
+            if ask.rendezvous != key {
+                ask.rendezvous = key;
+                self.settings.save();
+            }
+            return;
+        }
+        if self.settings.asks.len() >= 20 {
             return;
         }
         self.controls.play(Sound::Request);
         let text = tf!("{} veut t'ajouter en ami.", name);
         self.alert(Alert::new(Sound::Request, 0u64, text));
-        self.calls.asks.push(FriendAsk {
+        self.settings.asks.push(super::settings::FriendAsk {
             identity,
             name,
             rendezvous: key,
         });
+        self.settings.save();
     }
 
     /// Réponse à une demande d'ami reçue sans serveur commun.
     pub(super) fn answer_ask(&mut self, identity: &str, accept: bool) {
-        let Some(i) = self.calls.asks.iter().position(|a| a.identity == identity) else {
+        let Some(i) = self
+            .settings
+            .asks
+            .iter()
+            .position(|a| a.identity == identity)
+        else {
             return;
         };
-        let ask = self.calls.asks.remove(i);
+        let ask = self.settings.asks.remove(i);
         if !accept {
             // Sa demande se répète tant qu'elle est sans réponse : on ne la
             // montre plus.
@@ -708,8 +731,7 @@ impl App {
             tf!("{} fait maintenant partie de tes amis.", ask.name),
             false,
         );
-        // C'est moi qui accepte : rien à annoncer quand la réponse part.
-        self.calls.told.insert(ask.identity.clone());
+        self.calls.tried.remove(&ask.identity);
         self.settings.friends.push(super::settings::Friend {
             identity: ask.identity,
             name: ask.name,
@@ -720,9 +742,9 @@ impl App {
             // Il m'a peut-être ajouté depuis un autre appareil : ma demande
             // lui confirme que c'est réciproque.
             pending: true,
+            waiting: false,
         });
         self.settings.save();
-        self.calls.delivered_at = None;
     }
 
     /// Ajoute un ami à partir de son code, même s'il est hors ligne. La
@@ -733,6 +755,7 @@ impl App {
             return;
         }
         self.settings.refused.retain(|r| *r != code.identity);
+        self.calls.tried.remove(&code.identity);
         match self
             .settings
             .friends
@@ -742,18 +765,12 @@ impl App {
             Some(f) => {
                 f.rendezvous = code.rendezvous;
                 f.pending = true;
-                let name = f.name.clone();
-                self.toast(tf!("{} est déjà dans tes amis.", name), false);
+                let text = already(f);
+                self.toast(text, false);
             }
             None => {
-                self.toast(
-                    tf!(
-                        "{} est ajouté. Sa demande lui sera remise dès qu'il sera en ligne.",
-                        code.name
-                    ),
-                    false,
-                );
-                self.calls.asks.retain(|a| a.identity != code.identity);
+                self.toast(in_waiting(&code.name), false);
+                self.settings.asks.retain(|a| a.identity != code.identity);
                 self.settings.friends.push(super::settings::Friend {
                     identity: code.identity,
                     name: code.name,
@@ -762,11 +779,11 @@ impl App {
                     last_seen: 0,
                     rendezvous: code.rendezvous,
                     pending: true,
+                    waiting: true,
                 });
             }
         }
         self.settings.save();
-        self.calls.delivered_at = None;
     }
 
     /// Ajoute un ami avec son code court (`Pseudo#CODE`), qu'on se soit déjà
@@ -779,15 +796,15 @@ impl App {
         self.settings.refused.retain(|r| names::code_of(r) != code);
         let same = |identity: &str| names::code_of(identity) == code;
         // Il m'a déjà demandé : c'est oui.
-        let asked = self.calls.asks.iter().find(|a| same(&a.identity));
+        let asked = self.settings.asks.iter().find(|a| same(&a.identity));
         if let Some(identity) = asked.map(|a| a.identity.clone()) {
             self.answer_ask(&identity, true);
             return;
         }
         if let Some(f) = self.settings.friends.iter_mut().find(|f| same(&f.identity)) {
             f.pending |= f.rendezvous.is_empty();
-            let name = f.name.clone();
-            self.toast(tf!("{} est déjà dans tes amis.", name), false);
+            let text = already(f);
+            self.toast(text, false);
         } else {
             let invite = super::settings::Invite { code, name };
             self.toast(
@@ -842,9 +859,10 @@ impl App {
                         continue;
                     }
                     // Entre-temps, il a pu m'ajouter de son côté.
-                    if self.calls.asks.iter().any(|a| a.identity == identity) {
+                    if self.settings.asks.iter().any(|a| a.identity == identity) {
                         self.answer_ask(&identity, true);
                     } else if !self.settings.friends.iter().any(|f| f.identity == identity) {
+                        self.calls.fresh.insert(identity.clone());
                         self.settings.friends.push(super::settings::Friend {
                             identity,
                             name,
@@ -853,6 +871,7 @@ impl App {
                             last_seen: 0,
                             rendezvous: String::new(),
                             pending: true,
+                            waiting: true,
                         });
                     }
                     self.settings.save();
@@ -864,7 +883,7 @@ impl App {
                         .iter()
                         .find(|f| f.identity == identity && f.rendezvous.is_empty());
                     if let Some(name) = friend.map(|f| f.name.clone())
-                        && self.calls.told.insert(identity)
+                        && self.calls.fresh.remove(&identity)
                     {
                         self.toast(tf!("Demande d'ami envoyée à {}.", name), false);
                     }
@@ -922,35 +941,37 @@ impl App {
                 .find(|f| f.identity == identity && f.pending)
             {
                 f.pending = false;
-                let name = f.name.clone();
+                let (name, waiting) = (f.name.clone(), f.waiting);
                 self.settings.save();
-                if self.calls.told.insert(identity) {
+                if waiting {
                     self.toast(tf!("Ta demande d'ami est arrivée chez {}.", name), false);
                 }
             }
         }
         let nick = self.settings.nickname.trim().to_string();
-        if self.calls.delivering > 0
-            || nick.is_empty()
-            || self.my_identity.is_empty()
-            || self
-                .calls
-                .delivered_at
-                .is_some_and(|t| t.elapsed() < DELIVERY_PAUSE)
-        {
+        if self.calls.delivering > 0 || nick.is_empty() || self.my_identity.is_empty() {
             return;
         }
+        let tried = &mut self.calls.tried;
+        let due = |identity: &String| {
+            tried.get(identity).is_none_or(|(at, tries)| {
+                at.elapsed() >= courier::spaced(DELIVERY_PAUSE, *tries, DELIVERY_PAUSE_MAX)
+            })
+        };
         let waiting: Vec<(String, String)> = self
             .settings
             .friends
             .iter()
-            .filter(|f| f.pending && f.rendezvous.len() == 40)
+            .filter(|f| f.pending && f.rendezvous.len() == 40 && due(&f.identity))
             .map(|f| (f.identity.clone(), f.rendezvous.clone()))
             .take(8)
             .collect();
-        self.calls.delivered_at = Some(Instant::now());
         if waiting.is_empty() {
             return;
+        }
+        for (identity, _) in &waiting {
+            let tries = tried.get(identity).map_or(0, |(_, tries)| tries + 1);
+            tried.insert(identity.clone(), (Instant::now(), tries));
         }
         let tx = self
             .calls

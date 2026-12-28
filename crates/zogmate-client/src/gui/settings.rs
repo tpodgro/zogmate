@@ -62,6 +62,17 @@ pub struct Friend {
     /// Ajouté avec son code ami : ma demande ne lui est pas encore parvenue.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub pending: bool,
+    /// Il n'a pas encore accepté ma demande, parvenue ou non.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
+}
+
+/// Quelqu'un qui possède mon code ami demande à m'ajouter.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FriendAsk {
+    pub identity: String,
+    pub name: String,
+    pub rendezvous: String,
 }
 
 /// Quelqu'un que j'ajoute avec son code ami, pas encore retrouvé.
@@ -81,6 +92,21 @@ impl Invite {
 }
 
 impl Friend {
+    /// Ma demande attend encore sa réponse.
+    pub fn awaited(&self) -> bool {
+        // Les versions précédentes ne notaient pas `waiting`. Un ami déjà
+        // vu sur un serveur, lui, a accepté : il ne manque que sa clé.
+        let old = self.pending && self.rendezvous.is_empty() && self.last_server.is_empty();
+        self.waiting || old
+    }
+
+    /// Il a accepté, et voici sa clé.
+    pub fn accept(&mut self, key: String) {
+        self.rendezvous = key;
+        self.pending = false;
+        self.waiting = false;
+    }
+
     pub fn tag(&self) -> String {
         zogmate_proto::tag_of(&self.identity)
     }
@@ -229,6 +255,8 @@ pub struct Settings {
     pub friends: Vec<Friend>,
     /// Codes ami saisis dont on cherche encore la personne.
     pub invites: Vec<Invite>,
+    /// Demandes d'ami reçues sans serveur commun, en attente de ma réponse.
+    pub asks: Vec<FriendAsk>,
     /// Identités dont j'ai refusé la demande : elle ne revient plus.
     pub refused: Vec<String>,
     /// Panneau de droite (membres) visible.
@@ -429,6 +457,7 @@ impl Default for Settings {
             sound_messages: true,
             friends: Vec::new(),
             invites: Vec::new(),
+            asks: Vec::new(),
             refused: Vec::new(),
             show_people: true,
             accept_pokes: true,
@@ -1196,6 +1225,36 @@ mod tests {
     }
 
     #[test]
+    fn a_request_waits_until_it_is_accepted() {
+        let read = |more: &str| {
+            let text = format!("identity = \"id\"\nname = \"Léa\"\n{more}");
+            toml::from_str::<Friend>(&text).unwrap()
+        };
+        assert!(!read("").awaited());
+        // Arrivée chez elle, mais sans réponse.
+        let mut lea = read("rendezvous = \"r\"\nwaiting = true");
+        assert!(lea.awaited());
+        lea.accept("k".into());
+        assert!(!lea.awaited() && !lea.pending);
+        assert_eq!(lea.rendezvous, "k");
+        // Demande faite avec une version plus ancienne.
+        assert!(read("pending = true").awaited());
+        assert!(!read("pending = true\nlast_server = \"ici\"").awaited());
+        // J'ai accepté la sienne : seule ma réponse est en route.
+        assert!(!read("pending = true\nrendezvous = \"r\"").awaited());
+
+        // Une demande reçue est encore là au prochain démarrage.
+        let mut s = Settings::default();
+        s.asks.push(FriendAsk {
+            identity: "id".into(),
+            name: "Max".into(),
+            rendezvous: "r".repeat(40),
+        });
+        let text = toml::to_string(&s).unwrap();
+        assert_eq!(toml::from_str::<Settings>(&text).unwrap().asks, s.asks);
+    }
+
+    #[test]
     fn shared_settings_keep_device_specifics() {
         let friend = |name: &str, seen: u64| Friend {
             identity: format!("id-{name}"),
@@ -1205,6 +1264,7 @@ mod tests {
             last_seen: seen,
             rendezvous: "r".repeat(40),
             pending: false,
+            waiting: false,
         };
         let bookmark = |address: &str, hosted: bool| Bookmark {
             address: address.into(),
