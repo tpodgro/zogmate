@@ -3,7 +3,7 @@
 
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
-use super::sparks::{Deed, Trying};
+use super::sparks::{Cost, Deed, Trying};
 use super::startle::{self, Startle};
 use super::theme::{self, pal};
 use super::tools::Art;
@@ -366,7 +366,7 @@ struct Model<'a> {
 
 /// Un numéro, son nom, sa rareté si c'est un objet, et son prix s'il reste à
 /// débloquer. « Rien » n'a pas de rareté connue, mais garde la hauteur de ses voisins.
-type Choice = (u8, &'static str, Option<u8>, Option<u32>);
+type Choice = (u8, &'static str, Option<u8>, Option<Cost>);
 
 /// Une rangée de ma flamme à essayer, une par choix. Celle qu'on survole parle, et
 /// celle qu'on a choisie bouge.
@@ -418,9 +418,17 @@ fn pick_flame(
             let text = ui.painter().layout_job(job);
             let at = rect.center_bottom() - egui::vec2(text.size().x / 2.0, 21.0 + foot);
             ui.painter().galley(at, text, ink);
-            if let Some(price) = price {
-                let corner = rect.right_top() + egui::vec2(-5.0, 5.0);
-                super::sparks::paint_price(ui, &me.coin, corner, price);
+            let corner = rect.right_top() + egui::vec2(-5.0, 5.0);
+            match price {
+                Some(Cost::Sparks(price)) => {
+                    super::sparks::paint_price(ui, &me.coin, corner, price);
+                }
+                // Il ne s'achète pas : il se gagne pendant sa saison.
+                Some(Cost::Season) => {
+                    let at = corner + egui::vec2(-9.0, 9.0);
+                    icons::paint(ui.painter(), icons::STAR, at, 17.0, theme::ORANGE);
+                }
+                None => {}
             }
             if let Some((label, color)) = rare {
                 let color = egui::Color32::from_hex(color).unwrap_or(ink);
@@ -1035,8 +1043,10 @@ impl App {
                 ui.add_space(4.0);
                 let worn = |n| wearing_pack(&skin, n);
                 let packs = (1..).zip(slots::packs());
-                let packs =
-                    packs.map(|(n, (name, _))| (n, name.as_str(), None, self.pack_price(n)));
+                let packs = packs.map(|(n, (name, _))| {
+                    let price = self.pack_price(n).map(Cost::Sparks);
+                    (n, name.as_str(), None, price)
+                });
                 let on = match trying {
                     Some(Trying::Pack(n)) => n,
                     Some(_) => 0,
@@ -1115,10 +1125,7 @@ impl App {
                 };
                 let worn = skin.get(slot).copied().unwrap_or(0);
                 let items = (1..=slots::count(slot)).filter(|n| slots::offered(slot, *n));
-                let price = |n| {
-                    let level = slots::level(slot, n).filter(|_| !self.owns(slot, n));
-                    level.and_then(zogmate_registre::rules::price)
-                };
+                let price = |n| self.trying_price(Trying::Item(slot, n));
                 // Du plus commun au plus rare.
                 let mut items: Vec<u8> = items.collect();
                 items.sort_by_key(|n| slots::level(slot, *n));

@@ -324,6 +324,8 @@ pub struct Settings {
     pub sparks_present_seen: u32,
     /// Date du dernier gain d'un feedback qui m'a été annoncé.
     pub sparks_feedback_seen: u64,
+    /// Dernier palier de saison qui m'a été annoncé : la saison, puis le palier.
+    pub sparks_season_seen: (u32, u8),
     /// Gains uniques déjà reçus, que je ne veux plus voir dans la liste.
     pub sparks_hidden: Vec<String>,
     /// Mon compte a été sauvegardé dans un fichier.
@@ -456,6 +458,7 @@ impl Default for Settings {
             sparks_receipt: None,
             sparks_gift_seen: 0,
             sparks_present_seen: 0,
+            sparks_season_seen: (0, 0),
             sparks_feedback_seen: 0,
             sparks_hidden: Vec::new(),
             backed_up: false,

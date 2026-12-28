@@ -364,7 +364,7 @@ impl Sound {
     }
 
     /// Nombre de places que donne [`Sound::phrase`].
-    pub const PLACES: usize = 37;
+    pub const PLACES: usize = 38;
 
     /// Place de la phrase que dit la voix à la place du son, quand on l'a
     /// choisie (même ordre que `PHRASES` dans `tools/gen-voix.py`). Ce qui ne se

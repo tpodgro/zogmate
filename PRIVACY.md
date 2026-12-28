@@ -95,6 +95,8 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   message, etc., sans dire qui ni quoi), tes premières fois (rejoindre un serveur,
   ajouter un ami, etc.), tes
   parrainages, tes codes, tes achats, et les Sparks que tu envoies (à qui et combien).
+  Les défis de la semaine et ta saison se calculent avec ces mêmes nouvelles : le
+  registre retient tes étoiles, tes défis réussis et tes paliers.
   Jamais tes messages, ta voix, ton pseudo ni l'adresse des serveurs. Le registre voit ton adresse IP pendant la demande et
   ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres.

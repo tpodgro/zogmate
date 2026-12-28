@@ -120,6 +120,8 @@ mod report;
 mod resume;
 #[path = "gui/rules.rs"]
 mod rules;
+#[path = "gui/season.rs"]
+mod season;
 #[path = "gui/server_ui.rs"]
 mod server_ui;
 #[path = "gui/settings.rs"]
@@ -660,6 +662,8 @@ impl Toast {
     fn life(&self) -> Duration {
         Duration::from_secs(match self {
             _ if self.error || self.go.is_some() => 8,
+            // Plusieurs lignes à lire.
+            _ if self.gains.len() > 1 => 8,
             _ if !self.gains.is_empty() => 4,
             _ => 5,
         })
