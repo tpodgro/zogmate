@@ -276,10 +276,10 @@ const keep = {
   // Garde un message qui vient d'arriver, si on en est convenus.
   save(key, m) {
     if (keep.early) { keep.early.push(() => keep.save(key, m)); return; }
-    const other = +key.slice(1), c = S.clients.get(other), k = S.marks.get(m.id);
+    const other = +key.slice(1), c = S.clients.get(other) || S.dmMeta.get(key), k = S.marks.get(m.id);
     if (!keep.on || !c || other === S.me || c.identity === S.identity || (k && k.until)) return;
     const r = keep.read(c.identity);
-    if (!r || !agreedDays(r.mine, keep.live.get(other) || 0) || r.lines.some((l) => l.id === m.id)) return;
+    if (!r || !agreedDays(r.mine, S.clients.has(other) ? keep.live.get(other) || 0 : r.theirs) || r.lines.some((l) => l.id === m.id)) return;
     const line = { id: m.id, time: m.time, mine: m.from === S.me, name: m.from_name, text: m.text, file: m.file || null, sensitive: !!(k && k.sensitive), edited: false };
     keep.change(r, (x) => { if (!x.lines.some((l) => l.id === line.id)) x.lines.push({ ...line }); });
     // Gardée aussi longtemps que son message : le serveur, lui, l'effacera.

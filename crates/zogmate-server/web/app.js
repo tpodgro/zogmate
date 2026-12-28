@@ -80,7 +80,7 @@ const S = {
   ws: null, token: '', me: 0, identity: '', closing: false, serverName: '',
   channels: new Map(), clients: new Map(), perms: {},
   // Discussions : « s » pour Global, « c12 » pour un canal, « d3 » pour une personne.
-  chats: new Map(), unread: new Map(), tab: 's', dms: [], dmMeta: new Map(),
+  chats: new Map(), unread: new Map(), tab: 's', dms: [], dmMeta: new Map(), callers: new Set(),
   // Canaux lus sans y être, ceux dont on a le mot de passe, ceux qui ont du nouveau.
   fresh: new Set(), opened: [], unlocked: new Set(), activity: new Set(),
   // Personnalisation (canal textuel, bannières), épingles, messages modifiés ou cités.
@@ -713,9 +713,9 @@ const myRank = () => ROLE_RANK[(S.clients.get(S.me) || {}).role] || 0;
 // (un administrateur a 255 : il agit sur tous et reste intouchable).
 const protectionOf = (u) => (u.role === 'Admin' ? 255 : (roleStyle(keyOf(u)) || {}).protection || 0);
 const overcomes = (power, u) => (power || 0) > protectionOf(u);
-const canMove = (u) => !!S.perms.move_users && overcomes(S.perms.move_power, u);
-const canKick = (u) => !!S.perms.kick && overcomes(S.perms.kick_power, u);
-const canBan = (u) => !!S.perms.ban && overcomes(S.perms.ban_power, u);
+const canMove = (u) => !isBot(u) && !!S.perms.move_users && overcomes(S.perms.move_power, u);
+const canKick = (u) => !isBot(u) && !!S.perms.kick && overcomes(S.perms.kick_power, u);
+const canBan = (u) => !isBot(u) && !!S.perms.ban && overcomes(S.perms.ban_power, u);
 const canMuzzle = (u) => fine() && u.id !== S.me && may(R.MUZZLE) && overcomes(S.perms.kick_power, u);
 // Droits : les mêmes bits que `rights.rs`.
 const R = { ENTER: 1, SPEAK: 2, WRITE: 4, GLOBAL: 8, PRIVATE: 16, UPLOAD: 32, LINKS: 64, REACT: 128, CARDS: 256, SHARE: 512, WATCH: 1024, WHISPER: 2048, LISTEN: 4096, POKE: 8192, NICKNAME: 1 << 14, CREATE: 1 << 15, CHANNELS: 1 << 16, TEMPORARY: 1 << 17, NO_PASSWORD: 1 << 18, NO_LIMIT: 1 << 19, NO_SILENCE: 1 << 20, MOVE: 1 << 21, KICK: 1 << 22, BAN: 1 << 23, DELETE: 1 << 24, PIN: 1 << 25, MUZZLE: 1 << 26, SERVER: 1 << 27, ROLES: 1 << 28, NO_LOCK: 1 << 29, ALL: (1 << 30) - 1 };
@@ -799,9 +799,10 @@ function closedWhy() {
   if (id && silenceOf(id).text && !mayIn(id, R.NO_SILENCE)) return tr('Les messages sont désactivés dans ce canal');
   if (id && !mayIn(id, R.WRITE)) return tr("Ton rôle ne permet pas d'écrire dans ce canal");
   if (S.tab === 's' && !may(R.GLOBAL)) return tr("Ton rôle ne permet pas d'écrire dans Global");
-  if (S.tab[0] === 'd' && !may(R.PRIVATE)) return tr("Ton rôle ne permet pas d'envoyer de message privé");
+  const other = S.tab[0] === 'd' ? +S.tab.slice(1) : 0, there = S.clients.get(other);
+  if (other && !may(R.PRIVATE) && !(there && isBot(there))) return tr("Ton rôle ne permet pas d'envoyer de message privé");
   // Le serveur ne garde rien pour les absents : le message serait perdu.
-  if (S.tab[0] === 'd' && !S.clients.has(+S.tab.slice(1))) return tr('Pas connecté à ce serveur : tu pourras lui écrire à son retour');
+  if (other && !there && !S.callers.has(other)) return tr('Pas connecté à ce serveur : tu pourras lui écrire à son retour');
   return '';
 }
 const tabClosed = () => !!closedWhy();
@@ -995,21 +996,14 @@ function onControl(m) {
       arrived(v.id);
       if (v.channel === myChannel() && !isBot(v)) { beep('join'); alertOf('join', v.id, tr`${v.nickname} a rejoint le canal`); }
       if (S.friends[v.identity]) noteFriend(v);
-      // Il revient : sa conversation privée reprend sous son nouvel identifiant.
-      const old = S.dms.find((k) => S.dmMeta.get(k)?.identity === v.identity && k !== 'd' + v.id && !S.clients.has(+k.slice(1)));
-      const key = 'd' + v.id;
-      if (old && !S.dms.includes(key)) {
-        S.dms[S.dms.indexOf(old)] = key;
-        for (const map of [S.chats, S.unread, S.dmMeta]) { if (map.has(old)) { map.set(key, map.get(old)); map.delete(old); } }
-        if (S.tab === old) S.tab = key;
-      }
+      resumeDm(v.id, v.identity);
       S.clients.set(v.id, v);
       keep.announce(v); renderKeep();
       renderAll(); break;
     }
     case 'KeepPrivate': keep.heard(v); break;
     case 'ClientLeft': {
-      keep.live.delete(v.id);
+      keep.live.delete(v.id); S.callers.delete(v.id);
       const c = S.clients.get(v.id);
       const left = !S.reaches || !showsAll(v.id); // sinon son partage se regarde sans le voir
       if (left && S.wall.includes(v.id)) missedShare([v.id]);
@@ -1324,7 +1318,7 @@ function onWelcome(v) {
     // Retour après une coupure : les discussions restent affichées.
     clearTimeout(resumed.timer);
   } else {
-    S.chats = new Map(); S.unread = new Map(); S.fresh = new Set(); S.dms = []; S.dmMeta = new Map(); S.opened = []; S.unlocked = new Set();
+    S.chats = new Map(); S.unread = new Map(); S.fresh = new Set(); S.dms = []; S.dmMeta = new Map(); S.callers = new Set(); S.opened = []; S.unlocked = new Set();
     S.tab = here();
   }
   S.activity = new Set(); S.extras = new Map(); S.pins = new Map(); S.edited = new Set(); S.links = new Map(); S.marks = new Map();
@@ -1997,7 +1991,7 @@ function volumeRow(u) {
 // Ce que l'administrateur d'un canal peut faire de ceux qui y sont.
 function channelItems(m, u) {
   const id = u.channel, boss = isBoss(id, u.identity);
-  if (!fine() || !managesChannel(id) || u.id === S.me || u.role === 'Admin') return;
+  if (isBot(u) || !fine() || !managesChannel(id) || u.id === S.me || u.role === 'Admin') return;
   const change = (list) => {
     const access = JSON.parse(JSON.stringify(S.access.get(id) || NO_ACCESS));
     for (const k of ['admins', 'guests', 'banned']) access[k] = access[k].filter((p) => p.identity !== u.identity);
@@ -2771,6 +2765,24 @@ function chatKey(msg) {
   return 'd' + (msg.from === S.me ? msg.target.Client : msg.from);
 }
 
+// Cette personne revient ou se remontre : sa conversation privée reprend sous son nouvel identifiant.
+function resumeDm(id, identity) {
+  const key = 'd' + id;
+  const old = S.dms.find((k) => S.dmMeta.get(k)?.identity === identity && k !== key && !S.clients.has(+k.slice(1)));
+  if (!old || S.dms.includes(key)) return;
+  S.dms[S.dms.indexOf(old)] = key;
+  for (const map of [S.chats, S.unread, S.dmMeta]) { if (map.has(old)) { map.set(key, map.get(old)); map.delete(old); } }
+  if (S.tab === old) S.tab = key;
+}
+// On m'écrit depuis un canal privé que je ne vois pas : seul le message dit de
+// qui il vient, et je peux répondre.
+function heardUnseen(msg) {
+  if (msg.from === S.me || S.clients.has(msg.from)) return;
+  resumeDm(msg.from, msg.from_identity);
+  S.callers.add(msg.from);
+  S.dmMeta.set('d' + msg.from, { name: msg.from_name, identity: msg.from_identity });
+}
+
 function ensureDm(key) {
   if (!S.dms.includes(key)) S.dms.push(key);
   const c = S.clients.get(+key.slice(1));
@@ -2780,7 +2792,7 @@ function ensureDm(key) {
 const MAX_LINES = 300;
 function onChat(msg, live) {
   const key = chatKey(msg);
-  if (key[0] === 'd' && live) { reopenDm(key); keep.save(key, msg); }
+  if (key[0] === 'd' && live) { heardUnseen(msg); reopenDm(key); keep.save(key, msg); }
   if (!S.chats.has(key)) S.chats.set(key, []);
   const lines = S.chats.get(key);
   lines.push(msg);
@@ -2937,7 +2949,7 @@ function quotedCard(m, place, close, extra) {
 
 // Une conversation fermée reprend avec ce qui en est gardé.
 function reopenDm(key) {
-  const identity = (S.clients.get(+key.slice(1)) || {}).identity;
+  const identity = (S.clients.get(+key.slice(1)) || S.dmMeta.get(key) || {}).identity;
   if (!S.dms.includes(key)) keep.restore(key, identity);
   keep.setClosed(identity, false);
 }

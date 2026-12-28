@@ -521,8 +521,11 @@ impl Server {
             ClientMsg::Chat { target, .. }
             | ClientMsg::ChatMarked { target, .. }
             | ClientMsg::ChatCard { target, .. } => match target {
+                // On lui y a parlé : il peut y répondre.
+                ChatTarget::Channel(c) if me.called_in.contains(c) => {}
                 ChatTarget::Channel(c) => ch(c),
-                ChatTarget::Client(c) if apart(*c) => return Err(APART.into()),
+                // Lui écrire, c'est accepter qu'il réponde.
+                ChatTarget::Client(c) if me.talks.contains(c) => {}
                 ChatTarget::Client(c) => who(c),
                 ChatTarget::Server => {}
             },

@@ -425,6 +425,14 @@ impl Book {
         }
     }
 
+    /// Cette personne m'écrit sans que je la voie : elle n'annoncera rien, ce
+    /// qu'on avait convenu tient toujours.
+    pub fn recall(&mut self, id: ClientId, identity: &str) {
+        if let Some(r) = self.records.get(identity) {
+            self.live.insert(id, r.theirs);
+        }
+    }
+
     pub fn left(&mut self, id: ClientId) {
         self.live.remove(&id);
     }

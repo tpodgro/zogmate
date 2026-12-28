@@ -312,6 +312,9 @@ struct ServerView {
     server_log: Vec<Line>,
     server_unread: u32,
     dms: BTreeMap<ClientId, Dm>,
+    /// Ceux qui m'ont écrit depuis un canal privé que je ne vois pas : ils
+    /// semblent absents, mais je peux leur répondre.
+    callers: HashSet<ClientId>,
     /// Conversation affichée.
     tab: ChatTab,
     watching: HashSet<ClientId>,
@@ -605,8 +608,25 @@ impl ServerView {
             .get(&id)
             .map(|c| &c.nickname)
             .or_else(|| self.unseen_share(id).map(|s| &s.nickname))
+            .or_else(|| self.dms.get(&id).map(|dm| &dm.name))
             .cloned()
             .unwrap_or_else(|| "?".into())
+    }
+    /// Cette personne revient ou se remontre : sa conversation privée reprend
+    /// sous son nouvel identifiant.
+    fn resume_dm(&mut self, id: ClientId, identity: &str) {
+        let old = self.dms.iter().find(|(old, dm)| {
+            dm.identity == identity && **old != id && !self.clients.contains_key(*old)
+        });
+        if let Some(old) = old.map(|(old, _)| *old)
+            && !self.dms.contains_key(&id)
+            && let Some(dm) = self.dms.remove(&old)
+        {
+            self.dms.insert(id, dm);
+            if self.tab == ChatTab::Dm(old) {
+                self.tab = ChatTab::Dm(id);
+            }
+        }
     }
 }
 
@@ -1530,6 +1550,7 @@ impl App {
                 server_log: Vec::new(),
                 server_unread: 0,
                 dms: BTreeMap::new(),
+                callers: HashSet::new(),
                 tab: ChatTab::Server,
                 watching: HashSet::new(),
                 sharing: false,
@@ -1909,28 +1930,13 @@ impl App {
                 if friend {
                     seen = Some(c.clone());
                 }
-                // Il revient : sa conversation privée reprend sous son nouvel identifiant.
-                let old = v
-                    .dms
-                    .iter()
-                    .find(|(id, dm)| {
-                        dm.identity == c.identity && **id != c.id && !v.clients.contains_key(*id)
-                    })
-                    .map(|(id, _)| *id);
-                if let Some(old) = old
-                    && !v.dms.contains_key(&c.id)
-                    && let Some(dm) = v.dms.remove(&old)
-                {
-                    v.dms.insert(c.id, dm);
-                    if v.tab == ChatTab::Dm(old) {
-                        v.tab = ChatTab::Dm(c.id);
-                    }
-                }
+                v.resume_dm(c.id, &c.identity);
                 motion::kick(&self.ctx, tree::arrival(c.id));
                 v.clients.insert(c.id, c);
             }
             ServerMsg::ClientLeft { id, reason } => {
                 self.keep.left(id);
+                v.callers.remove(&id);
                 v.role_keys.remove(&id);
                 v.listening.remove(&id);
                 if let Some(c) = v.clients.remove(&id) {
@@ -2212,7 +2218,19 @@ impl App {
                     }
                     ChatTarget::Client(to) => {
                         let other = if mine { to } else { m.from };
-                        let name = v.nick(other);
+                        let unseen = !mine && !v.clients.contains_key(&other);
+                        if unseen {
+                            // Il est dans un canal privé : seul son message le nomme.
+                            v.resume_dm(other, &m.from_identity);
+                            if v.callers.insert(other) {
+                                self.keep.recall(other, &m.from_identity);
+                            }
+                        }
+                        let name = if unseen {
+                            m.from_name.clone()
+                        } else {
+                            v.nick(other)
+                        };
                         let shown = v.tab == ChatTab::Dm(other);
                         let unread = !mine && !(shown && self.chat.looking);
                         if !mine && !tagged {
@@ -2222,6 +2240,8 @@ impl App {
                             .clients
                             .get(&other)
                             .map(|c| c.identity.clone())
+                            .or_else(|| unseen.then(|| m.from_identity.clone()))
+                            .or_else(|| v.dms.get(&other).map(|dm| dm.identity.clone()))
                             .unwrap_or_default();
                         let kept = v.marks.get(&m.id).map(|k| k.marks()).unwrap_or_default();
                         if !v.dms.contains_key(&other) {
@@ -4466,8 +4486,9 @@ impl App {
             Action::OpenDm(id) => {
                 let who = self.view.as_ref().map(|v| {
                     let c = v.clients.get(&id);
-                    let identity = c.map(|c| c.identity.clone()).unwrap_or_default();
-                    (identity, v.nick(id))
+                    let dm = v.dms.get(&id).map(|dm| &dm.identity);
+                    let identity = c.map(|c| &c.identity).or(dm);
+                    (identity.cloned().unwrap_or_default(), v.nick(id))
                 });
                 let (identity, name) = who.unwrap_or_default();
                 self.open_dm(id, identity, name);
@@ -6479,15 +6500,15 @@ struct DragUser(ClientId);
 
 /// Ai-je le droit de déplacer cette personne (modérateur ou plus, et rang supérieur) ?
 fn can_move(v: &ServerView, c: &ClientInfo) -> bool {
-    v.may(rights::MOVE) && v.overcomes(v.perms.move_power, c)
+    !v.is_bot(c) && v.may(rights::MOVE) && v.overcomes(v.perms.move_power, c)
 }
 
 fn can_kick(v: &ServerView, c: &ClientInfo) -> bool {
-    v.may(rights::KICK) && v.overcomes(v.perms.kick_power, c)
+    !v.is_bot(c) && v.may(rights::KICK) && v.overcomes(v.perms.kick_power, c)
 }
 
 fn can_ban(v: &ServerView, c: &ClientInfo) -> bool {
-    v.may(rights::BAN) && v.overcomes(v.perms.ban_power, c)
+    !v.is_bot(c) && v.may(rights::BAN) && v.overcomes(v.perms.ban_power, c)
 }
 
 /// Puis-je le rendre muet sur tout le serveur, ou lui rendre la parole ?
@@ -6533,7 +6554,9 @@ fn user_items(
         profile::volume_row(ui, controls, c.id, None, 110.0);
         return;
     }
-    if v.may(rights::PRIVATE) && icons::item(ui, icons::MAIL, tr("Message privé")).clicked() {
+    if (bot || v.may(rights::PRIVATE))
+        && icons::item(ui, icons::MAIL, tr("Message privé")).clicked()
+    {
         actions.push(Action::OpenDm(c.id));
         ui.close();
     }
@@ -6589,7 +6612,9 @@ fn user_items(
     if v.developer {
         copy_id(ui, c.id);
     }
-    channel_menu(ui, v, c, actions);
+    if !bot {
+        channel_menu(ui, v, c, actions);
+    }
     let muzzle = can_muzzle(v, c);
     if can_move(v, c) || can_kick(v, c) || can_ban(v, c) || muzzle {
         ui.separator();
