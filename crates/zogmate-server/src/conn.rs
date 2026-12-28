@@ -190,6 +190,7 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
         ClientMsg::Ping { .. }
             | ClientMsg::GetPresence { .. }
             | ClientMsg::SetPrefs { .. }
+            | ClientMsg::LimitPokes(_)
             | ClientMsg::FindMessage { .. }
             | ClientMsg::SetProfile { .. }
             | ClientMsg::CanH264(_)
@@ -295,6 +296,11 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
             server.set_prefs(id, accept_pokes);
             Ok(())
         }
+        ClientMsg::LimitPokes(limit) => {
+            server.limit_pokes(id, limit);
+            Ok(())
+        }
+        ClientMsg::SetPokeLimit(limit) => server.set_poke_limit(id, limit),
         ClientMsg::DeleteMessage { id: message } => server.delete_message(id, message),
         ClientMsg::React { id: message, emoji } => server.react(id, message, &emoji),
         ClientMsg::SetWhisper { target } => server.set_whisper(id, target),
