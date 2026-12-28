@@ -23,6 +23,9 @@ pub struct Style {
     /// plus : `strip`, le bandeau, et `edge`, le liseré des cadres.
     #[serde(rename = "couleurs")]
     colors: HashMap<String, String>,
+    /// Ce qu'un jeu clair devient quand l'application est sombre.
+    #[serde(rename = "nuit")]
+    night: Option<Night>,
     #[serde(rename = "motif")]
     pub pattern: Pattern,
     /// La pièce où l'on entend ses bruitages : force de l'écho, et sa taille.
@@ -30,6 +33,15 @@ pub struct Style {
     room: [f32; 2],
     #[serde(rename = "sons")]
     sounds: HashMap<String, Effect>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Night {
+    #[serde(rename = "couleurs")]
+    colors: HashMap<String, String>,
+    /// La couleur du motif.
+    #[serde(rename = "motif")]
+    pattern: String,
 }
 
 /// Des traits qui se répètent sur le fond, tous les `step` points.
@@ -43,12 +55,6 @@ pub struct Pattern {
     pub step: [f32; 2],
     #[serde(rename = "formes")]
     pub shapes: Vec<Vec<[f32; 2]>>,
-}
-
-impl Pattern {
-    pub fn color(&self) -> u32 {
-        hex(&self.color)
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -87,9 +93,23 @@ fn all() -> &'static HashMap<String, Style> {
 }
 
 impl Style {
-    /// Une couleur, 0xRRGGBB.
-    pub fn color(&self, name: &str) -> u32 {
-        hex(&self.colors[name])
+    /// Le jeu est-il sombre, dans une application sombre ou claire ?
+    pub fn is_dark(&self, app: bool) -> bool {
+        self.dark || app && self.night.is_some()
+    }
+
+    fn night(&self, dark: bool) -> Option<&Night> {
+        self.night.as_ref().filter(|_| dark)
+    }
+
+    /// Une couleur, 0xRRGGBB, de sa version sombre ou claire s'il a les deux.
+    pub fn color(&self, name: &str, dark: bool) -> u32 {
+        hex(&self.night(dark).map_or(&self.colors, |n| &n.colors)[name])
+    }
+
+    /// La couleur des traits de son fond.
+    pub fn pattern_color(&self, dark: bool) -> u32 {
+        hex(self.night(dark).map_or(&self.pattern.color, |n| &n.pattern))
     }
 
     /// Quand un bruitage laisse la place au suivant, en échantillons.
@@ -182,11 +202,16 @@ mod tests {
             };
             0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
         };
-        for (game, style) in all() {
+        let both = all().iter().flat_map(|s| [(s, false), (s, true)]);
+        for ((game, style), dark) in both {
             let reads = |ink: &str, ground: &str| {
-                let (a, b) = (light(style.color(ink)), light(style.color(ground)));
+                let (a, b) = (style.color(ink, dark), style.color(ground, dark));
+                let (a, b) = (light(a), light(b));
                 let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-                assert!(contrast >= 4.5, "{game} {ink} sur {ground} : {contrast}");
+                assert!(
+                    contrast >= 4.5,
+                    "{game} (sombre : {dark}) {ink} sur {ground} : {contrast}"
+                );
             };
             for ground in ["chat", "panel", "raised", "rail"] {
                 for ink in ["text", "strong", "dim", "accent", "green", "red", "gold"] {

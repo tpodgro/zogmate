@@ -68,6 +68,8 @@ pub const INKS: [u32; 20] = [
 ];
 /// Largeurs du trait, en points de la feuille.
 pub const WIDTHS: [u8; 5] = [5, 12, 24, 44, 80];
+/// Durée d'un tour de Gribouille, en secondes : au moins et au plus.
+pub const TURN: (u16, u16) = (10, 900);
 /// Points d'un trait envoyés d'un coup.
 pub const MAX_POINTS: usize = 256;
 
@@ -82,7 +84,7 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DrawSetup {
     pub rounds: u8,
-    /// Secondes pour dessiner.
+    /// Secondes pour dessiner et deviner, dans les bornes de [`TURN`].
     pub seconds: u16,
     pub english: bool,
     /// Mots ajoutés. Seul le gérant les reçoit.
@@ -207,7 +209,7 @@ impl Setup {
         match self {
             Self::Draw(d) => {
                 d.rounds = d.rounds.clamp(1, 10);
-                d.seconds = d.seconds.clamp(30, 240);
+                d.seconds = d.seconds.clamp(TURN.0, TURN.1);
                 let mut seen = std::collections::HashSet::new();
                 d.words = std::mem::take(&mut d.words)
                     .into_iter()
@@ -225,6 +227,39 @@ impl Setup {
             }
             Self::Refuge(r) => r.sanitize(),
         }
+    }
+}
+
+/// Une durée écrite à la main, en secondes : « 90 », « 2 min », « 1 min 30 »,
+/// « 1:30 », « 1,5 min ». Un nombre seul compte des secondes. `readTurn` dans
+/// `web/games.js` lit pareil.
+pub fn read_turn(text: &str) -> Option<u16> {
+    let text = text.trim().to_lowercase().replace(',', ".");
+    let (mut rest, mut total) = (text.as_str(), 0f32);
+    while !rest.is_empty() {
+        let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.');
+        let (number, after) = rest.split_at(end.unwrap_or(rest.len()));
+        let number: f32 = number.parse().ok()?;
+        let after = after.trim_start();
+        let end = after.find(|c: char| c.is_ascii_digit());
+        let (unit, next) = after.split_at(end.unwrap_or(after.len()));
+        total += match unit.trim_end().trim_end_matches('.') {
+            "m" | "mn" | "min" | "mins" | "minute" | "minutes" | ":" => number * 60.0,
+            "" | "s" | "sec" | "secs" | "seconde" | "secondes" | "second" | "seconds" => number,
+            _ => return None,
+        };
+        rest = next;
+    }
+    let (least, most) = (f32::from(TURN.0), f32::from(TURN.1));
+    (total > 0.0).then(|| total.round().clamp(least, most) as u16)
+}
+
+/// Cette durée, à lire : « 80 s », « 2 min », « 2 min 30 ».
+pub fn turn_label(seconds: u16) -> String {
+    match (seconds / 60, seconds % 60) {
+        (0 | 1, _) => format!("{seconds} s"),
+        (m, 0) => format!("{m} min"),
+        (m, s) => format!("{m} min {s:02}"),
     }
 }
 
@@ -566,6 +601,31 @@ mod tests {
     }
 
     #[test]
+    fn a_turn_is_written_in_seconds_or_minutes() {
+        for (text, seconds) in [
+            ("90", 90),
+            (" 45 s ", 45),
+            ("100 secondes", 100),
+            ("2 min", 120),
+            ("2 min 30", 150),
+            ("1m30s", 90),
+            ("1:05", 65),
+            ("1,5 min", 90),
+            ("3", TURN.0),
+            ("2000 min", TURN.1),
+        ] {
+            assert_eq!(read_turn(text), Some(seconds), "{text}");
+        }
+        for text in ["", "0", "abc", "2 h", "min", "1..5"] {
+            assert_eq!(read_turn(text), None, "{text}");
+        }
+        // Ce qui s'affiche dans le champ se relit pareil.
+        for seconds in TURN.0..=TURN.1 {
+            assert_eq!(read_turn(&turn_label(seconds)), Some(seconds));
+        }
+    }
+
+    #[test]
     fn settings_stay_reasonable() {
         let mut s = Setup::Draw(DrawSetup {
             rounds: 0,
@@ -576,7 +636,7 @@ mod tests {
         });
         s.sanitize();
         let Setup::Draw(d) = s else { panic!() };
-        assert_eq!((d.rounds, d.seconds), (1, 240));
+        assert_eq!((d.rounds, d.seconds), (1, TURN.1));
         assert_eq!(d.words, ["Été"]);
         assert!(!d.only_mine);
         let mut s = Setup::Poker(PokerSetup {
