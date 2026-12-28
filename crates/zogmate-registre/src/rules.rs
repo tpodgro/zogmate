@@ -54,8 +54,26 @@ pub const SPONSOR_PER_MONTH: usize = 5;
 
 /// Dons entre personnes : ce qu'on peut envoyer, et recevoir, au plus en un
 /// jour, et combien de temps après son arrivée. Sans ces limites, quelqu'un qui
-/// ouvre des comptes à la chaîne pourrait réunir leurs gains sur un seul.
+/// ouvre des comptes à la chaîne pourrait réunir leurs gains sur un seul. Le
+/// panneau change ces limites pour tout le monde, ou l'envoi d'un seul compte.
 pub const SEND_DAILY: u32 = 500;
+
+/// Les limites de dons valables pour tout le monde, par jour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SendLimits {
+    pub send: u32,
+    pub receive: u32,
+}
+
+impl Default for SendLimits {
+    fn default() -> Self {
+        Self {
+            send: SEND_DAILY,
+            receive: SEND_DAILY,
+        }
+    }
+}
+
 pub const SEND_DELAY: u64 = 7 * DAY;
 /// Les comptes ouverts avant le 27 décembre 2026 à 20 h (UTC) donnent sans
 /// attendre. Les Sparks venaient d'arriver : le registre ne sait pas depuis quand

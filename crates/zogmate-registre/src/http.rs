@@ -8,7 +8,7 @@
 
 use crate::follow::{self, Followers};
 use crate::ledger::{Ledger, Refusal, State};
-use crate::rules::{Item, Status, Tier};
+use crate::rules::{Item, SendLimits, Status, Tier};
 use crate::signed::{Action, CLOCK_SKEW, Checked, Receipt, Request, Seal};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -77,6 +77,14 @@ pub enum Admin {
         pack: u8,
     },
     ClearTier(String),
+    /// Limites de dons de tout le monde : les lire, puis les changer.
+    Limits,
+    SetLimits(SendLimits),
+    /// Ce qu'un seul compte peut donner en un jour. Rien : comme tout le monde.
+    SetSendLimit {
+        id: String,
+        limit: Option<u32>,
+    },
     /// Code qui donne un nombre de Sparks choisi, sans palier.
     MakeGift {
         amount: u32,
@@ -315,6 +323,11 @@ impl Service {
                 .map(|code| json!({ "code": code })),
             Admin::Feedbacks(status) => Ok(json!(ledger.feedbacks(status))),
             Admin::Judge { n, status } => ledger.judge(n, status, now).map(|f| json!(f)),
+            Admin::Limits => Ok(json!(ledger.limits())),
+            Admin::SetLimits(limits) => ledger.set_limits(limits, now).map(|l| json!(l)),
+            Admin::SetSendLimit { id, limit } => {
+                ledger.set_send_limit(&id, limit, now).map(|s| json!(s))
+            }
             Admin::ClearTier(id) => ledger.clear_tier(&id, now).map(|s| json!(s)),
         };
         self.followers.tell(ledger.changed());
