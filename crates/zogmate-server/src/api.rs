@@ -24,7 +24,7 @@ pub const JSON: &str = "application/json; charset=utf-8";
 #[derive(Debug, Clone, Serialize)]
 pub struct Overview {
     pub name: String,
-    /// Personnes visibles : la somme des `members`.
+    /// Personnes visibles, sans les bots.
     pub online: usize,
     /// `null` : sans limite.
     pub max_members: Option<u32>,
@@ -66,6 +66,8 @@ pub struct Member {
     pub deafened: bool,
     /// Partage son écran.
     pub sharing: bool,
+    /// Un programme, pas une personne.
+    pub bot: bool,
     /// Inactive depuis un moment.
     pub away: bool,
     pub connected_seconds: u64,
