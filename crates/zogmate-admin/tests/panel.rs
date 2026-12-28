@@ -226,6 +226,30 @@ fn feedbacks_are_read_and_judged() {
 }
 
 #[test]
+fn sending_limits_are_read_and_changed() {
+    let s = site("bonne");
+    let signed = s.enter();
+    let (_, now) = s.order(&signed, r#""limits""#);
+    assert!(now.contains(r#"{"receive":500,"send":500}"#), "{now}");
+    let set = r#"{"set_limits":{"send":800,"receive":2000}}"#;
+    assert_eq!(s.order(&signed, set).0, 200);
+    let one = r#"{"set_send_limit":{"id":"ab12","limit":5000}}"#;
+    let (_, sheet) = s.order(&signed, one);
+    assert!(sheet.contains(r#""send_limit":5000"#), "{sheet}");
+    let back = r#"{"set_send_limit":{"id":"ab12","limit":null}}"#;
+    assert!(s.order(&signed, back).1.contains(r#""send_limit":null"#));
+    for bad in [
+        r#"{"set_limits":{"send":100001,"receive":1}}"#,
+        r#"{"set_send_limit":{"id":"ab12","limit":-1}}"#,
+    ] {
+        assert_eq!(s.order(&signed, bad).0, 400, "{bad}");
+    }
+    let (_, seen) = s.send("POST /api/securite", &signed, "");
+    assert!(seen.contains("Limites de dons par jour : 800 envoyés, 2000 reçus"));
+    assert!(seen.contains("limite d'envoi de 5000 Sparks par jour"));
+}
+
+#[test]
 fn a_wrong_registry_key_is_explained() {
     let s = site("fausse");
     let (status, answer) = s.order(&s.enter(), r#""overview""#);
