@@ -6,7 +6,7 @@
 use super::games::{Seats, arc};
 use super::i18n::tr;
 use super::theme::{self, pal};
-use super::{ServerView, emoji, icons, lobby, motion};
+use super::{ServerView, emoji, icons, motion, pace};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -102,7 +102,7 @@ impl Cheers {
             let k = since.as_secs_f32() / EVERY.as_secs_f32();
             let line = Stroke::new(3.0_f32, theme::ORANGE);
             arc(ui.painter(), r.rect.center(), 17.0, k, line);
-            lobby::animate(ui.ctx(), Duration::from_millis(33));
+            pace::animate(ui.ctx(), pace::REST);
             return None;
         }
         let mut chosen = None;
@@ -151,7 +151,7 @@ impl Cheers {
         if motion::calm() {
             ui.ctx().request_repaint_after(Duration::from_millis(200));
         } else {
-            lobby::animate(ui.ctx(), Duration::from_millis(33));
+            pace::animate(ui.ctx(), pace::REST);
         }
     }
 }

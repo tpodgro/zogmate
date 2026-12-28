@@ -2,7 +2,7 @@
 //! compté, qui arrive, où est parti mon message ? Ils sont courts, ne demandent
 //! d'images que le temps de se jouer, et se taisent avec « Réduire les animations ».
 
-use super::theme;
+use super::{pace, theme};
 use eframe::egui::{
     self, Color32, Context, Id, LayerId, Order, Pos2, Rect, Shape, Vec2, emath::TSTransform,
     layers::ShapeIdx, vec2,
@@ -87,7 +87,7 @@ pub fn since(ctx: &Context, id: Id, secs: f32) -> Option<f32> {
         ctx.data_mut(|d| d.remove::<At>(id));
         return None;
     }
-    super::lobby::animate(ctx, std::time::Duration::from_millis(8));
+    pace::animate(ctx, pace::LIVELY);
     Some(k.max(0.0))
 }
 
@@ -210,7 +210,7 @@ pub fn sliding(ui: &egui::Ui, id: Id, key: impl Hash, to: Rect) -> (Rect, Rect, 
     }
     let k = (((time - s.at) as f32) / SLIDE).min(1.0);
     s.shown = if k < 1.0 {
-        super::lobby::animate(ctx, std::time::Duration::from_millis(8));
+        pace::animate(ctx, pace::LIVELY);
         s.from.lerp_towards(&to, glide(k))
     } else {
         to

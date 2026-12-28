@@ -6,7 +6,7 @@ use super::form::{self, Btn};
 use super::i18n::{te, tr};
 use super::settings::Settings;
 use super::theme::{self, bold, pal};
-use super::{App, device_combo, icons};
+use super::{App, device_combo, icons, pace};
 use eframe::egui::{self, RichText};
 use std::sync::atomic::Ordering;
 use zogmate_client::audio::{self, Controls, TransmitMode};
@@ -258,7 +258,7 @@ impl App {
             super::look::paint_flame(ui, rect.center(), 55.0, nick, face, mood, level);
             let size = egui::vec2(150.0, 36.0);
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-            let t = ui.input(|i| i.time) as f32;
+            let t = pace::clock(ui.ctx());
             super::flame::embers(ui.painter(), rect, (18, 5), t, loud, p.raised);
             if error.is_none() {
                 let (text, ink) = if heard {

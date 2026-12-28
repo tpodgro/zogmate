@@ -2,7 +2,7 @@
 //! glisse ou qui s'allume a le contour d'une flamme, le temps du mouvement. Au
 //! repos, il ne reste qu'une forme simple : rien ne brûle en continu.
 
-use super::{motion, theme};
+use super::{motion, pace, theme};
 use eframe::egui::{
     self, Color32, Id, Mesh, Painter, Pos2, Rect, Response, Shape, Stroke, Vec2, layers::ShapeIdx,
     pos2, vec2,
@@ -328,8 +328,8 @@ pub fn under(
     ui.data_mut(|d| d.insert_temp(id, (heat, (t + dt * awake) % 3600.0)));
     let still = k >= 1.0 && flare == 0.0 && (heat - last).abs() < 0.2;
     if !still || awake > 0.0 {
-        let every = if still { 33 } else { 8 };
-        super::lobby::animate(ui.ctx(), std::time::Duration::from_millis(every));
+        let every = if still { pace::REST } else { pace::LIVELY };
+        pace::animate(ui.ctx(), every);
     }
 
     let edge = (radius * 0.9).min(long / 2.0);

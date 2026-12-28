@@ -4,15 +4,17 @@
 
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
+use super::parlor::Slot;
 use super::startle::{self, Startle};
 use super::theme::{self, INK, ORANGE, bold_font, mix};
 use super::tools::Art;
 use super::tour::{self, Spot};
 use super::{
-    Action, App, ChatTab, ServerView, Settings, form, icons, journey, look, profile, stand,
+    Action, App, ChatTab, ServerView, Settings, form, icons, journey, look, pace, profile, stand,
     user_menu,
 };
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, epaint::Vertex, pos2, vec2};
+use fast_image_resize as fir;
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
@@ -127,22 +129,6 @@ const HELD: Duration = Duration::from_secs(1);
 /// Part de l'image toujours visible en hauteur : l'écran, et mon nom.
 const TOP: f32 = 0.13;
 const BOTTOM: f32 = 0.86;
-/// Cadence quand quelqu'un parle.
-const RHYTHM: Duration = Duration::from_millis(16);
-/// Personne ne parle : la bande respire, plus lentement.
-pub const REST: Duration = Duration::from_millis(33);
-/// Derrière une autre fenêtre, un jeu par exemple, dix images par seconde.
-const BEHIND: Duration = Duration::from_millis(100);
-
-/// Demande l'image suivante d'une animation. Rien ne s'anime dans une fenêtre
-/// réduite, et presque rien quand on est ailleurs.
-pub fn animate(ctx: &egui::Context, every: Duration) {
-    let (hidden, here) = ctx.input(|i| (i.viewport().minimized == Some(true), i.focused));
-    if !hidden {
-        ctx.request_repaint_after(if here { every } else { every.max(BEHIND) });
-    }
-}
-
 /// Les deux images à mélanger pour cette heure, et la part de la seconde.
 fn light(hour: f32) -> (usize, usize, f32) {
     const NIGHT: usize = 3;
@@ -185,12 +171,13 @@ struct Scene {
     /// Couleur moyenne du décor autour de chaque place, de 0 à 1.
     tones: Vec<[f32; 3]>,
     ground: egui::TextureHandle,
-    seats: egui::TextureHandle,
+    /// Les coussins, sans le vide autour, et la part de l'image qu'ils couvrent.
+    seats: (egui::TextureHandle, Rect),
     /// Ce qu'on voit au loin, et la lumière du feu.
     far: Option<egui::TextureHandle>,
     glow: Option<egui::TextureHandle>,
-    /// Ce qui passe devant l'écran.
-    front: Option<egui::TextureHandle>,
+    /// Ce qui passe devant l'écran : préparé au premier partage.
+    front: Slot<egui::TextureHandle>,
 }
 
 /// Couleur moyenne de l'image autour d'une place : le dossier du siège, le sol
@@ -217,54 +204,111 @@ fn tone(image: &egui::ColorImage, [x, y, size]: [f32; 3]) -> [f32; 3] {
     sum.map(|s| if n > 0.0 { s / n } else { 0.6 })
 }
 
-fn bake(ctx: &egui::Context, want: Want) -> Option<Scene> {
+/// Une image du lieu dans la lumière voulue, à la taille utile. `layer` : voir
+/// `scenes::layer`.
+fn picture(want: Want, layer: usize) -> Option<image::RgbaImage> {
     let place = usize::from(want.place.clamp(1, PLACES)) - 1;
-    let plan = plan(want.place);
     let (a, b, k) = want.light;
-    let image = |layer: usize| {
-        let open = |hour: usize| {
-            let all = image::load_from_memory(scenes::layer(place, hour, layer)?).ok()?;
-            let size = (want.width, (want.width as f32 / RATIO) as u32);
-            let all = if layer < 2 && want.width < all.width() {
-                all.resize_exact(size.0, size.1, image::imageops::FilterType::Triangle)
-            } else {
-                all
-            };
-            Some(all.to_rgba8())
-        };
-        let mut one = open(a)?;
-        if k > 0.0 {
-            let two = open(b)?;
-            let part = (k * 256.0) as u32;
-            for (x, y) in one.iter_mut().zip(two.iter()) {
-                *x = ((u32::from(*x) * (256 - part) + u32::from(*y) * part) >> 8) as u8;
-            }
+    let open = |hour: usize| {
+        let all = image::load_from_memory(scenes::layer(place, hour, layer)?).ok()?;
+        let all = all.into_rgba8();
+        if layer < 2 && want.width < all.width() {
+            return shrunk(&all, want.width, (want.width as f32 / RATIO) as u32);
         }
-        let size = [one.width() as usize, one.height() as usize];
-        if layer == 3 {
-            // Une lumière s'ajoute à ce qu'elle éclaire : elle ne cache rien.
-            let light =
-                |p: &image::Rgba<u8>| Color32::from_rgba_premultiplied(p.0[0], p.0[1], p.0[2], 0);
-            return Some(egui::ColorImage::new(
-                size,
-                one.pixels().map(light).collect(),
-            ));
-        }
-        Some(egui::ColorImage::from_rgba_unmultiplied(size, &one))
+        Some(all)
     };
-    let load = |image| ctx.load_texture("lieu", image, egui::TextureOptions::LINEAR);
-    let ground = image(0)?;
+    let mut one = open(a)?;
+    if k > 0.0 {
+        let two = open(b)?;
+        let part = (k * 256.0) as u32;
+        for (x, y) in one.iter_mut().zip(two.iter()) {
+            *x = ((u32::from(*x) * (256 - part) + u32::from(*y) * part) >> 8) as u8;
+        }
+    }
+    Some(one)
+}
+
+/// Une image réduite à cette taille. Le vide ne déteint pas sur ce qu'il borde.
+fn shrunk(all: &image::RgbaImage, wide: u32, high: u32) -> Option<image::RgbaImage> {
+    let kind = fir::PixelType::U8x4;
+    let from = fir::images::ImageRef::new(all.width(), all.height(), all.as_raw(), kind).ok()?;
+    let mut to = fir::images::Image::new(wide, high, kind);
+    let filter = fir::ResizeAlg::Convolution(fir::FilterType::Bilinear);
+    let options = fir::ResizeOptions::new().resize_alg(filter);
+    let mut resizer = fir::Resizer::new();
+    resizer.resize(&from, &mut to, &options).ok()?;
+    image::RgbaImage::from_raw(wide, high, to.into_vec())
+}
+
+fn size_of(all: &image::RgbaImage) -> [usize; 2] {
+    [all.width() as usize, all.height() as usize]
+}
+
+/// L'image sans le vide qui l'entoure, et la part de l'image d'origine qui reste. Un
+/// point de vide borde le tout : au-delà, on ne voit toujours rien.
+fn trimmed(all: &image::RgbaImage) -> (egui::ColorImage, Rect) {
+    let [wide, high] = size_of(all);
+    let rows = || all.as_raw().as_chunks::<4>().0.chunks_exact(wide);
+    let seen = |p: &[u8; 4]| p[3] > 0;
+    let (mut left, mut right, mut top, mut bottom) = (wide, 0, high, 0);
+    for (y, row) in rows().enumerate() {
+        if let Some(x) = row.iter().position(seen) {
+            left = left.min(x);
+            right = right.max(row.iter().rposition(seen).unwrap_or(x) + 1);
+            top = top.min(y);
+            bottom = y + 1;
+        }
+    }
+    if left >= right {
+        (left, right, top, bottom) = (0, 1, 0, 1);
+    }
+    let (left, right) = (left.saturating_sub(1), (right + 1).min(wide));
+    let (top, bottom) = (top.saturating_sub(1), (bottom + 1).min(high));
+    let color = |[r, g, b, a]: &[u8; 4]| Color32::from_rgba_unmultiplied(*r, *g, *b, *a);
+    let kept = rows().take(bottom).skip(top);
+    let pixels = kept.flat_map(|row| row[left..right].iter().map(color));
+    let image = egui::ColorImage::new([right - left, bottom - top], pixels.collect());
+    let part = |x: usize, y: usize| pos2(x as f32 / wide as f32, y as f32 / high as f32);
+    (
+        image,
+        Rect::from_min_max(part(left, top), part(right, bottom)),
+    )
+}
+
+fn load(ctx: &egui::Context, image: egui::ColorImage) -> egui::TextureHandle {
+    ctx.load_texture("lieu", image, egui::TextureOptions::LINEAR)
+}
+
+fn bake(ctx: &egui::Context, want: Want) -> Option<Scene> {
+    let plan = plan(want.place);
+    let whole = |layer: usize| {
+        let all = picture(want, layer)?;
+        Some(egui::ColorImage::from_rgba_unmultiplied(
+            size_of(&all),
+            &all,
+        ))
+    };
+    let ground = whole(0)?;
     let inside = |v: f32| (v - 0.5) / plan.margin + 0.5;
     let seats = plan.seats.iter();
     let seats = seats.map(|[x, y, size]| [inside(*x), inside(*y), size / plan.margin]);
+    let tones = seats.map(|s| tone(&ground, s)).collect();
+    let ground = load(ctx, ground);
+    let (seats, part) = trimmed(&picture(want, 1)?);
+    let glow = picture(want, 3).map(|all| {
+        // Une lumière s'ajoute à ce qu'elle éclaire : elle ne cache rien.
+        let light =
+            |p: &image::Rgba<u8>| Color32::from_rgba_premultiplied(p.0[0], p.0[1], p.0[2], 0);
+        egui::ColorImage::new(size_of(&all), all.pixels().map(light).collect())
+    });
     Some(Scene {
         want,
-        front: front(&ground, want.place).map(load),
-        tones: seats.map(|s| tone(&ground, s)).collect(),
-        ground: load(ground),
-        seats: load(image(1)?),
-        far: image(2).map(load),
-        glow: image(3).map(load),
+        tones,
+        ground,
+        seats: (load(ctx, seats), part),
+        far: whole(2).map(|image| load(ctx, image)),
+        glow: glow.map(|image| load(ctx, image)),
+        front: Slot::Empty,
     })
 }
 
@@ -276,13 +320,11 @@ const FRONT_OF: Rect = Rect {
 
 /// Le banc, les coussins et les plantes, détourés dans le décor : ils se
 /// repeignent par-dessus les pieds de l'écran.
-fn front(ground: &egui::ColorImage, place: u8) -> Option<egui::ColorImage> {
-    let mask = image::load_from_memory(scenes::front(place)?).ok()?;
-    let [w, h] = ground.size.map(|v| v as f32);
-    let (x0, y0) = (
-        (FRONT_OF.left() * w) as usize,
-        (FRONT_OF.top() * h) as usize,
-    );
+fn front(want: Want) -> Option<egui::ColorImage> {
+    let mask = image::load_from_memory(scenes::front(want.place)?).ok()?;
+    let ground = picture(want, 0)?;
+    let [w, h] = size_of(&ground).map(|v| v as f32);
+    let (x0, y0) = ((FRONT_OF.left() * w) as u32, (FRONT_OF.top() * h) as u32);
     let size = [
         (FRONT_OF.width() * w) as usize,
         (FRONT_OF.height() * h) as usize,
@@ -291,8 +333,8 @@ fn front(ground: &egui::ColorImage, place: u8) -> Option<egui::ColorImage> {
     let mask = mask.resize_exact(size[0] as u32, size[1] as u32, filter);
     let mask = mask.to_luma8();
     let pixels = mask.enumerate_pixels().map(|(x, y, k)| {
-        let from = (y0 + y as usize) * ground.size[0] + x0 + x as usize;
-        ground.pixels[from].gamma_multiply_u8(k.0[0])
+        let [r, g, b, a] = ground.get_pixel(x0 + x, y0 + y).0;
+        Color32::from_rgba_unmultiplied(r, g, b, a).gamma_multiply_u8(k.0[0])
     });
     Some(egui::ColorImage::new(size, pixels.collect()))
 }
@@ -1263,7 +1305,7 @@ impl Lobby {
     /// Une flamme en volume, comme au coin du feu. `foot` : là où elle est assise.
     pub fn sit(&self, p: &egui::Painter, who: &Sitter, foot: Pos2, size: f32, solid: bool) {
         let calm = super::motion::calm();
-        let time = p.ctx().input(|i| i.time) as f32;
+        let time = pace::clock(p.ctx());
         let t = if calm { 0.0 } else { time };
         let middle = foot - vec2(0.0, size * 0.4);
         let to = (who.looks - middle).normalized();
@@ -1336,13 +1378,13 @@ pub fn hearth(ui: &egui::Ui, rect: Rect, fire: f32) {
     let pixel = 1.0 / ui.ctx().pixels_per_point();
     let at = |x: f32, y: f32| rect.min + vec2(x, y) * unit;
     if fire > 0.0 {
-        let t = ui.input(|i| i.time) as f32;
+        let t = pace::clock(ui.ctx());
         let mut mesh = Mesh::default();
         // Un feu entier fait les deux tiers du cadre.
         let scale = 75.0 * 66.0 * unit / (0.8 * 170.0);
         paint_fire(&mut mesh, at(50.0, 82.0), scale, fire, t, pixel, None);
         ui.painter().add(mesh);
-        animate(ui.ctx(), REST);
+        pace::animate(ui.ctx(), pace::REST);
     }
     for (slope, color) in [(-5.4, 0x5a4238), (5.4, 0x785747)] {
         let (a, b) = (at(19.0, 84.0 - slope), at(81.0, 84.0 + slope));
@@ -1399,7 +1441,8 @@ fn seats_mesh(scene: &Scene, view: &View, plan: &Plan, life: &[f32], fade: f32) 
     };
     const RINGS: u32 = 9;
     let far = 0.66;
-    let mut mesh = Mesh::with_texture(scene.seats.id());
+    let (seats, part) = &scene.seats;
+    let mut mesh = Mesh::with_texture(seats.id());
     let soft = 0.03;
     let mut ray = |angle: f32, strength: f32| {
         let color = Color32::WHITE.gamma_multiply(strength * fade);
@@ -1410,7 +1453,7 @@ fn seats_mesh(scene: &Scene, view: &View, plan: &Plan, life: &[f32], fade: f32) 
             let (x, y) = (at.x, at.y * RATIO);
             mesh.vertices.push(Vertex {
                 pos: view.at(x, y),
-                uv: view.uv(x, y),
+                uv: ((view.uv(x, y) - part.min) / part.size()).to_pos2(),
                 color,
             });
         }
@@ -1565,8 +1608,8 @@ impl App {
             },
         );
 
-        let t = ui.input(|i| i.time) as f32;
-        let time = if calm { 0.0 } else { t + 1.0 };
+        let t = pace::clock(ui.ctx());
+        let time = if calm { 0.0 } else { t };
         let dt = lobby
             .last
             .map_or(0.0, |l| l.elapsed().as_secs_f32().min(0.1));
@@ -1710,11 +1753,15 @@ impl App {
         } else if shape.is_some() {
             let foot = pos2(view.at(0.5, plan.bench(0.5)).x, floor);
             let screen = stand::place(area, foot, full, size, ratio);
+            let front = self.lobby.scene.as_mut().and_then(|s| {
+                let want = s.want;
+                (s.front).get(&ctx, move |ctx| front(want).map(|image| load(ctx, image)))
+            });
             for x in stand::legs(screen) {
                 let at = (x - view.origin.x - view.pan.x * BACK) / view.width;
                 let foot = pos2(x, view.at(at, plan.bench(at)).y + 6.0);
                 stand::paint_leg(&painter, screen, foot, place, night);
-                if let Some(front) = self.lobby.scene.as_ref().and_then(|s| s.front.as_ref()) {
+                if let Some(front) = &front {
                     let wide = stand::leg_width(screen) / 2.0 + 1.0;
                     let top = screen.bottom() + stand::FRAME;
                     let leg = Rect::from_x_y_ranges(x - wide..=x + wide, top..=foot.y + 1.0);
@@ -2034,7 +2081,7 @@ impl App {
         }
         if !calm {
             let busy = sum > 0.02 || moving || self.lobby.fire > 0.3;
-            animate(&ctx, if busy { RHYTHM } else { REST });
+            pace::animate(&ctx, if busy { pace::LIVELY } else { pace::REST });
         }
     }
 
@@ -2251,7 +2298,7 @@ impl App {
         let aside = self.controls.aside(v.me);
         let step = (area.width() / here.len().max(1) as f32).min(104.0);
         let left = area.center().x - step * here.len() as f32 / 2.0;
-        let t = ui.input(|i| i.time) as f32;
+        let t = pace::clock(ui.ctx());
         for (i, c) in here.iter().enumerate() {
             let is_me = c.id == v.me;
             let voice = if is_me {
@@ -2563,6 +2610,23 @@ mod tests {
         let before = HashMap::from([(9, (0, false)), (12, (1, false)), (5, (MINE, false))]);
         let seats = seating(&before, &[3, 5, 9, 12], 5, 19);
         assert_eq!((seats[&9], seats[&12], seats[&3]), (0, 1, 2));
+    }
+
+    /// Le vide autour des coussins ne va pas dans la carte graphique, et ce qui reste
+    /// garde sa place dans le décor.
+    #[test]
+    fn the_seats_come_without_the_void_around() {
+        let mut all = image::RgbaImage::new(40, 20);
+        all.put_pixel(10, 5, image::Rgba([255, 0, 0, 255]));
+        all.put_pixel(29, 19, image::Rgba([0, 255, 0, 255]));
+        let (kept, part) = trimmed(&all);
+        // Un point de vide autour, sauf au bord de l'image.
+        assert_eq!(kept.size, [22, 16]);
+        assert_eq!(kept.pixels[22 + 1], Color32::RED);
+        assert_eq!(kept.pixels[15 * 22 + 20], Color32::GREEN);
+        assert_eq!(part.min, pos2(9.0 / 40.0, 4.0 / 20.0));
+        assert_eq!(part.max, pos2(31.0 / 40.0, 1.0));
+        assert_eq!(trimmed(&image::RgbaImage::new(4, 4)).0.size, [2, 2]);
     }
 
     #[test]

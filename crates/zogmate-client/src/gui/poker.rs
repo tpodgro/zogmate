@@ -3,7 +3,7 @@
 use super::games::{Seats, act_name};
 use super::i18n::tr;
 use super::theme;
-use super::{App, blaze, cash, emoji, form, lobby, motion, parlor};
+use super::{App, blaze, cash, emoji, form, lobby, motion, pace, parlor};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use form::Btn;
 use parlor::{FELT, Spot, View};
@@ -117,7 +117,7 @@ impl App {
         let view = View::cover(all.with_max_y(all.bottom() - keep), parlor::room(tall));
         let ctx = ui.ctx().clone();
         let scene = parlor::scene(&ctx, if tall { "salle-haut" } else { "salle-large" });
-        let time = ui.input(|i| i.time) as f32;
+        let time = pace::clock(ui.ctx());
         let calm = motion::calm();
         let t = if calm { 0.0 } else { time };
         // Le feu éclaire toute la pièce, et vacille.
@@ -135,7 +135,7 @@ impl App {
                 lobby::halo(&p, view.at(*at), size, gold, beat);
             }
             if !calm {
-                lobby::animate(&ctx, lobby::REST);
+                pace::animate(&ctx, pace::REST);
             }
         }
 

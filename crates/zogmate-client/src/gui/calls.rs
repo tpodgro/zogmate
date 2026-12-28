@@ -15,6 +15,7 @@ use super::alerts::Alert;
 use super::dial::{self, Crossing, Dial};
 use super::i18n::tr;
 use super::icons;
+use super::pace;
 use super::theme::{self, bold, pal};
 use eframe::egui::{self, RichText};
 use std::collections::{HashMap, HashSet};
@@ -1185,7 +1186,7 @@ impl App {
                     let size = egui::Vec2::splat(140.0);
                     let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
                     // Deux ondes qui s'éloignent : ça sonne.
-                    let t = ui.input(|i| i.time) as f32;
+                    let t = pace::clock(ui.ctx());
                     for k in [0.0, 0.5] {
                         let a = if self.settings.calm {
                             k
@@ -1214,7 +1215,7 @@ impl App {
                     answer = big_round(&mut sides[1], icons::CALL, label, theme::ORANGE);
                 });
             });
-        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        pace::animate(ctx, pace::REST);
         if answer {
             self.answer_call(ctx);
         }

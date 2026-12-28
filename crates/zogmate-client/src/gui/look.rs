@@ -7,7 +7,7 @@ use super::sparks::{Cost, Deed, Trying};
 use super::startle::{self, Startle};
 use super::theme::{self, pal};
 use super::tools::Art;
-use super::{App, ServerView, emoji, form, icons, motion, skin, tinted};
+use super::{App, ServerView, emoji, form, icons, motion, pace, skin, tinted};
 use eframe::egui::{self, Color32, Pos2, RichText};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -199,7 +199,7 @@ pub fn mascot(ui: &egui::Ui, center: Pos2, radius: f32, mood: Mood, level: Optio
     let stir = Stir::watching(ui, center, hot);
     let mut art = Art::new(ui.ctx());
     let now = Now {
-        t: ui.input(|i| i.time) as f32,
+        t: pace::clock(ui.ctx()),
         level: level.unwrap_or(0.0),
         pose: Pose::of(mood),
         shock: stir.shock,
@@ -227,7 +227,7 @@ pub fn mascot(ui: &egui::Ui, center: Pos2, radius: f32, mood: Mood, level: Optio
     flame.mesh(&mut art, at, 400.0 * u, 1.0 / ui.ctx().pixels_per_point());
     art.paint(ui.painter());
     if alive && (level.is_some() || hot > 0.0) {
-        super::lobby::animate(ui.ctx(), Duration::from_millis(33));
+        pace::animate(ui.ctx(), pace::REST);
     }
 }
 
@@ -310,10 +310,10 @@ pub fn paint_with(
     };
     if let Some(level) = voice {
         now.level = level;
-        now.t = ui.input(|i| i.time) as f32;
+        now.t = pace::clock(ui.ctx());
         draw(&form_of(name, face), now, at).paint(ui.painter());
         startle.paint(ui.painter(), at, size);
-        super::lobby::animate(ui.ctx(), Duration::from_millis(33));
+        pace::animate(ui.ctx(), pace::REST);
         return;
     }
     // Une flamme au repos ne change pas : on garde son dessin.

@@ -106,6 +106,86 @@ pub(crate) fn covers_screen(window: windows_sys::Win32::Foundation::HWND) -> boo
     }
 }
 
+/// Combien d'images par seconde montre l'écran où est cette fenêtre. Rien : Windows
+/// ne le dit pas.
+#[cfg(windows)]
+pub fn refresh_rate(window: isize) -> Option<u32> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        DEVMODEW, ENUM_CURRENT_SETTINGS, EnumDisplaySettingsW, GetMonitorInfoW,
+        MONITOR_DEFAULTTONEAREST, MONITORINFO, MONITORINFOEXW, MonitorFromWindow,
+    };
+    unsafe {
+        let monitor = MonitorFromWindow(window as _, MONITOR_DEFAULTTONEAREST);
+        let mut info: MONITORINFOEXW = std::mem::zeroed();
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        let base: *mut MONITORINFO = (&raw mut info).cast();
+        if GetMonitorInfoW(monitor, base) == 0 {
+            return None;
+        }
+        let mut mode: DEVMODEW = std::mem::zeroed();
+        mode.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+        let name = info.szDevice.as_ptr();
+        // Zéro et un veulent dire « la fréquence d'origine », sans la donner.
+        (EnumDisplaySettingsW(name, ENUM_CURRENT_SETTINGS, &mut mode) != 0
+            && mode.dmDisplayFrequency >= 20)
+            .then_some(mode.dmDisplayFrequency)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn refresh_rate(_window: isize) -> Option<u32> {
+    None
+}
+
+/// Une autre application, au premier plan, cache-t-elle cette fenêtre en entier ?
+#[cfg(windows)]
+pub fn covered(window: isize) -> bool {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
+        IsIconic, WS_EX_LAYERED,
+    };
+    unsafe {
+        let front = GetForegroundWindow();
+        let mut pid = 0;
+        GetWindowThreadProcessId(front, &mut pid);
+        if front.is_null()
+            || pid == GetCurrentProcessId()
+            || IsIconic(front) != 0
+            || is_shell(&class_of(front))
+            // Elle peut laisser voir ce qu'il y a derrière.
+            || GetWindowLongW(front, GWL_EXSTYLE) as u32 & WS_EX_LAYERED != 0
+        {
+            return false;
+        }
+        let (mut over, mut own): (RECT, RECT) = std::mem::zeroed();
+        GetWindowRect(front, &mut over) != 0
+            && GetWindowRect(window as _, &mut own) != 0
+            && holds(
+                [over.left, over.top, over.right, over.bottom],
+                [own.left, own.top, own.right, own.bottom],
+            )
+    }
+}
+
+#[cfg(not(windows))]
+pub fn covered(_window: isize) -> bool {
+    false
+}
+
+/// Le premier cadre contient-il le second ? Une fenêtre agrandie déborde de l'écran
+/// de l'épaisseur de son bord : on ne chipote pas pour quelques pixels.
+#[cfg(any(windows, test))]
+fn holds(over: [i32; 4], own: [i32; 4]) -> bool {
+    const EDGE: i32 = 12;
+    own[2] > own[0]
+        && over[0] <= own[0] + EDGE
+        && over[1] <= own[1] + EDGE
+        && over[2] >= own[2] - EDGE
+        && over[3] >= own[3] - EDGE
+}
+
 /// Un jeu a-t-il pris l'écran pour lui seul (plein écran exclusif) ? Windows ne
 /// dessine alors rien par-dessus, et ne montre pas son image aux captures
 /// ordinaires.
@@ -162,5 +242,17 @@ mod tests {
     fn the_desktop_is_not_a_game() {
         assert!(is_shell("Progman") && is_shell("WorkerW") && is_shell("#32769"));
         assert!(!is_shell("SDL_app") && !is_shell(""));
+    }
+
+    #[test]
+    fn a_maximised_window_hides_ours_but_a_smaller_one_does_not() {
+        let screen = [0, 0, 1920, 1080];
+        assert!(holds([-8, -8, 1928, 1048], [100, 100, 1280, 820]));
+        assert!(holds(screen, screen));
+        // Sur l'autre écran, ou à moitié dessous.
+        assert!(!holds(screen, [1920, 0, 3840, 1080]));
+        assert!(!holds([0, 0, 900, 1080], [100, 100, 1280, 820]));
+        // Une fenêtre sans taille n'est cachée par rien.
+        assert!(!holds(screen, [0, 0, 0, 0]));
     }
 }

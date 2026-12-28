@@ -6,7 +6,7 @@ use super::look::Stir;
 use super::theme::{self, pal};
 use super::twitch;
 use super::{Action, DragUser, ServerView, can_move, chat, emoji, icons, profile, user_menu};
-use super::{blaze, motion};
+use super::{blaze, motion, pace};
 use eframe::egui::{self, Color32, FontFamily, FontId};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::atomic::Ordering;
@@ -882,7 +882,7 @@ impl<'a> Tree<'a> {
         if talking {
             let place =
                 egui::Rect::from_center_size(egui::pos2(right - 12.0, y), egui::vec2(20.0, 16.0));
-            let t = ui.input(|i| i.time) as f32;
+            let t = pace::clock(ui.ctx());
             super::flame::embers(painter, place, (5, 4), t, level, p.hover);
             right -= 28.0;
         }

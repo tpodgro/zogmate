@@ -227,7 +227,10 @@ impl<'app> GlowWinitApp<'app> {
         )?;
         let gl = painter.gl().clone();
 
-        let max_texture_side = painter.max_texture_side();
+        // Zogmate: egui makes its font atlas as wide as this, up to 16384, and doubles its height
+        // for a single tall letter: 32 MB for a few lines of text. Four times narrower is plenty.
+        // The painter still takes larger images.
+        let max_texture_side = painter.max_texture_side().min(4096);
         glutin.max_texture_side = Some(max_texture_side);
         for viewport in glutin.viewports.values_mut() {
             if let Some(egui_winit) = viewport.egui_winit.as_mut() {
