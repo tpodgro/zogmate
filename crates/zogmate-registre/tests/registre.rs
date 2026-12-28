@@ -374,6 +374,7 @@ fn tiers_give_sparks_and_items_once() {
     assert!(l.unlocked("a").items.contains(&first));
     // Effacer le compte efface aussi sa saison.
     l.act("a", Action::Erase, SEASON).unwrap();
+    drop(l);
     assert!(
         !std::fs::read_to_string(dir.journal())
             .unwrap()
