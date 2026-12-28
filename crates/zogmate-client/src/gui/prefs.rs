@@ -13,7 +13,7 @@ use zogmate_proto::ClientMsg;
 use zogmate_server::voices;
 
 pub const LOOK: usize = 0;
-const NOTICES: usize = 1;
+pub const NOTICES: usize = 1;
 pub const VOICE: usize = 2;
 const SCREEN: usize = 3;
 pub const CHAT: usize = 4;
@@ -865,6 +865,7 @@ fn notices() -> Vec<(&'static str, Vec<(Sound, &'static str)>)> {
                 (Sound::Offline, tr("Quelqu'un quitte le serveur")),
                 (Sound::Request, tr("Demande d'ami")),
                 (Sound::Accepted, tr("Demande d'ami acceptée")),
+                (Sound::Gift, tr("Objet offert")),
             ],
         ),
         (

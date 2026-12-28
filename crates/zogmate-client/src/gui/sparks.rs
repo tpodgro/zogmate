@@ -2,6 +2,7 @@
 //! vraiment débloqué. Le registre est contacté dès que l'accueil est passé, sauf
 //! si je refuse les Sparks dans les réglages.
 
+use super::alerts::{Alert, Go};
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
@@ -12,11 +13,12 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use zogmate_client::net;
+use zogmate_client::sounds::Sound;
 use zogmate_proto::sparks::{Proof, earned};
 use zogmate_proto::{ClientId, ClientMsg, pokes, skin as slots, voices};
 use zogmate_registre::http::Answer;
-use zogmate_registre::ledger::{Daily, Gain, Received, State};
-use zogmate_registre::rules::{self, First, Quest, Tier};
+use zogmate_registre::ledger::{Daily, Gain, Present, Received, State};
+use zogmate_registre::rules::{self, First, Item, Quest, Tier};
 use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
 
 const URL: &str = "https://api.zogmate.com/sparks/v1";
@@ -165,6 +167,15 @@ impl Trying {
         }
     }
 
+    /// Cette demande vient-elle de l'acheter ?
+    fn bought_by(self, action: &Action) -> bool {
+        match (self, action) {
+            (Self::Item(slot, item), Action::Buy(bought)) => *bought == (slot as u8, item),
+            (Self::Pack(n), Action::Pack(bought)) => *bought == n,
+            _ => false,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Item(slot, item) => super::skin::item_name(slot, item),
@@ -243,6 +254,32 @@ fn quest_name(quest: Quest) -> &'static str {
 pub enum Deed {
     First(First),
     Quest(Quest),
+}
+
+/// Les objets offerts après `seen`, encore à moi. Sur un nouvel appareil, les plus
+/// vieux sont passés sous silence.
+fn unseen(presents: &[Present], seen: u32, now: u64, owned: &Unlocked) -> Vec<Item> {
+    // Moins de cadeaux qu'avant : le compte a été effacé, puis rouvert.
+    let last = presents.last().map_or(0, |p| p.n);
+    let seen = if last < seen { 0 } else { seen };
+    let recent = now.saturating_sub(7 * rules::DAY);
+    let new = presents.iter().filter(|p| p.n > seen && p.at >= recent);
+    new.map(|p| p.item)
+        .filter(|(family, n)| has(Some(owned), *family, *n))
+        .collect()
+}
+
+/// Nom d'un objet offert, précédé de sa famille.
+fn present_name((family, n): Item) -> String {
+    match family {
+        voices::FAMILY => tf!("voix « {} »", voices::sold(n).map_or("", |v| v.1)),
+        pokes::FAMILY => tf!("animation de poke « {} »", tr(pokes::style(n).0)),
+        _ => {
+            let slot = usize::from(family);
+            let name = tr(super::skin::item_name(slot, n));
+            format!("{} « {name} »", tr(super::look::family_name(slot)))
+        }
+    }
 }
 
 /// Jour en cours, compté depuis 1970 (UTC), comme le registre.
@@ -780,6 +817,7 @@ impl App {
             }
             _ => {}
         }
+        let presents = self.new_presents(&answer.state.presents, &owned);
         self.sparks.owned = Some(owned);
         self.sparks.state = Some(answer.state);
         self.sparks.fresh = true;
@@ -788,14 +826,18 @@ impl App {
             self.settings.save();
             self.send_proof();
         }
-        // L'objet essayé est à moi : je le porte.
+        self.announce_presents(&presents);
+        // L'objet essayé est à moi. Acheté, je le porte ; offert, c'est à moi de le
+        // choisir : je retrouve ma tenue.
         if let Some(trying) = self.sparks.trying
             && self.trying_price(trying).is_none()
         {
             self.sparks.trying = None;
-            self.settings.skin = trying.on(&self.settings.skin);
-            self.settings.skin_set = true;
-            self.profile.look_changed = Some(Instant::now());
+            if trying.bought_by(&action) {
+                self.settings.skin = trying.on(&self.settings.skin);
+                self.settings.skin_set = true;
+                self.profile.look_changed = Some(Instant::now());
+            }
         }
     }
 
@@ -804,6 +846,7 @@ impl App {
         self.refuse_sparks(true);
         self.settings.sparks_erased = true;
         self.settings.sparks_gift_seen = 0;
+        self.settings.sparks_present_seen = 0;
         self.settings.sparks_feedback_seen = 0;
         self.settings.save();
         self.toast(tr("Ton compte Sparks est effacé."), false);
@@ -851,6 +894,52 @@ impl App {
         let new = received.iter().filter(|r| r.n > seen && r.at >= recent);
         new.map(|r| (r.amount, tf!("cadeau de {}", self.name_of(&r.from))))
             .collect()
+    }
+
+    /// Les objets offerts que je n'ai pas encore vus.
+    fn new_presents(&mut self, presents: &[Present], owned: &Unlocked) -> Vec<Item> {
+        let last = presents.last().map_or(0, |p| p.n);
+        let seen = self.settings.sparks_present_seen;
+        if last == seen {
+            return vec![];
+        }
+        self.settings.sparks_present_seen = last;
+        self.settings.save();
+        unseen(presents, seen, zogmate_registre::now(), owned)
+    }
+
+    /// Annonce des objets offerts, dans une seule bulle. Elle mène là où ils se
+    /// choisissent : je ne les porte pas d'office.
+    fn announce_presents(&mut self, items: &[Item]) {
+        let Some((family, _)) = items.last() else {
+            return;
+        };
+        let text = if items.len() > 3 {
+            tf!(
+                "On t'a offert {} objets. À toi de les essayer !",
+                items.len()
+            )
+        } else {
+            let names: Vec<_> = items.iter().map(|i| present_name(*i)).collect();
+            tf!("On t'a offert : {}.", names.join(", "))
+        };
+        let mut alert = Alert::new(Sound::Gift, 0u64, text);
+        // Une animation se choisit au moment de poker quelqu'un.
+        if *family != pokes::FAMILY {
+            alert = alert.to(Go::Item(*family));
+        }
+        self.controls.play(Sound::Gift);
+        self.alert(alert);
+    }
+
+    /// Ouvre la page où se choisit un objet de cette famille.
+    pub(super) fn open_item(&mut self, family: u8) {
+        if family == voices::FAMILY {
+            self.settings_open = true;
+            self.settings_tab = super::prefs::NOTICES;
+        } else {
+            self.open_wardrobe(family.into());
+        }
     }
 
     /// Le pot d'une partie est à moi.
@@ -1538,5 +1627,55 @@ fn tier_name(tier: Tier) -> &'static str {
         Tier::Ambassadeur => tr("Ambassadeur"),
         Tier::Moderateur => tr("Modérateur"),
         Tier::Admin => "Admin",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_purchase_is_worn_at_once() {
+        let eyes = Trying::Item(slots::EYES, 33);
+        let bought = Action::Buy((slots::EYES as u8, 33));
+        assert!(eyes.bought_by(&bought) && Trying::Pack(2).bought_by(&Action::Pack(2)));
+        // Offert pendant que je l'essayais : la réponse vient d'une autre demande.
+        assert!(!eyes.bought_by(&Action::Open));
+        assert!(!eyes.bought_by(&Action::Buy((voices::FAMILY, 33))));
+        assert!(!Trying::Pack(2).bought_by(&bought));
+    }
+
+    #[test]
+    fn a_present_is_told_once_and_only_if_kept() {
+        let now = 30 * rules::DAY;
+        let present = |n, at, item| Present { n, at, item };
+        let all = [
+            present(1, now - 8 * rules::DAY, (1, 2)),
+            present(2, now, (3, 1)),
+            present(3, now, (1, 3)),
+        ];
+        let mut owned = Unlocked {
+            identity: String::new(),
+            all: false,
+            items: vec![(1, 2), (1, 3), (3, 1)],
+        };
+        assert_eq!(unseen(&all, 0, now, &owned), [(3, 1), (1, 3)]);
+        assert_eq!(unseen(&all, 2, now, &owned), [(1, 3)]);
+        assert!(unseen(&all, 3, now, &owned).is_empty());
+        // Compte effacé puis rouvert : les numéros repartent de 1.
+        assert_eq!(unseen(&all, 9, now, &owned), [(3, 1), (1, 3)]);
+        // Repris avant que je l'apprenne.
+        owned.items.pop();
+        assert_eq!(unseen(&all, 0, now, &owned), [(1, 3)]);
+    }
+
+    #[test]
+    fn a_present_has_a_name() {
+        assert!(present_name((slots::EYES as u8, 1)).starts_with("Yeux « "));
+        assert_eq!(present_name((voices::FAMILY, 1)), "voix « Estelle »");
+        assert_eq!(
+            present_name((pokes::FAMILY, 3)),
+            "animation de poke « Salto »"
+        );
     }
 }

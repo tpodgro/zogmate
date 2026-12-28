@@ -56,6 +56,9 @@ pub enum Sound {
     Request,
     /// Ma demande d'ami est acceptée.
     Accepted,
+    /// On m'offre un objet. Dans l'application seulement : le client web n'a pas
+    /// de compte Sparks.
+    Gift,
     /// Connexion coupée : Zogmate essaie de revenir.
     Lost,
     /// La connexion est revenue.
@@ -118,9 +121,9 @@ impl Sound {
     }
 
     /// La voix sait-elle le dire ? Une phrase ferait attendre qui me chuchote :
-    /// là, c'est un son ou rien.
+    /// là, c'est un son ou rien. Un cadeau n'a pas de phrase enregistrée.
     pub fn is_spoken(self) -> bool {
-        self != Sound::Whisper
+        !matches!(self, Sound::Whisper | Sound::Gift)
     }
 
     /// Temps minimal avant de rejouer ce son. Quand un serveur redémarre, tout
@@ -133,7 +136,7 @@ impl Sound {
         })
     }
 
-    pub const ALL: [Sound; 37] = [
+    pub const ALL: [Sound; 38] = [
         Sound::Connected,
         Sound::Disconnected,
         Sound::Join,
@@ -155,6 +158,7 @@ impl Sound {
         Sound::Offline,
         Sound::Request,
         Sound::Accepted,
+        Sound::Gift,
         Sound::Lost,
         Sound::Back,
         Sound::Kicked,
@@ -283,6 +287,13 @@ impl Sound {
                 Layer(Wood, 659.25, 659.25, 80, 90, 0.9),
                 Layer(Wood, 783.99, 783.99, 160, 90, 0.9),
                 Layer(Bell, 1046.5, 1046.5, 240, 420, 0.8),
+            ],
+            // Le papier qu'on déchire, puis ça scintille en montant.
+            Sound::Gift => &[
+                Layer(Paper, 1800.0, 3600.0, 0, 240, 1.0),
+                Layer(Bell, 1568.0, 1568.0, 220, 160, 0.6),
+                Layer(Bell, 2093.0, 2093.0, 320, 160, 0.6),
+                Layer(Bell, 2637.0, 2637.0, 420, 440, 0.7),
             ],
             // Un appareil qui perd son courant.
             Sound::Lost => &[
@@ -422,6 +433,7 @@ impl Sound {
             Sound::Live => 34,
             Sound::Error => 35,
             Sound::Whisper => 36,
+            Sound::Gift => 37,
         }
     }
 
@@ -449,6 +461,7 @@ impl Sound {
             Sound::Offline => "offline",
             Sound::Request => "request",
             Sound::Accepted => "accepted",
+            Sound::Gift => "gift",
             Sound::Lost => "lost",
             Sound::Back => "back",
             Sound::Kicked => "kicked",
