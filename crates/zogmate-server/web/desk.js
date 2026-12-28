@@ -349,7 +349,7 @@ function showServerDesk(settings) {
   const lists = () => ({
     settings, banner: S.banner ? { image: S.banner.image, link: S.banner.link } : null, roles: S.customRoles, icons: Object.fromEntries(S.roleIcons),
     afk: { minutes: S.afk.minutes || 30, on: S.afk.minutes > 0 && S.channels.has(S.afk.channel), channel: S.channels.has(S.afk.channel) ? S.afk.channel : null },
-    kick: { minutes: S.idleKick || 60, on: S.idleKick > 0 },
+    kick: { minutes: S.idleKick || 60, on: S.idleKick > 0 }, pokes: S.pokeLimit,
     entry: S.guards ? Object.fromEntries(S.entryPowers) : null,
     rights: Object.fromEntries(fine() ? roleOrder().map((k) => [k, rightsOf(k)]) : []),
   });
@@ -379,6 +379,13 @@ function showServerDesk(settings) {
   openDesk(d);
   d.opened();
 }
+// Limites de pokes proposées, pour soi comme pour le serveur, avec celle déjà réglée.
+function pokeLimits(now) {
+  const all = [[1, '1'], [3, '3'], [5, '5'], [10, '10'], [0, tr('Sans limite')]];
+  if (now != null && !all.some(([n]) => n === now)) all.push([now, String(now)]);
+  return all;
+}
+const sendPokeLimit = () => { if (S.pokeLimit != null) send({ LimitPokes: S.settings.pokeLimit ?? null }); };
 const linkOk = (b) => !b || !b.link.trim() || /^https?:\/\/[^\s]+$/.test(b.link.trim());
 const sentBanner = (b) => (b ? { file: b.image.id, link: b.link.trim() } : null);
 function saveServer(d) {
@@ -389,6 +396,7 @@ function saveServer(d) {
   if (!same(now.icons, was.icons)) send({ SetRoleIcons: Object.entries(now.icons).map(([k, i]) => [+k, i]) });
   if (!same(now.afk, was.afk)) send({ SetAfk: { minutes: now.afk.on ? now.afk.minutes : 0, channel: now.afk.channel } });
   if (!same(now.kick, was.kick)) send({ SetIdleKick: now.kick.on ? now.kick.minutes : 0 });
+  if (now.pokes !== was.pokes) send({ SetPokeLimit: now.pokes });
   if (!same(now.rights, was.rights)) send({ SetRoleRights: Object.entries(now.rights).map(([k, r]) => [+k, r]) });
   if (now.entry && !same(now.entry, was.entry)) send({ SetEntryPowers: Object.entries(now.entry).map(([k, p]) => [+k, p]) });
 }
@@ -432,13 +440,19 @@ const SERVER_PAGES = {
     deskText(box, tr("Message d'accueil"), '', s.motd, 500, 3, tr('Affiché à chaque personne qui arrive'), (v) => { s.motd = v; });
     deskText(box, tr('Règlement'), tr("À accepter avant d'entrer. Laisse vide pour ne rien demander."), s.rules, 4000, 11, '', (v) => { s.rules = v; });
   },
-  limits(box, { settings: s }) {
+  limits(box, now) {
+    const s = now.settings;
     const g = deskGroup(box), pw = el('input');
     pw.maxLength = 128; pw.placeholder = tr('aucun'); pw.value = s.password || ''; pw.autocomplete = 'off'; pw.setAttribute('aria-label', tr('Mot de passe du serveur'));
     pw.oninput = () => { s.password = pw.value || null; deskFoot(); };
     deskRow(g, tr('Mot de passe du serveur'), tr('Demandé à chaque nouvelle personne. Vide : le serveur est ouvert à tous.'), pw, { wide: true });
     deskNumber(g, tr('Nombre de places'), '', s.max_clients, [0, 10000], '', tr('illimité'), (v) => { s.max_clients = v; });
     deskNumber(g, tr("Taille maximale d'un fichier"), '', s.max_file_mb, [0, 100000], tr('Mo'), tr('illimitée'), (v) => { s.max_file_mb = v; });
+    // Absent d'un serveur d'avant le protocole 38.
+    if (S.pokeLimit == null) return;
+    const p = deskGroup(box, tr('Pokes'));
+    deskPick(p, tr('Pokes par minute, au plus'), tr("D'une personne à une autre"), pokeLimits(now.pokes), now.pokes, (n) => { now.pokes = n; });
+    deskNote(box, tr("Chacun peut choisir une autre limite pour les pokes qu'il reçoit."));
   },
   idle(box, { afk, kick }) {
     const g = deskGroup(box), to = el('select');
@@ -806,6 +820,7 @@ const PREF_WORDS = Object.fromEntries([
   [tr('Activer les sons'), 'jeux bruitages games couper notifications muet mute'],
   [tr("Alertes à l'écran"), 'notifications bulles popup bubbles'],
   [tr('Accepter les pokes'), 'désactiver refuser disable'],
+  [tr('Pokes par minute, au plus'), 'limite flood spam limit'],
   [tr("Lire à voix haute le message d'un poke"), 'synthèse vocale tts speech'],
   [tr('Répondre à qui vient de me chuchoter'), 'touche raccourci whisper key'],
 ]);
@@ -1185,6 +1200,9 @@ const PREF_PAGES = {
   pokes(box) {
     const s = S.settings, g = deskGroup(box);
     deskToggle(g, tr('Accepter les pokes'), tr('Sinon, personne ne peut te poker'), s.pokes, (on) => { setPref('pokes', on); send({ SetPrefs: { accept_pokes: on } }); }, { redraw: true });
+    const own = s.pokeLimit ?? null, server = S.pokeLimit;
+    const hint = server == null ? tr('De la même personne') : server ? tr`De la même personne. Limite de ce serveur : ${server}.` : tr("De la même personne. Ce serveur n'a pas de limite.");
+    if (s.pokes) deskPick(g, tr('Pokes par minute, au plus'), hint, [[null, tr('Celle du serveur')], ...pokeLimits(own)], own, (n) => { setPref('pokeLimit', n); sendPokeLimit(); });
     deskToggle(g, tr("Lire à voix haute le message d'un poke"), tr("Quand celui qui te poke l'a demandé"), s.pokeSpeech !== false, (on) => setPref('pokeSpeech', on), { off: !s.pokes });
     const b = deskGroup(box, tr('Personnes bloquées')), all = Object.entries(S.blocked);
     for (const [identity, x] of all) {

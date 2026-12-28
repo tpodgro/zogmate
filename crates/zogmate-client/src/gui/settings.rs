@@ -273,6 +273,9 @@ pub struct Settings {
     pub show_people: bool,
     /// Accepter les pokes des autres utilisateurs.
     pub accept_pokes: bool,
+    /// Pokes par minute que j'accepte d'une même personne (0 = sans limite).
+    /// Rien : la limite du serveur.
+    pub poke_limit: Option<u16>,
     /// Un poke reçu fait trembler la fenêtre.
     pub poke_shake: bool,
     /// Ma clé de rendez-vous, donnée à mes amis uniquement.
@@ -472,6 +475,7 @@ impl Default for Settings {
             refused: Vec::new(),
             show_people: true,
             accept_pokes: true,
+            poke_limit: None,
             poke_shake: true,
             rendezvous: String::new(),
             direct_calls: true,
