@@ -103,6 +103,7 @@ pub const SPOTS: &[Spot] = &[
     at(CHAT, "Afficher automatiquement les images", "photos télécharger download pictures"),
     at(CHAT, "Clé GIPHY", "gif api"),
     at(CONTACTS, "Accepter les pokes", "désactiver bloquer refuser block disable"),
+    at(CONTACTS, "Pokes par minute, au plus", "limite flood spam limit"),
     at(CONTACTS, "Un poke fait trembler la fenêtre", "secouer wizz shake"),
     at(CONTACTS, "Lire à voix haute le message d'un poke", "synthèse vocale tts speech"),
     at(CONTACTS, "Appels directs entre amis", "téléphone p2p phone"),

@@ -426,6 +426,9 @@ struct ServerView {
     /// Minutes d'inactivité avant d'être déconnecté (0 = jamais), si le serveur
     /// connaît ce réglage.
     idle_kick: Option<u16>,
+    /// Pokes par minute d'une même personne (0 = sans limite), si le serveur
+    /// connaît ce réglage.
+    poke_limit: Option<u16>,
     /// Personnes endormies, si le serveur le dit.
     asleep: HashSet<ClientId>,
     /// Le serveur a fini de se décrire.
@@ -1557,6 +1560,7 @@ impl App {
                 entry_powers: HashMap::new(),
                 afk: (0, None),
                 idle_kick: None,
+                poke_limit: None,
                 asleep: HashSet::new(),
                 profiles: HashMap::new(),
                 looks: None,
@@ -1602,6 +1606,9 @@ impl App {
                 self.send(ClientMsg::SetPrefs {
                     accept_pokes: false,
                 });
+            }
+            if self.settings.poke_limit.is_some() {
+                self.send_poke_limit();
             }
             if std::mem::take(&mut self.open_settings_after_join) {
                 self.send(ClientMsg::GetSettings);
@@ -1851,6 +1858,7 @@ impl App {
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
+            ServerMsg::PokeLimit(limit) => v.poke_limit = Some(limit),
             ServerMsg::ChannelGuards(list) => v.guards = Some(list.into_iter().collect()),
             ServerMsg::EntryPowers(list) => v.entry_powers = list.into_iter().collect(),
             ServerMsg::NoWhispers(list) => v.no_whispers = Some(list.into_iter().collect()),

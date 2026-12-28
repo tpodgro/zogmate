@@ -155,6 +155,10 @@ struct Client {
     share_voices: bool,
     leave_reason: Option<String>,
     accept_pokes: bool,
+    /// Ma limite de pokes, à la place de celle du serveur (0 = sans limite).
+    poke_limit: Option<u16>,
+    /// Pokes reçus depuis moins de `POKE_WINDOW` : l'identité de qui, et quand.
+    pokes: Vec<(String, Instant)>,
     /// Version du protocole comprise par ce client : on ne lui envoie que les
     /// messages qu'elle connaît.
     protocol: u32,
@@ -232,6 +236,10 @@ const V35: u32 = 35;
 const V36: u32 = 36;
 /// Protocole qui dit qui a déplacé quelqu'un ou l'a rendu muet.
 const V37: u32 = 37;
+/// Protocole de la limite de pokes.
+const V38: u32 = 38;
+/// Durée sur laquelle les pokes d'une même personne se comptent.
+const POKE_WINDOW: Duration = Duration::from_secs(60);
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -1565,6 +1573,8 @@ impl Server {
                 share_voices: false,
                 leave_reason: None,
                 accept_pokes: true,
+                poke_limit: None,
+                pokes: Vec::new(),
                 protocol,
                 reading: HashSet::new(),
                 unlocked: HashSet::new(),
@@ -1651,6 +1661,9 @@ impl Server {
         if protocol >= V26 {
             // Même à zéro, il dit que ce serveur connaît ce réglage.
             out.push(ServerMsg::IdleKick(st.store.idle_kick()));
+        }
+        if protocol >= V38 {
+            out.push(ServerMsg::PokeLimit(st.store.poke_limit()));
         }
         if protocol >= V21 {
             let shapes: Vec<(String, u8)> =
@@ -4046,6 +4059,8 @@ impl Server {
             return Err("doucement sur les pokes : réessaie dans quelques secondes".into());
         }
         sender.chat_tokens -= 3.0;
+        let identity = sender.info.identity.clone();
+        let limit = st.store.poke_limit();
         let Some(t) = st.clients.get(&to) else {
             return Err("utilisateur déconnecté".into());
         };
@@ -4067,6 +4082,22 @@ impl Server {
         if !t.accept_pokes {
             return Err(format!("{} n'accepte pas les pokes", t.info.nickname));
         }
+        // Compté par identité : se reconnecter ne remet rien à zéro.
+        let Some(t) = st.clients.get_mut(&to) else {
+            return Ok(());
+        };
+        t.pokes.retain(|(_, at)| at.elapsed() < POKE_WINDOW);
+        let limit = usize::from(t.poke_limit.unwrap_or(limit));
+        if limit > 0 && t.pokes.iter().filter(|(by, _)| *by == identity).count() >= limit {
+            return Err(format!(
+                "{} a reçu assez de pokes de ta part : réessaie dans une minute",
+                t.info.nickname
+            ));
+        }
+        t.pokes.push((identity, Instant::now()));
+        let Some(t) = st.clients.get(&to) else {
+            return Ok(());
+        };
         let message: String = message.trim().chars().take(100).collect();
         let voice = if message.is_empty() || voice > zogmate_proto::POKE_VOICES {
             0
@@ -4104,6 +4135,28 @@ impl Server {
         if let Some(c) = self.lock().clients.get_mut(&id) {
             c.accept_pokes = accept_pokes;
         }
+    }
+
+    /// Ma limite de pokes. Rien : celle du serveur.
+    pub fn limit_pokes(&self, id: ClientId, limit: Option<u16>) {
+        if let Some(c) = self.lock().clients.get_mut(&id) {
+            c.poke_limit = limit.map(|n| n.min(zogmate_proto::MOST_POKES));
+        }
+    }
+
+    /// Règle la limite de pokes du serveur (0 = sans limite).
+    pub fn set_poke_limit(&self, actor: ClientId, limit: u16) -> Res {
+        let mut st = self.lock();
+        let Some(a) = st.clients.get(&actor) else {
+            return Ok(());
+        };
+        if !a.may(rights::SERVER) {
+            return Err(NO_SERVER.into());
+        }
+        st.store
+            .set_poke_limit(limit.min(zogmate_proto::MOST_POKES));
+        Self::broadcast_since(&st, V38, &ServerMsg::PokeLimit(st.store.poke_limit()));
+        Ok(())
     }
 
     /// La page web de `id` sait jouer le son des partages.
