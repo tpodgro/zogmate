@@ -37,6 +37,8 @@ const LOUNGE_PORT: u16 = 9986;
 const SLOW_CALL: Duration = Duration::from_secs(6);
 /// Temps laissé à l'ami que j'appelle et qui m'appelle pour me rejoindre.
 const CROSSING_TIME: Duration = Duration::from_secs(4);
+/// Les appels reçus et passés sont suivis à ce rythme.
+const POLL: Duration = Duration::from_millis(500);
 /// D'une tonalité à la suivante, pour celui qui appelle.
 const RINGBACK_PAUSE: Duration = Duration::from_secs(3);
 /// Durée pendant laquelle un appel entrant sonne.
@@ -427,6 +429,34 @@ impl App {
 
     /// Raccroche chez un ami que j'ai fait sonner et que je n'attends plus.
     fn stop_ringing(&mut self, identity: &str) {
+        self.tell(identity, zogmate_proto::HANGUP_TICKET);
+    }
+
+    /// Refuse l'appel qui sonne, et le dit à celui qui appelle.
+    fn refuse_call(&mut self) {
+        let Some(inc) = self.calls.incoming.take() else {
+            return;
+        };
+        self.calls.heard.retain(|(who, ..)| *who != inc.identity);
+        self.tell(&inc.identity, zogmate_proto::REFUSAL_TICKET);
+    }
+
+    /// L'ami que j'appelais refuse. S'il n'y a personne d'autre, l'appel est
+    /// fini.
+    fn refused(&mut self, identity: &str) {
+        let mut dials = self.calls.dials.iter();
+        let Some(i) = dials.position(|d| d.identity.eq_ignore_ascii_case(identity)) else {
+            return;
+        };
+        let dial = self.calls.dials.remove(i);
+        if self.waiting_alone() && self.calls.dials.is_empty() {
+            self.leave_server();
+        }
+        self.toast(tf!("{} a refusé l'appel.", dial.name), false);
+    }
+
+    /// Porte à un ami la fin d'un appel : raccroché, ou refusé.
+    fn tell(&mut self, identity: &str, ticket: &'static str) {
         let mut friends = self.settings.friends.iter();
         let Some(friend) = friends.find(|f| f.identity.eq_ignore_ascii_case(identity)) else {
             return;
@@ -440,7 +470,6 @@ impl App {
             .push((identity.to_string(), phase.clone()));
         std::thread::spawn(move || {
             let home = net::config_dir();
-            let ticket = zogmate_proto::HANGUP_TICKET;
             let _ =
                 zogmate_client::session::ring_if(&target, &home, &nick, ticket, || phase.send());
         });
@@ -539,6 +568,14 @@ impl App {
         let Some(name) = friend.map(|f| f.name.clone()) else {
             return;
         };
+        // Il rappelle : mon refus de l'appel d'avant ne doit pas couper celui-ci.
+        self.calls.farewells.retain(|(who, farewell)| {
+            let same = who.eq_ignore_ascii_case(&identity);
+            if same {
+                farewell.drop_it();
+            }
+            !same
+        });
         let host = dial::host(&ticket).to_string();
         // Le même appel, quel que soit le chemin pour y aller.
         if self.on_call_with(&identity) || self.call_place().as_ref() == Some(&host) {
@@ -589,15 +626,15 @@ impl App {
             }
             ctx.request_repaint_after(Duration::from_millis(300));
         }
-        if self
-            .calls
-            .polled
-            .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
-        {
+        // Trop tôt : on repasse à l'heure. Une image oublie ce que la précédente
+        // avait demandé, et l'accueil immobile n'entendrait plus l'appel.
+        let polled = self.calls.polled.map_or(POLL, |t| t.elapsed());
+        if polled < POLL {
+            ctx.request_repaint_after(POLL - polled);
             return;
         }
         self.calls.polled = Some(Instant::now());
-        ctx.request_repaint_after(Duration::from_millis(600));
+        ctx.request_repaint_after(POLL);
 
         // Mes amis, et moi-même : j'entre dans mon propre salon pour appeler.
         let admitted: HashSet<String> = self
@@ -655,6 +692,8 @@ impl App {
                 if incoming.is_some_and(|i| i.identity.eq_ignore_ascii_case(&ring.identity)) {
                     self.missed_call();
                 }
+            } else if ring.ticket == zogmate_proto::REFUSAL_TICKET {
+                self.refused(&ring.identity);
             }
         }
         self.dials_tick(ctx);
@@ -1272,7 +1311,7 @@ impl App {
             self.answer_call(ctx);
         }
         if refuse {
-            self.calls.incoming = None;
+            self.refuse_call();
         }
     }
 }

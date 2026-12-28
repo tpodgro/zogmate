@@ -272,6 +272,7 @@ pub static EN: &[(&str, &str)] = &[
     ("{} ne répond pas.", "{} is not answering."),
     ("Appel de {}…", "Calling {}…"),
     ("Raccrocher", "Hang up"),
+    ("{} a refusé l'appel.", "{} declined the call."),
     ("Répondre raccroche l'appel en cours.", "Answering hangs up the current call."),
     ("Tu restes sur le serveur, micro et son coupés.", "You stay on the server, mic and sound off."),
     ("Tu restes sur {}, micro et son coupés le temps de l'appel.", "You stay on {}, mic and sound off during the call."),

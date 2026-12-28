@@ -496,7 +496,7 @@ l'ouvrir, il peut encore mettre jusqu'à 45 secondes.
 
 Il n'y a jamais qu'un appel entre deux amis. Si vous vous appelez en même
 temps, vous arrivez dans le même ; raccrocher avant la réponse arrête la
-sonnerie chez l'autre. Les deux applications doivent être à jour.
+sonnerie chez l'autre, et refuser le dit à celui qui appelle. Les deux applications doivent être à jour.
 
 Pas besoin de s'être déjà croisés sur un serveur. Copie ton **code ami** (en
 bas de ta liste d'amis), envoie-le ; l'autre le colle dans « Ajouter », tu
