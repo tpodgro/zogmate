@@ -3010,6 +3010,7 @@ impl App {
         }
         if go_page.is_some() || out.go.is_some() {
             self.settings_open = false;
+            self.devices = None;
             self.desk = None;
             self.room = None;
         }
@@ -3025,7 +3026,9 @@ impl App {
         server_ghost(ctx, &self.settings.servers);
         if let Some(i) = out.go {
             let b = self.settings.servers[i].clone();
+            let shown = page == Page::Server && current.as_deref() == Some(b.address.as_str());
             let stopped_here = b.hosted
+                && !shown
                 && self
                     .hosted_at(&b.address)
                     .is_some_and(|h| !self.hostings[h].active());
@@ -5969,7 +5972,8 @@ impl RailView<'_> {
             tf!("{}\n{}", label, b.address)
         };
         let r = if r.dragged() { r } else { r.on_hover_text(tip) };
-        if r.clicked() && !active {
+        // Même sur le serveur déjà affiché : le clic y ferme les réglages.
+        if r.clicked() {
             out.go = Some(i);
         }
         r.context_menu(|ui| {
@@ -6550,5 +6554,52 @@ mod tests {
             heights.iter().all(|h| (h - 210.0).abs() < 2.0),
             "{heights:?}"
         );
+    }
+    /// Le logo du serveur déjà affiché répond aussi au clic : il ferme les réglages.
+    #[test]
+    fn the_logo_of_the_current_server_answers_a_click() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let servers = [settings::Bookmark {
+            address: "exemple.fr".into(),
+            name: "Exemple".into(),
+            password: None,
+            favorite: true,
+            hosted: false,
+            icon: None,
+            folder: 0,
+        }];
+        let frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = RailOut::default();
+            let mut at = egui::Pos2::ZERO;
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    at = ui.cursor().min + egui::vec2(33.0, 23.0);
+                    let rail = RailView {
+                        servers: &servers,
+                        icons: &HashMap::new(),
+                        current: Some("exemple.fr"),
+                        page: Page::Server,
+                        online: &[],
+                    };
+                    rail.server(ui, 0, &mut out);
+                });
+            });
+            (at, out.go)
+        };
+        let (pos, go) = frame(Vec::new());
+        assert_eq!(go, None);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(pos), button(true)]);
+        assert_eq!(frame(vec![button(false)]).1, Some(0));
     }
 }
