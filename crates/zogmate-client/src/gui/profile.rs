@@ -471,6 +471,7 @@ impl App {
     /// Mon texte, puis ma chaîne.
     fn ui_about(&mut self, ui: &mut egui::Ui) {
         let p = pal();
+        super::finder::title(ui, tr("À propos de moi"));
         ui.label(super::bold(tr("À propos de moi"), 13.5));
         let mut draft = self
             .profile

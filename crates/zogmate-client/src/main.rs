@@ -44,6 +44,8 @@ mod emoji;
 mod extras;
 #[path = "gui/feedback.rs"]
 mod feedback;
+#[path = "gui/finder.rs"]
+mod finder;
 #[path = "gui/flame.rs"]
 mod flame;
 #[path = "gui/follow.rs"]
@@ -738,6 +740,8 @@ struct App {
     pending_host_connect: Option<String>,
     open_settings_after_join: bool,
     settings_tab: usize,
+    /// Ce qu'on cherche dans les réglages.
+    settings_query: String,
     /// Réglages du serveur ou d'un canal, ouverts.
     desk: Option<Box<server_ui::ServerEdit>>,
     room: Option<Box<server_ui::ChannelEdit>>,
@@ -934,6 +938,7 @@ impl App {
             pending_host_connect: None,
             open_settings_after_join: false,
             settings_tab: prefs::PROFILE,
+            settings_query: String::new(),
             desk: None,
             room: None,
             desk_tab: 0,

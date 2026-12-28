@@ -836,6 +836,7 @@ impl App {
         let nick = self.settings.nickname.clone();
         let look = &mut self.settings.look;
         let mut changed = false;
+        super::finder::title(ui, tr("Ma flamme"));
         ui.label(theme::title(tr("Ma flamme")));
         form::note(ui, tr("Sa couleur est aussi celle de ton pseudo."));
         ui.horizontal_wrapped(|ui| {
