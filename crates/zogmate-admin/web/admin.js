@@ -57,6 +57,8 @@ const count = (n, one, many) => `${number(n)} ${n > 1 ? many : one}`;
 const date = (t) => new Date(t * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const moment = (t) => new Date(t * 1000).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 // Les jours du registre sont comptés en temps universel.
+// L'heure d'ici à laquelle le jour du registre change.
+const midnight = () => new Date(Math.ceil(Date.now() / 1000 / DAY) * DAY * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 const dayName = (d) => new Date(d * DAY * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 class Refusal extends Error {
@@ -323,7 +325,32 @@ function itemsCard(s, { name, family, prices, packs }, change) {
     owns,
     left.length > 0 && form({ className: 'offrir' }, () => change(chosen.order, `${capital(chosen.name)} offert.`), el('div', { className: 'choix', role: 'radiogroup', 'aria-label': 'Objet ou pack à offrir' }, groups), give));
 }
-function sheet(s, goods, replace) {
+// La limite d'envoi d'un seul compte. `limits` : celles de tout le monde.
+function limitCard(s, limits, change) {
+  const own = s.send_limit !== null;
+  const most = own ? s.send_limit : limits.send;
+  const today = Math.floor(Date.now() / 1000 / DAY);
+  const sent = s.sent[0] === today ? s.sent[1] : 0;
+  const field = el('input', { type: 'number', min: 0, max: 100000, required: true, value: most });
+  return form({ className: 'carte' }, () => change({ set_send_limit: { id: s.id, limit: Number(field.value) } }, 'Limite changée pour ce compte.'),
+    el('div', { className: 'rang entre' }, el('h2', {}, "Limite d'envoi"), el('span', { className: 'etat' }, own ? 'Propre à ce compte' : 'Comme tout le monde')),
+    el('p', {}, `${count(sent, 'Spark envoyé', 'Sparks envoyés')} aujourd'hui sur ${number(most)}.`),
+    el('div', { className: 'rang bas' }, el('label', {}, 'Sparks par jour', field), el('button', {}, 'Changer pour ce compte'),
+      own && button('Remettre comme tout le monde', 'discret', () => change({ set_send_limit: { id: s.id, limit: null } }, 'Ce compte suit de nouveau la limite de tout le monde.'))),
+    el('p', { className: 'aide' }, "Au-dessus de la limite de tout le monde, ses envois passent même si la personne en face a déjà reçu son maximum du jour. Avec 0, ce compte ne peut plus rien envoyer."));
+}
+// Les limites de tout le monde.
+function limitsCard(limits, changed) {
+  const field = (value) => el('input', { type: 'number', min: 0, max: 100000, required: true, value });
+  const [send, receive] = [field(limits.send), field(limits.receive)];
+  return form({ className: 'carte' }, async () => {
+    changed(await ask({ set_limits: { send: Number(send.value), receive: Number(receive.value) } }));
+    say('Limites changées pour tout le monde.');
+  }, el('h2', {}, 'Limites de dons pour tout le monde'),
+  el('div', { className: 'grille' }, el('label', {}, 'Envoyés par jour', send), el('label', {}, 'Reçus par jour', receive), el('button', {}, 'Changer pour tous')),
+  el('p', { className: 'aide' }, `Les compteurs repartent de zéro à ${midnight()}. Ces limites empêchent quelqu'un d'ouvrir plusieurs comptes pour réunir leurs Sparks sur un seul : pour une personne de confiance, change plutôt la limite de son compte.`));
+}
+function sheet(s, goods, limits, replace) {
   const change = async (order, done) => { replace(await ask(order)); say(done); };
   const amount = el('input', { type: 'number', min: 1, max: 100000, required: true });
   const sign = el('select', {}, el('option', { value: 1 }, 'Ajouter'), el('option', { value: -1 }, 'Enlever'));
@@ -338,27 +365,37 @@ function sheet(s, goods, replace) {
     form({ className: 'carte' }, () => change({ adjust: { id: s.id, change: sign.value * amount.value, note: note.value.trim() } }, 'Solde corrigé.'),
       el('h2', {}, 'Corriger le solde'), el('div', { className: 'grille' }, el('label', {}, 'Action', sign), el('label', {}, 'Sparks', amount), el('label', {}, 'Raison', note), el('button', {}, 'Corriger le solde')),
       s.corrections.length > 0 && el('ul', { className: 'lignes serre' }, [...s.corrections].reverse().map((c) => el('li', {}, el('span', {}, el('strong', {}, `${c.change > 0 ? '+' : '−'}${number(Math.abs(c.change))}`), c.note && ` ${c.note}`), el('time', {}, moment(c.at)))))),
+    limits && limitCard(s, limits, change),
     itemsCard(s, goods, change),
-  ];
+  ].filter(Boolean);
 }
 async function pageAccounts() {
   // Demandé d'abord : sans session, on revient à la porte.
   const goods = await loadShop();
+  // Un registre d'avant ces limites laisse le reste de la page marcher.
+  let limits = null;
+  try { limits = await ask('limits'); } catch (e) { if (e.code !== 'registre_old') throw e; }
   const field = el('input', { type: 'search', maxLength: 64, required: true, autocomplete: 'off', placeholder: '#8ZAWF', value: '' });
   const results = el('div', {});
+  // Les comptes affichés, à redessiner quand la limite de tous change.
+  let shown = [];
   const search = async (asked) => {
     const found = await ask({ find: asked });
+    shown = [];
     results.replaceChildren(...(found.length ? found.map((s) => {
       const box = el('div', {});
-      const show = (fresh) => box.replaceChildren(...sheet(fresh, goods, show));
+      let last = s;
+      const show = (fresh) => { last = fresh; box.replaceChildren(...sheet(fresh, goods, limits, show)); };
       show(s);
+      shown.push(() => show(last));
       return box;
     }) : [el('p', { className: 'carte' }, "Aucun compte. Vérifie le tag, ou demande à la personne si elle a activé les Sparks : sans ça, le registre ne la connaît pas.")]));
   };
   if (wanted) { const id = wanted; wanted = ''; await search(id); }
   return [head('Comptes', 'Le registre ne connaît ni les pseudos, ni les messages, ni les serveurs.'),
     form({ className: 'carte' }, () => search(field.value), el('div', { className: 'rang bas' }, el('label', {}, 'Tag ou code de parrainage', field), el('button', { className: 'principal' }, 'Chercher')),
-      el('p', { className: 'aide' }, 'Le tag est derrière le pseudo dans Zogmate. Le code de parrainage est dans Réglages, Sparks.')), results];
+      el('p', { className: 'aide' }, 'Le tag est derrière le pseudo dans Zogmate. Le code de parrainage est dans Réglages, Sparks.')), results,
+    limits && limitsCard(limits, (now) => { limits = now; shown.forEach((redraw) => redraw()); })].filter(Boolean);
 }
 
 // --- Feedback

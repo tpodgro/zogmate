@@ -269,12 +269,21 @@ fn change(order: &Admin) -> Option<String> {
         }
         Admin::Take { id, item } => format!("#{} : {} repris", who(id), item_name(*item)),
         Admin::ClearTier(id) => format!("#{} : palier retiré", who(id)),
+        Admin::SetLimits(l) => format!(
+            "Limites de dons par jour : {} envoyés, {} reçus",
+            l.send, l.receive
+        ),
+        Admin::SetSendLimit { id, limit } => match limit {
+            Some(limit) => format!("#{} : limite d'envoi de {limit} Sparks par jour", who(id)),
+            None => format!("#{} : limite d'envoi de tout le monde", who(id)),
+        },
         Admin::Judge { n, status } => format!("Feedback n° {n} {}", status_name(*status)),
         Admin::List
         | Admin::Overview
         | Admin::Prices
         | Admin::Redeemers(_)
         | Admin::Find(_)
+        | Admin::Limits
         | Admin::Feedbacks(_) => return None,
     })
 }

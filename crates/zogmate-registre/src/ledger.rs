@@ -11,7 +11,9 @@
 use crate::cash::{Nets, Tables};
 use crate::feedback::{Board, Feedbacks, Mine, Sheet as FeedbackSheet};
 use crate::pots::{Pots, Stake};
-use crate::rules::{self, Catalogue, DAY, First, Item, Prize, Quest, Status, Tier, Topic, Weekly};
+use crate::rules::{
+    self, Catalogue, DAY, First, Item, Prize, Quest, SendLimits, Status, Tier, Topic, Weekly,
+};
 use crate::signed::{Action, Unlocked};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
@@ -129,6 +131,15 @@ pub(crate) enum Event {
         to: String,
         amount: u32,
     },
+    /// Limites de dons changées pour tout le monde, puis l'envoi d'un seul compte.
+    /// Rien : ce compte retrouve la limite de tout le monde.
+    LimitsSet {
+        limits: SendLimits,
+    },
+    SendLimitSet {
+        id: String,
+        limit: Option<u32>,
+    },
     /// Mise déposée pour une partie (voir `pots`), puis ce qu'elle devient.
     Staked {
         id: String,
@@ -225,6 +236,7 @@ impl Event {
             | Event::Given { id, .. }
             | Event::Taken { id, .. }
             | Event::TierCleared { id }
+            | Event::SendLimitSet { id, .. }
             | Event::GiftUsed { id, .. }
             | Event::FeedbackSent { id, .. }
             | Event::FeedbackJudged { id, .. }
@@ -233,6 +245,7 @@ impl Event {
             Event::CodeMade { .. }
             | Event::CodeRevoked { .. }
             | Event::GiftMade { .. }
+            | Event::LimitsSet { .. }
             | Event::Staked { .. }
             | Event::Unstaked { .. }
             | Event::PotStarted { .. }
@@ -316,6 +329,7 @@ impl Event {
             | Event::Adjusted { ref id, .. }
             | Event::Given { ref id, .. }
             | Event::Taken { ref id, .. }
+            | Event::SendLimitSet { ref id, .. }
             | Event::Conceded { ref id, .. }
             | Event::FeedbackJudged { ref id, .. }
             | Event::Starred { ref id, .. }
@@ -334,7 +348,8 @@ impl Event {
             | Event::FeedbackSent { .. }
             | Event::CodeMade { .. }
             | Event::CodeRevoked { .. }
-            | Event::GiftMade { .. } => Some(self),
+            | Event::GiftMade { .. }
+            | Event::LimitsSet { .. } => Some(self),
         }
     }
 }
@@ -393,6 +408,8 @@ struct Account {
     /// Dernier jour où j'ai donné, et reçu, et combien ce jour-là.
     sent: (u64, u32),
     got: (u64, u32),
+    /// Ce que ce compte peut donner en un jour, à la place de la limite de tous.
+    send_limit: Option<u32>,
     /// Derniers dons reçus, du plus ancien au plus récent.
     received: Vec<Received>,
     /// Derniers objets offerts, dans le même ordre. Un objet repris y reste.
@@ -412,9 +429,9 @@ struct Pass {
 }
 
 /// Ce qui reste d'une limite du jour, d'après le dernier jour compté.
-fn left(counted: (u64, u32), day: u64) -> u32 {
+fn left(limit: u32, counted: (u64, u32), day: u64) -> u32 {
     let used = if counted.0 == day { counted.1 } else { 0 };
-    rules::SEND_DAILY.saturating_sub(used)
+    limit.saturating_sub(used)
 }
 
 /// Ajoute `amount` au compte du jour.
@@ -543,6 +560,10 @@ pub struct Sheet {
     /// Parrainages récompensés.
     pub sponsorships: usize,
     pub corrections: Vec<Correction>,
+    /// Ce que ce compte peut donner en un jour, s'il a sa propre limite.
+    pub send_limit: Option<u32>,
+    /// Dernier jour où il a donné, compté depuis 1970, et combien ce jour-là.
+    pub sent: (u64, u32),
 }
 
 /// Quelqu'un qui s'est servi d'un code cadeau.
@@ -751,6 +772,7 @@ pub struct Ledger {
     pots: Pots,
     tables: Tables,
     board: Board,
+    limits: SendLimits,
     /// Comptes changés, à prévenir.
     changed: BTreeSet<String>,
 }
@@ -801,6 +823,7 @@ impl Ledger {
             pots: Pots::default(),
             tables: Tables::default(),
             board: Board::default(),
+            limits: SendLimits::default(),
             changed: BTreeSet::new(),
         };
         for (n, line) in data[..end].split(|b| *b == b'\n').enumerate() {
@@ -991,6 +1014,13 @@ impl Ledger {
             }
             Event::TierCleared { id } => {
                 self.accounts.entry(id.clone()).or_default().tier = None;
+            }
+            Event::LimitsSet { limits } => {
+                self.limits = *limits;
+                self.changed.extend(self.accounts.keys().cloned());
+            }
+            Event::SendLimitSet { id, limit } => {
+                self.accounts.entry(id.clone()).or_default().send_limit = *limit;
             }
             Event::GiftMade {
                 code,
@@ -1238,7 +1268,7 @@ impl Ledger {
             presents: account.presents.clone(),
             sending: Some(Sending {
                 from: rules::send_from(account.opened),
-                left: left(account.sent, day),
+                left: left(self.send_limit(account), account.sent, day),
             }),
             stake: table.and_then(|t| self.pots.view(id, &t).or_else(|| self.tables.view(id, &t))),
             feedbacks: Some(self.board.mine(id)),
@@ -1674,14 +1704,23 @@ impl Ledger {
             return Err(Refusal::NotEnough);
         }
         let day = now / DAY;
-        if left(account.sent, day) < amount {
+        let limit = self.send_limit(account);
+        if left(limit, account.sent, day) < amount {
             return Err(Refusal::SentEnough);
         }
-        if left(other.got, day) < amount {
+        // Une limite relevée à la main vaut aussi pour la personne qui reçoit :
+        // sinon le don resterait bloqué de l'autre côté.
+        let raised = limit > self.limits.send;
+        if !raised && left(self.limits.receive, other.got, day) < amount {
             return Err(Refusal::ReceivedEnough);
         }
         let from = id.to_string();
         Ok(vec![Event::Sent { from, to, amount }])
+    }
+
+    /// Ce que ce compte peut donner en un jour.
+    fn send_limit(&self, account: &Account) -> u32 {
+        account.send_limit.unwrap_or(self.limits.send)
     }
 
     fn feedback(
@@ -1854,6 +1893,8 @@ impl Ledger {
             sponsored: account.sponsor.is_some(),
             sponsorships: account.sponsored.values().sum(),
             corrections: account.corrections.clone(),
+            send_limit: account.send_limit,
+            sent: account.sent,
         })
     }
 
@@ -1933,6 +1974,35 @@ impl Ledger {
         }
         let id = id.to_string();
         self.correct(now, id.clone(), Event::Taken { id, item })
+    }
+
+    /// Les limites de dons de tout le monde.
+    pub fn limits(&self) -> SendLimits {
+        self.limits
+    }
+
+    pub fn set_limits(&mut self, limits: SendLimits, now: u64) -> Result<SendLimits, Refusal> {
+        if i64::from(limits.send.max(limits.receive)) > MAX_CHANGE {
+            return Err(Refusal::BadRequest);
+        }
+        self.commit(now, vec![Event::LimitsSet { limits }])?;
+        Ok(self.limits)
+    }
+
+    /// Change ce qu'un seul compte peut donner en un jour, ou lui rend la limite
+    /// de tout le monde.
+    pub fn set_send_limit(
+        &mut self,
+        id: &str,
+        limit: Option<u32>,
+        now: u64,
+    ) -> Result<Sheet, Refusal> {
+        self.sheet(id)?;
+        if limit.is_some_and(|l| i64::from(l) > MAX_CHANGE) {
+            return Err(Refusal::BadRequest);
+        }
+        let id = id.to_string();
+        self.correct(now, id.clone(), Event::SendLimitSet { id, limit })
     }
 
     /// Retire le palier d'un code. Les Sparks qu'il a donnés restent.

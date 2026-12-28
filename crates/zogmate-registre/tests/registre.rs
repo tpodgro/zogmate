@@ -6,8 +6,8 @@ use zogmate_registre::http::{Answer, Service};
 use zogmate_registre::ledger::{Gain, Ledger, Refusal, Reward, State};
 use zogmate_registre::pots::Fate;
 use zogmate_registre::rules::{
-    self, Catalogue, DAY, FEEDBACK_MAX, First, Prize, Quest, SEND_AT_ONCE_BEFORE, Status, Tier,
-    Topic, Weekly,
+    self, Catalogue, DAY, FEEDBACK_MAX, First, Prize, Quest, SEND_AT_ONCE_BEFORE, SendLimits,
+    Status, Tier, Topic, Weekly,
 };
 use zogmate_registre::signed::{Action, Request, Seal};
 
@@ -638,6 +638,57 @@ fn gifts_have_a_daily_limit_on_both_sides() {
     let mut l = dir.ledger();
     assert_eq!(give(&mut l, "b", "c", 1, day), Ok(open(&mut l, "b", day)));
     give(&mut l, "b", "c", 500, day + DAY).unwrap();
+}
+
+#[test]
+fn daily_limits_change_for_everyone_or_for_one_account() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    for id in ["a", "b", "c"] {
+        open(&mut l, id, MONDAY);
+        l.adjust(id, 9_000, "", MONDAY).unwrap();
+    }
+    let day = MONDAY + 7 * DAY;
+    let still = |l: &mut Ledger, id: &str| open(l, id, day).sending.unwrap().left;
+    give(&mut l, "a", "c", 500, day).unwrap();
+    assert_eq!(give(&mut l, "a", "c", 1, day), Err(Refusal::SentEnough));
+    // Relevée pour « a » : il repart aussitôt, même vers « c » qui a déjà reçu
+    // tout ce que la limite de tous permet.
+    let sheet = l.set_send_limit("a", Some(2_000), day).unwrap();
+    assert_eq!(sheet.send_limit, Some(2_000));
+    assert_eq!(sheet.sent, (day / DAY, 500));
+    assert_eq!(still(&mut l, "a"), 1_500);
+    give(&mut l, "a", "c", 1_500, day).unwrap();
+    let more = give(&mut l, "a", "c", 1, day);
+    assert_eq!(more, Err(Refusal::SentEnough));
+    // Les autres gardent la leur, des deux côtés.
+    assert_eq!(still(&mut l, "b"), 500);
+    let full = give(&mut l, "b", "c", 1, day);
+    assert_eq!(full, Err(Refusal::ReceivedEnough));
+
+    let (send, receive) = (800, 3_000);
+    let limits = SendLimits { send, receive };
+    l.set_limits(limits, day).unwrap();
+    // Une limite abaissée à la main ne donne aucun passe-droit.
+    l.set_send_limit("b", Some(0), day).unwrap();
+    // Tout est relu du journal, aussi quand un compte s'efface.
+    l.act("a", Action::Erase, day).unwrap();
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!(l.limits(), limits);
+    assert_eq!((still(&mut l, "b"), still(&mut l, "c")), (0, 800));
+    let none = give(&mut l, "b", "c", 1, day);
+    assert_eq!(none, Err(Refusal::SentEnough));
+    l.set_send_limit("b", None, day).unwrap();
+    give(&mut l, "b", "c", 800, day).unwrap();
+
+    let over = SendLimits {
+        send: 100_001,
+        receive,
+    };
+    assert_eq!(l.set_limits(over, day), Err(Refusal::BadRequest));
+    assert!(l.set_send_limit("b", Some(100_001), day).is_err());
+    assert!(l.set_send_limit("inconnu", None, day).is_err());
 }
 
 #[test]
