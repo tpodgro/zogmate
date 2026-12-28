@@ -43,6 +43,13 @@ impl Session {
             lost: None,
         }
     }
+
+    /// Parti, j'attends mes Sparks : ils viennent peut-être d'arriver.
+    pub fn news(&mut self) {
+        if matches!(self.said, Some((_, true, _))) {
+            self.said = None;
+        }
+    }
 }
 
 impl Play {

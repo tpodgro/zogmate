@@ -9,6 +9,7 @@ pub mod courier;
 mod dsp;
 #[cfg(windows)]
 mod duplicate;
+pub mod follow;
 pub mod friendcode;
 pub mod front;
 pub mod giphy;

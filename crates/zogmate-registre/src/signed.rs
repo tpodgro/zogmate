@@ -29,6 +29,8 @@ pub const CLOCK_SKEW: u64 = 120;
 pub enum Action {
     /// Ouvre le compte (la personne a activé les points), ou rend son état.
     Open,
+    /// Demande à être prévenu quand mon compte change (voir `follow`).
+    Follow,
     /// Nouvelle envoyée chaque minute passée en vocal à plusieurs.
     Beat {
         /// Salon, sous forme d'empreinte : il ne sert qu'à voir que deux
