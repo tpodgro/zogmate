@@ -364,14 +364,15 @@ complémentaires* puis *Exécuter quand même*.
   comme ce qui t'arrive à toi (micro bloqué, connexion perdue). Tout se règle dans
   Réglages, « Sons et alertes ».
 - **Savoir qui vient et qui part** : un son, ou une voix, quand quelqu'un rejoint
-  ou quitte ton canal, et un autre quand un ami ou une autre personne se connecte
-  au serveur ou s'en va.
+  ou quitte ton canal.
 - **Une voix, un son ou rien** : pour chaque notification (arrivées, messages, pokes,
   appels, jeux, micro, connexion), dans Réglages, « Sons et alertes ». Un bouton fait
-  écouter chacune.
+  écouter chacune. Au départ, seules les plus importantes sont actives ; « Ne garder
+  que l'important » y revient.
 - **Alertes à l'écran** : une bulle pour chaque évènement (message privé, mention,
-  poke, ami, partage d'écran, nouvelle partie, ton tour de jouer). Un clic mène à ce
-  qu'elle annonce, et chacune se coupe au même endroit. Quand Zogmate est réduit ou en
+  poke, demande d'ami, appel, nouvelle partie, ton tour de jouer). Un clic mène à ce
+  qu'elle annonce, et on choisit lesquelles au même endroit (aussi : arrivées, partages
+  d'écran, messages des canaux). Quand Zogmate est réduit ou en
   arrière-plan, elles s'affichent dans un coin de l'écran. Pour en enlever une, fais-la
   glisser hors de l'écran ; les autres attendent ton retour.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
