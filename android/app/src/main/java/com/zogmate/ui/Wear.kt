@@ -219,7 +219,7 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
         Box(Modifier.fillMaxWidth().clip(Big).background(pal.panel).padding(8.dp), Alignment.Center) {
             FlameView(key, color, size, shape = shown.shape, skin = shown.skin)
             Row(Modifier.align(Alignment.TopEnd)) {
-                RoundButton(Icon.Fire, tr("Au hasard"), { goods = null; wear(surprise(closet) { s, n -> store.purse.owns(s, n) }) })
+                RoundButton(Icon.Refresh, tr("Au hasard"), { goods = null; wear(surprise(closet) { s, n -> store.purse.owns(s, n) }) })
                 RoundButton(Icon.Undo, tr("Tout enlever"), { goods = null; wear(Outfit(0, emptyList())) })
             }
         }
@@ -295,10 +295,11 @@ private fun Tile(state: State, c: Cell, key: String, color: Int, closet: Wardrob
 ) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         FlameView(key, color, 78.dp, shape = c.outfit.shape, skin = c.outfit.skin)
-        Txt(c.name, Modifier.padding(top = 2.dp), Type.tinyBold, if (c.on) pal.strong else pal.text, lines = 1)
+        Txt(c.name, Modifier.padding(top = 7.dp), Type.tinyBold, if (c.on) pal.strong else pal.text, lines = 1)
+        if (c.goods is Goods.Pack) Box(Modifier.padding(top = 3.dp).heightIn(min = 22.dp), Alignment.Center) { if (c.owned) Dim(tr("À toi"), style = Type.tiny) else Price(c.goods, state, Modifier) }
         c.level?.let { closet.rarities.getOrNull(it) }?.let { (name, ink) -> Txt(td(name), style = Type.tiny, color = readable(ink, pal.light), lines = 1) }
     }
-    if (c.goods != null && !c.owned) Price(c.goods, state, Modifier.align(Alignment.TopEnd).padding(5.dp))
+    if (c.goods is Goods.Item && !c.owned) Price(c.goods, state, Modifier.align(Alignment.TopEnd).padding(5.dp))
 }
 
 /** Ce qu'il reste à payer, ou l'étoile d'un objet de saison. */

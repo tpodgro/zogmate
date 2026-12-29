@@ -13,6 +13,8 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.zogmate.app.Local
@@ -49,6 +51,7 @@ class ScreensTest {
     fun dress() = runBlocking {
         Local.open(ApplicationProvider.getApplicationContext())
         Closet.load(ApplicationProvider.getApplicationContext())
+        com.zogmate.app.Medals.load(ApplicationProvider.getApplicationContext())
     }
 
     private fun show(theme: String = "sombre", account: String = ACCOUNT) {
@@ -456,5 +459,139 @@ class ScreensTest {
             }
         }
         org.junit.Assert.assertTrue("$seen", seen.size >= 20)
+    }
+
+    private fun wallet(balance: Int, more: String = "", received: String = ""): String {
+        val now = System.currentTimeMillis() / 1000
+        return """{"balance":$balance,"sponsor_code":"K7QF2M","sponsored":false,"together":0,"firsts":["flame","server","friend"],"more_firsts":["call"],"days":12,"tier":"vip","today":35,"week":2,
+        "daily":{"day":${now / 86400},"voice":[true,600],"blocks":2,"share":[false,240],"game":[false,0],"crowd":[false,0],"quests":[["poke",true],["trio",false],["win",false]],"week":false},
+        "gains":[],"received":[$received],"presents":[],"sending":{"from":0,"left":300,"limit":[500,2000],"gifts":true},"play":{"limit":200,"left":150,"next":null},"stake":null,
+        "feedbacks":[{"n":1,"at":1766990000,"excerpt":"Ajouter un thème vert","status":"accepted","gains":[[1766990000,50]]}],
+        "season":{"n":4,"ends":${now + 40 * 86400},"stars":37,"weekly":[["days",2,3,false],["blocks",5,8,false],["challenges",6,6,true]],
+        "rewards":[{"stars":15,"amount":50,"got":true},{"stars":30,"item":[33,3],"got":true},{"stars":45,"item":[3,37],"got":false},{"stars":60,"amount":100,"got":false},{"stars":75,"item":[7,23],"got":false}]}$more}"""
+    }
+
+    /** Une réponse du registre. */
+    private fun registry(action: String, state: String, owned: String = "[[3,5]]", extra: String = "") = rule.runOnIdle {
+        store.handle(com.zogmate.core.json.parseToJsonElement(
+            """{"on":"sparks","action":$action,"answer":{"state":$state,"receipt":{"body":"moi","signature":"s$extra"},"ticket":null},"owned":{"identity":"${FakeEngine.ME}","all":false,"items":$owned,"since":20300}}""",
+        ) as kotlinx.serialization.json.JsonObject)
+    }
+    private fun asked(what: String) = synchronized(engine.asked) { engine.asked.filter { it.first == "sparks" }.map { it.second.toString() } }.count { what in it }
+
+    @Test
+    fun sparks() {
+        show()
+        rule.runOnIdle { store.party() }
+        settle()
+        registry("\"open\"", wallet(1240))
+        settle()
+        tap("Toi")
+        settle()
+        picture("90-toi")
+        rule.onAllNodesWithText("Sparks").onLast().performScrollTo().performClick()
+        settle()
+        picture("91-sparks")
+        rule.onNodeWithText("Une seule fois").performScrollTo()
+        picture("92-sparks-une-fois")
+        rule.onNodeWithText("Envoyer des Sparks").performScrollTo().performClick()
+        settle()
+        tap("Camille")
+        rule.onNodeWithText("Combien").performTextInput("50")
+        settle()
+        picture("93-envoyer")
+        tap("Envoyer")
+        settle()
+        tap("Confirmer")
+        settle()
+        org.junit.Assert.assertEquals(1, asked("\"send\":{\"to\":\"aa11\",\"amount\":50}"))
+        registry("""{"send":{"to":"aa11","amount":50}}""", wallet(1190))
+        settle()
+        rule.onNodeWithText("50 Sparks envoyés à Camille.").assertExists()
+        picture("94-envoye")
+        tap("Fermer")
+        // Un don reçu s'annonce une seule fois.
+        val gift = """{"n":1,"at":${System.currentTimeMillis() / 1000},"from":"aa11","amount":20}"""
+        repeat(2) { registry("\"open\"", wallet(1210, received = gift)) }
+        settle()
+        picture("95-gain")
+        org.junit.Assert.assertEquals(listOf(20 to "cadeau de Camille"), store.now.toasts.single { it.gains.isNotEmpty() }.gains)
+    }
+
+    @Test
+    fun wardrobe() {
+        show()
+        rule.runOnIdle { store.party() }
+        settle()
+        registry("\"open\"", wallet(900))
+        tap("Toi")
+        settle()
+        rule.onNodeWithText("Ta flamme").performScrollTo().performClick()
+        settle()
+        picture("96-atelier-couleur")
+        // Les familles, puis les objets.
+        fun reveal(list: Int, wanted: String) {
+            rule.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction())[list].performScrollToNode(androidx.compose.ui.test.hasText(wanted))
+            tap(wanted)
+            settle()
+        }
+        reveal(0, "Chapeau")
+        val hat = com.zogmate.model.Shop.name(com.zogmate.model.Goods.Item(3, 7))
+        reveal(1, hat)
+        picture("97-atelier-essai")
+        // Essayer n'est pas porter.
+        org.junit.Assert.assertEquals(0, store.now.account.skin.getOrNull(3) ?: 0)
+        tap("Débloquer l'objet")
+        settle()
+        org.junit.Assert.assertEquals(1, asked("\"buy\":[3,7]"))
+        registry("""{"buy":[3,7]}""", wallet(100), "[[3,7],[3,5]]", "2")
+        settle()
+        // Acheté, il est porté.
+        org.junit.Assert.assertEquals(7, store.now.account.skin.getOrNull(3))
+        rule.onNodeWithContentDescription("Offrir").performClick()
+        settle()
+        picture("98-offrir")
+        tap("Annuler")
+        settle()
+        reveal(0, "Packs")
+        images()
+        picture("99-packs")
+    }
+
+    @Test
+    fun stakes() {
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
+        rule.runOnIdle { store.party() }
+        settle()
+        registry("\"open\"", wallet(5000))
+        says("""{"Games":[]}""")
+        fun felt(t: String, cash: Int) = """{"Poker":[${t.removePrefix("{\"Table\":").dropLast(1)},{"house":{"rebuy":2,"cash":$cash},"level":1,"entries":[1,1,1],"rebuy":"No","last_call":false,"may_show":false,"coming":[0,0,0],"leaving":false,"brought":0,"hand":0,"nets":[]}]}"""
+        says(felt(table("Poker", """{"stake":50,"seconds":30,"level":4}""", "\"Waiting\"", 3), 0))
+        images()
+        picture("55-poker-mise")
+        rule.onNodeWithText("Miser 50 Sparks").performScrollTo().performClick()
+        org.junit.Assert.assertEquals(1, asked("\"stake\":{\"table\":\"poker\",\"amount\":50}"))
+        says(felt(table("Poker", """{"stake":0,"seconds":30,"level":4}""", "\"Waiting\"", 3), 2))
+        registry("\"open\"", wallet(5000))
+        images()
+        picture("56-poker-cashgame")
+    }
+
+    @Test
+    fun pokes() {
+        show()
+        rule.runOnIdle { store.party() }
+        settle()
+        registry("\"open\"", wallet(900))
+        rule.onAllNodesWithText("Léa").onFirst().performClick()
+        settle()
+        rule.onNodeWithText("Poker").performScrollTo().performClick()
+        settle()
+        picture("57-poke")
+        tap("Tremblote")
+        settle()
+        tap("Envoyer")
+        rule.waitForIdle()
+        org.junit.Assert.assertTrue(engine.sent("PokeWith").single().toString().contains("\"style\":1"))
     }
 }

@@ -36,6 +36,9 @@ class FakeEngine(account: String = "{}") : Engine {
             "answer" -> JsonPrimitive("appel:aa11@10.0.0.2:9986")
             "expand", "plain" -> args.jsonObject["text"] ?: JsonNull
             "blocks" -> buildJsonArray { addJsonObject { put("kind", "text"); put("text", args.jsonObject["text"].text()) } }
+            "sparks_catalogue" -> CATALOGUE
+            // Tout ce que portent les gens de ces essais est prouvé, sauf pour moi.
+            "sparks_check" -> json.parseToJsonElement("""{"identity":"x","all":${args.jsonObject["body"].text() != "moi"},"items":[[3,5]],"since":20300}""")
             else -> JsonNull
         }
     }
@@ -56,6 +59,7 @@ class FakeEngine(account: String = "{}") : Engine {
     fun sent(kind: String) = synchronized(asked) { asked.filter { it.first == "send" }.mapNotNull { (it.second as? JsonObject)?.get(kind) } }
 
     companion object {
+        private val CATALOGUE = json.parseToJsonElement(FakeEngine::class.java.getResource("/boutique.json")!!.readText())
         const val LOUNGE = "127.0.0.1:9986"
         const val ME = "7a1b2c3d4e5f60718293a4b5c6d7e8f9"
     }
@@ -88,6 +92,8 @@ fun Store.party() {
     )
     says("""{"Extras":{"tag":"K7QF2","banner":null,"channels":[{"id":3,"text_only":true,"banner":null}]}}""")
     says("""{"Skins":[["${id(1)}",[0,0,3,0,0,0,0,0,0,0]],["${id(2)}",[0,0,0,4,0,0,0,0,0,0]],["${id(6)}",[0,0,0,0,0,2,0,0,2,0]]]}""")
+    val proofs = (1..6).joinToString { """{"identity":"${id(it)}","body":"tout","signature":"s"}""" }
+    says("""{"Receipts":[$proofs]}""")
     says("\"Described\"")
     val at = 1767000000L
     var n = 10
