@@ -1,5 +1,5 @@
 //! Client automatique pour les démonstrations et les tests manuels :
-//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3] [--play] [--bold] [--stake] [--cheer] [--host draw|poker|refuge [--seats N]]`
+//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3] [--play] [--bold] [--stake] [--cheer] [--host draw|poker|refuge|wolves [--seats N]]`
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -14,6 +14,7 @@ use zogmate_proto::games::{
 use zogmate_proto::refuge::{
     BREATH, NOTICE, Place, RefugeAct, RefugePhase, RefugeView, SPEED, Steps,
 };
+use zogmate_proto::wolves::{WolvesView, robot};
 use zogmate_proto::{ChatTarget, ClientMsg, ServerMsg};
 use zogmate_registre::http::Answer;
 use zogmate_registre::signed::{Action, Request};
@@ -258,6 +259,7 @@ fn main() {
                 let kind = match value("--host").as_deref() {
                     Some("poker") => Kind::Poker,
                     Some("refuge") => Kind::Refuge,
+                    Some("wolves") => Kind::Wolves,
                     _ => Kind::Draw,
                 };
                 if !open {
@@ -280,6 +282,9 @@ fn main() {
                 play(&s, &t, seats, flag("--bold"));
                 if let Stage::Refuge(v) = &t.stage {
                     println!("{:?} : {} sur {}, {:?}", v.phase, v.done, v.total, v.ending);
+                }
+                if let (Stage::Wolves(v), Some(seat)) = (&t.stage, t.me) {
+                    prowl(&s, v, seat, t.seats.len());
                 }
                 night = match (night.take(), &t.stage) {
                     (before, Stage::Refuge(v)) => {
@@ -486,6 +491,25 @@ fn play(s: &Session, t: &Table, seats: usize, bold: bool) {
         }
         _ => {}
     }
+}
+
+/// Au village : il fait ce que ferait un joueur, après y avoir pensé un moment.
+fn prowl(s: &Session, v: &WolvesView, me: u8, seats: usize) {
+    let mut seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos() as usize / 1000 + usize::from(me));
+    let dice = |n: usize| {
+        seed = seed.wrapping_mul(7919).wrapping_add(4517);
+        (seed >> 7) % n
+    };
+    let Some(act) = robot(v, me, seats, dice) else {
+        return;
+    };
+    let to = s.sender();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500 + u64::from(me) * 350));
+        let _ = to.send(Command::Send(ClientMsg::Game(Act::Wolves(act))));
+    });
 }
 
 /// Une nuit au refuge : il va de corvée en corvée, ou souffle qui passe.

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use zogmate_proto::games::{CHEER_EVERY, CHEER_SHOWN, CHEERS, Stage, Table};
 use zogmate_proto::refuge::RefugePhase;
 use zogmate_proto::rights;
+use zogmate_proto::wolves::WolfPhase;
 
 const EVERY: Duration = Duration::from_millis(CHEER_EVERY);
 const SHOWN: Duration = Duration::from_millis(CHEER_SHOWN);
@@ -60,7 +61,12 @@ pub fn allowed(v: &ServerView) -> bool {
 
 /// Une réaction en pleine nuit dirait qui est là, et un éteint se tairait mal :
 /// au refuge, on ne réagit qu'en réunion, entre vivants, ou une fois le jour levé.
+/// Au village, on ne réagit que le jour, entre vivants.
 pub fn fair(t: &Table) -> bool {
+    if let Stage::Wolves(w) = &t.stage {
+        let alive = t.me.is_some_and(|m| !w.dead.contains(&m));
+        return w.phase == WolfPhase::Over || !w.phase.is_night() && alive;
+    }
     let Stage::Refuge(r) = &t.stage else {
         return true;
     };

@@ -1,12 +1,14 @@
 //! Les règles des jeux, sans réseau : [`holdem`] pour le poker, [`sketch`] pour
-//! le dessin à deviner, [`refuge`] pour « Qui a soufflé ? » et [`chart`] pour sa
-//! carte. [`robots`] y joue seul, pour le mode test. `state/table.rs` les relie aux personnes d'un canal.
+//! le dessin à deviner, [`refuge`] pour « Qui a soufflé ? », [`chart`] pour sa
+//! carte et [`wolves`] pour « Loup-garou ». [`robots`] y joue seul, pour le mode test.
+//! `state/table.rs` les relie aux personnes d'un canal.
 
 pub mod chart;
 pub mod holdem;
 pub mod refuge;
 pub mod robots;
 pub mod sketch;
+pub mod wolves;
 
 /// Un nombre au hasard sous `n`, sans préférence. Le hasard vient du système :
 /// personne ne peut prévoir les cartes.

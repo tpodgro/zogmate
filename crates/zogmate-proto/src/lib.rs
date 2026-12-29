@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 42;
+pub const PROTOCOL_VERSION: u32 = 43;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -38,7 +38,8 @@ pub const PROTOCOL_VERSION: u32 = 42;
 /// qu'on ne voit pas ; la 37 qui déplace quelqu'un ou le rend muet ; la 38 la limite
 /// de pokes ; la 39 la pause des jeux ; la 40 les partages d'écran montrés à tout le serveur, ou
 /// seulement à son canal ; la 41 les bannissements d'un canal, et leur durée à la seconde près ;
-/// la 42 le mode test des jeux, avec des robots, et les cartes de « Qui a soufflé ? ».
+/// la 42 le mode test des jeux, avec des robots, et les cartes de « Qui a soufflé ? » ;
+/// la 43 le jeu « Loup-garou ».
 /// Le serveur n'envoie à un client que ce qu'il comprend, et un client
 /// refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
@@ -120,6 +121,7 @@ pub mod skin;
 pub mod sparks;
 pub mod syntax;
 pub mod voices;
+pub mod wolves;
 
 use card::{Card, CardBody};
 

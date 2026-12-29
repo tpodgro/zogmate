@@ -273,6 +273,8 @@ const V40: u32 = 40;
 const V41: u32 = 41;
 /// Les cartes de « Qui a soufflé ? », et le mode test des jeux.
 const V42: u32 = 42;
+/// Protocole du « Loup-garou ».
+const V43: u32 = 43;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -5625,7 +5627,7 @@ impl Server {
     // -----------------------------------------------------------------------
 
     fn send_to(c: &Client, msg: &ServerMsg) {
-        let older = (c.protocol < V35).then(|| Self::older_games(msg)).flatten();
+        let older = Self::older_games(msg, c.protocol);
         if c.tx.try_send(older.unwrap_or_else(|| msg.clone())).is_err() {
             tracing::warn!(client = c.info.id, "file d'envoi pleine, déconnexion");
             c.link.close(1, "connexion trop lente");

@@ -8,7 +8,7 @@ use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{
     App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, pace,
-    poker, profile, recess, refuge, sketch, sparks,
+    poker, profile, recess, refuge, sketch, sparks, village, wolves,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -22,6 +22,7 @@ use zogmate_proto::games::{
     PokerSetup, Rebuy, Said, Seat, Setup, Stage, Status, Table,
 };
 use zogmate_proto::refuge::{Place, RefugePhase, RefugeSetup, Voices};
+use zogmate_proto::wolves::WolfPhase;
 use zogmate_proto::{ClientMsg, ServerMsg};
 use zogmate_registre::pots::Fate;
 use zogmate_registre::signed::Action;
@@ -83,6 +84,8 @@ pub struct Play {
     length: Option<String>,
     /// Où l'on en est au refuge.
     pub(super) night: refuge::Night,
+    /// Qui je m'apprête à désigner au village.
+    pub(super) village: wolves::Village,
     wager: Option<Wager>,
     /// Le reste de la table de poker : recaves, cashgame.
     pub(super) felt: Felt,
@@ -285,6 +288,7 @@ pub fn name(kind: Kind) -> &'static str {
         // Le même mot partout ; « Poker » quelqu'un, lui, se traduit.
         Kind::Poker => "Poker",
         Kind::Refuge => tr("Qui a soufflé ?"),
+        Kind::Wolves => tr("Loup-garou"),
     }
 }
 
@@ -293,6 +297,7 @@ pub fn icon(kind: Kind) -> &'static str {
         Kind::Draw => icons::BRUSH,
         Kind::Poker => icons::CARDS,
         Kind::Refuge => icons::MOON,
+        Kind::Wolves => icons::PAW,
     }
 }
 
@@ -307,6 +312,9 @@ fn pitch(kind: Kind) -> &'static str {
         Kind::Refuge => {
             tr("Un Souffleur se cache parmi les flammes et les éteint, une à une : démasquez-le.")
         }
+        Kind::Wolves => {
+            tr("La nuit, les Loups-garous dévorent quelqu'un. Le jour, le village débat et vote.")
+        }
     }
 }
 
@@ -315,6 +323,7 @@ fn art(p: &egui::Painter, rect: Rect, kind: Kind, place: Place) {
     match kind {
         Kind::Poker => poker::art(p, rect),
         Kind::Refuge => refuge::art(p, rect, place),
+        Kind::Wolves => village::art(p, rect),
         Kind::Draw => {
             let p = &p.with_clip_rect(rect.intersect(p.clip_rect()));
             let dark = pal().dark;
@@ -380,6 +389,7 @@ impl App {
     /// Les jeux que ce serveur connaît.
     fn known_games(&self) -> &'static [Kind] {
         match &self.view {
+            Some(v) if v.protocol >= 43 => &[Kind::Draw, Kind::Poker, Kind::Refuge, Kind::Wolves],
             Some(v) if v.protocol >= 35 => &[Kind::Draw, Kind::Poker, Kind::Refuge],
             _ => &[Kind::Draw, Kind::Poker],
         }
@@ -423,6 +433,7 @@ impl App {
                 && match &t.stage {
                     Stage::Waiting | Stage::Over(_) => false,
                     Stage::Refuge(r) => r.phase != RefugePhase::Over,
+                    Stage::Wolves(w) => w.phase != WolfPhase::Over,
                     _ => true,
                 }
         })
@@ -435,6 +446,7 @@ impl App {
                 order.len() > 1 && t.me.is_some() && order.first().copied() == t.me
             }
             Stage::Refuge(r) => cues::won(r, t.me),
+            Stage::Wolves(w) => t.me.is_some_and(|m| w.winners.contains(&m)),
             _ => false,
         })
     }
@@ -566,6 +578,7 @@ impl App {
             play.cave = None;
             (play.rules, play.caving) = (false, false);
             play.night = refuge::Night::default();
+            play.village = wolves::Village::default();
         }
         if before.is_none() {
             play.shown = seated;
@@ -648,6 +661,28 @@ impl App {
                     news = told.or(news);
                 }
             }
+            (Stage::Wolves(now), then) => {
+                let then = match then {
+                    Some(Stage::Wolves(w)) => Some(&**w),
+                    _ => None,
+                };
+                if let Some(sound) = wolves::turn(now, then) {
+                    call = Some(sound);
+                    let told = match now.phase {
+                        WolfPhase::Roles if seated => Some((Sound::GameTurn, wolves::state(now))),
+                        WolfPhase::Over => {
+                            let text = tf!("Partie terminée : {}", name(kind));
+                            Some((Sound::GameOver, text))
+                        }
+                        _ if now.may => {
+                            let text = tf!("{} : à toi de jouer", name(kind));
+                            Some((Sound::GameTurn, text))
+                        }
+                        _ => None,
+                    };
+                    news = told.or(news);
+                }
+            }
             (Stage::Over(_), Some(Stage::Draw(_) | Stage::Poker(_))) => {
                 call = Some(Sound::GameOver);
                 let text = tf!("Partie terminée : {}", name(kind));
@@ -670,6 +705,7 @@ impl App {
                 seated && matches!(r.phase, RefugePhase::Roles | RefugePhase::Meeting),
                 false,
             ),
+            Stage::Wolves(w) => (w.may, false),
             _ => (false, false),
         };
         let waiting = table.stage == Stage::Waiting && !seated;
@@ -849,6 +885,11 @@ impl App {
                     let inside = egui::UiBuilder::new().id_salt("refuge").max_rect(room);
                     self.ui_refuge(&mut ui.new_child(inside), &table, r, &seats);
                 }
+                Stage::Wolves(w) => {
+                    let room = self.ui_drill(ui, room, &table, &seats);
+                    let inside = egui::UiBuilder::new().id_salt("village").max_rect(room);
+                    self.ui_wolves(&mut ui.new_child(inside), &table, w, &seats);
+                }
             }
             self.play.cheers.show(ui, room, &seats);
             if kind_of_poker(&table) {
@@ -930,7 +971,11 @@ impl App {
                 None,
                 false,
             );
-            let over = matches!(&t.stage, Stage::Refuge(r) if r.phase == RefugePhase::Over);
+            let over = match &t.stage {
+                Stage::Refuge(r) => r.phase == RefugePhase::Over,
+                Stage::Wolves(w) => w.phase == WolfPhase::Over,
+                _ => false,
+            };
             if t.stage == Stage::Waiting || over {
                 if r.clicked() {
                     self.act(Act::Leave);
@@ -1002,6 +1047,7 @@ impl App {
             }
             Stage::Poker(v) => poker::blinds(v, v.raise_in.saturating_sub(self.play.age())),
             Stage::Refuge(r) => refuge::state(r),
+            Stage::Wolves(w) => wolves::state(w),
         };
         let drawing = match &t.stage {
             Stage::Draw(d) if d.phase == DrawPhase::Drawing => Some(d),
@@ -1128,12 +1174,16 @@ impl App {
                     Setup::Draw(d) => self.ui_draw_setup(ui, d.clone()),
                     Setup::Poker(s) => self.ui_poker_setup(ui, s.clone(), t),
                     Setup::Refuge(s) => self.ui_refuge_setup(ui, s.clone(), t),
+                    Setup::Wolves(s) => self.ui_wolves_setup(ui, s.clone(), t),
                 }
             } else {
                 ui_summary(ui, t, self.play.felt.house);
             }
             if kind == Kind::Refuge {
                 refuge::ui_rules(ui, refuge::place_of(&t.setup));
+            }
+            if kind == Kind::Wolves {
+                wolves::ui_rules(ui);
             }
             ui.add_space(16.0);
         });
@@ -1944,6 +1994,16 @@ fn ui_summary(ui: &mut egui::Ui, t: &Table, house: House) {
             tags.push(tf!("Souffleurs : {}", blowers));
             tags.push(tf!("{} corvées chacun", s.chores_each()));
             tags.push(tf!("{} s pour voter", s.talk));
+        }
+        Setup::Wolves(s) => {
+            form::note(ui, &wolves::cast_text(s, t.seats.len()));
+            if s.mayor {
+                tags.push(tr("Avec un maire").to_string());
+            }
+            if !s.reveal {
+                tags.push(tr("Rôles secrets").to_string());
+            }
+            tags.push(tf!("{} de débat", games::turn_label(s.talk)));
         }
     }
     ui.add_space(6.0);

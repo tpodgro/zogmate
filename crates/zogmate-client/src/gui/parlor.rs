@@ -226,6 +226,7 @@ impl<T: Send + 'static> Slot<T> {
 struct Store {
     kit: Slot<Kit>,
     /// Un lieu en petit, sur la carte de son jeu.
+    /// Et les images du village.
     small: HashMap<&'static str, Slot<TextureHandle>>,
     /// Les cartes du refuge, en entier, et les fonds des mini-jeux.
     whole: HashMap<&'static str, Slot<TextureHandle>>,
@@ -257,6 +258,8 @@ pub fn leave(ctx: &egui::Context) {
         s.kit = Slot::Empty;
         s.whole.clear();
         s.things = Slot::Empty;
+        s.small
+            .retain(|name, _| !name.starts_with("village-") || name.contains("mini"));
     }
 }
 
@@ -315,7 +318,23 @@ fn whole(ctx: &egui::Context, name: &str) -> Option<TextureHandle> {
     let one = picture(name)?;
     let size = [one.width() as usize, one.height() as usize];
     let image = egui::ColorImage::from_rgba_unmultiplied(size, &one);
-    Some(ctx.load_texture(name, image, egui::TextureOptions::LINEAR))
+    // Les cartes du village se voient aussi bien plus petites que leur dessin.
+    let shrunk = ["roles", "tetes", "tombe", "lune"];
+    let mipmap_mode =
+        (shrunk.iter().any(|n| name.contains(n))).then_some(egui::TextureFilter::Linear);
+    let fine = egui::TextureOptions {
+        mipmap_mode,
+        ..egui::TextureOptions::LINEAR
+    };
+    Some(ctx.load_texture(name, image, fine))
+}
+
+/// Une image du jeu, une fois prête.
+pub fn image(ctx: &egui::Context, name: &'static str) -> Option<Arc<TextureHandle>> {
+    let store = store(ctx);
+    let mut s = store.lock().ok()?;
+    let slot = s.small.entry(name).or_insert(Slot::Empty);
+    slot.get(ctx, move |ctx| whole(ctx, name))
 }
 
 fn whole_once(ctx: &egui::Context, name: &'static str) -> Option<Arc<TextureHandle>> {
@@ -403,16 +422,19 @@ pub fn things(ctx: &egui::Context) -> Option<Arc<Things>> {
 
 /// Un lieu en petit (`salle-mini.webp`), qui remplit ce cadre aux coins ronds.
 pub fn backdrop(p: &egui::Painter, rect: Rect, round: f32, name: &'static str) {
-    let store = store(p.ctx());
-    let Ok(mut s) = store.lock() else { return };
-    let slot = s.small.entry(name).or_insert(Slot::Empty);
-    let small = slot.get(p.ctx(), move |ctx| whole(ctx, name));
-    let Some(small) = small else { return };
+    cover(p, rect, round, name, Color32::from_gray(170));
+}
+
+/// Une image qui remplit ce cadre sans se déformer, teintée.
+pub fn cover(p: &egui::Painter, rect: Rect, round: f32, name: &'static str, tint: Color32) {
+    let Some(small) = image(p.ctx(), name) else {
+        return;
+    };
     let size = small.size_vec2();
     let shown = rect.height() / rect.width() * size.x / size.y;
     let (w, h) = (1f32.min(1.0 / shown), 1f32.min(shown));
     let uv = Rect::from_center_size(pos2(0.5, 0.5), vec2(w, h));
-    let shape = egui::epaint::RectShape::filled(rect, round, Color32::from_gray(170));
+    let shape = egui::epaint::RectShape::filled(rect, round, tint);
     p.add(shape.with_texture(small.id(), uv));
 }
 

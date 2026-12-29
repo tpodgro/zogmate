@@ -158,6 +158,7 @@ pub fn of(kind: Kind) -> &'static Style {
         Kind::Draw => "Draw",
         Kind::Poker => "Poker",
         Kind::Refuge => "Refuge",
+        Kind::Wolves => "Wolves",
     };
     &all()[name]
 }

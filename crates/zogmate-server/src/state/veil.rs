@@ -310,12 +310,7 @@ impl Server {
         let kept = out
             .iter()
             .filter_map(|m| veil.sift(st, m).map(Cow::into_owned))
-            .map(
-                |m| match (c.protocol < super::V35).then(|| Self::older_games(&m)) {
-                    Some(Some(older)) => older,
-                    _ => m,
-                },
-            )
+            .map(|m| Self::older_games(&m, c.protocol).unwrap_or(m))
             .collect();
         c.veil.replace(veil);
         kept
