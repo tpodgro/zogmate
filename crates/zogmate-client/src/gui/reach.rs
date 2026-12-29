@@ -5,6 +5,7 @@
 //! auteur dans la liste : les autres n'en connaissent que le pseudo, jamais le
 //! canal. Depuis un canal fermé, on part toujours de « Mon canal ».
 
+use super::alerts::Go;
 use super::flame::Mood;
 use super::i18n::tr;
 use super::look::{self, Stir};
@@ -202,7 +203,7 @@ impl App {
             sharing.reach = now;
             if shut {
                 let text = tr("Ce canal est fermé : ton partage ne se voit plus que d'ici.");
-                self.toast(text, false);
+                self.toast_to(text, false, Go::Chat);
             }
         }
     }

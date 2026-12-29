@@ -451,7 +451,7 @@ impl App {
             return;
         }
         if self.play.table.as_ref().is_some_and(|t| t.me.is_some()) {
-            self.toast(tr("Quitte d'abord ta partie."), true);
+            self.toast_to(tr("Quitte d'abord ta partie."), true, Go::Game);
             return;
         }
         self.play.asked = Some(channel);
@@ -2009,9 +2009,10 @@ impl App {
             Fate::Lost => self.play.settle(),
             Fate::Refunded => {
                 self.play.settle();
-                self.toast(
+                self.toast_to(
                     tr("Les mises ont été rendues : chacun retrouve ses Sparks."),
                     false,
+                    Go::Sparks,
                 );
             }
         }

@@ -371,7 +371,11 @@ complémentaires* puis *Exécuter quand même*.
   dessus dans Réglages, Mon profil, puis « Offrir ». C'est un achat de plus, avec tes
   Sparks ; ce que tu as déjà reste à toi. Chaque **saison** dure treize semaines : les défis du jour et de la
   semaine y donnent des étoiles, et douze paliers donnent des Sparks et des objets, dont
-  deux qu'on ne trouve que là. C'est gratuit, et les récompenses arrivent toutes seules.
+  deux qu'on ne trouve que là. Une fois le dernier passé, quinze étoiles de plus valent
+  30 Sparks, jusqu'à la fin. C'est gratuit, et les récompenses arrivent toutes seules.
+  La **vitrine du jour**, dans Réglages, Mon profil, montre six objets à −30 %, les mêmes
+  pour tout le monde. Un objet qui te plaît se met dans ta **liste d'envies** (six au plus) :
+  les personnes de ton serveur la voient sur ton profil et peuvent te l'offrir.
   On peut aussi miser des Sparks au poker : celui
   qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
@@ -425,7 +429,9 @@ complémentaires* puis *Exécuter quand même*.
   qu'elle annonce, et on choisit lesquelles au même endroit (aussi : arrivées, partages
   d'écran, messages des canaux). Elles s'affichent sur le bureau, en bas à droite de
   l'écran, que Zogmate soit devant ou réduit (sous Linux : seulement réduit ou en
-  arrière-plan). Pour en enlever une, fais-la glisser hors de l'écran ; ce que tu as manqué revient quand tu rouvres Zogmate.
+  arrière-plan). Les autres messages du coin mènent aussi à leur élément (gains et défis,
+  fichier enregistré, amis, réglages), et un message écrit au-dessus d'une flamme du lobby
+  s'ouvre dans le tchat. Pour en enlever une, fais-la glisser hors de l'écran ; ce que tu as manqué revient quand tu rouvres Zogmate.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour

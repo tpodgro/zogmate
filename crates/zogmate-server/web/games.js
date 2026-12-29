@@ -52,7 +52,7 @@ const mayWatchGame = (id) => S.protocol >= 46 && id !== myChannel() && !!gameIn(
 function showGame() { G.shown = true; if (phone()) { showTree(false); setNav(true); } renderGame(); }
 function watchGame(id) {
   if (G.far && G.table && G.table.channel === id) return showGame();
-  if (G.table && G.table.me !== null) return toast(tr("Quitte d'abord ta partie."), { error: true });
+  if (G.table && G.table.me !== null) return toast(tr("Quitte d'abord ta partie."), { error: true, go: openGames });
   G.asked = id; send({ WatchGame: id });
 }
 function unwatchGame() { G.asked = null; send({ WatchGame: null }); hideGame(); }
@@ -438,7 +438,7 @@ function tellRecess() {
   if (now.paused && !old.paused) tell(pausedText(now.paused));
   else if (!now.paused && old.paused) { beep('gameturn'); tell(tr('La partie reprend')); }
   else if (now.ballot && !old.ballot && now.ballot.mine === null) { beep('gameturn'); tell(ballotText(now.ballot)); }
-  else if (!now.ballot && old.ballot) toast(old.ballot.pause ? tr('La pause est refusée : la partie continue.') : tr('La reprise est refusée : la pause continue.'));
+  else if (!now.ballot && old.ballot) toast(old.ballot.pause ? tr('La pause est refusée : la partie continue.') : tr('La reprise est refusée : la pause continue.'), { go: openGames });
 }
 // L'écran de pause cache le jeu : personne n'étudie son dessin ni ses cartes pendant ce temps.
 function renderRecess() {

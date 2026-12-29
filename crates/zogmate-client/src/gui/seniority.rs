@@ -3,6 +3,7 @@
 //! personne ne peut se vieillir. Les badges s'en déduisent, avec la même liste
 //! que le client web (`assets/badges.json`).
 
+use super::alerts::Go;
 use super::cards::MONTHS;
 use super::i18n::tr;
 use super::theme::{self, pal};
@@ -190,7 +191,7 @@ impl App {
         if let Some(badge) = badge.filter(|_| got > seen && known) {
             let name = word(&badge.nom);
             let text = tf!("Nouveau badge : {}. {}.", name, member(since, now));
-            self.toast(text, false);
+            self.toast_to(text, false, Go::Settings(super::prefs::PROFILE));
         }
     }
 

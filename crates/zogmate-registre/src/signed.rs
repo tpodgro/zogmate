@@ -73,6 +73,19 @@ pub enum Action {
         to: String,
         pack: u8,
     },
+    /// Achète un objet, pour moi ou pour quelqu'un, sans payer plus que `price` :
+    /// à minuit la vitrine change, et le prix affiché n'est peut-être plus le bon.
+    Deal {
+        item: Item,
+        price: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
+    /// Met un objet dans ma liste d'envies, ou l'en retire.
+    Wish {
+        item: Item,
+        on: bool,
+    },
     /// Choisit ce que je peux donner en un jour.
     SendLimit(u32),
     /// Choisit ce que je peux perdre au jeu en un jour. Rien : pas de limite.
@@ -231,6 +244,9 @@ pub struct Unlocked {
     /// Rien : pas de compte, ou un registre d'avant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
+    /// Ma liste d'envies : on la voit pour savoir quoi m'offrir.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wishes: Vec<Item>,
 }
 
 /// `Unlocked`, signé par le registre.

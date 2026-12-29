@@ -36,7 +36,7 @@ function micWorks() {
   const back = check.trouble;
   Object.assign(check, { trouble: null, seen: true, quiet: false });
   closeMicCard();
-  if (back) toast(tr("Ton micro marche : on t'entend."));
+  if (back) toast(tr("Ton micro marche : on t'entend."), toSettings('voice'));
   renderCheck();
 }
 // Ouvre le micro et rend la parole : à l'entrée, et dès que le micro revient.
@@ -52,7 +52,7 @@ async function micLost() {
   stopMic();
   const state = await micPermission();
   log('micro perdu, autorisation :', state || 'inconnue');
-  if (state !== 'denied' && state !== 'prompt') toast(tr('Le micro a été débranché. Recherche d\'un autre micro…'), { error: true });
+  if (state !== 'denied' && state !== 'prompt') toast(tr('Le micro a été débranché. Recherche d\'un autre micro…'), { error: true, ...toSettings('voice') });
   setTimeout(async () => {
     if (S.closing || mic) return;
     if (!(await startMic())) { S.muted = true; pushState(); }
@@ -88,7 +88,7 @@ for (const kind of ['pointerdown', 'pointerup', 'keydown']) addEventListener(kin
 async function testSound() {
   try { await startAudio(); } catch (e) { log('son :', e); }
   renderCheck();
-  if (soundBlocked()) return toast(tr('Le navigateur bloque encore le son. Vérifie que cet onglet n\'est pas en sourdine, puis recharge la page.'), { error: true });
+  if (soundBlocked()) return toast(tr('Le navigateur bloque encore le son. Vérifie que cet onglet n\'est pas en sourdine, puis recharge la page.'), { error: true, ...toSettings('voice') });
   const now = audio.currentTime;
   for (const [i, hz] of [523.25, 783.99].entries()) {
     const tone = new OscillatorNode(audio, { frequency: hz }), vol = new GainNode(audio, { gain: 0 });
