@@ -139,16 +139,16 @@ nouvelle note, réponds comme ci-dessus.
 **What's new in this version**
 
 > THE SEASON IS OPEN until March 28: daily and weekly challenges earn stars that unlock Sparks and exclusive items. Free, nothing to buy.
-> SCREEN SHARING: choose who can watch, the whole server or only your channel, and change it without stopping the share.
+> EXCLUDE OR BAN: "Exclude" takes someone out of a channel once. "Ban", from a channel or the server, lasts as long as you choose, from seconds to forever.
+> CHANNEL PASSWORD: no need to type it again after a dropped connection.
+> PRIVATE MESSAGES: from a private channel you can write to anyone, and they can answer.
+> BOTS answer in every channel, and everyone can write to them.
+> SOUND: turning the sound off also mutes your microphone, which comes back as it was.
+> VOICE ALERTS no longer play a beep on top of the voice.
+> DESKTOP SHORTCUT: added on Windows 11, and removed when you uninstall.
+> SCREEN SHARING: choose who can watch, the whole server or only your channel.
 > GAMES can be paused by the host, or by a vote of the players.
-> LOBBY: private messages and pokes show above the sender's flame, for your eyes only.
 > POKES: the same person can poke you 5 times a minute at most, and you can pick your own limit.
-> CALLS between friends ring right away. During a call you stay on your server, muted, and come back when you hang up. Both of you need a recent version.
-> WHISPERS: a sound or a voice tells you when your whisper cannot be heard.
-> CHANNELS: the chat says who moved, kicked, banned or muted someone.
-> SERVERS you join stay in the left bar until you remove them.
-> SPARKS: choose your own daily limits for sending and playing.
-> BOTS: server admins can add their own, and a click on a bot shows its commands.
 > FIXED: Zogmate no longer freezes when Windows Explorer is stuck while an alert shows up.
 
 **Product features**
@@ -218,16 +218,16 @@ open source, team chat
 **Nouveautés de cette version**
 
 > LA SAISON EST OUVERTE jusqu'au 28 mars : les défis du jour et de la semaine donnent des étoiles, qui débloquent des Sparks et des objets exclusifs. C'est gratuit, il n'y a rien à acheter.
-> LE PARTAGE D'ÉCRAN : choisis qui le voit, tout le serveur ou ton canal seulement, et change d'avis sans le couper.
+> EXCLURE OU BANNIR : « Exclure » fait sortir d'un canal une seule fois. « Bannir », d'un canal ou du serveur, dure le temps que tu choisis, de quelques secondes à toujours.
+> LE MOT DE PASSE D'UN CANAL ne t'est plus redemandé après une coupure.
+> LES MESSAGES PRIVÉS : depuis un canal privé, tu peux écrire à tout le monde, et on peut te répondre.
+> LES BOTS répondent dans tous les canaux, et tout le monde peut leur écrire.
+> LE SON : le couper coupe aussi ton micro, qui revient ensuite comme il était.
+> LES ALERTES VOCALES ne jouent plus un bip par-dessus la voix.
+> LE RACCOURCI sur le bureau est ajouté sous Windows 11, et retiré à la désinstallation.
+> LE PARTAGE D'ÉCRAN : choisis qui le voit, tout le serveur ou ton canal seulement.
 > LES JEUX se mettent en pause, par le gérant ou par un vote des joueurs.
-> LE LOBBY : messages privés et pokes s'affichent au-dessus de la flamme de qui les envoie. Toi seul les vois.
 > LES POKES : une même personne peut te poker 5 fois par minute au plus, et tu peux choisir ta limite.
-> LES APPELS entre amis sonnent aussitôt. Pendant l'appel, tu restes sur ton serveur, micro et son coupés, et tu y reviens en raccrochant. Il faut une version récente des deux côtés.
-> LES CHUCHOTEMENTS : un son ou une voix te prévient quand on ne peut pas t'entendre.
-> LES CANAUX : le tchat dit qui a déplacé, expulsé, banni ou rendu muet quelqu'un.
-> LES SERVEURS que tu rejoins restent dans la barre de gauche jusqu'à ce que tu les retires.
-> LES SPARKS : choisis tes propres limites d'envoi et de jeu par jour.
-> LES BOTS : l'administrateur d'un serveur peut ajouter les siens, et un clic sur un bot montre ses commandes.
 > CORRIGÉ : Zogmate ne gèle plus quand l'explorateur de Windows est bloqué au moment d'une alerte.
 
 **Fonctionnalités**
