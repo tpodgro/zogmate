@@ -140,6 +140,9 @@ fn decode(text: &str) -> Vec<SocketAddr> {
 /// Essais pour déposer une entrée.
 const PUT_TRIES: u32 = 3;
 
+/// Essais pour rejoindre l'annuaire, de deux secondes chacun.
+const JOIN_TRIES: u32 = 3;
+
 /// Cherche, et recommence une fois si rien ne vient : des réponses perdues
 /// ressemblent à une entrée absente.
 async fn twice<T, F: Future<Output = Option<T>>>(find: impl Fn() -> F) -> Option<T> {
@@ -179,11 +182,16 @@ impl Directory {
         })
     }
 
+    /// Attend d'avoir rejoint l'annuaire. Si les réponses se perdent en arrivant,
+    /// on recommence. Le deuxième essai suit souvent une recherche déjà en
+    /// route, perdue elle aussi : il en faut un troisième.
     async fn ready(&self) -> Result<()> {
-        if !self.dht.bootstrapped().await {
-            bail!("annuaire injoignable (pas d'accès à Internet, ou UDP bloqué)");
+        for _ in 0..JOIN_TRIES {
+            if self.dht.bootstrapped().await {
+                return Ok(());
+            }
         }
-        Ok(())
+        bail!("annuaire injoignable (pas d'accès à Internet, ou UDP bloqué)");
     }
 
     /// Dépose une entrée. Une recherche dont toutes les réponses se perdent ne
@@ -585,6 +593,45 @@ mod tests {
             addrs
         );
         assert!(open(&derive("zogmate-chiffrement", "autre"), &sealed).is_none());
+    }
+
+    /// Des réponses perdues en arrivant ne font pas croire à un annuaire injoignable.
+    #[test]
+    fn joining_survives_lost_answers() {
+        let testnet = mainline::Testnet::new(3).unwrap();
+        let node: SocketAddr = testnet.bootstrap[0]
+            .replace("0.0.0.0", "127.0.0.1")
+            .parse()
+            .unwrap();
+        // Devant l'annuaire, un relais qui perd tout pendant la première recherche.
+        let relay = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let door = relay.local_addr().unwrap().to_string();
+        let opens = std::time::Instant::now() + Duration::from_millis(2300);
+        std::thread::spawn(move || {
+            let (mut buf, mut guest) = ([0; 2048], None);
+            loop {
+                let Ok((n, from)) = relay.recv_from(&mut buf) else {
+                    continue;
+                };
+                let to = if from == node {
+                    guest
+                } else {
+                    guest = Some(from);
+                    (std::time::Instant::now() >= opens).then_some(node)
+                };
+                if let Some(to) = to {
+                    let _ = relay.send_to(&buf[..n], to);
+                }
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let directory = Directory::start(Some(&[door])).unwrap();
+            directory.ready().await.unwrap();
+        });
     }
 
     /// Une réponse perdue ne fait pas croire à une entrée absente.
