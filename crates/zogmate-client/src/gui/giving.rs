@@ -223,6 +223,7 @@ mod tests {
             identity: String::new(),
             all: false,
             items,
+            since: None,
         }
     }
 
