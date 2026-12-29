@@ -38,6 +38,8 @@ pub struct Config {
     /// Publie l'adresse du serveur, chiffrée, dans l'annuaire décentralisé :
     /// on peut alors le rejoindre avec son nom (`Nom#CODE`) plutôt qu'une IP.
     pub announce: bool,
+    /// Se signale pour le compte des serveurs allumés (voir [`crate::census`]).
+    pub count: bool,
     /// Client web : permet de rejoindre le serveur depuis un navigateur (HTTPS).
     pub web: bool,
     /// Port TCP du client web (0 = même numéro que le port UDP).
@@ -146,6 +148,7 @@ impl Default for Config {
             twitch_lookup: true,
             stun_server: "stun.l.google.com:19302".into(),
             announce: true,
+            count: true,
             web: true,
             web_port: 0,
             web_cert: None,
@@ -179,6 +182,7 @@ const HEADER: &str = "\
 #   web_cert / web_key              certificat PEM (Let's Encrypt) pour le client web
 #   public_ip_lookup = true         affiche l'adresse publique (requête STUN)
 #   twitch_lookup = true            signale les chaînes Twitch en direct
+#   count = true                    compte ce serveur parmi ceux allumés (anonyme)
 #   history_size = 2000             messages gardés par canal
 #   backups = 7                     sauvegardes quotidiennes gardées, 0 = aucune
 #

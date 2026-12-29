@@ -356,6 +356,7 @@ impl Hosting {
                     reach: Mutex::new(None),
                     name: zogmate_server::host::announce(&cfg, &running),
                 });
+                zogmate_server::census::start(&cfg, zogmate_server::census::Place::Pc);
                 set(&state, HostState::Running(run.clone()));
                 repaint.request_repaint();
                 let reach = zogmate_server::host::open(&cfg, &running, true).await;

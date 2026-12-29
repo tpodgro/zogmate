@@ -5088,7 +5088,7 @@ function saveWhisperKey(identity, key, name) {
 // Un raccourci tient en une à trois touches : « F7 », « Control + F ».
 const MOST_KEYS = 3;
 const comboParts = (combo) => (combo ? combo.split(' + ') : []);
-const showCombo = (combo) => comboParts(combo).map((k) => ({ Control: 'Ctrl', Shift: tr('Maj'), ' ': tr('Espace'), Espace: tr('Espace') }[k] || k)).join(' + ');
+const showCombo = (combo) => comboParts(combo).map((k) => ({ Control: 'Ctrl', Shift: tr('Maj'), ' ': tr('Espace'), Espace: tr('Espace'), 'Clic molette': tr('Clic molette'), 'Souris 4': tr('Souris 4'), 'Souris 5': tr('Souris 5') }[k] || k)).join(' + ');
 const usesTalkKey = (combo) => S.settings.mode === 'ptt' && comboParts(combo).includes(S.settings.pttKey);
 // Les mêmes touches, dans n'importe quel ordre.
 const sameCombo = (a, b) => comboParts(a).sort().join() === comboParts(b).sort().join();
@@ -5110,9 +5110,11 @@ function whisperTarget(combo) {
   return S.clients.has(S.lastWhisper) ? S.lastWhisper : -1;
 }
 const whisperCombos = () => [...Object.values(S.whisperKeys).map((k) => k.key), S.settings.replyKey].filter(Boolean);
-// Champ qui retient une à trois touches tenues ensemble.
+// Champ qui retient une à trois touches tenues ensemble, boutons de souris compris
+// (`picksKey` : ils lui sont confiés tant qu'il a le focus).
 function comboInput(value, done) {
   const input = el('input');
+  input.picksKey = true;
   input.readOnly = true; input.combo = value || ''; input.value = showCombo(input.combo);
   const down = new Map();
   const set = (combo) => { input.combo = combo; input.value = showCombo(combo); };
@@ -5122,10 +5124,10 @@ function comboInput(value, done) {
     if (e.repeat) return;
     if (e.key === 'Backspace') { down.clear(); set(''); if (done) done(); return; }
     if (down.size >= MOST_KEYS) down.clear();
-    down.set(e.code, keyName(e));
+    down.set(e.code || keyName(e), keyName(e));
     set([...new Set(down.values())].join(' + '));
   };
-  input.onkeyup = (e) => { const last = down.delete(e.code) && !down.size; if (last && done) done(); };
+  input.onkeyup = (e) => { const last = down.delete(e.code || keyName(e)) && !down.size; if (last && done) done(); };
   input.onblur = () => down.clear();
   return input;
 }
@@ -5225,7 +5227,9 @@ function loudness(pcm) {
 }
 
 function onVoice(data) {
-  if (S.held || S.deafened || !audioReady || !CAN_HEAR || data.length < 8) return;
+  if (S.held || !audioReady || !CAN_HEAR || data.length < 8) return;
+  // Son coupé : plus de voix, mais toujours le partage qu'on regarde, qui a son volume.
+  if (S.deafened && !(data[7] & FLAG_SHARE)) return;
   const dv = new DataView(data.buffer, data.byteOffset);
   const sender = dv.getUint32(1, true);
   const flags = data[7];
@@ -5829,15 +5833,20 @@ $('btn-deaf').onclick = () => {
 $('btn-quit').onclick = confirmLeave;
 $('me-tag').onclick = () => { const me = S.clients.get(S.me); if (me) copy(`${me.nickname}#${tagOf(me.identity)}`, tr('Tag copié.')); };
 
-const keyName = (e) => (e.code === 'Space' ? 'Espace' : e.key.length === 1 ? e.key.toUpperCase() : e.key);
+// Boutons de souris qui peuvent servir de touche. Le clic gauche et le clic droit
+// restent à la page.
+const MOUSE_KEYS = { 1: 'Clic molette', 3: 'Souris 4', 4: 'Souris 5' };
+const keyName = (e) => (e instanceof MouseEvent ? MOUSE_KEYS[e.button] || '' : e.code === 'Space' ? 'Espace' : e.key.length === 1 ? e.key.toUpperCase() : e.key);
 const typing = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
 const setPtt = (on) => { if (on && !pttDown) needMic(); pttDown = on; $('ptt-hint').classList.toggle('down', on); $('ptt-touch').classList.toggle('down', on); };
-addEventListener('keydown', (e) => {
+const talkDown = (e) => {
   if (S.settings.mode === 'ptt' && keyName(e) === S.settings.pttKey && !e.repeat) {
-    if (!typing() || e.key.length > 1) { setPtt(true); e.preventDefault(); }
+    if (!typing() || !e.key || e.key.length > 1) { setPtt(true); e.preventDefault(); }
   }
-});
-addEventListener('keyup', (e) => { if (keyName(e) === S.settings.pttKey) setPtt(false); });
+};
+const talkUp = (e) => { if (keyName(e) === S.settings.pttKey) setPtt(false); };
+addEventListener('keydown', talkDown);
+addEventListener('keyup', talkUp);
 addEventListener('blur', () => setPtt(false));
 // Touches tenues, et raccourci en cours. Le plus long l'emporte ; relâcher une
 // de ses touches l'arrête, sans jamais passer à celui d'une autre personne.
@@ -5846,7 +5855,7 @@ let hushKey = '';
 const setHeld = (id) => { if (whisper.held !== id) { whisper.held = id; whisper.failed = false; if (id) askWhisper(id); renderVoiceStatus(); markAside(); } };
 const heldKeys = (combo) => { const names = [...keysDown.values()]; return comboParts(combo).every((k) => names.includes(k)); };
 function letGo() { if (hushKey && !heldKeys(hushKey)) { hushKey = ''; setHeld(0); } }
-addEventListener('keydown', (e) => {
+const comboDown = (e) => {
   if (e.repeat || !S.ws) return;
   const key = keyName(e);
   keysDown.set(e.code || key, key);
@@ -5860,12 +5869,26 @@ addEventListener('keydown', (e) => {
   hushKey = combo;
   setHeld(whisperTarget(combo));
   e.preventDefault();
-});
-addEventListener('keyup', (e) => {
+};
+const comboUp = (e) => {
   // Sur Mac, les touches tenues avec Commande n'annoncent pas leur relâchement.
   if (e.key === 'Meta') keysDown.clear(); else keysDown.delete(e.code || keyName(e));
   letGo();
-});
+};
+addEventListener('keydown', comboDown);
+addEventListener('keyup', comboUp);
+// Un bouton de souris vaut une touche. S'il sert, il perd son rôle habituel : revenir
+// à la page précédente quitterait le serveur, un clic molette fermerait un onglet.
+const mouseServes = (name) => [S.settings.mode === 'ptt' && S.settings.pttKey, ...whisperCombos(), ...Object.values(S.shortcuts)].some((c) => comboParts(c).includes(name));
+for (const type of ['mousedown', 'mouseup', 'auxclick']) addEventListener(type, (e) => {
+  const name = keyName(e), field = document.activeElement;
+  if (!name) return;
+  const picking = !!field && field.picksKey;
+  if (picking || mouseServes(name)) { e.preventDefault(); e.stopPropagation(); }
+  if (type === 'mousedown') { if (picking) field.onkeydown(e); else { talkDown(e); comboDown(e); } }
+  // Relâché, il l'est pour tous : le champ a pu prendre le focus entre-temps.
+  if (type === 'mouseup') { if (picking && field.onkeyup) field.onkeyup(e); talkUp(e); comboUp(e); }
+}, true);
 addEventListener('blur', () => { keysDown.clear(); letGo(); });
 // Le serveur sait ainsi qui se sert encore de son appareil (canal AFK, déconnexion).
 let activeAt = 0;

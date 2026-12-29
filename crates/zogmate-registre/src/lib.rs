@@ -11,6 +11,7 @@
 //! * `feedback` : les idées et les problèmes envoyés, et ce qu'ils deviennent.
 //! * `signed` : demandes signées par l'application, reçus signés par le registre.
 //! * `follow` : prévient l'application dès que son compte change.
+//! * `census` : combien de serveurs sont allumés, en mémoire seulement.
 //! * `http` : le service, à placer derrière un serveur web qui fournit le HTTPS.
 //!
 //! Limite connue : l'application est libre, une version modifiée peut donc
@@ -18,6 +19,7 @@
 //! plafonne les gains : tricher ne rapporte pas plus qu'un usage normal.
 
 pub mod cash;
+pub mod census;
 pub mod feedback;
 pub mod follow;
 pub mod http;

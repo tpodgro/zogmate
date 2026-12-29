@@ -138,16 +138,15 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> NEW GAME, WEREWOLF: 5 to 18 players, and the game hosts itself. At night, only the wolves hear each other.
-> WHO BLEW IT?: movement is fixed, and nobody gets pulled back anymore. Three maps, 21 mini-games, sounds everywhere and longer games.
-> TEST MODE: try Werewolf or Who Blew It? on your own, with robots.
-> WATCH A GAME from another channel without joining it. Onlookers in the channel get their own seats.
-> THROW THINGS at other players: a tomato, a banana, a rose, a bucket of water...
-> POKER: a timer you can hear when you take too long, and a more detailed hand history.
-> GIFTS: give an item or a pack with your Sparks. Sparks are earned in the app and can't be bought.
-> WORKSHOP: 147 new items and 20 packs, with a search and a rarity filter.
-> MEMBER SINCE: your profile shows how long you have been here, with badges to unlock.
-> MICROPHONE, WEBCAM, FIREWALL: if Windows said no, Zogmate shows you how to fix it.
+> SOUND OFF now only mutes voices. The stream you watch and the games stay audible, each with its own volume.
+> TRUE COLORS: your flame keeps the color you picked in the lobby. A white flame stays white, even by the fire.
+> BEARDS AND TIES: beards follow the edges of the body and show from behind, and a tie goes in front.
+> HELLFIRE TRIDENT: a new legendary item in the workshop.
+> ONLOOKERS can take a seat in the stands from another channel.
+> CHANNEL DESCRIPTIONS can be up to 10,000 characters long.
+> POKES: the bubble no longer hides the animation when the poke comes from another channel.
+> WORKSHOP: long names are shown in full.
+> IF YOU HOST A SERVER: it now reports that it is running, so we can count servers. It sends a random number, renewed at every start, and whether it runs on a PC or a VPS. Never its name or who is on it. You can turn this off with "Count this server" in the advanced hosting settings.
 > THE SEASON is open until March 28, with daily and weekly challenges.
 
 **Product features**
@@ -216,16 +215,15 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> NOUVEAU JEU, LOUP-GAROU : de 5 à 18 joueurs, et le jeu mène la partie. La nuit, seuls les loups s'entendent entre eux.
-> QUI A SOUFFLÉ ? : les déplacements sont réparés, personne n'est plus ramené en arrière. Trois cartes, 21 mini-jeux, des sons partout et des parties plus longues.
-> LE MODE TEST : essaie Loup-garou ou Qui a soufflé ? tout seul, avec des robots.
-> REGARDE UNE PARTIE depuis un autre canal, sans y entrer. Dans le canal, les spectateurs ont leur tribune.
-> LANCE DES OBJETS sur les autres joueurs : une tomate, une banane, une rose, un seau d'eau...
-> LE POKER : un timer s'entend quand tu tardes à jouer, et l'historique des mains est plus détaillé.
-> LES CADEAUX : offre un objet ou un pack avec tes Sparks. Ils se gagnent dans l'application et ne s'achètent pas.
-> L'ATELIER : 147 nouveaux objets et 20 packs, avec une recherche et un filtre par rareté.
-> L'ANCIENNETÉ : ton profil dit depuis quand tu es membre, avec des badges à débloquer.
-> MICRO, WEBCAM, PARE-FEU : si Windows a dit non, Zogmate te montre comment réparer.
+> COUPER LE SON ne fait plus taire que les voix. Le stream que tu regardes et les jeux restent audibles, avec leurs propres volumes.
+> LES COULEURS : ta flamme garde dans la scène la couleur choisie. Une flamme blanche reste blanche, même au coin du feu.
+> BARBES ET CRAVATES : les barbes suivent les bords du corps et se voient de dos, et une cravate passe devant.
+> LE TRIDENT DES ENFERS : un nouvel outil légendaire à l'atelier.
+> LES SPECTATEURS peuvent s'asseoir à la tribune depuis un autre canal.
+> LA DESCRIPTION D'UN CANAL peut faire jusqu'à 10 000 caractères.
+> LES POKES : la bulle ne cache plus l'animation quand le poke vient d'un autre canal.
+> L'ATELIER : les noms longs s'affichent en entier.
+> SI TU HÉBERGES UN SERVEUR : il signale maintenant qu'il est allumé, pour compter les serveurs. Il envoie un numéro au hasard, refait à chaque démarrage, et s'il est sur un PC ou un VPS. Jamais son nom ni qui s'y trouve. Pour couper : « Compter ce serveur » dans les réglages avancés de l'hébergement.
 > LA SAISON est ouverte jusqu'au 28 mars, avec des défis du jour et de la semaine.
 
 **Fonctionnalités**

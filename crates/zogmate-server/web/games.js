@@ -544,12 +544,13 @@ function gameFace(i, size, asleep = false) {
 }
 
 // --- Les spectateurs ---------------------------------------------------------------------------
-// Comme dans l'application (`gui/stands.rs`) : ceux du canal qui regardent sans jouer s'assoient dans
-// une tribune à part, dans la salle d'attente puis dans une bande sous le jeu (protocole 44).
+// Comme dans l'application (`gui/stands.rs`) : ceux qui regardent sans jouer s'assoient dans une
+// tribune à part, dans la salle d'attente puis dans une bande sous le jeu (protocole 44, et 47 d'un autre canal).
 function onStands(all) { G.stands = all; renderStands(); }
 const onlookers = () => G.stands.map((id) => S.clients.get(id)).filter(Boolean);
-const maySit = () => S.protocol >= 44 && !G.far && G.table.me === null && !G.stands.includes(S.me);
-const mayRise = () => S.protocol >= 44 && !G.far && G.table.me === null && G.stands.includes(S.me);
+const knowsStands = () => S.protocol >= (G.far ? 47 : 44);
+const maySit = () => knowsStands() && G.table.me === null && !G.stands.includes(S.me);
+const mayRise = () => knowsStands() && G.table.me === null && G.stands.includes(S.me);
 function standButton() {
   const sit = maySit(), b = el('button', 'stand-act', sit ? tr("S'asseoir") : tr('Se lever'));
   b.type = 'button'; b.title = sit ? tr("S'asseoir avec les spectateurs") : tr('Quitter les spectateurs');

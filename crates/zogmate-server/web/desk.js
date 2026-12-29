@@ -672,7 +672,7 @@ const CHANNEL_PAGES = {
   general(box, now, d) {
     deskText(box, tr('Nom'), '', now.name, 40, 1, '', (v) => { now.name = v; });
     deskText(box, tr('Sujet'), '', now.topic, 200, 1, tr('Une phrase, affichée au survol du canal'), (v) => { now.topic = v; });
-    if (S.social) deskText(box, tr('Description'), tr('Affichée dans le panneau « i », à droite de la discussion.'), now.about, 2000, 5, '', (v) => { now.about = v; });
+    if (S.social) deskText(box, tr('Description'), tr('Affichée dans le panneau « i », à droite de la discussion.'), now.about, 10000, 5, '', (v) => { now.about = v; });
     const c = S.channels.get(d.channel) || {}, g = deskGroup(box);
     if (!now.text_only) deskNumber(g, tr('Nombre de places'), '', now.limit, [0, 9999], '', tr('illimité'), (v) => { now.limit = v; });
     if (c.permanent && manages()) deskToggle(g, tr('Canal textuel'), tr("On y écrit sans y entrer. Les personnes présentes sont ramenées dans le canal d'accueil."), now.text_only, (on) => { now.text_only = on; }, { redraw: true });
@@ -1143,9 +1143,9 @@ const PREF_PAGES = {
     if (s.mode === 'vad') deskPick(g, tr('Activation vocale'), GATES.find(([v]) => v === (s.gate || 'hybrid'))[2], GATES, s.gate || 'hybrid', redraw('gate'));
     if (s.mode === 'vad' && s.gate !== 'voice') deskSlide(g, tr('Seuil de déclenchement'), tr('Plus bas : une voix douce suffit. Plus haut : les bruits ne passent pas'), s.threshold, [-70, -10], tr(' dB'), (v) => { setPref('threshold', v); renderButtons(); });
     if (s.mode === 'ptt' && !phone()) {
-      const ptt = el('input'); ptt.readOnly = true; ptt.value = showCombo(s.pttKey); ptt.setAttribute('aria-label', tr('Touche pour parler'));
+      const ptt = el('input'); ptt.picksKey = true; ptt.readOnly = true; ptt.value = showCombo(s.pttKey); ptt.setAttribute('aria-label', tr('Touche pour parler'));
       ptt.onkeydown = (e) => { if (e.key === 'Tab' || e.key === 'Escape') return; e.preventDefault(); e.stopPropagation(); setPref('pttKey', keyName(e)); ptt.value = showCombo(s.pttKey); renderButtons(); };
-      deskRow(g, tr('Touche pour parler'), tr('Clique, puis appuie sur la touche. La page doit être au premier plan'), ptt);
+      deskRow(g, tr('Touche pour parler'), tr('Clique, puis appuie sur la touche ou le bouton de souris. La page doit être au premier plan'), ptt);
     }
     if (!ANDROID) micPick(g);
     deskSlide(g, tr('Volume de mon micro'), tr('0 : tel que ton appareil le donne'), s.micGain || 0, [-15, 30], tr(' dB'), (v) => { setPref('micGain', v); applyMicGain(); }, 0.5);

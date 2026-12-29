@@ -74,6 +74,12 @@ pub fn en_for_tests(text: &str) -> bool {
     table().contains_key(text)
 }
 
+/// L'anglais de ce texte, quelle que soit la langue de l'interface.
+#[cfg(test)]
+pub fn english_for_tests(text: &str) -> &str {
+    table().get(text).copied().unwrap_or(text)
+}
+
 /// Texte dans la langue de l'interface.
 pub fn tr(text: &'static str) -> &'static str {
     match lang() {

@@ -638,6 +638,8 @@ pub enum Hold {
     Ball,
     /// Posé sur la tête : il tourne d'un bloc.
     Rigid,
+    /// Une barbe : son milieu suit le regard, ses bords restent sur ceux du corps.
+    Beard,
     /// Accroché dans le dos : il ne suit pas le regard, et reste du côté du dos.
     Back,
     /// Au cou : il fait le tour du corps, sans suivre le regard.
@@ -657,6 +659,8 @@ pub enum Side {
     Rear,
     /// Elle est devant, mais dessinée vue de dos : elle dépasse derrière la tête.
     Beyond,
+    /// Sous le menton : de dos, elle dépasse derrière la flamme.
+    Chin,
 }
 
 /// Où est sa main gauche : de côté, et vers l'avant.
@@ -741,6 +745,13 @@ pub fn hang(skin: Skin, sag: f32) -> f32 {
     (low.fold(0.0, f32::max) + sag * 150.0 - BASE).max(0.0) / 400.0
 }
 
+/// Ce qu'un point d'une barbe suit du visage : tout au milieu, rien au bord du corps,
+/// qui se resserre vers le bas. `x` : 1 au plus large du corps.
+pub fn loose(x: f32, y: f32) -> f32 {
+    let low = ((y - 236.0) / 132.0).clamp(0.0, 1.0);
+    1.0 - (x * x / (1.0 - low * low).max(0.45)).min(1.0)
+}
+
 /// Les accessoires d'un instant.
 pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
     let (gaze, aim) = (eyes.x, eyes.aim);
@@ -759,20 +770,30 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
         0.0
     };
     let on = t.clamp(0.0, 1.0);
-    // Une écharpe et un chapeau vont à la taille de chacun.
+    // Une barbe suit les bords du corps, une écharpe et un chapeau vont à la taille de
+    // chacun.
+    let sides = super::flame::sides(w.wide, w.phase, now, w.solid);
     let wide = w.wide * (1.0 + pose.sag * 0.4);
     let wave = |speed: f32| (t * speed + w.phase).sin();
     let (across, turned) = w.facing().sin_cos();
+    // De face, une cravate passe devant une barbe qui la cacherait.
+    let beard = wardrobe(slots::BEARD, w.skin.get(slots::BEARD));
+    let above = turned > 0.0 && beard.is_some_and(|b| b.layers.iter().any(|l| l.has('i')));
     // Une main et son outil passent d'un côté à l'autre avec le corps : de dos, derrière.
     let hand = |deep: f32| match deep * turned - HAND * across < 0.0 {
         true => When::Behind,
         false => When::Over,
     };
     let mut out = Vec::new();
+    // De dos, la barbe est devant la cravate.
+    let (first, then) = match w.back && when == When::Behind {
+        true => (slots::TRIM, slots::BEARD),
+        false => (slots::BEARD, slots::TRIM),
+    };
     for slot in [
         slots::MATTER,
-        slots::BEARD,
-        slots::TRIM,
+        first,
+        then,
         slots::GLASSES,
         slots::HEAD,
         slots::TOOL,
@@ -880,9 +901,13 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 Some((base, Color32::from_rgb(r, g, b)))
             });
         for l in &item.layers {
-            let time = if slot == slots::TOOL && !orbits {
+            let chin = (slot == slots::BEARD || l.has('i'))
+                && (l.has('b') || (w.back && when == When::Behind));
+            let time = if chin && !l.has('b') {
+                When::Behind
+            } else if slot == slots::TOOL && !orbits {
                 hand(HAND_NEAR)
-            } else if early || (l.has('b') && !(w.back && l.has('k'))) {
+            } else if early || (l.has('b') && !(w.back && l.has('k')) && !(above && l.has('i'))) {
                 When::Behind
             } else if l.has('u') || slot == slots::MATTER {
                 When::Under
@@ -892,11 +917,12 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
             // Pendant un demi-tour, ce qui est devant glisse hors de vue pendant que le
             // dos arrive.
             let passing = w.solid && w.spin != 0.0 && !l.has('b') && !l.has('k');
-            let away = l.has(if w.back { 'f' } else { 'q' }) && !passing;
+            let away = l.has(if w.back { 'f' } else { 'q' }) && !passing && !chin;
             if time != when || away || (single && !l.has('v')) {
                 continue;
             }
             let side = match (l.has('b'), l.has('f'), l.has('q')) {
+                _ if chin => Side::Chin,
                 (true, _, true) => Side::Beyond,
                 (true, ..) => Side::Both,
                 (_, true, _) => Side::Front,
@@ -907,7 +933,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
             let broad = if l.has('k') {
                 // Des ailes ne grandissent qu'un peu.
                 1.0 + (wide - 1.0) * 0.4
-            } else if fixed || matches!(slot, slots::HEAD | slots::MATTER | slots::BEARD) {
+            } else if fixed || matches!(slot, slots::HEAD | slots::MATTER) {
                 wide
             } else {
                 1.0
@@ -945,6 +971,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
             alpha *= twinkle(l, t);
             // Il s'efface en passant de l'autre côté.
             alpha *= match side {
+                Side::Chin if !l.has('b') => (-3.0 * turned).clamp(0.0, 1.0),
                 Side::Front if !l.has('k') => ((1.0 + turned) * 3.0).clamp(0.0, 1.0),
                 Side::Rear if !l.has('k') => ((1.0 - turned) * 3.0).clamp(0.0, 1.0),
                 _ => 1.0,
@@ -954,7 +981,12 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
             }
             let middle = if slot == slots::TOOL { about.x } else { 200.0 };
             let put = |p: Pos2| {
-                let x = middle + (p.x - middle) * broad * flap;
+                let from = p.x - middle;
+                let x = if slot == slots::BEARD {
+                    middle + from * sides[usize::from(from >= 0.0)] / 143.0
+                } else {
+                    middle + from * broad * flap
+                };
                 let mut p = pos2(x, p.y + hover - on * climb * 64.0);
                 // Des yeux dessinés sur des lunettes regardent, clignent et dorment.
                 if l.has('y') {
@@ -977,7 +1009,11 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     let low = (p.y - 300.0).max(0.0);
                     let sway = on * low * 0.05 * wave(1.7) * (1.0 + level);
                     let held = ((380.0 - p.y) / 60.0).clamp(0.0, 1.0);
-                    return p + vec2(by.x + sway, by.y * held);
+                    // Son milieu suit le visage ; ses bords restent sur ceux du corps.
+                    let near = loose(from / 143.0, p.y);
+                    let low = pose.sag * 150.0;
+                    let down = low + (by.y - low) * near;
+                    return p + vec2(by.x * near + sway, down * held);
                 }
                 if slot == slots::MATTER {
                     // Elle suit le corps, qui s'affaisse quand on s'endort.
@@ -1010,6 +1046,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     hold: match fixed {
                         true if l.has('k') => Hold::Back,
                         true => Hold::Neck,
+                        false if slot == slots::BEARD => Hold::Beard,
                         false => hold,
                     },
                     side,
@@ -1084,13 +1121,101 @@ mod tests {
             [When::Behind, When::Under, When::Over]
                 .map(|when| pieces(w, when, Now::default(), Gaze::default()).len())
         };
-        for (slot, name) in [(slots::TRIM, "Papillon"), (slots::BEARD, "Bouc")] {
+        assert_ne!(drawn(slots::TRIM, "Papillon", false), [0; 3]);
+        assert_eq!(drawn(slots::TRIM, "Papillon", true), [0; 3]);
+        // La flamme cache une barbe et une cravate, sauf ce qui en dépasse.
+        for (slot, name) in [
+            (slots::BEARD, "Bouc"),
+            (slots::BEARD, "Barbe à papa"),
+            (slots::TRIM, "Cravate"),
+        ] {
             assert_ne!(drawn(slot, name, false), [0; 3], "{name}");
-            assert_eq!(drawn(slot, name, true), [0; 3], "{name}");
+            let [behind, under, over] = drawn(slot, name, true);
+            assert!(behind > 0 && under + over == 0, "{name}");
         }
         for name in ["Cape", "Monarque", "Ailes d'ange", "Ailes de feu"] {
             assert!(drawn(slots::TRIM, name, false)[0] > 0, "{name}");
             assert!(drawn(slots::TRIM, name, true)[2] > 0, "{name}");
+        }
+    }
+
+    /// De face, une cravate passe devant une barbe qui la cacherait. Sans elle, avec une
+    /// moustache ou de dos, elle reste derrière la flamme.
+    #[test]
+    fn a_tie_shows_over_a_long_beard() {
+        let find = |slot: usize, name: &str| {
+            let mut all = 1..=slots::count(slot);
+            all.find(|n| item_name(slot, *n) == name).unwrap()
+        };
+        let behind = |tie: &str, beard: Option<&str>, back: bool| {
+            let mut skin = [0; SLOTS.len()];
+            skin[slots::TRIM] = find(slots::TRIM, tie);
+            skin[slots::BEARD] = beard.map_or(0, |b| find(slots::BEARD, b));
+            let w = Wearer {
+                skin: Skin::new(&skin),
+                one: false,
+                wide: 1.0,
+                phase: 0.0,
+                mood: Mood::Calm,
+                back,
+                spin: 0.0,
+                solid: true,
+            };
+            !pieces(w, When::Behind, Now::default(), Gaze::default()).is_empty()
+        };
+        for tie in ["Cravate", "Cravate à pois"] {
+            for beard in ["Barbe longue", "Barbe blanche", "Bouc", "Barbe étoilée"] {
+                assert!(!behind(tie, Some(beard), false), "{tie}, {beard}");
+                assert!(behind(tie, Some(beard), true), "{tie}, {beard}, de dos");
+            }
+            assert!(behind(tie, Some("Moustache"), false), "{tie}");
+            assert!(behind(tie, None, false), "{tie}");
+        }
+    }
+
+    /// Une barbe qui va jusqu'aux tempes touche le bord du corps, sur une flamme large
+    /// comme sur une fine, où qu'elle regarde et quoi qu'elle dise.
+    #[test]
+    fn a_beard_reaches_the_edges_of_its_flame() {
+        let mut skin = [0; SLOTS.len()];
+        for beard in ["Barbe courte", "Collier", "Barbe hipster", "Barbe de feu"] {
+            let mut all = 1..=slots::count(slots::BEARD);
+            skin[slots::BEARD] = all.find(|n| item_name(slots::BEARD, *n) == beard).unwrap();
+            for (step, wide) in [0.86, 0.95, 1.0, 1.08].into_iter().enumerate() {
+                for (aim, solid) in [(-1.0, false), (0.0, false), (1.0, false), (0.0, true)] {
+                    let now = Now {
+                        t: 1.0 + step as f32 * 0.7,
+                        level: step as f32 * 0.3,
+                        shout: step as f32 * 0.3,
+                        ..Default::default()
+                    };
+                    let w = Wearer {
+                        skin: Skin::new(&skin),
+                        one: false,
+                        wide,
+                        phase: 0.4,
+                        mood: Mood::Calm,
+                        back: false,
+                        spin: 0.0,
+                        solid,
+                    };
+                    let gaze = Gaze {
+                        x: aim,
+                        aim: aim.abs(),
+                        ..Default::default()
+                    };
+                    let mut parts = pieces(w, When::Under, now, gaze);
+                    parts.extend(pieces(w, When::Over, now, gaze));
+                    let points = || parts.iter().flat_map(|p| &p.points);
+                    let left = points().map(|p| 200.0 - p.x).fold(0.0, f32::max);
+                    let right = points().map(|p| p.x - 200.0).fold(0.0, f32::max);
+                    let body = super::super::flame::sides(wide, 0.4, now, solid);
+                    for (own, edge) in [left, right].into_iter().zip(body) {
+                        let gap = edge - own;
+                        assert!((-12.0..5.0).contains(&gap), "{beard} {wide} {aim}: {gap}");
+                    }
+                }
+            }
         }
     }
 

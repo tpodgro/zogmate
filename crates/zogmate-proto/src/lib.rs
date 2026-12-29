@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 46;
+pub const PROTOCOL_VERSION: u32 = 47;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -42,7 +42,8 @@ pub const PROTOCOL_VERSION: u32 = 46;
 /// la 43 le jeu « Loup-garou » ;
 /// la 44 les places des spectateurs d'un jeu ;
 /// la 45 les objets qu'on lance sur un joueur ;
-/// la 46 les parties regardées sans entrer dans leur canal.
+/// la 46 les parties regardées sans entrer dans leur canal ;
+/// la 47 les places de spectateur prises depuis un autre canal.
 /// Le serveur n'envoie à un client que ce qu'il comprend, et un client
 /// refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
@@ -203,7 +204,9 @@ pub const MAX_AVATAR_BYTES: u64 = 512 * 1024;
 pub const MAX_ABOUT: usize = 190;
 /// Celui d'un bot contient la liste de ses commandes.
 pub const MAX_BOT_ABOUT: usize = 1000;
-pub const MAX_CHANNEL_ABOUT: usize = 2000;
+/// Assez pour une longue liste, et toujours sous `MAX_CLIENT_FRAME`, même en
+/// émojis de quatre octets. Le même nombre est dans `web/desk.js`.
+pub const MAX_CHANNEL_ABOUT: usize = 10_000;
 /// Ce que répond le serveur quand un canal attend un mot de passe et n'a pas
 /// reçu le bon : l'application le redemande.
 pub const WRONG_CHANNEL_PASSWORD: &str = "mot de passe du canal incorrect";

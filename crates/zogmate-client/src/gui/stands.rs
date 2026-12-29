@@ -1,5 +1,5 @@
-//! Les spectateurs d'une partie : ceux du canal qui la regardent sans jouer
-//! s'assoient dans une tribune à part. Elle a sa section dans la salle d'attente,
+//! Les spectateurs d'une partie : ceux qui la regardent sans jouer, de son
+//! canal ou d'un autre, s'assoient dans une tribune à part. Elle a sa section dans la salle d'attente,
 //! puis une bande sous le jeu.
 
 use super::form::Btn;
@@ -25,7 +25,8 @@ enum Mine {
     Nothing,
 }
 
-/// `known` : le serveur connaît les places des spectateurs (protocole 44).
+/// `known` : le serveur connaît les places des spectateurs (protocole 44, et 47 d'un
+/// autre canal).
 fn mine(known: bool, plays: bool, stands: &[ClientId], me: ClientId) -> Mine {
     if !known || plays {
         Mine::Nothing
@@ -51,7 +52,7 @@ impl App {
     fn my_stand(&self, t: &Table, seats: &Seats) -> Mine {
         let v = seats.view;
         mine(
-            v.protocol >= 44 && !self.play.far,
+            v.protocol >= if self.play.far { 47 } else { 44 },
             t.me.is_some(),
             &self.play.stands,
             v.me,

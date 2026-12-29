@@ -106,6 +106,14 @@ impl App {
             let Some(head) = find(n.from).or_else(|| find(me)) else {
                 continue;
             };
+            // Posée sur la flamme qu'on vient de poker, elle cacherait l'animation :
+            // elle attend la fin, et son temps ne commence qu'après.
+            if n.key.0 == Sound::Poke && self.lobby.startled(head.who).is_some() {
+                self.lobby.perched.push(n.key);
+                self.hold_alert(n.key, Duration::from_secs_f32(n.age));
+                ctx.request_repaint();
+                continue;
+            }
             let wrap = WIDE.min(area.width() - 2.0 * (EDGE + PAD.x) - ICON);
             let font = FontId::proportional(14.5);
             let laid = emoji::layout(ui, &n.text, font, p.strong, wrap.max(40.0));

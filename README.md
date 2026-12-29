@@ -245,9 +245,9 @@ complémentaires* puis *Exécuter quand même*.
   Chaque jeu a son style (couleurs, titres, motif) et ses bruitages, décrits dans
   `assets/jeux/styles.json` et partagés par les deux clients. Ceux du refuge, avec ses
   ambiances, sont calculés d'avance par `tools/gen-sons.py` ; ses cartes et les objets de
-  ses mini-jeux, par `tools/gen-refuge.py` et `tools/gen-corvees.py` (avec Blender). Seuls
-  les coupent le volume du jeu, dans son bandeau, et le son coupé : les réglages des
-  notifications n'y changent rien.
+  ses mini-jeux, par `tools/gen-refuge.py` et `tools/gen-corvees.py` (avec Blender). Seul
+  les coupe le volume du jeu, dans son bandeau : ni le son coupé, qui ne fait taire que
+  les voix, ni les réglages des notifications n'y changent rien.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa
   flamme : une réaction toutes les deux secondes, parmi douze. Il peut aussi **lancer un
   objet** sur un autre joueur (peau de banane, tomate, seau d'eau, bombe, rose…), depuis le
@@ -405,7 +405,7 @@ complémentaires* puis *Exécuter quand même*.
   Réglages, « Overlay », « Intégration dans OBS ».
 - **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le son,
   partager l'écran, régler le volume, afficher ou réduire la fenêtre. Une à trois
-  touches ensemble, même en jeu sous Windows.
+  touches ensemble, boutons de souris compris, même en jeu sous Windows.
 - **Près de l'horloge** (Windows) : la croix ne ferme pas Zogmate, elle le range à
   côté de l'horloge, et ta voix ou ton serveur restent en marche. Un clic sur
   l'icône le rouvre, un clic droit permet de chercher une mise à jour ou de quitter.
@@ -1030,8 +1030,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   pas signé ; GitHub affiche l'empreinte SHA-256 de
   chaque fichier sur la page des versions.
 - Toute contribution extérieure est relue avant d'être fusionnée.
-- Aucune statistique d'usage. Pour compter tes Sparks, que tu peux refuser, l'application
-  envoie seulement ce que décrit [PRIVACY.md](PRIVACY.md).
+- Pas de statistiques sur ce que tu fais. L'application compte tes Sparks, et un serveur
+  hébergé se signale comme allumé, sans son nom. Les deux se coupent, et
+  [PRIVACY.md](PRIVACY.md) décrit tout ce qui est envoyé.
 
 ## Licence
 

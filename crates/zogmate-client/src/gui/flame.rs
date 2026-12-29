@@ -479,6 +479,32 @@ fn trace(a: &Form, now: Now) -> Vec<Curve> {
     grow(a, now).0
 }
 
+/// L'onde qui monte de la base d'une flamme vers ses pointes : lente au repos, rapide
+/// avec la voix.
+fn swell(phase: f32, now: Now, y: f32, q: f32) -> f32 {
+    let t = now.t;
+    let l = now.level + now.shout * 0.45;
+    cl(t)
+        * (now.pose.lively
+            * (0.62 * (t * 2.3 + y * 0.017 + q + phase).sin()
+                + 0.38 * (t * 3.7 + y * 0.029 + q * 1.7).sin())
+            + l * 1.25 * (t * 9.4 + y * 0.024 + q * 1.3 + phase).sin())
+}
+
+/// La demi-largeur du corps, à gauche puis à droite de x = 200. En volume, il
+/// n'ondule pas.
+pub fn sides(wide: f32, phase: f32, now: Now, solid: bool) -> [f32; 2] {
+    let g = wide * (1.0 + now.pose.sag * 0.4);
+    let y = 232.0 + now.pose.sag * 120.0;
+    if solid {
+        return [146.0 * g; 2];
+    }
+    [
+        200.0 - CX + 143.0 * g - 3.0 * swell(phase, now, y, 0.0),
+        CX - 200.0 + 143.0 * g + 3.0 * swell(phase, now, y, 3.0),
+    ]
+}
+
 fn grow(a: &Form, now: Now) -> (Vec<Curve>, Bones) {
     let Now {
         t,
@@ -496,14 +522,7 @@ fn grow(a: &Form, now: Now) -> (Vec<Curve>, Bones) {
     let body = 1.0 - (1.0 - cl(v / 0.62)).powi(2);
     let on = cl(t);
     let awake = on * p.lively;
-    // Une onde qui monte de la base vers les pointes : lente au repos, rapide
-    // avec la voix.
-    let wave = |y: f32, q: f32| {
-        awake
-            * (0.62 * (t * 2.3 + y * 0.017 + q + a.phase).sin()
-                + 0.38 * (t * 3.7 + y * 0.029 + q * 1.7).sin())
-            + on * l * 1.25 * (t * 9.4 + y * 0.024 + q * 1.3 + a.phase).sin()
-    };
+    let wave = |y: f32, q: f32| swell(a.phase, now, y, q);
     let y0 = lerp(352.0, 232.0 + p.sag * 120.0, body);
     let roof = lerp(346.0, 128.0 + p.sag * 330.0, body);
     let g = a.wide * lerp(0.42, 1.0, body) * (1.0 + p.sag * 0.4);
@@ -1217,11 +1236,17 @@ impl Flame<'_> {
         };
         // Tournée de `turn`, à la profondeur `deep`. Un point passé de l'autre côté
         // s'arrête au bord par où il est sorti. Il faut en voir au moins `least`.
-        let around = |turn: f32, deep: &dyn Fn(f32, f32) -> f32, tilt: f32, least: f32| {
-            let turn = turn - TAU * (turn / TAU).round();
-            let (sin, cos) = turn.sin_cos();
+        // `look` : ce qui s'ajoute au tour, pour chaque point.
+        let around_by = |turn: f32,
+                         look: &dyn Fn(&Pos2) -> f32,
+                         deep: &dyn Fn(f32, f32) -> f32,
+                         tilt: f32,
+                         least: f32| {
             let mut seen = false;
             let put = |p: &Pos2| {
+                let turn = turn + look(p);
+                let turn = turn - TAU * (turn / TAU).round();
+                let (sin, cos) = turn.sin_cos();
                 let (x, y) = own(*p);
                 let z = deep(x, y).max(0.05).sqrt();
                 let edge = x.hypot(z).copysign(turn + x.atan2(z));
@@ -1236,6 +1261,9 @@ impl Flame<'_> {
             let out: Vec<Pos2> = points.iter().map(put).collect();
             seen.then_some(out)
         };
+        let around = |turn: f32, deep: &dyn Fn(f32, f32) -> f32, tilt: f32, least: f32| {
+            around_by(turn, &|_| 0.0, deep, tilt, least)
+        };
         let from = if side == Side::Rear {
             facing + PI
         } else {
@@ -1245,6 +1273,18 @@ impl Flame<'_> {
         match hold {
             Hold::Still => vec![points.to_vec()],
             Hold::Hand => vec![handed(points, sin, cos)],
+            // Une cravate reste droite, sous l'avant du menton.
+            Hold::Neck if side == Side::Chin => {
+                vec![flat(cos.abs().max(0.2).copysign(cos), 38.0 * sin)]
+            }
+            _ if side == Side::Chin => {
+                let put = |p: &Pos2| {
+                    let (x, y) = own(*p);
+                    let z = ball(x, y).max(0.05).sqrt();
+                    pos2(200.0 + (x * cos + z * sin) * R, p.y)
+                };
+                vec![points.iter().map(put).collect()]
+            }
             // Une cape ou des ailes gardent leur épaisseur de profil, du côté du dos.
             Hold::Back => vec![flat(cos.abs().max(0.34), -93.0 * sin)],
             Hold::Neck if still || matches!(side, Side::Both | Side::Beyond) => {
@@ -1273,6 +1313,15 @@ impl Flame<'_> {
                 };
                 let nodded = |shape: Vec<Pos2>| shape.into_iter().map(nod).collect();
                 shape.map(nodded).into_iter().collect()
+            }
+            Hold::Beard => {
+                let (pose, form) = (self.now.pose, self.form);
+                let wide = sides(form.wide, form.phase, self.now, true)[0];
+                let put =
+                    |p: &Pos2| yaw * skin::loose((p.x - 200.0) / wide, p.y - pose.sag * 150.0);
+                around_by(from, &put, &ball, pitch, 0.0)
+                    .into_iter()
+                    .collect()
             }
             Hold::Ball if side != Side::Both => {
                 around(from + yaw, &ball, pitch, 0.0).into_iter().collect()
@@ -1374,6 +1423,7 @@ impl Flame<'_> {
                 }
                 Hold::Still => points.iter().map(|p| up(*p)).collect(),
                 Hold::Rigid if side == Side::Both => points.iter().map(|p| outline(*p)).collect(),
+                _ if side == Side::Chin => points.iter().map(|p| outline(*p)).collect(),
                 _ => points.iter().map(|p| place(*p)).collect(),
             }]
         };
