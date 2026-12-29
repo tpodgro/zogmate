@@ -262,16 +262,14 @@ async function pageCodes() {
 // --- Comptes
 
 let wanted = '';
-let shop;
+// Relu à chaque recherche : un panel resté ouvert voit les objets d'une nouvelle version.
 async function loadShop() {
-  if (shop) return shop;
   // Les noms sont ceux de l'application : le panel les sert, le registre dit les prix.
   const [{ items, packs }, prices] = await Promise.all([fetch('/objets.json').then((r) => r.json()), ask('prices')]);
   const known = new Map(items.map(([item, ...names]) => [item.join(), names]));
   const name = (item) => (known.get(item.join()) || [`Objet inconnu ${item.join('-')}`])[0];
   const family = (item) => (known.get(item.join()) || [])[1] || 'Autres objets';
-  shop = { name, family, prices, packs };
-  return shop;
+  return { name, family, prices, packs };
 }
 // Un texte tel qu'on le cherche : sans accents, ni majuscules, ni ponctuation.
 const plain = (text) => text.toLowerCase().replace(/œ/g, 'oe').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -374,7 +372,7 @@ function sheet(s, goods, limits, replace) {
 }
 async function pageAccounts() {
   // Demandé d'abord : sans session, on revient à la porte.
-  const goods = await loadShop();
+  let goods = await loadShop();
   // Un registre d'avant ces limites laisse le reste de la page marcher.
   let limits = null;
   try { limits = await ask('limits'); } catch (e) { if (e.code !== 'registre_old') throw e; }
@@ -383,7 +381,8 @@ async function pageAccounts() {
   // Les comptes affichés, à redessiner quand la limite de tous change.
   let shown = [];
   const search = async (asked) => {
-    const found = await ask({ find: asked });
+    const [found, fresh] = await Promise.all([ask({ find: asked }), loadShop()]);
+    goods = fresh;
     shown = [];
     results.replaceChildren(...(found.length ? found.map((s) => {
       const box = el('div', {});
@@ -471,7 +470,6 @@ async function open() {
 }
 function showDoor() {
   turn++;
-  shop = null;
   if ($('dialogue').open) $('dialogue').close();
   $('page').replaceChildren();
   $('panel').hidden = true;
