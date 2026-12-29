@@ -10,6 +10,7 @@ import com.zogmate.model.text
 import com.zogmate.model.tr
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonElement
 
 @Serializable
@@ -126,6 +127,8 @@ data class State(
     /** Le partage que je regarde. */
     val watching: Long? = null,
     val showing: Show? = null,
+    /** Les réglages du serveur, tels qu'il les a donnés. */
+    val setup: JsonObject? = null,
     /** L'app tient dans un coin de l'écran, par-dessus une autre. */
     val small: Boolean = false,
     /** Le micro n'a pas pu s'ouvrir. */

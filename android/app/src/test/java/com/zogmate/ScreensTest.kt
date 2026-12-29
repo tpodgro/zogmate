@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.zogmate.app.Local
@@ -40,6 +41,7 @@ class ScreensTest {
     @get:Rule
     val rule = createComposeRule()
     private lateinit var store: Store
+    private lateinit var engine: FakeEngine
 
     @Before
     fun dress() = runBlocking {
@@ -48,7 +50,8 @@ class ScreensTest {
     }
 
     private fun show(theme: String = "sombre", account: String = ACCOUNT) {
-        store = store(FakeEngine(account))
+        engine = FakeEngine(account)
+        store = store(engine)
         store.started()
         rule.setContent { Root(store, Hands(ways = Ways(Way.Speaker, Way.entries), battery = {}), theme) }
     }
@@ -108,6 +111,20 @@ class ScreensTest {
         picture("07-serveur")
         rule.onNodeWithText("Léa").performClick()
         picture("08-personne")
+    }
+
+    @Test
+    fun setup() {
+        show()
+        rule.runOnIdle { store.party() }
+        rule.onNodeWithContentDescription("Menu du serveur").performClick()
+        rule.onNodeWithText("Réglages du serveur").performClick()
+        rule.runOnIdle { store.says("""{"Settings":{"name":"Les Copains","motd":"Soirée jeux","rules":"","password":null,"max_clients":0,"max_file_mb":100,"icon":"abc"}}""") }
+        picture("22-reglages")
+        rule.onNodeWithText("Enregistrer").performScrollTo().performClick()
+        rule.waitForIdle()
+        val sent = engine.sent("UpdateSettings").single().toString()
+        org.junit.Assert.assertTrue(sent, "\"icon\":\"abc\"" in sent && "\"max_file_mb\":100" in sent && "\"password\":null" in sent)
     }
 
     @Test

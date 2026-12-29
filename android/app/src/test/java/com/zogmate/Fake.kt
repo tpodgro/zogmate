@@ -51,7 +51,7 @@ class FakeEngine(account: String = "{}") : Engine {
         return 1
     }
 
-    fun sent(kind: String) = synchronized(asked) { asked.filter { it.first == "send" }.mapNotNull { (it.second as JsonObject)[kind] } }
+    fun sent(kind: String) = synchronized(asked) { asked.filter { it.first == "send" }.mapNotNull { (it.second as? JsonObject)?.get(kind) } }
 
     companion object {
         const val ME = "7a1b2c3d4e5f60718293a4b5c6d7e8f9"

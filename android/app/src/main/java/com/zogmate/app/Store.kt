@@ -115,6 +115,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     }
 
     fun send(kind: String, args: JsonObjectBuilder.() -> Unit) = sendRaw(kind, buildJsonObject(args))
+    /** Une demande sans rien d'autre que son nom. */
+    private fun sendRaw(kind: String) = tell("send", JsonPrimitive(kind))
     fun sendRaw(kind: String, value: JsonElement) = tell("send", JsonObject(mapOf(kind to value)))
 
     fun started() {
@@ -417,6 +419,10 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             dropped(reason, lost = busy, changed = false)
             return
         }
+        if (msg is JsonObject && "Settings" in msg) {
+            set { it.copy(setup = msg["Settings"] as? JsonObject) }
+            return
+        }
         val a = now.account
         val watching = Watching(
             chat = now.chat.takeIf { shell.visible }, friends = a.friends.mapTo(HashSet()) { it.identity },
@@ -552,6 +558,21 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     fun dismiss(id: Long) = set { s -> s.copy(toasts = s.toasts.filter { it.id != id }) }
     fun ask(question: Ask?) = set { it.copy(ask = question) }
+
+    // --- Réglages du serveur -------------------------------------------------------------------
+
+    fun openSetup() {
+        set { it.copy(setup = null) }
+        sendRaw("GetSettings")
+    }
+
+    /** Ce que ces réglages ont d'autre (rôles, image) repart comme il est venu. */
+    fun saveSetup(changes: JsonObjectBuilder.() -> Unit) {
+        val old = now.setup ?: return
+        sendRaw("UpdateSettings", JsonObject(old + buildJsonObject(changes)))
+        set { it.copy(setup = null) }
+        toast(tr("Réglages du serveur enregistrés."))
+    }
 
     // --- Partages -----------------------------------------------------------------------------
 

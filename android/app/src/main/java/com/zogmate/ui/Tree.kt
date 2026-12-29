@@ -42,6 +42,8 @@ import com.zogmate.app.Voices
 import com.zogmate.app.tagOf
 import com.zogmate.model.*
 import com.zogmate.model.Target
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
@@ -231,6 +233,7 @@ private fun ServerMenu(state: State, s: Server, close: () -> Unit) {
             Item(tr("Rejoindre un autre serveur"), icon = Icon.Add, onClick = { page = "join" })
         }
         "join" -> return JoinSheet(close)
+        "setup" -> return SetupSheet(state, close)
         "rules" -> return Sheet(close) {
             SheetTitle(tr("Règlement"))
             Txt(s.rules, Modifier.padding(6.dp))
@@ -246,11 +249,57 @@ private fun ServerMenu(state: State, s: Server, close: () -> Unit) {
         SheetTitle(s.name)
         Item(tr("Inviter un ami"), sub = tr("Envoie le lien de ce serveur"), icon = Icon.PersonAdd, onClick = { hands.share(invitation(state.address)); close() })
         if (s.mayCreate) Item(tr("Créer un canal"), icon = Icon.Add, onClick = { page = "new" })
+        if (s.may(Right.SERVER)) Item(tr("Réglages du serveur"), icon = Icon.Settings, onClick = { store.openSetup(); page = "setup" })
         if (s.may(Right.NICKNAME)) Item(tr("Changer de pseudo"), icon = Icon.Edit, onClick = { page = "name" })
         if (s.rules.isNotBlank()) Item(tr("Lire le règlement"), icon = Icon.Gavel, onClick = { page = "rules" })
         if (!s.isAdmin) Item(tr("J'ai une clé d'administrateur"), icon = Icon.Key, onClick = { page = "key" })
         Item(tr("Changer de serveur"), icon = Icon.Server, onClick = { page = "others" })
         Item(tr("Quitter le serveur"), icon = Icon.Leave, danger = true, onClick = { close(); store.leave() })
+    }
+}
+
+/** Le nom, l'accueil et les limites du serveur. Les rôles et les images se règlent sur PC. */
+@Composable
+private fun SetupSheet(state: State, close: () -> Unit) {
+    val store = LocalStore.current
+    val setup = state.setup ?: return Sheet(close) { SheetTitle(tr("Réglages du serveur"), tr("Un instant…")) }
+    fun was(key: String) = setup[key].text() ?: ""
+    fun count(key: String) = was(key).takeIf { it != "0" } ?: ""
+    var name by rememberSaveable(setup) { mutableStateOf(was("name")) }
+    var motd by rememberSaveable(setup) { mutableStateOf(was("motd")) }
+    var rules by rememberSaveable(setup) { mutableStateOf(was("rules")) }
+    var locked by rememberSaveable(setup) { mutableStateOf(was("password").isNotEmpty()) }
+    var password by rememberSaveable(setup) { mutableStateOf(was("password")) }
+    var people by rememberSaveable(setup) { mutableStateOf(count("max_clients")) }
+    var size by rememberSaveable(setup) { mutableStateOf(count("max_file_mb")) }
+    val digits = KeyboardOptions(keyboardType = KeyboardType.Number)
+    @Composable
+    fun label(text: String) = Txt(text, Modifier.padding(start = 6.dp, top = 14.dp, bottom = 6.dp), Type.tinyBold, pal.dim)
+    Sheet(close) {
+        SheetTitle(tr("Réglages du serveur"), tr("Les rôles et les images se règlent sur ton PC."))
+        label(tr("Nom"))
+        Field(name, { name = it }, limit = 48)
+        label(tr("Message d'accueil"))
+        Field(motd, { motd = it }, limit = 500, lines = 4)
+        label(tr("Règlement, à accepter avant d'entrer"))
+        Field(rules, { rules = it }, limit = 4000, lines = 8, hint = tr("Vide : pas de règlement"))
+        Toggle(tr("Mot de passe"), locked, icon = Icon.Lock) { locked = it }
+        if (locked) Field(password, { password = it }, limit = 128, hint = tr("Mot de passe du serveur"))
+        label(tr("Nombre de personnes au plus"))
+        Field(people, { t -> people = t.filter(Char::isDigit).take(5) }, hint = tr("Sans limite"), keyboard = digits)
+        label(tr("Taille d'un fichier au plus, en Mo"))
+        Field(size, { t -> size = t.filter(Char::isDigit).take(7) }, hint = tr("Sans limite"), keyboard = digits)
+        Actions {
+            Button(tr("Annuler"), close)
+            Button(tr("Enregistrer"), {
+                store.saveSetup {
+                    put("name", name.trim()); put("motd", motd.trim()); put("rules", rules.trim())
+                    put("password", password.takeIf { locked && it.isNotEmpty() })
+                    put("max_clients", people.toLongOrNull() ?: 0); put("max_file_mb", size.toLongOrNull() ?: 0)
+                }
+                close()
+            }, main = true, enabled = name.isNotBlank() && (!locked || password.isNotEmpty()))
+        }
     }
 }
 
