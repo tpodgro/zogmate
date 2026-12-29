@@ -376,14 +376,16 @@ function renderMoves(v, me, narrow) {
 // --- L'historique des mains ------------------------------------------------------------------------
 // Ce qui a changé entre deux vues de la table. Mêmes règles que `hands.rs`.
 function noteHand(before, now) {
-  const me = G.table.me, last = G.hands[G.hands.length - 1], fresh = !last || last.number !== now.number || !now.over && last.lines.some((l) => l.won);
+  const me = G.table.me, last = G.hands[G.hands.length - 1], seen = (h) => h.cards.length > 0 && h.cards[0] !== HIDDEN_CARD;
   if (before && before.number !== now.number) before = null;
-  if (fresh) {
-    G.hands.push({ number: now.number, blinds: now.blinds, lines: [] });
+  if (!last || last.number !== now.number || !now.over && last.shown.some((s) => s.won)) {
+    G.hands.push({ number: now.number, blinds: now.blinds, at: new Date().toLocaleTimeString(LOCALE, { hour: '2-digit', minute: '2-digit' }), mine: [], rank: null, lines: [] });
     if (G.hands.length > 100) G.hands.shift();
   }
-  const { lines } = G.hands[G.hands.length - 1], seen = (h) => h.cards.length > 0 && h.cards[0] !== HIDDEN_CARD;
-  if (fresh && me !== null && now.hands[me] && now.hands[me].cards.length) lines.push({ text: tr('Tes cartes'), cards: now.hands[me].cards });
+  const hand = G.hands[G.hands.length - 1], { lines } = hand, own = me === null ? null : now.hands[me];
+  Object.assign(hand, { board: now.board, best: now.best }, own && { mine: own.cards, rank: own.rank });
+  // Les gagnants, et ceux qui ont montré leurs cartes.
+  hand.shown = now.hands.map((h, i) => ({ name: seatName(i), mine: i === me, cards: h.cards, open: seen(h), rank: h.rank, won: h.won })).filter((s) => s.won > 0 || !s.mine && s.open);
   if (!before) return;
   now.hands.forEach((is, i) => {
     const was = before.hands[i], who = seatName(i); if (!was) return;
@@ -391,14 +393,38 @@ function noteHand(before, now) {
     else if (is.status === 'Folded' && was.status !== 'Folded') lines.push({ who, text: tr('Se couche'), cls: 'muted' });
     else if (is.last && before.turn === i && now.turn !== i) lines.push(is.last.Raise !== undefined ? { who, text: tr`Relance à ${amount(is.last.Raise)}`, cls: 'hot' } : { who, text: is.last === 'Call' ? tr('Suit') : tr('Parole') });
   });
-  if (now.board.length > before.board.length) lines.push({ text: { 3: 'Flop', 4: 'Turn' }[now.board.length] || 'River', cards: now.board.slice(before.board.length) });
-  now.hands.forEach((is, i) => {
-    const was = before.hands[i]; if (!was) return;
-    // Mes cartes se voient toujours : elles ne comptent qu'à l'abattage.
-    const shows = i === me ? now.over && !before.over && now.best.length > 0 && is.status !== 'Folded' : seen(is) && !seen(was);
-    if (shows && seen(is)) lines.push({ who: seatName(i), text: is.rank === null ? '' : HANDS[is.rank], cards: is.cards });
-  });
-  if (now.over && !before.over) now.hands.forEach((h, i) => { if (h.won > 0) lines.push({ who: seatName(i), text: tr`gagne ${amount(h.won)}`, cls: 'green', won: true }); });
+  if (now.board.length > before.board.length) lines.push({ street: { 3: 'Flop', 4: 'Turn' }[now.board.length] || 'River', cards: now.board.slice(before.board.length) });
+}
+// Une carte écrite ; `best` : les cinq gagnantes, entourées.
+const writtenCard = (c, best = []) => el('i', (c === HIDDEN_CARD ? 'back' : c % 4 === 1 || c % 4 === 2 ? 'red' : '') + (best.includes(c) ? ' lit' : ''), c === HIDDEN_CARD ? '' : cardName(c));
+// Des cartes, ce qu'elles sont au-dessus, et ce qu'elles valent dessous.
+function handGroup(name, won, cards, room, best, under) {
+  const box = el('div'), head = el('span'), row = el('div');
+  head.append(el('b', won ? '' : 'muted', name)); if (won) head.append(' ', el('b', 'green', tr`gagne ${amount(won)}`));
+  for (let n = 0; n < room; n++) row.append(n < cards.length ? writtenCard(cards[n], best) : el('i', 'free'));
+  box.append(head, row); if (under) box.append(el('small', '', under));
+  return box;
+}
+function handCard(h) {
+  const card = el('article'), head = el('h4'), top = el('div', 'top'), rank = (r) => (r === null ? '' : HANDS[r]);
+  head.append(el('b', '', h.at), ' ', tr`Main ${h.number}, blindes ${h.blinds[0]} / ${h.blinds[1]}`);
+  top.append(handGroup(tr('Table'), 0, h.board, 5, h.best, ''));
+  const won = h.shown.filter((s) => s.won > 0), lost = h.shown.filter((s) => !s.won);
+  for (const s of won) top.append(handGroup(s.mine ? tr('Toi') : s.name, s.won, s.cards, 2, h.best, s.open ? rank(s.rank) : tr('Sans montrer')));
+  if (h.mine.length && !won.some((s) => s.mine)) top.append(handGroup(tr('Tes cartes'), 0, h.mine, 2, [], rank(h.rank)));
+  card.append(head, top);
+  // Une ligne par tour : son nom, ses cartes, puis les gestes de chacun.
+  let line = null;
+  const street = (name, cards = []) => { line = el('p'); line.append(el('b', 'muted', name), ...cards.flatMap((c) => [' ', writtenCard(c)])); card.append(line); };
+  const said = (who, text, cls) => { const one = el('span', cls || ''); one.append(el('b', '', who), ' ', text); line.append(' ', one); };
+  for (const l of h.lines) {
+    if (l.street) { street(l.street, l.cards); continue; }
+    if (!line) street(tr('Préflop'));
+    said(l.who, l.text, l.cls);
+  }
+  if (lost.length) street(tr('Abattage'));
+  for (const s of lost) { said(s.name, rank(s.rank)); line.append(...s.cards.flatMap((c) => [' ', writtenCard(c)])); }
+  return card;
 }
 function renderHands() {
   const n = G.nodes; if (!n) return;
@@ -410,21 +436,12 @@ function renderHands() {
     setIcon(close, 'close', 16); close.onclick = () => { G.history = false; renderHands(); };
     head.append(el('b', 'grow', tr('Historique des mains')), close); list.setAttribute('role', 'log'); box.append(head, list); n.body.append(box);
   }
-  const list = box.lastChild, key = G.hands.map((h) => `${h.number}:${h.lines.length}`).join(' ');
+  const list = box.lastChild, key = JSON.stringify(G.hands);
   if (list.dataset.key === key) return;
   const low = !list.dataset.key || list.scrollHeight - list.scrollTop - list.clientHeight < 60, top = list.scrollTop;
   list.dataset.key = key; list.textContent = '';
   if (!G.hands.length) list.append(el('p', 'muted', tr("Les coups joués s'affichent ici.")));
-  for (const h of G.hands) {
-    list.append(el('h4', '', tr`Main ${h.number}, blindes ${h.blinds[0]} / ${h.blinds[1]}`));
-    for (const l of h.lines) {
-      const p = el('p', l.cls || '');
-      if (l.who) p.append(el('b', '', l.who), ' ');
-      p.append(l.text);
-      for (const c of l.cards || []) p.append(' ', el('i', c % 4 === 1 || c % 4 === 2 ? 'red' : '', cardName(c)));
-      list.append(p);
-    }
-  }
+  for (const h of G.hands) list.append(handCard(h));
   list.scrollTop = low ? list.scrollHeight : top;
 }
 
