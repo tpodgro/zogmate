@@ -267,7 +267,23 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
             client,
             reason,
             minutes,
-        } => server.ban(id, client, &reason, minutes),
+        } => server.ban(id, client, &reason, minutes.map(|m| u64::from(m) * 60)),
+        ClientMsg::BanFor {
+            client,
+            reason,
+            seconds,
+        } => server.ban(id, client, &reason, seconds.map(u64::from)),
+        ClientMsg::LiftBan(ban) => server.lift_ban(id, &ban),
+        ClientMsg::BanFromChannel {
+            channel,
+            person,
+            reason,
+            seconds,
+        } => server.ban_from_channel(id, channel, person, &reason, seconds),
+        ClientMsg::UnbanFromChannel { channel, identity } => {
+            server.unban_from_channel(id, channel, &identity)
+        }
+        ClientMsg::ListChannelBans { channel } => server.list_channel_bans(id, channel),
         ClientMsg::Unban { index } => server.unban(id, index),
         ClientMsg::ListBans => server.list_bans(id),
         ClientMsg::Move { client, channel } => server.move_client(id, client, channel),

@@ -402,6 +402,10 @@ fn roles_kick_ban() {
         "{reason}"
     );
 
+    // Il peut revenir aussitôt : seul un bannissement dure.
+    drop(bob);
+    let _bob = join(&srv, "Bob");
+
     // Le rôle survit à une reconnexion.
     drop(alice);
     let alice = join(&srv, "Alice");
@@ -1688,8 +1692,14 @@ fn editing_and_moving_channels() {
 
 /// Arrête ce serveur, puis le relance sur les mêmes données.
 fn restart(srv: TestServer) -> TestServer {
+    restart_after(srv, || ())
+}
+
+/// Redémarre le serveur, et appelle `between` pendant qu'il est arrêté.
+fn restart_after(srv: TestServer, between: impl FnOnce()) -> TestServer {
     let TestServer { dir, _rt, .. } = srv;
     drop(_rt);
+    between();
     let cfg = Config {
         bind: "127.0.0.1:0".parse().unwrap(),
         upnp: false,
@@ -3977,14 +3987,22 @@ fn private_channels_and_their_own_admins() {
     enter(&carol, other, None);
     assert_eq!(arrives(&carol), other);
 
-    // Exclue, elle sort aussitôt et ne rentre plus, même si le canal est ouvert.
-    let mut access = boss;
+    // Exclue, elle sort une fois, reste invitée et peut revenir.
+    bob.s.msg(ClientMsg::Move {
+        client: carol.me,
+        channel: home,
+    });
+    assert_eq!(arrives(&carol), home);
+    enter(&carol, other, None);
+    assert_eq!(arrives(&carol), other);
+    // Pareil depuis une application d'avant, qui l'ôte aussi des invités.
+    let mut access = boss.clone();
     access.banned.push(person(&carol, "Carol"));
     set(&bob, other, access);
     assert_eq!(arrives(&carol), home);
-    lock(&bob, other, None);
-    enter(&carol, other, Some("secret"));
-    refusal(&carol);
+    enter(&carol, other, None);
+    assert_eq!(arrives(&carol), other);
+    set(&bob, other, boss);
 
     // Tout est gardé après un redémarrage.
     drop((alice.s, bob.s, carol.s));
@@ -6865,4 +6883,317 @@ fn a_password_closes_only_its_channel() {
         password: None,
     });
     refusal(&mia);
+}
+
+/// Mise à jour de l'application ou du serveur : on revient dans un canal à mot
+/// de passe sans le redonner, qu'on l'ait tapé ou qu'on y ait été quand il a été
+/// posé. Un nouveau mot de passe efface tout cela.
+#[test]
+fn a_password_is_asked_once_even_after_a_cut() {
+    let srv = server("retour", |_| {});
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    let room = alice.channel + 1;
+    let protect = |by: &Client, password: Option<&str>| {
+        by.s.msg(ClientMsg::EditChannel {
+            channel: room,
+            name: "Private".into(),
+            topic: String::new(),
+            password: password.map(Into::into),
+            keep_password: false,
+            max_clients: None,
+        });
+        hear(by, "canal réglé", |m| match m {
+            ServerMsg::ChannelUpdated(c) if c.id == room => Some(()),
+            _ => None,
+        });
+    };
+    let enter = |c: &Client, password: Option<&str>| {
+        c.s.msg(ClientMsg::JoinChannel {
+            channel: room,
+            password: password.map(Into::into),
+        });
+    };
+    let arrives = |c: &Client| {
+        hear(c, "arrivée", |m| match m {
+            ServerMsg::ClientMoved { id, channel } if id == c.me => Some(channel),
+            _ => None,
+        })
+    };
+    let wrong = |c: &Client| assert_eq!(refusal(c), zogmate_proto::WRONG_CHANNEL_PASSWORD);
+
+    // Killou est dedans quand le mot de passe arrive ; Mia le tape ; Bob non.
+    let killou = join(&srv, "Killou");
+    enter(&killou, None);
+    assert_eq!(arrives(&killou), room);
+    protect(&alice, Some("secret"));
+    let (mia, bob) = (join(&srv, "Mia"), join(&srv, "Bob"));
+    enter(&mia, Some("secret"));
+    assert_eq!(arrives(&mia), room);
+    enter(&bob, None);
+    wrong(&bob);
+
+    // L'application repart, puis le serveur.
+    drop(killou.s);
+    std::thread::sleep(Duration::from_millis(300));
+    let killou = join(&srv, "Killou");
+    enter(&killou, None);
+    assert_eq!(arrives(&killou), room);
+    drop((alice.s, killou.s, mia.s, bob.s));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    for (nick, back) in [("Killou", true), ("Mia", true), ("Bob", false)] {
+        let c = join(&srv, nick);
+        enter(&c, None);
+        if back {
+            assert_eq!(arrives(&c), room);
+        } else {
+            wrong(&c);
+        }
+    }
+
+    // Changé, il se redemande à ceux qui n'étaient pas là.
+    let alice = join(&srv, "Alice");
+    protect(&alice, Some("autre"));
+    let mia = join(&srv, "Mia");
+    enter(&mia, None);
+    wrong(&mia);
+}
+
+/// Exclure quelqu'un d'un canal le fait sortir une fois : il y revient aussitôt,
+/// rien n'en est retenu, et les exclusions d'avant ne ferment plus rien.
+#[test]
+fn excluding_from_a_channel_lasts_once() {
+    use zogmate_proto::rights::{Access, ChannelAccess, Person};
+    let srv = server("exclu", |_| {});
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    let killou = join(&srv, "Killou");
+    set_role(&alice, &killou, Role::Moderator);
+    let (home, room) = (alice.channel, alice.channel + 1);
+    let identity = hear(&alice, "Killou modérateur", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == killou.me => Some(c.identity),
+        _ => None,
+    });
+    let enter = || {
+        killou.s.msg(ClientMsg::JoinChannel {
+            channel: room,
+            password: None,
+        });
+    };
+    let arrives = || {
+        hear(&killou, "arrivée", |m| match m {
+            ServerMsg::ClientMoved { id, channel } if id == killou.me => Some(channel),
+            _ => None,
+        })
+    };
+    let exclude = |banned: Vec<Person>| {
+        alice.s.msg(ClientMsg::SetChannelAccess(ChannelAccess {
+            channel: room,
+            access: Access {
+                banned,
+                ..Access::default()
+            },
+        }));
+    };
+    enter();
+    assert_eq!(arrives(), room);
+    for _ in 0..2 {
+        exclude(vec![Person {
+            identity: identity.clone(),
+            name: "Killou".into(),
+        }]);
+        assert_eq!(arrives(), home);
+        enter();
+        assert_eq!(arrives(), room);
+    }
+
+    // Une exclusion gardée par un serveur d'avant.
+    alice.s.msg(ClientMsg::SetChannelAccess(ChannelAccess {
+        channel: room,
+        access: Access {
+            admins: vec![Person {
+                identity: "a".repeat(64),
+                name: "Zoé".into(),
+            }],
+            ..Access::default()
+        },
+    }));
+    hear(&alice, "accès", |m| match m {
+        ServerMsg::ChannelAccesses(a) if !a.is_empty() => Some(()),
+        _ => None,
+    });
+    drop((alice, killou));
+    std::thread::sleep(Duration::from_millis(300));
+    let path = srv.dir.join("data/server-state.json");
+    let old = std::fs::read_to_string(&path).unwrap();
+    let mut state: serde_json::Value = serde_json::from_str(&old).unwrap();
+    let mut left = 0;
+    for ch in state["layout"].as_array_mut().unwrap() {
+        if ch["access"]["admins"][0]["name"] == "Zoé" {
+            ch["access"]["banned"] =
+                serde_json::json!([{ "identity": identity, "name": "Killou" }]);
+            left += 1;
+        }
+    }
+    assert_eq!(left, 1);
+    let srv = restart_after(srv, || std::fs::write(&path, state.to_string()).unwrap());
+    let killou = join(&srv, "Killou");
+    assert_eq!(killou.identity, identity);
+    killou.s.msg(ClientMsg::JoinChannel {
+        channel: room,
+        password: None,
+    });
+    let channel = hear(&killou, "retour", |m| match m {
+        ServerMsg::ClientMoved { id, channel } if id == killou.me => Some(channel),
+        _ => None,
+    });
+    assert_eq!(channel, room);
+}
+
+/// Bannir d'un canal dure ce qu'on a choisi, même pour une personne invitée, et
+/// se lève. Du serveur, la durée se compte aussi en secondes.
+#[test]
+fn channel_bans_last_as_long_as_chosen() {
+    use zogmate_proto::rights::{Access, ChannelAccess, Person};
+    let srv = server("ban-canal", |_| {});
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    let bob = join(&srv, "Bob");
+    let carol = join(&srv, "Carol");
+    let (home, room) = (alice.channel, alice.channel + 1);
+    let who = |c: &Client, name: &str| Person {
+        identity: c.identity.clone(),
+        name: name.into(),
+    };
+    let enter = |c: &Client| {
+        c.s.msg(ClientMsg::JoinChannel {
+            channel: room,
+            password: None,
+        });
+    };
+    let arrives = |c: &Client| {
+        hear(c, "arrivée", |m| match m {
+            ServerMsg::ClientMoved { id, channel } if id == c.me => Some(channel),
+            _ => None,
+        })
+    };
+    let ban = |by: &Client, person: Person, seconds| {
+        by.s.msg(ClientMsg::BanFromChannel {
+            channel: room,
+            person,
+            reason: "du calme".into(),
+            seconds,
+        });
+    };
+    let listed = |c: &Client| {
+        hear(c, "bannis", |m| match m {
+            ServerMsg::ChannelBans { channel, bans } if channel == room => Some(bans),
+            _ => None,
+        })
+    };
+    // Bob administre le canal, Carol y est invitée.
+    alice.s.msg(ClientMsg::SetChannelAccess(ChannelAccess {
+        channel: room,
+        access: Access {
+            admins: vec![who(&bob, "Bob")],
+            guests: vec![who(&carol, "Carol")],
+            ..Access::default()
+        },
+    }));
+    enter(&carol);
+    assert_eq!(arrives(&carol), room);
+
+    // Ni un simple membre, ni contre un administrateur, ni contre soi-même.
+    ban(&carol, who(&bob, "Bob"), None);
+    refusal(&carol);
+    carol.s.msg(ClientMsg::ListChannelBans { channel: room });
+    refusal(&carol);
+    ban(&bob, who(&alice, "Alice"), None);
+    assert!(refusal(&bob).contains("intouchable"));
+    ban(&bob, who(&bob, "Bob"), None);
+    assert!(refusal(&bob).contains("toi-même"));
+
+    ban(&bob, who(&carol, "Carol"), Some(3));
+    let start = Instant::now();
+    assert_eq!(arrives(&carol), home);
+    let told = refusal(&carol);
+    assert!(
+        told.contains("banni de ce canal") && told.contains("du calme"),
+        "{told}"
+    );
+    let bans = listed(&bob);
+    assert_eq!((bans.len(), bans[0].by.as_str()), (1, "Bob"));
+    enter(&carol);
+    assert!(refusal(&carol).contains("banni de ce canal"));
+    alice.s.msg(ClientMsg::Move {
+        client: carol.me,
+        channel: room,
+    });
+    assert!(refusal(&alice).contains("bannie de ce canal"));
+    // Terminé, le canal se rouvre de lui-même.
+    assert!(listed(&bob).is_empty());
+    assert!(start.elapsed() >= Duration::from_secs(2));
+    enter(&carol);
+    assert_eq!(arrives(&carol), room);
+
+    // Pour toujours, même après un redémarrage, jusqu'à ce qu'on le lève.
+    ban(&bob, who(&carol, "Carol"), None);
+    assert_eq!(arrives(&carol), home);
+    assert_eq!(listed(&bob)[0].until, None);
+    let carol_id = carol.identity.clone();
+    drop((alice, bob, carol));
+    std::thread::sleep(Duration::from_millis(300));
+    let srv = restart(srv);
+    let (alice, carol) = (join(&srv, "Alice"), join(&srv, "Carol"));
+    enter(&carol);
+    assert!(refusal(&carol).contains("banni de ce canal"));
+    alice.s.msg(ClientMsg::UnbanFromChannel {
+        channel: room,
+        identity: carol_id,
+    });
+    assert!(listed(&alice).is_empty());
+    enter(&carol);
+    assert_eq!(arrives(&carol), room);
+
+    // Du serveur, pour deux secondes.
+    alice.s.msg(ClientMsg::BanFor {
+        client: carol.me,
+        reason: String::new(),
+        seconds: Some(2),
+    });
+    wait(&carol.s, "bannissement", |ev| {
+        matches!(ev, Event::Disconnected { .. }).then_some(())
+    });
+    drop(carol);
+    let refused = connect_as(&srv, "Carol", None, TransmitMode::Continuous);
+    let why = wait(&refused, "refus", |ev| match ev {
+        Event::Disconnected { reason, .. } => Some(reason),
+        _ => None,
+    });
+    assert!(why.contains("banni de ce serveur"), "{why}");
+    drop(refused);
+    std::thread::sleep(Duration::from_millis(2200));
+    let carol = join(&srv, "Carol");
+    // Celui-ci se lève tel qu'il a été donné.
+    alice.s.msg(ClientMsg::BanFor {
+        client: carol.me,
+        reason: String::new(),
+        seconds: None,
+    });
+    wait(&carol.s, "bannissement", |ev| {
+        matches!(ev, Event::Disconnected { .. }).then_some(())
+    });
+    alice.s.msg(ClientMsg::ListBans);
+    let bans = |c: &Client| {
+        hear(c, "bannissements", |m| match m {
+            ServerMsg::Bans(b) => Some(b),
+            _ => None,
+        })
+    };
+    let all = bans(&alice);
+    assert_eq!(all.len(), 1);
+    alice.s.msg(ClientMsg::LiftBan(all[0].clone()));
+    assert!(bans(&alice).is_empty());
+    join(&srv, "Carol");
 }

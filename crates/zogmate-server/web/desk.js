@@ -564,11 +564,7 @@ const SERVER_PAGES = {
   bans(box) {
     if (!S.bans) return deskNote(box, tr('Chargement…'));
     if (!S.bans.length) return deskNote(box, tr("Personne n'est banni."));
-    const g = deskGroup(box);
-    S.bans.forEach((b, index) => {
-      const until = b.until ? tr`jusqu'au ${new Date(b.until * 1000).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : tr('définitif');
-      deskRow(g, b.nickname || b.ip || '?', tr`${td(b.reason) || tr('sans motif')}, par ${b.by} (${until})`, deskButton(tr('Lever'), '', () => { send({ Unban: { index } }); send('ListBans'); }), { icon: 'block', tint: 'var(--red)' });
-    });
+    banRows(deskGroup(box), S.bans, (ban, index) => { if (bansFromChannels()) send({ LiftBan: ban }); else { send({ Unban: { index } }); send('ListBans'); } });
   },
   channels(box) {
     const g = deskGroup(box);
@@ -579,6 +575,13 @@ const SERVER_PAGES = {
     }
   },
 };
+// Les personnes bannies, avec de quoi lever chaque bannissement.
+function banRows(g, bans, lift) {
+  bans.forEach((b, i) => {
+    const until = b.until ? tr`jusqu'au ${new Date(b.until * 1000).toLocaleString([], { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : tr('définitif');
+    deskRow(g, b.nickname || b.ip || '?', tr`${td(b.reason) || tr('sans motif')}, par ${b.by} (${until})`, deskButton(tr('Lever'), '', () => lift(b, i)), { icon: 'block', tint: 'var(--red)' });
+  });
+}
 // Image carrée, assez petite pour une barre de serveurs.
 async function squareIcon(f) {
   let bmp;
@@ -607,7 +610,6 @@ function accessSummary(c) {
   if (c.has_password) facts.push(tr('mot de passe'));
   if (a && a.admins.length) facts.push(tr`administré par ${a.admins.map((p) => p.name).join(', ')}`);
   if (a && a.guests.length) facts.push(tr`${a.guests.length} invité${a.guests.length > 1 ? 's' : ''}`);
-  if (a && a.banned.length) facts.push(tr`${a.banned.length} exclu${a.banned.length > 1 ? 's' : ''}`);
   if (a && a.rules.length) facts.push(tr('droits modifiés'));
   return facts.join(' · ');
 }
@@ -620,10 +622,10 @@ function openChannelDesk(c, tab) {
     text_only: !!extra.text_only, banner: extra.banner ? { image: extra.banner.image, link: extra.banner.link } : null,
     rule: S.channelRules.get(c.id) || { channel: c.id, quiet: false, lock: null }, hidden: isHidden(c.id), whispers: !S.noWhispers || !S.noWhispers.has(c.id), guard: S.guards ? guardOf(c.id) : null,
     silence: { channel: c.id, text: silenceOf(c.id).text, voice: silenceOf(c.id).voice },
-    open: S.openChannels.has(c.id), access: S.access.get(c.id) || NO_ACCESS,
+    open: S.openChannels.has(c.id), access: { ...(S.access.get(c.id) || NO_ACCESS), banned: [] }, // Les bannis ont leur propre liste, tenue par le serveur.
   };
   const d = {
-    kind: 'channel', channel: c.id, title: c.name, tab: tab || 'general', direct: !!tab, role: 0, was: copyOf(room), now: copyOf(room), deleting: false,
+    kind: 'channel', channel: c.id, title: c.name, tab: tab || 'general', direct: !!tab, role: 0, was: copyOf(room), now: copyOf(room), deleting: false, banning: null,
     sections: () => [
       [tr('Canal'), [
         ['general', textOnly(c.id) ? 'tag' : 'volume', tr('Général'), tr('Nom, sujet et description')],
@@ -635,7 +637,7 @@ function openChannelDesk(c, tab) {
         ...(fine() ? [['rights', 'shield', tr('Droits des rôles'), tr('Ce que chaque rôle peut faire dans ce canal')], ['bosses', 'crown', tr('Administrateurs'), tr('Ils règlent ce canal, et seulement lui')]] : []),
       ]],
     ],
-    opened() {},
+    opened() { if (bansFromChannels()) send({ ListChannelBans: { channel: c.id } }); },
     dirty: () => !same(d.now, d.was),
     ready: () => !!d.now.name.trim() && linkOk(d.now.banner),
     cancel() { d.now = copyOf(d.was); },
@@ -643,6 +645,7 @@ function openChannelDesk(c, tab) {
     page: (box, t) => CHANNEL_PAGES[t](box, d.now, d),
   };
   openDesk(d);
+  d.opened();
 }
 function saveChannel({ channel, now, was }) {
   const base = (r) => [r.name, r.topic, r.password, r.limit];
@@ -742,9 +745,23 @@ const CHANNEL_PAGES = {
       deskSlide(p, tr('Protection du canal'), tr("Force d'entrée à dépasser pour ignorer le verrou, le mot de passe ou la limite"), now.guard, [0, 100], '', (v) => { now.guard = v; note.textContent = overriders(v); });
       box.append(note);
     }
-    if (fine() && !home) {
-      box.append(el('h3', '', tr('Personnes exclues')));
-      deskPersons(box, now.access.banned, tr('Exclure'), tr("Une personne exclue n'entre jamais, même avec le mot de passe"));
+    if (bansFromChannels() && !home) {
+      const bans = S.channelBans.get(d.channel) || [], b = deskGroup(box, tr('Personnes bannies de ce canal'));
+      banRows(b, bans, (ban) => send({ UnbanFromChannel: { channel: d.channel, identity: ban.identity } }));
+      const free = deskPeople().filter((p) => p.identity !== S.identity && !bans.some((x) => x.identity === p.identity));
+      const p = d.banning;
+      if (!p) {
+        deskRow(b, bans.length ? tr("Bannir quelqu'un d'autre") : tr("Personne pour l'instant"), bans.length ? '' : tr("Une personne bannie n'entre pas, même invitée"),
+          deskButton(tr('Bannir…'), 'block', (ev) => personMenu(ev, free, (chosen) => { d.banning = chosen; drawDesk(true); })));
+      } else {
+        // Ici plutôt que dans une boîte, qui fermerait les réglages en cours.
+        const form = el('div', 'desk-media column'), time = banTime(), reason = el('input'), l = el('label', '', tr('Motif')), end = el('div', 'row ending');
+        reason.maxLength = 200; l.append(emojiField(reason));
+        const done = () => { d.banning = null; drawDesk(true); };
+        end.append(deskButton(tr('Annuler'), '', done), deskButton(tr`Bannir ${p.name}`, 'block', () => { send({ BanFromChannel: { channel: d.channel, person: p, reason: reason.value, seconds: time.seconds() } }); done(); }, 'danger'));
+        form.append(el('b', '', tr`Bannir ${p.name} de « ${channelName(d.channel)} »`), l, time.row, end);
+        b.append(form);
+      }
     }
   },
   rights(box, now, d) {

@@ -29,6 +29,14 @@ pub const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 /// il ne passe jamais sur le texte, ni sur le « Copier » d'un bloc de code.
 const TOOLS_GUTTER: f32 = 32.0;
 
+/// Une demande d'entrer dans un canal, ou de le lire, restée sans réponse.
+pub(super) struct Knock {
+    pub(super) channel: ChannelId,
+    read: bool,
+    /// Avec un mot de passe.
+    given: bool,
+}
+
 /// Outils affichés d'un message : son bouton, et la barre qu'il déplie.
 struct Tools {
     message: u64,
@@ -735,11 +743,7 @@ impl App {
                 self.ctx.request_repaint_after(DOUBLE_CLICK);
             } else {
                 self.chat.ask = None;
-                self.dialog = Dialog::ChannelPassword {
-                    channel: ch,
-                    password: String::new(),
-                    read: true,
-                };
+                self.peek_channel(ch, None);
             }
         }
         // Les messages cités par un lien sont demandés au serveur une seule fois.
@@ -803,6 +807,51 @@ impl App {
         self.open_channel(ch, None);
     }
 
+    /// Entre dans un canal, avec le mot de passe s'il vient d'être donné. Sans
+    /// lui, le serveur accepte ceux qui l'ont déjà donné, et le demande aux
+    /// autres (voir [`Self::refused_password`]).
+    pub(super) fn enter_channel(&mut self, channel: ChannelId, password: Option<String>) {
+        self.knock(channel, false, &password);
+        self.send(ClientMsg::JoinChannel { channel, password });
+    }
+
+    /// Retient à quelle porte je frappe, et avec quel mot de passe.
+    fn knock(&mut self, channel: ChannelId, read: bool, password: &Option<String>) {
+        self.knock = Some(Knock {
+            channel,
+            read,
+            given: password.is_some(),
+        });
+        if let Some(p) = password {
+            self.channel_passwords.insert(channel, p.clone());
+        }
+    }
+
+    /// Le serveur veut un mot de passe que je n'ai pas donné, ou pas le bon :
+    /// lui seul sait s'il a changé, alors on le demande.
+    pub(super) fn refused_password(&mut self) {
+        let knock = self.knock.take();
+        if knock.as_ref().is_none_or(|k| k.given) {
+            self.controls.play(zogmate_client::sounds::Sound::Error);
+            let why = super::i18n::td(zogmate_proto::WRONG_CHANNEL_PASSWORD);
+            self.toast(super::capitalize(&why), true);
+        }
+        let Some(k) = knock else { return };
+        self.channel_passwords.remove(&k.channel);
+        let Some(v) = &mut self.view else { return };
+        v.unlocked.remove(&k.channel);
+        if k.read {
+            v.forget(k.channel);
+        }
+        if matches!(self.dialog, Dialog::None) {
+            self.dialog = Dialog::ChannelPassword {
+                channel: k.channel,
+                password: String::new(),
+                read: k.read,
+            };
+        }
+    }
+
     /// Ouvre l'onglet d'un canal et demande son contenu au serveur.
     pub(super) fn open_channel(&mut self, ch: ChannelId, password: Option<String>) {
         let Some(v) = &mut self.view else { return };
@@ -812,8 +861,14 @@ impl App {
         v.tab = ChatTab::Channel(ch);
         self.scroll_to_bottom = true;
         self.show_chat();
+        self.peek_channel(ch, password);
+    }
+
+    /// Demande à lire un canal. L'historique, s'il vient, ouvrira l'onglet.
+    pub(super) fn peek_channel(&mut self, channel: ChannelId, password: Option<String>) {
+        self.knock(channel, true, &password);
         self.send(ClientMsg::ReadChannel {
-            channel: ch,
+            channel,
             open: true,
             password,
         });
