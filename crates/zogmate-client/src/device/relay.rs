@@ -112,7 +112,7 @@ pub fn play(ticket: u64, out: &mut [i16]) {
         return;
     };
     drain.asked(out.len() / 2);
-    for frame in out.chunks_exact_mut(2) {
+    for frame in out.as_chunks_mut::<2>().0 {
         for (o, s) in frame.iter_mut().zip(drain.sides()) {
             *o = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
         }
