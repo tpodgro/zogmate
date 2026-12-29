@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke as Line
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.unit.Dp
 import com.zogmate.model.Mood
@@ -92,8 +93,21 @@ private fun DrawScope.paint(part: Stroke) {
 }
 
 /** Peint une flamme dans le repère de 400 de côté. */
-fun DrawScope.drawFlame(form: Form, color: Int, mood: Mood, now: Now, gaze: P = P(0.0, 0.0), blink: Boolean = false) {
-    skinParts(form, Depth.Behind, mood, now, color, gaze, blink).forEach { paint(it) }
+fun DrawScope.drawFlame(form: Form, color: Int, mood: Mood, now: Now, gaze: P = P(0.0, 0.0), blink: Boolean = false) =
+    drawBody(form, color, mood, now, gaze, blink)
+
+/**
+ * La même, pour une scène. `back` : de dos, sans visage ; `fade` : ce qu'on voit du visage et de
+ * la tenue pendant qu'elle s'allume ; `relief` : la lumière du lieu, posée sur le corps seul.
+ */
+fun DrawScope.drawBody(
+    form: Form, color: Int, mood: Mood, now: Now, gaze: P = P(0.0, 0.0), blink: Boolean = false,
+    back: Boolean = false, fade: Float = 1f, relief: (() -> Unit)? = null,
+) {
+    fun dress(depth: Depth) {
+        if (fade > 0.02f) scale(fade, fade, Offset(200f, 270f)) { skinParts(form, depth, mood, now, color, gaze, blink).forEach { paint(it) } }
+    }
+    dress(Depth.Behind)
     val body = Path()
     for (c in flameCurves(form, now)) {
         body.moveTo(c.from.x.toFloat(), c.from.y.toFloat())
@@ -109,10 +123,13 @@ fun DrawScope.drawFlame(form: Form, color: Int, mood: Mood, now: Now, gaze: P = 
     } else {
         drawPath(body, color.solid())
     }
-    skinParts(form, Depth.Under, mood, now, color, gaze, blink).forEach { paint(it) }
-    flameFace(form, mood, now, gaze, blink).forEach { paint(it) }
-    skinParts(form, Depth.Over, mood, now, color, gaze, blink).forEach { paint(it) }
-    snores(now).forEach { paint(it) }
+    if (relief != null) clipPath(body) { relief() }
+    if (!back) {
+        dress(Depth.Under)
+        if (fade > 0.02f) scale(fade, fade, Offset(200f, 270f)) { flameFace(form, mood, now, gaze, blink).forEach { paint(it) } }
+    }
+    dress(Depth.Over)
+    if (fade >= 1f) snores(now).forEach { paint(it) }
 }
 
 /**

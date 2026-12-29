@@ -24,6 +24,7 @@ import com.zogmate.ui.Hands
 import com.zogmate.ui.Root
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -112,6 +113,24 @@ class ScreensTest {
         picture("07-serveur")
         rule.onNodeWithText("Léa").performClick()
         picture("08-personne")
+    }
+
+    /** Le lobby de chaque lieu, le jour et la nuit, puis ses réglages. */
+    @Test
+    fun lobby() {
+        show(account = ACCOUNT.dropLast(1) + ""","lobby_place":1,"lobby_light":2}""")
+        rule.runOnIdle { store.party() }
+        rule.onNodeWithContentDescription("Voir le lobby en grand").performClick()
+        for (place in com.zogmate.scene.Place.entries) {
+            val before = store.lobby.ground
+            rule.runOnIdle { store.setPlace(place.ordinal + 1, false); store.patch { put("lobby_light", 1 + place.ordinal % 2) } }
+            until { rule.mainClock.advanceTimeBy(200); store.lobby.ground !== before || place.ordinal == 0 && before != null }
+            settle()
+            rule.runOnIdle { if (place.ordinal == 2) store.says("""{"Chat":{"from":2,"target":{"Channel":1},"text":"On lance une partie ?","id":9}}""") }
+            picture("30-lobby-${place.ordinal}")
+        }
+        rule.onNodeWithContentDescription("Réglages de la scène").performClick()
+        picture("31-scene")
     }
 
     @Test

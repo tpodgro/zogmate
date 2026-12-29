@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -29,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -82,6 +85,7 @@ fun ServerPage(state: State, voices: Voices) {
     var person by rememberSaveable { mutableStateOf<Long?>(null) }
     var channel by rememberSaveable { mutableStateOf<Long?>(null) }
     var finding by rememberSaveable { mutableStateOf(false) }
+    var whole by rememberSaveable { mutableStateOf(false) }
     var folded by remember(state.address) { mutableStateOf(emptySet<Long>()) }
     Column {
         Row(
@@ -103,6 +107,12 @@ fun ServerPage(state: State, voices: Voices) {
         }
         val tree = remember(s.channels, s.people, s.bots, folded) { leaves(s, folded) }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 16.dp)) {
+            if (!state.account.sceneHidden && s.myChannel != 0L) item(key = "lobby") {
+                if (!whole) Box(Modifier.padding(bottom = 8.dp).fillMaxWidth().height(248.dp).clip(Big)) {
+                    LobbyScene(state, voices, s, Modifier.fillMaxSize(), false, { whole = true }) { person = it }
+                    RoundButton(Icon.Fullscreen, tr("Voir le lobby en grand"), { whole = true }, Modifier.align(Alignment.TopEnd).padding(8.dp), back = Color(0x99141518), tint = Color.White)
+                } else Box(Modifier.height(248.dp))
+            }
             item(key = "global") {
                 RoomRow(tr("Global"), Icon.Global, 0, unread = s.unread["s"] ?: 0, hot = "s" in s.mentioned, onClick = { store.openChat("s") }, onLong = {})
             }
@@ -115,6 +125,9 @@ fun ServerPage(state: State, voices: Voices) {
                 }
             }
         }
+    }
+    if (whole && s.myChannel != 0L) androidx.compose.ui.window.Dialog({ whole = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        LobbyScreen(state, voices, s, { whole = false }) { person = it }
     }
     if (menu) ServerMenu(state, s) { menu = false }
     if (finding) FindSheet(state, s, null) { finding = false }

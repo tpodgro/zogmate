@@ -90,7 +90,7 @@ android {
 
 // Les dessins des flammes sont ceux de l'application Windows et du client web.
 val drawings by tasks.registering(Sync::class) {
-    from("../../assets") { include("accessoires.json", "outils/repos.webp") }
+    from("../../assets") { include("accessoires.json", "outils/repos.webp", "lieux/*") }
     into(layout.buildDirectory.dir("dessins"))
 }
 android.sourceSets["main"].assets.srcDir(drawings.map { it.destinationDir })

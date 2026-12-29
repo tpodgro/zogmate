@@ -106,6 +106,9 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     private var returning: String? = null
     private var ending: Job? = null
 
+    /** Les flammes de mon canal autour du feu. */
+    val lobby = com.zogmate.scene.Lobby()
+
     private inline fun set(change: (State) -> State) = own.update(change)
     private fun server(change: (Server) -> Server) = set { s -> s.copy(server = s.server?.let(change)) }
 
@@ -473,6 +476,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             chat = now.chat.takeIf { shell.visible }, friends = a.friends.mapTo(HashSet()) { it.identity },
             pokes = a.acceptPokes,
         )
+        stage(msg, before)
         val (server, effects) = Reducer(before, watching).run(msg)
         set { it.copy(server = server) }
         if (first) welcomed(before.me != 0L)
@@ -480,6 +484,32 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         if (now.inCall) company()
         effects.forEach(::act)
     }
+
+    /** Ce qui se voit dans la scène : un poke secoue sa flamme, un message passe au-dessus d'elle. */
+    private fun stage(msg: JsonElement, s: Server) {
+        val o = msg as? JsonObject ?: return
+        (o["Poked"] as? JsonObject)?.let { p ->
+            val who = p["client"].long() ?: return
+            if (who != s.me || now.account.acceptPokes) lobby.poke(who, p["style"].long()?.toInt() ?: 0)
+        }
+        (o["Chat"] as? JsonObject)?.let { c ->
+            val from = c["from"].long() ?: return
+            val where = (c["target"] as? JsonObject)?.get("Channel").long()
+            val text = c["text"].text()
+            if (where == s.myChannel && !text.isNullOrBlank()) scope.launch {
+                val plain = withContext(line) { plainText(text) }
+                lobby.say(from, plain)
+            }
+        }
+    }
+
+    fun setPlace(place: Int, all: Boolean) {
+        val s = now.server ?: return
+        if (all) send("SetPlace") { put("channel", s.myChannel); put("place", place) }
+        else patch { put("lobby_place", place) }
+    }
+
+    fun lockPlace(locked: Boolean) = send("LockPlace") { put("channel", now.server?.myChannel ?: 0); put("locked", locked) }
 
     private fun welcomed(back: Boolean) {
         val s = now.server ?: return

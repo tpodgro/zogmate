@@ -226,6 +226,8 @@ class Reducer(private var s: Server, private val on: Watching) {
             "BotIdentities" -> s = s.copy(bots = (v as? JsonArray).orEmpty().mapNotNull { it.text() }.toSet())
             "Asleep" -> s = s.copy(asleep = v.ids())
             "Afk" -> s = s.copy(afkMinutes = o["minutes"].count(), afkChannel = o["channel"].long())
+            "Places" -> s = s.copy(places = (v as? JsonArray).orEmpty().mapNotNull { p -> (p as? JsonArray)?.let { (it[0].long() ?: 0L) to it[1].count() } }.toMap())
+            "LockedPlaces" -> s = s.copy(lockedPlaces = v.ids())
             "Bans" -> s = s.copy(bans = v.list())
             "Notice" -> effects.add(Effect.Toast(said(o)))
             "Error" -> {

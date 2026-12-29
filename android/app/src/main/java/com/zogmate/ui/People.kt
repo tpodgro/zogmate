@@ -35,7 +35,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 val LocalStore = staticCompositionLocalOf<Store> { error("pas d'app") }
-private val LocalLevels = compositionLocalOf<State<Map<Long, Float>>> { mutableStateOf(emptyMap()) }
+val LocalLevels = compositionLocalOf<State<Map<Long, Float>>> { mutableStateOf(emptyMap()) }
 
 /** Relève la force des voix tant que quelqu'un parle à l'écran. */
 @Composable

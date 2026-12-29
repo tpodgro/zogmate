@@ -56,6 +56,9 @@ data class Server(
     val asleep: Set<Long> = emptySet(),
     val afkMinutes: Int = 0,
     val afkChannel: Long? = null,
+    /** Le lieu choisi pour chaque canal, et ceux qui s'imposent à tous. Rien : vieux serveur. */
+    val places: Map<Long, Int>? = null,
+    val lockedPlaces: Set<Long>? = null,
     val presence: Map<Long, Presence> = emptyMap(),
     val profiles: Map<String, Profile> = emptyMap(),
     val looks: Map<String, Look> = emptyMap(),

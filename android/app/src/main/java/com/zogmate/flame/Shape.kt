@@ -88,8 +88,14 @@ data class Pose(val tall: Double, val others: Double, val fold: Double, val sag:
     }
 }
 
-/** L'instant : `t` en secondes (0 : immobile), `level` la voix de 0 à 1. */
-data class Now(val t: Double = 0.0, val level: Double = 0.0, val pose: Pose = Pose.CALM, val shout: Double = 0.0)
+/**
+ * L'instant : `t` en secondes (0 : immobile), `level` la voix de 0 à 1, `life` ce qui en est
+ * allumé. `lean` penche les mèches, `shock` les hérisse.
+ */
+data class Now(
+    val t: Double = 0.0, val level: Double = 0.0, val pose: Pose = Pose.CALM, val shout: Double = 0.0,
+    val life: Double = 1.0, val lean: Double = 0.0, val shock: Double = 0.0,
+)
 
 /** `choice` : silhouette et visage, quatre bits chacun, zéro sans choix. */
 fun flameForm(key: String, choice: Int, skin: List<Int>, closet: Wardrobe?): Form {
@@ -185,19 +191,22 @@ fun flameCurves(form: Form, now: Now): List<Curve> {
     val t = now.t
     val pose = now.pose
     val l = now.level + now.shout * 0.45
-    val shock = now.shout * (0.55 + 0.35 * sin(t * 21))
+    val shock = now.shock + now.shout * (0.55 + 0.35 * sin(t * 21))
     val on = clamp(t)
+    val v = clamp(now.life)
+    val body = 1 - (1 - clamp(v / 0.62)).pow(2)
+    val lean = now.lean
     val wake = on * pose.lively
     // L'onde qui monte de la base vers les pointes : lente au repos, rapide avec la voix.
     fun wave(y: Double, q: Double) =
         wake * (0.62 * sin(t * 2.3 + y * 0.017 + q + form.phase) + 0.38 * sin(t * 3.7 + y * 0.029 + q * 1.7)) +
             on * l * 1.25 * sin(t * 9.4 + y * 0.024 + q * 1.3 + form.phase)
-    val y0 = 232 + pose.sag * 120
-    val roof = 128 + pose.sag * 330
-    val g = form.wide * (1 + pose.sag * 0.4)
+    val y0 = mixed(352.0, 232 + pose.sag * 120, body)
+    val roof = mixed(346.0, 128 + pose.sag * 330, body)
+    val g = form.wide * mixed(0.42, 1.0, body) * (1 + pose.sag * 0.4)
     val left = P(MIDDLE - 143 * g + wave(y0, 0.0) * 3, y0 + 4 + wave(y0, 2.0) * 4)
     val right = P(MIDDLE + 143 * g + wave(y0, 3.0) * 3, y0 - 6 + wave(y0, 5.0) * 4)
-    fun high(y: Double, h: Double) = roof - (128 - y) * h
+    fun high(y: Double, h: Double) = roof - (128 - y) * h * body
     // Sans mèche, le dessus du corps est un dôme : hauteur et pente à cet endroit.
     fun dome(x: Double): P {
         val e = clamp((x - MIDDLE) / (143 * g), -0.96, 0.96)
@@ -214,17 +223,18 @@ fun flameCurves(form: Form, now: Now): List<Curve> {
         val reach = min(1.0, 100 / max(1.0, 128 - y))
         val breath = wake * (0.09 * sin(t * 1.9 + q) + 0.06 * sin(t * 3.1 + q * 2.1)) +
             on * l * reach * (0.12 + 0.62 * rise * (0.55 + 0.45 * sin(t * 4.3 + q).pow(2)))
-        val h = max(0.0, (if (i == top) pose.tall else pose.others) + breath * mixed(0.5, 1.0, pose.lively) + shock * 0.4)
+        val grown = clamp((v - 0.42 - i * 0.06) / 0.42)
+        val h = max(0.0, ((if (i == top) pose.tall else pose.others) + breath * mixed(0.5, 1.0, pose.lively) + shock * 0.4) * grown)
         val tall = max(0.0, (128 - y) * h)
         val s = clamp(h * 1.55)
         val b = wave(y, i * 2.1)
         val px = MIDDLE + (x - MIDDLE) * g * mixed(0.84, 1.0, s) + b * (4 + tall * 0.105) * mixed(0.4, 1.0, s) +
-            pose.fold * s * side * 26 + shock * side * 34
+            lean * tall * 0.6 + pose.fold * s * side * 26 + shock * side * 34
         val z = dome(px)
-        val lean = if (side == 0.0) 0.4 else side
+        val fall = if (side == 0.0) 0.4 else side
         Tip(
             px, high(y, h) + pose.fold * s * abs(side) * 14 + z.x * (1 - s),
-            mixed(z.y, a + wave(y - 60, i * 2.1) * (13 + l * 9) + pose.fold * lean * 70, s),
+            mixed(z.y, a + wave(y - 60, i * 2.1) * (13 + l * 9) + lean * 30 + pose.fold * fall * 70, s),
             mixed(86.0, o, s), r * mixed(0.6, 1.0, s), s, h, tall, f, q,
         )
     }
@@ -233,7 +243,7 @@ fun flameCurves(form: Form, now: Now): List<Curve> {
         val a = tips[i]
         val b = tips[i + 1]
         val s = min(a.s, b.s)
-        val x = MIDDLE + (p.x - MIDDLE) * g * mixed(0.84, 1.0, s) + wave(p.y, i * 2.1 + 1) * (5 + l * 5)
+        val x = MIDDLE + (p.x - MIDDLE) * g * mixed(0.84, 1.0, s) + wave(p.y, i * 2.1 + 1) * (5 + l * 5) + lean * 8
         val z = dome(x)
         Dip(
             clamp(x, min(a.x, b.x) + 6, max(a.x, b.x) - 6),
@@ -297,14 +307,14 @@ fun flameCurves(form: Form, now: Now): List<Curve> {
     steps.add(Triple(P(right.x, mixed(right.y, BASE, 0.6)), P(MIDDLE - 3 + 88 * g, BASE), foot))
     val out = mutableListOf(Curve(foot, steps))
     // Flammèches : le bout se détache, monte et s'éteint.
-    val strong = clamp((l - 0.42) * 2.4) * on
-    if (strong > 0.02) tips.forEachIndexed { i, m ->
-        if (m.tall < 34 || m.f < 0.5) return@forEachIndexed
+    val strong = clamp((l - 0.42) * 2.4) * on * v
+    if (strong > 0.02 || (v < 1 && v > 0.55)) tips.forEachIndexed { i, m ->
+        if ((m.tall < 34 && v == 1.0) || m.f < 0.5) return@forEachIndexed
         val a = (m.f - 0.5) / 0.5
         val c = (form.locks[i][0] - MIDDLE) / 143
-        val s = sin(min(1.0, a * 4) * PI / 2) * (1 - a).pow(0.8) * (15 + min(14.0, m.tall * 0.1)) * strong
+        val s = sin(min(1.0, a * 4) * PI / 2) * (1 - a).pow(0.8) * (15 + min(14.0, m.tall * 0.1)) * max(strong, if (v < 1) 0.7 else 0.0)
         if (s < 1) return@forEachIndexed
-        val x = m.x + sin(m.a * RAD) * 10 + sin(a * 6 + m.q) * 10 * a + c * a * 16
+        val x = m.x + sin(m.a * RAD) * 10 + sin(a * 6 + m.q) * 10 * a + c * a * 16 + lean * 40 * a
         val y = m.y + 8 - a * 92
         val w = wave(y, i.toDouble()) * s * 0.35
         out.add(

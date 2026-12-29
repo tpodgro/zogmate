@@ -1,6 +1,7 @@
 package com.zogmate.ui
 
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.vector.PathParser
 
 /** Les icônes du client web (Material Symbols, Apache 2.0), dans un repère « 0 -960 960 960 ». */
@@ -151,4 +152,7 @@ enum class Icon(private val d: String) {
     ;
 
     val path: Path by lazy { PathParser().parsePathString(d).toPath() }
+
+    /** Le même, pour les scènes peintes à la main. */
+    val native: android.graphics.Path by lazy { path.asAndroidPath() }
 }
