@@ -1188,6 +1188,10 @@ function perchAlerts(w, h) {
   const show = w && $('modal').hidden, box = show && $('stage').getBoundingClientRect(), taken = [], head = (id) => lobby.heads.find((p) => p.id === id);
   for (const t of notes) {
     const at = show && (head(+t.dataset.who.replace('d', '')) || head(S.me));
+    // Posée sur la flamme qu'on vient de poker, elle cacherait l'animation : elle attend la fin.
+    const waits = !!at && t.dataset.alert === 'poke' && !!startle(lobby.poked.get(at.id));
+    t.classList.toggle('waits', waits);
+    if (waits) continue;
     t.classList.toggle('perched', !!at);
     const spot = at && perchSpot(at.x, at.y, t.offsetWidth, t.offsetHeight, w, h, taken);
     if (!spot) { t.classList.remove('perched'); t.style.left = t.style.top = ''; continue; }
