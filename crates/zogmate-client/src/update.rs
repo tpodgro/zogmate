@@ -209,6 +209,8 @@ const DOWNLOAD_PREFIX: &str = "https://github.com/tpodgro/zogmate/releases/downl
 const INSTALLER_NAME: &str = "Zogmate-Setup.exe";
 /// Garde-fou : un installeur fait une dizaine de Mo.
 const MAX_SIZE: u64 = 200 * 1024 * 1024;
+/// Attentes avant de redemander, quand GitHub a une panne passagère.
+const RETRY_AFTER: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(3)];
 
 /// Version de cette application.
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
@@ -351,15 +353,36 @@ fn read_release(json: &str, current: &str) -> Result<Option<Release>> {
 
 /// Demande à GitHub s'il existe une version plus récente.
 pub fn check() -> Result<Option<Release>> {
-    let body = agent()
-        .get(latest())
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .context("vérification des mises à jour impossible")?
-        .body_mut()
-        .read_to_string()
-        .context("vérification des mises à jour impossible")?;
+    let body = ask(&latest(), &RETRY_AFTER)?;
     read_release(&body, CURRENT)
+}
+
+/// Interroge GitHub. Une erreur 5xx vient de ses serveurs et passe souvent
+/// toute seule : on redemande après chaque attente de `pauses`.
+fn ask(url: &str, pauses: &[Duration]) -> Result<String> {
+    let mut pauses = pauses.iter();
+    loop {
+        let answer = agent()
+            .get(url)
+            .header("Accept", "application/vnd.github+json")
+            .call();
+        match answer {
+            Err(ureq::Error::StatusCode(code @ 500..=599)) => {
+                tracing::warn!("mises à jour : GitHub répond {code}");
+                match pauses.next() {
+                    Some(pause) => std::thread::sleep(*pause),
+                    None => bail!("GitHub a un souci passager, réessaie dans quelques minutes"),
+                }
+            }
+            answer => {
+                return answer
+                    .context("vérification des mises à jour impossible")?
+                    .body_mut()
+                    .read_to_string()
+                    .context("vérification des mises à jour impossible");
+            }
+        }
+    }
 }
 
 /// Télécharge l'installeur dans le dossier temporaire. `progress` reçoit le
@@ -487,6 +510,58 @@ mod tests {
         assert!(read_release(json, "0.9.0").unwrap().is_none());
         let beta = json.replace(r#""prerelease":false"#, r#""prerelease":true"#);
         assert!(read_release(&beta, "0.8.0").unwrap().is_none());
+    }
+
+    /// Faux GitHub : une réponse par code, puis plus rien. Renvoie le résultat
+    /// et le nombre de demandes reçues.
+    fn ask_fake(codes: &'static [u16]) -> (Result<String>, usize) {
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let served = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = served.clone();
+        std::thread::spawn(move || {
+            for code in codes {
+                let (mut stream, _) = server.accept().unwrap();
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut request = Vec::new();
+                let mut buffer = [0u8; 1024];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let n = stream.read(&mut buffer).unwrap();
+                    request.extend_from_slice(&buffer[..n]);
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 {code} X\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"
+                )
+                .unwrap();
+            }
+        });
+        let result = ask(&url, &[Duration::ZERO; 2]);
+        (result, served.load(std::sync::atomic::Ordering::SeqCst))
+    }
+
+    #[test]
+    fn asks_again_when_github_stumbles() {
+        let (result, served) = ask_fake(&[504, 502, 200]);
+        assert_eq!(result.unwrap(), "ok");
+        assert_eq!(served, 3);
+    }
+
+    #[test]
+    fn a_lasting_outage_is_told_plainly() {
+        let (result, served) = ask_fake(&[504, 504, 504]);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "GitHub a un souci passager, réessaie dans quelques minutes"
+        );
+        assert_eq!(served, 3);
+    }
+
+    #[test]
+    fn other_errors_are_not_retried() {
+        let (result, served) = ask_fake(&[404]);
+        assert!(result.is_err());
+        assert_eq!(served, 1);
     }
 
     #[test]

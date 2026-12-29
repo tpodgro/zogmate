@@ -638,6 +638,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Vérifier maintenant", "Check now"),
     ("réponse de GitHub illisible", "unreadable answer from GitHub"),
     ("vérification des mises à jour impossible", "could not check for updates"),
+    ("GitHub a un souci passager, réessaie dans quelques minutes", "GitHub is having a hiccup, try again in a few minutes"),
     ("cette version n'a pas d'installeur", "this version has no installer"),
     ("adresse de téléchargement inattendue", "unexpected download address"),
     ("téléchargement de la mise à jour impossible", "could not download the update"),
