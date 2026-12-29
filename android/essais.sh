@@ -12,8 +12,22 @@ timeout 400 adb shell am instrument -w -e serveur 10.0.2.2:9987 com.zogmate.essa
 adb logcat -d > sortie/logcat.txt
 adb pull /sdcard/Android/data/com.zogmate.essai/files/ecrans sortie/ || true
 
-# La version finale, réduite par R8 : elle démarre et reste debout.
-adb install -r "$APK/release/app-release.apk" || exit 1
+# La version finale, réduite par R8 : elle s'installe, démarre et reste debout.
+ls -l "$APK"/*/*.apk
+adb logcat -c
+if ! timeout 120 adb install -r "$APK/release/app-release.apk"; then
+  # Figée ou refusée : dire pourquoi, puis passer par un fichier posé sur le téléphone,
+  # comme quand on touche un APK téléchargé.
+  echo "l'installation directe n'aboutit pas"
+  timeout 20 adb devices
+  timeout 20 adb shell df /data
+  timeout 20 adb shell ps | grep -E "dex2oat|installd|system_server"
+  timeout 20 adb logcat -d | grep -iE "PackageManager|PackageInstaller|installd|dex2oat|lowmemory|DeviceStorage|ANR|Watchdog" | tail -60
+  adb kill-server; timeout 60 adb wait-for-device
+  timeout 60 adb push "$APK/release/app-release.apk" /data/local/tmp/finale.apk || exit 1
+  timeout 180 adb shell pm install -r /data/local/tmp/finale.apk | tee sortie/installation.txt
+  grep -q Success sortie/installation.txt || exit 1
+fi
 adb logcat -c
 adb shell am start -W -a android.intent.action.VIEW -d "zogmate://10.0.2.2:9987" com.zogmate
 sleep 12
