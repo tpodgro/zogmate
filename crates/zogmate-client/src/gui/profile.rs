@@ -35,6 +35,9 @@ pub struct ProfileUi {
     asked: Option<Instant>,
     /// Texte en cours de modification dans les réglages.
     draft: Option<String>,
+    /// Le dernier objet cliqué dans l'atelier, ou le dernier pack, à moi ou non :
+    /// celui que je peux offrir.
+    pub(super) pointed: Option<super::sparks::Trying>,
     /// La personne dont la flamme est montrée en grand.
     pub(super) portrait: Option<super::portrait::Portrait>,
     /// Mon apparence vient de changer : elle part une fois le choix posé.

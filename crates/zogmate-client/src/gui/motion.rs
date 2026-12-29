@@ -303,6 +303,12 @@ pub fn openings(ctx: &Context) {
             (time, from)
         });
         let k = (time - at) as f32 / SPAN;
+        // Le clic qui ouvre un menu fait aussi remonter la fenêtre où il est : la
+        // deuxième fois, le menu resterait caché dessous.
+        if k < 1.0 && modal.is_some_and(|m| m != layer) {
+            ctx.move_to_top(layer);
+            ctx.request_repaint();
+        }
         if k < 1.0 && !calm() {
             let by = around(from, 0.94 + 0.06 * bounce(k));
             transform(ctx, layer, 0, by, Some(screen));

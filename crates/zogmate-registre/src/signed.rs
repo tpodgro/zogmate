@@ -62,6 +62,17 @@ pub enum Action {
         to: String,
         amount: u32,
     },
+    /// Achète un objet pour quelqu'un, désigné par son identité. Que je l'aie ou
+    /// non ne change rien : le mien reste à moi.
+    Gift {
+        to: String,
+        item: Item,
+    },
+    /// Pareil pour un pack : les objets que cette personne n'a pas encore.
+    GiftPack {
+        to: String,
+        pack: u8,
+    },
     /// Choisit ce que je peux donner en un jour.
     SendLimit(u32),
     /// Choisit ce que je peux perdre au jeu en un jour. Rien : pas de limite.

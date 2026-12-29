@@ -594,6 +594,134 @@ fn sparks_go_from_one_person_to_another() {
     assert_eq!(balance(&mut l, "a"), 150);
 }
 
+fn gift(l: &mut Ledger, from: &str, to: &str, item: (u8, u8)) -> Result<State, Refusal> {
+    let to = to.to_string();
+    l.act(from, Action::Gift { to, item }, MONDAY + 7 * DAY)
+}
+
+#[test]
+fn an_item_is_bought_for_someone_else() {
+    let dir = Dir::new();
+    let day = MONDAY + 7 * DAY;
+    {
+        let mut l = dir.ledger();
+        for id in ["a", "b"] {
+            open(&mut l, id, MONDAY);
+        }
+        l.adjust("a", 1_000, "", MONDAY).unwrap();
+        // Avoir l'objet ou non ne change rien, et le mien reste à moi.
+        l.act("a", Action::Buy((1, 2)), day).unwrap();
+        l.changed();
+        let state = gift(&mut l, "a", "b", (1, 2)).unwrap();
+        assert_eq!((state.balance, state.presents), (800, vec![]));
+        assert_eq!(l.changed().into_iter().collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(l.unlocked("a").items, vec![(1, 2)]);
+        assert_eq!(l.unlocked("b").items, vec![(1, 2)]);
+        assert_eq!(gift(&mut l, "a", "b", (2, 1)).unwrap().balance, 550);
+        assert_eq!(l.unlocked("a").items, vec![(1, 2)]);
+        for (to, item, refusal) in [
+            ("a", (2, 1), Refusal::BadRequest),
+            ("b", (1, 2), Refusal::TheyOwnIt),
+            // Gratuit : tout le monde l'a.
+            ("b", (1, 1), Refusal::TheyOwnIt),
+            ("b", (3, 1), Refusal::NotEnough),
+            ("b", (9, 9), Refusal::UnknownItem),
+            ("personne", (2, 1), Refusal::NoAccount),
+            ("", (2, 1), Refusal::NoAccount),
+        ] {
+            assert_eq!(gift(&mut l, "a", to, item), Err(refusal), "{to} {item:?}");
+        }
+    }
+    let mut l = dir.ledger();
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (550, 0));
+    let told = open(&mut l, "b", day).presents;
+    let told: Vec<_> = (told.iter()).map(|p| (p.n, p.item, &*p.from)).collect();
+    assert_eq!(told, vec![(1, (1, 2), "a"), (2, (2, 1), "a")]);
+}
+
+#[test]
+fn a_gifted_pack_costs_what_the_other_misses() {
+    let dir = Dir::new();
+    let day = MONDAY + 7 * DAY;
+    let mut l = dir.ledger();
+    for id in ["a", "b", "c"] {
+        open(&mut l, id, MONDAY);
+    }
+    l.adjust("a", 500, "", MONDAY).unwrap();
+    l.give("b", (1, 2), MONDAY).unwrap();
+    let pack = |l: &mut Ledger, to: &str, pack| {
+        let to = to.to_string();
+        let done = l.act("a", Action::GiftPack { to, pack }, day);
+        done.map(|s| s.balance)
+    };
+    // Comme pour soi : 180 pour (2, 1) seul, 250 pour le pack entier.
+    assert_eq!(pack(&mut l, "b", 1), Ok(320));
+    assert_eq!(pack(&mut l, "c", 1), Ok(70));
+    for (to, n, refusal) in [
+        ("b", 1, Refusal::TheyOwnIt),
+        ("b", 3, Refusal::TheyOwnIt),
+        ("b", 4, Refusal::UnknownItem),
+        ("b", 2, Refusal::NotEnough),
+    ] {
+        assert_eq!(pack(&mut l, to, n), Err(refusal));
+    }
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!(balance(&mut l, "a"), 70);
+    assert_eq!(l.unlocked("a").items, vec![]);
+    for id in ["b", "c"] {
+        assert_eq!(l.unlocked(id).items, vec![(1, 2), (2, 1)]);
+    }
+}
+
+#[test]
+fn gifting_an_item_waits_a_week_but_has_no_daily_limit() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let since = SEND_AT_ONCE_BEFORE;
+    for id in ["a", "b"] {
+        open(&mut l, id, since);
+        l.adjust(id, 5_000, "", since).unwrap();
+    }
+    let gift = |l: &mut Ledger, item, now| {
+        let to = "b".to_string();
+        l.act("a", Action::Gift { to, item }, now).map(|_| ())
+    };
+    let day = since + 7 * DAY;
+    assert_eq!(gift(&mut l, (3, 1), day - 1), Err(Refusal::TooSoon));
+    // Plus cher que la limite d'envoi, qui reste entière.
+    gift(&mut l, (3, 1), day).unwrap();
+    assert_eq!(open(&mut l, "a", day).sending.unwrap().left, 500);
+    // L'envoi coupé depuis le panneau arrête aussi les cadeaux.
+    l.set_send_limit("a", Some(0), day).unwrap();
+    assert_eq!(gift(&mut l, (1, 2), day), Err(Refusal::SentEnough));
+}
+
+#[test]
+fn a_gifted_item_stays_when_an_account_is_erased() {
+    let dir = Dir::new();
+    let day = MONDAY + 7 * DAY;
+    let mut l = dir.ledger();
+    for id in ["donneur", "receveur"] {
+        open(&mut l, id, MONDAY);
+        l.adjust(id, 300, "", MONDAY).unwrap();
+    }
+    gift(&mut l, "donneur", "receveur", (1, 2)).unwrap();
+    l.act("donneur", Action::Erase, day).unwrap();
+    let told = open(&mut l, "receveur", day).presents;
+    assert_eq!((told[0].item, told[0].from.as_str()), ((1, 2), ""));
+    assert_eq!(l.unlocked("receveur").items, vec![(1, 2)]);
+    // Et dans l'autre sens : ce qui a été payé ne revient pas.
+    open(&mut l, "donneur", MONDAY);
+    gift(&mut l, "receveur", "donneur", (1, 2)).unwrap();
+    l.act("donneur", Action::Erase, day).unwrap();
+    assert_eq!(balance(&mut l, "receveur"), 200);
+    l.act("receveur", Action::Erase, day).unwrap();
+    drop(l);
+    let text = std::fs::read_to_string(dir.journal()).unwrap();
+    assert!(!text.contains("gifted"), "{text}");
+}
+
 #[test]
 fn new_accounts_wait_a_week_and_the_first_ones_do_not() {
     let dir = Dir::new();

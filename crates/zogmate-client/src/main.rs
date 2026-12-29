@@ -62,6 +62,8 @@ mod form;
 mod games;
 #[path = "gui/gifs.rs"]
 mod gifs;
+#[path = "gui/giving.rs"]
+mod giving;
 #[path = "gui/hands.rs"]
 mod hands;
 #[path = "gui/history.rs"]
@@ -2967,6 +2969,7 @@ impl eframe::App for App {
         self.ui_video_big(ctx);
         self.ui_finder(ctx);
         self.ui_dialog(ctx);
+        self.ui_giving(ctx);
         self.ui_game_choice(ctx);
         self.ui_share_picker(ctx);
         self.ui_clips(ctx);
