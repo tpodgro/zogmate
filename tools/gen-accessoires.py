@@ -206,6 +206,31 @@ def arm(color, width=9, y=232):
     return line(color, width, f"M 90 {y} L 63 {y-8}", "m")
 
 
+def verres(forme, sombre, couleur, clair, metal=False):
+    """Une monture à verres transparents : `forme` est le verre de gauche."""
+    w = 8 if metal else 13
+    y = 238 if metal else 230
+    # Les branches et le pont s'arrêtent sur la monture, pas dans le verre.
+    bord, nez = min(forme[0::2]) + (1 if forme is RECTANGLE else 3), max(forme[0::2]) - (0 if forme is RECTANGLE else 2)
+    pont = [line(sombre, w, f"M {nez} {y} Q 200 {y - 12} {400 - nez} {y}"), line(clair, w * 0.36, f"M {nez + 1} {y - 2} Q 200 {y - 13} {399 - nez} {y - 2}")]
+    if metal:
+        # Une barre fine au-dessus du pont, et les plaquettes du nez.
+        pont += [line(couleur, 5, "M 178 214 Q 200 208 222 214"), fill("#fff6ea", oval(190, 256, 4, 8, 14), "m", 0.85)]
+    return [
+        fill("#eaf6ff", forme, "mv", 0.2), line(sombre, w, f"M {bord} {y} L 60 {y - 9}", "m"), line(clair, w * 0.34, f"M {bord - 3} {y - 2.5} L 63 {y - 10}", "m"), *pont,
+        line(sombre, w, forme, "mvo"), line(couleur, w * 0.66, move(forme, 0, (0, 0), (-0.6, -0.8)), "mvo"),
+        line(clair, w * 0.24, [v - (1.6 if metal else 2.6) for v in forme[:len(forme) // 2 // 6 * 6 + 2]], "mv"),
+        *vit((138, 246), fill(WHITE, "M 112 222 L 128 218 L 106 262 C 103 248 104 232 112 222 Z", "v", 0.6), fill(WHITE, "M 236 222 L 252 218 L 230 262 C 227 248 228 232 236 222 Z", "", 0.6), fill(WHITE, "M 137 217 L 143 216 L 121 264 L 116 262 Z", "v", 0.45), fill(WHITE, "M 261 217 L 267 216 L 245 264 L 240 262 Z", "", 0.45), dx=6, vite=1.1),
+        eclat(174, 214, 21, "v"), eclat(298, 214, 21),
+    ]
+
+
+# Les montures à verres transparents : foncé, couleur, reflet, et le métal.
+MONTURES = {"marron": ("#4a2614", "#7d4524", "#c98a56", False), "beige": ("#b08d62", "#e6cda4", "#fff4dc", False), "noir": ("#101116", "#24262f", "#6c7183", False),
+            "argenté": ("#7e8799", "#c9d0de", "#ffffff", True), "doré": ("#a8690f", "#ffc94a", "#fff0b8", True)}
+ROND, RECTANGLE = oval(138, 246, 51), box(83, 208, 107, 76, 17)
+
+
 SUN = "M 82 214 C 82 208 86 206 92 206 L 178 208 C 188 208 192 212 191 220 C 189 266 172 292 138 292 C 102 292 84 262 82 214 Z"
 PILOT = "M 88 218 C 96 206 172 204 186 216 C 194 240 182 296 142 296 C 104 296 80 254 88 218 Z"
 SQUARE = box(86, 202, 102, 86, 20)
@@ -535,6 +560,8 @@ LUNETTES = [
         *vit((138, 246), line("#ff8a2e", 10, oval(138, 246, 63, 13, -14), "mvlo"), line("#fff2c2", 4, oval(138, 246, 63, 12, -14), "mvlo"), tourne=4, vite=1.6), fill("#050308", demi(138, 245, 26, 25, -14), "mv"),
         *[fill(WHITE, star(x, y, r, 0.28, points=4), "mvlcd") for x, y, r in ((78, 188, 12), (186, 190, 9), (86, 304, 10))],
     ]),
+    *[(f"Rondes {nom}", verres(ROND, *MONTURES[cle])) for nom, cle in (("marron", "marron"), ("beiges", "beige"), ("noires", "noir"), ("argentées", "argenté"), ("dorées", "doré"))],
+    *[(f"Rectangles {nom}", verres(RECTANGLE, *MONTURES[cle])) for nom, cle in (("marron", "marron"), ("beiges", "beige"), ("noirs", "noir"), ("argentés", "argenté"), ("dorés", "doré"))],
 ]
 
 # --- Sur la tête : posé vers y = 170 ----------------------------------------------------------
@@ -547,6 +574,39 @@ def devant(*layers):
 def depasse(*layers):
     """Sur le devant, mais plus haut que le corps : de dos, on le voit dépasser."""
     return devant(*layers) + [[f + "bq", *reste] for f, *reste in layers]
+
+
+def lisse(d, n=3):
+    """Les mêmes courbes, coupées en `n` : un grand arrondi reste rond une fois tracé."""
+    d = path(d) if isinstance(d, str) else d
+    out = list(d[:2])
+    for i in range(2, len(d), 6):
+        a, (b, c, e) = tuple(out[-2:]), zip(d[i:i + 6:2], d[i + 1:i + 6:2])
+        for k in range(n, 0, -1):
+            m = lambda u, v: (u[0] + (v[0] - u[0]) / k, u[1] + (v[1] - u[1]) / k)
+            ab, bc, ce = m(a, b), m(b, c), m(c, e)
+            abc, bce = m(ab, bc), m(bc, ce)
+            a = m(abc, bce)
+            out += [*ab, *abc, *a]
+            b, c = bce, ce
+    return out
+
+
+def couture(d, color, n, flags="", width=2.6):
+    """Une piqûre : `n` points réguliers le long de la courbe."""
+    d = lisse(d, 12)
+    p = list(zip(d[0::6], d[1::6]))
+    long = [0]
+    for a, b in zip(p, p[1:]):
+        long.append(long[-1] + math.dist(a, b))
+
+    def ici(v):
+        i = next(i for i in range(1, len(long)) if long[i] >= v - 1e-6)
+        k = (v - long[i - 1]) / (long[i] - long[i - 1])
+        return tuple(p[i - 1][q] + (p[i][q] - p[i - 1][q]) * k for q in (0, 1))
+    pas = long[-1] / (n - 0.4)
+    points = [(ici(i * pas), ici(i * pas + pas * 0.6)) for i in range(n)]
+    return [line(color, width, f"M {a[0]:.1f} {a[1]:.1f} L {b[0]:.1f} {b[1]:.1f}", flags) for a, b in points]
 
 
 def ombre(y):
@@ -568,17 +628,24 @@ NOTE = "M 6 -2 L 6 -28 L 20 -21 L 20 -14 L 10 -18 L 10 2 C 9 11 -8 13 -9 5 C -9 
 
 TETE = [
     ("Casquette", [
-        ombre(192),
-        fill("#3f5bb5", "M 70 182 C 60 96 128 46 204 46 C 280 46 342 98 330 182 C 262 160 138 160 70 182 Z"),
-        fill("#5f7bd6", "M 70 182 C 60 96 128 46 204 46 C 160 70 142 116 142 167 C 112 170 88 175 70 182 Z"),
-        fill("#33499a", "M 330 182 C 342 98 280 46 204 46 C 256 66 280 112 280 169 C 298 172 316 176 330 182 Z"),
-        line("#2f4690", 4, "M 142 167 C 142 116 160 70 204 47"), line("#2f4690", 4, "M 280 168 C 280 112 256 66 206 47"),
-        fill("#2f4690", oval(204, 47, 15, 8)),
-        fill(CREAM, oval(212, 112, 29), "f"),
-        *vit((212, 134), fill(ORANGE, "M 212 135 C 193 135 191 117 201 105 C 204 112 207 112 208 105 C 208 98 213 92 219 88 C 218 100 233 105 233 119 C 233 128 224 135 212 135 Z", "f"), tourne=5, gonfle=0.09, vite=4),
-        *vit((160, 190), fill("#1c2a5c", "M 142 184 C 220 160 332 164 392 198 C 404 206 398 220 382 217 C 306 200 220 202 154 212 C 134 210 128 192 142 184 Z", "f"),
-        fill("#4a68c8", "M 142 176 C 220 152 332 158 392 193 C 402 200 396 210 382 207 C 306 190 220 192 154 202 C 134 200 128 184 142 176 Z", "f"),
-        line("#7d97e8", 4, "M 152 182 C 226 164 318 168 376 194", "f"), tourne=1.6, vite=2),
+        ombre(204),
+        fill("#3f5bb5", lisse("M 70 178 C 62 96 126 46 204 46 C 282 46 340 98 330 178 C 290 192 110 192 70 178 Z")),
+        fill("#5f7bd6", lisse("M 70 178 C 62 96 126 46 204 46 C 164 72 142 118 141 187 C 112 186 86 183 70 178 Z")),
+        fill("#33499a", lisse("M 330 178 C 340 98 282 46 204 46 C 252 68 276 114 279 187 C 300 185 318 182 330 178 Z")),
+        fill("#8ba3f0", lisse("M 88 138 C 94 104 120 76 154 62 C 130 84 114 108 108 142 C 102 150 90 148 88 138 Z"), "", 0.55),
+        line("#2b3f86", 4, lisse("M 141 187 C 142 118 164 72 204 47")), line("#2b3f86", 4, lisse("M 279 187 C 276 114 252 68 204 47")),
+        *couture("M 150 184 C 152 122 170 80 202 57", "#8ba3f0", 9), *couture("M 270 184 C 267 118 246 78 208 57", "#8ba3f0", 9), *couture("M 132 183 C 133 118 154 76 188 54", "#a9bcf6", 9), *couture("M 288 183 C 285 116 262 74 222 54", "#5a74cc", 9),
+        *[fill("#2b3f86", oval(x, y, 4.6)) for x, y in ((112, 116), (296, 116))],
+        fill("#2b3f86", oval(204, 46, 16, 8)), fill("#5f7bd6", oval(202, 44, 10, 4)),
+        # Derrière : l'ouverture, sa patte et son bouton.
+        fill("#1c2a5c", lisse("M 162 190 C 160 150 178 134 200 134 C 222 134 240 150 238 190 Z"), "q"), *couture("M 153 188 C 150 142 174 124 200 124 C 226 124 250 142 247 188", "#8ba3f0", 11, "q"), line("#2b3f86", 13, "M 156 176 C 180 182 220 182 244 176", "q"), line("#5f7bd6", 8, "M 156 174 C 180 180 220 180 244 174", "q"), fill(GOLD, oval(214, 178, 4.4), "q"),
+        line("#2b3f86", 6, lisse("M 71 178 C 110 192 290 192 329 178")),
+        fill(CREAM, oval(210, 116, 30), "f"), line("#2b3f86", 3, oval(210, 116, 30), "fo"),
+        *vit((210, 138), fill(ORANGE, "M 210 139 C 191 139 189 121 199 109 C 202 116 205 116 206 109 C 206 102 211 96 217 92 C 216 104 231 109 231 123 C 231 132 222 139 210 139 Z", "f"), tourne=5, gonfle=0.09, vite=4),
+        *vit((160, 186), fill("#1c2a5c", lisse("M 108 186 C 124 170 196 164 262 167 C 324 170 374 186 397 206 C 405 214 398 222 385 220 C 328 205 226 202 150 211 C 120 214 100 202 108 186 Z"), "f"),
+            fill("#4a68c8", lisse("M 108 180 C 124 163 196 156 262 159 C 324 162 374 178 397 198 C 405 206 398 214 385 212 C 328 197 226 194 150 203 C 120 206 100 196 108 180 Z"), "f"),
+            fill("#6f8be4", lisse("M 126 180 C 150 168 208 163 262 166 C 308 169 348 178 374 191 C 320 178 206 174 126 188 C 120 188 120 184 126 180 Z"), "f"),
+            *couture("M 124 196 C 206 184 318 184 384 203", "#a9bcf6", 14, "f"), tourne=1.6, vite=2),
     ]),
     ("Bonnet", [
         ombre(198),
@@ -990,6 +1057,45 @@ def gemme(x, y, r, flags, turn=0, bord="#4aa8ee", clair="#c9f3ff"):
             fill(WHITE, put("M -0.5 -0.64 L 0 -0.64 L -0.3 -0.24 L -0.8 -0.24 Z"), flags + "l"), fill(bord, put("M -0.3 -0.24 L 0.3 -0.24 L 0 0.78 Z"), flags + "l", 0.6)]
 
 
+PAN = [(188, 354), (212, 354), (231, 406), (200, 430), (169, 406)]
+
+
+def dans_pan(points, bord=PAN):
+    """Un motif, coupé aux bords du pan de la cravate."""
+    for a, b in zip(bord, bord[1:] + bord[:1]):
+        cote = lambda p: (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])
+        out = []
+        for p, q in zip(points, points[1:] + points[:1]):
+            u, v = cote(p), cote(q)
+            if u >= 0:
+                out.append(p)
+            if (u >= 0) != (v >= 0):
+                k = u / (u - v)
+                out.append((p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k))
+        points = out
+        if not points:
+            return None
+    return "M " + " L ".join(f"{x:.1f} {y:.1f}" for x, y in points) + " Z"
+
+
+def raie(y, h, pente=-0.34):
+    """Une raie en travers du pan ; `y` : son milieu, `h` : son épaisseur."""
+    return dans_pan([(160, y - h / 2 - 40 * pente), (240, y - h / 2 + 40 * pente), (240, y + h / 2 + 40 * pente), (160, y + h / 2 - 40 * pente)])
+
+
+def cravate(fond, sombre, clair, *motif, noeud=(), col="#fffaf0", brille=False):
+    """Une cravate et le col de sa chemise. `motif` va sur le pan, `noeud` sur le nœud."""
+    pan = "M 188 354 L 212 354 L 231 406 L 200 430 L 169 406 Z"
+    return devant(
+        *vit((200, 346), fill(sombre, pan, "s"), fill(fond, "M 190 354 L 210 354 L 227 405 L 200 425 L 173 405 Z", "s"),
+             *[[*one[:5]] if "s" in one[0] else ["s" + one[0], *one[1:5]] for one in motif],
+             fill(clair, "M 190 354 L 195 354 L 181 406 L 173 404 Z", "s", 0.5), fill("#1a0a10", "M 188 354 L 212 354 L 214.5 361 C 206 365 194 365 185.5 361 Z", "s", 0.24),
+             *([fill(WHITE, "M 183 380 L 222 366 L 224 373 L 180 389 Z", "slc", 0.75)] if brille else []), tourne=6, vite=2),
+        fill(sombre, "M 179 333 C 190 329 210 329 221 333 L 213 357 C 206 360 194 360 187 357 Z", "s"), fill(fond, "M 182 335 C 192 331 208 331 218 335 L 211 354 C 205 357 195 357 189 354 Z", "s"), *[["s" + one[0], *one[1:]] for one in noeud],
+        fill(clair, "M 185 336 L 191 334 L 194 354 L 190 353 Z", "s", 0.5),
+        fill("#d9cfbf", "M 190 340 L 147 329 L 165 368 Z", "ms"), fill(col, "M 189 337 L 147 327 L 165 363 Z", "ms"))
+
+
 # --- Parures : le reste du visage et le pied ---------------------------------------------------
 
 PARURE = [
@@ -1268,6 +1374,19 @@ PARURE = [
         *vit((200, 216), fill("#8fd8ff", "M 200 26 C 160 24 112 40 82 72 C 116 50 160 42 200 44 Z", "bsl", 0.7), fill(WHITE, "M 200 30 C 172 28 140 38 116 52 C 144 42 172 38 200 40 Z", "bsl"), fill(WHITE, star(202, 35, 17, 0.42), "bsl"), spin=0.9),
         *[fill("#ffe9a8", star(x, y, r, 0.28, points=4), "slcd") for x, y, r in ((52, 356, 12), (348, 340, 13), (200, 382, 10), (126, 372, 7), (276, 376, 8))],
     ]),
+    ("Cravate rouge", cravate("#e0263c", "#8f1024", "#ff7a86", brille=True)),
+    ("Cravate noire", cravate("#2b2d38", "#0f1015", "#5c6072", fill("#8a93a6", box(178, 384, 34, 7, 2.5)), fill("#f4f7fc", box(178, 383, 34, 4, 2)), fill("#bfe8ff", oval(206, 386.5, 3.4), "lc"))),
+    ("Cravate à rayures", cravate("#1f7a5a", "#0d4434", "#6fd0a4", *[fill(c, raie(y, h)) for y in (366, 388, 410) for c, h in (("#ffd76a", 9), ("#b0264a", 4))], noeud=[fill("#ffd76a", "M 184 341 L 217 337 L 215.5 343 L 186 347 Z")])),
+    ("Cravate à pois", cravate("#2f4fc0", "#182c7a", "#86a4ff", *[fill(WHITE, oval(x, y, 4)) for x, y in ((200, 366), (190, 378), (209, 379), (182, 392), (200, 392), (217, 393), (191, 406), (209, 406), (200, 418))], noeud=[fill(WHITE, oval(x, y, 3)) for x, y in ((193, 341), (206, 339), (200, 350))])),
+    ("Cravate à damier", cravate("#fffaf0", "#17181d", WHITE, *[fill("#17181d", d) for i in range(-3, 4) for k in range(8) if (i + k) % 2 for d in [dans_pan([(195 + i * 10, 354 + k * 10), (205 + i * 10, 354 + k * 10), (205 + i * 10, 364 + k * 10), (195 + i * 10, 364 + k * 10)])] if d], noeud=[fill("#17181d", box(x, y, 10, 10, 0.5)) for x, y in ((190, 334), (200, 344))])),
+    ("Cravate à fleurs", cravate("#ff9cc0", "#c2447c", "#ffd6e6", *[one for x, y, r, c, a in ((200, 370, 9, "#fffaf0", 0), (186, 388, 9, "#ff4f8f", 20), (212, 390, 10, "#fffaf0", 40), (197, 409, 10, "#ff4f8f", 10)) for one in flower(x, y, r, c, "#ffc02e", a)], *[fill("#4f9a4a", oval(x, y, 4.6, 2.2, a)) for x, y, a in ((208, 378, 40), (180, 402, -40), (212, 405, 30), (199, 384, -20))])),
+    ("Cravate à cœurs", cravate("#fff0f4", "#d9859f", WHITE, *[fill(c, heart(x, y, r, a)) for x, y, r, a, c in ((200, 367, 6, 0, "#ff3f6c"), (190, 382, 6, -12, "#ff8fb0"), (209, 383, 6, 12, "#ff3f6c"), (182, 399, 6, -8, "#ff3f6c"), (200, 398, 7, 0, "#ff8fb0"), (218, 399, 6, 10, "#ff3f6c"), (200, 415, 6, 0, "#ff3f6c"))], noeud=[fill("#ff3f6c", heart(200, 344, 6))])),
+    ("Cravate écossaise", cravate("#c4203a", "#6a0f20", "#f07a88", *[fill("#1f5a3c", raie(y, 8, 0), "", 0.8) for y in (370, 394, 416)], *[fill("#1f5a3c", dans_pan([(x - 4, 350), (x + 4, 350), (x + 4, 432), (x - 4, 432)]), "", 0.8) for x in (182, 200, 218)],
+                                  *[fill("#ffd76a", raie(y, 1.8, 0)) for y in (380, 404)], *[fill("#ffd76a", dans_pan([(x - 0.9, 350), (x + 0.9, 350), (x + 0.9, 432), (x - 0.9, 432)])) for x in (191, 209)], noeud=[fill("#1f5a3c", box(196, 333, 8, 23, 1), "", 0.8), fill("#1f5a3c", box(185, 341, 30, 7, 1), "", 0.8)])),
+    ("Cravate à canards", cravate("#4fb4e0", "#1f6a94", "#b0e4fa", *[one for x, y, z in ((201, 371, 0.8), (188, 391, 0.95), (212, 397, 0.95), (197, 412, 0.72)) for one in (fill("#c98a1a", oval(x, y + 1, 8.6 * z, 6 * z)), fill("#ffd83a", oval(x, y, 8 * z, 5.4 * z)), fill("#ffd83a", oval(x + 5 * z, y - 6 * z, 4.6 * z)), fill("#ff7a2e", oval(x + 10.4 * z, y - 5.4 * z, 3 * z, 1.7 * z)), fill(INK, oval(x + 6 * z, y - 7 * z, 1.1 * z)), fill("#f0b41e", oval(x - 2 * z, y - 0.4, 4 * z, 2.4 * z, -14)))])),
+    ("Cravate arc-en-ciel", cravate("#ff4f5e", "#5a2a80", WHITE, *[fill(c, raie(y, 11.6)) for c, y in (("#ff4f5e", 359), ("#ff9a3a", 370), ("#ffe04a", 381), ("#5fd06a", 392), ("#4aa8ff", 403), ("#9a6bff", 415), ("#9a6bff", 426))], noeud=[fill("#9a6bff", "M 182 335 C 192 331 208 331 218 335 L 211 354 C 205 357 195 357 189 354 Z")], brille=True)),
+    ("Cravate dorée", cravate("#ffc53a", "#9a5c08", "#fff2b8", *[fill("#e09a1c", raie(y, 3)) for y in (366, 378, 390, 402, 414)], *[fill("#fff6cf", star(x, y, 5.4, 0.3, points=4), "lc") for x, y in ((206, 372), (188, 392), (214, 396), (200, 410))], noeud=[fill("#e8266a", oval(201, 344, 5.6)), fill("#ffb0cc", oval(199, 342, 2))], brille=True)),
+    ("Cravate galaxie", cravate("#2a1466", "#120830", "#8a5bff", fill("#7a2fd0", raie(376, 17), "l", 0.7), fill("#e04fc0", raie(396, 14), "l", 0.6), fill("#2f8fe0", raie(414, 12), "l", 0.6), *[fill(c, star(x, y, r, 0.3, points=4), "lc") for x, y, r, c in ((204, 366, 5, WHITE), (189, 381, 6, "#ffe9a8"), (211, 386, 7, WHITE), (181, 399, 5, "#9fe4ff"), (199, 402, 7, WHITE), (218, 402, 5, "#ffb0ec"), (201, 419, 5, "#ffe9a8"))], noeud=[fill("#7a2fd0", oval(200, 345, 11, 7, -20), "l", 0.7), fill(WHITE, star(203, 342, 5, 0.3, points=4), "lc")])),
 ]
 
 
@@ -1781,7 +1900,8 @@ ONDULE = {"Tigrée", "Léopard", "Pastèque", "Mousse", "Arc-en-ciel"}
 
 # Au cou : ils laissent la place à une bouche qui crie.
 COU = {"Papillon", "Écharpe", "Chaîne en or", "Hawaï", "Cravate", "Collier de perles", "Médaille", "Grelot", "Collier à pointes",
-       "Pendentif cœur", "Ras-de-cou", "Boa", "Nœud de satin", "Bandana", "Guirlande lumineuse", "Collier de diamants"}
+       "Pendentif cœur", "Ras-de-cou", "Boa", "Nœud de satin", "Bandana", "Guirlande lumineuse", "Collier de diamants",
+       "Cravate rouge", "Cravate noire", "Cravate à rayures", "Cravate à pois", "Cravate à damier", "Cravate à fleurs", "Cravate à cœurs", "Cravate écossaise", "Cravate à canards", "Cravate arc-en-ciel", "Cravate dorée", "Cravate galaxie"}
 
 # Comment chaque outil vit, tenu par sa main : balancement et sa vitesse, geste vif et
 # sa vitesse, trajet en x et en y et sa vitesse, puis rayon de son orbite autour de la
@@ -1968,9 +2088,9 @@ NIVEAU_MAX = 5
 NIVEAUX = {
     "yeux": [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 2, 1, 3, 1, 1, 0, 0, 3, 4, 2, 1, 0, 2, 2, 1, 2, 1, 0, 1, 3, 1, 1, 2, 3, 2],
     "bouche": [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 1, 0, 1, 1, 3, 1, 2, 3, 0, 1, 0, 0, 1, 2, 2, 1, 1, 1, 1, 0, 0, 2, 1, 3, 0, 2, 3, 1, 0, 0, 0, 2, 4, 4, 5],
-    "lunettes": [0, 1, 1, 0, 1, 2, 3, 1, 2, 2, 2, 3, 4, 5, 1, 0, 1, 0, 1, 3, 2, 3, 1, 2, 3, 4, 5, 2, 1, 1, 2, 0, 1, 0, 2, 2, 2, 2, 1, 2, 3, 3, 2, 1, 4, 4, 5],
+    "lunettes": [0, 1, 1, 0, 1, 2, 3, 1, 2, 2, 2, 3, 4, 5, 1, 0, 1, 0, 1, 3, 2, 3, 1, 2, 3, 4, 5, 2, 1, 1, 2, 0, 1, 0, 2, 2, 2, 2, 1, 2, 3, 3, 2, 1, 4, 4, 5, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1],
     "tete": [0, 0, 3, 2, 1, 2, 1, 3, 1, 2, 1, 1, 1, 1, 2, 2, 3, 4, 4, 4, 5, 5, 0, 1, 2, 0, 1, 2, 1, 1, 2, 2, 1, 3, 4, 5, 3, 3, 3, 3, 1, 0, 2, 1, 1, 4, 3],
-    "parure": [0, 1, 1, 1, 0, 0, 0, 1, 3, 2, 3, 3, 4, 5, 5, 0, 1, 2, 0, 1, 0, 0, 0, 2, 3, 3, 3, 4, 5, 1, 2, 1, 0, 2, 1, 2, 0, 1, 0, 2, 3, 1, 0, 2, 3, 4, 4, 3, 1, 2, 4, 5],
+    "parure": [0, 1, 1, 1, 0, 0, 0, 1, 3, 2, 3, 3, 4, 5, 5, 0, 1, 2, 0, 1, 0, 0, 0, 2, 3, 3, 3, 4, 5, 1, 2, 1, 0, 2, 1, 2, 0, 1, 0, 2, 3, 1, 0, 2, 3, 4, 4, 3, 1, 2, 4, 5, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 3, 4],
     "outil": [0, 1, 0, 1, 1, 1, 2, 2, 3, 1, 3, 3, 4, 4, 5, 5, 1, 1, 0, 0, 1, 1, 2, 1, 0, 2, 3, 4, 5, 1, 1, 1, 1, 2, 1, 1, 2, 4, 0, 1, 2, 0, 1, 2, 3, 4, 5],
     "meches": [0, 0, 0, 0, 0],
     "matiere": [0, 1, 2, 2, 2, 3, 3, 4, 4, 5, 1, 1, 1, 0, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 2, 3, 4],
