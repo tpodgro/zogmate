@@ -308,7 +308,8 @@ fun Way.title() = when (this) {
 @Composable
 private fun Toasts(state: State, modifier: Modifier) {
     val store = LocalStore.current
-    Column(modifier.safeDrawingPadding().padding(12.dp).widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Sous l'en-tête : « Revenir » reste à portée de doigt.
+    Column(modifier.safeDrawingPadding().padding(start = 12.dp, end = 12.dp, top = 68.dp).widthIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         for (t in state.toasts) Row(
             Modifier.fillMaxWidth().clip(Round).background(if (t.error) pal.redSolid else pal.float)
                 .clickable { store.dismiss(t.id) }.semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = 16.dp, vertical = 12.dp),

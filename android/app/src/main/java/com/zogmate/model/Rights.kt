@@ -35,7 +35,7 @@ object Right {
     const val ALL = (1L shl 30) - 1
 }
 
-private const val ENTRY_POWER = 50
+const val ENTRY_POWER = 50
 private const val ADMIN_PROTECTION = 255
 
 private val Role.rank get() = ordinal
@@ -46,11 +46,11 @@ fun Server.roleKey(p: Person): Int = roleKeys[p.id] ?: p.role.rank
 fun Server.roleStyle(key: Int): RoleStyle? =
     if (key < 3) roles.getOrNull(key) else customRoles.find { it.id == key }?.style
 
-private val Server.myKey get() = self?.let(::roleKey) ?: 0
+val Server.myKey get() = self?.let(::roleKey) ?: 0
 val Server.isAdmin get() = self?.role == Role.Admin
 
 /** Le serveur règle chaque droit à part (protocole 16). */
-private val Server.fine get() = rights.isNotEmpty()
+val Server.fine get() = rights.isNotEmpty()
 
 /** Droits d'office d'un rôle, quand le serveur ne les règle pas un par un. */
 private fun Server.base(rank: Int): Long {

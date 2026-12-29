@@ -692,13 +692,13 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         sendRaw("GetSettings")
     }
 
-    /** Ce que ces réglages ont d'autre (rôles, image) repart comme il est venu. */
-    fun saveSetup(changes: JsonObjectBuilder.() -> Unit) {
-        val old = now.setup ?: return
-        sendRaw("UpdateSettings", JsonObject(old + buildJsonObject(changes)))
-        set { it.copy(setup = null) }
-        toast(tr("Réglages du serveur enregistrés."))
-    }
+    /** Tout ce qu'un réglage enregistré demande, dans l'ordre. */
+    fun sendAll(all: List<Pair<String, JsonElement>>) = all.forEach { (kind, v) -> sendRaw(kind, v) }
+
+    /** Demande une liste au serveur. */
+    fun demand(kind: String) = sendRaw(kind)
+
+    fun forgetToken() = server { it.copy(botToken = null) }
 
     // --- Partages -----------------------------------------------------------------------------
 

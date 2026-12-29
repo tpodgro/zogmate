@@ -87,6 +87,10 @@ fun ServerPage(state: State, voices: Voices) {
     var finding by rememberSaveable { mutableStateOf(false) }
     var whole by rememberSaveable { mutableStateOf(false) }
     var folded by remember(state.address) { mutableStateOf(emptySet<Long>()) }
+    var desk by rememberSaveable { mutableStateOf(false) }
+    var tuned by rememberSaveable { mutableStateOf<Long?>(null) }
+    if (desk) return ServerDesk(state, s) { desk = false }
+    tuned?.let { id -> s.channels[id]?.let { return ChannelDesk(state, s, it, "") { tuned = null } } }
     Column {
         Row(
             Modifier.fillMaxWidth().clip(Round).clickable { menu = true }.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
@@ -113,6 +117,7 @@ fun ServerPage(state: State, voices: Voices) {
                     RoundButton(Icon.Fullscreen, tr("Voir le lobby en grand"), { whole = true }, Modifier.align(Alignment.TopEnd).padding(8.dp), back = Color(0x99141518), tint = Color.White)
                 } else Box(Modifier.height(248.dp))
             }
+            s.banner?.let { b -> item(key = "banniere") { BannerLink(b, Modifier.padding(bottom = 8.dp)) } }
             item(key = "jeu") { GameBanner(state, Modifier.padding(bottom = 8.dp)) }
             item(key = "global") {
                 RoomRow(tr("Global"), Icon.Global, 0, unread = s.unread["s"] ?: 0, hot = "s" in s.mentioned, onClick = { store.openChat("s") }, onLong = {})
@@ -130,10 +135,10 @@ fun ServerPage(state: State, voices: Voices) {
     if (whole && s.myChannel != 0L) androidx.compose.ui.window.Dialog({ whole = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         LobbyScreen(state, voices, s, { whole = false }) { person = it }
     }
-    if (menu) ServerMenu(state, s) { menu = false }
+    if (menu) ServerMenu(state, s, { desk = true }) { menu = false }
     if (finding) FindSheet(state, s, null) { finding = false }
     person?.let { id -> s.people[id]?.let { PersonSheet(state, s, it) { person = null } } }
-    channel?.let { id -> s.channels[id]?.let { ChannelSheet(state, s, it) { channel = null } } }
+    channel?.let { id -> s.channels[id]?.let { ChannelSheet(state, s, it, { tuned = id }) { channel = null } } }
 }
 
 @Composable
@@ -193,11 +198,8 @@ fun PersonRow(s: Server, p: Person, voices: Voices, depth: Int, modifier: Modifi
         PersonFlame(s, p, 40.dp, talking = talking)
         Txt(p.nickname, Modifier.weight(1f).padding(start = 4.dp), Type.label, nameColor(s, p.identity, p.nickname), lines = 1)
         if (p.id in voices.whisperers) Glyph(Icon.Whisper, size = 19.dp, tint = pal.accentText, label = tr("Te chuchote"))
-        when (p.role) {
-            Role.Admin -> Glyph(Icon.Crown, size = 18.dp, tint = pal.gold, label = tr("Administrateur"))
-            Role.Moderator -> Glyph(Icon.Shield, size = 18.dp, label = tr("Modérateur"))
-            Role.Member -> Unit
-        }
+        if (p.role != Role.Admin && s.isBoss(p.channel, p.identity)) Glyph(Icon.Key, size = 17.dp, tint = pal.gold, label = tr("Administrateur de ce canal"))
+        RoleBadge(s, s.roleKey(p))
         if (p.sharing) Live(s, p)
         if (p.id in s.muzzled) Glyph(Icon.Block, size = 19.dp, tint = pal.red, label = tr("Rendu muet par un modérateur"))
         if (p.muted) Glyph(Icon.MicOff, size = 19.dp, tint = pal.red, label = tr("Micro coupé"))
@@ -234,12 +236,12 @@ fun TalkButton() {
 // --- Le serveur ---------------------------------------------------------------------------------------
 
 @Composable
-private fun ServerMenu(state: State, s: Server, close: () -> Unit) {
+private fun ServerMenu(state: State, s: Server, setup: () -> Unit, close: () -> Unit) {
     val store = LocalStore.current
     val hands = LocalHands.current
     var page by remember { mutableStateOf("") }
     when (page) {
-        "new" -> return ChannelForm(s, null, null, close)
+        "new" -> return ChannelForm(state, s, null, close)
         "others" -> return Sheet(close) {
             SheetTitle(tr("Changer de serveur"))
             for (b in state.account.servers.filter { !com.zogmate.app.sameServer(it.address, state.address) }) Item(
@@ -249,7 +251,6 @@ private fun ServerMenu(state: State, s: Server, close: () -> Unit) {
             Item(tr("Rejoindre un autre serveur"), icon = Icon.Add, onClick = { page = "join" })
         }
         "join" -> return JoinSheet(close)
-        "setup" -> return SetupSheet(state, close)
         "rules" -> return Sheet(close) {
             SheetTitle(tr("Règlement"))
             Txt(s.rules, Modifier.padding(6.dp))
@@ -265,57 +266,12 @@ private fun ServerMenu(state: State, s: Server, close: () -> Unit) {
         SheetTitle(s.name)
         Item(tr("Inviter un ami"), sub = tr("Envoie le lien de ce serveur"), icon = Icon.PersonAdd, onClick = { hands.share(invitation(state.address)); close() })
         if (s.mayCreate) Item(tr("Créer un canal"), icon = Icon.Add, onClick = { page = "new" })
-        if (s.may(Right.SERVER)) Item(tr("Réglages du serveur"), icon = Icon.Settings, onClick = { store.openSetup(); page = "setup" })
+        if (s.adminable) Item(tr("Réglages du serveur"), icon = Icon.Settings, onClick = { close(); setup() })
         if (s.may(Right.NICKNAME)) Item(tr("Changer de pseudo"), icon = Icon.Edit, onClick = { page = "name" })
         if (s.rules.isNotBlank()) Item(tr("Lire le règlement"), icon = Icon.Gavel, onClick = { page = "rules" })
         if (!s.isAdmin) Item(tr("J'ai une clé d'administrateur"), icon = Icon.Key, onClick = { page = "key" })
         Item(tr("Changer de serveur"), icon = Icon.Server, onClick = { page = "others" })
         Item(tr("Quitter le serveur"), icon = Icon.Leave, danger = true, onClick = { close(); store.leave() })
-    }
-}
-
-/** Le nom, l'accueil et les limites du serveur. Les rôles et les images se règlent sur PC. */
-@Composable
-private fun SetupSheet(state: State, close: () -> Unit) {
-    val store = LocalStore.current
-    val setup = state.setup ?: return Sheet(close) { SheetTitle(tr("Réglages du serveur"), tr("Un instant…")) }
-    fun was(key: String) = setup[key].text() ?: ""
-    fun count(key: String) = was(key).takeIf { it != "0" } ?: ""
-    var name by rememberSaveable(setup) { mutableStateOf(was("name")) }
-    var motd by rememberSaveable(setup) { mutableStateOf(was("motd")) }
-    var rules by rememberSaveable(setup) { mutableStateOf(was("rules")) }
-    var locked by rememberSaveable(setup) { mutableStateOf(was("password").isNotEmpty()) }
-    var password by rememberSaveable(setup) { mutableStateOf(was("password")) }
-    var people by rememberSaveable(setup) { mutableStateOf(count("max_clients")) }
-    var size by rememberSaveable(setup) { mutableStateOf(count("max_file_mb")) }
-    val digits = KeyboardOptions(keyboardType = KeyboardType.Number)
-    @Composable
-    fun label(text: String) = Txt(text, Modifier.padding(start = 6.dp, top = 14.dp, bottom = 6.dp), Type.tinyBold, pal.dim)
-    Sheet(close) {
-        SheetTitle(tr("Réglages du serveur"), tr("Les rôles et les images se règlent sur ton PC."))
-        label(tr("Nom"))
-        Field(name, { name = it }, limit = 48)
-        label(tr("Message d'accueil"))
-        Field(motd, { motd = it }, limit = 500, lines = 4)
-        label(tr("Règlement, à accepter avant d'entrer"))
-        Field(rules, { rules = it }, limit = 4000, lines = 8, hint = tr("Vide : pas de règlement"))
-        Toggle(tr("Mot de passe"), locked, icon = Icon.Lock) { locked = it }
-        if (locked) Field(password, { password = it }, limit = 128, hint = tr("Mot de passe du serveur"))
-        label(tr("Nombre de personnes au plus"))
-        Field(people, { t -> people = t.filter(Char::isDigit).take(5) }, hint = tr("Sans limite"), keyboard = digits)
-        label(tr("Taille d'un fichier au plus, en Mo"))
-        Field(size, { t -> size = t.filter(Char::isDigit).take(7) }, hint = tr("Sans limite"), keyboard = digits)
-        Actions {
-            Button(tr("Annuler"), close)
-            Button(tr("Enregistrer"), {
-                store.saveSetup {
-                    put("name", name.trim()); put("motd", motd.trim()); put("rules", rules.trim())
-                    put("password", password.takeIf { locked && it.isNotEmpty() })
-                    put("max_clients", people.toLongOrNull() ?: 0); put("max_file_mb", size.toLongOrNull() ?: 0)
-                }
-                close()
-            }, main = true, enabled = name.isNotBlank() && (!locked || password.isNotEmpty()))
-        }
     }
 }
 
@@ -350,20 +306,20 @@ fun Confirm(title: String, text: String, action: String, close: () -> Unit, done
 // --- Un canal -------------------------------------------------------------------------------------------
 
 @Composable
-private fun ChannelSheet(state: State, s: Server, c: Channel, close: () -> Unit) {
+private fun ChannelSheet(state: State, s: Server, c: Channel, tune: () -> Unit, close: () -> Unit) {
     val store = LocalStore.current
     var page by remember { mutableStateOf("") }
     when (page) {
-        "edit" -> return ChannelForm(s, c, null, close)
-        "new" -> return ChannelForm(s, null, c.id, close)
-        "delete" -> return Confirm(
-            tr("Supprimer « {} » ?", c.name), tr("Ses messages et ses sous-canaux partent avec lui. C'est définitif."), tr("Supprimer"), close,
-        ) { store.send("DeleteChannel") { put("channel", c.id) } }
+        "new" -> return ChannelForm(state, s, c.id, close)
+        "move" -> return MoveChannelSheet(s, c, close)
+        "delete" -> return DropChannel(c, close)
     }
     val text = s.textOnly(c.id)
     val shut = s.lockedOut(c.id)
     Sheet(close) {
-        SheetTitle(c.name, s.abouts[c.id] ?: c.topic)
+        SheetTitle(c.name, s.abouts[c.id]?.ifEmpty { null } ?: c.topic)
+        s.extras[c.id]?.banner?.let { b -> BannerLink(b, Modifier.padding(bottom = 10.dp)) }
+        Facts(s, c)
         if (!text && c.id != s.myChannel && !shut) Item(tr("Entrer dans le canal"), icon = Icon.Join, onClick = { store.join(c.id); close() })
         if (!shut) Item(tr("Lire la discussion"), icon = Icon.Forum, onClick = { store.openChat("c${c.id}"); close() })
         if (c.id in s.opened && c.id != s.myChannel) Item(tr("Ne plus suivre la discussion"), icon = Icon.Close, onClick = { store.closeReading(c.id); close() })
@@ -379,68 +335,9 @@ private fun ChannelSheet(state: State, s: Server, c: Channel, close: () -> Unit)
         }
         if (s.mayCreate) Item(tr("Créer un sous-canal"), icon = Icon.Add, onClick = { page = "new" })
         if (s.manages(c)) {
-            Item(tr("Modifier le canal"), icon = Icon.Edit, onClick = { page = "edit" })
+            Item(tr("Régler le canal"), sub = tr("Son nom, sa bannière, qui entre et ce qu'on y fait"), icon = Icon.Settings, onClick = { close(); tune() })
+            if (s.may(Right.CHANNELS) && s.channels.size > 1) Item(tr("Déplacer le canal"), icon = Icon.Move, onClick = { page = "move" })
             Item(tr("Supprimer le canal"), icon = Icon.Delete, danger = true, onClick = { page = "delete" })
-        }
-    }
-}
-
-/** Créer un canal, ou le modifier. */
-@Composable
-private fun ChannelForm(s: Server, c: Channel?, parent: Long?, close: () -> Unit) {
-    val store = LocalStore.current
-    var name by rememberSaveable { mutableStateOf(c?.name ?: "") }
-    var topic by rememberSaveable { mutableStateOf(c?.topic ?: "") }
-    var text by rememberSaveable { mutableStateOf(c != null && s.textOnly(c.id)) }
-    var locked by rememberSaveable { mutableStateOf(c?.hasPassword == true) }
-    var key by rememberSaveable { mutableStateOf("") }
-    var most by rememberSaveable { mutableStateOf(c?.maxClients?.takeIf { it > 0 }?.toString() ?: "") }
-    val lasting = s.may(Right.CHANNELS)
-    var permanent by rememberSaveable { mutableStateOf(lasting) }
-    var quiet by rememberSaveable { mutableStateOf(c != null && s.isQuiet(c.id)) }
-    var noText by rememberSaveable { mutableStateOf(c != null && s.silences[c.id]?.text == true) }
-    var noVoice by rememberSaveable { mutableStateOf(c != null && s.silences[c.id]?.voice == true) }
-    fun go() {
-        val password = key.trim().takeIf { locked && it.isNotEmpty() }
-        if (c == null) {
-            if (text) store.send("CreateTextChannel") { put("name", name.trim()); put("parent", parent); put("password", password) }
-            else store.send("CreateChannel") { put("name", name.trim()); put("parent", parent); put("password", password); put("permanent", permanent) }
-        } else {
-            store.send("EditChannel") {
-                put("channel", c.id); put("name", name.trim()); put("topic", topic.trim()); put("password", password)
-                put("keep_password", locked && password == null); put("max_clients", most.toLongOrNull()?.takeIf { it > 0 })
-            }
-            if (quiet != s.isQuiet(c.id)) store.sendRaw("SetChannelRule", com.zogmate.core.json.encodeToJsonElement(ChannelRule(c.id, quiet, s.lockOf(c.id))))
-            val old = s.silences[c.id] ?: ChannelSilence(c.id)
-            val new = ChannelSilence(c.id, noText, noVoice)
-            if (old != new) store.sendRaw("SetChannelSilence", com.zogmate.core.json.encodeToJsonElement(new))
-        }
-        close()
-    }
-    Sheet(close) {
-        SheetTitle(if (c != null) tr("Modifier le canal") else if (parent != null) tr("Créer dans « {} »", s.channels[parent]?.name) else tr("Créer un canal"))
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (c == null && lasting) Choice(listOf(false to tr("Vocal"), true to tr("Texte seulement")), text) { text = it }
-            Field(name, { name = it }, hint = tr("Nom du canal"), limit = 64)
-            if (c != null) Field(topic, { topic = it }, hint = tr("Sujet, en quelques mots"), limit = 200)
-            Column {
-                Toggle(tr("Mot de passe"), locked, icon = Icon.Lock) { locked = it }
-                if (locked) Field(key, { key = it }, hint = if (c?.hasPassword == true) tr("Laisse vide pour garder le même") else tr("Mot de passe du canal"), secret = true)
-                if (c == null && lasting && !text) Toggle(tr("Garder le canal quand il est vide"), permanent, icon = Icon.Pin) { permanent = it }
-                if (c != null) {
-                    if (!text) {
-                        Toggle(tr("Ne pas déranger"), quiet, tr("Ni pokes ni chuchotements venus d'ailleurs."), Icon.Quiet) { quiet = it }
-                        Toggle(tr("Couper la voix"), noVoice, tr("On y écrit seulement."), Icon.MicOff) { noVoice = it }
-                    }
-                    Toggle(tr("Couper les messages"), noText, icon = Icon.Forum) { noText = it }
-                }
-            }
-            if (c != null && !text) Field(most, { most = it.filter(Char::isDigit).take(3) }, hint = tr("Nombre de places (vide : sans limite)"), icon = Icon.People,
-                keyboard = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
-        }
-        Actions {
-            Button(tr("Annuler"), close)
-            Button(if (c == null) tr("Créer") else tr("Enregistrer"), ::go, main = true, enabled = name.isNotBlank())
         }
     }
 }
@@ -458,25 +355,22 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
         "kick" -> return Prompt(tr("Expulser {} ?", p.nickname), "", tr("Expulser"), 200, close, tr("Cette personne pourra revenir."), empty = true, hint = tr("Raison (facultatif)")) { why ->
             store.send("Kick") { put("client", p.id); put("reason", why) }
         }
-        "ban" -> return BanSheet(s, p, close)
+        "ban" -> return BanSheet(tr("Bannir {}", p.nickname), tr("Cette personne ne pourra plus entrer sur ce serveur pendant ce temps."), s.perms.maxBanHours.takeIf { !s.isAdmin } ?: 0, close) { why, seconds ->
+            if (s.protocol >= 41) store.send("BanFor") { put("client", p.id); put("reason", why); put("seconds", seconds) }
+            else store.send("Ban") { put("client", p.id); put("reason", why); put("minutes", seconds?.let { (it + 59) / 60 }) }
+        }
+        "bar" -> return BanSheet(tr("Bannir {} de « {} »", p.nickname, s.channels[p.channel]?.name), tr("La personne sort du canal et n'y revient pas, pour un temps ou pour toujours."), 0, close) { why, seconds ->
+            store.send("BanFromChannel") { put("channel", p.channel); put("person", com.zogmate.core.json.encodeToJsonElement(com.zogmate.model.Someone(p.identity, p.nickname))); put("reason", why); put("seconds", seconds) }
+        }
         "move" -> return Sheet(close) {
             SheetTitle(tr("Déplacer {} vers", p.nickname))
             for (c in s.channels.values.filter { it.id != p.channel && !s.textOnly(it.id) }.sortedBy { s.channelPath(it.id) }) Item(
                 c.name, icon = Icon.Volume, onClick = { store.send("Move") { put("client", p.id); put("channel", c.id) }; close() },
             )
         }
-        "role" -> return Sheet(close) {
-            SheetTitle(tr("Rôle de {}", p.nickname))
-            val all = s.customRoles.map { it.id } + listOf(2, 1, 0)
-            for (k in all.sortedByDescending { k -> s.customRoles.find { it.id == k }?.let { it.base.ordinal * 10 + 5 } ?: (k * 10) }) Item(
-                td(s.roleStyle(k)?.name ?: ""), icon = Icon.Shield,
-                after = { if (s.roleKey(p) == k) Glyph(Icon.Check, tint = pal.accentText) },
-                onClick = {
-                    if (s.protocol >= 12) store.send("AssignRole") { put("client", p.id); put("role", k) }
-                    else store.send("SetRole") { put("client", p.id); put("role", Role.entries[k].name) }
-                    close()
-                },
-            )
+        "role" -> return RolePick(s, tr("Rôle de {}", p.nickname), s.roleKey(p), close) { k ->
+            if (s.protocol >= 12) store.send("AssignRole") { put("client", p.id); put("role", k) }
+            else store.send("SetRole") { put("client", p.id); put("role", Role.entries[k].name) }
         }
     }
     LaunchedEffect(p.id) { store.send("GetPresence") { put("client", p.id) } }
@@ -531,7 +425,11 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
         val b = a.blocked[p.identity] ?: Blocked()
         Toggle(tr("Bloquer ses pokes"), b.pokes, icon = Icon.Block) { store.block(p, b.copy(pokes = it)) }
         Toggle(tr("Bloquer ses chuchotements"), b.whispers, icon = Icon.Block) { store.block(p, b.copy(whispers = it)) }
-        val tools = s.canMove(p) || s.canKick(p) || s.canBan(p) || s.canMuzzle(p) || s.isAdmin
+        val here = s.channels[p.channel]
+        val tended = s.fine && here != null && !s.isBot(p) && p.role != Role.Admin && s.manages(here)
+        val barred = tended && p.channel != s.home && !s.isBoss(p.channel, p.identity)
+        val roles = s.mayAssign(s.roleKey(p)) && s.roleOrder.count { s.mayAssign(it) } > 1
+        val tools = s.canMove(p) || s.canKick(p) || s.canBan(p) || s.canMuzzle(p) || roles || tended
         if (tools) {
             Txt(tr("Modération"), Modifier.padding(start = 12.dp, top = 14.dp, bottom = 2.dp), Type.tinyBold, pal.dim)
             if (s.canMove(p)) Item(tr("Déplacer"), icon = Icon.Move, onClick = { page = "move" })
@@ -542,29 +440,24 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
                     close()
                 })
             }
-            if (s.isAdmin) Item(tr("Changer son rôle"), icon = Icon.Shield, onClick = { page = "role" })
+            if (roles) Item(tr("Changer son rôle"), sub = s.roleName(s.roleKey(p)), icon = Icon.Shield, onClick = { page = "role" })
             if (s.canKick(p)) Item(tr("Expulser"), icon = Icon.Leave, danger = true, onClick = { page = "kick" })
+            if (tended) {
+                val boss = s.isBoss(p.channel, p.identity)
+                Toggle(tr("Administrateur de ce canal"), boss, tr("Règle ce canal et choisit qui y entre, sans aucun droit sur le reste du serveur"), Icon.Crown) { on ->
+                    val old = s.access[p.channel] ?: com.zogmate.model.Access()
+                    fun List<com.zogmate.model.Someone>.less() = filter { it.identity != p.identity }
+                    val me = com.zogmate.model.Someone(p.identity, p.nickname)
+                    val next = old.copy(admins = if (on) old.admins.less() + me else old.admins.less(), guests = old.guests.less(), banned = emptyList())
+                    store.send("SetChannelAccess") { put("channel", p.channel); put("access", com.zogmate.core.json.encodeToJsonElement(next)) }
+                }
+            }
+            if (barred) Item(tr("Exclure de « {} »", here?.name), sub = tr("La personne sort du canal, une fois : elle peut y revenir"), icon = Icon.Leave, danger = true, onClick = {
+                store.send("Move") { put("client", p.id); put("channel", s.home) }
+                close()
+            })
+            if (barred && s.protocol >= 41) Item(tr("Bannir de « {} »", here?.name), icon = Icon.Block, danger = true, onClick = { page = "bar" })
             if (s.canBan(p)) Item(tr("Bannir"), icon = Icon.Gavel, danger = true, onClick = { page = "ban" })
-        }
-    }
-}
-
-@Composable
-private fun BanSheet(s: Server, p: Person, close: () -> Unit) {
-    val store = LocalStore.current
-    var minutes by rememberSaveable { mutableStateOf<Long?>(60) }
-    var why by rememberSaveable { mutableStateOf("") }
-    val most = s.perms.maxBanHours.takeIf { it > 0 && !s.isAdmin }?.times(60)
-    val all = listOf(60L to tr("1 h"), 1440L to tr("1 jour"), 10080L to tr("7 jours"), null to tr("Toujours"))
-        .filter { (m, _) -> most == null || (m != null && m <= most) }
-    Sheet(close) {
-        SheetTitle(tr("Bannir {}", p.nickname), tr("Cette personne ne pourra plus entrer sur ce serveur pendant ce temps."))
-        if (all.isNotEmpty()) Choice(all, minutes) { minutes = it }
-        Spacer(Modifier.padding(5.dp))
-        Field(why, { why = it }, hint = tr("Raison (facultatif)"), limit = 200)
-        Actions {
-            Button(tr("Annuler"), close)
-            Button(tr("Bannir"), { store.send("Ban") { put("client", p.id); put("reason", why.trim()); put("minutes", minutes ?: most) }; close() }, danger = true)
         }
     }
 }

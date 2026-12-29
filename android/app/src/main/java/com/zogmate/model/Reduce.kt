@@ -230,6 +230,20 @@ class Reducer(private var s: Server, private val on: Watching) {
             "Places" -> s = s.copy(places = (v as? JsonArray).orEmpty().mapNotNull { p -> (p as? JsonArray)?.let { (it[0].long() ?: 0L) to it[1].count() } }.toMap())
             "LockedPlaces" -> s = s.copy(lockedPlaces = v.ids())
             "Bans" -> s = s.copy(bans = v.list())
+            "ChannelBans" -> s = s.copy(channelBans = s.channelBans + ((o["channel"].long() ?: return) to o["bans"].list()))
+            "Staff" -> s = s.copy(staff = v.list())
+            "Bots" -> s = s.copy(botList = v.list())
+            "BotToken" -> s = s.copy(botToken = (o["identity"].text() ?: return) to (o["token"].text() ?: return))
+            "RoleIcons" -> s = s.copy(roleIcons = v.pairs().associate { (k, i) -> k.count() to (i.text() ?: "") })
+            "IdleKick" -> s = s.copy(idleKick = v.count())
+            "PokeLimit" -> s = s.copy(pokeLimit = v.count())
+            "ShareReaches" -> s = s.copy(openShares = o["open"].list(), narrowShares = o["narrow"].ids())
+            "VoicedShares" -> s = s.copy(voicedShares = v.ids())
+            "Twitch" -> s = s.copy(
+                twitch = v.list<TwitchLink>().fold(s.twitch) { all, l -> if (l.channel.isEmpty()) all - l.identity else all + (l.identity to l.channel) },
+            )
+            "TwitchLive" -> s = s.copy(twitchLive = (v as? JsonArray).orEmpty().mapNotNull { it.text() }.toSet())
+            "ScreenSizes" -> s = s.copy(screenSizes = v.pairs().associate { (id, n) -> (id.long() ?: 0) to n.count() })
             "Notice" -> effects.add(Effect.Toast(said(o)))
             "Error" -> {
                 if (o["message"].text() == WRONG_PASSWORD) {
@@ -295,7 +309,7 @@ class Reducer(private var s: Server, private val on: Watching) {
         s = Server(
             address = old.address, fingerprint = old.fingerprint, me = w.me, protocol = w.protocol, name = w.name,
             motd = w.motd, rules = w.rules, icon = w.icon, channels = w.channels.associateBy { it.id },
-            people = people, perms = w.permissions, roles = w.roles, lines = old.lines, held = old.held,
+            people = people, perms = w.permissions, roles = w.roles, webPort = w.webPort, lines = old.lines, held = old.held,
         )
         if (back) {
             val byIdentity = w.clients.associateBy { it.identity }

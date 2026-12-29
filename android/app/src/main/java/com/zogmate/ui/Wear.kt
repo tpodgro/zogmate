@@ -374,7 +374,7 @@ private fun Colors(state: State) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Swatches(colors: List<Pair<String, Int>>, now: Int?, take: (Int) -> Unit) {
+fun Swatches(colors: List<Pair<String, Int>>, now: Int?, take: (Int) -> Unit) {
     var mixing by remember { mutableStateOf(false) }
     val own = now?.takeIf { n -> colors.none { it.second == n } }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

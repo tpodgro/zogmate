@@ -25,8 +25,15 @@ import com.zogmate.flame.Closet
 import com.zogmate.ui.Hands
 import com.zogmate.ui.Root
 import kotlinx.coroutines.runBlocking
+import com.zogmate.model.text
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -593,5 +600,144 @@ class ScreensTest {
         tap("Envoyer")
         rule.waitForIdle()
         org.junit.Assert.assertTrue(engine.sent("PokeWith").single().toString().contains("\"style\":1"))
+    }
+
+    private fun back() {
+        rule.onNodeWithContentDescription("Revenir").performClick()
+        settle()
+    }
+
+    /** Les pages de réglages, de haut en bas. */
+    private fun page(tab: String, name: String) {
+        scroll(tab)
+        rule.onAllNodesWithText(tab).onFirst().performClick()
+        settle()
+        picture(name)
+    }
+
+    private fun scroll(text: String) = rule.onAllNodesWithText(text, substring = false).onLast().performScrollTo()
+
+    @Test
+    fun admin() {
+        show()
+        rule.runOnIdle {
+            store.party()
+            store.says("""{"RoleRights":[[0,${0x7fff}],[1,${0x1ffffff}],[2,${(1 shl 30) - 1}],[10,${0x7fff}]]}""")
+            store.says("""{"CustomRoles":[{"id":10,"base":"Member","style":{"name":"Habitué","color":15239088,"protection":5},"perms":{"upload":true,"protection":5}}]}""")
+            store.says("""{"RoleIcons":[[10,"rocket"]]}""")
+            store.says("""{"RoleKeys":[[5,10]]}""")
+            store.says("""{"ChannelGuards":[[2,20]]}""")
+            store.says("""{"HiddenChannels":[]}""")
+            store.says("""{"NoWhispers":[]}""")
+            store.says("""{"PokeLimit":5}""")
+            store.says("""{"IdleKick":0}""")
+        }
+        picture("100-serveur-roles")
+        rule.onNodeWithContentDescription("Menu du serveur").performClick()
+        tap("Réglages du serveur")
+        rule.waitForIdle()
+        assertEquals(1, engine.asked.count { it.first == "send" && it.second.text() == "GetSettings" })
+        val perms = """{"upload":true,"screen_share":true,"kick_power":50,"protection":0}"""
+        rule.runOnIdle {
+            store.says("""{"Settings":{"name":"Les Copains","motd":"Soirée jeux vendredi","rules":"","password":null,"max_clients":0,"max_file_mb":100,"roles":[{"name":"Membre","color":10856368,"protection":0},{"name":"Modérateur","color":7189412,"protection":50},{"name":"Administrateur","color":15904843,"protection":100}],"member":$perms,"moderator":$perms,"icon":null,"perms_version":3}}""")
+        }
+        settle()
+        picture("101-reglages")
+        for ((i, tab) in listOf("Identité", "Accueil", "Accès et limites", "Inactivité", "Rôles et droits").withIndex()) {
+            page(tab, "${102 + i}-reglage")
+            if (i < 4) back()
+        }
+        // Un droit retiré au rôle de base, puis un rôle ajouté.
+        scroll("Chuchoter")
+        tap("Chuchoter")
+        settle()
+        picture("107-droit-retire")
+        scroll("Nouveau rôle")
+        tap("Nouveau rôle")
+        settle()
+        picture("108-nouveau-role")
+        tap("Enregistrer")
+        settle()
+        val rights = engine.sent("SetRoleRights").single().jsonArray.associate { it.jsonArray[0].jsonPrimitive.int to it.jsonArray[1].jsonPrimitive.long }
+        assertEquals(0x7fffL and com.zogmate.model.Right.WHISPER.inv(), rights[0])
+        assertEquals(rights[0], rights[11])
+        assertEquals(2, engine.sent("SetCustomRoles").single().jsonObject["roles"]!!.jsonArray.size)
+        assertEquals(0, engine.sent("SetServerBanner").size)
+        tap("Réglages du serveur enregistrés.")
+        back()
+        page("Qui a quel rôle", "109-equipe-attente")
+        rule.runOnIdle { store.says("""{"Staff":[{"person":{"identity":"${FakeEngine.ME}","name":"Thomas"},"role":2},{"person":{"identity":"${id(1)}","name":"Léa"},"role":1},{"person":{"identity":"ff","name":"Ancien"},"role":1}]}""") }
+        settle()
+        picture("109-equipe")
+        back()
+        page("Bannissements", "110-bannis-attente")
+        rule.runOnIdle { store.says("""{"Bans":[{"identity":"ab","ip":null,"nickname":"Trouble","reason":"insultes","by":"Léa","until":1799990000}]}""") }
+        settle()
+        picture("110-bannis")
+        tap("Lever")
+        settle()
+        rule.onAllNodesWithText("Lever").onLast().performClick()
+        settle()
+        assertEquals("Trouble", engine.sent("LiftBan").single().jsonObject["nickname"].text())
+        back()
+        page("Bots", "111-bots-attente")
+        rule.runOnIdle {
+            store.says("""{"Bots":[{"identity":"b0","name":"Barman","role":0,"reads_all":false,"online":true}]}""")
+            store.says("""{"BotToken":{"identity":"b0","token":"secret"}}""")
+        }
+        settle()
+        picture("111-bots")
+        back()
+        page("Accès aux canaux", "112-canaux")
+    }
+
+    @Test
+    fun rooms() {
+        show()
+        rule.runOnIdle {
+            store.party()
+            store.says("""{"RoleRights":[[0,${0x7fff}],[1,${0x1ffffff}],[2,${(1 shl 30) - 1}]]}""")
+            store.says("""{"ChannelGuards":[]}""")
+            store.says("""{"HiddenChannels":[]}""")
+            store.says("""{"NoWhispers":[]}""")
+        }
+        rule.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(androidx.compose.ui.test.hasText("Partie en cours"))
+        rule.onAllNodesWithText("Partie en cours").onFirst().performTouchInput { longClick() }
+        settle()
+        picture("113-canal")
+        tap("Régler le canal")
+        settle()
+        picture("115-canal-reglages")
+        page("Général", "116-canal-general")
+        back()
+        page("Ambiance", "117-canal-ambiance")
+        back()
+        page("Qui peut entrer", "118-canal-acces")
+        tap("Privé")
+        settle()
+        picture("119-canal-prive")
+        back()
+        page("Droits des rôles", "120-canal-droits")
+        rule.onAllNodesWithText("Refuser").onFirst().performClick()
+        settle()
+        tap("Enregistrer")
+        settle()
+        val order = synchronized(engine.asked) { engine.asked.filter { it.first == "send" }.mapNotNull { (it.second as? JsonObject)?.keys?.first() } }
+        assertEquals(listOf("SetChannelAccess", "SetChannelRule", "HideChannel"), order.takeLast(3))
+        val access = engine.sent("SetChannelAccess").single().jsonObject["access"]!!.jsonObject
+        assertEquals(2, access["guests"]!!.jsonArray.size)
+        assertEquals("2", access["rules"]!!.jsonArray.single().jsonObject["deny"].text())
+        assertEquals(0, engine.sent("EditChannel").size)
+        back()
+        back()
+        rule.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(androidx.compose.ui.test.hasText("Partie en cours"))
+        rule.onAllNodesWithText("Partie en cours").onFirst().performTouchInput { longClick() }
+        settle()
+        tap("Déplacer le canal")
+        settle()
+        picture("114-ranger")
+        tap("Descendre")
+        settle()
+        assertEquals("4", engine.sent("MoveChannel").single().jsonObject["before"].text())
     }
 }

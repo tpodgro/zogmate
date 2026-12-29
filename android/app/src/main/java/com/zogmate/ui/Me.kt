@@ -146,7 +146,7 @@ private fun Menu(state: State, go: (Page) -> Unit) {
 }
 
 @Composable
-private fun SubPage(title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Column {
+fun SubPage(title: String, back: () -> Unit, content: @Composable ColumnScope.() -> Unit) = Column {
     Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
         RoundButton(Icon.Back, tr("Revenir"), back)
         Txt(title, Modifier.padding(start = 4.dp).semantics { heading() }, Type.head, pal.strong)

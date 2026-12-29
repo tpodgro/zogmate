@@ -91,7 +91,27 @@ data class Server(
     val requests: List<Long> = emptyList(),
     val sentRequests: Set<Long> = emptySet(),
     val friendKeys: Map<Long, String> = emptyMap(),
+    /** Les icônes de rôles changées, et ce que le serveur règle de lui-même. Rien : il ne connaît pas. */
+    val roleIcons: Map<Int, String> = emptyMap(),
+    val idleKick: Int? = null,
+    val pokeLimit: Int? = null,
     val bans: List<Ban>? = null,
+    val staff: List<Staff>? = null,
+    val botList: List<BotInfo>? = null,
+    /** Le jeton d'un bot, montré une seule fois : son identité, et lui. */
+    val botToken: Pair<String, String>? = null,
+    val channelBans: Map<Long, List<Ban>> = emptyMap(),
+    /** Les partages montrés à tout le serveur, ceux gardés pour leur canal, et ceux qui emportent les voix. */
+    val openShares: List<OpenShare> = emptyList(),
+    val narrowShares: Set<Long> = emptySet(),
+    val voicedShares: Set<Long> = emptySet(),
+    val twitch: Map<String, String> = emptyMap(),
+    val twitchLive: Set<String> = emptySet(),
+    val screenSizes: Map<Long, Int> = emptyMap(),
+    /** Ce que chacun accepte de garder de nos messages privés, en jours. */
+    val keeps: Map<Long, Int> = emptyMap(),
+    /** Le port du client web, par où passent les bots. */
+    val webPort: Int = 0,
     val movedBy: Pair<Long, String>? = null,
     val lines: Long = 0,
 ) {
