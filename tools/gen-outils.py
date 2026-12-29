@@ -1461,7 +1461,7 @@ def bouquet(m, p):
             f = (k + d) % 1
             q.pose(dx=x * (0.5 + f * 0.7) + 10 * math.sin(TAU * (f * 1.0 + d)), dy=-40 + 190 * f, penche=300 * f, tour=360 * f, taille=math.sin(f * math.pi) ** 0.6)
         eclat.anime(k)
-    return 10, (318, 344), 0.92, anime
+    return 24, (318, 344), 0.86, anime
 
 
 def miroir_main(m, p):
@@ -1532,7 +1532,7 @@ def sac(m, p):
     anses = []
     for z in (-14, 14):
         n = Noeud((327, 298, z), m)
-        tube(n, [(284, 298, z), (282, 262, z), (296, 232, z), (327, 224, z), (358, 232, z), (372, 262, z), (370, 298, z)], 5.6, bord)
+        tube(n, [(284, 298, z), (282, 272, z), (298, 252, z), (327, 248, z), (356, 252, z), (372, 272, z), (370, 298, z)], 5.6, bord)
         for x in (284, 370):
             tore(n, x, 298, z + (8 if z > 0 else -8), 8, 2.8, or_)
         anses.append(n)
@@ -1552,7 +1552,7 @@ def sac(m, p):
         fermoir.pose(taille=1 + 0.05 * onde(k, 2))
         pompon.pose(penche=16 * onde(k, 2, 0.1), avant=8 * onde(k, 1))
         eclat.anime(k)
-    return 0, (327, 232), 0.82, anime
+    return 0, (327, 257), 0.74, anime
 
 
 def rouge(m, p):
@@ -1647,7 +1647,7 @@ def eventail(m, p):
             c.pose(penche=40 * onde(k), taille=s, large=0.8, dz=(part - 0.5) * 8)
         gland.pose(penche=20 * onde(k, 2, 0.15))
         eclat.anime(k)
-    return 10, (318, 352), 0.92, anime
+    return 30, (318, 352), 0.86, anime
 
 
 def barbapapa(m, p):
@@ -1948,7 +1948,7 @@ def hache(m, p):
             f = (k + q) % 1
             n.pose(dx=x * f, dy=y * f + 80 * f * f, penche=400 * f, taille=math.sin(f * math.pi))
         eclat.anime(k)
-    return 14, (318, 344), 0.98, anime
+    return 8, (318, 344), 0.84, anime
 
 
 def arc(m, p):
@@ -2010,7 +2010,7 @@ def arc(m, p):
             f = f if 0 < f < 1 else 0
             n.pose(dx=-40 + i * 15, dy=(10 if i % 2 else -10) * f * 1.6, taille=math.sin(f * math.pi) * 1.2, penche=120 * f)
         eclat.anime(k)
-    return 0, (340, 304), 0.9, anime
+    return 0, (340, 304), 0.76, anime
 
 
 def loupe(m, p):
