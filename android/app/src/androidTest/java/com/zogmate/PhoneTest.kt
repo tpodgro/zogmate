@@ -7,6 +7,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
 import androidx.test.uiautomator.By
+import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.zogmate.app.Phase
@@ -52,6 +53,20 @@ class PhoneTest {
         throw AssertionError("$what : ${s.phase}, « ${s.ended} », ${s.failure}, ${s.ask}, ${s.toasts.map { it.text }}")
     }
 
+    /** Touche un bouton. S'il part avec l'écran qui se ferme, on prend celui du nouvel écran. */
+    private fun press(label: String) {
+        repeat(5) {
+            val button = device.wait(Until.findObject(By.desc(label)), 10_000)
+            assertNotNull(label, button)
+            try {
+                return button.click()
+            } catch (_: StaleObjectException) {
+                device.waitForIdle(2000)
+            }
+        }
+        throw AssertionError("« $label » change sans cesse")
+    }
+
     private fun picture(name: String) {
         val dir = File(context.getExternalFilesDir(null), "ecrans").apply { mkdirs() }
         device.waitForIdle(3000)
@@ -90,7 +105,7 @@ class PhoneTest {
 
         // Couper le micro depuis l'écran, puis partir ailleurs, écran éteint.
         onMain { store.openChat(null) }
-        device.wait(Until.findObject(By.desc("Couper le micro")), 10_000).click()
+        press("Couper le micro")
         until("micro coupé") { store.now.micCut }
         onMain { store.cutMic(false) }
         device.pressHome()
