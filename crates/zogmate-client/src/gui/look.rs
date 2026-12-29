@@ -7,7 +7,7 @@ use super::sparks::{Cost, Deed, Trying};
 use super::startle::{self, Startle};
 use super::theme::{self, pal};
 use super::tools::Art;
-use super::{App, ServerView, emoji, form, icons, motion, pace, skin, tinted};
+use super::{App, ServerView, emoji, finder, form, icons, motion, pace, skin, tinted};
 use eframe::egui::{self, Color32, Pos2, RichText};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -467,6 +467,9 @@ fn pick_flame(
 ) -> Option<u8> {
     let p = theme::pal();
     let mut picked = None;
+    // Une rangée vide prendrait quand même sa place.
+    let mut choices = choices.peekable();
+    choices.peek()?;
     ui.horizontal_wrapped(|ui| {
         for (n, name, level, price) in choices {
             let rare = level.and_then(slots::rarity);
@@ -562,6 +565,81 @@ const PAGES: [(Page, &str); 10] = [
     (Page::Slot(slots::TRIM), "Parure"),
     (Page::Slot(slots::TOOL), "Outil"),
 ];
+
+/// Ce qu'on cherche dans l'atelier.
+#[derive(Default)]
+pub(super) struct Sought {
+    /// Ce qui est tapé : trouvé dans toutes les familles à la fois.
+    query: String,
+    /// Une seule rareté, ou toutes.
+    rarity: Option<u8>,
+}
+
+/// Ce qui reste à montrer dans l'atelier.
+struct Sieve {
+    words: Vec<String>,
+    rarity: Option<u8>,
+}
+
+impl Sieve {
+    /// Faux si tout est montré.
+    fn on(&self) -> bool {
+        self.rarity.is_some() || !self.words.is_empty()
+    }
+
+    /// Un objet se trouve par son nom, sa famille ou sa rareté.
+    fn keeps(&self, family: &'static str, (_, name, level, _): &Choice) -> bool {
+        if self.rarity.is_some() && self.rarity != *level {
+            return false;
+        }
+        let rare = level.and_then(slots::rarity).map_or("", |(name, _)| name);
+        finder::matches(&self.words, &[tr(name), tr(family), tr(rare)])
+    }
+}
+
+/// Les raretés à montrer : toutes, ou une seule. Un clic sur celle qui est choisie
+/// les remontre toutes.
+fn rarities(ui: &mut egui::Ui, now: &mut Option<u8>) {
+    let p = pal();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        let levels = (0..).map_while(|n| slots::rarity(n).map(|(name, ink)| (Some(n), name, ink)));
+        for (level, name, ink) in std::iter::once((None, "Toutes", "")).chain(levels) {
+            let on = *now == level;
+            let name = tr(name);
+            let text = if on { p.strong } else { p.text };
+            let font = egui::FontId::proportional(14.0);
+            let text = (ui.painter()).layout_no_wrap(name.into(), font, text);
+            // Un point de la couleur de cette rareté, devant son nom.
+            let dot = Color32::from_hex(ink).ok();
+            let lead = if dot.is_some() { 16.0 } else { 0.0 };
+            let size = egui::vec2(text.size().x + lead + 26.0, 32.0);
+            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+            let fill = if on || r.hovered() { p.hover } else { p.raised };
+            ui.painter().rect_filled(rect, 16.0, fill);
+            if on || r.has_focus() {
+                let line = if on { p.strong } else { p.accent };
+                let line = egui::Stroke::new(2.0_f32, line);
+                (ui.painter()).rect_stroke(rect, 16.0, line, egui::StrokeKind::Inside);
+            }
+            if let Some(dot) = dot {
+                let at = rect.left_center() + egui::vec2(18.0, 0.0);
+                ui.painter().circle_filled(at, 5.0, dot);
+            }
+            let at = egui::pos2(
+                rect.left() + 13.0 + lead,
+                rect.center().y - text.size().y / 2.0,
+            );
+            ui.painter().galley(at, text, p.text);
+            r.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, name)
+            });
+            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                *now = level.filter(|_| !on);
+            }
+        }
+    });
+}
 
 /// Où est gardée la page ouverte de l'atelier.
 const WARDROBE_PAGE: &str = "atelier-page";
@@ -1200,6 +1278,8 @@ impl App {
         if let Some(page) = page_of(slot) {
             let id = egui::Id::new(WARDROBE_PAGE);
             self.ctx.data_mut(|d| d.insert_temp(id, page));
+            // L'objet qu'on vient voir ne doit pas rester caché.
+            self.profile.sought = Sought::default();
         }
     }
 
@@ -1216,10 +1296,23 @@ impl App {
         let mut part = Part::Whole;
         let id = egui::Id::new(WARDROBE_PAGE);
         let mut page = ui.data(|d| d.get_temp(id)).unwrap_or(0_usize);
+        let sought = &mut self.profile.sought;
+        let hint = tr("Chercher un objet");
+        let field = emoji::search_field(ui, &mut sought.query, hint);
+        field.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, hint));
+        // Échap vide d'abord la recherche ; les réglages se ferment au suivant.
+        if field.lost_focus()
+            && !sought.query.is_empty()
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            sought.query.clear();
+        }
+        ui.add_space(4.0);
+        let mut words = finder::wanted(&sought.query);
         ui.horizontal_wrapped(|ui| {
             for (i, (_, name)) in PAGES.iter().enumerate() {
                 let label = tr(name);
-                let tab = if i == page {
+                let tab = if i == page && words.is_empty() {
                     form::Btn::main(label)
                 } else {
                     form::Btn::plain(label)
@@ -1227,10 +1320,31 @@ impl App {
                 if tab.small().show(ui) {
                     page = i;
                     ui.data_mut(|d| d.insert_temp(id, i));
+                    // Ouvrir une famille quitte la recherche.
+                    sought.query.clear();
+                    words.clear();
                 }
             }
         });
         ui.add_space(4.0);
+        let page = page.min(PAGES.len() - 1);
+        // Les packs et les mèches n'ont pas de rareté.
+        let searching = !words.is_empty();
+        let ranked = searching || matches!(PAGES[page].0, Page::Slot(_));
+        if ranked {
+            rarities(ui, &mut sought.rarity);
+            ui.add_space(6.0);
+        }
+        let sieve = Sieve {
+            words,
+            rarity: sought.rarity.filter(|_| ranked),
+        };
+        let shown = if searching {
+            0..PAGES.len()
+        } else {
+            page..page + 1
+        };
+        let mut found = false;
         let (shape, face) = zogmate_proto::split_shape(now.0);
         // La silhouette se choisit avec mon visage, le visage avec ma silhouette.
         let mine = Form::new(&key, now.0).face();
@@ -1247,116 +1361,151 @@ impl App {
             key: &key,
             coin: self.coin(),
         };
-        match PAGES[page.min(PAGES.len() - 1)].0 {
-            Page::Packs => {
-                let off = zogmate_registre::rules::PACK_DISCOUNT;
-                let said = tf!(
-                    "Une tenue entière, {} % moins chère que ses objets un par un. Ta silhouette ne change pas.",
-                    off
-                );
-                form::note(ui, &said);
-                ui.add_space(4.0);
-                // Un pack essayé après un autre ne garde rien du premier.
-                let held = (self.profile.fitting.as_ref()).and_then(|f| f.held.as_ref());
-                let base = match held {
-                    Some((Part::Pack, before)) => before.outfit.1.clone(),
-                    _ => skin.clone(),
-                };
-                let worn = |n| wearing_pack(&base, n);
-                let packs = (1..).zip(slots::packs());
-                let packs = packs.map(|(n, (name, _))| {
-                    let price = self.pack_price(n).map(Cost::Sparks);
-                    (n, name.as_str(), None, price)
-                });
-                let on = (1..)
-                    .zip(slots::packs())
-                    .find(|(n, _)| worn(*n) == skin)
-                    .map_or(0, |(n, _)| n);
-                let make = |n| (now.0, worn(n));
-                if let Some(n) = pick_flame(ui, &me, packs, on, make) {
-                    part = Part::Pack;
-                    now.1 = worn(n);
+        for (kind, family) in PAGES[shown].iter().copied() {
+            // Ce qui correspond, sous le nom de sa famille quand on cherche partout.
+            let mut titled = false;
+            let mut sift = |ui: &mut egui::Ui, mut choices: Vec<Choice>| {
+                if sieve.on() {
+                    choices.retain(|choice| sieve.keeps(family, choice));
                 }
-            }
-            Page::Locks => {
-                ui.label(theme::bold(tr("Forme"), 15.0));
-                // Les coupes viennent à la suite des silhouettes : elles les remplacent.
-                let shapes = zogmate_proto::SHAPES;
-                let all = (1..=shapes).map(|n| (n, flame::shape_name(n), None, None));
-                let cuts = (1..=slots::count(slots::CUT))
-                    .map(|n| (shapes + n, skin::item_name(slots::CUT, n), None, None));
-                let worn = match skin.get(slots::CUT) {
-                    None | Some(0) => own,
-                    Some(cut) => shapes + cut,
-                };
-                let made = |n: u8, face| match n.checked_sub(shapes) {
-                    None | Some(0) => (join(n, face), wearing(&skin, slots::CUT, 0)),
-                    Some(cut) => (now.0, wearing(&skin, slots::CUT, cut)),
-                };
-                let make = |n| made(n, mine);
-                if let Some(n) = pick_flame(ui, &me, all.chain(cuts), worn, make) {
-                    part = Part::Shape;
-                    now = made(n, face);
+                if searching && !titled && !choices.is_empty() {
+                    titled = true;
+                    if found {
+                        ui.add_space(6.0);
+                    }
+                    ui.label(theme::bold(tr(family), 15.0));
                 }
-                ui.add_space(6.0);
-                ui.label(theme::bold(tr("Nombre"), 15.0));
-                let slot = slots::LOCKS;
-                let worn = skin.get(slot).copied().unwrap_or(0);
-                let all = (0..=slots::count(slot)).map(|n| {
-                    let name = if n == 0 {
-                        nothing(slot)
-                    } else {
-                        skin::item_name(slot, n)
+                found |= !choices.is_empty();
+                choices
+            };
+            match kind {
+                Page::Packs => {
+                    if !searching {
+                        let off = zogmate_registre::rules::PACK_DISCOUNT;
+                        let said = tf!(
+                            "Une tenue entière, {} % moins chère que ses objets un par un. Ta silhouette ne change pas.",
+                            off
+                        );
+                        form::note(ui, &said);
+                        ui.add_space(4.0);
+                    }
+                    // Un pack essayé après un autre ne garde rien du premier.
+                    let held = (self.profile.fitting.as_ref()).and_then(|f| f.held.as_ref());
+                    let base = match held {
+                        Some((Part::Pack, before)) => before.outfit.1.clone(),
+                        _ => skin.clone(),
                     };
-                    (n, name, None, None)
-                });
-                let make = |n| (now.0, wearing(&skin, slot, n));
-                if let Some(n) = pick_flame(ui, &me, all, worn, make) {
-                    part = Part::Slot(slot);
-                    now.1 = wearing(&skin, slot, n);
+                    let worn = |n| wearing_pack(&base, n);
+                    let packs = (1..).zip(slots::packs());
+                    let packs = packs.map(|(n, (name, _))| {
+                        let price = self.pack_price(n).map(Cost::Sparks);
+                        (n, name.as_str(), None, price)
+                    });
+                    let packs = sift(ui, packs.collect());
+                    let on = (1..)
+                        .zip(slots::packs())
+                        .find(|(n, _)| worn(*n) == skin)
+                        .map_or(0, |(n, _)| n);
+                    let make = |n| (now.0, worn(n));
+                    if let Some(n) = pick_flame(ui, &me, packs.into_iter(), on, make) {
+                        part = Part::Pack;
+                        now.1 = worn(n);
+                    }
+                }
+                Page::Locks => {
+                    if !searching {
+                        ui.label(theme::bold(tr("Forme"), 15.0));
+                    }
+                    // Les coupes viennent à la suite des silhouettes : elles les remplacent.
+                    let shapes = zogmate_proto::SHAPES;
+                    let all = (1..=shapes).map(|n| (n, flame::shape_name(n), None, None));
+                    let cuts = (1..=slots::count(slots::CUT))
+                        .map(|n| (shapes + n, skin::item_name(slots::CUT, n), None, None));
+                    let worn = match skin.get(slots::CUT) {
+                        None | Some(0) => own,
+                        Some(cut) => shapes + cut,
+                    };
+                    let made = |n: u8, face| match n.checked_sub(shapes) {
+                        None | Some(0) => (join(n, face), wearing(&skin, slots::CUT, 0)),
+                        Some(cut) => (now.0, wearing(&skin, slots::CUT, cut)),
+                    };
+                    let make = |n| made(n, mine);
+                    let all = sift(ui, all.chain(cuts).collect());
+                    if let Some(n) = pick_flame(ui, &me, all.into_iter(), worn, make) {
+                        part = Part::Shape;
+                        now = made(n, face);
+                    }
+                    if !searching {
+                        ui.add_space(6.0);
+                        ui.label(theme::bold(tr("Nombre"), 15.0));
+                    }
+                    let slot = slots::LOCKS;
+                    let worn = skin.get(slot).copied().unwrap_or(0);
+                    let all = (0..=slots::count(slot)).map(|n| {
+                        let name = if n == 0 {
+                            nothing(slot)
+                        } else {
+                            skin::item_name(slot, n)
+                        };
+                        (n, name, None, None)
+                    });
+                    let all = sift(ui, all.collect());
+                    let make = |n| (now.0, wearing(&skin, slot, n));
+                    if let Some(n) = pick_flame(ui, &me, all.into_iter(), worn, make) {
+                        part = Part::Slot(slot);
+                        now.1 = wearing(&skin, slot, n);
+                    }
+                }
+                Page::Slot(slot) => {
+                    if !searching
+                        && slot == slots::BEARD
+                        && let Some(dyed) = beard_colors(ui, &skin)
+                    {
+                        part = Part::BeardColor;
+                        now.1 = dyed;
+                    }
+                    if !searching && slot == slots::MATTER {
+                        form::note(
+                            ui,
+                            tr(
+                                "Une matière remplace la couleur de ta flamme : la changer n'a plus d'effet sur elle. Cette couleur reste celle de ton pseudo et de la bannière de ton profil.",
+                            ),
+                        );
+                        ui.add_space(4.0);
+                    }
+                    // Un visage d'avant se défait en éléments dès qu'on en touche un.
+                    let facial = matches!(slot, slots::EYES | slots::MOUTH | slots::TRIM);
+                    let (shape, skin) = if facial {
+                        separated(mine, &now)
+                    } else {
+                        now.clone()
+                    };
+                    let worn = skin.get(slot).copied().unwrap_or(0);
+                    let items = (1..=slots::count(slot)).filter(|n| slots::offered(slot, *n));
+                    let price = |n| self.trying_price(Trying::Item(slot, n));
+                    // Du plus commun au plus rare.
+                    let mut items: Vec<u8> = items.collect();
+                    items.sort_by_key(|n| slots::level(slot, *n));
+                    let items = (items.into_iter())
+                        .map(|n| (n, skin::item_name(slot, n), slots::level(slot, n), price(n)));
+                    // Une flamme a toujours des yeux et une bouche.
+                    let none = (!sieve.on() && !matches!(slot, slots::EYES | slots::MOUTH))
+                        .then(|| (0, nothing(slot), Some(u8::MAX), None));
+                    let all = none.into_iter().chain(items);
+                    let all = sift(ui, all.collect());
+                    let make = |n| (shape, wearing(&skin, slot, n));
+                    if let Some(n) = pick_flame(ui, &me, all.into_iter(), worn, make) {
+                        part = Part::Slot(slot);
+                        now = (shape, wearing(&skin, slot, n));
+                    }
                 }
             }
-            Page::Slot(slot) => {
-                if slot == slots::BEARD
-                    && let Some(dyed) = beard_colors(ui, &skin)
-                {
-                    part = Part::BeardColor;
-                    now.1 = dyed;
-                }
-                if slot == slots::MATTER {
-                    form::note(
-                        ui,
-                        tr(
-                            "Une matière remplace la couleur de ta flamme : la changer n'a plus d'effet sur elle. Cette couleur reste celle de ton pseudo et de la bannière de ton profil.",
-                        ),
-                    );
-                    ui.add_space(4.0);
-                }
-                // Un visage d'avant se défait en éléments dès qu'on en touche un.
-                let facial = matches!(slot, slots::EYES | slots::MOUTH | slots::TRIM);
-                let (shape, skin) = if facial {
-                    separated(mine, &now)
-                } else {
-                    now.clone()
-                };
-                let worn = skin.get(slot).copied().unwrap_or(0);
-                let items = (1..=slots::count(slot)).filter(|n| slots::offered(slot, *n));
-                let price = |n| self.trying_price(Trying::Item(slot, n));
-                // Du plus commun au plus rare.
-                let mut items: Vec<u8> = items.collect();
-                items.sort_by_key(|n| slots::level(slot, *n));
-                let items = (items.into_iter())
-                    .map(|n| (n, skin::item_name(slot, n), slots::level(slot, n), price(n)));
-                // Une flamme a toujours des yeux et une bouche.
-                let none = (!matches!(slot, slots::EYES | slots::MOUTH))
-                    .then(|| (0, nothing(slot), Some(u8::MAX), None));
-                let all = none.into_iter().chain(items);
-                let make = |n| (shape, wearing(&skin, slot, n));
-                if let Some(n) = pick_flame(ui, &me, all, worn, make) {
-                    part = Part::Slot(slot);
-                    now = (shape, wearing(&skin, slot, n));
-                }
-            }
+        }
+        if !found {
+            form::note(
+                ui,
+                tr("Aucun objet trouvé. Essaie un autre mot ou une autre rareté."),
+            );
         }
         if self.view.as_ref().is_some_and(|v| !v.has_skins) && !now.1.is_empty() {
             form::note(
@@ -1587,6 +1736,39 @@ mod tests {
             let first = to_unlock(&skin, &all, Some(Part::Pack));
             assert_eq!(first, Some(Trying::Pack(n)));
         }
+    }
+
+    /// Un objet se trouve par son nom, sa famille ou sa rareté, avec ou sans accents.
+    #[test]
+    fn items_are_found_by_name_family_or_rarity() {
+        let keeps = |query: &str, rarity, slot, n| {
+            let words = finder::wanted(query);
+            let choice = (n, skin::item_name(slot, n), slots::level(slot, n), None);
+            Sieve { words, rarity }.keeps(family_name(slot), &choice)
+        };
+        // « Étoiles », des yeux rares.
+        let stars = |query, rarity| keeps(query, rarity, slots::EYES, 12);
+        assert_eq!(slots::level(slots::EYES, 12), Some(2));
+        for query in [
+            "",
+            "etoile",
+            "ÉTOILES",
+            "yeux",
+            "rares",
+            "yeux rares",
+            "étoi yeux",
+        ] {
+            assert!(stars(query, None) && stars(query, Some(2)), "{query}");
+            assert!(!stars(query, Some(3)), "{query}");
+        }
+        assert!(!stars("chapeau", None) && !stars("étoile chapeau", None));
+        // Un pack n'a pas de rareté : en choisir une le cache.
+        let pack = (1, "Pirate", None, None);
+        let kept = |rarity| {
+            let words = finder::wanted("pirate");
+            Sieve { words, rarity }.keeps("Packs", &pack)
+        };
+        assert!(kept(None) && !kept(Some(0)));
     }
 
     /// Un dessin qu'on ne voit plus est oublié, celui qu'on voit reste.

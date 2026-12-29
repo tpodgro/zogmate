@@ -41,6 +41,8 @@ pub struct ProfileUi {
     pub(super) look_changed: Option<Instant>,
     /// Ce que j'essaie dans l'atelier, pas encore validé.
     pub(super) fitting: Option<look::Fitting>,
+    /// Ce que je cherche dans l'atelier.
+    pub(super) sought: look::Sought,
 }
 
 /// Depuis quand quelqu'un est connecté et inactif, tel que reçu.

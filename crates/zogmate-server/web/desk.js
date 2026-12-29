@@ -137,16 +137,20 @@ function deskIndex(d) {
   }
   return all;
 }
+// Les mots de la recherche, au pluriel ou au singulier, sans les petits s'il y en a d'autres.
+function wantedWords(query) {
+  const typed = searchWords(query), some = typed.filter((w) => !SMALL_WORDS.has(w));
+  return (some.length ? some : typed).map((w) => (w.length > 4 ? w.replace(/[sx]$/, '') : w));
+}
+const allWithin = (wanted, list) => wanted.every((w) => list.some((x) => x.startsWith(w)));
 // Ceux qui correspondent, le plus proche d'abord.
 function deskFind(query, all) {
-  const typed = searchWords(query), some = typed.filter((w) => !SMALL_WORDS.has(w));
-  // Au pluriel ou au singulier.
-  const wanted = (some.length ? some : typed).map((w) => (w.length > 4 ? w.replace(/[sx]$/, '') : w));
+  const wanted = wantedWords(query);
   if (!wanted.length) return [];
   const rank = (entry) => {
-    const label = searchWords(entry.label), within = (list) => wanted.every((w) => list.some((x) => x.startsWith(w)));
-    if (within(label)) return label[0].startsWith(wanted[0]) ? 0 : 1;
-    return within([...label, ...entry.words]) ? 2 : 3;
+    const label = searchWords(entry.label);
+    if (allWithin(wanted, label)) return label[0].startsWith(wanted[0]) ? 0 : 1;
+    return allWithin(wanted, [...label, ...entry.words]) ? 2 : 3;
   };
   return all.map((entry) => [rank(entry), entry]).filter(([n]) => n < 3).sort((a, b) => a[0] - b[0]).map(([, entry]) => entry);
 }
@@ -924,7 +928,8 @@ function separated(form, choice, skin) {
   if (cheeks && !at('parure')) next = wearing(next, 'parure', cheeks);
   return [joinShape(splitShape(choice)[0], 1), next];
 }
-let wardrobeAt = 'packs', chosenAt = -9;
+// La page ouverte, ce qu'on y cherche, et la rareté à montrer (`null` : toutes).
+let wardrobeAt = 'packs', wardrobeQuery = '', wardrobeRarity = null, chosenAt = -9;
 // Une flamme vivante, tant que son dessin est à l'écran. `talks` dit si elle parle.
 function livingFlame(key, look, color, skin, talks) {
   const canvas = el('canvas'), form = flameForm(key, look, skin), g = canvas.getContext('2d');
@@ -983,45 +988,91 @@ function wardrobePage(g, me, nick, color) {
     if (String(skin) !== String(cut)) side.append(deskButton(tr('Tout enlever'), '', () => choose(choice, cut)));
   }
   top.append(big, side); g.append(top);
-  const pages = WARDROBE_PAGES.filter(([id]) => id === 'meches' || S.wardrobe), tabs = el('div', 'atelier-tabs');
+  const pages = WARDROBE_PAGES.filter(([id]) => id === 'meches' || S.wardrobe), tabs = el('div', 'atelier-tabs'), ranks = el('div', 'atelier-tabs ranks'), stock = el('div');
   if (!pages.some(([id]) => id === wardrobeAt)) wardrobeAt = pages[0][0];
+  // Chercher ne redessine que les objets : le champ garde le curseur.
+  const search = searchBox(g, tr('Chercher un objet'), () => { wardrobeQuery = search.value; fill(); });
+  search.value = wardrobeQuery; search.parentElement.classList.add('atelier-search');
+  // Échap vide d'abord la recherche ; la fenêtre se ferme au suivant.
+  search.onkeydown = (e) => { if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = wardrobeQuery = ''; fill(); } };
   for (const [id, name] of pages) {
-    const b = el('button', id === wardrobeAt ? 'on' : '', tr(name)); b.type = 'button'; b.setAttribute('aria-pressed', id === wardrobeAt);
-    b.onclick = () => { wardrobeAt = id; drawDesk(true); };
+    const b = el('button', '', tr(name)); b.type = 'button'; b.dataset.page = id;
+    // Ouvrir une famille quitte la recherche.
+    b.onclick = () => { wardrobeAt = id; search.value = wardrobeQuery = ''; fill(); };
     tabs.append(b);
   }
-  let list = el('div', 'shapes');
-  g.append(tabs);
-  const shelf = (title) => { g.append(el('h4', 'shelf', tr(title)), list = el('div', 'shapes')); }, tile = (name, on, look, dress, pick, level) => {
+  ranks.setAttribute('role', 'group'); ranks.setAttribute('aria-label', tr('Rareté'));
+  // Ici, on ne voit que ce qu'on peut porter : pas de rareté sans objet à montrer.
+  const levels = new Set(SLOTS.filter((slot) => slot !== 'meches' && slot !== 'coupe').flatMap((slot) => WARDROBE.niveaux[slot].filter((_, i) => offered(slot, i + 1))));
+  if (!levels.has(wardrobeRarity)) wardrobeRarity = null;
+  [['Toutes'], ...WARDROBE.raretes].forEach(([name, ink], i) => {
+    const level = i ? i - 1 : null; if (i && !levels.has(level)) return;
+    const b = el('button', '', tr(name)); b.type = 'button'; b.dataset.level = String(level);
+    if (ink) { const dot = el('i'); dot.style.background = ink; b.prepend(dot); }
+    // Un clic sur celle qui est choisie les remontre toutes.
+    b.onclick = () => { wardrobeRarity = wardrobeRarity === level ? null : level; fill(); };
+    ranks.append(b);
+  });
+  g.append(tabs, ranks, stock);
+  let list, wanted = [], rarity = null, family = '', titled = false;
+  // Un objet se trouve par son nom, sa famille ou sa rareté.
+  const kept = (name, level) => (rarity === null || rarity === level) && allWithin(wanted, searchWords([name, family, WARDROBE.raretes[level]?.[0] || ''].map((text) => text && tr(text)).join(' ')));
+  const shelf = (title) => { if (title) stock.append(el('h4', 'shelf', tr(title))); stock.append(list = el('div', 'shapes')); };
+  const tile = (name, on, look, dress, pick, level) => {
+    if (!kept(name, level)) return;
+    // Quand on cherche partout, chaque famille a son titre.
+    if (wanted.length && !titled) { titled = true; shelf(family); }
     const b = el('button', on ? 'on' : ''), label = el('span', '', tr(name)); b.type = 'button'; b.title = tr(name); b.setAttribute('aria-pressed', on);
     if (on) b.append(livingFlame(key, look, color, dress, () => b.matches(':hover'))); else b.innerHTML = flameSvg(key, look, color, 'calm', dress);
     b.append(label); b.onclick = pick; list.append(b);
     if (level === undefined) return;
-    const [rarity, ink] = WARDROBE.raretes[level], small = el('small', '', tr(rarity)); small.style.setProperty('--rare', ink); b.append(small); b.title += ', ' + tr(rarity);
+    list.classList.add('ranked');
+    const [rare, ink] = WARDROBE.raretes[level], small = el('small', '', tr(rare)); small.style.setProperty('--rare', ink); b.append(small); b.title += ', ' + tr(rare);
   };
   const slotPage = (slot) => {
     // Un visage d'avant se défait en éléments séparés dès qu'on en touche un.
     const part = ['yeux', 'bouche', 'parure'].includes(slot), [base, own] = part ? separated(form, choice, skin) : [choice, skin];
     const worn = own[SLOTS.indexOf(slot)] || 0, put = (name, item, level) => { const dress = wearing(own, slot, item); tile(name, worn === item, base, dress, () => choose(base, dress), level); };
-    if (slot !== 'yeux' && slot !== 'bouche') put(NOTHING[slot] || 'Rien', 0);
+    if (slot !== 'yeux' && slot !== 'bouche' && !wanted.length && rarity === null) put(NOTHING[slot] || 'Rien', 0);
     // Du plus commun au plus rare. Le nombre de mèches n'a pas de rareté.
-    const levels = WARDROBE.niveaux[slot], plain = slot === 'meches'; list.classList.toggle('ranked', !plain);
+    const levels = WARDROBE.niveaux[slot], plain = slot === 'meches';
     slotNames(slot).map((name, i) => [name, i + 1, levels[i]]).filter(([, n]) => offered(slot, n)).sort((a, b) => a[2] - b[2]).forEach(([name, n, level]) => put(name, n, plain ? undefined : level));
   };
-  if (wardrobeAt === 'packs') {
-    const mine = PACKS.filter((p) => p.skin.every((n, i) => !n || offered(SLOTS[i], n)));
-    deskNote(g, tr("Une tenue entière d'un coup. Ta silhouette ne change pas.") + (mine.length < PACKS.length ? ' ' + tr("Les autres packs se débloquent dans l'application.") : ''));
-    g.append(list);
-    for (const p of mine) { const dress = wearingPack(skin, p); tile(p.name, String(dress) === String(skin), choice, dress, () => choose(choice, dress)); }
-  } else if (wardrobeAt === 'meches') {
-    shelf('Forme');
-    const cut = skin[SLOTS.indexOf('coupe')] || 0, bare = wearing(skin, 'coupe', 0);
-    HAIRS.slice(1).forEach((h, i) => tile(h.name, !cut && form.shape === i + 1, joinShape(i + 1, form.face), bare, () => choose(joinShape(i + 1, face), bare)));
-    if (S.wardrobe) {
-      WARDROBE.coupe.forEach(([name], i) => { const dress = wearing(skin, 'coupe', i + 1); tile(name, cut === i + 1, choice, dress, () => choose(choice, dress)); });
-      shelf('Nombre'); slotPage('meches');
+  const page = (id) => {
+    const open = !wanted.length;
+    if (id === 'packs') {
+      const mine = PACKS.filter((p) => p.skin.every((n, i) => !n || offered(SLOTS[i], n)));
+      if (open) { deskNote(stock, tr("Une tenue entière d'un coup. Ta silhouette ne change pas.") + (mine.length < PACKS.length ? ' ' + tr("Les autres packs se débloquent dans l'application.") : '')); shelf(); }
+      for (const p of mine) { const dress = wearingPack(skin, p); tile(p.name, String(dress) === String(skin), choice, dress, () => choose(choice, dress)); }
+    } else if (id === 'meches') {
+      if (open) shelf('Forme');
+      const cut = skin[SLOTS.indexOf('coupe')] || 0, bare = wearing(skin, 'coupe', 0);
+      HAIRS.slice(1).forEach((h, i) => tile(h.name, !cut && form.shape === i + 1, joinShape(i + 1, form.face), bare, () => choose(joinShape(i + 1, face), bare)));
+      if (S.wardrobe) {
+        WARDROBE.coupe.forEach(([name], i) => { const dress = wearing(skin, 'coupe', i + 1); tile(name, cut === i + 1, choice, dress, () => choose(choice, dress)); });
+        if (open) shelf('Nombre');
+        slotPage('meches');
+      }
+    } else {
+      if (open && id === 'barbe') beardColors(stock, skin, (dress) => choose(choice, dress));
+      if (open && id === 'matiere') deskNote(stock, tr("Une matière remplace la couleur de ta flamme : la changer n'a plus d'effet sur elle. Cette couleur reste celle de ton pseudo et de la bannière de ton profil."));
+      if (open) shelf();
+      slotPage(id);
     }
-  } else { if (wardrobeAt === 'barbe') beardColors(g, skin, (dress) => choose(choice, dress)); if (wardrobeAt === 'matiere') deskNote(g, tr("Une matière remplace la couleur de ta flamme : la changer n'a plus d'effet sur elle. Cette couleur reste celle de ton pseudo et de la bannière de ton profil.")); g.append(list); slotPage(wardrobeAt); }
+  };
+  function fill() {
+    wanted = wantedWords(wardrobeQuery);
+    // Les packs et les mèches n'ont pas de rareté.
+    ranks.hidden = levels.size < 2 || (!wanted.length && ['packs', 'meches'].includes(wardrobeAt));
+    rarity = ranks.hidden ? null : wardrobeRarity;
+    const mark = (b, on) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); };
+    for (const b of tabs.children) mark(b, !wanted.length && b.dataset.page === wardrobeAt);
+    for (const b of ranks.children) mark(b, b.dataset.level === String(rarity));
+    stock.replaceChildren();
+    for (const [id, name] of pages) if (wanted.length || id === wardrobeAt) { family = name; titled = false; page(id); }
+    if (!stock.querySelector('.shapes > button')) deskNote(stock, tr('Aucun objet trouvé. Essaie un autre mot ou une autre rareté.'));
+  }
+  fill();
 }
 // Icônes possibles d'un rôle, puis tous les émojis.
 function rolePicker(menu, key, staff, color, chosen) {
