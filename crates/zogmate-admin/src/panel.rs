@@ -25,10 +25,10 @@ const SHOWN: usize = 100;
 
 /// Rien ne vient d'ailleurs, rien ne part ailleurs, aucun script dans la page.
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
-     font-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; \
+     font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; \
      base-uri 'none'";
 
-const PAGES: [(&str, &str, &[u8]); 8] = [
+const PAGES: [(&str, &str, &[u8]); 13] = [
     (
         "/",
         "text/html; charset=utf-8",
@@ -52,7 +52,32 @@ const PAGES: [(&str, &str, &[u8]); 8] = [
     (
         "/icone.svg",
         "image/svg+xml",
-        include_bytes!("../../../assets/zogmate-icone.svg"),
+        include_bytes!("../../../assets/zogmate-admin-icone.svg"),
+    ),
+    (
+        "/manifest.webmanifest",
+        "application/manifest+json",
+        include_bytes!("../web/manifest.webmanifest"),
+    ),
+    (
+        "/icone-180.png",
+        "image/png",
+        include_bytes!("../web/icone-180.png"),
+    ),
+    (
+        "/icone-192.png",
+        "image/png",
+        include_bytes!("../web/icone-192.png"),
+    ),
+    (
+        "/icone-512.png",
+        "image/png",
+        include_bytes!("../web/icone-512.png"),
+    ),
+    (
+        "/icone-masque-512.png",
+        "image/png",
+        include_bytes!("../web/icone-masque-512.png"),
     ),
     (
         "/spark.png",
