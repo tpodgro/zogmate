@@ -6439,6 +6439,91 @@ fn a_game_is_watched_from_another_channel() {
     assert!(refusal(&ana).contains("quitte d'abord"));
 }
 
+/// Qui regarde d'un autre canal s'assoit aussi. Il se lève en arrêtant de regarder, et
+/// qui ne voit pas son canal ne l'y voit pas.
+#[test]
+fn onlookers_sit_from_another_channel() {
+    let srv = server("tribune-de-loin", |_| {});
+    let (mut ana, mut bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    let mut zoe = join(&srv, "Zoé");
+    become_admin(&srv, &ana);
+    let channel = |name: &str| {
+        ana.s.msg(ClientMsg::CreateChannel {
+            name: name.into(),
+            parent: None,
+            password: None,
+            permanent: true,
+        });
+        hear(&ana, "canal", |m| match m {
+            ServerMsg::ChannelCreated(c) if c.name == name => Some(c.id),
+            _ => None,
+        })
+    };
+    let (arcade, den) = (channel("Arcade"), channel("Repaire"));
+    let stands = |c: &Client, what: &str, want: &[u32]| {
+        hear(c, what, |m| match m {
+            ServerMsg::Stands(all) => (all == want).then_some(()),
+            _ => None,
+        })
+    };
+    let watch = |c: &Client, to: Option<u32>| c.s.msg(ClientMsg::WatchGame(to));
+    let home = ana.channel;
+    move_to(&mut bob, arcade);
+    move_to(&mut zoe, arcade);
+    play(&bob, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&zoe, "table", |_| Some(()));
+
+    // Assise de loin, elle est vue des joueurs, et ne joue toujours pas.
+    watch(&ana, Some(arcade));
+    table(&ana, "vue de loin", |t| (t.channel == arcade).then_some(()));
+    play(&ana, Act::Watch(true));
+    stands(&bob, "Ana assise", &[ana.me]);
+    stands(&ana, "assise", &[ana.me]);
+    play(&ana, Act::Join);
+    assert!(refusal(&ana).contains("autre canal"));
+    play(&zoe, Act::Watch(true));
+    stands(&ana, "Zoé à côté", &[ana.me, zoe.me]);
+
+    // Elle garde sa place en changeant de canal, mais pas aux yeux de qui ne voit
+    // pas le sien.
+    move_to(&mut ana, den);
+    ana.s.msg(ClientMsg::HideChannel {
+        channel: den,
+        hidden: true,
+    });
+    stands(&zoe, "Ana cachée", &[zoe.me]);
+    stands(&ana, "elle se voit", &[ana.me, zoe.me]);
+    ana.s.msg(ClientMsg::HideChannel {
+        channel: den,
+        hidden: false,
+    });
+    stands(&zoe, "Ana revue", &[ana.me, zoe.me]);
+    ana.s.msg(ClientMsg::HideChannel {
+        channel: den,
+        hidden: true,
+    });
+    stands(&zoe, "Ana cachée encore", &[zoe.me]);
+    move_to(&mut ana, home);
+    stands(&zoe, "Ana sortie du canal privé", &[ana.me, zoe.me]);
+
+    // Elle arrête de regarder : elle se lève.
+    watch(&ana, None);
+    stands(&zoe, "Ana levée", &[zoe.me]);
+    // Assis chez elle, Tom se lève aussi pour regarder ailleurs.
+    play(&ana, Act::Open(Setup::new(games::Kind::Draw)));
+    let tom = join(&srv, "Tom");
+    table(&tom, "table de Ana", |t| (t.channel == home).then_some(()));
+    play(&tom, Act::Watch(true));
+    stands(&ana, "Tom assis", &[tom.me]);
+    watch(&tom, Some(arcade));
+    stands(&ana, "Tom ailleurs", &[]);
+    // Il s'en va : sa place se libère.
+    play(&tom, Act::Watch(true));
+    stands(&zoe, "Tom assis de loin", &[zoe.me, tom.me]);
+    tom.s.send(Command::Disconnect);
+    stands(&zoe, "Tom parti", &[zoe.me]);
+}
+
 /// Un joueur réagit devant tout son canal, sans pouvoir le noyer.
 #[test]
 fn players_cheer_without_flooding() {
