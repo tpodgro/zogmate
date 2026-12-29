@@ -41,6 +41,7 @@ private const val VOICE = "vocal"
 private const val TALK = "messages"
 private const val FRIENDS = "amis"
 private const val PRESENCE = "presence"
+private const val GAMES = "jeux"
 
 /** Le téléphone autour de l'app : service du vocal, notifications, écran devant ou non. */
 class Phone(private val app: App) : Shell {
@@ -87,6 +88,7 @@ class Phone(private val app: App) : Shell {
                 channel(CALLS, tr("Appels de tes amis"), NotificationManager.IMPORTANCE_HIGH, silent = true),
                 channel(REACH, tr("Rester joignable"), NotificationManager.IMPORTANCE_MIN, silent = true),
                 channel(FRIENDS, tr("Demandes d'ami"), NotificationManager.IMPORTANCE_DEFAULT),
+                channel(GAMES, tr("Parties et tours de jeu"), NotificationManager.IMPORTANCE_DEFAULT),
                 channel(PRESENCE, tr("Arrivées, départs et partages"), NotificationManager.IMPORTANCE_LOW, silent = true),
             ),
         )
@@ -197,15 +199,18 @@ class Phone(private val app: App) : Shell {
     private fun idOf(key: String) = 100 + (key.hashCode() and 0xffffff)
 
     override fun alert(effect: Effect.Alert) {
-        val key = effect.chat ?: effect.kind
+        val game = effect.about == "jeu"
+        val key = effect.chat ?: if (game) "jeu" else effect.kind
         if (visible && (effect.chat == null || app.store.now.chat == effect.chat)) return
         val channel = when (effect.kind) {
             "message", "private", "mention", "poke", "micblocked", "micfreed" -> TALK
             "request", "accepted", "missed" -> FRIENDS
+            "gamenew", "gameturn", "gamedraw", "gameover", "gamefound" -> GAMES
             else -> PRESENCE
         }
         // Dans l'app, seules les paroles qu'on ne voit pas s'annoncent.
         if (visible && channel != TALK) return
+        if (game && effect.kind == "gamefound") return
         val hidden = !Local.prefs.value.preview && channel == TALK
         val note = NotificationCompat.Builder(app, channel)
             .setSmallIcon(R.drawable.flamme)
@@ -230,4 +235,5 @@ class Phone(private val app: App) : Shell {
     }
 
     override fun read(chat: String) = notes.cancel(idOf(chat))
+    override fun quiet(about: String) = notes.cancel(idOf(about))
 }

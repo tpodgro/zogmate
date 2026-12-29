@@ -113,12 +113,13 @@ fun ServerPage(state: State, voices: Voices) {
                     RoundButton(Icon.Fullscreen, tr("Voir le lobby en grand"), { whole = true }, Modifier.align(Alignment.TopEnd).padding(8.dp), back = Color(0x99141518), tint = Color.White)
                 } else Box(Modifier.height(248.dp))
             }
+            item(key = "jeu") { GameBanner(state, Modifier.padding(bottom = 8.dp)) }
             item(key = "global") {
                 RoomRow(tr("Global"), Icon.Global, 0, unread = s.unread["s"] ?: 0, hot = "s" in s.mentioned, onClick = { store.openChat("s") }, onLong = {})
             }
             items(tree, key = { it.key }, contentType = { it::class }) { leaf ->
                 when (leaf) {
-                    is Leaf.Room -> Room(s, leaf, Modifier.animateItem(), { channel = leaf.c.id }) {
+                    is Leaf.Room -> Room(s, leaf, state.play.game(leaf.c.id), Modifier.animateItem(), { channel = leaf.c.id }) {
                         folded = if (leaf.c.id in folded) folded - leaf.c.id else folded + leaf.c.id
                     }
                     is Leaf.Someone -> PersonRow(s, leaf.p, voices, leaf.depth, Modifier.animateItem()) { person = leaf.p.id }
@@ -132,11 +133,11 @@ fun ServerPage(state: State, voices: Voices) {
     if (menu) ServerMenu(state, s) { menu = false }
     if (finding) FindSheet(state, s, null) { finding = false }
     person?.let { id -> s.people[id]?.let { PersonSheet(state, s, it) { person = null } } }
-    channel?.let { id -> s.channels[id]?.let { ChannelSheet(s, it) { channel = null } } }
+    channel?.let { id -> s.channels[id]?.let { ChannelSheet(state, s, it) { channel = null } } }
 }
 
 @Composable
-private fun Room(s: Server, leaf: Leaf.Room, modifier: Modifier, menu: () -> Unit, fold: () -> Unit) {
+private fun Room(s: Server, leaf: Leaf.Room, game: com.zogmate.game.Brief?, modifier: Modifier, menu: () -> Unit, fold: () -> Unit) {
     val store = LocalStore.current
     val c = leaf.c
     val key = "c${c.id}"
@@ -150,6 +151,7 @@ private fun Room(s: Server, leaf: Leaf.Room, modifier: Modifier, menu: () -> Uni
         extra = full ?: "", unread = s.unread[key] ?: 0, hot = key in s.mentioned, fresh = c.id in s.activity,
         folded = leaf.folded, fold = fold, onLong = menu,
         onClick = { if (text || here) store.openChat(key) else store.join(c.id) },
+        game = game?.kind,
         talk = if (text || shut) null else ({ store.openChat(key) }),
     )
 }
@@ -159,7 +161,7 @@ private fun Room(s: Server, leaf: Leaf.Room, modifier: Modifier, menu: () -> Uni
 private fun RoomRow(
     name: String, icon: Icon, depth: Int, modifier: Modifier = Modifier, on: Boolean = false, faded: Boolean = false,
     lock: Icon? = null, extra: String = "", unread: Int = 0, hot: Boolean = false, fresh: Boolean = false, folded: Boolean? = null,
-    fold: () -> Unit = {}, onClick: () -> Unit, onLong: () -> Unit, talk: (() -> Unit)? = null,
+    fold: () -> Unit = {}, onClick: () -> Unit, onLong: () -> Unit, talk: (() -> Unit)? = null, game: com.zogmate.game.Kind? = null,
 ) {
     Row(
         modifier.fillMaxWidth().padding(start = (depth.coerceAtMost(6) * 14).dp, top = 2.dp).clip(Pill)
@@ -170,6 +172,7 @@ private fun RoomRow(
         val lit = on || unread > 0 || fresh
         Glyph(icon, tint = if (on) pal.accentText else pal.dim)
         Txt(name, Modifier.padding(start = 10.dp).weight(1f), Type.label, if (faded) pal.dim else if (lit) pal.strong else pal.text, lines = 1)
+        if (game != null) Glyph(game.icon, Modifier.padding(horizontal = 4.dp), 18.dp, pal.accentText, tr("Partie en cours : {}", game.title))
         if (lock != null) Glyph(lock, Modifier.padding(horizontal = 4.dp), 17.dp, label = tr("Accès limité"))
         if (extra.isNotEmpty()) Dim(extra, Modifier.padding(horizontal = 6.dp))
         if (fresh && unread == 0) Box(Modifier.padding(horizontal = 4.dp).clip(Pill).background(pal.strong).padding(4.dp))
@@ -347,7 +350,7 @@ fun Confirm(title: String, text: String, action: String, close: () -> Unit, done
 // --- Un canal -------------------------------------------------------------------------------------------
 
 @Composable
-private fun ChannelSheet(s: Server, c: Channel, close: () -> Unit) {
+private fun ChannelSheet(state: State, s: Server, c: Channel, close: () -> Unit) {
     val store = LocalStore.current
     var page by remember { mutableStateOf("") }
     when (page) {
@@ -370,6 +373,9 @@ private fun ChannelSheet(s: Server, c: Channel, close: () -> Unit) {
                 store.send("Listen") { put("channel", if (on) null else c.id) }
                 close()
             })
+        }
+        state.play.game(c.id)?.takeIf { s.protocol >= 46 && c.id != s.myChannel && !shut }?.let { game ->
+            Item(tr("Regarder la partie"), sub = game.kind.title, icon = game.kind.icon, onClick = { store.games.watch(c.id); close() })
         }
         if (s.mayCreate) Item(tr("Créer un sous-canal"), icon = Icon.Add, onClick = { page = "new" })
         if (s.manages(c)) {

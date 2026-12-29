@@ -57,6 +57,9 @@ interface Shell {
     fun alert(effect: Effect.Alert) {}
     fun read(chat: String) {}
 
+    /** Ce sujet n'a plus à s'annoncer. */
+    fun quiet(about: String) {}
+
     /** Quelqu'un m'appelle, ou n'appelle plus. */
     fun ringing(caller: Caller?) {}
 
@@ -105,6 +108,11 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     /** Le canal où revenir après un appel. */
     private var returning: String? = null
     private var ending: Job? = null
+
+    val games = com.zogmate.game.Dealer(this) { change -> set(change) }
+    fun tellCore(name: String, args: JsonObjectBuilder.() -> Unit) = tell(name, args)
+    fun alertGame(alert: Effect.Alert) = act(alert)
+    fun quietGame() = shell.quiet("jeu")
 
     /** Les flammes de mon canal autour du feu. */
     val lobby = com.zogmate.scene.Lobby()
@@ -393,6 +401,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             )
         }
         ownVoices.value = Voices()
+        games.drop()
         tell("disconnect") { put("sound", sound) }
         if (back != null) {
             // L'appel est fini : retour au serveur quitté pour lui.
@@ -426,6 +435,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             leave(tr("Le serveur ne répond plus."), "lost")
             return
         }
+        games.drop()
         // Les numéros changent en revenant : les partages repartent d'un geste.
         hide()
         val attempt = (s.retry?.attempt ?: -1) + 1
@@ -476,6 +486,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             chat = now.chat.takeIf { shell.visible }, friends = a.friends.mapTo(HashSet()) { it.identity },
             pokes = a.acceptPokes,
         )
+        if (games.hears(msg)) return
         stage(msg, before)
         val (server, effects) = Reducer(before, watching).run(msg)
         set { it.copy(server = server) }
@@ -788,6 +799,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             set { it.copy(chat = null) }
             return
         }
+        games.show(false)
         if (key.startsWith("c")) {
             val id = key.drop(1).toLong()
             val c = s.channels[id] ?: return

@@ -111,10 +111,12 @@ fun Root(store: Store, hands: Hands, theme: String) {
                     state.account.nickname.isBlank() -> Welcome()
                     else -> WithLevels(voices) {
                         val calling = state.inCall && !state.lowered && state.chat == null && state.watching == null
+                        val playing = state.play.shown && state.play.table != null
                         // Ce qui est couvert ne se lit pas non plus à voix haute.
-                        val hidden = if (calling || state.caller != null) Modifier.clearAndSetSemantics { } else Modifier
+                        val hidden = if (calling || playing || state.caller != null) Modifier.clearAndSetSemantics { } else Modifier
                         if (!state.small || state.watching == null) Box(hidden) { Main(state, voices) }
                         val s = state.server
+                        if (state.play.shown && state.play.table != null && !calling && state.watching == null && !state.small) GameScreen(state, voices)
                         if (calling) CallScreen(state, voices)
                         s?.people?.get(state.watching)?.let { WatchScreen(state, voices, s, it) }
                     }

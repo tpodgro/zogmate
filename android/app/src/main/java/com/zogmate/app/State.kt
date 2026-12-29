@@ -139,6 +139,8 @@ data class State(
     val showing: Show? = null,
     /** Les réglages du serveur, tels qu'il les a donnés. */
     val setup: JsonObject? = null,
+    /** Les jeux de ce serveur, et la partie que j'ai sous les yeux. */
+    val play: com.zogmate.game.Play = com.zogmate.game.Play(),
     /** L'adresse de mon salon d'appel, quand il est ouvert. */
     val lounge: String = "",
     val caller: Caller? = null,

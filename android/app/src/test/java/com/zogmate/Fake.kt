@@ -65,7 +65,7 @@ fun store(engine: Engine, shell: Shell = object : Shell {}) = Store(engine, shel
 
 fun Store.says(message: String) = handle(json.parseToJsonElement("""{"on":"server","msg":$message}""").jsonObject)
 
-private fun id(n: Int) = "%032x".format(n * 7919L * 104729L)
+fun id(n: Int) = "%032x".format(n * 7919L * 104729L)
 
 val PEOPLE = listOf("Thomas" to 1, "Léa" to 1, "Max" to 1, "Nour" to 1, "Zoé" to 2, "Sacha" to 2, "Inès" to 5)
 

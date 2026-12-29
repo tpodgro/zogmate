@@ -54,7 +54,7 @@ val Light = Palette(
     Color(0xff0f5932), Color(0xff980f32), Color(0xffffdde4),
 )
 
-private val LocalPalette = staticCompositionLocalOf { Dark }
+val LocalPalette = staticCompositionLocalOf { Dark }
 val pal: Palette @Composable @ReadOnlyComposable get() = LocalPalette.current
 
 val Rubik = FontFamily(

@@ -187,6 +187,7 @@ fun LobbyScreen(state: State, voices: Voices, s: Server, close: () -> Unit, pers
     val hands = LocalHands.current
     val store = LocalStore.current
     var setting by rememberSaveable { mutableStateOf(false) }
+    var choosing by rememberSaveable { mutableStateOf(false) }
     BackHandler { close() }
     val here = s.inside(s.myChannel)
     BoxWithConstraints(Modifier.fillMaxSize().background(pal.page)) {
@@ -207,6 +208,10 @@ fun LobbyScreen(state: State, voices: Voices, s: Server, close: () -> Unit, pers
                     Txt(s.channels[s.myChannel]?.name ?: "", style = Type.label, color = Color.White, lines = 1)
                 }
             }
+            if (state.play.table != null || playable(state)) RoundButton(
+                state.play.table?.kind?.icon ?: Icon.Gamepad, if (state.play.table != null) tr("Revenir au jeu") else tr("Jouer à un jeu"),
+                { if (state.play.table != null) { close(); store.games.show(true) } else choosing = true }, back = back, tint = Color.White,
+            )
             RoundButton(Icon.Forum, tr("Écrire"), { close(); store.openChat(s.here) }, back = back, tint = Color.White)
             RoundButton(Icon.Tune, tr("Réglages de la scène"), { setting = true }, back = back, tint = Color.White)
         }
@@ -223,6 +228,7 @@ fun LobbyScreen(state: State, voices: Voices, s: Server, close: () -> Unit, pers
             )
         }
     }
+    if (choosing) GamePicker(state) { choosing = false }
     if (setting) SceneSheet(state, s) { setting = false }
 }
 

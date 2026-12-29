@@ -133,6 +133,123 @@ class ScreensTest {
         picture("31-scene")
     }
 
+    private fun table(kind: String, setup: String, stage: String, seats: Int, left: Long = 48_000, total: Long = 80_000, robots: Int = 0, scores: Boolean = false): String {
+        val ids = listOf(FakeEngine.ME) + (1..11).map(::id)
+        val names = PEOPLE.map { it.first } + listOf("Nora", "Hugo", "Sacha", "Lou", "Max", "Inès")
+        val all = (0 until seats).joinToString { i ->
+            """{"identity":"${if (i >= seats - robots) "robot:$i" else ids[i]}","name":"${names[i]}","here":true,"paid":false,"score":${if (scores) 900 - i * 130 else 0}}"""
+        }
+        return """{"Table":{"id":"${kind.lowercase()}","channel":1,"setup":{"$kind":$setup},"custom":0,"host":"${FakeEngine.ME}","seats":[$all],"me":0,"stage":$stage,"left":$left,"total":$total}}"""
+    }
+    private val sketchy = """{"rounds":3,"seconds":80,"english":false,"words":[],"only_mine":false}"""
+    private val night = """{"blowers":0,"chores":0,"talk":90,"breath":0,"voices":"Near","reveal":true}"""
+    private val village = """{"wolves":0,"seer":true,"witch":true,"hunter":true,"cupid":true,"girl":true,"mayor":true,"reveal":true,"talk":120}"""
+
+    private fun says(what: String) = rule.runOnIdle { store.says(what) }
+    private fun images() = settle().also { repeat(6) { rule.mainClock.advanceTimeBy(400); rule.waitForIdle(); Thread.sleep(60) } }
+
+    @Test
+    fun sketch() {
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
+        rule.runOnIdle { store.party() }
+        says("""{"Games":[]}""")
+        picture("40-accueil")
+        rule.onNodeWithText("Jouer à un jeu").performClick()
+        images()
+        picture("41-choix")
+        rule.onNodeWithText("Gribouille").performClick()
+        org.junit.Assert.assertTrue(engine.sent("Game").any { "Open" in it.toString() })
+        says(table("Draw", sketchy, "\"Waiting\"", 4))
+        images()
+        picture("42-attente")
+        says(table("Draw", sketchy, """{"Draw":{"phase":"Choosing","round":1,"artist":0,"word":"","choices":["raclette","chat perché","montgolfière"],"found":[],"gains":[]}}""", 5, scores = true))
+        images()
+        picture("43-mot")
+        says(table("Draw", sketchy, """{"Draw":{"phase":"Drawing","round":1,"artist":0,"word":"chat perché","choices":[],"found":[2],"gains":[]}}""", 5, scores = true))
+        says("""{"Inked":{"fresh":true,"strokes":[{"Line":{"start":true,"ink":8,"width":24,"points":[[300,300],[500,200],[700,300],[700,600],[300,600],[300,300]]}},{"Fill":{"ink":9,"at":[500,400]}}]}}""")
+        says("""{"Said":{"Guess":{"seat":1,"text":"un chien","secret":false}}}""")
+        says("""{"Said":{"Found":{"seat":2}}}""")
+        images()
+        picture("44-dessin")
+        rule.onNodeWithContentDescription("Gribouille").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(60f, 40f)); up() }
+        rule.waitForIdle()
+        org.junit.Assert.assertTrue(engine.sent("Game").any { "Line" in it.toString() })
+        says(table("Draw", sketchy, """{"Draw":{"phase":"Reveal","round":1,"artist":1,"word":"chat perché","choices":[],"found":[0,2],"gains":[[0,120],[2,90],[1,60]]}}""", 5, scores = true))
+        says("""{"Cheered":{"seat":2,"emoji":"😂"}}""")
+        images()
+        picture("45-reponse")
+        says(table("Draw", sketchy, """{"Over":[1,0,2,3,4]}""", 5, scores = true))
+        images()
+        picture("46-podium")
+    }
+
+    @Test
+    fun poker() {
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
+        rule.runOnIdle { store.party() }
+        says("""{"Games":[]}""")
+        fun felt(t: String) = """{"Poker":[${t.removePrefix("{\"Table\":").dropLast(1)},{"house":{"rebuy":2,"cash":0},"level":1,"entries":[1,1,1,1,1,1],"rebuy":"No","last_call":false,"may_show":false,"coming":[0,0,0,0,0,0],"leaving":false,"brought":0,"hand":0,"nets":[]}]}"""
+        val rules = """{"stake":0,"seconds":30,"level":4}"""
+        says(felt(table("Poker", rules, "\"Waiting\"", 3)))
+        images()
+        picture("50-poker-attente")
+        fun hand(cards: String, chips: Int, bet: Int, last: String = "null", status: String = "Playing", won: Int = 0, rank: String = "null") =
+            """{"chips":$chips,"bet":$bet,"status":"$status","cards":$cards,"last":$last,"won":$won,"rank":$rank,"away":false}"""
+        val hands = listOf(
+            hand("[48,45]", 1480, 20, rank = "1"), hand("[255,255]", 1200, 60, "{\"Raise\":60}"), hand("[255,255]", 900, 0, "\"Fold\"", "Folded"),
+            hand("[255,255]", 2100, 60, "\"Call\""), hand("[255,255]", 700, 60, "\"Call\""), hand("[255,255]", 1620, 60),
+        )
+        says(felt(table("Poker", rules, """{"Poker":{"number":3,"button":1,"blinds":[10,20],"raise_in":95000,"board":[50,20,31],"pot":240,"hands":[${hands.joinToString()}],"turn":0,"call":40,"raise":[100,1480],"over":false,"best":[]}}""", 6, 18000, 30000)))
+        images()
+        picture("51-poker")
+        rule.onNodeWithText("Se coucher").performClick()
+        rule.waitForIdle()
+        org.junit.Assert.assertTrue(engine.sent("Game").any { "Fold" in it.toString() })
+        val end = listOf(hand("[48,45]", 1480, 0, won = 420, rank = "2")) + hand("[12,24]", 1200, 0, rank = "0") + hands.drop(2)
+        says(felt(table("Poker", rules, """{"Poker":{"number":3,"button":1,"blinds":[10,20],"raise_in":95000,"board":[50,20,31,7,46],"pot":0,"hands":[${end.joinToString()}],"turn":null,"call":0,"raise":[0,0],"over":true,"best":[48,45,50,46,31]}}""", 6)))
+        images()
+        picture("52-poker-gain")
+        rule.onNodeWithContentDescription("Menu de la partie").performClick()
+        picture("53-poker-menu")
+        rule.onNodeWithText("Historique des mains").performClick()
+        picture("54-poker-mains")
+    }
+
+    @Test
+    fun wolves() {
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
+        rule.runOnIdle { store.party() }
+        says("""{"Games":[]}""")
+        fun stage(phase: String, more: String) =
+            """{"Wolves":{"phase":"$phase","day":2,"role":"Witch","known":[[0,"Witch"]],"dead":[],"lovers":null,"mayor":null,"acting":null,"may":true,"shown":null,"victim":null,"heal":true,"poison":true,"healed":false,"marks":[],"glimpse":null,"voted":[],"ballots":[],"news":[],"chased":null,"ending":null,"winners":[]""" +
+                (if (more.isEmpty()) "" else ",$more") + "}}"
+        fun set(phase: String, more: String = "") = says(table("Wolves", village, stage(phase, more), 9, robots = 4).let { t -> dedupe(t) })
+        says(table("Wolves", village, "\"Waiting\"", 6, robots = 2))
+        images()
+        picture("60-village-attente")
+        set("Roles")
+        images()
+        picture("61-village-carte")
+        set("Witch", "\"victim\":3")
+        images()
+        picture("62-village-sorciere")
+        set("Seer", "\"may\":false")
+        images()
+        picture("63-village-dort")
+        set("News", "\"news\":[[3,\"Night\"]],\"dead\":[3],\"known\":[[0,\"Witch\"],[3,\"Seer\"]]")
+        images()
+        picture("64-village-matin")
+        set("Vote", "\"dead\":[3],\"mayor\":1,\"voted\":[2,4],\"known\":[[0,\"Witch\"],[3,\"Seer\"]]")
+        images()
+        picture("65-village-vote")
+        set("Over", "\"dead\":[3,2],\"ending\":\"Village\",\"winners\":[0,1,3,4,5],\"known\":[[0,\"Witch\"],[1,\"Villager\"],[2,\"Wolf\"],[3,\"Seer\"],[4,\"Hunter\"],[5,\"Girl\"],[6,\"Wolf\"],[7,\"Cupid\"],[8,\"Villager\"]]")
+        images()
+        picture("66-village-fin")
+    }
+
+    /** Le dernier champ écrit gagne : le lecteur refuse deux fois la même clé. */
+    private fun dedupe(t: String) = org.json.JSONObject(t).toString()
+
     @Test
     fun setup() {
         show()
@@ -275,5 +392,69 @@ class ScreensTest {
         show()
         rule.runOnIdle { store.party(); store.openChat("c1") }
         picture("16-tablette")
+    }
+
+    private fun dusk(blowers: Int) = night.replace("\"blowers\":0", "\"blowers\":$blowers")
+    private fun hour(phase: String, more: String = "") =
+        """{"Refuge":{"phase":"$phase","blowers":[],"count":1,"gone":[],"chores":[],"done":14,"total":40,"caller":null,"found":null,"voted":[],"ballots":[],"chased":null,"was_blower":null,"breath":0,"trick":0,"trouble":null,"storm":0,"held":[false,false],"bell":true,"flue":null,"ending":null""" +
+            (if (more.isEmpty()) "" else ",$more") + "}}"
+
+    @Test
+    fun refuge() {
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
+        rule.runOnIdle { store.party() }
+        says("""{"Games":[]}""")
+        fun set(phase: String, more: String = "") = says(dedupe(table("Refuge", night, hour(phase, more), 7, robots = 2)))
+        says(table("Refuge", night, "\"Waiting\"", 5, robots = 1))
+        images()
+        picture("70-nuit-attente")
+        set("Roles")
+        images()
+        picture("71-nuit-role")
+        val mine = "\"chores\":[[0,false],[3,false],[5,true],[8,false],[11,false]]"
+        set("Night", mine)
+        says("""{"Steps":{"me":[2500,2050],"leap":1,"seen":[[1,[2350,1950]],[2,[2750,2100]]],"ashes":[[3,[2650,1850]]]}}""")
+        images()
+        picture("72-nuit")
+        set("Night", "$mine,\"blowers\":[0],\"breath\":12000,\"trouble\":\"Storm\",\"storm\":31000")
+        images()
+        picture("73-souffleur-tempete")
+        rule.runOnIdle { store.games.night.toggleMap() }
+        images()
+        picture("74-plan")
+        set("Meeting", "\"caller\":1,\"found\":3,\"gone\":[3],\"voted\":[2]")
+        rule.runOnIdle { store.games.night.choice = 1 }
+        images()
+        picture("75-reunion")
+        set("Verdict", "\"caller\":1,\"found\":3,\"gone\":[3,1],\"voted\":[0,2,4],\"ballots\":[[0,1],[2,1],[4,1],[5,null]],\"chased\":1,\"was_blower\":true,\"blowers\":[1]")
+        images()
+        picture("76-verdict")
+        set("Over", "\"gone\":[3,1],\"blowers\":[1],\"ending\":\"Chased\"")
+        images()
+        picture("77-matin")
+    }
+
+    /** Les vingt et une corvées, chacune une fois. */
+    @Test
+    fun chores() {
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
+        rule.runOnIdle { store.party() }
+        says("""{"Games":[]}""")
+        val seen = HashSet<String>()
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        for ((n, place) in com.zogmate.game.NIGHT_PLACES.withIndex()) {
+            val chart = com.zogmate.game.Chart(com.zogmate.ui.gameJson(context, place)!!)
+            for ((i, chore) in chart.chores.withIndex()) if (seen.add(chore.move)) {
+                says(table("Refuge", dusk(n shl 4), hour("Night", "\"chores\":[[$i,false]]"), 5).replace("\"id\":\"refuge\"", "\"id\":\"$place\""))
+                settle()
+                rule.runOnIdle { store.games.night.openChore(i) }
+                settle()
+                rule.mainClock.advanceTimeBy(400)
+                Thread.sleep(60)
+                picture("80-corvee-${chore.move}")
+                rule.runOnIdle { store.games.night.close() }
+            }
+        }
+        org.junit.Assert.assertTrue("$seen", seen.size >= 20)
     }
 }

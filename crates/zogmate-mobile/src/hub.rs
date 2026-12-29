@@ -18,6 +18,7 @@ use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session, whisper};
 use zogmate_client::sounds::{Notice, Sound};
 use zogmate_client::voice::Gate;
+use zogmate_proto::games::Kind;
 use zogmate_proto::{
     ChannelId, ChatTarget, ClientId, ClientMsg, FileInfo, Marks, Reach, identity_of, tag_of,
 };
@@ -155,6 +156,21 @@ fn field(args: &Value, name: &str) -> Result<String> {
     Ok(text
         .with_context(|| format!("il manque « {name} »"))?
         .into())
+}
+
+/// Le nom d'un bruitage de ce jeu, gardé une fois pour toutes. Un nom inconnu ne donne rien.
+fn effect(kind: Kind, name: &str) -> Option<&'static str> {
+    static NAMES: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+    let mut names = lock(&NAMES);
+    if let Some(known) = names.iter().find(|n| **n == name) {
+        return Some(known);
+    }
+    let known = zogmate_client::styles::of(kind).has(name)
+        || zogmate_client::styles::of(Kind::Poker).has(name);
+    known.then(|| {
+        names.push(Box::leak(name.into()));
+        names[names.len() - 1]
+    })
 }
 
 fn sound(key: &str) -> Option<Sound> {
@@ -452,6 +468,36 @@ impl Hub {
                     self.controls.ringtone(Sound::Ring)
                 };
                 write_wav(&field(&args, "path")?, &ring)?;
+            }
+            // Les sons d'un jeu : son volume, son enregistrement à préparer, ses bruitages
+            // d'affilée, et les fonds qu'on entend.
+            "game_sounds" => {
+                let kind = args["kind"]
+                    .as_str()
+                    .map(|_| read::<Kind>(args["kind"].clone()));
+                if let Some(volume) = args["volume"].as_f64() {
+                    self.controls.set_effects(volume as f32);
+                }
+                let Some(kind) = kind.transpose()? else {
+                    if args["over"].as_bool() == Some(true) {
+                        self.controls.forget_effects();
+                    }
+                    return Ok(Value::Null);
+                };
+                self.controls.prepare_effects(kind);
+                if let Some(names) = args["names"].as_array() {
+                    let names: Vec<_> = (names.iter())
+                        .filter_map(|n| effect(kind, n.as_str()?))
+                        .collect();
+                    let level = args["level"].as_f64().unwrap_or(1.0) as f32;
+                    self.controls.play_effects_at(kind, &names, level);
+                }
+                if let Some(beds) = args["beds"].as_object() {
+                    let beds: Vec<_> = (beds.iter())
+                        .filter_map(|(n, v)| Some((effect(kind, n)?, v.as_f64()? as f32)))
+                        .collect();
+                    self.controls.set_beds(&beds);
+                }
             }
             "friend_reply" => {
                 if let Some(c) = &*lock(&self.courier) {
