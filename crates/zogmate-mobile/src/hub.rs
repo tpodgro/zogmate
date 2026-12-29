@@ -17,6 +17,7 @@ use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::clip::Cut;
 use zogmate_client::courier::{self, Courier, Desk};
 use zogmate_client::giphy;
+use zogmate_client::mic::{Calibration, TARGET_DB};
 use zogmate_client::net;
 use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session, whisper};
@@ -47,6 +48,8 @@ pub struct Hub {
     purse: Purse,
     /// Numéro de la connexion en cours : ce que dit encore la précédente est à jeter.
     link: AtomicU64,
+    /// Le micro ouvert pour s'écouter et se régler.
+    mic: Mutex<Option<Calibration>>,
     /// Les derniers instants d'un partage, où l'on choisit un clip.
     cut: Mutex<Option<Cut>>,
     /// Dernier état des voix annoncé.
@@ -116,6 +119,9 @@ struct Tune {
     mic_gain: Option<f32>,
     denoise: Option<u8>,
     ease: Option<bool>,
+    /// Égaliseur de ma voix, en décibels.
+    bass: Option<i8>,
+    treble: Option<i8>,
     low_cut: Option<bool>,
     clarity: Option<bool>,
     typing: Option<bool>,
@@ -280,6 +286,7 @@ impl Hub {
             session: Mutex::default(),
             courier: Mutex::default(),
             link: AtomicU64::new(0),
+            mic: Mutex::default(),
             cut: Mutex::default(),
             voices: Mutex::default(),
         });
@@ -510,6 +517,43 @@ impl Hub {
                     self.controls.set_beds(&beds);
                 }
             }
+            // Le test du micro : personne ne m'entend tant qu'il est ouvert.
+            "mic_open" => {
+                let mut mic = lock(&self.mic);
+                // L'ancien se ferme d'abord : il rendrait la parole au nouveau.
+                *mic = None;
+                *mic = Some(Calibration::open(None, None, self.controls.clone(), || {}));
+            }
+            "mic_read" => {
+                let mic = lock(&self.mic);
+                let Some(take) = mic.as_ref() else {
+                    return Ok(Value::Null);
+                };
+                let now = take.reading();
+                return Ok(json!({
+                    "level": now.level, "voice": now.voice, "open": now.open, "part": now.part,
+                    // Écart avec une voix bien réglée, volume compris.
+                    "off": now.speech.map(|v| v + self.controls.mic_gain() - TARGET_DB),
+                    "gain": now.tuning.map(|t| t.gain_db),
+                    "vad_db": now.tuning.map(|t| t.vad_db),
+                    "noisy": now.tuning.is_some_and(|t| t.noisy),
+                    "live": take.live(), "playing": take.playing(), "error": take.error(),
+                }));
+            }
+            "mic_live" => {
+                if let Some(take) = lock(&self.mic).as_mut() {
+                    take.set_live(args["on"].as_bool() == Some(true));
+                }
+            }
+            "mic_play" => {
+                if let Some(take) = lock(&self.mic).as_mut() {
+                    match take.playing() {
+                        true => take.hush(),
+                        false => take.play(None, || {}),
+                    }
+                }
+            }
+            "mic_close" => *lock(&self.mic) = None,
             // Tout ce qu'on peut reprendre d'un partage, dans une vidéo à parcourir.
             // Son direct se tait pendant qu'on choisit.
             "clip_open" => {
@@ -706,6 +750,12 @@ impl Hub {
         }
         if let Some(d) = t.denoise {
             v.denoise.store(d.min(100), Ordering::Relaxed);
+        }
+        if let Some(db) = t.bass {
+            v.bass.store(db.clamp(-8, 8), Ordering::Relaxed);
+        }
+        if let Some(db) = t.treble {
+            v.treble.store(db.clamp(-8, 8), Ordering::Relaxed);
         }
         if let Some(d) = t.duck_db {
             v.duck_db.store(d, Ordering::Relaxed);

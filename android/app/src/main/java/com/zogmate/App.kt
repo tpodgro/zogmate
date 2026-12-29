@@ -32,6 +32,7 @@ class App : Application() {
         // Là où le cœur range ce qui ne dure pas.
         runCatching { android.system.Os.setenv("TMPDIR", cacheDir.path, true) }
         app = this
+        com.zogmate.app.Report.watch(this)
         Local.open(this)
         sound = Sound(this)
         phone = Phone(this)
@@ -42,6 +43,9 @@ class App : Application() {
             try {
                 withContext(Dispatchers.IO) { Core.start(filesDir.path, ears) }
                 store.started()
+                if (com.zogmate.app.Report.crashed(this@App)) store.toast(
+                    com.zogmate.model.tr("Zogmate s'est arrêté d'un coup la dernière fois."), action = com.zogmate.model.tr("Voir le rapport") to { com.zogmate.ui.Reporting.on = true }, long = true,
+                )
             } catch (e: Throwable) {
                 Log.e("Zogmate", "démarrage", e)
                 store.failed(e.message ?: e.toString())

@@ -66,7 +66,7 @@ class MainActivity : ComponentActivity() {
         next = null
     }
     private val askingMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) app.phone.connected()
+        if (ok) { if (app.store.now.phase != com.zogmate.app.Phase.Off) app.phone.connected() }
         // Refusé pour de bon : seul l'écran des réglages peut le rendre.
         else if (!shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
             go(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))

@@ -1,5 +1,6 @@
 package com.zogmate.flame
 
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -14,7 +15,6 @@ import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -158,9 +158,9 @@ fun FlameView(
             voice = 0.0
             return@LaunchedEffect
         }
-        val start = withFrameNanos { it }
+        val start = withInfiniteAnimationFrameNanos { it }
         var last = start
-        while (true) withFrameNanos {
+        while (true) withInfiniteAnimationFrameNanos {
             val dt = (it - last) / 1e9
             last = it
             time = (it - start) / 1e9

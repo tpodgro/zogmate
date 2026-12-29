@@ -41,6 +41,13 @@ data class Account(
     @SerialName("mic_gain") val micGain: Float = 0f,
     val denoise: Boolean = true,
     @SerialName("denoise_level") val denoiseLevel: Int = 100,
+    /** Zogmate choisit la force contre le bruit. Rien : jamais choisi. */
+    @SerialName("denoise_auto") val denoiseAuto: Boolean? = null,
+    val bass: Int = 0,
+    val treble: Int = 0,
+    /** Baisse les autres quand je parle, de tant de décibels. */
+    val duck: Boolean = false,
+    @SerialName("duck_db") val duckDb: Int = 10,
     @SerialName("low_cut") val lowCut: Boolean = true,
     val clarity: Boolean = true,
     val typing: Boolean = true,
@@ -52,6 +59,8 @@ data class Account(
     val sounds: Boolean = true,
     @SerialName("sound_volume") val soundVolume: Float = 0.8f,
     val notices: Map<String, String> = emptyMap(),
+    @SerialName("sound_presence") val soundPresence: Boolean = true,
+    @SerialName("sound_messages") val soundMessages: Boolean = true,
     @SerialName("sound_voice") val soundVoice: Boolean = false,
     @SerialName("sound_speaker") val soundSpeaker: String = "",
     @SerialName("quiet_deaf") val quietDeaf: Boolean = true,

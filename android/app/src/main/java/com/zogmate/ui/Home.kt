@@ -1,5 +1,6 @@
 package com.zogmate.ui
 
+import com.zogmate.app.Folder
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -156,24 +157,52 @@ fun Servers(state: State, modifier: Modifier = Modifier, picked: () -> Unit = {}
     val all = state.account.servers
     val groups = buildList {
         add(tr("Favoris") to all.filter { it.favorite && it.folder == 0 })
-        for (f in state.account.folders) add(f.name to all.filter { it.folder == f.id })
         add(tr("Récents") to all.filter { !it.favorite && it.folder == 0 }.reversed())
     }.filter { it.second.isNotEmpty() }
+    val folders = state.account.folders
+    val store = LocalStore.current
+    var arranging by remember { mutableStateOf<Folder?>(null) }
     LazyColumn(modifier.fillMaxWidth(), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
-        items(groups, key = { it.first + it.second.first().address }) { (title, list) ->
-            Section(if (groups.size > 1) title else "") {
-                for (b in list) {
-                    val here = state.server != null && sameServer(b.address, state.address)
-                    Item(
-                        shownName(b), sub = if (here) tr("Tu y es") else b.address, onClick = { picked(); hands.join(b.address) },
-                        onLong = { about = b }, before = { ServerIcon(shownName(b), state.server?.icon.takeIf { here }, 46.dp) },
-                        after = { RoundButton(Icon.More, tr("Options de {}", shownName(b)), { about = b }) },
-                    )
-                }
+        @Composable
+        fun row(b: Bookmark) {
+            val here = state.server != null && sameServer(b.address, state.address)
+            Item(
+                shownName(b), sub = if (here) tr("Tu y es") else b.address, onClick = { picked(); hands.join(b.address) },
+                onLong = { about = b }, before = { ServerIcon(shownName(b), state.server?.icon.takeIf { here }, 46.dp) },
+                after = { RoundButton(Icon.More, tr("Options de {}", shownName(b)), { about = b }) },
+            )
+        }
+        items(folders, key = { "dossier ${it.id}" }) { f ->
+            val list = all.filter { it.folder == f.id }
+            Section("") {
+                Item(
+                    f.name, sub = if (list.isEmpty()) tr("Vide") else if (list.size == 1) tr("1 serveur") else tr("{} serveurs", list.size), icon = if (f.open) Icon.FolderOpen else Icon.Folder,
+                    onClick = { store.saveFolders(folders.map { if (it.id == f.id) it.copy(open = !it.open) else it }) }, onLong = { arranging = f },
+                    after = { RoundButton(Icon.More, tr("Options de {}", f.name), { arranging = f }) },
+                )
+                if (f.open) for (b in list) row(b)
             }
+        }
+        items(groups, key = { it.first + it.second.first().address }) { (title, list) ->
+            Section(if (groups.size > 1 || folders.isNotEmpty()) title else "") { for (b in list) row(b) }
         }
     }
     about?.let { BookmarkSheet(it) { about = null } }
+    arranging?.let { FolderSheet(it) { arranging = null } }
+}
+
+@Composable
+private fun FolderSheet(f: Folder, close: () -> Unit) {
+    val store = LocalStore.current
+    var naming by remember { mutableStateOf(false) }
+    if (naming) return Prompt(tr("Nom du dossier"), f.name, tr("Enregistrer"), 40, close) { name ->
+        store.saveFolders(store.now.account.folders.map { if (it.id == f.id) it.copy(name = name) else it })
+    }
+    Sheet(close) {
+        SheetTitle(f.name)
+        Item(tr("Renommer"), icon = Icon.Edit, onClick = { naming = true })
+        Item(tr("Supprimer le dossier"), sub = tr("Ses serveurs restent dans ta liste."), icon = Icon.Delete, danger = true, onClick = { store.dropFolder(f.id); close() })
+    }
 }
 
 @Composable
@@ -184,12 +213,21 @@ private fun BookmarkSheet(b: Bookmark, close: () -> Unit) {
         store.saveServers(store.now.account.servers.mapNotNull { if (it.address == b.address) f(it) else it })
         close()
     }
+    var page by remember { mutableStateOf("") }
+    if (page == "new") return Prompt(tr("Nom du dossier"), "", tr("Créer"), 40, close) { store.newFolder(it, b.address) }
+    if (page == "folder") return Sheet(close) {
+        SheetTitle(tr("Ranger dans un dossier"), shownName(b))
+        for (f in store.now.account.folders) Item(f.name, icon = Icon.Folder, onClick = { change { it.copy(folder = f.id) } }, after = { if (f.id == b.folder) Glyph(Icon.Check, tint = pal.accentText) })
+        if (b.folder != 0) Item(tr("Sortir du dossier"), icon = Icon.Undo, onClick = { change { it.copy(folder = 0) } })
+        Item(tr("Nouveau dossier"), icon = Icon.Add, onClick = { page = "new" })
+    }
     Sheet(close) {
         SheetTitle(shownName(b), b.address)
         Item(
             if (b.favorite) tr("Retirer des favoris") else tr("Mettre en favori"), icon = if (b.favorite) Icon.StarEmpty else Icon.Star,
             onClick = { change { it.copy(favorite = !it.favorite) } },
         )
+        Item(tr("Ranger dans un dossier"), icon = Icon.Folder, onClick = { page = "folder" })
         Item(tr("Inviter un ami"), sub = tr("Envoie le lien de ce serveur"), icon = Icon.PersonAdd, onClick = { hands.share(invitation(b.address)); close() })
         Item(tr("Retirer de la liste"), icon = Icon.Delete, danger = true, onClick = { change { null } })
     }

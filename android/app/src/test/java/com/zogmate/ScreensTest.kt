@@ -25,6 +25,7 @@ import com.zogmate.flame.Closet
 import com.zogmate.ui.Hands
 import com.zogmate.ui.Root
 import kotlinx.coroutines.runBlocking
+import com.zogmate.model.notice
 import com.zogmate.model.text
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
@@ -59,6 +60,8 @@ class ScreensTest {
         Local.open(ApplicationProvider.getApplicationContext())
         Closet.load(ApplicationProvider.getApplicationContext())
         com.zogmate.app.Medals.load(ApplicationProvider.getApplicationContext())
+        // La visite et le test du micro ont leurs essais à eux.
+        Local.set { it.copy(toured = true, micChecked = true) }
     }
 
     private fun show(theme: String = "sombre", account: String = ACCOUNT) {
@@ -862,5 +865,101 @@ class ScreensTest {
         settle()
         assertEquals(1, engine.asked.toList().count { it.first == "send_file" })
         assertEquals("clip_close", engine.asked.toList().last { it.first.startsWith("clip") }.first)
+    }
+
+    @Test
+    fun tour() {
+        Local.set { it.copy(toured = false, micChecked = false) }
+        show()
+        rule.runOnIdle { store.party() }
+        settle()
+        picture("130-visite-proposee")
+        tap("Faire la visite")
+        settle()
+        for (i in 0 until 5) {
+            picture("131-visite-$i")
+            if (i < 4) tap("Suivant") else tap("Terminer")
+            settle()
+        }
+        rule.onNodeWithText("On t'entend bien ?").assertExists()
+        rule.onAllNodesWithText("Tester").onFirst().performClick()
+        settle()
+        picture("132-micro")
+        engine.mic = """{"level":-25.0,"open":true,"part":1.0,"gain":4.5,"vad_db":-47,"noisy":true}"""
+        until { rule.mainClock.advanceTimeBy(100); store.now.account.vadDb == -47 }
+        settle()
+        picture("133-micro-regle")
+        assertEquals(4.5f, store.now.account.micGain)
+        tap("Terminer")
+        settle()
+        assertEquals("mic_close", engine.asked.toList().last { it.first.startsWith("mic_") }.first)
+        assertEquals(true, Local.prefs.value.micChecked)
+    }
+
+    @Test
+    fun notice_settings() {
+        show(account = ACCOUNT.dropLast(1) + ""","blocked":{"zz":{"name":"Relou","pokes":true,"whispers":true}}}""")
+        tap("Toi")
+        tap("Sons et notifications")
+        settle()
+        rule.onNodeWithText("Une voix").performScrollTo().performClick()
+        settle()
+        assertEquals("voice", store.now.account.notices["join"])
+        assertEquals("off", store.now.account.notices["shareend"])
+        assertEquals("sound", store.now.account.notice("whisper"))
+        picture("134-sons")
+        rule.onNodeWithText("Choisir son par son").performScrollTo().performClick()
+        settle()
+        tap("Quelqu'un arrive")
+        settle()
+        picture("135-son-par-son")
+        rule.onAllNodesWithText("Rien").onFirst().performClick()
+        settle()
+        assertEquals("off", store.now.account.notices["join"])
+        rule.runOnIdle { store.unblock("zz") }
+        assertEquals(0, store.now.account.blocked.size)
+    }
+
+    @Test
+    fun voice_settings() {
+        show()
+        tap("Toi")
+        tap("Voix")
+        settle()
+        rule.onNodeWithText("Pièce bruyante").performScrollTo().performClick()
+        settle()
+        assertEquals(false, store.now.account.denoiseAuto)
+        rule.onNodeWithText("Régler à la main").performScrollTo().performClick()
+        settle()
+        picture("136-voix-main")
+        rule.onNodeWithText("Naturel").performScrollTo().performClick()
+        settle()
+        assertEquals(false, store.now.account.denoise)
+        rule.onNodeWithText("Presque aucun traitement, pour un bon micro au calme").assertExists()
+    }
+
+    @Test
+    fun folders_and_report() {
+        show()
+        rule.onNodeWithContentDescription("Options de La Guilde").performClick()
+        settle()
+        tap("Ranger dans un dossier")
+        settle()
+        tap("Nouveau dossier")
+        settle()
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("Jeux")
+        tap("Créer")
+        settle()
+        assertEquals("Jeux" to 1, store.now.account.folders.single().name to store.now.account.servers.count { it.folder == 1 })
+        picture("137-dossiers")
+        rule.runOnIdle { store.dropFolder(1) }
+        assertEquals(0, store.now.account.servers.count { it.folder != 0 })
+        val scrubbed = com.zogmate.app.Report.scrub("Thomas chez 82.64.10.20 et [2a01:e0a:1:2::9]:9986 à 18:39:02", com.zogmate.app.Report.names(store.now))
+        assertEquals("[moi] chez [serveur] et [adresse]:9986 à 18:39:02", scrubbed)
+        tap("Toi")
+        rule.onNodeWithText("Signaler un problème").performScrollTo().performClick()
+        settle()
+        settle()
+        picture("138-rapport")
     }
 }

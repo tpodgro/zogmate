@@ -15,6 +15,9 @@ data class Prefs(
     val batteryTold: Boolean = false,
     /** Rester joignable quand l'app est fermée. */
     val reachable: Boolean = false,
+    /** J'ai fait la visite, ou je n'en veux pas ; pareil pour le test du micro. */
+    val toured: Boolean = false,
+    val micChecked: Boolean = false,
     /** Le volume des jeux, en pour cent. */
     val gameVolume: Int = 100,
 )
@@ -28,7 +31,7 @@ object Local {
         prefs.value = Prefs(
             file.getString("theme", "auto") ?: "auto", file.getBoolean("preview", true), file.getBoolean("awake", false),
             file.getBoolean("vibrate", true), file.getBoolean("batteryTold", false), file.getBoolean("reachable", false),
-            file.getInt("gameVolume", 100),
+            file.getBoolean("toured", false), file.getBoolean("micChecked", false), file.getInt("gameVolume", 100),
         )
     }
 
@@ -37,6 +40,6 @@ object Local {
         prefs.value = p
         file.edit().putString("theme", p.theme).putBoolean("preview", p.preview).putBoolean("awake", p.awake)
             .putBoolean("vibrate", p.vibrate).putBoolean("batteryTold", p.batteryTold).putBoolean("reachable", p.reachable)
-            .putInt("gameVolume", p.gameVolume).apply()
+            .putBoolean("toured", p.toured).putBoolean("micChecked", p.micChecked).putInt("gameVolume", p.gameVolume).apply()
     }
 }

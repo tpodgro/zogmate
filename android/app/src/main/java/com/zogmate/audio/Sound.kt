@@ -44,6 +44,7 @@ class Sound(private val context: Context) {
     private var paused = false
     private var chosen: Way? = null
     private var near = false
+    @Volatile
     private var active = false
 
     /** Le micro n'a pas pu s'ouvrir : permission refusée, ou pris par une autre app. */
@@ -52,16 +53,33 @@ class Sound(private val context: Context) {
     // --- Ouvrir et fermer ---------------------------------------------------------------------
 
     fun open(input: Boolean, ticket: Long): Int {
-        val stream = runCatching { if (input) Mic(ticket) else Speaker(ticket) }
-            .onFailure { Log.w(TAG, "ouverture impossible", it) }.getOrNull()
-        if (input) main.post { onMic(stream != null) }
-        streams[ticket] = stream ?: return -1
+        if (input) return listen(ticket)
+        val stream = runCatching { Speaker(ticket) }.onFailure { Log.w(TAG, "sortie impossible", it) }.getOrNull() ?: return -1
+        streams[ticket] = stream
         stream.start()
         return stream.rate
     }
 
+    /** Un seul micro pour tout le monde : le vocal et le test l'écoutent ensemble, un vieil Android n'en ouvre pas deux. */
+    private var mic: Mic? = null
+
+    @Synchronized
+    private fun listen(ticket: Long): Int {
+        val open = mic?.takeIf { it.join(ticket) }
+        val now = open ?: runCatching { Mic(ticket) }.onFailure { Log.w(TAG, "micro impossible", it) }.getOrNull()
+        main.post { onMic(now != null) }
+        if (now == null) return -1
+        mic = now
+        streams[ticket] = now
+        if (open == null) now.start()
+        return now.rate
+    }
+
     fun close(ticket: Long) {
-        streams.remove(ticket)?.stop()
+        val stream = streams.remove(ticket) ?: return
+        if (stream !is Mic) return stream.stop()
+        val last = synchronized(this) { stream.quit(ticket).also { if (it && mic === stream) mic = null } }
+        if (last) stream.stop()
     }
 
     private abstract inner class Stream(val ticket: Long, name: String) {
@@ -78,7 +96,7 @@ class Sound(private val context: Context) {
             }
             release()
             // L'appareil a disparu (casque débranché) : le cœur en rouvre un.
-            if (on) Native.broke(ticket)
+            if (on) broke()
         }
 
         fun start() = worker.start()
@@ -88,6 +106,7 @@ class Sound(private val context: Context) {
             if (Thread.currentThread() !== worker) worker.join(400)
         }
 
+        protected open fun broke() = Native.broke(ticket)
         protected abstract fun run()
         protected abstract fun release()
     }
@@ -96,6 +115,19 @@ class Sound(private val context: Context) {
     private inner class Mic(ticket: Long) : Stream(ticket, "zogmate-micro") {
         private val record: AudioRecord
         private var echo: AcousticEchoCanceler? = null
+
+        /** Ceux qui l'écoutent. */
+        private val tickets = java.util.concurrent.CopyOnWriteArraySet(listOf(ticket))
+
+        fun join(ticket: Long) = on && record.recordingState == AudioRecord.RECORDSTATE_RECORDING && tickets.add(ticket)
+
+        /** Vrai si plus personne ne l'écoute. */
+        fun quit(ticket: Long): Boolean {
+            tickets.remove(ticket)
+            return tickets.isEmpty()
+        }
+
+        override fun broke() = tickets.forEach(Native::broke)
 
         init {
             // Avec le traitement d'appel d'abord : c'est lui qui retire l'écho du haut-parleur.
@@ -131,7 +163,7 @@ class Sound(private val context: Context) {
                 val n = record.read(chunk, 0, chunk.size)
                 if (n < 0) error("lecture $n")
                 if (paused) chunk.fill(0)
-                if (n > 0) Native.capture(ticket, chunk, n)
+                if (n > 0) for (t in tickets) Native.capture(t, chunk, n)
             }
         }
 
@@ -154,7 +186,9 @@ class Sound(private val context: Context) {
         private fun make(rate: Int): AudioTrack? {
             val least = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
             if (least <= 0) return null
-            val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            val attributes = AudioAttributes.Builder()
+                // Hors du vocal, un son d'appel sortirait par l'écouteur, tout bas.
+                .setUsage(if (active) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
             val format = AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()

@@ -1,5 +1,19 @@
 package com.zogmate.ui
 
+import kotlinx.serialization.json.buildJsonObject
+import com.zogmate.model.voicing
+import com.zogmate.model.noticesBy
+import com.zogmate.model.notices
+import com.zogmate.model.notice
+import com.zogmate.model.eased
+import com.zogmate.model.commonNotice
+import com.zogmate.model.changes
+import com.zogmate.model.canSpeak
+import com.zogmate.model.allNotices
+import com.zogmate.model.Voicing
+import com.zogmate.model.UNHEARD
+import com.zogmate.model.BY_VOICE
+import com.zogmate.model.BY_SOUND
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -71,7 +85,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 
-private enum class Page { Look, Sparks, Feedback, Voice, Alerts, App, Devices, About }
+private enum class Page { Look, Sparks, Feedback, Voice, Alerts, App, Devices, Report, About }
 
 @Composable
 fun myColor(a: Account) = flameColor(a.nickname, a.look.takeIf { a.lookSet })
@@ -80,6 +94,10 @@ fun myColor(a: Account) = flameColor(a.nickname, a.look.takeIf { a.lookSet })
 fun MePage(state: State) {
     var page by rememberSaveable { mutableStateOf<Page?>(null) }
     BackHandler(page != null) { page = null }
+    LaunchedEffect(Reporting.on) {
+        if (Reporting.on) page = Page.Report
+        Reporting.on = false
+    }
     when (page) {
         null -> Menu(state) { page = it }
         Page.Look -> WardrobePage(state, "couleur") { page = null }
@@ -89,6 +107,7 @@ fun MePage(state: State) {
         Page.Alerts -> SubPage(tr("Sons et notifications"), { page = null }) { AlertSettings(state) }
         Page.App -> SubPage(tr("Application"), { page = null }) { AppSettings(state) }
         Page.Devices -> SubPage(tr("Mes appareils"), { page = null }) { Devices(state) }
+        Page.Report -> SubPage(tr("Signaler un problème"), { page = null }) { ReportPage(state) }
         Page.About -> SubPage(tr("À propos"), { page = null }) { About(state) }
     }
 }
@@ -130,6 +149,7 @@ private fun Menu(state: State, go: (Page) -> Unit) {
             Item(tr("Application"), sub = tr("Thème, langue, batterie"), icon = Icon.Settings, onClick = { go(Page.App) })
             Item(tr("Mes appareils"), sub = tr("Le même compte sur ton PC et ton téléphone"), icon = Icon.Devices, onClick = { go(Page.Devices) })
             Item(tr("Donner ton avis"), sub = tr("Une idée, un problème : dis-le au créateur de Zogmate"), icon = Icon.Megaphone, onClick = { go(Page.Feedback) })
+            Item(tr("Signaler un problème"), sub = tr("Un rapport à relire, puis à transmettre toi-même"), icon = Icon.Info, onClick = { go(Page.Report) })
             Item(tr("À propos"), sub = "Zogmate ${state.me.version}", icon = Icon.Verified, onClick = { go(Page.About) })
         }
         if (hands.battery != null) Section(tr("Pour ne rien rater")) {
@@ -166,10 +186,14 @@ fun SubPage(title: String, back: () -> Unit, content: @Composable ColumnScope.()
 private fun VoiceSettings(state: State) {
     val store = LocalStore.current
     val a = state.account
+    var testing by remember { mutableStateOf(false) }
+    var fine by rememberSaveable { mutableStateOf(false) }
+    if (testing) MicTest(state) { testing = false }
+    Button(tr("Tester et régler mon micro"), { testing = true }, Modifier.fillMaxWidth().padding(bottom = 14.dp), icon = Icon.Mic, main = true)
     Section(tr("Ton micro s'ouvre")) {
         Choice(listOf("Vad" to tr("Quand tu parles"), "PushToTalk" to tr("Quand tu appuies"), "Continuous" to tr("Tout le temps")), a.mode, Modifier.padding(6.dp)) { m -> store.patch { put("mode", m) } }
         if (a.mode == "PushToTalk") Dim(tr("Un grand bouton apparaît en bas de l'écran : maintiens-le pour parler."), Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
-        if (a.mode == "Vad") {
+        if (a.mode == "Vad" && a.gate != "voice") {
             var level by remember { mutableIntStateOf(-90) }
             LaunchedEffect(state.online) {
                 while (state.online) {
@@ -190,21 +214,64 @@ private fun VoiceSettings(state: State) {
                 Dim(if (level >= db) tr("On t'entend") else tr("Parle : la barre devient orange quand ta voix passe."), Modifier.padding(top = 6.dp))
             }
         }
+        if (a.mode == "Vad") Column(Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp)) { Pills(
+            tr("Ce qui ouvre le micro"),
+            when (a.gate) {
+                "volume" -> tr("S'ouvre à tout ce qui dépasse le seuil, même un bruit")
+                "voice" -> tr("S'ouvre dès qu'on reconnaît une voix, sans seuil")
+                else -> tr("S'ouvre si on reconnaît une voix et qu'elle dépasse le seuil")
+            },
+            listOf("hybrid" to tr("Voix et volume"), "voice" to tr("Voix seule"), "volume" to tr("Volume seul")), a.gate,
+        ) { g -> store.patch { put("gate", g) } } }
     }
-    Section(tr("Qualité de ta voix")) {
-        Toggle(tr("Retirer les bruits de fond"), a.denoise, tr("Ventilateur, rue, clavier."), Icon.Quiet) { store.patch { put("denoise", it) } }
-        Toggle(tr("Éviter l'écho du haut-parleur"), a.echo, icon = Icon.Speaker) { store.patch { put("echo", it) } }
-        Toggle(tr("Voix plus claire"), a.clarity, icon = Icon.Tune) { store.patch { put("clarity", it) } }
-        Toggle(tr("Couper les graves inutiles"), a.lowCut, tr("Vent, pas, vibrations de la table."), Icon.Tune) { store.patch { put("low_cut", it) } }
+    Section(tr("Le son de ma voix")) {
+        val way = a.voicing
+        Choice(listOf(Voicing.Auto to tr("Automatique"), Voicing.Natural to tr("Naturel"), Voicing.Noisy to tr("Pièce bruyante")), way, Modifier.padding(6.dp)) { v ->
+            store.patch { for ((k, x) in v.changes()) if (x is Boolean) put(k, x) else put(k, x as Int) }
+        }
+        Dim(
+            when (way) {
+                Voicing.Auto -> tr("Conseillé : s'adapte à ton micro et à ta pièce")
+                Voicing.Natural -> tr("Presque aucun traitement, pour un bon micro au calme")
+                Voicing.Noisy -> tr("Le plus possible contre le bruit")
+                Voicing.Custom -> tr("Réglé à la main. Automatique est conseillé")
+            },
+            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
         var gain by remember(a.micGain) { mutableFloatStateOf(a.micGain) }
         Gauge(tr("Volume de ton micro"), gain, -20f..20f, (if (gain > 0) "+" else "") + tr("{} dB", gain.toInt()), done = { store.patch { put("mic_gain", gain.toInt().toFloat()) } }) { gain = it }
         Choice(listOf(24_000 to tr("Économe"), 64_000 to tr("Normale"), 128_000 to tr("Excellente")), listOf(24_000, 64_000, 128_000).minBy { kotlin.math.abs(it - a.bitrate) }, Modifier.padding(6.dp)) { b -> store.patch { put("bitrate", b) } }
         Dim(tr("Une qualité plus haute consomme plus de données. Elle change à la prochaine connexion."), Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+        Item(tr("Régler à la main"), icon = Icon.Tune, onClick = { fine = !fine }, after = { Glyph(if (fine) Icon.Up else Icon.Next) })
+        if (fine) {
+            Toggle(tr("Retirer les bruits de fond"), a.denoise, tr("Ventilateur, rue, clavier."), Icon.Quiet) { store.patch { put("denoise", it) } }
+            if (a.denoise) {
+                Choice(listOf(true to tr("Force automatique"), false to tr("À la main")), a.eased, Modifier.padding(6.dp)) { on -> store.patch { put("denoise_auto", on); if (on) put("denoise_level", 100) } }
+                if (!a.eased) {
+                    var force by remember(a.denoiseLevel) { mutableFloatStateOf(a.denoiseLevel.toFloat()) }
+                    Gauge(tr("Force contre le bruit"), force, 10f..100f, "${force.toInt()} %", tr("À baisser si ta voix paraît étouffée"), done = { store.patch { put("denoise_level", force.toInt()) } }) { force = it }
+                }
+            }
+            Toggle(tr("Atténuer la frappe au clavier"), a.typing) { store.patch { put("typing", it) } }
+            Toggle(tr("Éviter l'écho du haut-parleur"), a.echo, icon = Icon.Speaker) { store.patch { put("echo", it) } }
+            Toggle(tr("Voix plus claire"), a.clarity, icon = Icon.Glow) { store.patch { put("clarity", it) } }
+            Toggle(tr("Couper les graves inutiles"), a.lowCut, tr("Vent, pas, vibrations de la table."), Icon.Tune) { store.patch { put("low_cut", it) } }
+            for ((key, name, value) in listOf(Triple("bass", tr("Graves"), a.bass), Triple("treble", tr("Aigus"), a.treble))) {
+                var v by remember(key, value) { mutableFloatStateOf(value.toFloat()) }
+                val n = kotlin.math.round(v).toInt()
+                Gauge(name, v, -8f..8f, (if (n > 0) "+" else "") + tr("{} dB", n), done = { store.patch { put(key, n) } }) { v = it }
+            }
+        }
     }
     Section(tr("Ce que tu entends")) {
         var volume by remember(a.voiceVolume) { mutableFloatStateOf(a.voiceVolume) }
         Gauge(tr("Volume des voix"), volume, 0f..2f, "${(volume * 100).toInt()} %", done = { store.patch { put("voice_volume", volume) } }) { volume = it }
         Toggle(tr("Égaliser les voix"), a.evenVoices, tr("Personne ne crie plus fort que les autres."), Icon.People) { store.patch { put("even_voices", it) } }
+        Toggle(tr("Baisser les autres quand je parle"), a.duck, tr("Utile sur haut-parleur, si on s'entend encore chez toi"), Icon.Speaker) { store.patch { put("duck", it) } }
+        if (a.duck) {
+            var by by remember(a.duckDb) { mutableFloatStateOf(a.duckDb.toFloat()) }
+            Gauge(tr("De combien"), by, 3f..30f, tr("{} dB", by.toInt()), done = { store.patch { put("duck_db", by.toInt()) } }) { by = it }
+        }
     }
 }
 
@@ -216,6 +283,8 @@ private fun AlertSettings(state: State) {
     val a = state.account
     val prefs by Local.prefs.collectAsState()
     var choosing by remember { mutableStateOf(false) }
+    var each by remember { mutableStateOf(false) }
+    if (each) NoticesSheet(state) { each = false }
     if (choosing) VoicesSheet(state) { choosing = false }
     Section(tr("Notifications")) {
         val kinds = listOf(
@@ -232,14 +301,68 @@ private fun AlertSettings(state: State) {
         Toggle(tr("Jouer les sons"), a.sounds, tr("Arrivées, messages, micro coupé…"), Icon.Music) { store.patch { put("sounds", it) } }
         var volume by remember(a.soundVolume) { mutableFloatStateOf(a.soundVolume) }
         if (a.sounds) Gauge(tr("Volume des sons"), volume, 0f..1.5f, "${(volume * 100).toInt()} %", done = { store.patch { put("sound_volume", volume) } }) { volume = it }
-        if (a.sounds) Toggle(tr("Une voix lit les annonces"), a.soundVoice, tr("« Untel a rejoint le canal » au lieu d'un son."), Icon.Megaphone) { store.patch { put("sound_voice", it) } }
-        if (a.sounds && a.soundVoice) Item(tr("La voix des annonces"), sub = voiceChosen(state), icon = Icon.Whisper, onClick = { choosing = true })
+        if (a.sounds) {
+            val way = a.commonNotice()
+            Dim(tr("Annoncer par"), Modifier.padding(start = 12.dp, top = 8.dp, bottom = 6.dp), Type.tinyBold)
+            Choice(listOf(BY_SOUND to tr("Un son"), BY_VOICE to tr("Une voix")), way ?: "", Modifier.padding(horizontal = 6.dp)) { w -> store.patch { put("notices", json.encodeToJsonElement(a.noticesBy(w))) } }
+            Dim(if (way == null) tr("Un peu des deux, comme tu l'as choisi.") else tr("Ce que tu as coupé le reste."), Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            Item(tr("Choisir son par son"), sub = tr("Une voix, un son ou rien, pour chaque nouvelle"), icon = Icon.Tune, onClick = { each = true }, after = { Glyph(Icon.Next) })
+        }
+        if (a.sounds && BY_VOICE in a.allNotices().values) Item(tr("La voix des annonces"), sub = voiceChosen(state), icon = Icon.Whisper, onClick = { choosing = true })
         Toggle(tr("Silence quand ton son est coupé"), a.quietDeaf, icon = Icon.HeadsetOff) { store.patch { put("quiet_deaf", it) } }
     }
     Section(tr("Pokes")) {
         Toggle(tr("Recevoir des pokes"), a.acceptPokes, icon = Icon.Poke) { on ->
             store.patch { put("accept_pokes", on) }
             if (state.online) store.send("SetPrefs") { put("accept_pokes", on) }
+        }
+        if (a.acceptPokes) Column(Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp)) { Pills(
+            tr("Pokes par minute, au plus"), if (state.server?.pokeLimit == 0) tr("De la même personne. Ce serveur n'a pas de limite.") else tr("De la même personne"),
+            listOf(null, 1, 3, 5, 10, 0).map { it to if (it == null) tr("Celle du serveur") else if (it == 0) tr("Sans limite") else "$it" }, a.pokeLimit,
+        ) { store.limitPokes(it) } }
+    }
+    if (a.blocked.isNotEmpty()) Section(tr("Personnes bloquées")) {
+        for ((identity, who) in a.blocked.entries.sortedBy { it.value.name.lowercase() }) {
+            val what = listOfNotNull(tr("Pokes").takeIf { who.pokes }, tr("Chuchotements").takeIf { who.whispers }).joinToString(", ")
+            Item(who.name.ifEmpty { "#" + identity.take(5) }, sub = what, icon = Icon.Block, after = { Button(tr("Débloquer"), { store.unblock(identity) }) })
+        }
+    }
+    Section("") {
+        Item(tr("Ne garder que l'important"), sub = tr("Remet les sons et les notifications conseillés"), icon = Icon.Undo, onClick = {
+            val spoken = a.commonNotice() == BY_VOICE
+            store.patch {
+                put("notices", buildJsonObject {}); put("alert_choices", buildJsonObject {}); put("sound_presence", true); put("sound_messages", true); put("sound_voice", spoken)
+            }
+            store.toast(tr("Les réglages conseillés sont remis."))
+        })
+    }
+}
+
+/** Une voix, un son ou rien, pour chaque nouvelle. Ce qu'on choisit s'entend tout de suite. */
+@Composable
+private fun NoticesSheet(state: State, close: () -> Unit) {
+    val store = LocalStore.current
+    val a = state.account
+    var at by remember { mutableStateOf("") }
+    fun hear(sound: String) = store.tellCore("play") { put("sound", sound); put("preview", true) }
+    Sheet(close) {
+        SheetTitle(tr("Choisir son par son"))
+        for ((title, sounds) in notices()) Section(title) {
+            for ((sound, name) in sounds) {
+                val way = a.notice(sound)
+                Item(
+                    name, sub = when (way) { BY_VOICE -> tr("Une voix"); BY_SOUND -> tr("Un son"); else -> tr("Rien") },
+                    onClick = { at = if (at == sound) "" else sound },
+                    after = { if (way != UNHEARD) RoundButton(Icon.Play, tr("Écouter {}", name), { hear(sound) }) },
+                )
+                if (at == sound) Choice(
+                    listOf(BY_VOICE to tr("Une voix"), BY_SOUND to tr("Un son"), UNHEARD to tr("Rien")).filter { canSpeak(sound) || it.first != BY_VOICE }, way,
+                    Modifier.padding(start = 6.dp, end = 6.dp, bottom = 8.dp),
+                ) { w ->
+                    store.patch { put("notices", json.encodeToJsonElement(a.notices + (sound to w))) }
+                    if (w != UNHEARD) hear(sound)
+                }
+            }
         }
     }
 }
@@ -262,6 +385,7 @@ private fun AppSettings(state: State) {
         Toggle(tr("Afficher les images dans les discussions"), state.account.showImages, tr("Sinon, touche-les pour les télécharger."), Icon.Image) { store.patch { put("auto_download_images", it) } }
         Toggle(tr("Prévenir des nouvelles versions"), state.account.checkUpdates, icon = Icon.Update) { store.patch { put("check_updates", it) } }
     }
+    if (state.online) Section("") { Item(tr("Revoir la visite"), sub = tr("Une minute, cinq étapes."), icon = Icon.Eye, onClick = Tour::start) }
     Section(tr("Appels entre amis")) {
         Toggle(tr("Laisser mes amis m'appeler"), state.account.directCalls, tr("Un appel va droit d'un appareil à l'autre, sans serveur."), Icon.Call) { store.patch { put("direct_calls", it) } }
         if (state.account.directCalls) Toggle(
@@ -376,6 +500,31 @@ private fun FileSheet(export: Boolean, close: () -> Unit) {
 }
 
 // --- À propos ----------------------------------------------------------------------------------------------------
+
+/** On vient de demander le rapport depuis ailleurs. */
+object Reporting {
+    var on by mutableStateOf(false)
+}
+
+@Composable
+private fun ReportPage(state: State) {
+    val hands = LocalHands.current
+    val store = LocalStore.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var text by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { text = withContext(Dispatchers.IO) { com.zogmate.app.Report.write(context, store.now) } }
+    Dim(tr("Dis en quelques mots ce qui s'est passé, tout en haut. Relis, retire ce que tu veux, puis envoie-le toi-même. Rien ne part tout seul ; les adresses et les noms sont déjà cachés."), Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
+    Field(text, { text = it }, lines = 14, limit = 200_000)
+    Actions {
+        Button(tr("Copier"), {
+            clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+            store.toast(tr("Rapport copié : colle-le dans un message."))
+            com.zogmate.app.Report.forget(context)
+        }, icon = Icon.Copy)
+        Button(tr("Partager"), { hands.share(text); com.zogmate.app.Report.forget(context) }, icon = Icon.Send, main = true, enabled = text.isNotEmpty())
+    }
+}
 
 @Composable
 private fun About(state: State) {

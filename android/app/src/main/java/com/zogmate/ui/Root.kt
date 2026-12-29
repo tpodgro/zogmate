@@ -1,5 +1,6 @@
 package com.zogmate.ui
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -134,6 +135,8 @@ fun Root(store: Store, hands: Hands, theme: String) {
 private fun Main(state: State, voices: Voices) {
     val store = LocalStore.current
     var tab by rememberSaveable { mutableStateOf(Tab.Servers) }
+    LaunchedEffect(Reporting.on) { if (Reporting.on) tab = Tab.Me }
+    LaunchedEffect(Tour.on) { if (Tour.on) tab = Tab.Servers }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 720.dp
         BackHandler(state.chat != null && !wide) { store.openChat(null) }
@@ -165,6 +168,7 @@ private fun Main(state: State, voices: Voices) {
                 }
             }
         }
+        if (state.online && state.chat == null) TourVeil()
     }
 }
 
@@ -217,7 +221,7 @@ private fun VoiceBar(state: State, voices: Voices) {
     var routes by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
     val why = s.unheardOr(state)
-    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(Big).background(pal.panel).padding(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).mark("voix").clip(Big).background(pal.panel).padding(8.dp)) {
         if (state.phase == Phase.Waiting) {
             Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

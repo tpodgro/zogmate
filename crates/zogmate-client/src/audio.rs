@@ -891,7 +891,7 @@ impl Controls {
         let gain = 10f32.powf(db.clamp(-20.0, 30.0) / 20.0);
         self.mic_gain_bits.store(gain.to_bits(), Ordering::Relaxed);
     }
-    pub(crate) fn mic_gain(&self) -> f32 {
+    pub fn mic_gain(&self) -> f32 {
         f32::from_bits(self.mic_gain_bits.load(Ordering::Relaxed))
     }
     pub fn set_volume(&self, v: f32) {

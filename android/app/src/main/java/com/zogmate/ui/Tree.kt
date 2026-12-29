@@ -89,6 +89,7 @@ fun ServerPage(state: State, voices: Voices) {
     var whole by rememberSaveable { mutableStateOf(false) }
     var folded by remember(state.address) { mutableStateOf(emptySet<Long>()) }
     var desk by rememberSaveable { mutableStateOf(false) }
+    val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
     var tuned by rememberSaveable { mutableStateOf<Long?>(null) }
     if (desk) return ServerDesk(state, s) { desk = false }
     tuned?.let { id -> s.channels[id]?.let { return ChannelDesk(state, s, it, "") { tuned = null } } }
@@ -106,18 +107,20 @@ fun ServerPage(state: State, voices: Voices) {
             if (state.online && s.protocol >= 20) RoundButton(Icon.Search, tr("Chercher dans les messages"), { finding = true })
             RoundButton(Icon.Menu, tr("Menu du serveur"), { menu = true })
         }
+        LaunchedEffect(Tour.on) { if (Tour.on) scroll.scrollToItem(0) }
         if (s.me == 0L) {
             Empty(tr("On entre…"), tr("Connexion à {}", state.address), action = { Button(tr("Annuler"), { store.leave() }) })
             return@Column
         }
         val tree = remember(s.channels, s.people, s.bots, folded) { leaves(s, folded) }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 16.dp)) {
+        LazyColumn(Modifier.weight(1f), scroll, PaddingValues(start = 10.dp, end = 10.dp, bottom = 16.dp)) {
             if (!state.account.sceneHidden && s.myChannel != 0L) item(key = "lobby") {
-                if (!whole) Box(Modifier.padding(bottom = 8.dp).fillMaxWidth().height(248.dp).clip(Big)) {
+                if (!whole) Box(Modifier.padding(bottom = 8.dp).mark("lobby").fillMaxWidth().height(248.dp).clip(Big)) {
                     LobbyScene(state, voices, s, Modifier.fillMaxSize(), false, { whole = true }) { person = it }
                     RoundButton(Icon.Fullscreen, tr("Voir le lobby en grand"), { whole = true }, Modifier.align(Alignment.TopEnd).padding(8.dp), back = Color(0x99141518), tint = Color.White)
                 } else Box(Modifier.height(248.dp))
             }
+            item(key = "propositions") { Offers(state, Modifier.padding(bottom = 8.dp)) }
             s.banner?.let { b -> item(key = "banniere") { BannerLink(b, Modifier.padding(bottom = 8.dp)) } }
             item(key = "jeu") { GameBanner(state, Modifier.padding(bottom = 8.dp)) }
             item(key = "global") {
@@ -135,10 +138,10 @@ fun ServerPage(state: State, voices: Voices) {
             }
             items(tree, key = { it.key }, contentType = { it::class }) { leaf ->
                 when (leaf) {
-                    is Leaf.Room -> Room(s, leaf, state.play.game(leaf.c.id), Modifier.animateItem(), { channel = leaf.c.id }) {
+                    is Leaf.Room -> Room(s, leaf, state.play.game(leaf.c.id), Modifier.animateItem().then(if (leaf.c.id == s.myChannel) Modifier.mark("canal") else Modifier), { channel = leaf.c.id }) {
                         folded = if (leaf.c.id in folded) folded - leaf.c.id else folded + leaf.c.id
                     }
-                    is Leaf.Someone -> PersonRow(s, leaf.p, voices, leaf.depth, Modifier.animateItem()) { person = leaf.p.id }
+                    is Leaf.Someone -> PersonRow(s, leaf.p, voices, leaf.depth, Modifier.animateItem().then(if (leaf.p.id != s.me && leaf.p.channel == s.myChannel) Modifier.mark("gens") else Modifier)) { person = leaf.p.id }
                 }
             }
         }

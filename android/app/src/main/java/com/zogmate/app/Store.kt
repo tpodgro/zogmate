@@ -281,6 +281,19 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     private inline fun <reified T> JsonObjectBuilder.keep(key: String, value: T) = put(key, json.encodeToJsonElement(value))
 
     fun saveServers(list: List<Bookmark>) = patch { keep("servers", list) }
+    fun saveFolders(list: List<Folder>) = patch { keep("folders", list) }
+
+    fun newFolder(name: String, address: String) {
+        val id = (now.account.folders.maxOfOrNull { it.id } ?: 0) + 1
+        saveFolders(now.account.folders + Folder(id, name, open = true))
+        saveServers(now.account.servers.map { if (it.address == address) it.copy(folder = id) else it })
+    }
+
+    fun dropFolder(id: Int) {
+        saveServers(now.account.servers.map { if (it.folder == id) it.copy(folder = 0) else it })
+        saveFolders(now.account.folders.filter { it.id != id })
+    }
+
     private fun saveFriends(list: List<Friend>) = patch { keep("friends", list) }
 
     private fun syncSoon() {
@@ -351,14 +364,15 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         tell("tune") {
             put("mode", a.mode); put("vad_db", a.vadDb); put("gate", a.gate); put("mic_gain", a.micGain)
             put("denoise", if (a.denoise) a.denoiseLevel else 0)
-            put("ease", true); put("low_cut", a.lowCut); put("clarity", a.clarity); put("typing", a.typing)
+            put("ease", a.eased); put("bass", a.bass); put("treble", a.treble); put("duck_db", if (a.duck) a.duckDb else 0)
+             put("low_cut", a.lowCut); put("clarity", a.clarity); put("typing", a.typing)
             // L'écho est retiré par le téléphone, qui connaît son haut-parleur ; le nôtre complète.
             put("echo", a.echo)
             put("volume", a.volume); put("voice_volume", a.voiceVolume); put("even_voices", a.evenVoices)
             put("sound_volume", if (a.sounds) a.soundVolume else 0f)
-            put("notices", json.encodeToJsonElement(a.notices))
+            put("notices", json.encodeToJsonElement(a.allNotices()))
             put("spoken", buildJsonObject {
-                put("on", a.soundVoice); put("voice", a.soundSpeaker.takeIf(::hasVoice) ?: ""); put("english", Lang.english)
+                put("on", BY_VOICE in a.allNotices().values); put("voice", a.soundSpeaker.takeIf(::hasVoice) ?: ""); put("english", Lang.english)
             })
             put("quiet_deaf", a.quietDeaf)
         }
@@ -853,6 +867,11 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             (id.long() ?: 0) to ((level as JsonPrimitive).content.toFloatOrNull() ?: 0f)
         }
     }.getOrDefault(emptyMap())
+
+    fun unblock(identity: String) {
+        patch { keep("blocked", now.account.blocked - identity) }
+        now.server?.people?.values?.filter { it.identity == identity }?.forEach(::tunePerson)
+    }
 
     fun micLevel(): Int = runCatching { (engine.call("levels") as JsonObject)["mic"].text()?.toInt() }.getOrNull() ?: -90
 
@@ -1594,8 +1613,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     companion object {
         private val VOICE = setOf(
-            "mode", "vad_db", "gate", "mic_gain", "denoise", "denoise_level", "low_cut", "clarity", "typing", "echo",
-            "volume", "voice_volume", "even_voices", "sounds", "sound_volume", "notices", "sound_voice", "sound_speaker",
+            "mode", "vad_db", "gate", "mic_gain", "denoise", "denoise_level", "denoise_auto", "bass", "treble", "duck", "duck_db", "low_cut", "clarity", "typing", "echo",
+            "volume", "voice_volume", "even_voices", "sounds", "sound_volume", "notices", "sound_presence", "sound_messages", "sound_voice", "sound_speaker",
             "quiet_deaf", "language",
         )
         private val POST = setOf("nickname", "direct_calls", "invites", "friends", "rendezvous")

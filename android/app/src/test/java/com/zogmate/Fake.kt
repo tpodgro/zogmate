@@ -22,6 +22,7 @@ class FakeEngine(account: String = "{}") : Engine {
     val asked: MutableList<Pair<String, JsonElement>> = Collections.synchronizedList(mutableListOf())
     var doc = json.parseToJsonElement(account).jsonObject
     private var link = 0
+    var mic = """{"level":-30.0,"open":true,"part":0.4}"""
 
     override fun call(name: String, args: JsonElement): JsonElement {
         asked += name to args
@@ -36,6 +37,7 @@ class FakeEngine(account: String = "{}") : Engine {
             "answer" -> JsonPrimitive("appel:aa11@10.0.0.2:9986")
             "expand", "plain" -> args.jsonObject["text"] ?: JsonNull
             "blocks" -> buildJsonArray { addJsonObject { put("kind", "text"); put("text", args.jsonObject["text"].text()) } }
+            "mic_read" -> json.parseToJsonElement(mic)
             "clip_open" -> JsonPrimitive(74.5)
             "sparks_catalogue" -> CATALOGUE
             // Tout ce que portent les gens de ces essais est prouvé, sauf pour moi.
