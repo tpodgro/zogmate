@@ -94,6 +94,8 @@ jobs:
           nohup "$GITHUB_WORKSPACE/essais/target/debug/zogmate-server" -c config.toml -b 0.0.0.0:9987 --no-upnp > journal.txt 2>&1 &
           sleep 3; cat journal.txt
       - uses: reactivecircus/android-emulator-runner@v2
+        # Un émulateur peut se figer en démarrant : inutile d'attendre la fin du travail.
+        timeout-minutes: 14
         with:
           api-level: ${{ matrix.api }}
           target: ${{ matrix.image }}
