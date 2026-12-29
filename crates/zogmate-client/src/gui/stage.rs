@@ -245,6 +245,14 @@ pub struct Sharing {
     pub reach: Reach,
 }
 
+impl Sharing {
+    /// Sans le son par choix : une panne se dit autrement, et une webcam seule
+    /// n'en a jamais.
+    fn muted(&self) -> bool {
+        !self.sound && self.failed.is_none() && sound_available(Some(self.source))
+    }
+}
+
 struct Item {
     info: SourceInfo,
     texture: Option<egui::TextureHandle>,
@@ -374,9 +382,25 @@ impl App {
         self.view.as_ref().is_some_and(|v| v.voiced.is_some())
     }
 
-    /// Le son de tout l'ordinateur à la place de celui de la fenêtre, sans
-    /// couper le partage.
-    pub(super) fn share_all_sound(&mut self) {
+    /// Mon partage part sans le son parce que je l'ai décoché, et je peux
+    /// encore l'ajouter. Rien pendant que la suite se prépare.
+    pub(super) fn share_muted(&self) -> bool {
+        self.stage.next_sharing.is_none() && self.stage.sharing.as_ref().is_some_and(Sharing::muted)
+    }
+
+    /// Ajoute le son décoché au départ, sans couper le partage. Le prochain
+    /// partage l'aura aussi.
+    pub(super) fn share_with_sound(&mut self) {
+        self.settings.share_audio = true;
+        self.settings.save();
+        let sharing = self.stage.sharing.as_ref();
+        let window = sharing.is_some_and(|s| matches!(s.source, Source::Window(_)));
+        self.change_share_sound(window && self.settings.share_all_sound);
+    }
+
+    /// Change le son de mon partage sans le couper : celui de tout l'ordinateur,
+    /// ou celui qui va avec ce que je montre.
+    pub(super) fn change_share_sound(&mut self, all_sound: bool) {
         let Some(sharing) = &self.stage.sharing else {
             return;
         };
@@ -386,7 +410,7 @@ impl App {
             source,
             title: sharing.title.clone(),
             sound: true,
-            all_sound: true,
+            all_sound,
             hearing: None,
             failed: None,
             camera,
@@ -395,7 +419,7 @@ impl App {
         self.cmd(Command::ChangeShare(ShareOptions {
             source,
             audio: true,
-            all_sound: true,
+            all_sound,
             max_height: self.settings.share_height,
             stretch: self.settings.share_stretched,
             fps: self.settings.share_fps,
@@ -2782,6 +2806,26 @@ mod tests {
                 assert!(!r.shrink(0.5).intersects(other.shrink(0.5)));
             }
         }
+    }
+
+    /// « Partage sans son » ne se dit que d'un choix qu'on peut encore changer.
+    #[test]
+    fn only_an_unchecked_sound_is_muted() {
+        let sharing = |source, sound, failed: Option<&str>| Sharing {
+            source,
+            title: String::new(),
+            sound,
+            all_sound: false,
+            hearing: None,
+            failed: failed.map(Into::into),
+            camera: None,
+            reach: Reach::Server,
+        };
+        assert!(sharing(Source::Pattern, false, None).muted());
+        assert!(!sharing(Source::Pattern, true, None).muted());
+        assert!(!sharing(Source::Pattern, false, Some("panne")).muted());
+        assert!(!sharing(Source::Camera(1), false, None).muted());
+        assert_eq!(sharing(Source::Primary, false, None).muted(), cfg!(windows));
     }
 
     /// Un écran débranché ne doit pas garder la fenêtre hors de portée.

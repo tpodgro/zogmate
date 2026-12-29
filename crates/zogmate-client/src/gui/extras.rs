@@ -408,6 +408,8 @@ impl App {
         let mut stop = false;
         let mut change = false;
         let mut all_sound = false;
+        let muted = self.share_muted();
+        let mut unmute = false;
         let mut voices = self.settings.share_voices;
         let aimed = self.view.as_ref().is_some_and(|v| v.reaches.is_some());
         let shown_to = self.stage.sharing.as_ref().filter(|_| aimed);
@@ -489,6 +491,18 @@ impl App {
                                 let icon = icons::text_sized(icons::VOLUME_OFF, "", 16.0, Some(p.gold));
                                 ui.label(icon).on_hover_text(text);
                             }
+                            _ if hidden && muted => {
+                                let tip = tr("Partage sans son : clique pour l'activer");
+                                unmute = icons::button_with(
+                                    ui,
+                                    icons::VOLUME_OFF,
+                                    tip,
+                                    30.0,
+                                    Some(p.gold),
+                                    false,
+                                )
+                                .clicked();
+                            }
                             _ if sound => {
                                 ui.label(icons::text_sized(icons::VOLUME, "", 14.0, Some(p.dim)))
                                     .on_hover_text(tr("avec le son"));
@@ -545,6 +559,16 @@ impl App {
                             && super::plain(ui, tr("Partager tout le son de l'ordinateur")).clicked();
                     });
                 }
+                if muted && !hidden {
+                    // La hauteur du bouton, pour que le texte soit à son niveau.
+                    let row = egui::vec2(ui.available_width(), 34.0);
+                    let middle = egui::Layout::left_to_right(egui::Align::Center);
+                    ui.allocate_ui_with_layout(row, middle, |ui| {
+                        ui.label(icons::text_sized(icons::VOLUME_OFF, "", 14.0, Some(p.gold)));
+                        ui.label(RichText::new(tr("Partage sans son")).size(13.0));
+                        unmute = super::plain(ui, tr("Activer le son")).clicked();
+                    });
+                }
                 if let (Some(to), Some(v), false) = (&mut reach, &self.view, hidden) {
                     super::reach::choice(ui, v, to);
                 }
@@ -598,7 +622,9 @@ impl App {
             self.settings.save();
         }
         if all_sound {
-            self.share_all_sound();
+            self.change_share_sound(true);
+        } else if unmute {
+            self.share_with_sound();
         }
         if stop {
             self.apply(Action::ToggleShare);
