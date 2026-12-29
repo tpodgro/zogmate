@@ -6,6 +6,7 @@ use zogmate_proto::games::{
     Card, DrawPhase, DrawView, Felt, HIDDEN, Move, PokerView, Stage, Status, Table,
 };
 use zogmate_proto::refuge::{RefugePhase, RefugeView};
+use zogmate_proto::wolves::{Fate, WolfPhase, WolvesView};
 
 /// Les dernières secondes s'entendent.
 pub const LAST: u32 = 5;
@@ -55,6 +56,8 @@ pub fn heard((before, then): Seen, (now, felt): Seen) -> Vec<&'static str> {
         }
         (Stage::Refuge(b), Stage::Refuge(n)) => refuge(Some(b), n, now.me, &mut out),
         (_, Stage::Refuge(n)) => refuge(None, n, now.me, &mut out),
+        (Stage::Wolves(b), Stage::Wolves(n)) => village(Some(b), n, now.me, &mut out),
+        (_, Stage::Wolves(n)) => village(None, n, now.me, &mut out),
         _ => {}
     }
     out
@@ -97,6 +100,35 @@ fn refuge(before: Option<&RefugeView>, now: &RefugeView, me: Option<u8>, out: &m
         RefugePhase::Meeting if now.voted.len() > before.voted.len() => out.push("vote"),
         _ => {}
     }
+}
+
+fn village(before: Option<&WolvesView>, now: &WolvesView, me: Option<u8>, out: &mut Vec<&str>) {
+    let same = |b: &&WolvesView| (b.phase, b.day) == (now.phase, now.day);
+    if let Some(before) = before.filter(same) {
+        let votes = matches!(now.phase, WolfPhase::Election | WolfPhase::Vote);
+        if votes && now.voted.len() > before.voted.len() {
+            out.push("vote");
+        }
+        return;
+    }
+    let slept = |b: &WolvesView| b.phase.is_night() && b.phase != WolfPhase::Roles;
+    if now.phase.is_night() && now.phase != WolfPhase::Roles && !before.is_some_and(slept) {
+        out.push("nuit");
+    }
+    out.extend(match now.phase {
+        WolfPhase::Roles => me.map(|_| "carte"),
+        WolfPhase::Wolves => Some("loups"),
+        p if p.is_night() => now.may.then_some("reveil"),
+        WolfPhase::News if now.news.iter().any(|n| n.1 == Fate::Shot) => Some("tir"),
+        WolfPhase::News if now.news.is_empty() => Some("aube"),
+        WolfPhase::News | WolfPhase::Hunter => Some("mort"),
+        WolfPhase::Election | WolfPhase::Vote => Some("cloche"),
+        WolfPhase::Elected => Some("maire"),
+        WolfPhase::Verdict => Some("verdict"),
+        WolfPhase::Over if me.is_some_and(|m| now.winners.contains(&m)) => Some("victoire"),
+        WolfPhase::Over => Some("fin"),
+        _ => None,
+    });
 }
 
 /// Mon camp a-t-il gagné la nuit ?
@@ -188,6 +220,7 @@ pub fn hurries(t: &Table) -> bool {
             let votes = |m: u8| !r.gone.contains(&m) && !r.voted.contains(&m);
             r.phase == RefugePhase::Meeting && t.me.is_some_and(votes)
         }
+        Stage::Wolves(w) => w.may && !matches!(w.phase, WolfPhase::Roles | WolfPhase::Debate),
         _ => false,
     }
 }
@@ -403,6 +436,65 @@ mod tests {
     }
 
     #[test]
+    fn a_village_is_heard_by_night_and_by_day() {
+        let at = |phase| WolvesView {
+            phase,
+            day: 1,
+            role: None,
+            known: vec![],
+            dead: vec![],
+            lovers: None,
+            mayor: None,
+            acting: None,
+            may: false,
+            shown: None,
+            victim: None,
+            heal: false,
+            poison: false,
+            healed: false,
+            marks: vec![],
+            glimpse: None,
+            voted: vec![],
+            ballots: vec![],
+            news: vec![],
+            chased: None,
+            ending: None,
+            winners: vec![],
+        };
+        let stage = |v: &WolvesView| Stage::Wolves(Box::new(v.clone()));
+        let of = |a: &WolvesView, b: &WolvesView| between(Kind::Wolves, 0, stage(a), stage(b));
+        let with = |phase, change: &dyn Fn(&mut WolvesView)| {
+            let mut v = at(phase);
+            change(&mut v);
+            v
+        };
+        let roles = at(WolfPhase::Roles);
+        let start = between(Kind::Wolves, 0, Stage::Waiting, stage(&roles));
+        assert_eq!(start, ["debut", "carte"]);
+        let seer = with(WolfPhase::Seer, &|v| v.may = true);
+        assert_eq!(of(&roles, &seer), ["nuit", "reveil"]);
+        let wolves = at(WolfPhase::Wolves);
+        assert_eq!(of(&seer, &wolves), ["loups"]);
+        assert_eq!(of(&wolves, &at(WolfPhase::News)), ["aube"]);
+        let dead = with(WolfPhase::News, &|v| v.news = vec![(1, Fate::Night)]);
+        assert_eq!(of(&wolves, &dead), ["mort"]);
+        let shot = with(WolfPhase::News, &|v| v.news = vec![(1, Fate::Shot)]);
+        assert_eq!(of(&at(WolfPhase::Hunter), &shot), ["tir"]);
+        let election = at(WolfPhase::Election);
+        assert_eq!(of(&dead, &election), ["cloche"]);
+        assert_eq!(of(&election, &at(WolfPhase::Elected)), ["maire"]);
+        let vote = with(WolfPhase::Vote, &|v| v.may = true);
+        let voted = with(WolfPhase::Vote, &|v| v.voted = vec![0]);
+        assert_eq!(of(&vote, &voted), ["vote"]);
+        assert_eq!(of(&voted, &at(WolfPhase::Verdict)), ["verdict"]);
+        let over = with(WolfPhase::Over, &|v| v.winners = vec![0]);
+        assert_eq!(of(&voted, &over), ["victoire"]);
+        assert_eq!(of(&voted, &at(WolfPhase::Over)), ["fin"]);
+        let hurried = |v: &WolvesView| hurries(&table(Kind::Wolves, 0, stage(v)));
+        assert!(hurried(&vote) && hurried(&seer) && !hurried(&voted));
+    }
+
+    #[test]
     fn the_waiting_room_hears_who_comes_and_pays() {
         let felt = Felt::default();
         let room = || table(Kind::Poker, 0, Stage::Waiting);
@@ -431,7 +523,7 @@ mod tests {
         ] {
             assert!(styles::of(Kind::Draw).render(name).is_some(), "{name}");
         }
-        for kind in [Kind::Poker, Kind::Refuge] {
+        for kind in [Kind::Poker, Kind::Refuge, Kind::Wolves] {
             assert!(styles::of(kind).render("tic").is_some());
         }
     }

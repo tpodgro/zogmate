@@ -960,7 +960,15 @@ impl App {
     // -- Autour du feu -----------------------------------------------------------
 
     /// Une grande flamme qui n'est pas à sa place dans la nuit.
-    fn pose(&self, p: &egui::Painter, seats: &Seats, i: usize, foot: Pos2, size: f32, cheer: bool) {
+    pub(super) fn pose(
+        &self,
+        p: &egui::Painter,
+        seats: &Seats,
+        i: usize,
+        foot: Pos2,
+        size: f32,
+        cheer: bool,
+    ) {
         let away = seats.all.get(i).is_some_and(|s| !s.here);
         let Some((form, color, mood, level)) = seats.sitter(i, away) else {
             return;
@@ -1360,7 +1368,14 @@ impl App {
 }
 
 /// Un texte dans sa pastille, gardé dans la zone. Rend la hauteur prise.
-fn note(p: &egui::Painter, at: Pos2, all: Rect, text: &str, fill: Color32, ink: Color32) -> f32 {
+pub(super) fn note(
+    p: &egui::Painter,
+    at: Pos2,
+    all: Rect,
+    text: &str,
+    fill: Color32,
+    ink: Color32,
+) -> f32 {
     let mut job = egui::text::LayoutJob::simple(
         text.to_owned(),
         theme::bold_font(14.5),
@@ -1409,7 +1424,7 @@ fn smoke(p: &egui::Painter, foot: Pos2, size: f32, color: Color32, t: f32) {
 }
 
 /// Ce qui reste de quelqu'un : un tas de cendres, et des braises à sa couleur.
-fn ashes(p: &egui::Painter, at: Pos2, unit: f32, seats: &Seats, i: usize, t: f32) {
+pub(super) fn ashes(p: &egui::Painter, at: Pos2, unit: f32, seats: &Seats, i: usize, t: f32) {
     let color = seats.sitter(i, false).map_or(theme::ORANGE, |s| s.1);
     let heap = [
         (0.0, 0.0, 0.34, 0x4a434c),

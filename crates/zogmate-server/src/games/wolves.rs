@@ -394,7 +394,13 @@ impl Wolves {
                 None => {}
             }
         }
-        let against = |to| voices.iter().filter(|v| v.0 == to).map(|v| v.1).sum::<usize>();
+        let against = |to| {
+            voices
+                .iter()
+                .filter(|v| v.0 == to)
+                .map(|v| v.1)
+                .sum::<usize>()
+        };
         let chased = match self.most(voices.clone()) {
             Some((i, false)) if against(i as u8) > nobody => Some(i),
             _ => None,
@@ -534,9 +540,7 @@ impl Wolves {
             WolfPhase::Wolves => {
                 s.role == Role::Wolf || s.role == Role::Girl && self.glimpse.is_none()
             }
-            WolfPhase::Witch => {
-                s.role == Role::Witch && !self.asleep && (self.heal || self.poison)
-            }
+            WolfPhase::Witch => s.role == Role::Witch && !self.asleep && (self.heal || self.poison),
             _ => false,
         }
     }
@@ -696,8 +700,7 @@ impl Wolves {
             acting: seat(self.acting),
             may: me.is_some_and(|i| self.may(i)),
             shown: seat(
-                (self.shown)
-                    .filter(|_| self.phase == WolfPhase::Seer && mine == Some(Role::Seer)),
+                (self.shown).filter(|_| self.phase == WolfPhase::Seer && mine == Some(Role::Seer)),
             ),
             victim: seat(self.victim.filter(|_| witch && (self.heal || self.healed))),
             heal: mine == Some(Role::Witch) && self.heal,
@@ -808,7 +811,10 @@ mod tests {
 
     #[test]
     fn a_night_then_a_vote() {
-        let mut v = Village::new(&[Wolf, Villager, Villager, Seer, Villager, Villager], plain());
+        let mut v = Village::new(
+            &[Wolf, Villager, Villager, Seer, Villager, Villager],
+            plain(),
+        );
         for i in 0..6 {
             assert!(v.act(i, WolfAct::Ready));
         }
@@ -837,7 +843,10 @@ mod tests {
         v.act(3, WolfAct::Ready);
         v.wait(2000);
         assert_eq!(v.game.phase, P::Vote);
-        assert!(!v.act(2, WolfAct::Vote(Some(1))), "on ne vote pas contre un mort");
+        assert!(
+            !v.act(2, WolfAct::Vote(Some(1))),
+            "on ne vote pas contre un mort"
+        );
         assert!(!v.act(1, WolfAct::Vote(Some(0))), "un mort ne vote pas");
         v.all_vote(Some(0));
         assert!(v.view(2).ballots.is_empty());
@@ -852,7 +861,10 @@ mod tests {
 
     #[test]
     fn the_witch_saves_once_and_kills_once() {
-        let mut v = Village::new(&[Wolf, Witch, Villager, Villager, Villager, Villager], plain());
+        let mut v = Village::new(
+            &[Wolf, Witch, Villager, Villager, Villager, Villager],
+            plain(),
+        );
         v.until(P::Wolves);
         v.act(0, WolfAct::Mark(2));
         v.until(P::Witch);
@@ -923,7 +935,9 @@ mod tests {
 
     #[test]
     fn the_mayor_counts_double_and_names_an_heir() {
-        let cast = [Wolf, Villager, Villager, Villager, Villager, Villager, Villager];
+        let cast = [
+            Wolf, Villager, Villager, Villager, Villager, Villager, Villager,
+        ];
         let mut v = Village::new(&cast, WolvesSetup::default());
         v.until(P::Wolves);
         v.act(0, WolfAct::Mark(6));
@@ -951,7 +965,10 @@ mod tests {
 
     #[test]
     fn a_tie_spares_everyone() {
-        let mut v = Village::new(&[Wolf, Villager, Villager, Villager, Villager, Villager], plain());
+        let mut v = Village::new(
+            &[Wolf, Villager, Villager, Villager, Villager, Villager],
+            plain(),
+        );
         v.until(P::Vote);
         let alive: Vec<usize> = v.game.living().collect();
         // Sans choix des Loups-garous, personne n'est mort.
@@ -972,7 +989,10 @@ mod tests {
         v.until(P::Wolves);
         assert!(v.game.hears(Some(0), Some(1)));
         assert!(!v.game.hears(Some(2), Some(1)) && !v.game.hears(Some(1), Some(2)));
-        assert!(!v.game.hears(None, Some(0)), "qui passe n'entend pas la meute");
+        assert!(
+            !v.game.hears(None, Some(0)),
+            "qui passe n'entend pas la meute"
+        );
         assert!(!v.game.clock(Some(2)) && v.game.clock(Some(0)));
         // Ils ne sont pas d'accord : on attend. Puis ils le sont.
         v.act(0, WolfAct::Mark(2));
@@ -1061,7 +1081,11 @@ mod tests {
             let mut steps = 0;
             while !v.game.over() {
                 steps += 1;
-                assert!(steps < 40_000, "la partie ne finit pas : {:?}", v.game.phase);
+                assert!(
+                    steps < 40_000,
+                    "la partie ne finit pas : {:?}",
+                    v.game.phase
+                );
                 v.wait(500);
                 let i = below(players);
                 let odd = match below(40) {

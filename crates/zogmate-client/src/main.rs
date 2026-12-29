@@ -182,6 +182,8 @@ mod viewer;
 mod welcome;
 #[path = "gui/whole.rs"]
 mod whole;
+#[path = "gui/wolves.rs"]
+mod wolves;
 
 use alerts::{Alert, Go};
 use eframe::egui::{self, Color32, RichText};

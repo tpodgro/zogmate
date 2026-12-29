@@ -5779,6 +5779,84 @@ fn drawing(t: &Table) -> Option<&games::DrawView> {
     }
 }
 
+/// Un village de cinq : chacun ne connaît que sa carte, le Loup-garou choisit une
+/// victime, puis tous votent contre lui.
+#[test]
+fn a_werewolf_is_voted_out() {
+    use zogmate_proto::wolves::{
+        Fate, Role, WolfAct, WolfEnding, WolfPhase, WolvesSetup, WolvesView,
+    };
+    fn village(t: &Table) -> Option<&WolvesView> {
+        match &t.stage {
+            Stage::Wolves(w) => Some(w),
+            _ => None,
+        }
+    }
+    let at = |c: &Client, phase: WolfPhase| {
+        table(c, "un moment du village", |t| {
+            village(t).filter(|v| v.phase == phase).cloned()
+        })
+    };
+    let srv = server("village", |_| {});
+    let all = ["Ana", "Bob", "Zoe", "Max", "Lou"].map(|n| join(&srv, n));
+    let ana = &all[0];
+    play(
+        ana,
+        Act::Open(Setup::Wolves(WolvesSetup {
+            seer: false,
+            witch: false,
+            hunter: false,
+            cupid: false,
+            girl: false,
+            mayor: false,
+            ..Default::default()
+        })),
+    );
+    table(ana, "table", |t| (t.seats.len() == 1).then_some(()));
+    for (n, c) in all.iter().enumerate().skip(1) {
+        play(c, Act::Join);
+        table(ana, "une personne de plus", |t| {
+            (t.seats.len() == n + 1).then_some(())
+        });
+    }
+    play(ana, Act::Start);
+    let views: Vec<WolvesView> = all.iter().map(|c| at(c, WolfPhase::Roles)).collect();
+    for (i, v) in views.iter().enumerate() {
+        assert_eq!(v.known, [(i as u8, v.role.unwrap())]);
+    }
+    let is_wolf = |v: &WolvesView| v.role == Some(Role::Wolf);
+    let wolf = views.iter().position(is_wolf).unwrap();
+    let prey = (wolf + 1) % 5;
+    for c in &all {
+        play(c, Act::Wolves(WolfAct::Ready));
+    }
+    let left = table(&all[prey], "la nuit", |t| {
+        let v = village(t).filter(|v| v.phase == WolfPhase::Wolves)?;
+        Some((v.may, v.marks.len(), t.total))
+    });
+    assert_eq!(left, (false, 0, 0), "le temps ne se montre qu'à la meute");
+    // La nuit, une réaction trahirait qui est réveillé.
+    all[prey].s.msg(ClientMsg::Cheer("😂".into()));
+    assert!(refusal(&all[prey]).contains("nuit"));
+    at(&all[wolf], WolfPhase::Wolves);
+    play(&all[wolf], Act::Wolves(WolfAct::Mark(prey as u8)));
+    let news = at(&all[wolf], WolfPhase::News);
+    assert_eq!(news.news, [(prey as u8, Fate::Night)]);
+    for c in &all {
+        at(c, WolfPhase::Debate);
+        play(c, Act::Wolves(WolfAct::Ready));
+    }
+    for c in &all {
+        at(c, WolfPhase::Vote);
+        play(c, Act::Wolves(WolfAct::Vote(Some(wolf as u8))));
+    }
+    let verdict = at(&all[prey], WolfPhase::Verdict);
+    assert_eq!(verdict.chased, Some(wolf as u8));
+    let end = at(&all[prey], WolfPhase::Over);
+    assert_eq!(end.ending, Some(WolfEnding::Village));
+    assert!(end.winners.contains(&(prey as u8)) && !end.winners.contains(&(wolf as u8)));
+}
+
 /// Une nuit au refuge : personne ne sait qui souffle, sauf lui. Quelqu'un sonne la
 /// cloche, et tous le chassent.
 #[test]

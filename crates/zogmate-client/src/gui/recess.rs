@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use zogmate_client::sounds::Sound;
 use zogmate_proto::games::{Act, Ballot, Paused, Recess, Stage, Table};
 use zogmate_proto::refuge::RefugePhase;
+use zogmate_proto::wolves::WolfPhase;
 
 /// Ses alertes, à côté de celles de la partie elle-même.
 pub(super) const ALERT: u64 = 1;
@@ -72,6 +73,7 @@ fn running(t: &Table) -> bool {
     match &t.stage {
         Stage::Waiting | Stage::Over(_) => false,
         Stage::Refuge(r) => r.phase != RefugePhase::Over,
+        Stage::Wolves(w) => w.phase != WolfPhase::Over,
         Stage::Draw(_) | Stage::Poker(_) => true,
     }
 }
