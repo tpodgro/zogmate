@@ -637,11 +637,30 @@ pub enum Hold {
     Ball,
     /// Posé sur la tête : il tourne d'un bloc.
     Rigid,
-    /// Accroché dans le dos : il ne suit pas le regard, mais s'efface de profil.
+    /// Accroché dans le dos : il ne suit pas le regard, et reste du côté du dos.
     Back,
+    /// Au cou : il fait le tour du corps, sans suivre le regard.
+    Neck,
+    /// Dans sa main gauche : il passe d'un côté à l'autre avec elle.
+    Hand,
     /// Au sol : il ne bouge pas.
     Still,
 }
+
+/// De quel côté on voit une forme.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side {
+    /// Des deux.
+    Both,
+    Front,
+    Rear,
+    /// Elle est devant, mais dessinée vue de dos : elle dépasse derrière la tête.
+    Beyond,
+}
+
+/// Où est sa main gauche : de côté, et vers l'avant.
+pub const HAND: f32 = 134.0;
+pub const HAND_NEAR: f32 = 70.0;
 
 /// Une forme prête à peindre, dans le repère de la flamme.
 pub struct Piece {
@@ -653,6 +672,7 @@ pub struct Piece {
     /// Une lumière : le lieu ne l'assombrit pas.
     pub glow: bool,
     pub hold: Hold,
+    pub side: Side,
     /// Une image à poser sur ces quatre coins, à partir du haut à gauche.
     pub image: Option<Frame>,
     pub points: Vec<Pos2>,
@@ -677,6 +697,17 @@ pub struct Wearer {
     pub mood: Mood,
     /// De dos.
     pub back: bool,
+    /// Ce qu'il reste d'un demi-tour (voir `Flame`).
+    pub spin: f32,
+    /// En volume : pendant un demi-tour, on voit passer les deux faces.
+    pub solid: bool,
+}
+
+impl Wearer {
+    /// De combien elle est tournée : zéro de face, un demi-tour de dos.
+    fn facing(&self) -> f32 {
+        self.spin + if self.back { PI } else { 0.0 }
+    }
 }
 
 /// Un verre opaque cache-t-il l'œil gauche, et le droit ?
@@ -728,6 +759,12 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
     // Une écharpe et un chapeau vont à la taille de chacun.
     let wide = w.wide * (1.0 + pose.sag * 0.4);
     let wave = |speed: f32| (t * speed + w.phase).sin();
+    let (across, turned) = w.facing().sin_cos();
+    // Une main et son outil passent d'un côté à l'autre avec le corps : de dos, derrière.
+    let hand = |deep: f32| match deep * turned - HAND * across < 0.0 {
+        true => When::Behind,
+        false => When::Over,
+    };
     let mut out = Vec::new();
     for slot in [
         slots::MATTER,
@@ -744,6 +781,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
         let (mut about, mut size, mut hold) = (pos2(200.0, 170.0), 1.0, Hold::Ball);
         // Ce qu'un outil fait à sa main, et s'il passe derrière la flamme.
         let (mut single, mut held, mut early) = (false, vec2(0.0, 0.0), false);
+        let mut orbits = false;
         match slot {
             slots::HEAD => {
                 // Un chapeau suit la tête, frémit avec la voix et saute quand on crie.
@@ -757,7 +795,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     + 0.07 * shout * (t * 21.0).sin();
             }
             slots::TOOL => {
-                hold = Hold::Still;
+                hold = Hold::Hand;
                 // Tenu par une main au bord du corps ; chaque outil a son geste.
                 about = pos2(334.0, 318.0);
                 let gesture = pick(&WARDROBE.gestures, w.skin.get(slot));
@@ -773,6 +811,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     pose.sag * 60.0 - on * dy * wave(move_at) - 10.0 * shout,
                 );
                 if orbit > 0.0 {
+                    (orbits, hold) = (true, Hold::Still);
                     // Il tourne autour de la flamme, et passe derrière elle.
                     let (near, side) = (0.5 + t * 1.1).sin_cos();
                     by.x = 200.0 + orbit * wide * side - about.x;
@@ -802,9 +841,11 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
         let (sin, cos) = (angle.sin() * size, angle.cos() * size);
         let images = pick(&WARDROBE.sheets, w.skin.get(slot)).filter(|_| slot == slots::TOOL);
         if let Some(Sheet(flags, [x, y, wide, high], [_, count, rate], _)) = images {
-            let time = match early || flags.contains('b') {
-                true => When::Behind,
-                false => When::Over,
+            let near = if flags.contains('b') { -1.0 } else { 1.0 };
+            let time = match orbits {
+                true if early => When::Behind,
+                true => When::Over,
+                false => hand(near * HAND_NEAR),
             };
             if time == when {
                 let corners = [(0.0, 0.0), (*wide, 0.0), (*wide, *high), (0.0, *high)];
@@ -815,7 +856,8 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     width: 0.0,
                     closed: true,
                     glow: flags.contains('l'),
-                    hold: Hold::Still,
+                    hold,
+                    side: Side::Both,
                     image: Some(Frame {
                         tool: w.skin.get(slot),
                         at: (t > 0.0).then(|| (t * rate).rem_euclid(*count)),
@@ -834,16 +876,29 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 Some((base, Color32::from_rgb(r, g, b)))
             });
         for l in &item.layers {
-            let time = if early || (l.has('b') && !(w.back && l.has('k'))) {
+            let time = if slot == slots::TOOL && !orbits {
+                hand(HAND_NEAR)
+            } else if early || (l.has('b') && !(w.back && l.has('k'))) {
                 When::Behind
             } else if l.has('u') || slot == slots::MATTER {
                 When::Under
             } else {
                 When::Over
             };
-            if time != when || l.has(if w.back { 'f' } else { 'q' }) || (single && !l.has('v')) {
+            // Pendant un demi-tour, ce qui est devant glisse hors de vue pendant que le
+            // dos arrive.
+            let passing = w.solid && w.spin != 0.0 && !l.has('b') && !l.has('k');
+            let away = l.has(if w.back { 'f' } else { 'q' }) && !passing;
+            if time != when || away || (single && !l.has('v')) {
                 continue;
             }
+            let side = match (l.has('b'), l.has('f'), l.has('q')) {
+                (true, _, true) => Side::Beyond,
+                (true, ..) => Side::Both,
+                (_, true, _) => Side::Front,
+                (_, _, true) => Side::Rear,
+                _ => Side::Both,
+            };
             let fixed = l.has('s') && slot != slots::TOOL;
             let broad = if l.has('k') {
                 // Des ailes ne grandissent qu'un peu.
@@ -884,6 +939,12 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 alpha *= 1.0 - 0.75 * shout;
             }
             alpha *= twinkle(l, t);
+            // Il s'efface en passant de l'autre côté.
+            alpha *= match side {
+                Side::Front if !l.has('k') => ((1.0 + turned) * 3.0).clamp(0.0, 1.0),
+                Side::Rear if !l.has('k') => ((1.0 - turned) * 3.0).clamp(0.0, 1.0),
+                _ => 1.0,
+            };
             if l.has('r') {
                 alpha *= 1.0 + on * ((climb * PI).sin() - 1.0);
             }
@@ -943,9 +1004,10 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     closed: l.width == 0.0 || l.has('o'),
                     hold: match fixed {
                         true if l.has('k') => Hold::Back,
-                        true => Hold::Still,
+                        true => Hold::Neck,
                         false => hold,
                     },
+                    side,
                     image: None,
                     points,
                 });
@@ -1011,6 +1073,8 @@ mod tests {
                 phase: 0.0,
                 mood: Mood::Calm,
                 back,
+                spin: 0.0,
+                solid: true,
             };
             [When::Behind, When::Under, When::Over]
                 .map(|when| pieces(w, when, Now::default(), Gaze::default()).len())
@@ -1058,6 +1122,8 @@ mod tests {
                 phase: 0.0,
                 mood: Mood::Calm,
                 back: false,
+                spin: 0.0,
+                solid: true,
             };
             let all = [When::Under, When::Over]
                 .map(|when| pieces(w, when, Now::default(), Gaze::default()));
