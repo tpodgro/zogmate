@@ -12,16 +12,20 @@ import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.zogmate.app.Phase
+import com.zogmate.app.PhoneLock
 import com.zogmate.app.Show
+import com.zogmate.ui.Jukebox
+import java.io.File
+import java.nio.ByteBuffer
 import kotlinx.serialization.json.put
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.nio.ByteBuffer
 
 /**
  * L'app entière sur un vrai Android, avec un vrai serveur à côté (`android.yml`).
@@ -163,5 +167,29 @@ class PhoneTest {
 
         onMain { store.leave() }
         until("départ") { store.now.phase == Phase.Off }
+    }
+
+    /** Ce que les essais de la machine imitent : le coffre du téléphone et le lecteur de sons. */
+    @Test
+    fun the_phone_itself() {
+        val key = ByteArray(32) { it.toByte() }
+        val sealed = PhoneLock.seal(key)
+        assertArrayEquals(key, PhoneLock.open(sealed))
+        assertNull(PhoneLock.open(sealed.apply { this[size - 1] = (this[size - 1] + 1).toByte() }))
+
+        // Une seconde de la, à 8 kHz.
+        val sound = File(context.cacheDir, "la.wav")
+        val wave = ByteBuffer.allocate(44 + 16_000).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        wave.put("RIFF".toByteArray()).putInt(36 + 16_000).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
+            .putInt(8000).putInt(16_000).putShort(2).putShort(16).put("data".toByteArray()).putInt(16_000)
+        repeat(8000) { wave.putShort((Math.sin(it * 440 * 2 * Math.PI / 8000) * 9000).toInt().toShort()) }
+        sound.writeBytes(wave.array())
+        onMain { Jukebox.start(context, "la", sound, video = false, alone = true) }
+        until("lecture d'un son") { check(!Jukebox.broken) { "le lecteur refuse le son" }; Jukebox.ended }
+        onMain { Jukebox.stop() }
+
+        // Lire un poke ne fait rien tomber, même sans moteur de lecture.
+        onMain { store.shell.speak("Tu viens ?", 1, 0.5f) }
+        Thread.sleep(3000)
     }
 }
