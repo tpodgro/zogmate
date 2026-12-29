@@ -1,5 +1,5 @@
-//! Le mode test d'un jeu : des robots tiennent les places libres, et le gérant
-//! déclenche ce qu'il veut voir. Mêmes choix que la fin de `games.js`.
+//! S'entraîner avec des robots, et le mode test : le compte administrateur de Zogmate
+//! y déclenche ce qu'il veut voir. Mêmes choix que la fin de `games.js`.
 
 use super::App;
 use super::form::{self, Btn};
@@ -28,13 +28,17 @@ impl App {
         }
         let now = robots(t);
         if now == 0 && t.seats.len() < t.setup.least() {
-            let label = tr("Essayer seul, avec des robots");
-            if Btn::plain(label).icon(icons::TOOL).wide().show(ui) {
+            let label = tr("S'entraîner avec des robots");
+            let row = ui.vertical_centered(|ui| Btn::quiet(label).small().show(ui));
+            if row.inner {
                 self.act(Act::Test(Test::Robots(CREW)));
             }
             return;
         }
-        form::group(ui, tr("Mode test"), |ui| {
+        if now == 0 {
+            return;
+        }
+        form::group(ui, tr("Entraînement"), |ui| {
             let mut new = now;
             let mut choices = vec![0u8, 3, CREW, 11];
             if !choices.contains(&now) {
@@ -43,7 +47,7 @@ impl App {
             }
             let choices: Vec<_> = choices.iter().map(|n| (*n, n.to_string())).collect();
             let hint = tr(
-                "Ils tiennent les places libres. Pendant la partie, l'outil en haut de l'écran déclenche ce que tu veux voir.",
+                "Ils tiennent les places libres. Une partie avec des robots ne rapporte ni Sparks ni étoiles.",
             );
             pills(ui, tr("Robots"), hint, &mut new, &choices);
             if new != now {
@@ -65,13 +69,24 @@ impl App {
         true
     }
 
+    /// Le compte administrateur de Zogmate, d'après la preuve que le serveur a de moi :
+    /// il la vérifie aussi.
+    fn tester(&self) -> bool {
+        let v = self.view.as_ref();
+        v.and_then(|v| v.proofs.get(&self.my_identity))
+            .is_some_and(|(_, owned)| owned.all)
+    }
+
     fn may_drill(&self, t: &Table) -> bool {
         let runs = match &t.stage {
             Stage::Refuge(r) => r.phase != RefugePhase::Over,
             Stage::Wolves(w) => w.phase != WolfPhase::Over,
             _ => false,
         };
-        runs && self.play.knows_tests && self.my_identity == t.host && robots(t) > 0
+        runs && self.play.knows_tests
+            && self.my_identity == t.host
+            && robots(t) > 0
+            && self.tester()
     }
 
     /// Ce que le gérant déclenche, à côté du jeu. Rend la place qui reste au jeu :
