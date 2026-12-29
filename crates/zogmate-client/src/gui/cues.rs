@@ -8,7 +8,10 @@ use zogmate_proto::games::{
 use zogmate_proto::refuge::{RefugePhase, RefugeView};
 
 /// Les dernières secondes s'entendent.
-pub const LAST: u32 = 5;
+const LAST: u32 = 5;
+/// Au poker, le timer part plus tôt : dix secondes avant la fin, ou à la moitié du
+/// temps quand il est court.
+const TIMER: u32 = 10;
 
 /// Une table, avec ce que le poker y ajoute.
 pub type Seen<'a> = (&'a Table, &'a Felt);
@@ -189,6 +192,25 @@ pub fn hurries(t: &Table) -> bool {
             r.phase == RefugePhase::Meeting && t.me.is_some_and(votes)
         }
         _ => false,
+    }
+}
+
+/// Ce que fait entendre l'horloge quand il ne reste plus que `secs` secondes, après
+/// `before`. `timerSound` fait de même dans le client web.
+pub fn timer(t: &Table, before: u32, secs: u32) -> Option<&'static str> {
+    if secs == 0 || !hurries(t) {
+        return None;
+    }
+    if !matches!(t.stage, Stage::Poker(_)) {
+        return (secs <= LAST).then_some("tic");
+    }
+    let from = TIMER.min(t.total / 2000);
+    match secs {
+        _ if secs > from => None,
+        _ if before > from => Some("chrono"),
+        _ if secs <= LAST => Some("presse"),
+        _ if secs.is_multiple_of(2) => Some("tac"),
+        _ => Some("tic"),
     }
 }
 
@@ -403,6 +425,39 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_poker_player_hears_the_timer() {
+        let heard = |turn, total: u32| -> Vec<_> {
+            let mut t = table(Kind::Poker, 1, Stage::Poker(play(turn)));
+            t.total = total * 1000;
+            let sounds = (0..total).rev().map(|s| (s, timer(&t, s + 1, s)));
+            sounds.filter_map(|(s, name)| Some((s, name?))).collect()
+        };
+        let all = heard(Some(1), 30);
+        assert_eq!(
+            all[..6],
+            [
+                (10, "chrono"),
+                (9, "tic"),
+                (8, "tac"),
+                (7, "tic"),
+                (6, "tac"),
+                (5, "presse")
+            ]
+        );
+        assert_eq!(all.last(), Some(&(1, "presse")));
+        // Un tour court : à la moitié. Un absent, dont le tour file : rien.
+        assert_eq!(heard(Some(1), 10)[0], (5, "chrono"));
+        assert!(heard(Some(1), 1).is_empty());
+        // Le tour d'un autre ne me presse pas.
+        assert!(heard(Some(0), 30).is_empty());
+        // À Gribouille, seules les dernières secondes s'entendent.
+        let word = Stage::Draw(drawing(DrawPhase::Drawing, "____"));
+        let draws = table(Kind::Draw, 1, word);
+        assert_eq!(timer(&draws, 7, 6), None);
+        assert_eq!(timer(&draws, 6, 5), Some("tic"));
+    }
+
+    #[test]
     fn the_waiting_room_hears_who_comes_and_pays() {
         let felt = Felt::default();
         let room = || table(Kind::Poker, 0, Stage::Waiting);
@@ -433,6 +488,9 @@ mod tests {
         }
         for kind in [Kind::Poker, Kind::Refuge] {
             assert!(styles::of(kind).render("tic").is_some());
+        }
+        for name in ["chrono", "tac", "presse"] {
+            assert!(styles::of(Kind::Poker).render(name).is_some(), "{name}");
         }
     }
 }

@@ -100,6 +100,9 @@ function gameCall(notice, told) {
 // --- Ce qui vient de se passer à la table ------------------------------------------------------------
 // Les dernières secondes s'entendent.
 const LAST_SECONDS = 5;
+// Au poker, le timer part plus tôt : dix secondes avant la fin, ou à la moitié du temps
+// quand il est court.
+const TIMER_SECONDS = 10;
 // Ce qu'on entend en passant d'une vue à l'autre, dans l'ordre.
 function heardBetween(before, then, now, felt) {
   const was = stageOf(before), is = stageOf(now), { me } = now, out = [], brought = (f) => (f ? f.brought : 0);
@@ -176,4 +179,13 @@ function hurries(t) {
   const stage = stageOf(t);
   if (stage === 'Refuge') { const v = t.stage.Refuge; return v.phase === 'Meeting' && t.me !== null && !v.gone.includes(t.me) && !v.voted.includes(t.me); }
   return stage === 'Draw' ? t.stage.Draw.phase === 'Drawing' : stage === 'Poker' && t.me !== null && t.stage.Poker.turn === t.me;
+}
+// Ce que fait entendre l'horloge quand il ne reste plus que `secs` secondes, après `before`.
+function timerSound(t, before, secs) {
+  if (secs < 1 || !hurries(t)) return null;
+  if (stageOf(t) !== 'Poker') return secs <= LAST_SECONDS ? 'tic' : null;
+  const from = Math.min(TIMER_SECONDS, Math.floor(t.total / 2000));
+  if (secs > from) return null;
+  if (before > from) return 'chrono';
+  return secs <= LAST_SECONDS ? 'presse' : secs % 2 ? 'tic' : 'tac';
 }

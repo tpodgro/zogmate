@@ -2919,6 +2919,7 @@ impl eframe::App for App {
         self.host_tick(ctx);
         self.calls_tick(ctx);
         self.extras_tick(ctx);
+        self.timer_tick(ctx);
         if self.page == Page::Server && self.view.is_none() {
             self.page = Page::Home;
         }

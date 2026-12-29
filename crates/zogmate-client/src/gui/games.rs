@@ -753,19 +753,33 @@ impl App {
         self.play.choosing = open && chosen.is_none() && self.view.is_some();
     }
 
+    /// L'horloge de la partie s'entend. Celle du poker s'entend même quand on regarde
+    /// ailleurs : c'est là qu'on oublie de jouer.
+    pub(super) fn timer_tick(&mut self, ctx: &egui::Context) {
+        let left = self.play.remaining();
+        let Some(t) = self.play.table.as_ref().filter(|_| !self.play.halt.on()) else {
+            return;
+        };
+        let secs = left.div_ceil(1000);
+        if secs != self.play.ticked {
+            let heard = matches!(t.stage, Stage::Poker(_)) || self.at_table();
+            if heard && let Some(name) = cues::timer(t, self.play.ticked, secs) {
+                self.controls.play_effects(t.setup.kind(), &[name]);
+            }
+            self.play.ticked = secs;
+        }
+        // Rien d'autre ne réveille l'interface à chaque seconde, hors de la partie.
+        if left > 0 && cues::hurries(t) {
+            ctx.request_repaint_after(Duration::from_millis(u64::from((left - 1) % 1000 + 1)));
+        }
+    }
+
     /// La partie, au centre.
     pub(super) fn ui_play(&mut self, ui: &mut egui::Ui) {
         // Sortie le temps de peindre : les tables ont besoin du reste de l'application.
         let Some(table) = self.play.table.take() else {
             return;
         };
-        let secs = self.play.remaining().div_ceil(1000);
-        if secs != self.play.ticked {
-            self.play.ticked = secs;
-            if (1..=cues::LAST).contains(&secs) && cues::hurries(&table) {
-                self.controls.play_effects(table.setup.kind(), &["tic"]);
-            }
-        }
         // Le jeu apporte ses couleurs et ses titres, jusque dans ses fenêtres.
         let _style = theme::dress(ui.ctx(), table.setup.kind());
         *ui.visuals_mut() = ui.ctx().style().visuals.clone();

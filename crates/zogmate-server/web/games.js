@@ -342,7 +342,6 @@ function tickGame() {
   if (!t || !n || !G.shown) return;
   const left = timeLeft(), k = t.total ? left / t.total : 0, stage = stageOf(t);
   const secs = Math.ceil(left / 1000);
-  if (secs !== G.ticked) { G.ticked = secs; if (secs >= 1 && secs <= LAST_SECONDS && hurries(t)) gameEffect('tic'); }
   if (n.clock) {
     const label = n.clock.lastChild;
     n.clock.querySelector('.k').style.strokeDasharray = `${k * 100} 100`;
@@ -361,7 +360,18 @@ function tickGame() {
   if (n.sub.textContent !== sub) n.sub.textContent = sub;
   tickRecess();
 }
-setInterval(() => { if (!document.hidden) tickGame(); }, 200);
+// L'horloge s'entend. Celle du poker s'entend même quand on regarde ailleurs : c'est là
+// qu'on oublie de jouer.
+function tickTimer() {
+  const t = G.table;
+  if (!t || paused()) return;
+  const secs = Math.ceil(timeLeft() / 1000), before = G.ticked;
+  if (secs === before) return;
+  G.ticked = secs;
+  const name = timerSound(t, before, secs);
+  if (name && (stageOf(t) === 'Poker' || (G.shown && !document.hidden))) playEffects(kindOf(t), [name]);
+}
+setInterval(() => { tickTimer(); if (!document.hidden) tickGame(); }, 200);
 
 // --- La pause -------------------------------------------------------------------------------------
 // Comme dans l'application (`gui/recess.rs`) : le gérant décide, un autre joueur propose et on vote.
