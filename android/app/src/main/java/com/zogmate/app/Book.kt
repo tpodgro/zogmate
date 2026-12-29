@@ -3,6 +3,7 @@ package com.zogmate.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Log
 import com.zogmate.core.json
@@ -87,11 +88,21 @@ object PhoneLock : Lock {
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec) }.generateKey()
     }
 
+    // Un seul à la fois : deux clés créées ensemble, et la seconde invalide la première.
+    @Synchronized
     override fun seal(key: ByteArray): ByteArray {
-        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key(true)) }
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        try {
+            c.init(Cipher.ENCRYPT_MODE, key(true))
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            // Le téléphone a condamné la clé : une neuve la remplace.
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(NAME)
+            c.init(Cipher.ENCRYPT_MODE, key(true))
+        }
         return c.iv + c.doFinal(key)
     }
 
+    @Synchronized
     override fun open(sealed: ByteArray): ByteArray? {
         val key = key(false) ?: return null
         return try {
@@ -100,6 +111,8 @@ object PhoneLock : Lock {
                 doFinal(sealed, 12, sealed.size - 12)
             }
         } catch (_: javax.crypto.AEADBadTagException) {
+            null
+        } catch (_: KeyPermanentlyInvalidatedException) {
             null
         }
     }
