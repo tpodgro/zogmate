@@ -24,7 +24,10 @@ pub fn unhex(text: &str) -> Option<Vec<u8>> {
     text.as_bytes().chunks(2).map(pair).collect()
 }
 
-/// Ce que le registre signe devant la preuve d'une mise.
+/// Ce que le registre signe devant la liste de ce que quelqu'un a débloqué.
+pub const RECEIPT: &[u8] = b"zogmate-recu-1\n";
+
+/// Et devant la preuve d'une mise.
 pub const TICKET: &[u8] = b"zogmate-mise-1\n";
 
 /// Et devant celle d'une recave, ou de ce qu'on apporte à un cashgame. `amount` y

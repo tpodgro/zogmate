@@ -15,11 +15,10 @@ use ring::signature::{ED25519, EcdsaKeyPair};
 use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use zogmate_proto::sparks::{CAVE, TICKET, Ticket};
+use zogmate_proto::sparks::{CAVE, RECEIPT, TICKET, Ticket};
 
 /// Préfixes : une signature faite pour un usage ne vaut pas pour un autre.
 const REQUEST: &[u8] = b"zogmate-registre-1\n";
-const RECEIPT: &[u8] = b"zogmate-recu-1\n";
 
 /// Écart d'horloge toléré entre l'application et le registre.
 pub const CLOCK_SKEW: u64 = 120;

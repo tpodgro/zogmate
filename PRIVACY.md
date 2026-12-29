@@ -152,4 +152,8 @@ demandes :
 Tes réglages, ta liste d'amis et ta clé d'identité restent sur ton
 ordinateur (`%APPDATA%\Zogmate` sous Windows). L'installeur n'envoie rien ;
 la désinstallation se fait depuis « Applications installées » de Windows ou
-par `Desinstaller.exe` dans le dossier d'installation.
+par `Desinstaller.exe` dans le dossier d'installation. Le désinstalleur propose
+d'exporter ton compte dans un fichier, puis te laisse choisir : le garder sur ce
+PC (sans rien cocher) ou l'effacer. Les serveurs que tu héberges restent. La
+version du Microsoft Store, elle, est effacée par Windows avec ton compte, sans
+question : exporte-le avant, dans Réglages, « Mes appareils ».

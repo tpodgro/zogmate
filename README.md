@@ -233,14 +233,13 @@ complémentaires* puis *Exécuter quand même*.
   corvées pour nourrir le grand feu, un Souffleur caché parmi elles les éteint, et on se
   réunit pour voter. On n'entend que ceux qui sont près de soi, sauf réglage contraire.
   Le nombre de corvées et le temps entre deux souffles s'adaptent au nombre de joueurs.
-  Seul, on l'essaie en **mode test** : des robots prennent les places libres, et le
-  gérant déclenche ce qu'il veut voir (rôle, tempête, réunion, fin) avec l'outil du
-  bandeau.
+  Seul, on peut s'**entraîner avec des robots**, qui prennent les places libres : ces
+  parties ne rapportent ni Sparks ni étoiles.
   **Loup-garou** (5 à 18 joueurs) : la nuit, les Loups-garous choisissent une victime ; le
   jour, le village débat et vote. Le gérant choisit les rôles : Voyante, Sorcière, Chasseur,
   Cupidon, Petite fille, et un maire dont la voix compte double. Le jeu mène la partie, sans
-  meneur. La nuit, seuls les Loups-garous s'entendent entre eux. Le mode test y marche
-  aussi : on change de carte, on passe à la suite, on choisit la fin.
+  meneur. La nuit, seuls les Loups-garous s'entendent entre eux. On s'y entraîne
+  aussi avec des robots.
   On y joue aussi depuis un navigateur ; seuls les Sparks demandent l'application.
   Chaque jeu a son style (couleurs, titres, motif) et ses bruitages, décrits dans
   `assets/jeux/styles.json` et partagés par les deux clients. Ceux du refuge, avec ses
@@ -384,7 +383,8 @@ complémentaires* puis *Exécuter quand même*.
   mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
-  codes cadeaux, corrige un compte et lit les feedbacks (`deploy/install-admin.sh`).
+  codes cadeaux, corrige un compte et lit les feedbacks (`deploy/install-admin.sh`). Il s'installe comme une app depuis le
+  navigateur, avec sa propre icône.
 - **Feedback** (Réglages) : envoie une idée ou un problème au créateur de Zogmate et
   suis ce qu'il devient. Retenu, il rapporte 50 Sparks ; traité, 100 de plus. Depuis
   l'application seulement, avec un compte Sparks.
@@ -563,6 +563,10 @@ Le compte voyage chiffré par l'annuaire décentralisé : seul celui qui a le
 code peut le lire, et il est retiré dès qu'il a servi. Sans accès à
 l'annuaire, exporte un **fichier de compte** protégé par un mot de passe et
 importe-le sur l'autre appareil.
+
+Avant de désinstaller, pense à cet export. Le désinstalleur le propose, et garde
+ton compte sur le PC sauf si tu demandes de l'effacer. Avec la version du
+Microsoft Store, Windows efface le compte sans rien demander : exporte-le avant.
 
 Les appareils appairés gardent ensuite en commun le pseudo, les favoris, les
 amis, le thème et les préférences (chiffrés avec la clé du compte). Restent

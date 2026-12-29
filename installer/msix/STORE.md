@@ -138,11 +138,14 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> DAILY SHOWCASE: six workshop items at 30% off in My profile, the same for everyone, renewed every day at midnight UTC. The lower price also applies to gifts.
-> WISH LIST: pick up to six items. Members of your server see them on your profile and can give them to you in one click. Zogmate tells you when one of your wishes is in the showcase.
-> ENDLESS PASS: after the last tier of the season, every fifteen stars earn you 30 Sparks, until the season ends.
+> CLICK A NOTIFICATION to go straight to it. A message opens the chat, a poke or an arrival opens the person's card, a friend request opens your friends list, and a reward opens the Sparks page.
+> KEEP YOUR ACCOUNT: Windows erases the app's data when you uninstall it, so Zogmate now reminds you to export your account. You can do it any time in Settings, My devices.
+> GAMES WITH ROBOTS: "Practice with robots" shows up when players are missing. Tools such as picking your role are no longer open to everyone.
+> SPARKS AND CHALLENGES: a game with at least one robot no longer counts.
+> THE DAILY SHOWCASE: six workshop items at 30% off in My profile, renewed every day at midnight UTC.
+> WISH LIST: pick up to six items. Members of your server see them on your profile and can give them to you.
+> ENDLESS PASS: after the last tier, every fifteen stars earn you 30 Sparks, until the season ends on March 28.
 > Sparks are earned in the app: they can't be bought or turned into money.
-> THE SEASON is open until March 28, with daily and weekly challenges.
 
 **Product features**
 
@@ -210,11 +213,14 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> LA VITRINE DU JOUR : dans Mon profil, six objets de l'atelier à -30 %, les mêmes pour tout le monde, renouvelés chaque jour à minuit UTC. Le prix réduit vaut aussi pour les cadeaux.
-> LA LISTE D'ENVIES : choisis jusqu'à six objets. Les membres de ton serveur les voient sur ton profil et peuvent te les offrir en un clic. Zogmate te prévient quand une envie passe en vitrine.
-> LE PASSE SANS FIN : après le dernier palier, quinze étoiles de plus rapportent 30 Sparks, jusqu'à la fin de la saison.
+> CLIQUE SUR UNE NOTIFICATION pour aller droit au but. Un message ouvre le tchat, un poke ou une arrivée ouvre la carte de la personne, une demande d'ami ouvre ta liste d'amis, un gain ouvre la page Sparks.
+> GARDE TON COMPTE : Windows efface les données de l'application quand tu la désinstalles, donc Zogmate te rappelle d'exporter ton compte. Tu peux le faire quand tu veux dans Réglages, Mes appareils.
+> LES JEUX AVEC DES ROBOTS : « S'entraîner avec des robots » apparaît quand il manque des joueurs. Les outils comme choisir son rôle ne sont plus ouverts à tous.
+> SPARKS ET DÉFIS : une partie avec au moins un robot ne compte plus.
+> LA VITRINE DU JOUR : dans Mon profil, six objets à -30 %, renouvelés chaque jour à minuit UTC.
+> LA LISTE D'ENVIES : choisis jusqu'à six objets. Les membres de ton serveur les voient sur ton profil et peuvent te les offrir.
+> LE PASSE SANS FIN : après le dernier palier, quinze étoiles de plus rapportent 30 Sparks, jusqu'à la fin de la saison, le 28 mars.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
-> LA SAISON est ouverte jusqu'au 28 mars, avec des défis du jour et de la semaine.
 
 **Fonctionnalités**
 
