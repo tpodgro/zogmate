@@ -43,6 +43,7 @@ class Sound(private val context: Context) {
     @Volatile
     private var paused = false
     private var chosen: Way? = null
+    private var near = false
     private var active = false
 
     /** Le micro n'a pas pu s'ouvrir : permission refusée, ou pris par une autre app. */
@@ -256,6 +257,14 @@ class Sound(private val context: Context) {
         route()
     }
 
+    /** Un appel entre amis se prend à l'oreille, un vocal sur le haut-parleur. */
+    fun near(on: Boolean) {
+        if (near == on) return
+        near = on
+        chosen = null
+        route()
+    }
+
     private fun wayOf(d: AudioDeviceInfo): Way? = when (d.type) {
         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> Way.Speaker
         AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> Way.Earpiece
@@ -272,7 +281,8 @@ class Sound(private val context: Context) {
     }
 
     private fun pick(all: List<Way>): Way = chosen?.takeIf { it in all }
-        ?: all.firstOrNull { it == Way.Bluetooth } ?: all.firstOrNull { it == Way.Wired } ?: Way.Speaker
+        ?: all.firstOrNull { it == Way.Bluetooth } ?: all.firstOrNull { it == Way.Wired }
+        ?: all.firstOrNull { near && it == Way.Earpiece } ?: Way.Speaker
 
     @androidx.annotation.RequiresApi(31)
     private fun routeNew() {

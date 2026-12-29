@@ -97,6 +97,12 @@ data class Transfer(val id: String, val name: String, val done: Long, val total:
 
 data class Toast(val id: Long, val text: String, val error: Boolean, val action: Pair<String, () -> Unit>? = null)
 
+/** Un ami qui m'appelle. */
+data class Caller(val identity: String, val name: String)
+
+/** Le serveur quitté pour un appel : on y retourne en raccrochant. */
+data class Back(val address: String, val name: String, val channel: String?)
+
 /** Une question posée par-dessus l'écran. */
 sealed interface Ask {
     data class ChannelKey(val channel: Long, val read: Boolean, val wrong: Boolean) : Ask
@@ -129,6 +135,16 @@ data class State(
     val showing: Show? = null,
     /** Les réglages du serveur, tels qu'il les a donnés. */
     val setup: JsonObject? = null,
+    /** L'adresse de mon salon d'appel, quand il est ouvert. */
+    val lounge: String = "",
+    val caller: Caller? = null,
+    /** Les amis que j'appelle ; vrai quand leur téléphone sonne. */
+    val dials: Map<String, Boolean> = emptyMap(),
+    /** L'heure où quelqu'un a décroché. */
+    val callSince: Long = 0,
+    /** L'écran d'appel est réduit. */
+    val lowered: Boolean = false,
+    val back: Back? = null,
     /** L'app tient dans un coin de l'écran, par-dessus une autre. */
     val small: Boolean = false,
     /** Le micro n'a pas pu s'ouvrir. */
@@ -138,6 +154,9 @@ data class State(
     val ask: Ask? = null,
     val downloaded: Map<String, String> = emptyMap(),
 ) {
+    /** Je suis dans un appel entre amis, pas sur un serveur. */
+    val inCall get() = phase != Phase.Off && isCall(address)
+    fun isCall(place: String) = place.startsWith("appel:") || (lounge.isNotEmpty() && place == lounge)
     val online get() = phase == Phase.Online && server != null
 }
 

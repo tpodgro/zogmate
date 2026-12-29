@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -73,6 +74,11 @@ class Hands(
     /** Demande le micro et les notifications, puis se connecte. */
     val join: (String) -> Unit = {},
     val askMic: () -> Unit = {},
+    /** Demande le micro, puis appelle cet ami. */
+    val call: (String) -> Unit = {},
+    val answer: () -> Unit = {},
+    /** Fait ceci une fois le téléphone déverrouillé. */
+    val unlocked: (() -> Unit) -> Unit = { it() },
     val ways: Ways = Ways(),
     val way: (Way) -> Unit = {},
     val share: (String) -> Unit = {},
@@ -104,11 +110,16 @@ fun Root(store: Store, hands: Hands, theme: String) {
                     !state.ready -> Unit
                     state.account.nickname.isBlank() -> Welcome()
                     else -> WithLevels(voices) {
-                        if (!state.small || state.watching == null) Main(state, voices)
+                        val calling = state.inCall && !state.lowered && state.chat == null && state.watching == null
+                        // Ce qui est couvert ne se lit pas non plus à voix haute.
+                        val hidden = if (calling || state.caller != null) Modifier.clearAndSetSemantics { } else Modifier
+                        if (!state.small || state.watching == null) Box(hidden) { Main(state, voices) }
                         val s = state.server
+                        if (calling) CallScreen(state, voices)
                         s?.people?.get(state.watching)?.let { WatchScreen(state, voices, s, it) }
                     }
                 }
+                state.caller?.let { if (!state.small) Ringing(state, it) }
                 if (!state.small) Toasts(state, Modifier.align(Alignment.TopCenter))
             }
             Questions(state)
@@ -158,7 +169,7 @@ private fun Main(state: State, voices: Voices) {
 private fun androidx.compose.foundation.layout.ColumnScope.Home(state: State, voices: Voices, tab: Tab, go: (Tab) -> Unit) {
     Box(Modifier.weight(1f).statusBarsPadding()) {
         when (tab) {
-            Tab.Servers -> if (state.phase == Phase.Off) ServersPage(state) else ServerPage(state, voices)
+            Tab.Servers -> if (state.phase == Phase.Off || state.inCall) ServersPage(state) else ServerPage(state, voices)
             Tab.Talk -> TalkPage(state, voices)
             Tab.Friends -> FriendsPage(state)
             Tab.Me -> MePage(state)
@@ -217,7 +228,10 @@ private fun VoiceBar(state: State, voices: Voices) {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             s.self?.let { me -> PersonFlame(s, me, 40.dp, Modifier.padding(horizontal = 4.dp), talking = voices.me) }
-            Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+            if (state.inCall) Column(Modifier.weight(1f).clip(Round).clickable(onClickLabel = tr("Ouvrir l'appel")) { store.lower(false) }.padding(6.dp)) {
+                Txt(callTitle(state), style = Type.label, color = pal.strong, lines = 1)
+                Txt(why.ifEmpty { callWords(state) }, style = Type.tiny, color = if (why.isNotEmpty()) pal.red else pal.accentText, lines = 1)
+            } else Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
                 Txt(s.channels[s.myChannel]?.name ?: tr("Connexion…"), style = Type.label, color = pal.strong, lines = 1)
                 val text = when {
                     why.isNotEmpty() -> why
@@ -237,7 +251,8 @@ private fun VoiceBar(state: State, voices: Voices) {
                 { store.cutSound() }, Modifier.padding(start = 6.dp),
                 back = if (state.soundCut) pal.redSolid else pal.raised, tint = if (state.soundCut) pal.red else pal.strong,
             )
-            if (s.may(Right.SHARE) && state.showing == null) RoundButton(Icon.Screen, tr("Partager"), { sharing = true }, Modifier.padding(start = 6.dp), back = pal.raised, tint = pal.strong)
+            if (state.inCall) RoundButton(Icon.CallEnd, tr("Raccrocher"), { store.leave() }, Modifier.padding(start = 6.dp), back = pal.redSolid, tint = pal.red)
+            else if (s.may(Right.SHARE) && state.showing == null) RoundButton(Icon.Screen, tr("Partager"), { sharing = true }, Modifier.padding(start = 6.dp), back = pal.raised, tint = pal.strong)
             RoundButton(hands.ways.now.icon(), tr("Choisir par où sort le son"), { routes = true }, Modifier.padding(start = 6.dp), back = pal.raised, tint = pal.strong)
         }
         state.showing?.let { Showing(it) }
@@ -253,10 +268,16 @@ private fun VoiceBar(state: State, voices: Voices) {
         }
     }
     if (sharing) ShareSheet { sharing = false }
-    if (routes) Sheet({ routes = false }) {
+    if (routes) RouteSheet { routes = false }
+}
+
+@Composable
+fun RouteSheet(close: () -> Unit) {
+    val hands = LocalHands.current
+    Sheet(close) {
         SheetTitle(tr("Le son sort par"))
         for (w in hands.ways.all) Item(
-            w.title(), icon = w.icon(), onClick = { hands.way(w); routes = false },
+            w.title(), icon = w.icon(), onClick = { hands.way(w); close() },
             after = { if (w == hands.ways.now) Glyph(Icon.Check, tint = pal.accentText, label = tr("Choisi")) },
         )
     }

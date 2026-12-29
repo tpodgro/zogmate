@@ -431,6 +431,7 @@ private fun ChannelForm(s: Server, c: Channel?, parent: Long?, close: () -> Unit
 @Composable
 fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
     val store = LocalStore.current
+    val hands = LocalHands.current
     val mine = p.id == s.me
     var page by remember { mutableStateOf("") }
     when (page) {
@@ -488,6 +489,9 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
         }
         if (p.sharing && s.mayWatch(p)) Item(tr("Regarder son partage"), icon = Icon.Monitor, onClick = { close(); store.look(p.id) })
         if (s.may(Right.PRIVATE)) Item(tr("Écrire en privé"), icon = Icon.Mail, onClick = { close(); store.openDm(p) })
+        state.account.friends.find { it.identity == p.identity && it.callable }?.takeIf { !state.inCall }?.let { f ->
+            Item(tr("Appeler"), sub = tr("Directement, sans serveur"), icon = Icon.Call, onClick = { close(); hands.call(f.identity) })
+        }
         if (s.may(Right.WHISPER) && p.channel != 0L) {
             val on = state.whisperTo == p.id
             val no = s.noWhisper(p)

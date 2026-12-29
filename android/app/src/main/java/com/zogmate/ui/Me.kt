@@ -332,6 +332,16 @@ private fun AppSettings(state: State) {
         Toggle(tr("Afficher les images dans les discussions"), state.account.showImages, tr("Sinon, touche-les pour les télécharger."), Icon.Image) { store.patch { put("auto_download_images", it) } }
         Toggle(tr("Prévenir des nouvelles versions"), state.account.checkUpdates, icon = Icon.Update) { store.patch { put("check_updates", it) } }
     }
+    Section(tr("Appels entre amis")) {
+        Toggle(tr("Laisser mes amis m'appeler"), state.account.directCalls, tr("Un appel va droit d'un appareil à l'autre, sans serveur."), Icon.Call) { store.patch { put("direct_calls", it) } }
+        if (state.account.directCalls) Toggle(
+            tr("Être joignable quand Zogmate est fermé"), prefs.reachable,
+            tr("Ton téléphone reste à l'écoute : il use un peu plus de batterie."), Icon.Recent,
+        ) { on ->
+            Local.set { it.copy(reachable = on) }
+            if (on) hands.battery?.invoke()
+        }
+    }
     hands.battery?.let { battery ->
         Section(tr("Vocal écran éteint")) {
             Item(tr("Laisser Zogmate tourner écran éteint"), sub = tr("Sans ça, ton téléphone peut couper le vocal au bout de quelques minutes."), icon = Icon.Bolt, onClick = battery)

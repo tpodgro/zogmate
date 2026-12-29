@@ -18,10 +18,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -43,12 +46,25 @@ val QUIET = setOf("join", "leave", "shareend", "message")
 private val WAITS = longArrayOf(1, 2, 4, 8, 15, 30)
 private const val GIVE_UP = 15 * 60_000L
 
+/** Un ami tel que le cœur le veut pour les appels. */
+@kotlinx.serialization.Serializable
+private class Pal(val identity: String, val name: String, val rendezvous: String, val pending: Boolean)
+
 /** Ce que le téléphone fait pour l'app : service, notifications. Rien dans les essais. */
 interface Shell {
     fun connected() {}
     fun left() {}
     fun alert(effect: Effect.Alert) {}
     fun read(chat: String) {}
+
+    /** Quelqu'un m'appelle, ou n'appelle plus. */
+    fun ringing(caller: Caller?) {}
+
+    /** J'entends que ça sonne chez l'ami que j'appelle. */
+    fun waiting(on: Boolean) {}
+
+    /** Un appel se tient comme au téléphone : contre l'oreille. */
+    fun near(on: Boolean) {}
 
     /** Rend l'écran ou la caméra du téléphone. */
     fun hide() {}
@@ -85,6 +101,10 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     private var lastKey: Ask.ChannelKey? = null
     private var password: String? = null
     private var wantedMessage: Long? = null
+
+    /** Le canal où revenir après un appel. */
+    private var returning: String? = null
+    private var ending: Job? = null
 
     private inline fun set(change: (State) -> State) = own.update(change)
     private fun server(change: (Server) -> Server) = set { s -> s.copy(server = s.server?.let(change)) }
@@ -131,6 +151,13 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         Lang.choose(account.language)
         tuneAll()
         postman()
+        scope.launch {
+            state.map { it.phase != Phase.Off }.distinctUntilChanged().collect { openLounge() }
+        }
+        scope.launch {
+            state.map { s -> s.inCall && s.callSince == 0L && s.dials.containsValue(true) }.distinctUntilChanged().collect { shell.waiting(it) }
+        }
+        scope.launch { state.map { it.inCall }.distinctUntilChanged().collect { shell.near(it) } }
         sync()
         scope.launch { checkUpdate() }
     }
@@ -190,6 +217,16 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             }
             "deposited" -> deposited(e)
             "disconnected" -> dropped(e["reason"].text() ?: "", e["lost"].flag(), e["changed"].flag())
+            "lounge" -> loungeNews(e)
+            "call_in" -> {
+                val caller = Caller(e["identity"].text() ?: return, e["name"].text() ?: "")
+                set { it.copy(caller = caller) }
+                shell.ringing(caller)
+            }
+            "call_over" -> callOver(e["missed"].flag())
+            "call_join" -> enterCall(e["address"].text() ?: return)
+            "call_news" -> callNews(e)
+            "friend_delivered" -> delivered(e["identity"].text() ?: return)
             "friend_found" -> found(e)
             "friend_letter" -> letter(e)
         }
@@ -303,6 +340,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         if (clean.isEmpty()) return
         val current = now
         wantedMessage = message
+        returning = null
         if (current.online && sameServer(current.address, clean)) {
             message?.let(::find)
             return
@@ -315,6 +353,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             it.copy(
                 phase = Phase.Connecting, address = known?.address ?: clean, retry = null, ended = "", chat = null,
                 server = Server(address = known?.address ?: clean), ask = null, transfers = emptyList(), whisperTo = null,
+                callSince = 0, back = null, dials = if (it.isCall(clean)) it.dials else emptyMap(), lowered = false,
             )
         }
         shell.connected()
@@ -343,15 +382,21 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         retrying?.cancel()
         dead = seen
         val was = now.phase != Phase.Off
+        val back = now.back
         set {
             it.copy(
                 phase = Phase.Off, server = null, retry = null, chat = null, ended = reason, transfers = emptyList(),
-                whisperTo = null, noMic = false, ask = null, watching = null,
+                whisperTo = null, noMic = false, ask = null, watching = null, back = null, dials = emptyMap(), callSince = 0,
             )
         }
         ownVoices.value = Voices()
         tell("disconnect") { put("sound", sound) }
-        if (was) shell.left()
+        if (back != null) {
+            // L'appel est fini : retour au serveur quitté pour lui.
+            connect(back.address)
+            returning = back.channel
+            toast(reason)
+        } else if (was) shell.left()
     }
 
     private fun dropped(reason: String, lost: Boolean, changed: Boolean) {
@@ -432,6 +477,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         set { it.copy(server = server) }
         if (first) welcomed(before.me != 0L)
         else after(before, server)
+        if (now.inCall) company()
         effects.forEach(::act)
     }
 
@@ -453,14 +499,17 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             tell("play") { put("sound", "back") }
             toast(tr("Connexion rétablie."))
         } else {
+            s.channels.values.find { it.name == returning }?.let { if (it.id != s.myChannel) enter(it.id, null) }
             tell("play") { put("sound", "connect") }
         }
+        returning = null
         wantedMessage?.let(::find)
         wantedMessage = null
     }
 
     /** Garde ce serveur dans ma liste, avec son nom et son image du moment. */
     private fun remember(s: Server) {
+        if (now.isCall(s.address)) return
         val list = now.account.servers
         val old = list.find { sameServer(it.address, s.address) }
         val new = (old ?: Bookmark(s.address)).copy(name = s.name, password = password ?: old?.password)
@@ -963,6 +1012,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             put("pending", json.encodeToJsonElement(a.friends.filter { it.pending }.map { it.identity }))
             put("hurry", hurry)
         }
+        openLounge()
     }
 
     private fun sameCode(identity: String, code: String) = codeOf(identity) == code
@@ -1080,6 +1130,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     private fun seen(p: Person) {
         val s = now.server ?: return
+        if (now.isCall(s.address)) return
         saveFriends(now.account.friends.map {
             if (it.identity != p.identity) it
             else it.copy(name = p.nickname, lastServer = s.address, lastServerName = s.name, lastSeen = System.currentTimeMillis() / 1000)
@@ -1087,6 +1138,148 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     }
 
     fun unfriend(identity: String) = saveFriends(now.account.friends.filter { it.identity != identity })
+
+    // --- Appels entre amis ------------------------------------------------------------------
+
+    private var desk: JsonObject? = null
+    private var closing: Job? = null
+
+    /** Ouvre mon salon d'appel, ou le ferme : sans lui, personne ne peut m'appeler. */
+    private fun openLounge(again: Boolean = false) {
+        val a = now.account
+        if (!now.ready || now.me.identity.isEmpty() || a.nickname.isBlank()) return
+        val on = a.directCalls && (shell.visible || now.phase != Phase.Off || Local.prefs.value.reachable)
+        val new = buildJsonObject {
+            put("on", on); put("identity", now.me.identity); put("name", a.nickname.trim()); put("rendezvous", a.rendezvous)
+            keep("friends", a.friends.map { Pal(it.identity, it.name, it.rendezvous, it.pending) })
+        }
+        if (new == desk && !again) return
+        desk = new
+        if (!on) set { it.copy(lounge = "") }
+        tell("lounge", new)
+    }
+
+    /** L'app passe devant ou derrière, ou le choix de rester joignable change. */
+    fun looking() {
+        closing?.cancel()
+        if (shell.visible) return openLounge()
+        // Une bascule d'écran ou un aller-retour ne doit pas fermer le salon.
+        closing = scope.launch {
+            delay(45_000)
+            openLounge()
+        }
+    }
+
+    private fun loungeNews(e: JsonObject) {
+        if (e["ready"].flag()) return set { it.copy(lounge = e["address"].text() ?: "") }
+        set { it.copy(lounge = "") }
+        scope.launch {
+            delay(35_000)
+            openLounge(again = true)
+        }
+    }
+
+    /** Appelle un ami, ou l'invite dans l'appel où je suis. */
+    fun call(identity: String) {
+        val friend = now.account.friends.find { it.identity == identity } ?: return
+        if (!now.account.directCalls) {
+            return toast(tr("Les appels entre amis sont désactivés."), action = tr("Activer") to { patch { put("direct_calls", true) } })
+        }
+        scope.launch {
+            openLounge()
+            // À l'ouverture de l'app, le salon met un instant à s'ouvrir.
+            if (now.lounge.isEmpty()) withTimeoutOrNull(8000) { state.first { it.lounge.isNotEmpty() } }
+            val done = ask("call") { put("identity", identity) } as? JsonObject ?: return@launch
+            if (done["allow"].flag()) send("Allow") { put("identity", identity) }
+            val dialed = done.isNotEmpty() && (done["join"].text() == null || done["join"].text() == now.lounge)
+            if (dialed) set { it.copy(dials = it.dials + (identity to false)) }
+            done["join"].text()?.let(::enterCall)
+            if (dialed && now.callSince != 0L) toast(tr("Invitation envoyée à {}…", friend.name))
+        }
+    }
+
+    private fun enterCall(address: String) {
+        val s = now
+        ending?.cancel()
+        val back = if (s.phase == Phase.Off || s.inCall) s.back
+        else Back(s.address, s.server?.name ?: "", s.server?.let { it.channels[it.myChannel]?.name })
+        connect(address)
+        set { it.copy(back = back, caller = null) }
+        shell.ringing(null)
+    }
+
+    /** Décroche. */
+    fun answer() {
+        if (now.caller == null) return
+        scope.launch {
+            val place = ask("answer").text()
+            set { it.copy(caller = null) }
+            shell.ringing(null)
+            if (place != null) enterCall(place)
+        }
+    }
+
+    fun refuse() {
+        if (now.caller == null) return
+        set { it.copy(caller = null) }
+        shell.ringing(null)
+        tell("refuse")
+    }
+
+    private fun callOver(missed: Boolean) {
+        val c = now.caller ?: return
+        set { it.copy(caller = null) }
+        shell.ringing(null)
+        if (!missed) return
+        act(Effect.Play("missed"))
+        val text = tr("Appel manqué de {}.", c.name)
+        act(Effect.Alert("missed", "appel:${c.identity}", c.name, text))
+        if (shell.visible) toast(text, action = tr("Rappeler") to { call(c.identity) })
+    }
+
+    private fun callNews(e: JsonObject) {
+        val who = e["identity"].text() ?: return
+        val name = e["name"].text() ?: ""
+        when (e["what"].text()) {
+            "rings" -> set { it.copy(dials = it.dials + (who to true)) }
+            "slow" -> toast(tr("Une box bloque l'appel avec {}. Zogmate ouvre un passage, cela peut prendre 45 secondes…", name))
+            else -> {
+                set { it.copy(dials = it.dials - who) }
+                val why = when (e["what"].text()) {
+                    "refused" -> tr("{} ne peut pas répondre.", name)
+                    "silent" -> tr("{} ne répond pas.", name)
+                    else -> tr("Appel de {} impossible : {}", name, td(e["error"].text() ?: ""))
+                }
+                val waiting = now.inCall && now.dials.isEmpty() && (now.server?.people?.size ?: 0) < 2
+                if (waiting) leave(why)
+                toast(why, error = e["what"].text() == "failed", action = tr("Rappeler") to { call(who) })
+            }
+        }
+    }
+
+    /** Suit qui est là : l'appel commence quand on décroche, et finit quand tout le monde est parti. */
+    private fun company() {
+        val s = now.server ?: return
+        val here = s.people.values.mapTo(HashSet()) { it.identity }
+        set { it.copy(dials = it.dials.filterKeys { k -> k !in here }) }
+        if (s.people.size > 1) {
+            ending?.cancel()
+            ending = null
+            if (now.callSince == 0L) set { it.copy(callSince = System.currentTimeMillis()) }
+        } else if (now.callSince != 0L && ending?.isActive != true && now.dials.isEmpty()) ending = scope.launch {
+            // Une coupure de réseau se répare d'ordinaire en quelques secondes.
+            delay(6000)
+            if (now.inCall && now.dials.isEmpty()) leave(tr("Appel terminé."))
+        }
+    }
+
+    fun lower(on: Boolean) = set { it.copy(lowered = on) }
+
+    private fun delivered(identity: String) {
+        val f = now.account.friends.find { it.identity == identity && it.pending } ?: return
+        saveFriends(now.account.friends.map { if (it == f) it.copy(pending = false) else it })
+        if (f.waiting) toast(tr("Ta demande d'ami est arrivée chez {}.", f.name))
+    }
 
     // --- Formes du texte ----------------------------------------------------------------------
 
@@ -1102,7 +1295,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             "volume", "voice_volume", "even_voices", "sounds", "sound_volume", "notices", "sound_voice", "sound_speaker",
             "quiet_deaf", "language",
         )
-        private val POST = setOf("nickname", "direct_calls", "invites", "friends")
+        private val POST = setOf("nickname", "direct_calls", "invites", "friends", "rendezvous")
     }
 }
 

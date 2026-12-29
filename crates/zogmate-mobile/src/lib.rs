@@ -10,6 +10,7 @@
 
 mod account;
 mod bridge;
+mod calls;
 mod hub;
 mod text;
 

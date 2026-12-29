@@ -2,6 +2,7 @@ package com.zogmate
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.app.PictureInPictureParams
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
@@ -41,6 +42,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.zogmate.app.Local
 import com.zogmate.app.addressIn
+import com.zogmate.audio.Way
+import com.zogmate.service.ANSWER
 import com.zogmate.model.tr
 import com.zogmate.service.granted
 import com.zogmate.ui.Hands
@@ -54,12 +57,13 @@ import java.io.File
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as App
-    private var joining: String? = null
+    /** Ce qui attend la réponse aux permissions. */
+    private var next: (() -> Unit)? = null
     private var tight by mutableStateOf(false)
 
     private val asking = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        joining?.let { address -> app.store.connect(address) }
-        joining = null
+        next?.invoke()
+        next = null
     }
     private val askingMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) app.phone.connected()
@@ -143,10 +147,14 @@ class MainActivity : ComponentActivity() {
                     setPictureInPictureParams(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).setAutoEnterEnabled(state.watching != null).build())
                 }
             }
+            val phone = state.caller != null || (state.inCall && !state.lowered && state.chat == null)
+            LaunchedEffect(phone) { overLock(phone) }
+            LaunchedEffect(state.inCall && ways.now == Way.Earpiece) { close(state.inCall && ways.now == Way.Earpiece) }
             Root(
                 app.store,
                 Hands(
-                    ::join, { askingMic.launch(Manifest.permission.RECORD_AUDIO) }, ways, app.sound::choose, ::share, ::openFile, ::saveFile,
+                    ::join, { askingMic.launch(Manifest.permission.RECORD_AUDIO) },
+                    { who -> voiced { app.store.call(who) } }, ::answer, ::unlocked, ways, app.sound::choose, ::share, ::openFile, ::saveFile,
                     { go(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }, if (tight) ::battery else null, ::show, ::sideways, ::alone,
                 ),
                 prefs.theme,
@@ -168,6 +176,7 @@ class MainActivity : ComponentActivity() {
     /** Une notification, un lien d'invitation, ou ce qu'une autre app partage. */
     private fun opened(intent: Intent) {
         val store = app.store
+        if (intent.action == ANSWER) return answer()
         intent.getStringExtra("chat")?.let { store.openChat(it) }
         val link = intent.data?.toString()
         if (intent.action == Intent.ACTION_VIEW && link != null) lifecycleScope.launch {
@@ -187,14 +196,55 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun join(address: String) {
+    private fun join(address: String) = voiced { app.store.connect(address) }
+    private fun answer() = voiced { app.store.answer() }
+
+    /** Demande le micro et les notifications s'il le faut, puis agit. */
+    private fun voiced(then: () -> Unit) {
         val wanted = buildList {
             if (!granted(Manifest.permission.RECORD_AUDIO)) add(Manifest.permission.RECORD_AUDIO)
             if (Build.VERSION.SDK_INT >= 33 && !granted(Manifest.permission.POST_NOTIFICATIONS)) add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        if (wanted.isEmpty()) return app.store.connect(address)
-        joining = address
+        if (wanted.isEmpty()) return then()
+        next = then
         asking.launch(wanted.toTypedArray())
+    }
+
+    private fun unlocked(then: () -> Unit) {
+        val guard = getSystemService(KeyguardManager::class.java)
+        if (Build.VERSION.SDK_INT < 26 || !guard.isKeyguardLocked) return then()
+        guard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
+            override fun onDismissSucceeded() = then()
+        })
+    }
+
+    /** Un appel se prend et se tient sans déverrouiller le téléphone ; le reste de l'app, non. */
+    private fun overLock(on: Boolean) {
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(on)
+            setTurnScreenOn(on)
+        } else {
+            @Suppress("DEPRECATION")
+            val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            if (on) window.addFlags(flags) else window.clearFlags(flags)
+        }
+    }
+
+    private val ear by lazy {
+        val power = getSystemService(PowerManager::class.java)
+        val kind = PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK
+        if (power.isWakeLockLevelSupported(kind)) power.newWakeLock(kind, "zogmate:oreille").apply { setReferenceCounted(false) } else null
+    }
+
+    /** Contre l'oreille, l'écran s'éteint pour que la joue ne touche rien. */
+    @SuppressLint("WakelockTimeout") // Rendu dès que l'appel finit ou que l'app s'efface.
+    private fun close(on: Boolean) {
+        if (on) ear?.acquire() else ear?.let { if (it.isHeld) it.release() }
+    }
+
+    override fun onDestroy() {
+        close(false)
+        super.onDestroy()
     }
 
     private fun go(intent: Intent) {

@@ -254,7 +254,10 @@ fun FriendsPage(state: State) {
                         val p = here.getValue(f.identity)
                         Item(
                             p.nickname, sub = server?.channels?.get(p.channel)?.name ?: "", onClick = { store.openDm(p) }, onLong = { about = f },
-                            before = { PersonFlame(server!!, p, 44.dp) }, after = { RoundButton(Icon.Mail, tr("Écrire à {}", p.nickname), { store.openDm(p) }) },
+                            before = { PersonFlame(server!!, p, 44.dp) }, after = {
+                                RoundButton(Icon.Mail, tr("Écrire à {}", p.nickname), { store.openDm(p) })
+                                if (f.callable) RoundButton(Icon.Call, tr("Appeler {}", p.nickname), { hands.call(f.identity) })
+                            },
                         )
                     }
                 }
@@ -269,6 +272,7 @@ fun FriendsPage(state: State) {
                             else -> tr("Pas encore croisé")
                         },
                         onClick = { about = f }, before = { NamedFlame(server, f.identity, f.name, 44.dp, mood = Mood.Away) },
+                        after = { if (f.callable) RoundButton(Icon.Call, tr("Appeler {}", f.name), { hands.call(f.identity) }, back = pal.raised) },
                     )
                 }
             }
@@ -301,6 +305,7 @@ fun FriendsPage(state: State) {
     about?.let { f ->
         Sheet({ about = null }) {
             SheetTitle(f.name)
+            if (f.callable) Item(tr("Appeler"), sub = tr("Directement, sans serveur"), icon = Icon.Call, onClick = { about = null; hands.call(f.identity) })
             if (f.lastServer.isNotEmpty()) Item(
                 tr("Rejoindre {}", f.lastServerName.ifEmpty { f.lastServer }), sub = tr("Le dernier serveur où tu l'as vu"), icon = Icon.Join,
                 onClick = { about = null; hands.join(f.lastServer) },

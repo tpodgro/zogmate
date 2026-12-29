@@ -1,6 +1,7 @@
 //! Ce que l'application demande au cœur, et ce qu'il lui répond.
 
 use crate::account::Account;
+use crate::calls::{self, Lounge};
 use crate::text;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
@@ -37,6 +38,7 @@ pub struct Hub {
     syncing: Mutex<()>,
     session: Mutex<Option<Session>>,
     courier: Mutex<Option<Courier>>,
+    lounge: Lounge,
     /// Numéro de la connexion en cours : ce que dit encore la précédente est à jeter.
     link: AtomicU64,
     /// Dernier état des voix annoncé.
@@ -163,6 +165,25 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Un son dans un fichier, pour les haut-parleurs que seul le système sait choisir.
+fn write_wav(path: &str, sound: &[f32]) -> Result<()> {
+    let rate = zogmate_proto::SAMPLE_RATE;
+    let size = sound.len() as u32 * 2;
+    let mut out = Vec::with_capacity(44 + size as usize);
+    out.extend(b"RIFF");
+    out.extend((36 + size).to_le_bytes());
+    out.extend(b"WAVEfmt ");
+    out.extend(16u32.to_le_bytes());
+    out.extend([1, 0, 1, 0]);
+    out.extend(rate.to_le_bytes());
+    out.extend((rate * 2).to_le_bytes());
+    out.extend([2, 0, 16, 0]);
+    out.extend(b"data");
+    out.extend(size.to_le_bytes());
+    out.extend((sound.iter()).flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));
+    std::fs::write(path, out).context("son impossible à écrire")
+}
+
 /// Attend une réponse de l'annuaire. À n'appeler que d'un fil qui a le temps.
 fn wait<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::runtime::Builder::new_current_thread()
@@ -221,8 +242,11 @@ fn told(event: &Event) -> Option<Value> {
 impl Hub {
     pub fn new(home: PathBuf, host: Arc<dyn Host>) -> Arc<Self> {
         let controls = Controls::new(TransmitMode::Vad, -45, 1.0);
+        let told = host.clone();
+        let tell = Arc::new(move |v: Value| told.event(v.to_string()));
         let hub = Arc::new(Self {
             account: Mutex::new(Account::load(&home)),
+            lounge: Lounge::new(home.clone(), tell),
             home,
             host,
             controls,
@@ -287,6 +311,7 @@ impl Hub {
             "connect" => return self.connect(read(args)?),
             "disconnect" => {
                 self.leave();
+                self.lounge.place(None);
                 if let Some(s) = args["sound"].as_str().and_then(sound) {
                     self.controls.play_apart(s);
                 }
@@ -415,6 +440,19 @@ impl Hub {
                 return self.install(&account::import_file(path.as_ref(), &password)?);
             }
             "friends" => self.friends(&args),
+            // Attend la fin du salon d'avant, s'il change.
+            "lounge" => self.lounge.set(read::<calls::Desk>(args)?),
+            "call" => return self.lounge.call(&field(&args, "identity")?),
+            "answer" => return Ok(json!(self.lounge.answer())),
+            "refuse" => self.lounge.refuse(),
+            "ringtone" => {
+                let ring = if args["back"].as_bool() == Some(true) {
+                    zogmate_client::sounds::ringback()
+                } else {
+                    self.controls.ringtone(Sound::Ring)
+                };
+                write_wav(&field(&args, "path")?, &ring)?;
+            }
             "friend_reply" => {
                 if let Some(c) = &*lock(&self.courier) {
                     c.reply(&field(&args, "identity")?);
@@ -471,6 +509,7 @@ impl Hub {
 
     fn connect(self: &Arc<Self>, c: Connect) -> Result<Value> {
         self.leave();
+        self.lounge.place(Some(&c.server));
         let link = self.link.fetch_add(1, Ordering::Relaxed) + 1;
         let me: Weak<Hub> = Arc::downgrade(self);
         let drain = me.clone();
@@ -498,9 +537,13 @@ impl Hub {
             }),
             follow: Arc::new(move |event| {
                 let Some(hub) = me.upgrade() else { return };
-                if hub.link.load(Ordering::Relaxed) == link
-                    && let Some(mut v) = told(event)
-                {
+                if hub.link.load(Ordering::Relaxed) != link {
+                    return;
+                }
+                if let Event::Server(m) = event {
+                    hub.lounge.heard_from_server(m);
+                }
+                if let Some(mut v) = told(event) {
                     v["link"] = json!(link);
                     hub.tell(v);
                 }

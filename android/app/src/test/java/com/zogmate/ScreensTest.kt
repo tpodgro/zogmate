@@ -23,6 +23,7 @@ import com.zogmate.flame.Closet
 import com.zogmate.ui.Hands
 import com.zogmate.ui.Root
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.jsonObject
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -32,7 +33,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 private const val ACCOUNT = """{"nickname":"Thomas","language":"fr","servers":[{"address":"Les-Copains#K7QF2M9XTB","name":"Les Copains","favorite":true},
-{"address":"Guilde#A1B2C3D4E5","name":"La Guilde"},{"address":"82.64.10.20","name":""}],"friends":[{"identity":"aa11","name":"Camille","last_server":"x","last_server_name":"La Guilde","last_seen":1766990000},
+{"address":"Guilde#A1B2C3D4E5","name":"La Guilde"},{"address":"82.64.10.20","name":""}],"friends":[{"identity":"aa11","name":"Camille","rendezvous":"k","last_server":"x","last_server_name":"La Guilde","last_seen":1766990000},
 {"identity":"bb22","name":"Yanis","pending":true}],"asks":[{"identity":"cc33","name":"Manon","rendezvous":"r"}]}"""
 
 /** Chaque écran s'affiche plein sans planter. Les images vont dans `build/ecrans`. */
@@ -140,6 +141,60 @@ class ScreensTest {
         org.junit.Assert.assertNull(store.now.showing)
         rule.onNodeWithContentDescription("Partager").performClick()
         picture("21-partager")
+    }
+
+    private fun tells(event: String) = rule.runOnIdle { store.handle(com.zogmate.core.json.parseToJsonElement(event).jsonObject) }
+
+    private fun together(vararg others: String) = rule.runOnIdle {
+        val people = listOf(FakeEngine.ME to "Thomas") + others.map { "aa11" to it }
+        store.says(
+            """{"Welcome":{"protocol":46,"your_id":1,"server_name":"Appel","motd":"","rules":"","channels":[{"id":1,"parent":null,"name":"Appel","topic":"","permanent":true,"has_password":false,"max_clients":null,"position":1}],
+            "clients":[${people.mapIndexed { i, (k, n) -> """{"id":${i + 1},"nickname":"$n","channel":1,"identity":"$k"}""" }.joinToString()}],"permissions":{"screen_share":true},"web_port":0,"roles":[],"icon":null}}""",
+        )
+    }
+
+    /** J'appelle depuis un serveur, on décroche, on raccroche : je retrouve le serveur. */
+    @Test
+    fun call() {
+        show()
+        tells("""{"on":"lounge","ready":true,"address":"${FakeEngine.LOUNGE}"}""")
+        rule.runOnIdle { store.party(); store.call("aa11") }
+        until { store.now.inCall }
+        together()
+        tells("""{"on":"call_news","what":"rings","identity":"aa11","name":"Camille"}""")
+        rule.onNodeWithText("Ça sonne…").assertExists()
+        picture("23-appel")
+        rule.runOnIdle { store.says("""{"ClientJoined":{"id":2,"nickname":"Camille","channel":1,"identity":"aa11"}}""") }
+        org.junit.Assert.assertTrue(store.now.callSince > 0 && store.now.dials.isEmpty())
+        picture("24-en-appel")
+        rule.onNodeWithContentDescription("Raccrocher").performClick()
+        rule.waitForIdle()
+        org.junit.Assert.assertEquals("Les-Copains#K7QF2M9XTB", store.now.address)
+        // Un appel n'est pas un serveur : il ne s'ajoute pas à ma liste.
+        org.junit.Assert.assertEquals(3, store.now.account.servers.size)
+    }
+
+    @Test
+    fun ringing() {
+        show()
+        tells("""{"on":"call_in","identity":"aa11","name":"Camille"}""")
+        picture("25-sonnerie")
+        rule.runOnIdle { store.answer() }
+        until { store.now.inCall }
+        org.junit.Assert.assertNull(store.now.caller)
+        tells("""{"on":"call_in","identity":"aa11","name":"Camille"}""")
+        rule.onNodeWithContentDescription("Refuser").performClick()
+        until { engine.asked.any { it.first == "refuse" } }
+    }
+
+    /** Le cœur répond d'un autre fil. */
+    private fun until(done: () -> Boolean) {
+        repeat(100) {
+            rule.waitForIdle()
+            if (done()) return
+            Thread.sleep(20)
+        }
+        throw AssertionError("toujours pas")
     }
 
     /** Les images arrivent d'un autre fil : on leur laisse le temps. */

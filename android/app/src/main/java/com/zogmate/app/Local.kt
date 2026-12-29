@@ -13,6 +13,8 @@ data class Prefs(
     val awake: Boolean = false,
     val vibrate: Boolean = true,
     val batteryTold: Boolean = false,
+    /** Rester joignable quand l'app est fermée. */
+    val reachable: Boolean = false,
 )
 
 object Local {
@@ -23,7 +25,7 @@ object Local {
         file = context.getSharedPreferences("telephone", Context.MODE_PRIVATE)
         prefs.value = Prefs(
             file.getString("theme", "auto") ?: "auto", file.getBoolean("preview", true), file.getBoolean("awake", false),
-            file.getBoolean("vibrate", true), file.getBoolean("batteryTold", false),
+            file.getBoolean("vibrate", true), file.getBoolean("batteryTold", false), file.getBoolean("reachable", false),
         )
     }
 
@@ -31,6 +33,6 @@ object Local {
         val p = change(prefs.value)
         prefs.value = p
         file.edit().putString("theme", p.theme).putBoolean("preview", p.preview).putBoolean("awake", p.awake)
-            .putBoolean("vibrate", p.vibrate).putBoolean("batteryTold", p.batteryTold).apply()
+            .putBoolean("vibrate", p.vibrate).putBoolean("batteryTold", p.batteryTold).putBoolean("reachable", p.reachable).apply()
     }
 }

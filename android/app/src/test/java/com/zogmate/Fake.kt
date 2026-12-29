@@ -32,6 +32,8 @@ class FakeEngine(account: String = "{}") : Engine {
             "account" -> doc
             "patch" -> JsonObject(doc + args.jsonObject).also { doc = it }
             "connect" -> JsonPrimitive(++link)
+            "call" -> buildJsonObject { put("join", LOUNGE) }
+            "answer" -> JsonPrimitive("appel:aa11@10.0.0.2:9986")
             "expand", "plain" -> args.jsonObject["text"] ?: JsonNull
             "blocks" -> buildJsonArray { addJsonObject { put("kind", "text"); put("text", args.jsonObject["text"].text()) } }
             else -> JsonNull
@@ -54,6 +56,7 @@ class FakeEngine(account: String = "{}") : Engine {
     fun sent(kind: String) = synchronized(asked) { asked.filter { it.first == "send" }.mapNotNull { (it.second as? JsonObject)?.get(kind) } }
 
     companion object {
+        const val LOUNGE = "127.0.0.1:9986"
         const val ME = "7a1b2c3d4e5f60718293a4b5c6d7e8f9"
     }
 }

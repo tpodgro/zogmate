@@ -19,7 +19,9 @@ import androidx.core.content.ContextCompat
 import com.zogmate.App
 import com.zogmate.MainActivity
 import com.zogmate.R
+import com.zogmate.app.Caller
 import com.zogmate.app.Local
+import com.zogmate.app.State
 import com.zogmate.app.Phase
 import com.zogmate.app.Shell
 import com.zogmate.app.Show
@@ -44,6 +46,7 @@ private const val PRESENCE = "presence"
 class Phone(private val app: App) : Shell {
     private val notes = NotificationManagerCompat.from(app)
     private var shown = 0
+    private val ringer = Ringer(app)
     override val visible get() = shown > 0
 
     init {
@@ -53,10 +56,12 @@ class Phone(private val app: App) : Shell {
                 shown++
                 app.store.looked()
                 app.store.retryNow()
+                app.store.looking()
             }
 
             override fun onActivityStopped(activity: Activity) {
                 shown--
+                app.store.looking()
             }
 
             override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
@@ -72,13 +77,15 @@ class Phone(private val app: App) : Shell {
         fun channel(id: String, name: String, importance: Int, silent: Boolean = false) =
             NotificationChannel(id, name, importance).apply {
                 if (silent) setSound(null, null)
-                if (id == VOICE) setShowBadge(false)
+                if (id == VOICE || id == REACH) setShowBadge(false)
             }
         // En vocal, l'app joue déjà ses propres sons : ces notifications n'en ajoutent pas.
         app.getSystemService(NotificationManager::class.java).createNotificationChannels(
             listOf(
                 channel(VOICE, tr("Vocal en cours"), NotificationManager.IMPORTANCE_LOW, silent = true),
                 channel(TALK, tr("Messages et tags"), NotificationManager.IMPORTANCE_HIGH, silent = true),
+                channel(CALLS, tr("Appels de tes amis"), NotificationManager.IMPORTANCE_HIGH, silent = true),
+                channel(REACH, tr("Rester joignable"), NotificationManager.IMPORTANCE_MIN, silent = true),
                 channel(FRIENDS, tr("Demandes d'ami"), NotificationManager.IMPORTANCE_DEFAULT),
                 channel(PRESENCE, tr("Arrivées, départs et partages"), NotificationManager.IMPORTANCE_LOW, silent = true),
             ),
@@ -93,6 +100,12 @@ class Phone(private val app: App) : Shell {
                 .distinctUntilChanged().collect {
                     if (store.now.phase != Phase.Off) post(VOICE_NOTE, voiceNote())
                 }
+        }
+        store.scope.launch {
+            Local.prefs.map { it.reachable }.distinctUntilChanged().collect {
+                ReachService.follow(app)
+                store.looking()
+            }
         }
     }
 
@@ -115,8 +128,28 @@ class Phone(private val app: App) : Shell {
         runCatching { ContextCompat.startForegroundService(app, intent) }
     }
 
+    override fun ringing(caller: Caller?) {
+        if (caller == null) {
+            ringer.stop()
+            return notes.cancel(CALL_NOTE)
+        }
+        ringer.ring()
+        // Devant l'app, l'écran d'appel suffit.
+        if (!visible) post(CALL_NOTE, callNote(app, caller))
+    }
+
+    override fun waiting(on: Boolean) = if (on) ringer.await() else ringer.quiet()
+
+    override fun near(on: Boolean) = app.sound.near(on)
+
     override fun hide() {
         VoiceService.self?.hide()
+    }
+
+    private fun others(s: State): String {
+        val me = s.server?.me
+        val here = s.server?.people?.values.orEmpty().filter { it.id != me }.map { it.nickname }
+        return here.ifEmpty { s.account.friends.filter { it.identity in s.dials }.map { it.name } }.joinToString()
     }
 
     private fun open(chat: String?): PendingIntent {
@@ -142,8 +175,8 @@ class Phone(private val app: App) : Shell {
         NotificationCompat.Builder(app, VOICE)
             .setSmallIcon(R.drawable.flamme)
             .setColor(0xffff502b.toInt())
-            .setContentTitle(place?.takeIf { s.phase == Phase.Online } ?: "Zogmate")
-            .setContentText(text)
+            .setContentTitle(if (s.inCall) tr("Appel en cours") else place?.takeIf { s.phase == Phase.Online } ?: "Zogmate")
+            .setContentText(if (s.inCall) others(s) else text)
             .setContentIntent(open(null))
             .setOngoing(true).setSilent(true).setOnlyAlertOnce(true).setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -151,7 +184,7 @@ class Phone(private val app: App) : Shell {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .addAction(0, if (s.micCut) tr("Rendre le micro") else tr("Couper le micro"), act(VoiceService.MIC))
             .addAction(0, if (s.soundCut) tr("Rendre le son") else tr("Couper le son"), act(VoiceService.SOUND))
-            .addAction(0, tr("Quitter"), act(VoiceService.LEAVE))
+            .addAction(0, if (s.inCall) tr("Raccrocher") else tr("Quitter"), act(VoiceService.LEAVE))
             .build()
     }
 
@@ -168,7 +201,7 @@ class Phone(private val app: App) : Shell {
         if (visible && (effect.chat == null || app.store.now.chat == effect.chat)) return
         val channel = when (effect.kind) {
             "message", "private", "mention", "poke", "micblocked", "micfreed" -> TALK
-            "request", "accepted" -> FRIENDS
+            "request", "accepted", "missed" -> FRIENDS
             else -> PRESENCE
         }
         // Dans l'app, seules les paroles qu'on ne voit pas s'annoncent.
@@ -180,7 +213,7 @@ class Phone(private val app: App) : Shell {
             .setContentTitle(if (hidden) "Zogmate" else effect.title)
             .setContentText(if (hidden) tr("Nouveau message") else effect.text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(if (hidden) tr("Nouveau message") else effect.text))
-            .setContentIntent(open(effect.chat))
+            .setContentIntent(open(effect.chat.takeIf { effect.kind != "missed" }))
             .setAutoCancel(true)
             .setGroup(channel)
             .setCategory(if (channel == TALK) NotificationCompat.CATEGORY_MESSAGE else NotificationCompat.CATEGORY_SOCIAL)
