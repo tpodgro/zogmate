@@ -184,6 +184,9 @@ async function pageOverview() {
     parts = [
       el('div', { className: 'chiffres-cles' }, key(o.accounts, 'Comptes Sparks', `${number(arrived)} en 30 jours`), key(o.active, 'Actifs cette semaine', 'Au moins un vocal récompensé'),
         key(o.held, 'Sparks en poche', 'Pas encore dépensés'), key(o.items, 'Objets débloqués', 'Par achat ou par cadeau')),
+      o.servers && card('Serveurs allumés', el('div', { className: 'chiffres-cles' }, key(o.servers.pc + o.servers.vps, 'En ce moment', 'Vus depuis moins de 11 minutes'),
+        key(o.servers.pc, 'Sur un PC', "Dans l'application, ou sous Windows et macOS"), key(o.servers.vps, 'Sur un VPS', 'Programme serveur sous Linux')),
+      el('p', { className: 'aide' }, "Seulement les serveurs à jour dont l'hébergeur n'a pas coupé le compte.")),
       card('Sparks gagnés en 30 jours', any ? chart(o.days) : el('p', { className: 'aide' }, "Personne n'a encore gagné de Sparks sur cette période.")),
       card('Avantages reçus par un code', o.tiers.length ? el('div', { className: 'rang' }, o.tiers.map(([t, n]) => el('span', { className: 'etat' }, `${TIERS[t]} : ${number(n)}`))) : el('p', { className: 'aide' }, "Aucun code n'a encore servi.")),
     ];
@@ -191,7 +194,7 @@ async function pageOverview() {
     if (e.code === 'signed_out') throw e;
     parts = [el('p', { className: 'carte erreur' }, e.message)];
   }
-  return [head("Vue d'ensemble", 'Seulement les personnes qui ont activé les Sparks. Zogmate ne compte pas les autres, ni les serveurs de chacun.'), ...parts, state];
+  return [head("Vue d'ensemble", 'Les comptes sont ceux des personnes qui ont activé les Sparks. Zogmate ne compte pas les autres.'), ...parts, state];
 }
 
 // --- Codes cadeaux
