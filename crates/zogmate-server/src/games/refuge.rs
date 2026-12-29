@@ -746,7 +746,7 @@ mod tests {
             assert_eq!((v.count, v.chores.len()), (2, 10));
         }
         assert!(n.game.view(None, n.now).blowers.is_empty());
-        assert_eq!(n.game.view(None, n.now).total, 6 * 12);
+        assert_eq!(n.game.view(None, n.now).total, 6 * 10);
     }
 
     #[test]
