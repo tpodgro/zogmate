@@ -4638,6 +4638,7 @@ impl App {
             Action::Leave => self.dialog = Dialog::ConfirmLeave,
             Action::Call(_) => {}
             Action::ShowFlame(identity, name) => self.show_flame(identity, name),
+            Action::GiveWish(identity, item) => self.give_wish(identity, item),
             Action::AskPoke(client) => {
                 self.dialog = Dialog::Poke {
                     client,
@@ -5508,6 +5509,8 @@ enum Action {
     AskPoke(ClientId),
     /// Montre la flamme de quelqu'un en grand : son identité, son pseudo.
     ShowFlame(String, String),
+    /// Offrir à quelqu'un un objet de sa liste d'envies : sa famille et son numéro.
+    GiveWish(String, (usize, u8)),
     /// Appelle un ami directement, ou l'invite dans l'appel en cours.
     Call(String),
     DeleteMessage(u64),

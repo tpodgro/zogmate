@@ -201,6 +201,8 @@ fn refusal(code: &str) -> &'static str {
         "too_late_for_sponsor" => {
             tr("Le code d'un parrain se donne dans la semaine qui suit ton arrivée.")
         }
+        "price_changed" => tr("La vitrine vient de changer : regarde le nouveau prix."),
+        "wishes_full" => tr("Ta liste d'envies est pleine : enlève d'abord un objet."),
         "they_own_it" => tr("Cette personne l'a déjà."),
         "no_account" => tr("Cette personne n'a pas activé ses Sparks."),
         "too_soon" => tr("Tu pourras envoyer des Sparks une semaine après ton arrivée."),
@@ -587,9 +589,114 @@ impl App {
             Trying::Item(slot, n) if self.owns(slot, n) => None,
             Trying::Item(slot, n) if slots::seasonal(slot, n) => Some(Cost::Season),
             Trying::Item(slot, n) => {
-                let price = slots::level(slot, n).and_then(rules::price);
+                let price = || slots::level(slot, n).and_then(rules::price);
+                let price = self.deal((slot as u8, n)).or_else(price);
                 price.map(Cost::Sparks)
             }
+        }
+    }
+
+    /// Les objets de la vitrine du jour et leur prix. Rien : le registre ne la connaît
+    /// pas, ou je refuse les Sparks.
+    pub(super) fn sparks_shop(&self) -> Option<&[(Item, u32)]> {
+        let state = self.sparks.state.as_ref();
+        let state = state.filter(|_| !self.settings.sparks_off)?;
+        Some(&state.shop.as_ref()?.items)
+    }
+
+    fn sparks_shop_day(&self) -> Option<u64> {
+        Some(self.sparks.state.as_ref()?.shop.as_ref()?.day)
+    }
+
+    /// Le prix d'un objet dans la vitrine du jour, s'il y est.
+    pub(super) fn deal(&self, item: Item) -> Option<u32> {
+        let shop = self.sparks_shop()?;
+        shop.iter().find(|(i, _)| *i == item).map(|(_, p)| *p)
+    }
+
+    /// La liste d'envies de quelqu'un : ce que cette version sait montrer.
+    pub(super) fn wishes(&self, identity: &str) -> Vec<(usize, u8)> {
+        let owned = if identity == self.my_identity {
+            self.sparks.owned.as_ref()
+        } else {
+            let view = self.view.as_ref();
+            view.and_then(|v| v.proofs.get(identity)).map(|(_, o)| o)
+        };
+        let wishes = owned.into_iter().flat_map(|o| &o.wishes);
+        wishes
+            .map(|(family, n)| (usize::from(*family), *n))
+            .filter(|(slot, n)| slots::level(*slot, *n).is_some())
+            .collect()
+    }
+
+    /// Une envie est dans la vitrine d'aujourd'hui : le dire une fois.
+    fn new_deals(&mut self) {
+        let Some(shop) = self.sparks.state.as_ref().and_then(|s| s.shop.as_ref()) else {
+            return;
+        };
+        if shop.day <= self.settings.sparks_shop_seen {
+            return;
+        }
+        let day = shop.day;
+        let mine = self.wishes(&self.my_identity);
+        let found = mine.into_iter().find_map(|(slot, n)| {
+            let price = self.deal((slot as u8, n))?;
+            Some((slot, n, price))
+        });
+        let Some((slot, n, price)) = found else {
+            return;
+        };
+        self.settings.sparks_shop_seen = day;
+        self.settings.save();
+        let name = tr(super::skin::item_name(slot, n));
+        let text = tf!(
+            "« {} », de ta liste d'envies, est dans la vitrine aujourd'hui : {} Sparks.",
+            name,
+            price
+        );
+        self.alert(Alert::new(Sound::Gift, 1u64, text).to(Go::Item(slot as u8)));
+    }
+
+    /// Sous l'atelier : mettre le dernier objet cliqué dans ma liste d'envies, ou l'en
+    /// sortir. Toujours là, comme « Offrir ».
+    pub(super) fn ui_wish(&mut self, ui: &mut egui::Ui) {
+        if self.sparks_shop().is_none() {
+            return;
+        }
+        let what = match self.profile.pointed {
+            Some(Trying::Item(slot, n)) => Some((slot, n)),
+            _ => None,
+        };
+        let on = what.is_some_and(|w| self.wishes(&self.my_identity).contains(&w));
+        let sold = |(slot, n): &(usize, u8)| {
+            matches!(
+                self.trying_price(Trying::Item(*slot, *n)),
+                Some(Cost::Sparks(_))
+            )
+        };
+        let what = what.filter(|w| on || sold(w));
+        let label = if on {
+            tr("Retirer de ma liste d'envies")
+        } else {
+            tr("Ajouter à ma liste d'envies")
+        };
+        ui.add_space(6.0);
+        let button = Btn::plain(label).icon(icons::STAR).small().wide();
+        let r = button.enabled(what.is_some() && !self.sparks.busy).ui(ui);
+        let Some((slot, n)) = what else {
+            r.on_hover_text(tr(
+                "Clique d'abord sur un objet que tu n'as pas et qui coûte des Sparks.",
+            ));
+            return;
+        };
+        let hint = tr(
+            "Les personnes de ton serveur la voient sur ton profil et peuvent t'offrir un objet.",
+        );
+        if r.on_hover_text(hint).clicked() {
+            self.click_sparks(Action::Wish {
+                item: (slot as u8, n),
+                on: !on,
+            });
         }
     }
 
@@ -784,6 +891,8 @@ impl App {
         let clicked = matches!(
             action,
             Action::Buy(_)
+                | Action::Deal { .. }
+                | Action::Wish { .. }
                 | Action::Pack(_)
                 | Action::Redeem(_)
                 | Action::Sponsor(_)
@@ -827,7 +936,10 @@ impl App {
                 } else if code == "network"
                     && matches!(
                         action,
-                        Action::Send { .. } | Action::Gift { .. } | Action::GiftPack { .. }
+                        Action::Send { .. }
+                            | Action::Gift { .. }
+                            | Action::GiftPack { .. }
+                            | Action::Deal { to: Some(_), .. }
                     )
                 {
                     // Le don est peut-être parti : le solde le dira.
@@ -836,6 +948,9 @@ impl App {
                     self.ask_sparks(Action::Open);
                 } else if clicked || opening {
                     self.sparks.message = Some((refusal(&code).into(), true));
+                    if code == "price_changed" {
+                        self.ask_sparks(Action::Open);
+                    }
                 } else if matches!(action, Action::Rebuy { .. }) {
                     self.toast(refusal(&code), true);
                 }
@@ -892,7 +1007,9 @@ impl App {
                 self.sparks.message = Some((text, false));
                 self.sparks.send.amount.clear();
             }
-            Action::Gift { to, .. } | Action::GiftPack { to, .. } => {
+            Action::Gift { to, .. }
+            | Action::GiftPack { to, .. }
+            | Action::Deal { to: Some(to), .. } => {
                 let text = tf!("Ton cadeau est chez {}.", self.name_of(to));
                 self.sparks.message = Some((text, false));
                 self.sparks.giving = None;
@@ -909,6 +1026,12 @@ impl App {
         self.sparks.owned = Some(owned);
         self.sparks.state = Some(answer.state);
         self.sparks.fresh = true;
+        if let (Action::Wish { .. }, Some(shop)) = (&action, self.sparks_shop_day()) {
+            // Je viens de le choisir : je sais ce qu'il y a dans la vitrine.
+            self.settings.sparks_shop_seen = shop;
+            self.settings.save();
+        }
+        self.new_deals();
         if self.settings.sparks_receipt.as_ref() != Some(&answer.receipt) {
             self.settings.sparks_receipt = Some(answer.receipt);
             self.settings.save();
@@ -918,6 +1041,7 @@ impl App {
         // Acheté ou offert, un objet ne se porte pas tout seul : « Valider » le fait.
         let bought = match action {
             Action::Buy((family, _)) => usize::from(family) < slots::SLOTS.len(),
+            Action::Deal { to: None, .. } => true,
             Action::Pack(_) => true,
             _ => false,
         };
@@ -936,6 +1060,7 @@ impl App {
         self.settings.sparks_feedback_seen = 0;
         self.settings.sparks_season_seen = (0, 0);
         self.settings.sparks_medal_seen = 0;
+        self.settings.sparks_shop_seen = 0;
         self.settings.save();
         self.toast(tr("Ton compte Sparks est effacé."), false);
     }
@@ -1169,6 +1294,13 @@ impl App {
         let live = live();
         let trying = self.to_unlock();
         let trying = trying.and_then(|t| Some((t, self.trying_price(t)?)));
+        // Moins cher aujourd'hui : son prix de tous les jours.
+        let full = match trying {
+            Some((Trying::Item(slot, n), _)) if self.deal((slot as u8, n)).is_some() => {
+                slots::level(slot, n).and_then(rules::price)
+            }
+            _ => None,
+        };
         let coin = self.coin();
         let p = pal();
         let on = !self.settings.sparks_off;
@@ -1208,9 +1340,12 @@ impl App {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     let title = match (trying, balance) {
                         (Some((t, Cost::Season)), _) => tr(t.name()).to_string(),
-                        (Some((t, Cost::Sparks(price))), _) => {
-                            tf!("{} : {} Sparks", tr(t.name()), price)
-                        }
+                        (Some((t, Cost::Sparks(price))), _) => match full {
+                            Some(full) => {
+                                tf!("{} : {} Sparks au lieu de {}", tr(t.name()), price, full)
+                            }
+                            None => tf!("{} : {} Sparks", tr(t.name()), price),
+                        },
                         (None, Some(b)) if !veiled => tf!("{} Sparks", b),
                         (None, _) => "Sparks".to_string(),
                     };
@@ -1249,10 +1384,20 @@ impl App {
                 self.ui_sparks_message(ui);
             }
         });
-        if let (true, Some((trying, _))) = (buy, trying) {
-            match trying {
-                Trying::Item(slot, item) => self.click_sparks(Action::Buy((slot as u8, item))),
-                Trying::Pack(n) => self.buy_pack(n),
+        if let (true, Some((trying, cost))) = (buy, trying) {
+            match (trying, cost) {
+                // Jamais plus que le prix affiché, même si la vitrine vient de changer.
+                (Trying::Item(slot, n), Cost::Sparks(price)) if full.is_some() => {
+                    self.click_sparks(Action::Deal {
+                        item: (slot as u8, n),
+                        price,
+                        to: None,
+                    });
+                }
+                (Trying::Item(slot, item), _) => {
+                    self.click_sparks(Action::Buy((slot as u8, item)));
+                }
+                (Trying::Pack(n), _) => self.buy_pack(n),
             }
         }
         if let (true, Some((trying, _))) = (leave, trying) {
@@ -1856,6 +2001,7 @@ mod tests {
             all: false,
             items: vec![(1, 2), (1, 3), (3, 1)],
             since: None,
+            wishes: vec![],
         };
         assert_eq!(unseen(&all, 0, now, &owned), [(3, 1), (1, 3)]);
         assert_eq!(unseen(&all, 2, now, &owned), [(1, 3)]);
