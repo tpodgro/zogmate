@@ -1066,16 +1066,17 @@ const PAUSED: &str = "la partie est en pause";
 const AWAY: &str = "tu regardes la partie d'un autre canal : arrête d'abord de la regarder";
 
 impl Server {
-    /// Quelqu'un agit dans la partie de son canal.
+    /// Quelqu'un agit dans la partie qu'il a sous les yeux.
     pub fn game(&self, id: ClientId, act: Act) -> Res {
         let mut st = self.lock();
         let st = &mut *st;
         let c = st.clients.get(&id).ok_or("client inconnu")?;
-        // Sa table est celle d'ailleurs : rien de ce qu'il y touche ne vise son canal.
-        if c.watching.is_some() {
+        // Sa table est celle d'ailleurs : il peut s'y asseoir parmi les spectateurs, et
+        // rien de ce qu'il y touche ne vise son canal.
+        if c.watching.is_some() && !matches!(act, Act::Watch(_)) {
             return Err(AWAY.into());
         }
-        let channel = c.info.channel;
+        let channel = c.table_channel();
         let me = c.info.identity.clone();
         if let Act::Open(mut setup) = act {
             let ch = st.channels.get(&channel).ok_or("canal inconnu")?;
@@ -1560,6 +1561,7 @@ impl Server {
         if let Some(c) = st.clients.get_mut(&id) {
             c.watching = channel;
         }
+        Self::rise(&mut st, id);
         Self::send_game(&st, id);
         Ok(())
     }
@@ -1581,7 +1583,35 @@ impl Server {
             if let Some(c) = st.clients.get_mut(&id) {
                 c.watching = None;
             }
+            Self::rise(st, id);
             Self::send_game(st, id);
+        }
+    }
+
+    /// Lève quelqu'un des tribunes dont il n'a plus la partie sous les yeux : on ne
+    /// garde pas sa place en regardant ailleurs.
+    fn rise(st: &mut Inner, id: ClientId) {
+        let here = st.clients.get(&id).map(Client::table_channel);
+        let mut risen = vec![];
+        for (channel, g) in &mut st.games {
+            if here != Some(*channel) && g.watch(id, false) {
+                risen.push(*channel);
+            }
+        }
+        for channel in risen {
+            Self::send_stands(st, channel);
+        }
+    }
+
+    /// Renvoie les tribunes où quelqu'un est assis depuis un autre canal : qui le voit
+    /// dépend de l'accès à ce canal, qui vient de changer.
+    pub(super) fn refresh_stands(st: &Inner) {
+        for (channel, g) in &st.games {
+            let afar =
+                |id: &ClientId| (st.clients.get(id)).is_some_and(|c| c.info.channel != *channel);
+            if g.stands.iter().any(afar) {
+                Self::send_stands(st, *channel);
+            }
         }
     }
 
@@ -1625,16 +1655,18 @@ impl Server {
         Some(ServerMsg::Recess(g.recess(c.table_name())))
     }
 
-    /// Les spectateurs assis à la partie de ce canal.
-    fn stands_msg(st: &Inner, channel: ChannelId) -> ServerMsg {
-        let stands = st.games.get(&channel).map(|g| g.stands.clone());
-        ServerMsg::Stands(stands.unwrap_or_default())
+    /// Les spectateurs assis à la partie que `c` a sous les yeux. Ceux qui regardent
+    /// d'un canal qu'il ne voit pas n'y figurent pas.
+    fn stands_msg(st: &Inner, c: &Client) -> ServerMsg {
+        let met = |id: &ClientId| st.clients.get(id).is_some_and(|o| st.meets(c, o));
+        let stands = st.games.get(&c.table_channel()).map(|g| &g.stands);
+        let stands = stands.into_iter().flatten().copied().filter(met);
+        ServerMsg::Stands(stands.collect())
     }
 
     fn send_stands(st: &Inner, channel: ChannelId) {
-        let msg = Self::stands_msg(st, channel);
         for c in Self::players_in(st, channel).filter(|c| c.protocol >= V44) {
-            Self::send_to(c, &msg);
+            Self::send_to(c, &Self::stands_msg(st, c));
         }
     }
 
@@ -1769,7 +1801,7 @@ impl Server {
         };
         let mut out = Vec::from_iter(Self::recess_msg(st, c));
         if c.protocol >= V44 {
-            out.push(Self::stands_msg(st, c.table_channel()));
+            out.push(Self::stands_msg(st, c));
         }
         out.push(Self::table_msg(st, c));
         if let Some(g) = st.games.get(&c.table_channel())
@@ -1799,13 +1831,10 @@ impl Server {
         {
             c.watching = None;
         }
+        // Assis d'ici à la partie d'ailleurs, il le reste en changeant de canal.
+        Self::rise(st, id);
         let mut changed = vec![];
-        let mut risen = vec![];
         for (channel, g) in &mut st.games {
-            // Un spectateur ne garde pas sa place en changeant de canal.
-            if now != Some(*channel) && g.watch(id, false) {
-                risen.push(*channel);
-            }
             let Some(i) = g.seat_of(identity) else {
                 continue;
             };
@@ -1830,9 +1859,7 @@ impl Server {
             }
             changed.push(*channel);
         }
-        for channel in risen {
-            Self::send_stands(st, channel);
-        }
+        Self::refresh_stands(st);
         for channel in changed {
             Self::send_table(st, channel);
         }
