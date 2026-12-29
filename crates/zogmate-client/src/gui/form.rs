@@ -895,12 +895,15 @@ pub fn banner(ui: &mut egui::Ui, icon: &str, text: &str, action: &str) -> bool {
 
 /// Une étiquette discrète.
 pub fn tag(ui: &mut egui::Ui, text: &str, ink: Color32) {
-    let p = pal();
-    egui::Frame::new()
-        .fill(p.raised)
-        .corner_radius(12)
-        .inner_margin(egui::Margin::symmetric(10, 4))
-        .show(ui, |ui| ui.label(bold(text, 13.0).color(ink)));
+    // Mesurée d'abord : sans place au bout de la ligne, elle passe à la suivante.
+    let text = egui::WidgetText::from(bold(text, 13.0).color(ink));
+    let extend = Some(egui::TextWrapMode::Extend);
+    let laid = text.into_galley(ui, extend, f32::INFINITY, egui::TextStyle::Body);
+    let size = laid.size() + egui::vec2(20.0, 8.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 12.0, pal().raised);
+    p.galley(rect.min + egui::vec2(10.0, 4.0), laid, ink);
 }
 
 /// Un volet replié : les réglages dont on se passe presque toujours.

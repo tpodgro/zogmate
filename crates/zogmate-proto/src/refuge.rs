@@ -41,28 +41,94 @@ pub enum Voices {
     Always,
 }
 
+/// Les cartes. Le refuge est venu en premier ; les autres, avec le protocole 42.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Place {
+    #[default]
+    Refuge,
+    Lighthouse,
+    Station,
+}
+
+impl Place {
+    pub const ALL: [Self; 3] = [Self::Refuge, Self::Lighthouse, Self::Station];
+
+    /// Le nom de ses fichiers.
+    pub fn file(self) -> &'static str {
+        match self {
+            Self::Refuge => "refuge",
+            Self::Lighthouse => "phare",
+            Self::Station => "gare",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Sent", into = "Sent")]
 pub struct RefugeSetup {
+    pub place: Place,
     /// Souffleurs. Zéro : selon le nombre de joueurs.
     pub blowers: u8,
-    /// Corvées de chacun.
+    /// Corvées de chacun. Zéro : [`RefugeSetup::chores`].
     pub chores: u8,
     /// Secondes pour parler et voter.
     pub talk: u16,
-    /// Secondes entre deux souffles.
+    /// Secondes entre deux souffles. Zéro : selon le nombre de joueurs.
     pub breath: u8,
     pub voices: Voices,
     /// Dire si la personne chassée était un Souffleur.
     pub reveal: bool,
 }
 
+/// Ce qui voyage. Avant les cartes, il n'y avait que ces six valeurs : la carte se
+/// glisse au-dessus du nombre de Souffleurs, pour que les versions d'avant lisent
+/// toujours les parties du refuge.
+#[derive(Clone, Serialize, Deserialize)]
+struct Sent {
+    blowers: u8,
+    chores: u8,
+    talk: u16,
+    breath: u8,
+    voices: Voices,
+    reveal: bool,
+}
+
+impl From<Sent> for RefugeSetup {
+    fn from(s: Sent) -> Self {
+        let place = Place::ALL.get(usize::from(s.blowers >> 4));
+        Self {
+            place: place.copied().unwrap_or_default(),
+            blowers: s.blowers & 15,
+            chores: s.chores,
+            talk: s.talk,
+            breath: s.breath,
+            voices: s.voices,
+            reveal: s.reveal,
+        }
+    }
+}
+
+impl From<RefugeSetup> for Sent {
+    fn from(s: RefugeSetup) -> Self {
+        Self {
+            blowers: s.blowers & 15 | (s.place as u8) << 4,
+            chores: s.chores,
+            talk: s.talk,
+            breath: s.breath,
+            voices: s.voices,
+            reveal: s.reveal,
+        }
+    }
+}
+
 impl Default for RefugeSetup {
     fn default() -> Self {
         Self {
+            place: Place::Refuge,
             blowers: 0,
-            chores: 5,
+            chores: 0,
             talk: 90,
-            breath: 25,
+            breath: 0,
             voices: Voices::Near,
             reveal: true,
         }
@@ -72,17 +138,40 @@ impl Default for RefugeSetup {
 impl RefugeSetup {
     pub fn sanitize(&mut self) {
         self.blowers = self.blowers.min(3);
-        self.chores = self.chores.clamp(2, 9);
+        if self.chores > 0 {
+            self.chores = self.chores.clamp(2, 14);
+        }
         self.talk = self.talk.clamp(20, 300);
-        self.breath = self.breath.clamp(10, 60);
+        if self.breath > 0 {
+            self.breath = self.breath.clamp(10, 120);
+        }
+    }
+
+    /// Corvées de chacun. Elles se font tous en même temps : ce nombre dit combien
+    /// dure une nuit que rien n'interrompt.
+    pub fn chores_each(&self) -> u8 {
+        match self.chores {
+            0 => 10,
+            n => n,
+        }
+    }
+
+    /// Secondes entre deux souffles, pour ce nombre de joueurs. Moins il y a de
+    /// flammes, plus chaque souffle rapproche de la fin : ils sont plus rares.
+    pub fn breath_for(&self, players: usize) -> u8 {
+        match self.breath {
+            0 if players <= 6 => 75,
+            0 if players <= 8 => 60,
+            0 => 50,
+            n => n,
+        }
     }
 
     /// Souffleurs pour ce nombre de joueurs. Il reste toujours assez de flammes
     /// pour que la partie ne soit pas finie avant de commencer.
     pub fn blowers_for(&self, players: usize) -> usize {
         let wanted = match self.blowers {
-            0 if players >= 11 => 3,
-            0 if players >= 7 => 2,
+            0 if players >= 8 => 2,
             0 => 1,
             n => usize::from(n),
         };
@@ -121,6 +210,23 @@ pub enum RefugeAct {
     Hold(Option<u8>),
     /// J'entre dans cette cheminée, ou j'y passe ; `None` : j'en sors.
     Flue(Option<u8>),
+}
+
+/// Ce que le gérant déclenche en mode test, sans attendre ni être à côté.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RefugeTest {
+    /// Je deviens Souffleur, ou une flamme. Un robot prend le rôle que je laisse.
+    Blower(bool),
+    /// Plus rien à attendre avant de souffler ou de jouer un tour.
+    Ready,
+    Trick(Trick),
+    /// Je suis éteint, ou je reviens.
+    Out(bool),
+    /// Réunit tout le monde, comme la cloche.
+    Meet,
+    /// Passe à la suite : la fin des rôles, du vote ou du verdict.
+    Skip,
+    End(Ending),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -208,6 +314,23 @@ pub struct Steps {
 mod tests {
     use super::*;
 
+    /// Une partie au refuge se lit et s'écrit comme avant les cartes.
+    #[test]
+    fn the_place_travels_with_the_blowers() {
+        for place in Place::ALL {
+            let setup = RefugeSetup {
+                place,
+                blowers: 2,
+                ..Default::default()
+            };
+            let sent = postcard::to_stdvec(&setup).unwrap();
+            assert_eq!(sent.len(), 6);
+            assert_eq!(sent[0], 2 + 16 * place as u8);
+            let back: RefugeSetup = postcard::from_bytes(&sent).unwrap();
+            assert_eq!(back, setup);
+        }
+    }
+
     #[test]
     fn blowers_never_win_from_the_start() {
         for wanted in 0..=3 {
@@ -221,9 +344,6 @@ mod tests {
             }
         }
         let auto = RefugeSetup::default();
-        assert_eq!(
-            [4, 6, 7, 10, 11].map(|n| auto.blowers_for(n)),
-            [1, 1, 2, 2, 3]
-        );
+        assert_eq!([4, 7, 8, 12].map(|n| auto.blowers_for(n)), [1, 1, 2, 2]);
     }
 }

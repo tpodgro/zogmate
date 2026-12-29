@@ -49,7 +49,7 @@ fn trim(slot: &[f32]) -> Arc<[f32]> {
 }
 
 /// Décode un MP3 mono en échantillons à 48 kHz.
-fn decode(mp3: &'static [u8]) -> Option<Vec<f32>> {
+pub(crate) fn decode(mp3: &'static [u8]) -> Option<Vec<f32>> {
     let source = MediaSourceStream::new(Box::new(std::io::Cursor::new(mp3)), Default::default());
     let options = FormatOptions {
         enable_gapless: true,

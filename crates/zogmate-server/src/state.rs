@@ -271,6 +271,8 @@ const POKE_WINDOW: Duration = Duration::from_secs(60);
 const V40: u32 = 40;
 /// Protocole des bannissements d'un canal.
 const V41: u32 = 41;
+/// Les cartes de « Qui a soufflé ? », et le mode test des jeux.
+const V42: u32 = 42;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 

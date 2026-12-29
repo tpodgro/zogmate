@@ -2,10 +2,11 @@
 //! qu'on voyait et ce qu'on voit. `web/styles.js` fait la même chose, avec les mêmes
 //! noms, ceux de `assets/jeux/styles.json`.
 
+use std::cmp::Ordering;
 use zogmate_proto::games::{
     Card, DrawPhase, DrawView, Felt, HIDDEN, Move, PokerView, Stage, Status, Table,
 };
-use zogmate_proto::refuge::{RefugePhase, RefugeView};
+use zogmate_proto::refuge::{RefugePhase, RefugeView, Trick};
 
 /// Les dernières secondes s'entendent.
 const LAST: u32 = 5;
@@ -68,13 +69,22 @@ pub fn heard((before, then): Seen, (now, felt): Seen) -> Vec<&'static str> {
 fn refuge(before: Option<&RefugeView>, now: &RefugeView, me: Option<u8>, out: &mut Vec<&str>) {
     let mine = |all: &[u8]| me.is_some_and(|m| all.contains(&m));
     let Some(before) = before.filter(|b| b.phase == now.phase) else {
+        if now.phase == RefugePhase::Verdict {
+            // Un roulement, puis ce qu'on apprend.
+            out.push("verdict");
+        }
         out.extend(match now.phase {
             RefugePhase::Roles if mine(&now.blowers) => Some("souffleur"),
             RefugePhase::Roles => me.map(|_| "flamme"),
             RefugePhase::Night => None,
             RefugePhase::Meeting if now.found.is_some() => Some("cendres"),
             RefugePhase::Meeting => Some("cloche"),
-            RefugePhase::Verdict => Some("verdict"),
+            RefugePhase::Verdict => match (now.chased, now.was_blower) {
+                (None, _) => Some("personne"),
+                (_, Some(true)) => Some("demasque"),
+                (_, Some(false)) => Some("innocent"),
+                _ => None,
+            },
             RefugePhase::Over => Some(if won(now, me) { "victoire" } else { "fin" }),
         });
         return;
@@ -86,16 +96,25 @@ fn refuge(before: Option<&RefugeView>, now: &RefugeView, me: Option<u8>, out: &m
                 return;
             }
             // Mon délai repart : je viens de souffler quelqu'un.
-            if now.breath > before.breath + 1000 {
+            if mine(&before.blowers) && now.breath > before.breath + 1000 {
                 out.push("souffle");
             }
-            let done = |v: &RefugeView| v.chores.iter().filter(|c| c.1).count();
-            if done(now) > done(before) {
-                out.push("corvee");
+            if now.flue != before.flue {
+                out.push("conduit");
             }
+            // Une corvée finie s'entend déjà dans sa carte (`chores`).
             match (before.trouble, now.trouble) {
-                (None, Some(_)) => out.push("tempete"),
+                (None, Some(Trick::Storm)) => out.push("tempete"),
+                (None, Some(Trick::Gust)) => out.push("bourrasque"),
                 (Some(_), None) => out.push("rallume"),
+                (Some(Trick::Storm), Some(Trick::Storm)) => {
+                    let held = |v: &RefugeView| u8::from(v.held.0) + u8::from(v.held.1);
+                    match held(now).cmp(&held(before)) {
+                        Ordering::Greater => out.push("volet"),
+                        Ordering::Less => out.push("lache"),
+                        Ordering::Equal => {}
+                    }
+                }
                 _ => {}
             }
         }
@@ -295,7 +314,7 @@ mod tests {
         let (before, now) = (table(kind, me, before), table(kind, me, now));
         let out = heard((&before, &felt), (&now, &felt));
         for name in &out {
-            assert!(styles::of(kind).render(name).is_some(), "{name}");
+            assert!(styles::of(kind).has(name), "{name}");
         }
         assert!(heard((&now, &felt), (&now, &felt)).is_empty());
         out
@@ -364,7 +383,7 @@ mod tests {
 
     #[test]
     fn a_night_is_heard_by_each_side() {
-        use zogmate_proto::refuge::{Ending, Trick};
+        use zogmate_proto::refuge::Ending;
         let night = |phase| RefugeView {
             phase,
             blowers: vec![],
@@ -402,9 +421,25 @@ mod tests {
         let calm = night(RefugePhase::Night);
         let then = |change| of(0, &calm, &with(RefugePhase::Night, change));
         assert!(of(0, &roles, &calm).is_empty());
-        assert_eq!(then(&|v| v.chores[0].1 = true), ["corvee"]);
-        assert_eq!(then(&|v| v.breath = 25_000), ["souffle"]);
-        assert_eq!(then(&|v| v.trouble = Some(Trick::Gust)), ["tempete"]);
+        assert!(then(&|v| v.chores[0].1 = true).is_empty());
+        assert_eq!(then(&|v| v.flue = Some(2)), ["conduit"]);
+        let ready = with(RefugePhase::Night, &|v| v.blowers = vec![0]);
+        let spent = with(RefugePhase::Night, &|v| {
+            (v.blowers, v.breath) = (vec![0], 25_000)
+        });
+        assert_eq!(of(0, &ready, &spent), ["souffle"]);
+        // En mode test, devenir Souffleur ne souffle personne.
+        assert!(of(0, &calm, &spent).is_empty());
+        assert_eq!(then(&|v| v.trouble = Some(Trick::Gust)), ["bourrasque"]);
+        assert_eq!(then(&|v| v.trouble = Some(Trick::Storm)), ["tempete"]);
+        let storm = |held| {
+            with(RefugePhase::Night, &|v| {
+                (v.trouble, v.held) = (Some(Trick::Storm), held)
+            })
+        };
+        let (open, half) = (storm((false, false)), storm((true, false)));
+        assert_eq!(of(0, &open, &half), ["volet"]);
+        assert_eq!(of(0, &half, &open), ["lache"]);
         assert_eq!(then(&|v| v.gone = vec![0]), ["eteinte"]);
         assert!(then(&|v| v.gone = vec![1]).is_empty());
         let gust = with(RefugePhase::Night, &|v| v.trouble = Some(Trick::Gust));
@@ -415,7 +450,14 @@ mod tests {
         assert_eq!(of(0, &calm, &found), ["cendres"]);
         let voted = with(RefugePhase::Meeting, &|v| v.voted = vec![0]);
         assert_eq!(of(0, &meeting, &voted), ["vote"]);
-        assert_eq!(of(0, &meeting, &night(RefugePhase::Verdict)), ["verdict"]);
+        let said = |chased, was| {
+            let change = |v: &mut RefugeView| (v.chased, v.was_blower) = (chased, was);
+            of(0, &meeting, &with(RefugePhase::Verdict, &change))
+        };
+        assert_eq!(said(None, None), ["verdict", "personne"]);
+        assert_eq!(said(Some(1), Some(true)), ["verdict", "demasque"]);
+        assert_eq!(said(Some(1), Some(false)), ["verdict", "innocent"]);
+        assert_eq!(said(Some(1), None), ["verdict"]);
         let over = with(RefugePhase::Over, &|v| {
             (v.blowers, v.ending) = (vec![1], Some(Ending::Chased))
         });
@@ -476,6 +518,26 @@ mod tests {
         assert_eq!(heard((&room(), &felt), (&paid, &felt)), ["jetons"]);
     }
 
+    /// Les bruitages que le refuge et ses corvées jouent eux-mêmes.
+    #[test]
+    fn effects_of_the_refuge_exist() {
+        let sources = [
+            include_str!("refuge.rs"),
+            include_str!("chores.rs"),
+            include_str!("toys.rs"),
+        ]
+        .concat();
+        let said = sources.split("self.effects(&[\"").skip(1);
+        let said = said.chain(sources.split(".push(\"").skip(1));
+        let said = said.chain(sources.split("c.say(\"").skip(1));
+        let names: Vec<&str> = said.filter_map(|s| s.split('"').next()).collect();
+        assert!(names.len() >= 10, "{names:?}");
+        let scales = ["note1", "note6", "grelot5", "frotte3", "pose", "prend"];
+        for name in names.into_iter().chain(scales) {
+            assert!(styles::of(Kind::Refuge).has(name), "{name}");
+        }
+    }
+
     #[test]
     fn effects_played_by_hand_exist() {
         for name in [
@@ -489,7 +551,7 @@ mod tests {
             assert!(styles::of(Kind::Draw).render(name).is_some(), "{name}");
         }
         for kind in [Kind::Poker, Kind::Refuge] {
-            assert!(styles::of(kind).render("tic").is_some());
+            assert!(styles::of(kind).has("tic"));
         }
         for name in ["chrono", "presse", "urgence"] {
             assert!(styles::of(Kind::Poker).render(name).is_some(), "{name}");

@@ -123,6 +123,14 @@ fn turned(time: f64) -> f32 {
     1.0 + time.rem_euclid(4096.0) as f32
 }
 
+/// Le temps écoulé depuis l'image d'avant, en secondes, `most` au plus. egui ne le
+/// mesure que si l'image suivante est demandée tout de suite. Avec [`animate`], qui
+/// attend le bon moment, son `stable_dt` vaut toujours un soixantième de seconde :
+/// sur un écran à 144 Hz, tout irait plus de deux fois trop vite.
+pub fn dt(ctx: &egui::Context, most: f32) -> f32 {
+    ctx.input(|i| i.unstable_dt).clamp(0.0, most)
+}
+
 /// À appeler au début de chaque image.
 pub fn begin(ctx: &egui::Context) {
     FRAME.set(Some((ctx.input(|i| i.time), Instant::now())));
@@ -230,6 +238,30 @@ mod tests {
                     assert!((0.94..1.06).contains(&gap), "{hertz} {every:?} {gap}");
                 }
             }
+        }
+    }
+
+    /// Une seconde dure une seconde, quel que soit l'écran : sinon on court trop vite
+    /// au refuge, et le serveur ramène sans cesse en arrière.
+    #[test]
+    fn a_second_lasts_a_second_on_every_screen() {
+        for hertz in [30.0, 60.0, 144.0, 240.0] {
+            let ctx = egui::Context::default();
+            let mut sum = 0.0;
+            for n in 0..=hertz as u32 {
+                let raw = egui::RawInput {
+                    time: Some(5.0 + f64::from(n) / hertz),
+                    ..Default::default()
+                };
+                let _ = ctx.run(raw, |ctx| {
+                    begin(ctx);
+                    animate(ctx, LIVELY);
+                    if n > 0 {
+                        sum += dt(ctx, 0.1);
+                    }
+                });
+            }
+            assert!((sum - 1.0).abs() < 0.01, "{hertz} Hz : {sum}");
         }
     }
 

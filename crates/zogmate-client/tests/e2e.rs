@@ -5784,7 +5784,7 @@ fn drawing(t: &Table) -> Option<&games::DrawView> {
 /// cloche, et tous le chassent.
 #[test]
 fn a_blower_is_chased() {
-    use zogmate_proto::refuge::{Ending, RefugeAct, RefugePhase, RefugeView, SPEED, Spot};
+    use zogmate_proto::refuge::{Ending, Place, RefugeAct, RefugePhase, RefugeView, SPEED, Spot};
     use zogmate_server::games::chart::{chart, far, pack, unpack};
     fn night(t: &Table) -> Option<&RefugeView> {
         match &t.stage {
@@ -5821,7 +5821,7 @@ fn a_blower_is_chased() {
         Event::Server(ServerMsg::Steps(s)) => Some((s.me, s.leap)),
         _ => None,
     });
-    let (mut at, bell) = (unpack(me), chart().bell);
+    let (mut at, bell) = (unpack(me), chart(Place::Refuge).bell);
     for _ in 0..200 {
         if far(at, bell) < 1.0 {
             break;
@@ -5829,7 +5829,7 @@ fn a_blower_is_chased() {
         std::thread::sleep(Duration::from_millis(50));
         let k = SPEED * 0.05 / far(at, bell);
         let by = ((bell.0 - at.0) * k, (bell.1 - at.1) * k);
-        at = chart().slide(at, by);
+        at = chart(Place::Refuge).slide(at, by);
         play(ana, Act::Refuge(RefugeAct::Walk { at: pack(at), leap }));
     }
     // La nuit, une réaction trahirait qui est là.
@@ -5850,6 +5850,48 @@ fn a_blower_is_chased() {
     });
     assert_eq!(end.ending, Some(Ending::Chased));
     assert_eq!(end.blowers, [blower as u8]);
+}
+
+/// Le mode test : seul avec des robots, le gérant déclenche ce qu'il veut voir. Une
+/// personne qui arrive prend la place d'un robot, et sans robot rien ne se déclenche.
+#[test]
+fn the_host_tries_a_night_alone() {
+    use zogmate_proto::games::Test;
+    use zogmate_proto::refuge::{Ending, RefugePhase, RefugeTest, RefugeView, Trick};
+    let srv = server("mode-test", |_| {});
+    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    let robots = |t: &Table| t.seats.iter().filter(|s| s.robot()).count();
+    let test = |what| play(&ana, Act::Test(Test::Refuge(what)));
+    let night = |what: &str, want: &dyn Fn(&RefugeView) -> bool| {
+        table(&ana, what, |t| match &t.stage {
+            Stage::Refuge(r) if want(r) => Some(()),
+            _ => None,
+        })
+    };
+    play(&ana, Act::Open(Setup::new(games::Kind::Refuge)));
+    table(&bob, "table", |t| (t.seats.len() == 1).then_some(()));
+    play(&bob, Act::Test(Test::Robots(3)));
+    assert!(refusal(&bob).contains("gère"));
+    play(&ana, Act::Test(Test::Robots(11)));
+    table(&ana, "des robots", |t| (robots(t) == 11).then_some(()));
+    play(&bob, Act::Join);
+    table(&ana, "Bob arrive", |t| {
+        (robots(t) == 10 && t.seats.len() == 12).then_some(())
+    });
+    play(&bob, Act::Leave);
+    table(&ana, "Bob part", |t| (t.seats.len() == 11).then_some(()));
+    play(&ana, Act::Start);
+    night("les rôles", &|r| r.phase == RefugePhase::Roles);
+    test(RefugeTest::Skip);
+    night("la nuit", &|r| r.phase == RefugePhase::Night);
+    test(RefugeTest::Blower(true));
+    night("Souffleur", &|r| r.blowers.contains(&0));
+    test(RefugeTest::Trick(Trick::Storm));
+    night("la tempête", &|r| r.trouble == Some(Trick::Storm));
+    test(RefugeTest::Meet);
+    night("la réunion", &|r| r.phase == RefugePhase::Meeting);
+    test(RefugeTest::End(Ending::Chores));
+    night("la fin", &|r| r.ending == Some(Ending::Chores));
 }
 
 /// Un dessin à deviner, du salon au mot trouvé. Le mot ne va qu'à qui le sait.

@@ -21,7 +21,7 @@ use zogmate_proto::games::{
     self, Act, Brief, DrawPhase, DrawSetup, Felt, House, Kind, MAX_STAKE, MAX_WORDS, Move,
     PokerSetup, Rebuy, Said, Seat, Setup, Stage, Status, Table,
 };
-use zogmate_proto::refuge::{RefugePhase, RefugeSetup, Voices};
+use zogmate_proto::refuge::{Place, RefugePhase, RefugeSetup, Voices};
 use zogmate_proto::{ClientMsg, ServerMsg};
 use zogmate_registre::pots::Fate;
 use zogmate_registre::signed::Action;
@@ -109,6 +109,9 @@ pub struct Play {
     pub(super) halt: recess::Halt,
     /// Le serveur connaît la pause (protocole 39).
     pub(super) knows_pause: bool,
+    /// Le serveur connaît le mode test (protocole 42), et ses choix sont ouverts.
+    pub(super) knows_tests: bool,
+    pub(super) drill: bool,
     /// Le canal que j'administre, si c'est le mien.
     manages: Option<zogmate_proto::ChannelId>,
 }
@@ -222,7 +225,11 @@ impl Seats<'_> {
         let seat = self.all.get(i)?;
         let voice = self.voices.get(seat.identity.as_str()).copied();
         let who = (self.view.clients.values()).find(|c| c.identity == seat.identity);
-        let mood = who.map_or(Mood::Away, |c| lobby::mood_of(c, asleep, voice.is_some()));
+        let mood = match who {
+            Some(c) => lobby::mood_of(c, asleep, voice.is_some()),
+            None if seat.robot() && !asleep => Mood::Calm,
+            None => Mood::Away,
+        };
         let form = look::form_of(&seat.name, self.view.face(&seat.identity));
         let color = look::badge_color(&seat.name, self.view.look(&seat.identity));
         Some((form, color, mood, voice.unwrap_or(0.0)))
@@ -235,6 +242,7 @@ impl Seats<'_> {
         let who = (self.view.clients.values()).find(|c| c.identity == seat.identity);
         let mood = match who {
             Some(c) => lobby::mood_of(c, asleep, voice.is_some()),
+            None if seat.robot() && !asleep => Mood::Calm,
             None => Mood::Away,
         };
         let face = self.view.face(&seat.identity);
@@ -296,17 +304,17 @@ fn pitch(kind: Kind) -> &'static str {
         Kind::Poker => {
             tr("Texas hold'em, en tournoi ou en cashgame. Gratuit, ou en misant des Sparks.")
         }
-        Kind::Refuge => tr(
-            "Une nuit au refuge. Un Souffleur se cache parmi les flammes et les éteint : démasquez-le.",
-        ),
+        Kind::Refuge => {
+            tr("Un Souffleur se cache parmi les flammes et les éteint, une à une : démasquez-le.")
+        }
     }
 }
 
 /// Le dessin de chaque jeu, sur sa carte et en haut de sa salle d'attente.
-fn art(p: &egui::Painter, rect: Rect, kind: Kind) {
+fn art(p: &egui::Painter, rect: Rect, kind: Kind, place: Place) {
     match kind {
         Kind::Poker => poker::art(p, rect),
-        Kind::Refuge => refuge::art(p, rect),
+        Kind::Refuge => refuge::art(p, rect, place),
         Kind::Draw => {
             let p = &p.with_clip_rect(rect.intersect(p.clip_rect()));
             let dark = pal().dark;
@@ -503,7 +511,7 @@ impl App {
     }
 
     /// Voit-on la partie en ce moment ? On n'entend ses bruitages que devant elle.
-    fn at_table(&self) -> bool {
+    pub(super) fn at_table(&self) -> bool {
         self.game_shown() && self.lobby_open()
     }
 
@@ -748,7 +756,14 @@ impl App {
             }
         });
         if let Some(kind) = chosen {
-            self.act(Act::Open(Setup::new(kind)));
+            let mut setup = Setup::new(kind);
+            // Un serveur plus ancien prendrait « Auto » pour le minimum.
+            if let Setup::Refuge(r) = &mut setup
+                && self.view.as_ref().is_some_and(|v| v.protocol < 42)
+            {
+                (r.chores, r.breath) = (9, 60);
+            }
+            self.act(Act::Open(setup));
         }
         self.play.choosing = open && chosen.is_none() && self.view.is_some();
     }
@@ -818,6 +833,8 @@ impl App {
                 ..(*table).clone()
             }));
             self.play.knows_pause = v.protocol >= 39;
+            self.play.knows_tests = v.protocol >= 42;
+            self.play.night.set_place(refuge::place_of(&table.setup));
             self.ui_strip(ui, &table, v);
             let room = ui.available_rect_before_wrap();
             let paused = self.play.halt.on();
@@ -827,7 +844,11 @@ impl App {
                 Stage::Draw(d) => self.ui_sketch(ui, d, &seats),
                 Stage::Poker(p) => self.ui_poker(ui, p, &seats, &table),
                 Stage::Over(order) => self.ui_over(ui, &table, order, &seats),
-                Stage::Refuge(r) => self.ui_refuge(ui, &table, r, &seats),
+                Stage::Refuge(r) => {
+                    let room = self.ui_drill(ui, room, &table, &seats);
+                    let inside = egui::UiBuilder::new().id_salt("refuge").max_rect(room);
+                    self.ui_refuge(&mut ui.new_child(inside), &table, r, &seats);
+                }
             }
             self.play.cheers.show(ui, room, &seats);
             if kind_of_poker(&table) {
@@ -927,6 +948,9 @@ impl App {
             }
         }
         if self.ui_pause_button(&mut row, t) {
+            tools += 1.0;
+        }
+        if self.ui_drill_button(&mut row, t) {
             tools += 1.0;
         }
         if t.me.is_some() && cheers::allowed(v) && cheers::fair(t) {
@@ -1095,7 +1119,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = 10.0;
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 150.0), egui::Sense::hover());
-            art(ui.painter(), rect, kind);
+            art(ui.painter(), rect, kind, refuge::place_of(&t.setup));
             form::note(ui, pitch(kind));
             self.ui_chairs(ui, t, seats, host);
             self.ui_ready(ui, t, seats, host);
@@ -1109,7 +1133,7 @@ impl App {
                 ui_summary(ui, t, self.play.felt.house);
             }
             if kind == Kind::Refuge {
-                refuge::ui_rules(ui);
+                refuge::ui_rules(ui, refuge::place_of(&t.setup));
             }
             ui.add_space(16.0);
         });
@@ -1311,6 +1335,7 @@ impl App {
         } else if stake > 0 && missing > 0 {
             form::note(ui, tr("On commence quand chacun a déposé sa mise."));
         }
+        self.ui_crew(ui, t);
     }
 
     fn ui_draw_setup(&mut self, ui: &mut egui::Ui, d: DrawSetup) {
@@ -1492,6 +1517,11 @@ impl App {
     fn ui_refuge_setup(&mut self, ui: &mut egui::Ui, s: RefugeSetup, t: &Table) {
         let mut new = s.clone();
         form::group(ui, tr("Réglages"), |ui| {
+            // Un serveur d'avant les cartes ne connaît que le refuge.
+            if self.play.knows_tests {
+                let places = Place::ALL.map(|p| (p, refuge::place_name(p).to_string()));
+                pills(ui, tr("Carte"), "", &mut new.place, &places);
+            }
             let voices = [
                 (Voices::Near, tr("De près")),
                 (Voices::Meetings, tr("Aux réunions")),
@@ -1507,11 +1537,20 @@ impl App {
             });
             let hint = tr("Jamais plus d'un pour trois flammes");
             pills(ui, tr("Souffleurs"), hint, &mut new.blowers, &blowers);
-            let chores = [3u8, 5, 7].map(|n| (n, n.to_string()));
-            pills(ui, tr("Corvées par flamme"), "", &mut new.chores, &chores);
+            // Ce que donne « Auto » pour cette table.
+            let auto = RefugeSetup::default();
+            let chores = [0u8, 5, 8].map(|n| match n {
+                0 => (n, tf!("Auto ({})", auto.chores_each())),
+                n => (n, n.to_string()),
+            });
+            let hint = tr("Plus il y en a, plus la partie dure");
+            pills(ui, tr("Corvées par flamme"), hint, &mut new.chores, &chores);
             let talk = [45u16, 90, 150].map(|n| (n, format!("{n} s")));
             pills(ui, tr("Temps pour voter"), "", &mut new.talk, &talk);
-            let breath = [15u8, 25, 40].map(|n| (n, format!("{n} s")));
+            let breath = [0u8, 25, 40, 90].map(|n| match n {
+                0 => (n, tf!("Auto ({} s)", auto.breath_for(t.seats.len().max(4)))),
+                n => (n, format!("{n} s")),
+            });
             pills(ui, tr("Entre deux souffles"), "", &mut new.breath, &breath);
             let hint = tr("Après un vote, dit si la personne chassée soufflait");
             form::toggle(ui, &mut new.reveal, tr("Révéler les rôles"), hint);
@@ -1806,7 +1845,7 @@ fn choice_card(ui: &mut egui::Ui, kind: Kind, width: f32) -> bool {
     let fill = if r.has_focus() { p.raised } else { p.panel };
     blaze::body(ui, &r, (rect, 22.0), (fill, p.raised));
     let top = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(width - 16.0, 140.0));
-    art(ui.painter(), top, kind);
+    art(ui.painter(), top, kind, Place::default());
     let at = pos2(rect.left() + 18.0, top.bottom() + 24.0);
     let left = egui::Align2::LEFT_CENTER;
     ui.painter()
@@ -1819,7 +1858,7 @@ fn choice_card(ui: &mut egui::Ui, kind: Kind, width: f32) -> bool {
 }
 
 /// Un réglage à choisir en pastilles, sous son nom.
-fn pills<T: PartialEq + Clone>(
+pub(super) fn pills<T: PartialEq + Clone>(
     ui: &mut egui::Ui,
     label: &str,
     hint: &str,
@@ -1899,10 +1938,11 @@ fn ui_summary(ui: &mut egui::Ui, t: &Table, house: House) {
                 Voices::Meetings => tr("Voix aux réunions"),
                 Voices::Always => tr("Voix toujours ouvertes"),
             };
+            tags.push(refuge::place_name(s.place).to_string());
             tags.push(voices.to_string());
             let blowers = s.blowers_for(t.seats.len().max(4));
             tags.push(tf!("Souffleurs : {}", blowers));
-            tags.push(tf!("{} corvées chacun", s.chores));
+            tags.push(tf!("{} corvées chacun", s.chores_each()));
             tags.push(tf!("{} s pour voter", s.talk));
         }
     }
