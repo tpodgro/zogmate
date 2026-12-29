@@ -55,7 +55,8 @@ private fun groupName(i: Int) = listOf(
 )[i]
 
 @Composable
-fun EmojiSheet(close: () -> Unit, pick: (String) -> Unit) {
+fun EmojiSheet(close: () -> Unit, gif: ((java.io.File) -> Unit)? = null, pick: (String) -> Unit) {
+    var gifs by remember { mutableStateOf(false) }
     val store = LocalStore.current
     val context = LocalContext.current
     val all by produceState(emptyList<Emoji>()) { value = withContext(Dispatchers.IO) { read(context) } }
@@ -70,6 +71,11 @@ fun EmojiSheet(close: () -> Unit, pick: (String) -> Unit) {
         }
     }
     Sheet(close) {
+        if (gif != null) Choice(listOf(false to tr("Émojis"), true to "GIF"), gifs, Modifier.padding(bottom = 10.dp)) { gifs = it }
+        if (gifs && gif != null) {
+            GifPage(gif)
+            return@Sheet
+        }
         Field(text, { text = it }, hint = tr("Chercher un émoji"), icon = Icon.Search)
         if (text.isBlank()) Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.SpaceBetween) {
             if (recent.isNotEmpty()) RoundButton(Icon.Recent, tr("Récents"), { group = -1 }, tint = if (group < 0) pal.strong else pal.dim, back = if (group < 0) pal.raised else pal.panel, size = 38.dp)

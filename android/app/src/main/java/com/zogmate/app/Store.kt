@@ -80,7 +80,7 @@ interface Shell {
  * Tout l'état de l'app et tout ce qu'on peut y faire. On n'y touche que du fil de
  * l'écran ; le cœur travaille sur le sien, dans l'ordre des demandes.
  */
-class Store(private val engine: Engine, val shell: Shell, private val files: File) {
+class Store(private val engine: Engine, val shell: Shell, private val files: File, private val vault: Pair<File, Lock>? = null) {
     private val own = MutableStateFlow(State())
     val state: StateFlow<State> = own.asStateFlow()
     val now get() = own.value
@@ -109,6 +109,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     private var returning: String? = null
     private var ending: Job? = null
 
+    val book = Book()
     val games = com.zogmate.game.Dealer(this) { change -> set(change) }
     fun tellCore(name: String, args: JsonObjectBuilder.() -> Unit) = tell(name, args)
     fun tellCore(name: String, args: JsonElement) = tell(name, args)
@@ -156,6 +157,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     fun sendRaw(kind: String, value: JsonElement) = tell("send", JsonObject(mapOf(kind to value)))
 
     fun started() {
+        vault?.let { (dir, lock) -> book.load(dir, lock, ::received) }
         val me = engine.call("identity").jsonObject
         val account = read(engine.call("account"))
         set {
@@ -177,6 +179,12 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         scope.launch { state.map { it.inCall }.distinctUntilChanged().collect { shell.near(it) } }
         sync()
         scope.launch { checkUpdate() }
+        scope.launch {
+            while (true) {
+                delay(60_000)
+                drop(book.tick())
+            }
+        }
     }
 
     /** Fait ceci dès que le cœur a démarré. */
@@ -499,11 +507,13 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             pokes = a.acceptPokes,
         )
         if (games.hears(msg)) return
+        if (msg is JsonObject && "KeepPrivate" in msg) return heardKept(msg["KeepPrivate"]!!.jsonObject)
         stage(msg, before)
         val (server, effects) = Reducer(before, watching).run(msg)
         set { it.copy(server = server) }
         if (first) welcomed(before.me != 0L)
         else after(before, server)
+        keep(msg, before)
         if (now.inCall) company()
         effects.forEach(::act)
     }
@@ -629,6 +639,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             is Effect.Found -> foundMessage(e.message)
             is Effect.Rejected -> Unit
             Effect.Described -> {
+                openKept()
                 presentMyself()
                 purse.prove()
             }
@@ -946,6 +957,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     }
 
     fun closeDm(key: String) {
+        now.server?.dms?.find { it.key == key }?.let { book.close(it.identity, true) }
         server { s -> s.copy(dms = s.dms.filter { it.key != key }, unread = s.unread - key) }
         if (now.chat == key) set { it.copy(chat = null) }
     }
@@ -956,6 +968,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             if (s.dms.any { it.key == key }) s
             else s.copy(dms = s.dms.filter { it.identity != p.identity } + Dm(key, p.nickname, p.identity))
         }
+        book.close(p.identity, false)
+        server { book.restore(it, p.identity) }
         openChat(key)
     }
 
@@ -992,7 +1006,17 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     }
 
     fun edit(id: Long, text: String) = send("EditMessage") { put("id", id); put("text", text.trim()) }
-    fun delete(id: Long) = send("DeleteMessage") { put("id", id) }
+
+    /** Supprime un message. Un privé gardé l'est chez moi et chez l'autre. */
+    fun delete(id: Long) {
+        val other = book.delete(id) ?: return send("DeleteMessage") { put("id", id) }
+        drop(setOf(id))
+        val there = now.server?.people?.values?.filter { it.identity == other }.orEmpty()
+        there.forEach(::announceKept)
+        // Absent, il l'apprendra en revenant ; le serveur efface tout de suite ce qu'il en a encore.
+        if (there.isEmpty()) send("KeepPrivate") { put("client", 0); put("days", 0); put("forget", json.encodeToJsonElement(listOf(id))) }
+    }
+
     fun pin(id: Long, on: Boolean) = send("PinMessage") { put("id", id); put("pinned", on) }
     fun vote(id: Long, choices: List<Int>) = send("Vote") { put("id", id); put("choices", json.encodeToJsonElement(choices)) }
 
@@ -1086,22 +1110,110 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         }
     }
 
+    // --- Messages privés gardés ---------------------------------------------------------------
+
+    private fun drop(ids: Set<Long>) {
+        if (ids.isNotEmpty()) server { Reducer(it, Watching()).drop(ids) }
+    }
+
+    private fun showKept() = server { it.copy(kept = if (book.on) book.kept() else null) }
+
+    /** Le serveur a fini de se décrire : je retrouve mes conversations, et je dis à chacun ce que je veux garder. */
+    private fun openKept() {
+        val s = now.server ?: return
+        // Un appel direct ouvre un salon jetable : rien n'y est gardé.
+        book.enter(if (s.protocol >= 24 && !now.inCall) s.tag else "")
+        server { book.opened().fold(it) { all, who -> book.restore(all, who) } }
+        showKept()
+        s.people.values.forEach(::announceKept)
+        book.missing().forEach { f -> fetchFile(f) {} }
+    }
+
+    private fun announceKept(p: Person) {
+        if (p.id == now.server?.me) return
+        val (days, forget) = book.announce(p.identity) ?: return
+        send("KeepPrivate") { put("client", p.id); put("days", days); put("forget", json.encodeToJsonElement(forget)) }
+    }
+
+    private fun heardKept(o: JsonObject) {
+        val s = now.server ?: return
+        val p = s.people[o["from"].long()] ?: return
+        val days = o["days"].long()?.toInt() ?: 0
+        if (s.protocol >= 24 && !now.inCall && s.tag.isNotEmpty() && book.place != s.tag) openKept()
+        if (!book.on || p.identity.isEmpty() || p.identity == s.identity) return
+        val (before, gone) = book.heard(p, days, (o["forget"] as? JsonArray).orEmpty().mapNotNullTo(HashSet()) { it.long() })
+        showKept()
+        val kept = now.server?.kept?.get(p.identity)
+        val mine = kept?.mine ?: 0
+        val text = when {
+            before == days || (days == 0 && mine == 0) -> null
+            days == 0 -> tr("{} ne veut plus garder vos messages : ils sont effacés des deux côtés", p.nickname)
+            mine == 0 -> tr("{} propose de sauvegarder vos messages privés {}. Rien n'est gardé sans ton accord.", p.nickname, days(days))
+            else -> tr("Vos messages privés avec {} sont sauvegardés {}", p.nickname, days(kept!!.days))
+        }
+        if (text != null) {
+            if (s.dms.any { it.key == "d${p.id}" }) server { it.note("d${p.id}", text) } else toast(text, long = true)
+        }
+        drop(gone)
+    }
+
+    /** Combien de temps je veux garder mes messages avec cette personne. */
+    fun chooseKept(dm: Dm, days: Int) {
+        if (!book.on || dm.identity.isEmpty()) return
+        val gone = book.choose(dm.identity, dm.name, days)
+        showKept()
+        drop(gone)
+        now.server?.people?.values?.find { it.identity == dm.identity }?.let(::announceKept)
+    }
+
+    /** Ce que cet évènement change à ce qui est gardé. */
+    private fun keep(msg: JsonElement, before: Server) {
+        val s = now.server ?: return
+        val o = msg as? JsonObject ?: return
+        o["Extras"]?.let { if (book.on && book.place != s.tag) openKept() }
+        o["ClientJoined"]?.let { p -> s.people[(p as? JsonObject)?.get("id").long()]?.let(::announceKept) }
+        o["ClientLeft"]?.let { p -> (p as? JsonObject)?.get("id").long()?.let(book::left) }
+        o["MessageDeleted"]?.let { p -> (p as? JsonObject)?.get("id").long()?.let(book::remove) }
+        o["MessageEdited"]?.let { p -> (p as? JsonObject)?.let { e -> book.edit(e["id"].long() ?: return, e["text"].text() ?: "") } }
+        o["Chat"]?.let { c ->
+            val m = json.decodeFromJsonElement<Message>(c)
+            val key = s.keyOf(m)
+            val dm = s.dms.find { it.key == key } ?: return
+            val other = key.drop(1).toLong()
+            if (book.save(other, dm.identity, m.from == s.me, m, s.marks[m.id])) m.file?.takeIf { it.isImage }?.let { fetchFile(it) {} }
+            if (before.dms.none { it.identity == dm.identity }) {
+                book.close(dm.identity, false)
+                server { book.restore(it, dm.identity) }
+            }
+        }
+    }
+
     // --- Fichiers ---------------------------------------------------------------------------
 
     private val wanted = mutableMapOf<String, MutableList<(File) -> Unit>>()
 
     /** Télécharge un fichier du serveur, puis en fait quelque chose. */
     fun fetchFile(file: FileInfo, then: (File) -> Unit) {
-        val dest = File(files, "recus/${file.id.filter { it.isLetterOrDigit() }.take(40)}/${safeName(file.name)}")
+        val dest = received(file)
         if (dest.length() == file.size && file.size > 0) return then(dest)
         val waiting = wanted.getOrPut(file.id) { mutableListOf() }
         waiting += then
         if (waiting.size > 1) return
-        dest.parentFile?.mkdirs()
-        tell("download") { put("file", json.encodeToJsonElement(file)); put("dest", dest.path) }
+        scope.launch {
+            // Une image gardée sort du coffre ; sa copie s'efface au prochain lancement.
+            val mine = withContext(Dispatchers.IO) {
+                dest.parentFile?.mkdirs()
+                book.image(file.id)?.let { dest.writeBytes(it) } != null
+            }
+            if (mine) saved(file.id, file.name, dest.path)
+            else tell("download") { put("file", json.encodeToJsonElement(file)); put("dest", dest.path) }
+        }
     }
 
+    private fun received(file: FileInfo) = File(files, "recus/${file.id.filter { it.isLetterOrDigit() }.take(40)}/${safeName(file.name)}")
+
     private fun saved(id: String, name: String, path: String) {
+        book.shelve(id, File(path))
         wanted.remove(id)?.forEach { it(File(path)) } ?: toast(tr("« {} » enregistré.", name))
     }
 

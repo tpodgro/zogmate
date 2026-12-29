@@ -1,5 +1,6 @@
 package com.zogmate.ui
 
+import androidx.compose.runtime.DisposableEffect
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -97,6 +98,7 @@ fun ChatScreen(state: State, voices: Voices, s: Server, key: String, wide: Boole
     val names = remember(s.people) { s.people.values.map { it.nickname }.distinct().sorted() }
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
         ChatHead(state, voices, s, key, wide, { person = it }) { page = it }
+        KeepOffer(s, key) { page = "keep" }
         Messages(
             state, s, key, lines, names, Modifier.weight(1f), { p -> person = p }, { picked = it }, { image = it },
             reply = { answering = it; editing = null },
@@ -112,7 +114,9 @@ fun ChatScreen(state: State, voices: Voices, s: Server, key: String, wide: Boole
         "pins" -> Pins(s, key, names) { page = "" }
         "find" -> FindSheet(state, s, key.takeIf { it.startsWith("c") }?.drop(1)?.toLong()) { page = "" }
         "poll" -> PollForm(s, key) { page = "" }
+        "keep" -> s.dms.find { it.key == key }?.let { KeepSheet(s, it) { page = "" } } ?: run { page = "" }
     }
+    DisposableEffect(key) { onDispose { Jukebox.stop() } }
 }
 
 @Composable
@@ -143,7 +147,12 @@ private fun ChatHead(state: State, voices: Voices, s: Server, key: String, wide:
             if (state.micCut) Icon.MicOff else Icon.Mic, if (state.micCut) tr("Rendre le micro") else tr("Couper le micro"), { store.cutMic() },
             back = if (state.micCut) pal.redSolid else Color.Transparent, tint = if (state.micCut) pal.red else if (voices.me) pal.accentText else pal.text,
         )
-        if (!key.startsWith("d")) RoundButton(Icon.More, tr("Plus"), { more = true })
+        val dm = s.dms.find { it.key == key }
+        if (dm == null) RoundButton(Icon.More, tr("Plus"), { more = true })
+        else if (s.kept != null && dm.identity.isNotEmpty()) {
+            val kept = (s.kept[dm.identity]?.days ?: 0) > 0
+            RoundButton(Icon.Recent, tr("Sauvegarder nos messages"), { open("keep") }, tint = if (kept) pal.accentText else pal.text)
+        }
     }
     if (more) Sheet({ more = false }) {
         SheetTitle(s.title(key))
@@ -155,6 +164,55 @@ private fun ChatHead(state: State, voices: Voices, s: Server, key: String, wide:
         Item(tr("Messages épinglés"), sub = if (pins == 0) tr("Aucun pour l'instant") else "", icon = Icon.Pin, onClick = { go("pins") }, after = { Count(pins, hot = false) })
         if (s.protocol >= 20) Item(tr("Chercher dans les messages"), icon = Icon.Search, onClick = { go("find") })
         if (s.protocol >= 14 && s.mayAt(key, Right.CARDS)) Item(tr("Lancer un sondage"), icon = Icon.Poll, onClick = { go("poll") })
+    }
+}
+
+/** L'autre propose de garder nos messages, et je n'ai pas encore répondu. */
+@Composable
+private fun KeepOffer(s: Server, key: String, open: () -> Unit) {
+    val dm = s.dms.find { it.key == key } ?: return
+    val k = s.kept?.get(dm.identity) ?: return
+    if (k.mine > 0 || k.theirs == 0) return
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(Big).background(pal.raised).padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Glyph(Icon.Recent, size = 20.dp, tint = pal.accentText)
+        Txt(tr("{} propose de garder vos messages {}.", dm.name, days(k.theirs)), Modifier.weight(1f).padding(horizontal = 10.dp), Type.small)
+        Button(tr("Répondre"), open)
+    }
+}
+
+@Composable
+private fun KeepSheet(s: Server, dm: Dm, close: () -> Unit) {
+    val store = LocalStore.current
+    val k = s.kept?.get(dm.identity) ?: Kept(0, 0)
+    var sure by remember { mutableStateOf<Int?>(null) }
+    sure?.let { n ->
+        val lost = store.book.wouldErase(dm.identity, n)
+        return Confirm(
+            tr("Effacer ces messages ?"), tr("Messages effacés tout de suite, chez toi et chez {} : {}", dm.name, lost), tr("Effacer"), { sure = null },
+        ) { store.chooseKept(dm, n) }
+    }
+    Sheet(close) {
+        SheetTitle(
+            tr("Sauvegarder nos messages"),
+            when {
+                k.mine == 0 && k.theirs == 0 -> tr("Pour l'instant, rien n'est gardé.")
+                k.mine == 0 -> tr("{} propose {}.", dm.name, days(k.theirs))
+                k.theirs == 0 -> tr("En attente de l'accord de {}.", dm.name)
+                else -> tr("Vos messages sont gardés {}.", days(k.days))
+            },
+        )
+        for (n in com.zogmate.app.KEEP_CHOICES) Item(
+            if (n == 0) tr("Non") else days(n), icon = if (n == 0) Icon.Close else Icon.Recent,
+            onClick = { if (n != k.mine) { if (store.book.wouldErase(dm.identity, n) > 0) sure = n else store.chooseKept(dm, n) } },
+            after = { if (n == k.mine) Glyph(Icon.Check, tint = pal.accentText) },
+        )
+        Dim(
+            tr("Il faut votre accord à tous les deux, et la durée la plus courte s'applique. Les messages restent sur vos appareils, jamais sur le serveur. Ils y sont chiffrés, images comprises ; après 30 jours, les images sont réduites."),
+            Modifier.padding(horizontal = 8.dp, vertical = 10.dp), Type.small,
+        )
     }
 }
 
@@ -207,6 +265,7 @@ private fun Messages(
         }
     }
     Box(modifier.fillMaxWidth()) {
+        val banner = if (key == "s") s.banner else key.takeIf { it.startsWith("c") }?.let { s.extras[it.drop(1).toLong()]?.banner }
         if (shown.isEmpty()) Empty(
             tr("Rien ici pour l'instant"), if (s.closedWhy(key).isEmpty()) tr("Écris le premier message.") else "", Modifier.align(Alignment.Center),
         )
@@ -226,6 +285,8 @@ private fun Messages(
                     MessageRow(state, s, key, m, follows, flash == m.id, clock, names, person, { pick(m.id) }, image, { reply(m.id) })
                 }
             }
+            // Tout en haut du fil, au-dessus du plus vieux message.
+            if (banner != null && s.older[key] != true) item(key = "bannière") { BannerLink(banner, Modifier.padding(bottom = 10.dp)) }
         }
         AnimatedVisibility(away, Modifier.align(Alignment.BottomEnd).padding(14.dp)) {
             RoundButton(Icon.Next, tr("Aller au dernier message"), { scope.launch { list.scrollToItem(0) } }, Modifier.rotate90(), back = pal.raised, tint = pal.strong)
@@ -327,12 +388,14 @@ private fun Attachment(state: State, f: FileInfo, open: (FileInfo) -> Unit) {
         }
         return
     }
+    if (f.mime.startsWith("video/")) return VideoBox(state, f)
+    if (f.mime.startsWith("audio/")) return SoundBox(state, f)
     Row(
         Modifier.padding(vertical = 4.dp).widthIn(max = 380.dp).clip(Round).background(pal.raised)
             .clickable { store.fetchFile(f) { hands.openFile(it, f.mime) } }.padding(start = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Glyph(if (f.mime.startsWith("video/")) Icon.Movie else if (f.mime.startsWith("audio/")) Icon.Music else Icon.File)
+        Glyph(Icon.File)
         Column(Modifier.weight(1f, fill = false).padding(horizontal = 12.dp, vertical = 10.dp)) {
             Txt(f.name, style = Type.label, color = pal.strong, lines = 1)
             Dim(moving?.let { "${it.done * 100 / it.total.coerceAtLeast(1)} %" } ?: size(f.size), style = Type.tiny)
@@ -434,6 +497,7 @@ private val QUICK = listOf("👍", "❤️", "😂", "😮", "😢", "🔥")
 private fun MessageSheet(s: Server, key: String, m: Message, close: () -> Unit, edit: (Long) -> Unit, reply: (Long) -> Unit) {
     val store = LocalStore.current
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     var page by remember { mutableStateOf("") }
     val mine = m.from == s.me || (m.fromIdentity == s.identity && s.identity.isNotEmpty())
     val private = key.startsWith("d")
@@ -450,6 +514,12 @@ private fun MessageSheet(s: Server, key: String, m: Message, close: () -> Unit, 
         if (s.closedWhy(key).isEmpty()) Item(tr("Répondre"), icon = Icon.Reply, onClick = { reply(m.id); close() })
         if (m.text.isNotBlank()) Item(tr("Copier le texte"), icon = Icon.Copy, onClick = { clipboard.setText(AnnotatedString(store.plainText(m.text))); close() })
         if (!private && s.tag.isNotEmpty()) Item(tr("Copier le lien"), sub = tr("Collé dans un message, il cite celui-ci."), icon = Icon.Link, onClick = { clipboard.setText(AnnotatedString(linkTo(s, m.id))); close() })
+        m.file?.takeIf { it.mime == "image/gif" }?.let { f ->
+            Item(tr("Ajouter à mes GIF"), icon = Icon.Gif, onClick = {
+                store.fetchFile(f) { file -> store.toast(if (GifShelf.add(context.filesDir, file)) tr("GIF ajouté à ta collection.") else tr("Ce GIF n'a pas pu être ajouté.")) }
+                close()
+            })
+        }
         if (mine && m.text.isNotBlank() && s.cards[m.id] == null) Item(tr("Modifier"), icon = Icon.Edit, onClick = { edit(m.id); close() })
         val pinned = s.pins[key].orEmpty().any { it.id == m.id }
         if (!private && s.mayAt(key, Right.PIN)) Item(if (pinned) tr("Détacher") else tr("Épingler"), icon = if (pinned) Icon.PinOff else Icon.Pin, onClick = { store.pin(m.id, !pinned); close() })
@@ -606,7 +676,7 @@ private fun Composer(state: State, s: Server, key: String, names: List<String>, 
         }
     }
     when (page) {
-        "emoji" -> EmojiSheet({ page = "" }) { write(text + it); store.used(it) }
+        "emoji" -> EmojiSheet({ page = "" }, if (s.may(Right.UPLOAD) && editing == null) { f: File -> page = ""; store.sendFile(key, f.path, "") } else null) { write(text + it); store.used(it) }
         "add" -> Sheet({ page = "" }) {
             SheetTitle(tr("Ajouter à ton message"))
             if (s.may(Right.UPLOAD)) {

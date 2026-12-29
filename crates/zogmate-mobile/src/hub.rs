@@ -15,6 +15,7 @@ use zogmate_client::account::{self, Bundle};
 use zogmate_client::announcer::Announcer;
 use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::courier::{self, Courier, Desk};
+use zogmate_client::giphy;
 use zogmate_client::net;
 use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session, whisper};
@@ -504,6 +505,27 @@ impl Hub {
                         .collect();
                     self.controls.set_beds(&beds);
                 }
+            }
+            // Rien : il n'y a pas de clé pour chercher.
+            "gifs" => {
+                let own = lock(&self.account).json()["giphy_key"].clone();
+                let Some(key) = giphy::key(own.as_str().unwrap_or("")) else {
+                    return Ok(Value::Null);
+                };
+                let english = args["english"].as_bool() == Some(true);
+                let from = args["offset"].as_u64().unwrap_or(0) as usize;
+                let found = giphy::search(&key, &field(&args, "query")?, english, from)?;
+                let found = found.iter().map(|g| {
+                    json!({
+                        "id": g.id, "title": g.title, "preview": g.preview, "full": g.full,
+                        "ratio": f64::from(g.width) / f64::from(g.height),
+                    })
+                });
+                return Ok(found.collect());
+            }
+            "gif_fetch" => {
+                let bytes = giphy::fetch(&field(&args, "url")?, giphy::MAX_GIF)?;
+                std::fs::write(field(&args, "path")?, bytes).context("image non enregistrée")?;
             }
             "sparks_catalogue" => return Ok(purse::catalogue()),
             "sparks" => self.purse.ask(read(args)?)?,

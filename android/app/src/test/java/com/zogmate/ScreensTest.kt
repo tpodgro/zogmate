@@ -775,4 +775,71 @@ class ScreensTest {
         rule.runOnIdle { store.says("""{"Viewers":{"sharer":1,"viewers":[2]}}""") }
         settle()
     }
+
+    @Test
+    fun chat_media() {
+        val home = File(System.getProperty("java.io.tmpdir"), "zog-ecran").apply { deleteRecursively() }
+        engine = FakeEngine(ACCOUNT)
+        store = Store(engine, object : com.zogmate.app.Shell {}, File(home, "cache"), File(home, "prives") to FakeLock())
+        store.started()
+        rule.setContent { Root(store, Hands(ways = Ways(Way.Speaker, Way.entries), battery = {}), "sombre") }
+        rule.runOnIdle {
+            store.party()
+            fun file(id: Int, name: String, mime: String) =
+                store.says("""{"Chat":{"id":$id,"time":1767002000,"from":2,"from_name":"Léa","from_identity":"${id(1)}","target":{"Channel":1},"text":"","file":{"id":"${id(id)}","name":"$name","size":7340032,"mime":"$mime"}}}""")
+            file(90, "vacances.mp4", "video/mp4")
+            file(91, "chanson.mp3", "audio/mpeg")
+            store.openChat("c1")
+        }
+        settle()
+        picture("124-tchat-medias")
+        rule.onNodeWithContentDescription("Écouter chanson.mp3").performClick()
+        settle()
+        assertEquals("chanson.mp3", engine.asked.toList().last { it.first == "download" }.second.jsonObject["file"]!!.jsonObject["name"].text())
+        rule.onNodeWithContentDescription("Émojis", useUnmergedTree = true).performClick()
+        settle()
+        tap("GIF")
+        settle()
+        picture("125-gif-sans-cle")
+        rule.onNodeWithText("Créer une clé").assertExists()
+        rule.runOnIdle { store.openChat("d2") }
+    }
+
+    @Test
+    fun kept() {
+        val home = File(System.getProperty("java.io.tmpdir"), "zog-garde").apply { deleteRecursively() }
+        engine = FakeEngine(ACCOUNT)
+        store = Store(engine, object : com.zogmate.app.Shell {}, File(home, "cache"), File(home, "prives") to FakeLock())
+        store.started()
+        rule.setContent { Root(store, Hands(ways = Ways(Way.Speaker, Way.entries), battery = {}), "clair") }
+        rule.runOnIdle {
+            store.party()
+            store.openChat("d2")
+            store.says("""{"KeepPrivate":{"from":2,"days":30,"forget":[]}}""")
+        }
+        settle()
+        picture("126-garder-propose")
+        tap("Répondre")
+        settle()
+        tap("7 jours")
+        settle()
+        picture("127-garder")
+        val said = engine.sent("KeepPrivate").last().jsonObject
+        assertEquals(2 to 7, said["client"]!!.jsonPrimitive.int to said["days"]!!.jsonPrimitive.int)
+        rule.runOnIdle {
+            fun say(id: Int, from: Int, to: Int) =
+                store.says("""{"Chat":{"id":$id,"time":${System.currentTimeMillis() / 1000},"from":$from,"from_name":"x","from_identity":"${if (from == 1) FakeEngine.ME else id(1)}","target":{"Client":$to},"text":"gardé $id","file":null}}""")
+            say(200, 2, 1)
+            say(201, 1, 2)
+            // Une coupure : tout revient, sans doublon.
+            store.party()
+            assertEquals(1, store.now.server!!.dms.count { it.identity == id(1) })
+            val lines = store.now.server!!.chats.getValue("d2").mapNotNull { it.message?.id }
+            assertEquals(listOf(200L, 201L), lines.filter { it >= 200 })
+            store.delete(201)
+        }
+        settle()
+        assertEquals(listOf(201L), engine.sent("KeepPrivate").last().jsonObject["forget"]!!.jsonArray.map { it.jsonPrimitive.long })
+        assertEquals(emptyList<Any>(), engine.sent("DeleteMessage"))
+    }
 }

@@ -8,6 +8,20 @@ data class Dm(val key: String, val name: String, val identity: String)
 /** `until` : quand un message éphémère s'efface, en millisecondes (0 : il reste). */
 data class Mark(val until: Long, val sensitive: Boolean)
 
+/** Jours que j'ai choisis, et ceux que l'autre a choisis : la plus courte durée l'emporte. */
+data class Kept(val mine: Int, val theirs: Int) {
+    val days get() = minOf(mine, theirs)
+}
+
+fun days(n: Int): String = when (n) {
+    1 -> tr("1 jour")
+    365 -> tr("1 an")
+    else -> tr("{} jours", n)
+}
+
+/** Loin des numéros que le serveur distribue, et toujours le même pour une identité. */
+fun absentKey(identity: String): String = "d${0xF0000000L + (identity.hashCode() and 0xFFFFFF)}"
+
 data class Presence(val connected: Long, val idle: Long, val at: Long)
 
 data class SearchState(
@@ -108,8 +122,8 @@ data class Server(
     val twitch: Map<String, String> = emptyMap(),
     val twitchLive: Set<String> = emptySet(),
     val screenSizes: Map<Long, Int> = emptyMap(),
-    /** Ce que chacun accepte de garder de nos messages privés, en jours. */
-    val keeps: Map<Long, Int> = emptyMap(),
+    /** Ce qu'on garde des messages privés avec chacun, par identité. Rien : ce serveur ne sait pas en convenir. */
+    val kept: Map<String, Kept>? = null,
     /** Le port du client web, par où passent les bots. */
     val webPort: Int = 0,
     val movedBy: Pair<Long, String>? = null,

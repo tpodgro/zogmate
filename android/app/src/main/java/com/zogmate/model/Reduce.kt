@@ -335,7 +335,7 @@ class Reducer(private var s: Server, private val on: Watching) {
         )
         if (back) {
             val byIdentity = w.clients.associateBy { it.identity }
-            val names = old.dms.associate { it.key to (byIdentity[it.identity]?.let { p -> "d${p.id}" } ?: absent(it)) }
+            val names = old.dms.associate { it.key to (byIdentity[it.identity]?.let { p -> "d${p.id}" } ?: absentKey(it.identity)) }
             fun <T> follow(all: Map<String, T>) = all.mapKeys { (k, _) -> names[k] ?: k }
             s = s.copy(
                 chats = follow(old.chats), unread = follow(old.unread), mentioned = old.mentioned,
@@ -348,9 +348,6 @@ class Reducer(private var s: Server, private val on: Watching) {
         }
         people.values.filter { it.identity in on.friends }.forEach { effects.add(Effect.Seen(it)) }
     }
-
-    /** Loin des numéros que le serveur distribue, et toujours le même pour une identité. */
-    private fun absent(dm: Dm): String = "d${0xF0000000L + (dm.identity.hashCode() and 0xFFFFFF)}"
 
     private fun resume(p: Person) {
         val key = "d${p.id}"
@@ -466,6 +463,7 @@ class Reducer(private var s: Server, private val on: Watching) {
     private fun chat(m: Message) {
         val key = s.keyOf(m)
         val mine = m.from == s.me
+        if (m.id != 0L && s.chats[key].orEmpty().any { it.uid == m.id }) return
         if (key.startsWith("d")) {
             val id = key.drop(1).toLong()
             val p = s.people[id] ?: Person(id, m.fromName, identity = m.fromIdentity)

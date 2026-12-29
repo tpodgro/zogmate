@@ -1,5 +1,6 @@
 package com.zogmate
 
+import java.io.File
 import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
@@ -32,7 +33,7 @@ class App : Application() {
         Local.open(this)
         sound = Sound(this)
         phone = Phone(this)
-        store = Store(Core, phone, cacheDir)
+        store = Store(Core, phone, cacheDir, File(filesDir, "prives") to com.zogmate.app.PhoneLock)
         sound.onMic = { store.noMic(!it) }
         phone.watch(store)
         store.scope.launch {
