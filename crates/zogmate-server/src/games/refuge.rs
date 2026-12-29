@@ -6,7 +6,7 @@ use super::shuffle;
 use std::time::{Duration, Instant};
 use zogmate_proto::refuge::{
     BREATH, DIM_SIGHT, EARSHOT, Ending, GIRTH, KEEN_SIGHT, NOTICE, REACH, RefugeAct, RefugePhase,
-    RefugeSetup, RefugeView, SIGHT, SPEED, Spot, Steps, Trick, Voices,
+    RefugeSetup, RefugeTest, RefugeView, SIGHT, SPEED, Spot, Steps, Trick, Voices,
 };
 
 const ROLES: Duration = Duration::from_secs(7);
@@ -22,8 +22,9 @@ const FIRST_TRICK: Duration = Duration::from_secs(15);
 const CHORE: Duration = Duration::from_millis(1200);
 /// Ce que la connexion peut faire perdre, en cases : une position arrive en retard.
 const LAG: f32 = 0.7;
-/// Avance qu'on garde quand les pas arrivent par paquets.
-const STRIDE: f32 = 3.0;
+/// Avance qu'on garde quand les pas arrivent par paquets : une connexion qui se tait
+/// une seconde ne ramène personne en arrière.
+const STRIDE: f32 = 6.0;
 
 struct Flame {
     blower: bool,
@@ -70,7 +71,9 @@ fn millis(end: Instant, now: Instant) -> u32 {
 }
 
 impl Refuge {
-    pub fn new(setup: RefugeSetup, players: usize, now: Instant) -> Self {
+    pub fn new(mut setup: RefugeSetup, players: usize, now: Instant) -> Self {
+        setup.chores = setup.chores_each();
+        setup.breath = setup.breath_for(players);
         let count = setup.blowers_for(players);
         let mut order: Vec<usize> = (0..players).collect();
         shuffle(&mut order);
@@ -115,6 +118,10 @@ impl Refuge {
         }
     }
 
+    pub fn players(&self) -> usize {
+        self.flames.len()
+    }
+
     /// Un émoji vu de tous trahirait qui est là, ou qui est éteint : on ne réagit
     /// qu'en réunion, entre vivants, ou une fois la partie finie.
     pub fn may_cheer(&self, i: usize) -> bool {
@@ -151,7 +158,8 @@ impl Refuge {
         self.phase = RefugePhase::Night;
         self.until = None;
         self.trick = now + FIRST_TRICK;
-        let breath = Duration::from_secs(self.setup.breath.into()).min(Duration::from_secs(15));
+        // Au début comme après une réunion, chacun a le temps de s'éloigner.
+        let breath = Duration::from_secs(self.setup.breath.into());
         for f in &mut self.flames {
             f.ready = now + breath;
             f.vote = None;
@@ -497,6 +505,64 @@ impl Refuge {
         Ok(true)
     }
 
+    /// Le mode test : le gérant déclenche ce qu'il veut voir, sans attendre.
+    /// `robots` : les places qu'un robot tient.
+    pub fn test(&mut self, i: usize, what: RefugeTest, robots: &[bool], now: Instant) -> bool {
+        if self.over() || self.flames[i].left {
+            return false;
+        }
+        let night = self.phase == RefugePhase::Night;
+        match what {
+            RefugeTest::Blower(on) => {
+                if self.flames[i].blower == on {
+                    return false;
+                }
+                // On échange : le compte des Souffleurs reste le bon.
+                let other = (self.flames.iter().enumerate())
+                    .filter(|(n, f)| *n != i && robots.get(*n) == Some(&true) && f.blower == on)
+                    .max_by_key(|(_, f)| f.alive);
+                let Some((other, _)) = other else {
+                    return false;
+                };
+                self.flames[other].blower = !on;
+                self.flames[i].blower = on;
+                for n in [i, other] {
+                    self.flames[n].flue = None;
+                }
+                self.check();
+            }
+            RefugeTest::Ready => {
+                self.flames[i].ready = now;
+                self.trick = now;
+            }
+            RefugeTest::Trick(trick) if night && self.trouble.is_none() => {
+                self.trouble = Some(trick);
+                self.storm = now + STORM;
+            }
+            RefugeTest::Out(true) if night && self.flames[i].alive => {
+                let f = &mut self.flames[i];
+                (f.alive, f.holds, f.flue) = (false, None, None);
+                self.ashes.push((i, f.at));
+                self.check();
+            }
+            RefugeTest::Out(false) if night && !self.flames[i].alive => {
+                self.flames[i].alive = true;
+                self.ashes.retain(|(who, _)| *who != i);
+                self.told.retain(|who| usize::from(*who) != i);
+                // Un fantôme traverse les murs : il reprend corps près du feu.
+                let of = self.flames.len();
+                let f = &mut self.flames[i];
+                (f.at, f.leap) = (chart().ring(i, of), f.leap.wrapping_add(1));
+                (f.stride, f.walked) = (STRIDE, now);
+            }
+            RefugeTest::Meet if night => self.meet(i, None, now),
+            RefugeTest::Skip if self.until.is_some() => self.wait(now, Duration::ZERO),
+            RefugeTest::End(why) => self.end(why),
+            _ => return false,
+        }
+        true
+    }
+
     /// `listener` entend-il `speaker` ? `None` : quelqu'un du canal qui ne joue pas.
     pub fn hears(&self, listener: Option<usize>, speaker: Option<usize>) -> bool {
         let alive = |i: Option<usize>| i.map(|i| &self.flames[i]).filter(|f| f.alive);
@@ -659,7 +725,7 @@ mod tests {
             let b = self.blower();
             self.put(who, (25.0, 28.5));
             self.put(b, (25.8, 28.5));
-            self.pass(Duration::from_secs(60));
+            self.pass(Duration::from_secs(75));
             assert!(self.act(b, RefugeAct::Blow(who as u8)));
         }
     }
@@ -672,10 +738,10 @@ mod tests {
         for i in n.others() {
             let v = n.game.view(Some(i), n.now);
             assert!(v.blowers.is_empty() && v.breath == 0 && v.trick == 0);
-            assert_eq!((v.count, v.chores.len()), (2, 5));
+            assert_eq!((v.count, v.chores.len()), (2, 12));
         }
         assert!(n.game.view(None, n.now).blowers.is_empty());
-        assert_eq!(n.game.view(None, n.now).total, 6 * 5);
+        assert_eq!(n.game.view(None, n.now).total, 6 * 12);
     }
 
     #[test]
@@ -687,7 +753,7 @@ mod tests {
         n.put(b, (25.8, 28.5));
         // Trop tôt, puis de trop loin.
         assert!(!n.act(b, RefugeAct::Blow(victim as u8)));
-        n.pass(Duration::from_secs(16));
+        n.pass(Duration::from_secs(75));
         n.put(b, (29.5, 28.5));
         assert!(!n.act(b, RefugeAct::Blow(victim as u8)));
         n.put(b, (25.8, 28.5));

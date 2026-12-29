@@ -1,0 +1,169 @@
+//! Le mode test d'un jeu : des robots tiennent les places libres, et le gérant
+//! déclenche ce qu'il veut voir. Mêmes choix que la fin de `games.js`.
+
+use super::App;
+use super::form::{self, Btn};
+use super::games::{Seats, pills};
+use super::i18n::tr;
+use super::theme::{self, pal};
+use super::{icons, refuge};
+use eframe::egui::{self, Rect, vec2};
+use zogmate_proto::games::{Act, Stage, Table, Test};
+use zogmate_proto::refuge::{Ending, RefugePhase, RefugeTest, RefugeView, Trick};
+
+/// Les robots proposés d'un clic : assez pour une vraie partie.
+const CREW: u8 = 6;
+
+/// Combien de robots tiennent une place.
+fn robots(t: &Table) -> u8 {
+    t.seats.iter().filter(|s| s.robot()).count() as u8
+}
+
+impl App {
+    /// Seul dans la salle d'attente : des robots complètent la table.
+    pub(super) fn ui_crew(&mut self, ui: &mut egui::Ui, t: &Table) {
+        if !self.play.knows_tests || !t.setup.robots() {
+            return;
+        }
+        let now = robots(t);
+        if now == 0 && t.seats.len() < t.setup.least() {
+            let label = tr("Essayer seul, avec des robots");
+            if Btn::plain(label).icon(icons::TOOL).wide().show(ui) {
+                self.act(Act::Test(Test::Robots(CREW)));
+            }
+            return;
+        }
+        form::group(ui, tr("Mode test"), |ui| {
+            let mut new = now;
+            let mut choices = vec![0u8, 3, CREW, 11];
+            if !choices.contains(&now) {
+                choices.push(now);
+                choices.sort_unstable();
+            }
+            let choices: Vec<_> = choices.iter().map(|n| (*n, n.to_string())).collect();
+            let hint = tr(
+                "Ils tiennent les places libres. Pendant la partie, l'outil en haut de l'écran déclenche ce que tu veux voir.",
+            );
+            pills(ui, tr("Robots"), hint, &mut new, &choices);
+            if new != now {
+                self.act(Act::Test(Test::Robots(new)));
+            }
+        });
+    }
+
+    /// Le bouton du bandeau. Vrai s'il est là.
+    pub(super) fn ui_drill_button(&mut self, ui: &mut egui::Ui, t: &Table) -> bool {
+        if !self.may_drill(t) {
+            return false;
+        }
+        let on = self.play.drill;
+        let tip = tr("Mode test");
+        if icons::button_with(ui, icons::TOOL, tip, 40.0, None, on).clicked() {
+            self.play.drill = !on;
+        }
+        true
+    }
+
+    fn may_drill(&self, t: &Table) -> bool {
+        let runs = matches!(&t.stage, Stage::Refuge(r) if r.phase != RefugePhase::Over);
+        runs && self.play.knows_tests && self.my_identity == t.host && robots(t) > 0
+    }
+
+    /// Ce que le gérant déclenche, à côté du jeu. Rend la place qui reste au jeu :
+    /// rien n'en est caché.
+    pub(super) fn ui_drill(&self, ui: &mut egui::Ui, room: Rect, t: &Table, seats: &Seats) -> Rect {
+        let Stage::Refuge(v) = &t.stage else {
+            return room;
+        };
+        if !self.play.drill || !self.may_drill(t) {
+            return room;
+        }
+        // À l'étroit, dessous.
+        let (rest, side) = if room.width() < 560.0 {
+            room.split_top_bottom_at_fraction(0.64)
+        } else {
+            room.split_left_right_at_x(room.right() - 240.0)
+        };
+        ui.painter().rect_filled(side, 0.0, pal().panel);
+        let inside = side.shrink2(vec2(12.0, 8.0));
+        let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("mode-test").max_rect(inside));
+        let chosen = egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(&mut ui, |ui| choices(ui, t, v, seats))
+            .inner;
+        if let Some(what) = chosen {
+            self.act(Act::Test(what));
+        }
+        rest
+    }
+}
+
+fn choices(ui: &mut egui::Ui, t: &Table, v: &RefugeView, seats: &Seats) -> Option<Test> {
+    let mut out = None;
+    let mut line = |ui: &mut egui::Ui, title: &str, list: &[(&str, bool, Test)]| {
+        ui.add_space(4.0);
+        ui.label(theme::bold(title, 13.5).color(pal().dim));
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for (label, on, what) in list {
+                if Btn::plain(label).small().enabled(*on).show(ui) {
+                    out = Some(what.clone());
+                }
+            }
+        });
+        ui.add_space(4.0);
+    };
+    let does = Test::Refuge;
+    let night = v.phase == RefugePhase::Night;
+    if let Some(me) = seats.me.map(|m| m as u8) {
+        let blower = v.blowers.contains(&me);
+        let gone = v.gone.contains(&me);
+        let role = if blower {
+            tr("Devenir une flamme")
+        } else {
+            tr("Devenir Souffleur")
+        };
+        let life = if gone {
+            tr("Me rallumer")
+        } else {
+            tr("M'éteindre")
+        };
+        line(
+            ui,
+            tr("Toi"),
+            &[
+                (role, true, does(RefugeTest::Blower(!blower))),
+                (life, night, does(RefugeTest::Out(!gone))),
+                (tr("Souffle prêt"), blower, does(RefugeTest::Ready)),
+            ],
+        );
+    }
+    let calm = night && v.trouble.is_none();
+    line(
+        ui,
+        tr("Pendant la nuit"),
+        &[
+            (tr("Bourrasque"), calm, does(RefugeTest::Trick(Trick::Gust))),
+            (tr("Tempête"), calm, does(RefugeTest::Trick(Trick::Storm))),
+            (tr("Réunion"), night, does(RefugeTest::Meet)),
+            (tr("Passer à la suite"), !night, does(RefugeTest::Skip)),
+        ],
+    );
+    let still = t.seats.iter().any(|s| s.robot() && !s.here);
+    let label = if still {
+        tr("Relancer les robots")
+    } else {
+        tr("Arrêter les robots")
+    };
+    line(ui, tr("Robots"), &[(label, true, Test::Freeze(!still))]);
+    let ends = [
+        Ending::Chores,
+        Ending::Chased,
+        Ending::Outnumbered,
+        Ending::Storm,
+    ];
+    let ends = ends.map(|e| (refuge::ending(e), true, does(RefugeTest::End(e))));
+    line(ui, tr("Voir une fin"), &ends);
+    out
+}

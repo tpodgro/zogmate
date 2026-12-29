@@ -98,7 +98,9 @@ const SCENE_JS: &str = include_str!("../web/scene.js");
 const STYLES_JS: &str = concat!(
     "const GAME_STYLES = ",
     include_str!("../../../assets/jeux/styles.json"),
-    ";\n",
+    ";\nconst GAME_TAPES = { refuge: ",
+    include_str!("../../../assets/jeux/refuge-sons.json"),
+    "};\n",
     include_str!("../web/styles.js"),
 );
 const GAMES_JS: &str = include_str!("../web/games.js");
@@ -106,6 +108,7 @@ const POKER_JS: &str = include_str!("../web/poker.js");
 const CHEERS_JS: &str = include_str!("../web/cheers.js");
 const CHORES_JS: &str = include_str!("../web/chores.js");
 const REFUGE_JS: &str = include_str!("../web/refuge.js");
+const MURMUR_JS: &str = include_str!("../web/murmur.js");
 const WOLVES_JS: &str = include_str!("../web/wolves.js");
 const DECOR_JS: &str = include_str!("../web/decor.js");
 const KEEP_JS: &str = include_str!("../web/keep.js");
@@ -156,6 +159,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "cheers.js" => (JS, FRESH, CHEERS_JS.as_bytes()),
         "chores.js" => (JS, FRESH, CHORES_JS.as_bytes()),
         "refuge.js" => (JS, FRESH, REFUGE_JS.as_bytes()),
+        "murmur.js" => (JS, FRESH, MURMUR_JS.as_bytes()),
         "wolves.js" => (JS, FRESH, WOLVES_JS.as_bytes()),
         "decor.js" => (JS, FRESH, DECOR_JS.as_bytes()),
         "keep.js" => (JS, FRESH, KEEP_JS.as_bytes()),
@@ -193,6 +197,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
                     FRESH,
                     scenes::game(plan)?,
                 ),
+                Some(tape) if tape.ends_with(".mp3") => ("audio/mpeg", DAY, scenes::game(tape)?),
                 Some(image) => ("image/webp", DAY, scenes::game(image)?),
                 None => match name.strip_prefix("outils/") {
                     Some(tool) => ("image/webp", DAY, scenes::tool(tool)?),
@@ -939,7 +944,7 @@ mod tests {
         let mut missing = Vec::new();
         for source in [
             APP_JS, CHECK_JS, CLIP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS, MOTION_JS, GAMES_JS,
-            POKER_JS, CHEERS_JS, CHORES_JS, REFUGE_JS, WOLVES_JS,
+            POKER_JS, CHEERS_JS, CHORES_JS, REFUGE_JS, MURMUR_JS, WOLVES_JS,
         ] {
             let mut rest = source;
             while let Some(at) = rest.find("tr") {

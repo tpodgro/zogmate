@@ -4,6 +4,7 @@
 use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39, V43};
 use crate::games::holdem::{Holdem, Next};
 use crate::games::refuge::Refuge;
+use crate::games::robots::{self, Lodger};
 use crate::games::sketch::{self, Answer, Sketch};
 use crate::games::wolves::Wolves;
 use crate::store::random_hex;
@@ -11,8 +12,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use zogmate_proto::games::{
     Act, BALLOT, Ballot, Brief, CHEER_EVERY, CHEERS, CHIPS, DrawPhase, DrawView, Felt, HIDDEN,
-    Hand, House, Ink, Kind, MAX_GUESS, Move, Paused, PokerSetup, PokerView, Rebuy, Recess, Said,
-    Seat, Setup, Stage, Status, Table,
+    Hand, House, Ink, Kind, MAX_GUESS, Move, Paused, PokerSetup, PokerView, ROBOT, Rebuy, Recess,
+    Said, Seat, Setup, Stage, Status, Table, Test,
 };
 use zogmate_proto::refuge::RefugeAct;
 use zogmate_proto::{ClientId, ServerMsg, clean_message, rights, sparks};
@@ -59,11 +60,39 @@ struct Chair {
     stack: u32,
     /// Cashgame : il s'en va à la fin du coup.
     leaving: bool,
+    /// Une place du mode test, que personne ne tient.
+    robot: bool,
+    /// Ce robot ne bouge plus.
+    idle: bool,
 }
 
 impl Chair {
+    fn new(identity: String, name: String, client: Option<ClientId>) -> Self {
+        Self {
+            identity,
+            name,
+            client,
+            left: false,
+            since: None,
+            paid: false,
+            score: 0,
+            missed: 0,
+            entries: 0,
+            asked: None,
+            stack: 0,
+            leaving: false,
+            robot: false,
+            idle: false,
+        }
+    }
+
     fn here(&self) -> bool {
-        self.client.is_some() && !self.left
+        (self.client.is_some() || self.robot && !self.idle) && !self.left
+    }
+
+    /// Une vraie personne, qui est là.
+    fn person(&self) -> bool {
+        self.here() && !self.robot
     }
 }
 
@@ -129,6 +158,8 @@ pub(super) struct Game {
     closed: bool,
     host: String,
     chairs: Vec<Chair>,
+    /// Les robots de cette partie, à côté de leur place.
+    lodgers: Vec<(usize, Lodger)>,
     play: Play,
     /// Fin de ce qui se passe, et sa durée.
     until: Option<(Instant, Duration)>,
@@ -154,6 +185,7 @@ impl Game {
             closed: false,
             host: host.info.identity.clone(),
             chairs: vec![],
+            lodgers: vec![],
             play: Play::Waiting,
             until: None,
             hints: 0,
@@ -167,20 +199,9 @@ impl Game {
     }
 
     fn sit(&mut self, c: &Client) {
-        self.chairs.push(Chair {
-            identity: c.info.identity.clone(),
-            name: c.info.nickname.clone(),
-            client: Some(c.info.id),
-            left: false,
-            since: None,
-            paid: false,
-            score: 0,
-            missed: 0,
-            entries: 0,
-            asked: None,
-            stack: 0,
-            leaving: false,
-        });
+        let info = &c.info;
+        let chair = Chair::new(info.identity.clone(), info.nickname.clone(), Some(info.id));
+        self.chairs.push(chair);
         if let Play::Poker(p) = &mut self.play {
             p.table.sit(0);
         }
@@ -276,6 +297,8 @@ impl Game {
                 let night = Refuge::new(r.clone(), self.chairs.len(), Instant::now());
                 self.until = night.until;
                 self.play = Play::Refuge(Box::new(night));
+                let robots = self.chairs.iter().enumerate().filter(|(_, c)| c.robot);
+                self.lodgers = robots.map(|(i, _)| (i, Lodger::default())).collect();
             }
             Setup::Wolves(w) => {
                 let village = Wolves::new(w.clone(), self.chairs.len(), Instant::now());
@@ -313,6 +336,75 @@ impl Game {
         }));
         self.pace();
         Ok(())
+    }
+
+    // -- Mode test ---------------------------------------------------------
+
+    fn tested(&self) -> bool {
+        self.chairs.iter().any(|c| c.robot)
+    }
+
+    /// Le gérant règle son mode test.
+    fn test(&mut self, seat: Option<usize>, what: Test) -> Res {
+        match what {
+            Test::Robots(n) => {
+                if !self.waiting() {
+                    return Err(STARTED.into());
+                }
+                if !self.setup.robots() {
+                    return Err("les robots ne savent pas jouer à ce jeu".into());
+                }
+                let people = self.chairs.iter().filter(|c| !c.robot).count();
+                let room = self.setup.seats().saturating_sub(people);
+                let n = usize::from(n).min(room).min(robots::NAMES.len());
+                self.chairs.retain(|c| !c.robot);
+                for name in &robots::NAMES[..n] {
+                    let mut chair =
+                        Chair::new(format!("{ROBOT}{name}"), format!("🤖 {name}"), None);
+                    chair.robot = true;
+                    self.chairs.push(chair);
+                }
+            }
+            Test::Freeze(on) => {
+                for c in &mut self.chairs {
+                    c.idle = on && c.robot;
+                }
+            }
+            // Rien ne se force dans une partie entre personnes.
+            Test::Refuge(_) if !self.tested() => {
+                return Err("le mode test demande au moins un robot".into());
+            }
+            Test::Refuge(what) => {
+                let robots: Vec<bool> = self.chairs.iter().map(|c| c.robot).collect();
+                let now = self.now();
+                let Play::Refuge(r) = &mut self.play else {
+                    return Ok(());
+                };
+                r.test(seat.ok_or("tu ne joues pas")?, what, &robots, now);
+                self.until = r.until;
+            }
+        }
+        Ok(())
+    }
+
+    /// Chaque robot joue un instant. Vrai si la table a changé.
+    fn play_robots(&mut self, now: Instant) -> bool {
+        if self.rest.is_some() {
+            return false;
+        }
+        let mut changed = false;
+        match &mut self.play {
+            Play::Refuge(r) => {
+                for (i, robot) in &mut self.lodgers {
+                    if self.chairs[*i].here() && !r.over() {
+                        changed |= robot.play(r, *i, now);
+                    }
+                }
+                self.until = r.until;
+            }
+            Play::Waiting | Play::Draw(_) | Play::Poker(_) | Play::Over(_) => {}
+        }
+        changed
     }
 
     // -- Pause -------------------------------------------------------------
@@ -394,7 +486,7 @@ impl Game {
 
     /// Les voix pour, contre, et les joueurs présents.
     fn voices(&self, vote: &Vote) -> (usize, usize, usize) {
-        let here = || self.chairs.iter().filter(|c| c.here());
+        let here = || self.chairs.iter().filter(|c| c.person());
         let of = |yes| here().filter(move |c| vote.voices.get(&c.identity) == Some(&yes));
         (of(true).count(), of(false).count(), here().count())
     }
@@ -748,7 +840,7 @@ impl Game {
             let long = |s: Instant| s.elapsed() > Duration::from_secs(20);
             c.left || c.client.is_none() && c.since.is_none_or(long)
         });
-        if gone && let Some(next) = self.chairs.iter().find(|c| c.here()) {
+        if gone && let Some(next) = self.chairs.iter().find(|c| c.person()) {
             self.host = next.identity.clone();
         }
     }
@@ -758,7 +850,7 @@ impl Game {
         if self.closed {
             return true;
         }
-        let gone = |c: &Chair| c.left || c.since.is_some_and(|s| s.elapsed() > GRACE);
+        let gone = |c: &Chair| c.left || c.robot || c.since.is_some_and(|s| s.elapsed() > GRACE);
         self.chairs.iter().all(gone) || !self.running() && self.touched.elapsed() > FORGOTTEN
     }
 
@@ -972,7 +1064,8 @@ impl Server {
                 | Act::Guess(_)
                 | Act::Play(_)
                 | Act::Refuge(_)
-                | Act::Wolves(_) => return Err(PAUSED.into()),
+                | Act::Wolves(_)
+                | Act::Test(_) => return Err(PAUSED.into()),
                 _ => {}
             }
         }
@@ -1013,7 +1106,13 @@ impl Server {
                     let chair = &mut g.chairs[i];
                     (chair.left, chair.client, chair.since) = (false, Some(id), None);
                 } else if g.chairs.len() >= g.setup.seats() {
-                    return Err("la table est pleine".into());
+                    // Une personne passe avant un robot.
+                    let robot = g.chairs.iter().rposition(|c| c.robot);
+                    let Some(robot) = robot.filter(|_| g.waiting()) else {
+                        return Err("la table est pleine".into());
+                    };
+                    g.chairs.remove(robot);
+                    g.sit(c);
                 } else if matches!(g.play, Play::Over(_)) {
                     return Err("attends la prochaine partie".into());
                 } else {
@@ -1048,7 +1147,12 @@ impl Server {
                     return Err("il y a trop de joueurs pour ce jeu".into());
                 }
                 g.setup = setup;
+                if !g.setup.robots() {
+                    g.chairs.retain(|c| !c.robot);
+                }
             }
+            Act::Test(_) if !host => return Err(NOT_HOST.into()),
+            Act::Test(what) => g.test(seat, what)?,
             Act::House(mut house) => {
                 if !host {
                     return Err(NOT_HOST.into());
@@ -1080,7 +1184,11 @@ impl Server {
                 if g.running() {
                     return Err(STARTED.into());
                 }
+                for c in &mut g.chairs {
+                    c.idle = false;
+                }
                 g.chairs.retain(Chair::here);
+                g.lodgers.clear();
                 for c in &mut g.chairs {
                     (c.score, c.paid, c.entries) = (0, false, 0);
                 }
@@ -1390,7 +1498,7 @@ impl Server {
             channel: *channel,
             kind: g.setup.kind(),
             host: g.host.clone(),
-            players: g.chairs.iter().filter(|c| !c.left).count() as u8,
+            players: g.chairs.iter().filter(|c| !c.left && !c.robot).count() as u8,
             running: g.running(),
         };
         ServerMsg::Games(st.games.iter().map(brief).collect())
@@ -1409,10 +1517,24 @@ impl Server {
     /// Envoie à chacun ce qu'il voit bouger dans les refuges. Appelé souvent : un
     /// client en retard saute un tour, sans rien perdre.
     pub fn games_steps(&self) {
-        let st = self.lock();
+        let mut st = self.lock();
+        let st = &mut *st;
+        let now = Instant::now();
+        let mut changed = vec![];
+        for (channel, g) in &mut st.games {
+            if g.play_robots(now) {
+                changed.push(*channel);
+            }
+        }
+        for channel in &changed {
+            Self::send_table(st, *channel);
+        }
+        if !changed.is_empty() {
+            Self::send_games(st);
+        }
         for (channel, g) in &st.games {
             let Play::Refuge(r) = &g.play else { continue };
-            for c in Self::players_in(&st, *channel) {
+            for c in Self::players_in(st, *channel) {
                 if c.protocol < V35 || c.tx.capacity() < super::CLIENT_QUEUE / 2 {
                     continue;
                 }

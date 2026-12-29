@@ -5,7 +5,7 @@ use super::chores::{self, Doing, Task};
 use super::form::{self, Btn};
 use super::games::Seats;
 use super::i18n::tr;
-use super::{App, blaze, emoji, icons, lobby, look, motion, pace, parlor, theme};
+use super::{App, blaze, emoji, icons, lobby, look, motion, murmur, pace, parlor, theme};
 use crate::flame::Mood;
 use eframe::egui::{self, Align2, Color32, FontId, Key, Mesh, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -26,6 +26,8 @@ const PLATE: Color32 = Color32::from_rgba_premultiplied(0x15, 0x0e, 0x12, 0xe4);
 const GREEN: Color32 = Color32::from_rgb(0x7e, 0xd0, 0x69);
 /// Sous cette largeur, on serre tout.
 const NARROW: f32 = 640.0;
+/// Corvées écrites dans la liste.
+const LISTED: usize = 6;
 /// Hauteur d'une flamme, en cases.
 const TALL: f32 = 1.45;
 
@@ -51,6 +53,10 @@ pub struct Night {
     map: bool,
     /// Portée de ma lumière en ce moment.
     sight: f32,
+    /// Combien de pas chacun a faits, pour les entendre un par un.
+    steps: HashMap<u8, i64>,
+    /// Ce que montraient le délai avant de souffler et la tempête, en secondes.
+    waits: (u32, u32),
     /// Celui que je m'apprête à désigner. `Some(None)` : personne.
     choice: Option<Option<u8>>,
 }
@@ -59,6 +65,40 @@ impl Night {
     /// Pose la corvée en cours : elle se reprendra du début.
     pub(super) fn drop_chore(&mut self) {
         self.doing = None;
+    }
+
+    pub(super) fn at(&self) -> Point {
+        self.at
+    }
+
+    /// Remplit-on quelque chose en ce moment ?
+    pub(super) fn pours(&self) -> bool {
+        self.doing.as_ref().is_some_and(|d| d.pours)
+    }
+
+    /// Les pas qui viennent de toucher le sol : qui, le combientième, et où.
+    pub(super) fn steps(
+        &mut self,
+        me: Option<u8>,
+        gone: &[u8],
+        time: f32,
+    ) -> Vec<(u8, i64, Point)> {
+        let mine = me.filter(|_| self.moving).map(|m| (m, self.at));
+        let walks = |w: &Walker| far(w.at, w.to) > 0.06;
+        let others = self.others.iter().filter(|(_, w)| walks(w));
+        let all: Vec<(u8, Point)> = (others.map(|(i, w)| (*i, w.at)).chain(mine))
+            .filter(|(i, _)| !gone.contains(i))
+            .collect();
+        self.steps.retain(|i, _| all.iter().any(|a| a.0 == *i));
+        let mut out = vec![];
+        for (i, at) in all {
+            let n = murmur::landings(time, i);
+            // Le premier contact compte : on entend tout de suite qu'on avance.
+            if self.steps.insert(i, n) != Some(n) {
+                out.push((i, n, at));
+            }
+        }
+        out
     }
 
     /// Le serveur dit où est chacun.
@@ -118,6 +158,16 @@ pub fn state(v: &RefugeView) -> String {
         RefugePhase::Meeting => tr("Réunion autour du feu").to_string(),
         RefugePhase::Verdict => tr("Le vote est fini").to_string(),
         RefugePhase::Over => tr("La partie est finie").to_string(),
+    }
+}
+
+/// Une fin, en deux mots.
+pub fn ending(e: Ending) -> &'static str {
+    match e {
+        Ending::Chores => tr("Corvées finies"),
+        Ending::Chased => tr("Souffleurs chassés"),
+        Ending::Outnumbered => tr("Flammes trop peu nombreuses"),
+        Ending::Storm => tr("Feu éteint par la tempête"),
     }
 }
 
@@ -225,7 +275,7 @@ impl App {
         let ctx = ui.ctx().clone();
         pace::animate(&ctx, pace::LIVELY);
         let time = ui.input(|i| i.time);
-        let dt = ui.input(|i| i.stable_dt).min(0.1);
+        let dt = pace::dt(&ctx, 0.1);
         let me = seats.me;
         let ghost = me.is_some_and(|m| v.gone.contains(&(m as u8)));
         let blower = me.is_some_and(|m| v.blowers.contains(&(m as u8)));
@@ -299,6 +349,7 @@ impl App {
             self.paint_guides(&p, all, lens, v);
         }
         self.ui_alerts(&p, all, v, (ghost, blower));
+        self.count_down(v, blower && !ghost);
         if me.is_none() {
             return;
         }
@@ -306,6 +357,24 @@ impl App {
         self.ui_doing(ui, all);
         self.ui_buttons(ui, all, v, seats, (ghost, blower));
         self.ui_map(ui, all, v, blower);
+    }
+
+    /// Mon souffle revient, et les dernières secondes de la tempête s'entendent.
+    fn count_down(&mut self, v: &RefugeView, blower: bool) {
+        let age = self.play.age();
+        let secs = |ms: u32| ms.saturating_sub(age).div_ceil(1000);
+        let storm = match v.trouble {
+            Some(Trick::Storm) => secs(v.storm),
+            _ => 0,
+        };
+        let now = (secs(v.breath), storm);
+        let before = std::mem::replace(&mut self.play.night.waits, now);
+        if blower && before.0 > 0 && now.0 == 0 {
+            self.effects(&["pret"]);
+        }
+        if (1..=10).contains(&storm) && storm != before.1 {
+            self.effects(&["tic"]);
+        }
     }
 
     /// Mes pas : le clavier, ou le clic gardé vers où aller.
@@ -603,7 +672,13 @@ impl App {
         } else {
             tr("Tes corvées :")
         };
-        let high = line * (v.chores.len() + 1) as f32 + 12.0;
+        // Ce qui reste à faire d'abord ; le reste se compte.
+        let mut list: Vec<(u8, bool)> = v.chores.clone();
+        list.sort_by_key(|c| c.1);
+        let more = list.iter().skip(LISTED).filter(|c| !c.1).count();
+        list.truncate(LISTED);
+        let rows = 1 + list.len() + usize::from(more > 0);
+        let high = line * rows as f32 + 12.0;
         let top = bar.left_bottom() + vec2(-3.0, 9.0);
         let sheet = Rect::from_min_size(top, vec2(bar.width() + 6.0, high));
         p.rect_filled(sheet, 12.0, PLATE.gamma_multiply(0.86));
@@ -611,7 +686,12 @@ impl App {
         let ink = if blower { theme::DANGER } else { theme::HEART };
         let left = Align2::LEFT_CENTER;
         p.text(at(0), left, head, theme::bold_font(13.0), ink);
-        for (n, (chore, done)) in v.chores.iter().enumerate() {
+        if more > 0 {
+            let font = FontId::proportional(13.0);
+            let text = tf!("et {} autres", more);
+            p.text(at(rows - 1), left, text, font, theme::ON_SCENE);
+        }
+        for (n, (chore, done)) in list.iter().enumerate() {
             let c = &chart().chores[usize::from(*chore)];
             let room = chart().room((c.x, c.y)).map_or("", |r| tr(&r.name));
             let ink = if *done { GREEN } else { Color32::WHITE };
@@ -664,13 +744,19 @@ impl App {
         let tip = tr("Fermer");
         let close = icons::button_with(&mut row, icons::CLOSE, tip, 36.0, Some(soft), false);
         let area = Rect::from_min_size(pos2(card.left() + 20.0, card.top() + 74.0), board);
-        if doing.ui(ui, area) {
+        let done = doing.ui(ui, area);
+        for name in std::mem::take(&mut doing.said) {
+            self.effects(&[name]);
+        }
+        if done {
             match doing.task {
                 Task::Chore(n) => self.deed(RefugeAct::Chore(n)),
                 Task::Relight => self.deed(RefugeAct::Relight),
             }
         } else if !close.clicked() && !ui.input(|i| i.key_pressed(Key::Escape)) {
             self.play.night.doing = Some(doing);
+        } else {
+            self.effects(&["ferme"]);
         }
     }
 
@@ -868,6 +954,8 @@ impl App {
             let key = !typing && ui.input(|i| i.key_pressed(b.key.0));
             if on && (response.clicked() || key) {
                 chosen = Some(b.deed);
+            } else if response.clicked() || key {
+                self.effects(&["desole"]);
             }
         }
         match chosen {
@@ -876,6 +964,7 @@ impl App {
                 let now = ui.input(|i| i.time);
                 self.play.night.doing = Some(Doing::new(task, now));
                 self.play.night.map = false;
+                self.effects(&["ouvre"]);
             }
             Some(Deed::Hold(n)) => self.deed(RefugeAct::Hold(n)),
             Some(Deed::Bell) => self.deed(RefugeAct::Bell),
@@ -899,7 +988,9 @@ impl App {
         let night = &mut self.play.night;
         if button.clicked() || !typing && ui.input(|i| i.key_pressed(Key::M)) {
             night.map = !night.map;
+            self.effects(&["plan"]);
         }
+        let night = &self.play.night;
         if !night.map || night.doing.is_some() {
             return;
         }
@@ -1251,6 +1342,7 @@ impl App {
                 icons::paint(&p, icons::MEGAPHONE, at, 17.0, theme::HEART);
             }
             if r.clicked() {
+                self.effects(&["choix"]);
                 self.play.night.choice = Some(Some(seat));
             }
         }

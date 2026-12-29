@@ -6,7 +6,7 @@
 //! Le serveur tient la partie. Chacun reçoit sa vue de la table, sans ce qu'il ne
 //! doit pas savoir : le mot à trouver, les cartes des autres.
 
-use crate::refuge::{MAX_FLAMES, MIN_FLAMES, RefugeAct, RefugeSetup, RefugeView};
+use crate::refuge::{MAX_FLAMES, MIN_FLAMES, RefugeAct, RefugeSetup, RefugeTest, RefugeView};
 use crate::wolves::{MAX_VILLAGE, MIN_VILLAGE, WolfAct, WolvesSetup, WolvesView};
 use crate::{ChannelId, clean_text};
 use serde::{Deserialize, Serialize};
@@ -203,6 +203,11 @@ impl Setup {
             Self::Refuge(_) => MAX_FLAMES,
             Self::Wolves(_) => MAX_VILLAGE,
         }
+    }
+
+    /// Des robots savent-ils y jouer ?
+    pub fn robots(&self) -> bool {
+        matches!(self, Self::Refuge(_))
     }
 
     /// Joueurs qu'il faut pour commencer.
@@ -405,9 +410,26 @@ pub enum Act {
     Pause(bool),
     /// Ma voix dans ce vote.
     Ballot(bool),
+    // ---- Protocole 42 ----
+    Test(Test),
     // ---- Protocole 43 ----
     Wolves(WolfAct),
 }
+
+/// Le mode test : essayer un jeu tout seul, avec des robots. Réservé au gérant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Test {
+    /// Avant de commencer : tant de places tenues par des robots.
+    Robots(u8),
+    /// Les robots ne bougent plus, ou repartent.
+    Freeze(bool),
+    /// Ce qui se déclenche dans « Qui a soufflé ? », s'il y a des robots.
+    Refuge(RefugeTest),
+}
+
+/// Début de l'identité d'un robot. Aucune personne n'en a une pareille : la sienne
+/// est l'empreinte de sa clé.
+pub const ROBOT: &str = "robot:";
 
 /// Une partie en cours sur le serveur, telle que tout le monde la voit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -428,6 +450,13 @@ pub struct Seat {
     /// Sa mise en Sparks est déposée.
     pub paid: bool,
     pub score: u32,
+}
+
+impl Seat {
+    /// Cette place est tenue par un robot.
+    pub fn robot(&self) -> bool {
+        self.identity.starts_with(ROBOT)
+    }
 }
 
 /// La table, vue par quelqu'un.
