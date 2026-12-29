@@ -25,7 +25,9 @@ import com.zogmate.audio.Ways
 import com.zogmate.flame.Closet
 import com.zogmate.ui.Hands
 import com.zogmate.ui.Root
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import com.zogmate.model.notice
 import com.zogmate.model.text
 import kotlinx.serialization.json.JsonObject
@@ -187,6 +189,7 @@ class ScreensTest {
         images()
         picture("41-choix")
         rule.onNodeWithText("Gribouille").performClick()
+        settle()
         org.junit.Assert.assertTrue(engine.sent("Game").any { "Open" in it.toString() })
         says(table("Draw", sketchy, "\"Waiting\"", 4))
         images()
@@ -202,6 +205,7 @@ class ScreensTest {
         picture("44-dessin")
         rule.onNodeWithContentDescription("Gribouille").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(60f, 40f)); up() }
         rule.waitForIdle()
+        settle()
         org.junit.Assert.assertTrue(engine.sent("Game").any { "Line" in it.toString() })
         says(table("Draw", sketchy, """{"Draw":{"phase":"Reveal","round":1,"artist":1,"word":"chat perché","choices":[],"found":[0,2],"gains":[[0,120],[2,90],[1,60]]}}""", 5, scores = true))
         says("""{"Cheered":{"seat":2,"emoji":"😂"}}""")
@@ -233,6 +237,7 @@ class ScreensTest {
         picture("51-poker")
         rule.onNodeWithText("Se coucher").performClick()
         rule.waitForIdle()
+        settle()
         org.junit.Assert.assertTrue(engine.sent("Game").any { "Fold" in it.toString() })
         val end = listOf(hand("[48,45]", 1480, 0, won = 420, rank = "2")) + hand("[12,24]", 1200, 0, rank = "0") + hands.drop(2)
         says(felt(table("Poker", rules, """{"Poker":{"number":3,"button":1,"blinds":[10,20],"raise_in":95000,"board":[50,20,31,7,46],"pot":0,"hands":[${end.joinToString()}],"turn":null,"call":0,"raise":[0,0],"over":true,"best":[48,45,50,46,31]}}""", 6)))
@@ -309,6 +314,7 @@ class ScreensTest {
         picture("20-partage")
         rule.runOnIdle { store.look(null) }
         rule.onAllNodesWithText("Arrêter").onFirst().performClick()
+        settle()
         org.junit.Assert.assertNull(store.now.showing)
         rule.onNodeWithContentDescription("Partager").performClick()
         picture("21-partager")
@@ -339,6 +345,7 @@ class ScreensTest {
         org.junit.Assert.assertTrue(store.now.callSince > 0 && store.now.dials.isEmpty())
         picture("24-en-appel")
         rule.onNodeWithContentDescription("Raccrocher").performClick()
+        settle()
         rule.waitForIdle()
         org.junit.Assert.assertEquals("Les-Copains#K7QF2M9XTB", store.now.address)
         // Un appel n'est pas un serveur : il ne s'ajoute pas à ma liste.
@@ -360,7 +367,7 @@ class ScreensTest {
 
     /** Le cœur répond d'un autre fil. */
     private fun until(done: () -> Boolean) {
-        repeat(100) {
+        repeat(500) {
             rule.waitForIdle()
             if (done()) return
             Thread.sleep(20)
@@ -369,8 +376,11 @@ class ScreensTest {
     }
 
     /** Les images arrivent d'un autre fil : on leur laisse le temps. */
+    /** Laisse finir ce qui part sur d'autres fils, même sur une machine lente. */
     private fun settle() = repeat(10) {
         Thread.sleep(50)
+        // Passe après tout ce qui attendait déjà son tour.
+        runBlocking { withContext(Dispatchers.IO) {}; withContext(Dispatchers.Default) {} }
         rule.mainClock.advanceTimeBy(16)
         rule.waitForIdle()
     }
@@ -625,6 +635,7 @@ class ScreensTest {
         settle()
         tap("Envoyer")
         rule.waitForIdle()
+        settle()
         org.junit.Assert.assertTrue(engine.sent("PokeWith").single().toString().contains("\"style\":1"))
     }
 
@@ -662,6 +673,7 @@ class ScreensTest {
         rule.onNodeWithContentDescription("Menu du serveur").performClick()
         tap("Réglages du serveur")
         rule.waitForIdle()
+        settle()
         assertEquals(1, engine.asked.count { it.first == "send" && it.second.text() == "GetSettings" })
         val perms = """{"upload":true,"screen_share":true,"kick_power":50,"protection":0}"""
         rule.runOnIdle {
@@ -941,6 +953,7 @@ class ScreensTest {
         settle()
         assertEquals("off", store.now.account.notices["join"])
         rule.runOnIdle { store.unblock("zz") }
+        settle()
         assertEquals(0, store.now.account.blocked.size)
     }
 
@@ -977,6 +990,7 @@ class ScreensTest {
         assertEquals("Jeux" to 1, store.now.account.folders.single().name to store.now.account.servers.count { it.folder == 1 })
         picture("137-dossiers")
         rule.runOnIdle { store.dropFolder(1) }
+        settle()
         assertEquals(0, store.now.account.servers.count { it.folder != 0 })
         val scrubbed = com.zogmate.app.Report.scrub("Thomas chez 82.64.10.20 et [2a01:e0a:1:2::9]:9986 à 18:39:02", com.zogmate.app.Report.names(store.now))
         assertEquals("[moi] chez [serveur] et [adresse]:9986 à 18:39:02", scrubbed)
