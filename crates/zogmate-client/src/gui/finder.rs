@@ -5,7 +5,7 @@
 use super::form::Section;
 use super::i18n::tr;
 use super::prefs::{CHAT, CONTACTS, DEVELOPER, DEVICES, KEYS, LOOK, NOTICES, OVERLAY};
-use super::prefs::{PROFILE, SCREEN, SPARKS, UPDATES, VOICE};
+use super::prefs::{CONSENT, PROFILE, SCREEN, SPARKS, UPDATES, VOICE};
 use super::theme;
 use eframe::egui::{self, Id};
 use zogmate_proto::games::plain;
@@ -49,8 +49,9 @@ const fn inside(
 /// Les notifications n'y sont pas : elles viennent de `prefs::notices`.
 #[rustfmt::skip]
 pub const SPOTS: &[Spot] = &[
-    at(PROFILE, "Ma flamme", "couleur pseudo avatar apparence tenue chapeau lunettes barbe yeux color outfit hat glasses beard"),
+    at(PROFILE, "Ma flamme", "couleur pseudo avatar apparence tenue objet objets chapeau lunettes barbe yeux color outfit item items hat glasses beard"),
     at(PROFILE, "À propos de moi", "texte présentation bio description"),
+    at(PROFILE, "Ancienneté", "badges membre depuis date création compte seniority member since"),
     at(PROFILE, "Ma chaîne Twitch", "stream direct live"),
     at(DEVELOPER, "Mode Développeur", "bot bots api application identifiant développer developer"),
     at(SPARKS, "Gagner des Sparks", "activer désactiver enable disable"),
@@ -64,6 +65,7 @@ pub const SPOTS: &[Spot] = &[
     at(VOICE, "Micro", "entrée périphérique casque input device headset microphone"),
     at(VOICE, "On t'entend bien ?", "régler tester mon micro calibrer seuil sensibilité test threshold sensitivity calibrate"),
     at(VOICE, "Mon micro s'ouvre", "activation vocale touche appuyer pour parler ptt push to talk voice"),
+    at(VOICE, CONSENT, "permission accès refusé bloqué micro webcam caméra pare-feu privacy access denied blocked camera firewall"),
     at(VOICE, "Volume de mon micro", "gain amplifier fort boost loud"),
     at(VOICE, "Traitement", "son de ma voix filtre naturel processing filter natural"),
     at(VOICE, "Voix plus claire", "aigus clarté clarity"),
@@ -199,15 +201,30 @@ const SMALL: &[&str] = &[
     "mon", "the", "of", "my", "to", "un", "une",
 ];
 
+/// Les mots de la recherche, sans les petits s'il y en a d'autres.
+pub fn wanted(query: &str) -> Vec<String> {
+    let all = words(query);
+    let mut wanted = all.clone();
+    wanted.retain(|w| !SMALL.contains(&w.as_str()));
+    if wanted.is_empty() { all } else { wanted }
+}
+
+/// Un mot de `list` commence-t-il par celui-ci, au pluriel ou au singulier ?
+fn starts(list: &[String], w: &str) -> bool {
+    let short = w.strip_suffix(['s', 'x']).filter(|s| s.len() > 3);
+    let short = short.unwrap_or(w);
+    list.iter().any(|x| x.starts_with(short))
+}
+
+/// Chacun de ces mots se trouve-t-il dans l'un de ces textes ?
+pub fn matches(wanted: &[String], texts: &[&str]) -> bool {
+    let list = words(&texts.join(" "));
+    wanted.iter().all(|w| starts(&list, w))
+}
+
 /// Ce que valent ces mots pour ce réglage : plus c'est petit, mieux c'est.
 fn rank(wanted: &[String], entry: &Entry) -> Option<u8> {
     let label = words(entry.label);
-    let starts = |list: &[String], w: &String| {
-        // Au pluriel ou au singulier.
-        let short = w.strip_suffix(['s', 'x']).filter(|s| s.len() > 3);
-        let short = short.unwrap_or(w);
-        list.iter().any(|x| x.starts_with(short))
-    };
     if wanted.iter().all(|w| starts(&label, w)) {
         let first = label.first().zip(wanted.first());
         return Some(u8::from(!first.is_some_and(|(l, w)| l.starts_with(w))));
@@ -218,12 +235,7 @@ fn rank(wanted: &[String], entry: &Entry) -> Option<u8> {
 
 /// Les réglages qui correspondent, le plus proche d'abord.
 pub fn search<'a>(query: &str, entries: &'a [Entry]) -> Vec<&'a Entry> {
-    let all = words(query);
-    let mut wanted = all.clone();
-    wanted.retain(|w| !SMALL.contains(&w.as_str()));
-    if wanted.is_empty() {
-        wanted = all;
-    }
+    let wanted = wanted(query);
     if wanted.is_empty() {
         return Vec::new();
     }

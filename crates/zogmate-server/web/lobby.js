@@ -655,21 +655,24 @@ function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, spin = 
   if (!shown) return;
   const { t = 0, shout = 0 } = now, u = size / 400 * (1 + 0.38 * shout), shake = (Math.sin(t * 53) + Math.sin(t * 31) * 0.6) * shout * 7 * u;
   g.save();
-  g.translate(x + shake, y); g.scale(u * Math.max(0.05, Math.cos(spin)), u); g.translate(-200, -FLAME_BASE); // Une flamme plate se retourne comme une carte.
+  g.translate(x + shake, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
+  const thin = Math.max(0.05, Math.cos(spin)), card = turnCard(back, spin);
   const open = clamp((now.life - 0.5) * 2.6), parts = (when) => {
     if (open <= 0.02) return;
     g.save(); g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
-    paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now, form, mood }, open); g.restore();
+    paintParts(g, skinParts(form, when, mood, gaze, now, back, spin), { color, light, now, form, mood }, open, card); g.restore();
   };
   parts('behind');
   g.globalAlpha = shown;
   g.fillStyle = bodyFill(g, color, form.skin.matiere);
-  const shape = new Path2D(flamePath(form, now));
+  // De dos, sa silhouette est le reflet de celle de face.
+  const shape = new Path2D(), across = back ? -thin : thin;
+  shape.addPath(new Path2D(flamePath(form, now)), new DOMMatrix([across, 0, 0, 1, 200 - 200 * across, 0]));
   g.fill(shape);
   if (light) { g.save(); g.clip(shape); paintRelief(g, light, 368 * now.pose.sag * 0.35); g.restore(); }
   parts('under');
   if (!back && open > 0.02) {
-    g.save(); g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
+    g.save(); g.translate(200, 270); g.scale(open * thin, open); g.translate(-200, -270);
     g.lineCap = g.lineJoin = 'round';
     for (const part of flameFace(form, mood, gaze, now)) {
       const { tint, width } = part, [ink, alpha] = tintOf(tint), path = new Path2D(facePath(part));

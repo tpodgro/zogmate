@@ -150,6 +150,8 @@ struct Client {
     chat_tokens: f32,
     /// Sa dernière réaction dans une partie.
     cheered: Option<Instant>,
+    /// Le dernier objet qu'il a lancé sur un joueur.
+    threw: Option<Instant>,
     chat_last: Instant,
     /// Anti-flood général (voir [`Server::allow_action`]).
     act_tokens: f32,
@@ -189,6 +191,8 @@ struct Client {
     whisper: Option<ClientId>,
     /// Canal ouvert que j'écoute en plus du mien.
     listening: Option<ChannelId>,
+    /// Canal dont je regarde la partie sans y être.
+    watching: Option<ChannelId>,
     /// Droits de son rôle, sans les réglages des canaux.
     rights: Rights,
     /// Force d'entrée de son rôle.
@@ -207,6 +211,20 @@ impl Client {
     /// Voit-il les messages de ce canal ?
     fn sees(&self, channel: ChannelId) -> bool {
         self.info.channel == channel || self.reading.contains(&channel)
+    }
+
+    /// Le canal dont il a la table de jeu sous les yeux.
+    fn table_channel(&self) -> ChannelId {
+        self.watching.unwrap_or(self.info.channel)
+    }
+
+    /// Son identité à cette table. Qui regarde d'ailleurs n'y est personne : ni
+    /// cartes, ni mots du gérant.
+    fn table_name(&self) -> &str {
+        if self.watching.is_some() {
+            return "";
+        }
+        &self.info.identity
     }
 
     /// Montre-t-il son écran à tout le serveur ?
@@ -271,6 +289,14 @@ const POKE_WINDOW: Duration = Duration::from_secs(60);
 const V40: u32 = 40;
 /// Protocole des bannissements d'un canal.
 const V41: u32 = 41;
+/// Les cartes de « Qui a soufflé ? », et le mode test des jeux.
+const V42: u32 = 42;
+/// Protocole du « Loup-garou ».
+const V43: u32 = 43;
+/// Protocole des places de spectateurs.
+const V44: u32 = 44;
+/// Protocole des objets lancés sur un joueur.
+const V45: u32 = 45;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -1842,6 +1868,7 @@ impl Server {
                 origin,
                 chat_tokens: CHAT_BURST,
                 cheered: None,
+                threw: None,
                 chat_last: now_i,
                 act_tokens: ACTION_BURST,
                 act_last: now_i,
@@ -1865,6 +1892,7 @@ impl Server {
                 unlocked: HashSet::new(),
                 whisper: None,
                 listening: None,
+                watching: None,
                 rights,
                 entry,
                 since: now_i,
@@ -5526,6 +5554,7 @@ impl Server {
 
     /// Retire les spectateurs qui n'ont plus accès au canal d'un partage.
     fn check_viewers_locked(st: &mut Inner) {
+        Self::check_watchers_locked(st);
         Self::narrow_shares_locked(st);
         let mut stale: Vec<(ClientId, ClientId)> = Vec::new();
         for c in st.clients.values() {
@@ -5623,7 +5652,7 @@ impl Server {
     // -----------------------------------------------------------------------
 
     fn send_to(c: &Client, msg: &ServerMsg) {
-        let older = (c.protocol < V35).then(|| Self::older_games(msg)).flatten();
+        let older = Self::older_games(msg, c.protocol);
         if c.tx.try_send(older.unwrap_or_else(|| msg.clone())).is_err() {
             tracing::warn!(client = c.info.id, "file d'envoi pleine, déconnexion");
             c.link.close(1, "connexion trop lente");

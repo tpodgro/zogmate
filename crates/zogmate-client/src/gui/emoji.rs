@@ -189,15 +189,35 @@ pub fn paint_named(ui: &egui::Ui, chars: &str, rect: egui::Rect, tint: Color32) 
 
 fn paint_with(painter: &egui::Painter, index: u16, rect: egui::Rect, tint: Color32) {
     let t = texture(painter.ctx());
+    painter.image(t.id(), rect, cell(&t, index), tint);
+}
+
+/// Où est un émoji sur la planche.
+fn cell(t: &egui::TextureHandle, index: u16) -> egui::Rect {
     let [w, h] = t.size();
     let step = CELL + 2.0 * PAD;
     let (col, row) = (index as usize % COLS, index as usize / COLS);
     let min = egui::pos2(col as f32 * step + PAD, row as f32 * step + PAD);
-    let uv = egui::Rect::from_min_size(
+    egui::Rect::from_min_size(
         egui::pos2(min.x / w as f32, min.y / h as f32),
         egui::vec2(CELL / w as f32, CELL / h as f32),
-    );
-    painter.image(t.id(), rect, uv, tint);
+    )
+}
+
+/// Le même, de côté `side` autour de `center`, et tourné de `angle`.
+pub fn paint_turned(
+    p: &egui::Painter,
+    chars: &str,
+    (center, side, angle): (egui::Pos2, f32, f32),
+    tint: Color32,
+) {
+    let Some(index) = index_of(chars) else { return };
+    let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(side));
+    let t = texture(p.ctx());
+    let mut mesh = egui::Mesh::with_texture(t.id());
+    mesh.add_rect_with_uv(rect, cell(&t, index), tint);
+    mesh.rotate(egui::emath::Rot2::from_angle(angle), center);
+    p.add(mesh);
 }
 
 /// Mise en page d'un texte dont les émojis seront peints en couleur.

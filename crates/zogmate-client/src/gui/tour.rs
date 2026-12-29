@@ -5,7 +5,7 @@ use super::form::Btn;
 use super::i18n::tr;
 use super::look::Face;
 use super::theme::{self, pal};
-use super::{App, Dialog, Page};
+use super::{App, Dialog, Page, pace};
 use eframe::egui::{self, Color32, Pos2, Rect, RichText, Vec2, vec2};
 
 /// Ce que montre une étape.
@@ -239,7 +239,7 @@ impl App {
             .unwrap_or(screen);
         let goal = goal.expand(6.0).intersect(screen.shrink(4.0));
         let hole = tour.hole.get_or_insert(goal);
-        let dt = ctx.input(|i| i.stable_dt).min(0.05);
+        let dt = pace::dt(ctx, 0.05);
         let part = if calm { 1.0 } else { 1.0 - (-dt * 14.0).exp() };
         *hole = Rect::from_min_max(
             hole.min + (goal.min - hole.min) * part,

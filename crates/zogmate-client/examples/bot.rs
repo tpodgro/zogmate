@@ -1,7 +1,6 @@
 //! Client automatique pour les démonstrations et les tests manuels :
-//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3] [--play] [--bold] [--stake] [--cheer] [--host draw|poker|refuge [--seats N]]`
+//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3] [--play] [--bold] [--stake] [--cheer] [--host draw|poker|refuge|wolves [--seats N]]`
 
-use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
@@ -10,9 +9,13 @@ use zogmate_client::screen::{CameraOptions, CameraPlace, CameraSize, ShareOption
 use zogmate_client::session::{Command, ConnectParams, Event, Session};
 use zogmate_proto::card::{CardBody, Meeting, Poll};
 use zogmate_proto::games::{
-    Act, CHEER_EVERY, CHEERS, DrawPhase, Felt, Ink, Kind, Move, Setup, Stage, Table,
+    Act, CHEER_EVERY, CHEERS, DrawPhase, Felt, Ink, Kind, Move, Setup, Stage, THROW_EVERY, THROWS,
+    Table,
 };
-use zogmate_proto::refuge::{BREATH, NOTICE, RefugeAct, RefugePhase, RefugeView, SPEED, Steps};
+use zogmate_proto::refuge::{
+    BREATH, NOTICE, Place, RefugeAct, RefugePhase, RefugeView, SPEED, Steps,
+};
+use zogmate_proto::wolves::{WolvesView, robot};
 use zogmate_proto::{ChatTarget, ClientMsg, ServerMsg};
 use zogmate_registre::http::Answer;
 use zogmate_registre::signed::{Action, Request};
@@ -200,6 +203,18 @@ fn main() {
                         }
                     });
                 }
+                // `--throw` : lance sans arrêt des objets sur les autres joueurs.
+                if flag("--throw") {
+                    let to = s.sender();
+                    std::thread::spawn(move || {
+                        for (n, item) in THROWS.iter().cycle().enumerate() {
+                            let seat = (n % 3) as u8;
+                            let item = (*item).into();
+                            let _ = to.send(Command::Send(ClientMsg::Throw { seat, item }));
+                            std::thread::sleep(Duration::from_millis(THROW_EVERY));
+                        }
+                    });
+                }
                 if let Some(key) = value("--key") {
                     s.msg(ClientMsg::UsePrivilegeKey { key });
                 }
@@ -257,11 +272,18 @@ fn main() {
                 let kind = match value("--host").as_deref() {
                     Some("poker") => Kind::Poker,
                     Some("refuge") => Kind::Refuge,
+                    Some("wolves") => Kind::Wolves,
                     _ => Kind::Draw,
                 };
                 if !open {
                     s.msg(ClientMsg::Game(Act::Open(Setup::new(kind))));
                 }
+            }
+            // Il s'assoit avec les spectateurs.
+            Ok(Event::Server(ServerMsg::Table(Some(_)) | ServerMsg::Poker(..)))
+                if flag("--sit") =>
+            {
+                s.msg(ClientMsg::Game(Act::Watch(true)));
             }
             Ok(Event::Server(ServerMsg::Poker(t, felt)))
                 if flag("--play") && felt.house.is_cash() =>
@@ -280,9 +302,15 @@ fn main() {
                 if let Stage::Refuge(v) = &t.stage {
                     println!("{:?} : {} sur {}, {:?}", v.phase, v.done, v.total, v.ending);
                 }
+                if let (Stage::Wolves(v), Some(seat)) = (&t.stage, t.me) {
+                    prowl(&s, v, seat, t.seats.len());
+                }
                 night = match (night.take(), &t.stage) {
                     (before, Stage::Refuge(v)) => {
                         let mut n = before.unwrap_or_default();
+                        if let Setup::Refuge(r) = &t.setup {
+                            n.place = r.place;
+                        }
                         n.look(&s, v, t.me);
                         Some(n)
                     }
@@ -484,11 +512,31 @@ fn play(s: &Session, t: &Table, seats: usize, bold: bool) {
     }
 }
 
+/// Au village : il fait ce que ferait un joueur, après y avoir pensé un moment.
+fn prowl(s: &Session, v: &WolvesView, me: u8, seats: usize) {
+    let mut seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos() as usize / 1000 + usize::from(me));
+    let dice = |n: usize| {
+        seed = seed.wrapping_mul(7919).wrapping_add(4517);
+        (seed >> 7) % n
+    };
+    let Some(act) = robot(v, me, seats, dice) else {
+        return;
+    };
+    let to = s.sender();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500 + u64::from(me) * 350));
+        let _ = to.send(Command::Send(ClientMsg::Game(Act::Wolves(act))));
+    });
+}
+
 /// Une nuit au refuge : il va de corvée en corvée, ou souffle qui passe.
 #[derive(Default)]
 struct Night {
     me: u8,
     view: Option<RefugeView>,
+    place: Place,
     /// Quand je pourrai souffler.
     ready: Option<Instant>,
     voted: bool,
@@ -539,7 +587,7 @@ impl Night {
         let blower = v.blowers.contains(&self.me);
         let alive = !v.gone.contains(&self.me);
         let ready = self.ready.is_some_and(|r| Instant::now() >= r);
-        let c = chart();
+        let c = chart(self.place);
         if alive
             && !blower
             && let Some((i, _)) =
@@ -553,7 +601,7 @@ impl Night {
             if c.sees(self.at, at, BREATH) {
                 act(s, RefugeAct::Blow(*i));
             }
-            self.path = way(self.at, at);
+            self.path = c.way(self.at, at);
         }
         if let Some((until, chore)) = self.busy {
             if Instant::now() < until {
@@ -573,7 +621,7 @@ impl Night {
                 self.busy = Some((Instant::now() + Duration::from_secs(3), next));
                 return;
             }
-            self.path = way(self.at, (to.x, to.y));
+            self.path = c.way(self.at, (to.x, to.y));
         }
         let mut left = SPEED * 0.9 * dt;
         while left > 0.0
@@ -599,36 +647,4 @@ impl Night {
 
 fn act(s: &Session, a: RefugeAct) {
     s.msg(ClientMsg::Game(Act::Refuge(a)));
-}
-
-/// Le chemin le plus court, de case en case.
-fn way(from: Point, to: Point) -> Vec<Point> {
-    let c = chart();
-    let cell = |p: Point| (p.0.floor() as i32, p.1.floor() as i32);
-    let mid = |k: (i32, i32)| (k.0 as f32 + 0.5, k.1 as f32 + 0.5);
-    let (start, end) = (cell(from), cell(to));
-    let mut came = HashMap::from([(start, start)]);
-    let mut todo = VecDeque::from([start]);
-    while let Some(at) = todo.pop_front() {
-        if at == end {
-            break;
-        }
-        for (x, y) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let next = (at.0 + x, at.1 + y);
-            if c.stands(mid(next), 0.3) && !came.contains_key(&next) {
-                came.insert(next, at);
-                todo.push_back(next);
-            }
-        }
-    }
-    let mut out = vec![];
-    let mut at = end;
-    while let Some(before) = came.get(&at).filter(|b| **b != at) {
-        out.push(mid(at));
-        at = *before;
-    }
-    // D'abord le milieu de sa case : de là, aucun coin ne dépasse.
-    out.push(mid(start));
-    out.reverse();
-    out
 }

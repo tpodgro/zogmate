@@ -112,7 +112,8 @@ macro_rules! game {
 
 /// Ce que montre la table de poker : la salle, en large pour une fenêtre et en
 /// haut pour un téléphone, ce que son feu éclaire, les cartes et les jetons.
-/// Les décors de Gribouille : l'atelier et le podium. Et la carte du refuge.
+/// Les décors de Gribouille : l'atelier et le podium. Les cartes de « Qui a
+/// soufflé ? », et les objets de ses corvées. Puis le village des Loups-garous et ses rôles.
 /// `styles.json` : le style de chaque jeu, ses couleurs, sa police, son motif et
 /// ses bruitages.
 pub fn game(name: &str) -> Option<&'static [u8]> {
@@ -135,6 +136,36 @@ pub fn game(name: &str) -> Option<&'static [u8]> {
         "refuge.json" => game!("refuge.json"),
         "refuge.webp" => game!("refuge.webp"),
         "refuge-mini.webp" => game!("refuge-mini.webp"),
+        "phare.json" => game!("phare.json"),
+        "phare.webp" => game!("phare.webp"),
+        "phare-mini.webp" => game!("phare-mini.webp"),
+        "gare.json" => game!("gare.json"),
+        "gare.webp" => game!("gare.webp"),
+        "gare-mini.webp" => game!("gare-mini.webp"),
+        "corvees.json" => game!("corvees.json"),
+        "corvees.webp" => game!("corvees.webp"),
+        "corvee-etabli.webp" => game!("corvee-etabli.webp"),
+        "corvee-pierre.webp" => game!("corvee-pierre.webp"),
+        "corvee-nappe.webp" => game!("corvee-nappe.webp"),
+        "corvee-metal.webp" => game!("corvee-metal.webp"),
+        "corvee-bureau.webp" => game!("corvee-bureau.webp"),
+        "corvee-nuit.webp" => game!("corvee-nuit.webp"),
+        "corvee-jardin.webp" => game!("corvee-jardin.webp"),
+        "refuge-sons.json" => game!("refuge-sons.json"),
+        "refuge.mp3" => game!("refuge.mp3"),
+        "village-nuit.webp" => game!("village-nuit.webp"),
+        "village-jour.webp" => game!("village-jour.webp"),
+        "village-mini.webp" => game!("village-mini.webp"),
+        "village-roles.webp" => game!("village-roles.webp"),
+        "village-lueurs.webp" => game!("village-lueurs.webp"),
+        "village-ciel.webp" => game!("village-ciel.webp"),
+        "village-lune.webp" => game!("village-lune.webp"),
+        "village-nuages.webp" => game!("village-nuages.webp"),
+        "village-halo.webp" => game!("village-halo.webp"),
+        "village-devant.webp" => game!("village-devant.webp"),
+        "village-tetes.webp" => game!("village-tetes.webp"),
+        "village-tombe.webp" => game!("village-tombe.webp"),
+        "village.json" => game!("village.json"),
         _ => return None,
     })
 }
@@ -182,7 +213,25 @@ pub fn tool(name: &str) -> Option<&'static [u8]> {
         "26.webp",
         "27.webp",
         "28.webp",
-        "29.webp"
+        "29.webp",
+        "30.webp",
+        "31.webp",
+        "32.webp",
+        "33.webp",
+        "34.webp",
+        "35.webp",
+        "36.webp",
+        "37.webp",
+        "38.webp",
+        "39.webp",
+        "40.webp",
+        "41.webp",
+        "42.webp",
+        "43.webp",
+        "44.webp",
+        "45.webp",
+        "46.webp",
+        "47.webp"
     )
 }
 

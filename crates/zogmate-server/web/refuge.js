@@ -5,15 +5,20 @@
 const NIGHT_SPEED = 4.4, GIRTH = 0.3, SIGHT = 7, KEEN_SIGHT = 8.5, DIM_SIGHT = 2.6, HAND_REACH = 1.5, BREATH = 1.7, NOTICE = 2.6;
 const NIGHT_INK = '#140c13', NIGHT_PLATE = 'rgb(21 14 18 / .9)', DANGER = '#ff5a52', FLUE_INKS = ['#7cc4ff', '#f08fc0', '#7ed069'];
 const night = { leap: null, at: [0, 0], sent: null, sentAt: 0, heading: [0, 1], moving: false, others: new Map(), ashes: [], sight: 0, map: false, doing: false, choice: undefined, keys: new Set(), goal: null, running: false, last: 0 };
+// Corvées écrites dans la liste.
+const LISTED = 6;
 const refugeOn = () => !!G.table && G.shown && stageOf(G.table) === 'Refuge';
 const nightView = () => G.table.stage.Refuge;
 const gone = (v, i) => i !== null && v.gone.includes(i);
 const blows = (v, i) => i !== null && v.blowers.includes(i);
-const plan = () => decorPlan('refuge');
+// Les cartes. Celle de la partie voyage au-dessus du nombre de Souffleurs.
+const NIGHT_PLACES = ['refuge', 'phare', 'gare'], PLACE_NAMES = { refuge: tr('Le refuge'), phare: tr('Le phare'), gare: tr('La gare de nuit') };
+const nightPlace = (s) => NIGHT_PLACES[s.blowers >> 4] || 'refuge', nightHere = () => nightPlace(setupOf(G.table));
+const plan = () => decorPlan(nightHere());
 const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const deed = (what) => act({ Refuge: what });
 const xy = (o) => [o.x, o.y];
-function warmRefuge() { plan(); parlorImage('refuge'); }
+function warmRefuge() { plan(); parlorImage(nightHere()); parlorImage(nightHere() + '-mini'); warmChores(); }
 
 // --- La carte : mêmes calculs que `chart.rs` ----------------------------------------------------
 const cell = (x, y) => { const row = plan().cases[y]; return (row && row[x]) || '#'; };
@@ -91,7 +96,7 @@ function refugeNews(now, then, me) {
   return now.trouble && !then.trouble ? 'gameturn' : '';
 }
 function refugeState(v) {
-  return { Roles: tr('La nuit tombe sur le refuge'), Night: tr`Corvées : ${v.done} sur ${v.total}`, Meeting: tr('Réunion autour du feu'), Verdict: tr('Le vote est fini'), Over: tr('La partie est finie') }[v.phase];
+  return { Roles: tr('La nuit tombe'), Night: tr`Corvées : ${v.done} sur ${v.total}`, Meeting: tr('Réunion autour du feu'), Verdict: tr('Le vote est fini'), Over: tr('La partie est finie') }[v.phase];
 }
 const VOICE_HINTS = { Near: tr("On n'entend que les flammes proches de soi"), Meetings: tr("Silence jusqu'à la prochaine réunion"), Always: tr("Tout le monde s'entend, sauf les flammes éteintes") };
 // Les règles, pour qui n'y a jamais joué.
@@ -101,19 +106,21 @@ function refugeRules() {
   for (const text of [
     tr('Les flammes gagnent en finissant toutes les corvées, ou en chassant tous les Souffleurs.'),
     tr('Les Souffleurs gagnent quand ils sont aussi nombreux que les flammes, ou si la tempête éteint le grand feu.'),
-    tr('Tu trouves des cendres ? Signale-les : tout le monde se réunit, parle et vote. La cloche de la grande salle réunit aussi, une fois par personne.'),
+    tr('Tu trouves des cendres ? Signale-les : tout le monde se réunit, parle et vote. La cloche près du feu réunit aussi, une fois par personne.'),
     tr("Une flamme éteinte finit ses corvées, mais les autres ne l'entendent plus."),
     phone() ? tr("On se déplace en gardant le doigt appuyé là où l'on veut aller.") : tr('On se déplace avec ZQSD, WASD ou les flèches, ou en gardant le clic appuyé. E pour agir, R pour signaler, M pour la carte.'),
   ]) fold.append(el('p', '', text));
   return fold;
 }
-const blowersFor = (s, players) => clamp(s.blowers || (players >= 11 ? 3 : players >= 7 ? 2 : 1), 1, Math.max(1, Math.floor((players - 1) / 3)));
+const blowersFor = (s, players) => clamp((s.blowers & 15) || (players >= 8 ? 2 : 1), 1, Math.max(1, Math.floor((players - 1) / 3)));
+const choresEach = (s) => s.chores || 10;
+const breathFor = (s, players) => s.breath || (players <= 6 ? 75 : players <= 8 ? 60 : 50);
 
 // --- L'écran : une toile pour les flammes et la carte, et ce qui s'écrit autour ---------------------
 function renderRefuge() {
   const t = G.table, v = nightView(), n = G.nodes, { body } = n;
   if (n.phase !== v.phase) {
-    n.phase = v.phase; n.said = {}; body.textContent = ''; body.className = 'game-body refuge ' + v.phase.toLowerCase();
+    n.phase = v.phase; n.said = {}; body.textContent = ''; body.className = 'game-body refuge ' + v.phase.toLowerCase(); body.style.backgroundImage = v.phase === 'Night' ? '' : `linear-gradient(rgb(20 12 19 / .72), rgb(20 12 19 / .72)), url(jeux/${nightHere()}-mini.webp)`;
     n.room = el('canvas', 'rf-room'); n.room.setAttribute('aria-hidden', 'true');
     body.append(n.room); n.faces = [];
     if (v.phase === 'Night') buildNight(n, body);
@@ -144,15 +151,18 @@ function drawRefuge(stamp) {
 // Les flammes des cartes et des rangées : chacune se pose au bas de sa case.
 function paintFaces(g, W, H, ratio, time) {
   const home = G.nodes.room.getBoundingClientRect(), all = [];
-  for (const { node, seat, out } of G.nodes.faces) {
+  for (const { node, seat, out, fell } of G.nodes.faces) {
     const r = node.getBoundingClientRect(), x = r.left - home.left + r.width / 2, y = r.bottom - home.top, size = Math.min(r.height, r.width * 1.15);
-    if (out) paintAshes(g, [x, y - size * 0.24], size * 0.62, seat, 0);
+    // Au village, une tombe sort de terre là où quelqu'un vient de tomber.
+    const rises = fell ? clamp((performance.now() - fell) / 1000 - 1.1) : 1;
+    if (wolvesOn() && (out || fell && rises)) paintGrave(g, x, y, size, rises);
+    else if (out) paintAshes(g, [x, y - size * 0.24], size * 0.62, seat, 0);
     else all.push(standing(seat, [x, y], size, [x, y + size * 2]));
   }
   seatFlames(all, { room: { feu: [0, 0] }, at: () => [W / 2, H * 1.5] }, time, ratio);
   for (const c of all) paintSeated(g, c.paint, ratio);
 }
-function face(seat, out = false) { const node = el('div', 'rf-face'); G.nodes.faces.push({ node, seat, out }); return node; }
+function face(seat, out = false, fell = 0) { const node = el('div', 'rf-face'); G.nodes.faces.push({ node, seat, out, fell }); return node; }
 
 // --- La nuit ------------------------------------------------------------------------------------------
 function buildNight(n, body) {
@@ -176,23 +186,26 @@ function renderNight(t, v, n) {
     n.list.textContent = '';
     const bar = el('div', 'rf-bar'), full = el('i'), list = el('ul');
     full.style.width = `${Math.max(3, v.done / Math.max(1, v.total) * 100)}%`; bar.append(full);
-    for (const [c, done] of v.chores) { const chore = plan().corvees[c], li = el('li', done ? 'done' : ''); li.append(el('span', 'grow clip', `${tr(chore.nom)} · ${roomAt(xy(chore))}`)); if (done) li.append(icon('check', 15)); list.append(li); }
+    // Ce qui reste à faire d'abord ; le reste se compte.
+    const todo = [...v.chores].sort((a, b) => a[1] - b[1]), more = todo.slice(LISTED).filter((c) => !c[1]).length;
+    for (const [c, done] of todo.slice(0, LISTED)) { const chore = plan().corvees[c], li = el('li', done ? 'done' : ''); li.append(el('span', 'grow clip', `${tr(chore.nom)} · ${roomAt(xy(chore))}`)); if (done) li.append(icon('check', 15)); list.append(li); }
+    if (more) list.append(el('li', '', tr`et ${more} autres`));
     n.list.append(bar, el('b', 'short', tr`Tes corvées : ${left}`), el('b', blower ? 'danger' : '', blower ? tr('Fais semblant, sans te faire voir :') : tr('Tes corvées :')), list);
     n.list.classList.toggle('blower', blower);
   });
 }
 function toggleMap() {
   if (!refugeOn() || !G.nodes.chart) return;
-  night.map = !night.map; G.nodes.chart.hidden = !night.map;
+  night.map = !night.map; G.nodes.chart.hidden = !night.map; gameEffect('plan');
   if (night.map) closeChore();
 }
-function closeChore() { night.doing = false; if (G.nodes && G.nodes.card) { G.nodes.card.remove(); G.nodes.card = null; } }
+function closeChore() { night.doing = false; night.pours = false; if (G.nodes && G.nodes.card) { G.nodes.card.remove(); G.nodes.card = null; if (G.nodes.phase === 'Night') gameEffect('ferme'); } }
 function openChore(which) {
   closeChore();
   if (night.map) toggleMap();
-  const chore = which === 'lantern' ? { nom: 'Rallumer les lanternes', geste: 'Trier' } : plan().corvees[which];
-  night.doing = which;
-  G.nodes.card = choreCard(tr(chore.nom), chore.geste, () => { closeChore(); deed(which === 'lantern' ? 'Relight' : { Chore: which }); }, closeChore);
+  const chore = which === 'lantern' ? { nom: 'Rallumer les lanternes', geste: 'Allumer' } : plan().corvees[which];
+  night.doing = which; gameEffect('ouvre');
+  G.nodes.card = choreCard(tr(chore.nom), chore.geste, chore.decor, { name: nightHere(), plan: plan() }, () => { closeChore(); deed(which === 'lantern' ? 'Relight' : { Chore: which }); }, closeChore);
   G.nodes.body.append(G.nodes.card);
 }
 // Mes pas : le clavier, ou le doigt gardé vers où aller.
@@ -221,7 +234,7 @@ addEventListener('keydown', (e) => {
   if (night.doing !== false && (key === 'escape' || key === ' ')) { e.preventDefault(); if (key === ' ') G.nodes.card.tap(); else closeChore(); return; }
   if (key === 'm') return toggleMap();
   const b = [...G.nodes.deeds.children].find((b) => b.dataset.key === key);
-  if (b && !b.disabled) { e.preventDefault(); b.click(); }
+  if (b) { e.preventDefault(); if (b.disabled) gameEffect('desole'); else b.click(); }
 });
 addEventListener('keyup', (e) => { night.keys.delete(e.key.toLowerCase()); });
 addEventListener('pointerdown', () => { night.pressed = true; }, true);
@@ -268,7 +281,7 @@ function renderDeeds(v) {
 }
 
 function paintNight(g, W, H, ratio, v, time, dt) {
-  const n = G.nodes, me = G.table.me, p = plan(), ghost = gone(v, me), blower = blows(v, me), [mw, mh] = p.taille, room = parlorImage('refuge');
+  const n = G.nodes, me = G.table.me, p = plan(), ghost = gone(v, me), blower = blows(v, me), [mw, mh] = p.taille, room = parlorImage(nightHere());
   // Qui regarde voit tout le refuge.
   const unit = me === null ? Math.min(W / mw, H / mh) : Math.max(Math.min(W, H) / 13.5, Math.max(W, H) / 24, phone() ? 34 : 0);
   if (me !== null && !paused()) stepNight(v, unit, dt);
@@ -292,8 +305,8 @@ function paintNight(g, W, H, ratio, v, time, dt) {
   once('alert', [v.trouble, secs, ghost], () => {
     n.alert.textContent = '';
     if (ghost) n.alert.append(el('p', '', tr("Tu es éteint : finis tes corvées. Seules les flammes éteintes t'entendent.")));
-    if (v.trouble === 'Gust') n.alert.append(el('p', 'danger', blower ? tr("Bourrasque : les flammes n'y voient plus rien") : tr('Bourrasque ! Rallume les lanternes à la chaufferie')));
-    if (v.trouble === 'Storm') n.alert.append(el('p', 'danger', tr`Tempête ! Tenez les deux volets en même temps, à l'observatoire et au bûcher : ${secs} s`));
+    if (v.trouble === 'Gust') n.alert.append(el('p', 'danger', blower ? tr("Bourrasque : les flammes n'y voient plus rien") : tr`Bourrasque ! Rallume les lanternes : ${roomAt(p.lanterne)}`));
+    if (v.trouble === 'Storm') n.alert.append(el('p', 'danger', tr`Tempête ! Tenez les deux volets en même temps (${roomAt(p.volets[0])}, ${roomAt(p.volets[1])}) : ${secs} s`));
   });
   if (night.map) renderMap(v, blower, W, H);
 }
@@ -373,7 +386,7 @@ function renderMap(v, blower, W, H) {
   once('map', [v.chores, v.trouble, blower, Math.round(wide)], () => {
     n.chart.textContent = '';
     const sheet = el('div', 'rf-sheet'), put = (node, [x, y]) => { node.style.left = `${x / mw * 100}%`; node.style.top = `${y / mh * 100}%`; sheet.append(node); }, dot = (at, cls, ink) => { const d = el('i', cls); if (ink) d.style.background = ink; put(d, at); return d; };
-    sheet.style.width = `${wide}px`; sheet.style.fontSize = `${clamp(wide / mw * 1.1, 8, 16)}px`;
+    sheet.style.width = `${wide}px`; sheet.style.aspectRatio = `${mw} / ${mh}`; sheet.style.backgroundImage = `linear-gradient(rgb(20 12 19 / .38), rgb(20 12 19 / .38)), url(jeux/${nightHere()}.webp)`; sheet.style.fontSize = `${clamp(wide / mw * 1.1, 8, 16)}px`;
     for (const r of p.pieces) put(el('b', '', tr(r.nom)), [r.x + r.w / 2, r.y + r.h - 0.9]);
     for (const [c, done] of v.chores) if (!done) dot(xy(p.corvees[c]), '', GOLD);
     if (blower) for (const f of p.cheminees) dot(xy(f), 'small', FLUE_INKS[f.reseau]);
@@ -396,7 +409,7 @@ function renderRoles(t, v, n) {
   once('roles', [v.blowers, t.me, t.seats.length], () => {
     const blower = blows(v, t.me), page = el('div', 'rf-page');
     n.body.querySelector('.rf-page')?.remove(); n.faces = [];
-    const title = t.me === null ? tr('La nuit tombe sur le refuge') : blower ? tr('Tu es Souffleur') : tr('Tu es une flamme');
+    const title = t.me === null ? tr('La nuit tombe') : blower ? tr('Tu es Souffleur') : tr('Tu es une flamme');
     const text = t.me === null ? tr('Tu regardes cette partie.') : blower ? tr('Éteins les autres sans te faire voir. Les cheminées te cachent.') : v.count === 1 ? tr("Un Souffleur se cache parmi vous. Fais tes corvées et ouvre l'œil.") : tr`${v.count} Souffleurs se cachent parmi vous. Fais tes corvées et ouvre l'œil.`;
     // Les Souffleurs se reconnaissent ; une flamme voit tout le monde.
     page.append(el('h2', blower ? 'danger' : 'gold', title), el('p', 'rf-note', text), el('p', '', VOICE_HINTS[setupOf(t).voices]), faceRow(blower ? v.blowers : t.seats.map((_, i) => i), v));
@@ -419,7 +432,7 @@ function renderMeeting(t, v, n) {
     t.seats.forEach((seat, i) => {
       const dead = gone(v, i) && v.chased !== i, card = el(may && !dead ? 'button' : 'div', 'rf-vote' + (dead ? ' out' : '') + (night.choice === i || v.chased === i ? ' on' : '')), foot = el('span', '');
       card.dataset.seat = i;
-      if (card.tagName === 'BUTTON') { card.type = 'button'; card.setAttribute('aria-pressed', night.choice === i); card.onclick = () => { night.choice = i; renderRefuge(); }; }
+      if (card.tagName === 'BUTTON') { card.type = 'button'; card.setAttribute('aria-pressed', night.choice === i); card.onclick = () => { night.choice = i; gameEffect('choix'); renderRefuge(); }; }
       if (verdict) for (const [from, to] of v.ballots) { if (to === i) { const a = gameFace(from, 20); a.title = name(from); foot.append(a); } }
       if (!verdict) { foot.textContent = dead ? tr('Éteint') : v.voted.includes(i) ? tr('A voté') : ''; foot.className = dead ? '' : 'green'; }
       card.append(face(i, dead), el('b', 'clip' + (blows(v, i) ? ' danger' : ''), seat.name), foot);

@@ -397,6 +397,7 @@ impl<'a> Tree<'a> {
         // Au survol : entrer et autres actions, sans double clic ni clic droit.
         let over = !dragging && ui.rect_contains_pointer(row);
         let mut enter = None;
+        let mut watch = None;
         let mut more = None;
         if over || egui::Popup::is_id_open(ui.ctx(), more_id(ch.id)) {
             let mut spot = |id: &'static str, icon: &str, tip: &str| {
@@ -420,11 +421,18 @@ impl<'a> Tree<'a> {
                     tr("Entrer dans le canal"),
                 ));
             }
+            if v.may_watch_game(ch.id) {
+                let tip = tr("Regarder la partie sans entrer dans le canal");
+                watch = Some(spot("canal-partie", icons::EYE, tip));
+            }
         }
         if enter.as_ref().is_some_and(|b| b.clicked()) {
             actions.push(Action::Join(ch.id));
         }
-        let on_button = [&enter, &more, &chevron]
+        if watch.as_ref().is_some_and(|b| b.clicked()) {
+            actions.push(Action::WatchGame(ch.id));
+        }
+        let on_button = [&enter, &watch, &more, &chevron]
             .into_iter()
             .flatten()
             .any(|b| b.contains_pointer());
@@ -592,6 +600,12 @@ impl<'a> Tree<'a> {
                     actions.push(Action::Listen(to));
                     ui.close();
                 }
+            }
+            if v.may_watch_game(ch.id)
+                && icons::item(ui, icons::EYE, tr("Regarder la partie")).clicked()
+            {
+                actions.push(Action::WatchGame(ch.id));
+                ui.close();
             }
             if mine && v.briefs.is_some() && v.afk.1 != Some(ch.id) {
                 let label = match v.game_in(ch.id) {

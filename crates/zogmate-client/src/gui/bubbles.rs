@@ -3,7 +3,7 @@
 //! hors de l'écran.
 
 use super::theme::{self, pal};
-use super::{App, Toast, alerts, emoji, icons, motion, sparks};
+use super::{App, Toast, alerts, emoji, icons, motion, pace, sparks};
 use eframe::egui::{self, ViewportCommand};
 use std::time::{Duration, Instant};
 use zogmate_client::sounds::Sound;
@@ -244,7 +244,7 @@ impl App {
         let mut out = Shown::default();
         let coin = self.coin();
         let ctx = ui.ctx().clone();
-        let dt = ctx.input(|i| i.stable_dt).min(0.05);
+        let dt = pace::dt(&ctx, 0.05);
         ui.set_max_width(WIDE);
         ui.spacing_mut().item_spacing.y = 6.0;
         for &n in list {

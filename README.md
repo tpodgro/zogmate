@@ -227,16 +227,31 @@ complémentaires* puis *Exécuter quand même*.
   Ou en cashgame : un jeton vaut un Spark, les blindes ne montent pas, chacun arrive et
   repart quand il veut avec ses jetons. Les règles de la partie et l'historique des
   mains restent à portée de clic, et le gagnant montre sa main s'il le veut.
-  **Qui a soufflé ?** : une nuit dans un refuge (4 à 12 joueurs). Les flammes font leurs
+  **Qui a soufflé ?** : une nuit dans un refuge, un phare ou une gare (4 à 12 joueurs, le
+  gérant choisit la carte). Chaque corvée est un mini-jeu ; il y en a vingt, plus un pour
+  rallumer les lanternes. Les flammes font leurs
   corvées pour nourrir le grand feu, un Souffleur caché parmi elles les éteint, et on se
   réunit pour voter. On n'entend que ceux qui sont près de soi, sauf réglage contraire.
+  Le nombre de corvées et le temps entre deux souffles s'adaptent au nombre de joueurs.
+  Seul, on l'essaie en **mode test** : des robots prennent les places libres, et le
+  gérant déclenche ce qu'il veut voir (rôle, tempête, réunion, fin) avec l'outil du
+  bandeau.
+  **Loup-garou** (5 à 18 joueurs) : la nuit, les Loups-garous choisissent une victime ; le
+  jour, le village débat et vote. Le gérant choisit les rôles : Voyante, Sorcière, Chasseur,
+  Cupidon, Petite fille, et un maire dont la voix compte double. Le jeu mène la partie, sans
+  meneur. La nuit, seuls les Loups-garous s'entendent entre eux. Le mode test y marche
+  aussi : on change de carte, on passe à la suite, on choisit la fin.
   On y joue aussi depuis un navigateur ; seuls les Sparks demandent l'application.
   Chaque jeu a son style (couleurs, titres, motif) et ses bruitages, décrits dans
-  `assets/jeux/styles.json` et partagés par les deux clients. Seuls
+  `assets/jeux/styles.json` et partagés par les deux clients. Ceux du refuge, avec ses
+  ambiances, sont calculés d'avance par `tools/gen-sons.py` ; ses cartes et les objets de
+  ses mini-jeux, par `tools/gen-refuge.py` et `tools/gen-corvees.py` (avec Blender). Seuls
   les coupent le volume du jeu, dans son bandeau, et le son coupé : les réglages des
   notifications n'y changent rien.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa
-  flamme : une réaction toutes les deux secondes, parmi douze.
+  flamme : une réaction toutes les deux secondes, parmi douze. Il peut aussi **lancer un
+  objet** sur un autre joueur (peau de banane, tomate, seau d'eau, bombe, rose…), depuis le
+  même bouton ou, au poker, d'un clic sur sa flamme : un objet toutes les trois secondes.
   Une partie se met en **pause** : le gérant le décide seul, un autre joueur le propose et
   les joueurs présents votent (plus de la moitié des voix, en 30 secondes). La reprise
   marche pareil. Tout s'arrête pendant ce temps, et le jeu est caché.
@@ -331,11 +346,14 @@ complémentaires* puis *Exécuter quand même*.
 - **Appels directs** : double-clique sur un ami pour l'appeler sans passer par un
   serveur, d'une machine à l'autre, chiffré de bout en bout. Tu peux inviter
   d'autres amis dans l'appel (voix, tchat, fichiers, écran).
-- **Amis sans compte** : chaque ordinateur a un tag unique, du type
-  `TOMAZKI#EUW99`. Ajoute tes amis, vois quand ils se connectent et sur quel
-  serveur tu les as vus pour la dernière fois. Avec son **code ami**, du type
+- **Amis sans compte** : chaque ordinateur a un tag court. Sur un même serveur, on
+  t'ajoute avec ton pseudo et ce tag : `TOMAZKI#EUW99`. Vois quand tes amis se
+  connectent et sur quel serveur tu les as vus pour la dernière fois. Avec son **code ami**, du type
   `TOMAZKI#EUW99K7QF2`, tu ajoutes quelqu'un que tu n'as jamais croisé sur un
   serveur, puis tu l'appelles.
+- **Ancienneté** : le profil dit depuis quand tu es là (« Membre depuis 2 ans ») et
+  montre ton badge, d'une semaine à vingt ans. La date vient de ton compte Sparks,
+  signée par le registre.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui tremble).
   Le petit mot peut être **lu à voix haute** chez lui, avec la voix que tu choisis.
   Sa flamme réagit avec l'**animation** que tu choisis (sursaut, salto, crêpe, fusée,
@@ -349,7 +367,9 @@ complémentaires* puis *Exécuter quand même*.
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
 - **Sparks** : des points gagnés en parlant avec tes amis et en les parrainant, qui
   débloquent des objets pour ta flamme, ou que tu envoies à un ami depuis
-  Réglages, Sparks. Chaque **saison** dure treize semaines : les défis du jour et de la
+  Réglages, Sparks. Un objet ou un pack s'**offre** aussi, que tu l'aies ou non : clique
+  dessus dans Réglages, Mon profil, puis « Offrir ». C'est un achat de plus, avec tes
+  Sparks ; ce que tu as déjà reste à toi. Chaque **saison** dure treize semaines : les défis du jour et de la
   semaine y donnent des étoiles, et douze paliers donnent des Sparks et des objets, dont
   deux qu'on ne trouve que là. C'est gratuit, et les récompenses arrivent toutes seules.
   On peut aussi miser des Sparks au poker : celui

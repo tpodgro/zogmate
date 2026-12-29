@@ -86,6 +86,8 @@ const SKIN_JS: &str = include_str!("../web/skin.js");
 const WARDROBE_JS: &str = concat!(
     "const WARDROBE = ",
     include_str!("../../../assets/accessoires.json"),
+    ";\nconst BADGES = ",
+    include_str!("../../../assets/badges.json"),
     ";\nconst SPARKS_KEY = `",
     include_str!("../../../assets/sparks-cle-publique.txt"),
     "`.trim();"
@@ -98,14 +100,20 @@ const SCENE_JS: &str = include_str!("../web/scene.js");
 const STYLES_JS: &str = concat!(
     "const GAME_STYLES = ",
     include_str!("../../../assets/jeux/styles.json"),
-    ";\n",
+    ";\nconst GAME_TAPES = { refuge: ",
+    include_str!("../../../assets/jeux/refuge-sons.json"),
+    "};\n",
     include_str!("../web/styles.js"),
 );
 const GAMES_JS: &str = include_str!("../web/games.js");
 const POKER_JS: &str = include_str!("../web/poker.js");
 const CHEERS_JS: &str = include_str!("../web/cheers.js");
+const TOSSES_JS: &str = include_str!("../web/tosses.js");
 const CHORES_JS: &str = include_str!("../web/chores.js");
 const REFUGE_JS: &str = include_str!("../web/refuge.js");
+const MURMUR_JS: &str = include_str!("../web/murmur.js");
+const VILLAGE_JS: &str = include_str!("../web/village.js");
+const WOLVES_JS: &str = include_str!("../web/wolves.js");
 const DECOR_JS: &str = include_str!("../web/decor.js");
 const KEEP_JS: &str = include_str!("../web/keep.js");
 /// Le programme des flammes, le même que dans l'application.
@@ -125,6 +133,7 @@ const FONT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable.woff2
 /// Les titres de Gribouille et du poker.
 const FONT_DRAW: &[u8] = include_bytes!("../../../assets/polices/Atelier.woff2");
 const FONT_POKER: &[u8] = include_bytes!("../../../assets/polices/Salle.woff2");
+const FONT_TALE: &[u8] = include_bytes!("../../../assets/polices/Village.woff2");
 const FONT_EXT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable-ext.woff2");
 
 /// Changement d'adresse du client web (passerelle seulement).
@@ -153,8 +162,12 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "games.js" => (JS, FRESH, GAMES_JS.as_bytes()),
         "poker.js" => (JS, FRESH, POKER_JS.as_bytes()),
         "cheers.js" => (JS, FRESH, CHEERS_JS.as_bytes()),
+        "tosses.js" => (JS, FRESH, TOSSES_JS.as_bytes()),
         "chores.js" => (JS, FRESH, CHORES_JS.as_bytes()),
         "refuge.js" => (JS, FRESH, REFUGE_JS.as_bytes()),
+        "murmur.js" => (JS, FRESH, MURMUR_JS.as_bytes()),
+        "village.js" => (JS, FRESH, VILLAGE_JS.as_bytes()),
+        "wolves.js" => (JS, FRESH, WOLVES_JS.as_bytes()),
         "decor.js" => (JS, FRESH, DECOR_JS.as_bytes()),
         "keep.js" => (JS, FRESH, KEEP_JS.as_bytes()),
         "skin.js" => (JS, FRESH, SKIN_JS.as_bytes()),
@@ -177,6 +190,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "rubik.woff2" => ("font/woff2", MONTH, FONT),
         "atelier.woff2" => ("font/woff2", MONTH, FONT_DRAW),
         "salle.woff2" => ("font/woff2", MONTH, FONT_POKER),
+        "village.woff2" => ("font/woff2", MONTH, FONT_TALE),
         "rubik-ext.woff2" => ("font/woff2", MONTH, FONT_EXT),
         "lieux/places.json" => (
             "application/json; charset=utf-8",
@@ -191,6 +205,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
                     FRESH,
                     scenes::game(plan)?,
                 ),
+                Some(tape) if tape.ends_with(".mp3") => ("audio/mpeg", DAY, scenes::game(tape)?),
                 Some(image) => ("image/webp", DAY, scenes::game(image)?),
                 None => match name.strip_prefix("outils/") {
                     Some(tool) => ("image/webp", DAY, scenes::tool(tool)?),
@@ -937,7 +952,7 @@ mod tests {
         let mut missing = Vec::new();
         for source in [
             APP_JS, CHECK_JS, CLIP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS, MOTION_JS, GAMES_JS,
-            POKER_JS, CHEERS_JS, CHORES_JS, REFUGE_JS,
+            POKER_JS, CHEERS_JS, TOSSES_JS, CHORES_JS, REFUGE_JS, MURMUR_JS, VILLAGE_JS, WOLVES_JS,
         ] {
             let mut rest = source;
             while let Some(at) = rest.find("tr") {
@@ -961,6 +976,45 @@ mod tests {
             }
         }
         assert!(missing.is_empty(), "sans traduction : {missing:#?}");
+    }
+
+    /// Les scripts de la page partagent leurs noms : le même deux fois, et le second
+    /// fichier ne se charge pas.
+    #[test]
+    fn scripts_do_not_clash() {
+        let mut seen = std::collections::HashMap::new();
+        for (file, source) in [
+            ("lang", LANG_JS),
+            ("app", APP_JS),
+            ("check", CHECK_JS),
+            ("clip", CLIP_JS),
+            ("desk", DESK_JS),
+            ("lobby", LOBBY_JS),
+            ("tour", TOUR_JS),
+            ("keep", KEEP_JS),
+            ("motion", MOTION_JS),
+            ("games", GAMES_JS),
+            ("poker", POKER_JS),
+            ("cheers", CHEERS_JS),
+            ("chores", CHORES_JS),
+            ("refuge", REFUGE_JS),
+            ("murmur", MURMUR_JS),
+            ("village", VILLAGE_JS),
+            ("wolves", WOLVES_JS),
+        ] {
+            for line in source.lines() {
+                let line = line.strip_prefix("async ").unwrap_or(line);
+                let named = ["const ", "let ", "function ", "class "];
+                let Some(rest) = named.iter().find_map(|k| line.strip_prefix(k)) else {
+                    continue;
+                };
+                let end = rest.find(|c: char| !c.is_alphanumeric() && !"_$".contains(c));
+                let name = &rest[..end.unwrap_or(rest.len())];
+                if let Some(other) = seen.insert(name, file).filter(|_| !name.is_empty()) {
+                    panic!("« {name} » est dans {other}.js et dans {file}.js");
+                }
+            }
+        }
     }
 
     /// La clé d'un texte : chaque `${…}` y devient `{}`.

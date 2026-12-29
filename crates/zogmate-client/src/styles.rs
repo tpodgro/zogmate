@@ -2,6 +2,7 @@
 //! fond et ses bruitages. Tout est dans `assets/jeux/styles.json`, que le client web
 //! lit aussi (`web/styles.js`) : un jeu a le même air et les mêmes sons partout.
 
+use crate::announcer::decode;
 use crate::sounds::{Layer, compose};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -31,8 +32,86 @@ pub struct Style {
     /// La pièce où l'on entend ses bruitages : force de l'écho, et sa taille.
     #[serde(rename = "salle")]
     room: [f32; 2],
+    /// Ses bruitages calculés ici. Sinon, ils sont dans son enregistrement.
     #[serde(rename = "sons")]
     sounds: HashMap<String, Effect>,
+    #[serde(rename = "enregistrement")]
+    tape: Option<String>,
+}
+
+/// Où est chaque son d'un enregistrement (`tools/gen-sons.py`), en secondes.
+#[derive(Debug, Deserialize)]
+struct Places {
+    /// Début, durée, et quand le suivant peut commencer.
+    #[serde(rename = "brefs")]
+    shots: HashMap<String, [f32; 3]>,
+    /// Début et durée d'un tour. L'enregistrement en contient un peu plus.
+    #[serde(rename = "fonds")]
+    beds: HashMap<String, [f32; 2]>,
+}
+
+/// Les sons enregistrés d'un jeu, prêts à jouer.
+pub struct Tape {
+    data: Arc<[f32]>,
+    places: Places,
+}
+
+/// Le décodage peut décaler l'enregistrement de quelques millièmes. Un son bref part
+/// un peu avant sa place, dans le silence ; une boucle, un peu après.
+const EARLY: f32 = 0.02;
+const INSIDE: f32 = 0.1;
+
+fn samples(secs: f32) -> usize {
+    (secs * SAMPLE_RATE as f32) as usize
+}
+
+impl Tape {
+    /// Décode l'enregistrement de ce jeu. Un dixième de seconde environ.
+    pub fn load(kind: Kind) -> Option<Self> {
+        let name = of(kind).tape.as_ref()?;
+        let data = decode(zogmate_server::scenes::game(&format!("{name}.mp3"))?)?;
+        Some(Self {
+            data: data.into(),
+            places: places(name)?,
+        })
+    }
+
+    fn shot(&self, name: &str) -> Option<(&[f32], usize)> {
+        let [at, long, then] = *self.places.shots.get(name)?;
+        let part = samples(at - EARLY)..samples(at + long + 0.03);
+        Some((self.data.get(part)?, samples(then)))
+    }
+
+    /// Plusieurs bruitages d'affilée, comme [`Style::chain`].
+    pub fn chain(&self, names: &[&str]) -> Vec<f32> {
+        chain(names.iter().filter_map(|n| self.shot(n)))
+    }
+
+    /// Un tour de cette boucle.
+    pub fn bed(&self, name: &str) -> Option<&[f32]> {
+        let [at, long] = *self.places.beds.get(name)?;
+        let from = samples(at + INSIDE);
+        self.data.get(from..from + samples(long))
+    }
+}
+
+fn places(tape: &str) -> Option<Places> {
+    let file = zogmate_server::scenes::game(&format!("{tape}-sons.json"))?;
+    serde_json::from_slice(file).ok()
+}
+
+/// Pose des sons l'un après l'autre. Chacun dit quand le suivant peut commencer.
+fn chain<T: AsRef<[f32]>>(sounds: impl Iterator<Item = (T, usize)>) -> Vec<f32> {
+    let (mut out, mut at) = (vec![], 0);
+    for (data, turn) in sounds {
+        let data = data.as_ref();
+        out.resize(out.len().max(at + data.len()), 0.0);
+        for (o, v) in out[at..].iter_mut().zip(data) {
+            *o += v;
+        }
+        at += turn;
+    }
+    out
 }
 
 #[derive(Debug, Deserialize)]
@@ -66,6 +145,9 @@ struct Effect {
     layers: Vec<Layer>,
 }
 
+/// Les bruitages des objets lancés, rangés avec ceux du poker.
+pub const TOSSED: [&str; 6] = ["lance", "splash", "choc", "eau", "boum", "tendre"];
+
 /// Le bruitage le plus fort reste sous les voix.
 const PEAK: f32 = 0.26;
 
@@ -79,6 +161,7 @@ pub fn of(kind: Kind) -> &'static Style {
         Kind::Draw => "Draw",
         Kind::Poker => "Poker",
         Kind::Refuge => "Refuge",
+        Kind::Wolves => "Wolves",
     };
     &all()[name]
 }
@@ -112,32 +195,43 @@ impl Style {
         hex(self.night(dark).map_or(&self.pattern.color, |n| &n.pattern))
     }
 
+    /// Un bruitage de ce jeu, ou celui du poker : ses objets lancés servent partout.
+    fn effect(&self, name: &str) -> Option<&Effect> {
+        let shared = || all().get("Poker")?.sounds.get(name);
+        self.sounds.get(name).or_else(shared)
+    }
+
     /// Quand un bruitage laisse la place au suivant, en échantillons.
     fn turn(&self, name: &str) -> usize {
         let ends = |e: &Effect| e.layers.iter().map(|l| l.3 + l.4).max();
-        let ms = self.sounds.get(name).and_then(ends).unwrap_or(0) as f32;
+        let ms = self.effect(name).and_then(ends).unwrap_or(0) as f32;
         ((ms * 0.6).min(420.0) / 1000.0 * SAMPLE_RATE as f32) as usize
     }
 
     /// Plusieurs bruitages d'affilée, chacun un peu avant la fin du précédent.
     pub fn chain(&self, names: &[&str]) -> Vec<f32> {
-        let (mut out, mut at) = (vec![], 0);
-        for name in names {
-            let Some(data) = self.render(name) else {
-                continue;
-            };
-            out.resize(out.len().max(at + data.len()), 0.0);
-            for (o, v) in out[at..].iter_mut().zip(data.iter()) {
-                *o += v;
-            }
-            at += self.turn(name);
-        }
-        out
+        chain(
+            names
+                .iter()
+                .filter_map(|n| Some((self.render(n)?, self.turn(n)))),
+        )
+    }
+
+    /// Ses sons sont-ils enregistrés ([`Tape`]) ?
+    pub fn is_recorded(&self) -> bool {
+        self.tape.is_some()
+    }
+
+    /// Connaît-il ce bruitage ou cette boucle ?
+    pub fn has(&self, name: &str) -> bool {
+        let taped = self.tape.as_ref().and_then(|t| places(t));
+        let taped = taped.is_some_and(|p| p.shots.contains_key(name) || p.beds.contains_key(name));
+        taped || self.sounds.contains_key(name)
     }
 
     /// Calcule un bruitage (mono, 48 kHz).
     pub fn render(&self, name: &str) -> Option<Arc<[f32]>> {
-        let effect = self.sounds.get(name)?;
+        let effect = self.effect(name)?;
         let mut out = compose(&effect.layers);
         let [wet, size] = self.room;
         echo(&mut out, wet, size);
@@ -185,6 +279,38 @@ mod tests {
                 assert!((0.05..=0.27).contains(&peak), "{name} crête {peak}");
                 assert!(data[data.len() - 1].abs() < 0.004, "{name}");
             }
+        }
+    }
+
+    /// Chaque son est à sa place dans l'enregistrement : du silence avant, puis lui.
+    /// Une boucle finit là où elle recommence.
+    #[test]
+    fn the_tape_holds_every_sound() {
+        let tape = Tape::load(Kind::Refuge).expect("enregistrement");
+        let peak = |d: &[f32]| d.iter().fold(0f32, |m, v| m.max(v.abs()));
+        for (name, [at, ..]) in &tape.places.shots {
+            let data = tape.chain(&[name]);
+            assert!((0.05..0.7).contains(&peak(&data)), "{name} {}", peak(&data));
+            assert!(peak(&data[data.len() - 200..]) < 0.02, "{name} coupé");
+            let before = &tape.data[samples(at - 0.06)..samples(at - 0.02)];
+            assert!(peak(before) < 0.01, "{name} {}", peak(before));
+            let start = data.iter().position(|v| v.abs() > 0.004).unwrap();
+            assert!(start < samples(0.25), "{name} part après {start}");
+        }
+        for name in tape.places.beds.keys() {
+            let data = tape.bed(name).unwrap();
+            let power = (data.iter().map(|v| v * v).sum::<f32>() / data.len() as f32).sqrt();
+            assert!((0.01..0.09).contains(&power), "{name} {power}");
+            // Le tour suivant commence comme celui-ci.
+            let [at, long] = tape.places.beds[name];
+            let next = &tape.data[samples(at + INSIDE + long)..][..samples(0.1)];
+            let gap = data
+                .iter()
+                .zip(next)
+                .map(|(a, b)| (a - b).powi(2))
+                .sum::<f32>();
+            let gap = (gap / next.len() as f32).sqrt();
+            assert!(gap < power * 0.5, "{name} {gap} {power}");
         }
     }
 

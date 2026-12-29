@@ -5190,6 +5190,7 @@ fn receipts_are_relayed() {
         identity: me.clone(),
         all: false,
         items: vec![(2, 3)],
+        since: Some(20_811),
     };
     let checked = |c: &Client| {
         let (me, key) = (me.clone(), seal.public());
@@ -5779,11 +5780,89 @@ fn drawing(t: &Table) -> Option<&games::DrawView> {
     }
 }
 
+/// Un village de cinq : chacun ne connaît que sa carte, le Loup-garou choisit une
+/// victime, puis tous votent contre lui.
+#[test]
+fn a_werewolf_is_voted_out() {
+    use zogmate_proto::wolves::{
+        Fate, Role, WolfAct, WolfEnding, WolfPhase, WolvesSetup, WolvesView,
+    };
+    fn village(t: &Table) -> Option<&WolvesView> {
+        match &t.stage {
+            Stage::Wolves(w) => Some(w),
+            _ => None,
+        }
+    }
+    let at = |c: &Client, phase: WolfPhase| {
+        table(c, "un moment du village", |t| {
+            village(t).filter(|v| v.phase == phase).cloned()
+        })
+    };
+    let srv = server("village", |_| {});
+    let all = ["Ana", "Bob", "Zoe", "Max", "Lou"].map(|n| join(&srv, n));
+    let ana = &all[0];
+    play(
+        ana,
+        Act::Open(Setup::Wolves(WolvesSetup {
+            seer: false,
+            witch: false,
+            hunter: false,
+            cupid: false,
+            girl: false,
+            mayor: false,
+            ..Default::default()
+        })),
+    );
+    table(ana, "table", |t| (t.seats.len() == 1).then_some(()));
+    for (n, c) in all.iter().enumerate().skip(1) {
+        play(c, Act::Join);
+        table(ana, "une personne de plus", |t| {
+            (t.seats.len() == n + 1).then_some(())
+        });
+    }
+    play(ana, Act::Start);
+    let views: Vec<WolvesView> = all.iter().map(|c| at(c, WolfPhase::Roles)).collect();
+    for (i, v) in views.iter().enumerate() {
+        assert_eq!(v.known, [(i as u8, v.role.unwrap())]);
+    }
+    let is_wolf = |v: &WolvesView| v.role == Some(Role::Wolf);
+    let wolf = views.iter().position(is_wolf).unwrap();
+    let prey = (wolf + 1) % 5;
+    for c in &all {
+        play(c, Act::Wolves(WolfAct::Ready));
+    }
+    let left = table(&all[prey], "la nuit", |t| {
+        let v = village(t).filter(|v| v.phase == WolfPhase::Wolves)?;
+        Some((v.may, v.marks.len(), t.total))
+    });
+    assert_eq!(left, (false, 0, 0), "le temps ne se montre qu'à la meute");
+    // La nuit, une réaction trahirait qui est réveillé.
+    all[prey].s.msg(ClientMsg::Cheer("😂".into()));
+    assert!(refusal(&all[prey]).contains("nuit"));
+    at(&all[wolf], WolfPhase::Wolves);
+    play(&all[wolf], Act::Wolves(WolfAct::Mark(prey as u8)));
+    let news = at(&all[wolf], WolfPhase::News);
+    assert_eq!(news.news, [(prey as u8, Fate::Night)]);
+    for c in &all {
+        at(c, WolfPhase::Debate);
+        play(c, Act::Wolves(WolfAct::Ready));
+    }
+    for c in &all {
+        at(c, WolfPhase::Vote);
+        play(c, Act::Wolves(WolfAct::Vote(Some(wolf as u8))));
+    }
+    let verdict = at(&all[prey], WolfPhase::Verdict);
+    assert_eq!(verdict.chased, Some(wolf as u8));
+    let end = at(&all[prey], WolfPhase::Over);
+    assert_eq!(end.ending, Some(WolfEnding::Village));
+    assert!(end.winners.contains(&(prey as u8)) && !end.winners.contains(&(wolf as u8)));
+}
+
 /// Une nuit au refuge : personne ne sait qui souffle, sauf lui. Quelqu'un sonne la
 /// cloche, et tous le chassent.
 #[test]
 fn a_blower_is_chased() {
-    use zogmate_proto::refuge::{Ending, RefugeAct, RefugePhase, RefugeView, SPEED, Spot};
+    use zogmate_proto::refuge::{Ending, Place, RefugeAct, RefugePhase, RefugeView, SPEED, Spot};
     use zogmate_server::games::chart::{chart, far, pack, unpack};
     fn night(t: &Table) -> Option<&RefugeView> {
         match &t.stage {
@@ -5820,7 +5899,7 @@ fn a_blower_is_chased() {
         Event::Server(ServerMsg::Steps(s)) => Some((s.me, s.leap)),
         _ => None,
     });
-    let (mut at, bell) = (unpack(me), chart().bell);
+    let (mut at, bell) = (unpack(me), chart(Place::Refuge).bell);
     for _ in 0..200 {
         if far(at, bell) < 1.0 {
             break;
@@ -5828,7 +5907,7 @@ fn a_blower_is_chased() {
         std::thread::sleep(Duration::from_millis(50));
         let k = SPEED * 0.05 / far(at, bell);
         let by = ((bell.0 - at.0) * k, (bell.1 - at.1) * k);
-        at = chart().slide(at, by);
+        at = chart(Place::Refuge).slide(at, by);
         play(ana, Act::Refuge(RefugeAct::Walk { at: pack(at), leap }));
     }
     // La nuit, une réaction trahirait qui est là.
@@ -5844,11 +5923,89 @@ fn a_blower_is_chased() {
         assert_eq!(caller, (Some(0), None));
         play(c, Act::Refuge(RefugeAct::Vote(Some(blower as u8))));
     }
-    let end = table(&all[(blower + 1) % 4], "fin", |t| {
+    // Les derniers mots et le verdict durent presque dix secondes : on les attend l'un
+    // après l'autre, sans quoi une machine chargée dépasse le délai.
+    let witness = &all[(blower + 1) % 4];
+    table(witness, "verdict", |t| {
+        night(t)
+            .filter(|r| r.phase == RefugePhase::Verdict)
+            .map(drop)
+    });
+    let end = table(witness, "fin", |t| {
         night(t).filter(|r| r.phase == RefugePhase::Over).cloned()
     });
     assert_eq!(end.ending, Some(Ending::Chased));
     assert_eq!(end.blowers, [blower as u8]);
+}
+
+/// Le mode test : seul avec des robots, le gérant déclenche ce qu'il veut voir. Une
+/// personne qui arrive prend la place d'un robot, et sans robot rien ne se déclenche.
+#[test]
+fn the_host_tries_a_night_alone() {
+    use zogmate_proto::games::Test;
+    use zogmate_proto::refuge::{Ending, RefugePhase, RefugeTest, RefugeView, Trick};
+    let srv = server("mode-test", |_| {});
+    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    let robots = |t: &Table| t.seats.iter().filter(|s| s.robot()).count();
+    let test = |what| play(&ana, Act::Test(Test::Refuge(what)));
+    let night = |what: &str, want: &dyn Fn(&RefugeView) -> bool| {
+        table(&ana, what, |t| match &t.stage {
+            Stage::Refuge(r) if want(r) => Some(()),
+            _ => None,
+        })
+    };
+    play(&ana, Act::Open(Setup::new(games::Kind::Refuge)));
+    table(&bob, "table", |t| (t.seats.len() == 1).then_some(()));
+    play(&bob, Act::Test(Test::Robots(3)));
+    assert!(refusal(&bob).contains("gère"));
+    play(&ana, Act::Test(Test::Robots(11)));
+    table(&ana, "des robots", |t| (robots(t) == 11).then_some(()));
+    play(&bob, Act::Join);
+    table(&ana, "Bob arrive", |t| {
+        (robots(t) == 10 && t.seats.len() == 12).then_some(())
+    });
+    play(&bob, Act::Leave);
+    table(&ana, "Bob part", |t| (t.seats.len() == 11).then_some(()));
+    play(&ana, Act::Start);
+    night("les rôles", &|r| r.phase == RefugePhase::Roles);
+    test(RefugeTest::Skip);
+    night("la nuit", &|r| r.phase == RefugePhase::Night);
+    test(RefugeTest::Blower(true));
+    night("Souffleur", &|r| r.blowers.contains(&0));
+    test(RefugeTest::Trick(Trick::Storm));
+    night("la tempête", &|r| r.trouble == Some(Trick::Storm));
+    test(RefugeTest::Meet);
+    night("la réunion", &|r| r.phase == RefugePhase::Meeting);
+    test(RefugeTest::End(Ending::Chores));
+    night("la fin", &|r| r.ending == Some(Ending::Chores));
+}
+
+/// Le mode test au village : on change de carte, et on choisit la fin.
+#[test]
+fn the_host_tries_the_village_alone() {
+    use zogmate_proto::games::Test;
+    use zogmate_proto::wolves::{Role, WolfEnding, WolfPhase, WolfTest, WolvesView};
+    let srv = server("mode-test-village", |_| {});
+    let ana = join(&srv, "Ana");
+    let test = |what| play(&ana, Act::Test(Test::Wolves(what)));
+    let village = |what: &str, want: &dyn Fn(&WolvesView) -> bool| {
+        table(&ana, what, |t| match &t.stage {
+            Stage::Wolves(w) if want(w) => Some(()),
+            _ => None,
+        })
+    };
+    play(&ana, Act::Open(Setup::new(games::Kind::Wolves)));
+    play(&ana, Act::Test(Test::Robots(6)));
+    table(&ana, "des robots", |t| (t.seats.len() == 7).then_some(()));
+    play(&ana, Act::Start);
+    village("les cartes", &|w| w.phase == WolfPhase::Roles);
+    test(WolfTest::Role(Role::Wolf));
+    village("Loup-garou", &|w| w.role == Some(Role::Wolf));
+    test(WolfTest::Skip);
+    village("Cupidon", &|w| w.phase == WolfPhase::Cupid);
+    village("un robot a joué", &|w| w.phase == WolfPhase::Lovers);
+    test(WolfTest::End(WolfEnding::Wolves));
+    village("la fin", &|w| w.ending == Some(WolfEnding::Wolves));
 }
 
 /// Un dessin à deviner, du salon au mot trouvé. Le mot ne va qu'à qui le sait.
@@ -6117,6 +6274,171 @@ fn a_majority_pauses_a_game() {
     });
 }
 
+/// Qui regarde s'assoit avec les spectateurs. Il en sort s'il se lève, s'il joue ou
+/// s'il s'en va, et la tribune se vide avec la partie.
+#[test]
+fn onlookers_have_their_own_seats() {
+    let srv = server("tribune", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoé"));
+    let stands = |c: &Client, what: &str, want: &[u32]| {
+        wait(&c.s, what, |ev| match ev {
+            Event::Server(ServerMsg::Stands(all)) => (all == want).then_some(()),
+            _ => None,
+        })
+    };
+    play(&bob, Act::Watch(true));
+    assert!(refusal(&bob).contains("pas de partie"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    // Qui joue n'est pas spectateur.
+    play(&ana, Act::Watch(true));
+    assert!(refusal(&ana).contains("joues déjà"));
+    play(&bob, Act::Watch(true));
+    stands(&ana, "Bob assis", &[bob.me]);
+    play(&zoe, Act::Watch(true));
+    stands(&ana, "Zoé à côté", &[bob.me, zoe.me]);
+    // Qui arrive voit la tribune, avant la table.
+    let tom = join(&srv, "Tom");
+    stands(&tom, "tribune à l'arrivée", &[bob.me, zoe.me]);
+    table(&tom, "table à l'arrivée", |_| Some(()));
+    // Il se lève, se rassoit derrière, puis prend une place de joueur.
+    play(&bob, Act::Watch(false));
+    stands(&ana, "Bob levé", &[zoe.me]);
+    play(&bob, Act::Watch(true));
+    stands(&ana, "Bob revenu", &[zoe.me, bob.me]);
+    play(&bob, Act::Join);
+    stands(&ana, "Bob joue", &[zoe.me]);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    // On s'assoit aussi pendant la partie.
+    play(&ana, Act::Start);
+    table(&tom, "départ", |t| {
+        matches!(t.stage, Stage::Poker(_)).then_some(())
+    });
+    play(&tom, Act::Watch(true));
+    stands(&ana, "Tom pendant la partie", &[zoe.me, tom.me]);
+    zoe.s.send(Command::Disconnect);
+    stands(&ana, "Zoé partie", &[tom.me]);
+    // Une nouvelle partie part d'une tribune vide.
+    play(&ana, Act::Close);
+    wait(&tom.s, "partie fermée", |ev| match ev {
+        Event::Server(ServerMsg::Table(None)) => Some(()),
+        _ => None,
+    });
+    play(&ana, Act::Open(Setup::new(games::Kind::Draw)));
+    stands(&tom, "tribune vide", &[]);
+}
+
+/// Regarder une partie sans entrer dans son canal : on la voit comme un spectateur,
+/// sans pouvoir y toucher, et seulement si on pourrait y entrer.
+#[test]
+fn a_game_is_watched_from_another_channel() {
+    let srv = server("de-loin", |_| {});
+    let (mut ana, mut bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    let zoe = join(&srv, "Zoé");
+    become_admin(&srv, &ana);
+    ana.s.msg(ClientMsg::CreateChannel {
+        name: "Arcade".into(),
+        parent: None,
+        password: None,
+        permanent: false,
+    });
+    let arcade = hear(&zoe, "canal", |m| match m {
+        ServerMsg::ChannelCreated(c) if c.name == "Arcade" => Some(c.id),
+        _ => None,
+    });
+    let watch = |c: &Client, to: Option<u32>| c.s.msg(ClientMsg::WatchGame(to));
+    let nothing = |c: &Client, what: &str| {
+        hear(c, what, |m| {
+            matches!(m, ServerMsg::Table(None)).then_some(())
+        })
+    };
+    // Rien à y voir encore.
+    watch(&zoe, Some(arcade));
+    assert!(refusal(&zoe).contains("accès"));
+
+    move_to(&mut ana, arcade);
+    move_to(&mut bob, arcade);
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&ana, Act::Start);
+    let poker = |t: &Table| match &t.stage {
+        Stage::Poker(p) => Some(p.clone()),
+        _ => None,
+    };
+    table(&ana, "départ", |t| poker(t).map(|_| ()));
+
+    // Zoé reste dans son canal et voit la table, sans les cartes.
+    watch(&zoe, Some(arcade));
+    let turn = table(&zoe, "vue de loin", |t| {
+        let p = poker(t)?;
+        assert_eq!((t.channel, t.me), (arcade, None));
+        assert!(p.hands.iter().all(|h| h.cards == [games::HIDDEN; 2]));
+        p.turn
+    });
+    play(&zoe, Act::Leave);
+    assert!(refusal(&zoe).contains("autre canal"));
+    // La suite lui arrive aussi.
+    play([&ana, &bob][usize::from(turn)], Act::Play(Move::Fold));
+    table(&zoe, "coup fini", |t| poker(t)?.over.then_some(()));
+
+    // Elle arrête, puis revient ; la partie fermée la rend à son canal.
+    watch(&zoe, None);
+    nothing(&zoe, "plus rien à voir");
+    watch(&zoe, Some(arcade));
+    table(&zoe, "revue", |t| (t.channel == arcade).then_some(()));
+    play(&ana, Act::Close);
+    nothing(&zoe, "partie fermée");
+
+    // Un dessin en cours arrive avec ses traits, et le mot reste caché.
+    play(&ana, Act::Open(Setup::new(games::Kind::Draw)));
+    let sketch = |t: &Table, n| t.setup.kind() == games::Kind::Draw && t.seats.len() == n;
+    table(&bob, "table", |t| sketch(t, 1).then_some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux", |t| sketch(t, 2).then_some(()));
+    play(&ana, Act::Start);
+    let artist = table(&ana, "choix", |t| drawing(t).map(|d| d.artist));
+    let artist = [&ana, &bob][usize::from(artist)];
+    play(artist, Act::Pick(0));
+    table(artist, "dessin", |t| {
+        (drawing(t)?.phase == DrawPhase::Drawing).then_some(())
+    });
+    let stroke = Ink::Fill { ink: 3, at: (5, 5) };
+    play(artist, Act::Ink(vec![stroke.clone()]));
+    let other = if artist.me == ana.me { &bob } else { &ana };
+    let inked = |c: &Client| {
+        hear(c, "trait", |m| match m {
+            ServerMsg::Inked { strokes, .. } if !strokes.is_empty() => Some(strokes),
+            _ => None,
+        })
+    };
+    inked(other);
+    watch(&zoe, Some(arcade));
+    table(&zoe, "dessin de loin", |t| {
+        assert!(drawing(t)?.word.contains('_'));
+        Some(())
+    });
+    assert_eq!(inked(&zoe), [stroke]);
+
+    // Rendu privé, le canal se referme aussi sur sa partie.
+    ana.s.msg(ClientMsg::HideChannel {
+        channel: arcade,
+        hidden: true,
+    });
+    nothing(&zoe, "partie devenue privée");
+    watch(&zoe, Some(arcade));
+    assert!(refusal(&zoe).contains("accès"));
+
+    // Un joueur ne quitte pas sa table des yeux.
+    play(&zoe, Act::Open(Setup::new(games::Kind::Draw)));
+    table(&zoe, "table chez elle", |t| {
+        (t.channel == zoe.channel).then_some(())
+    });
+    watch(&ana, Some(zoe.channel));
+    assert!(refusal(&ana).contains("quitte d'abord"));
+}
+
 /// Un joueur réagit devant tout son canal, sans pouvoir le noyer.
 #[test]
 fn players_cheer_without_flooding() {
@@ -6153,6 +6475,53 @@ fn players_cheer_without_flooding() {
     std::thread::sleep(Duration::from_millis(games::CHEER_EVERY));
     cheer(&bob, "🎉");
     assert_eq!(cheered(&zoe), (1, "🎉".to_string()));
+}
+
+/// Un joueur lance un objet sur un autre, et tout le canal le voit voler.
+#[test]
+fn players_throw_things_at_each_other() {
+    let srv = server("objets", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoé"));
+    let throw = |c: &Client, seat: u8, item: &str| {
+        let item = item.into();
+        c.s.msg(ClientMsg::Throw { seat, item });
+    };
+    let thrown = |c: &Client| {
+        wait(&c.s, "objet", |ev| match ev {
+            Event::Server(ServerMsg::Thrown { from, to, item }) => Some((from, to, item)),
+            _ => None,
+        })
+    };
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&zoe, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    // Qui regarde ne lance rien, et ne reçoit rien.
+    throw(&zoe, 0, "🍌");
+    assert!(refusal(&zoe).contains("joues pas"));
+    throw(&bob, 2, "🍌");
+    assert!(refusal(&bob).contains("plus là"));
+    throw(&bob, 1, "🍌");
+    assert!(refusal(&bob).contains("te viser"));
+    throw(&bob, 0, "🔪");
+    assert!(refusal(&bob).contains("invalide"));
+    // Un refus ne fait pas attendre.
+    throw(&bob, 0, "🍌");
+    for c in [&ana, &bob, &zoe] {
+        assert_eq!(thrown(c), (1, 0, "🍌".to_string()));
+    }
+    // Le délai est à chacun, et ne retient pas les réactions.
+    throw(&bob, 0, "🍅");
+    assert!(refusal(&bob).contains("trop vite"));
+    throw(&ana, 1, "🌹");
+    assert_eq!(thrown(&zoe), (0, 1, "🌹".to_string()));
+    bob.s.msg(ClientMsg::Cheer("😂".into()));
+    wait(&zoe.s, "réaction", |ev| {
+        matches!(ev, Event::Server(ServerMsg::Cheered { seat: 1, .. })).then_some(())
+    });
+    std::thread::sleep(Duration::from_millis(games::THROW_EVERY));
+    throw(&bob, 0, "🍅");
+    assert_eq!(thrown(&zoe), (1, 0, "🍅".to_string()));
 }
 
 /// La table de poker, avec ce qu'elle a en plus des autres jeux.
@@ -7298,11 +7667,13 @@ fn channel_bans_last_as_long_as_chosen() {
     enter(&carol);
     assert_eq!(arrives(&carol), room);
 
-    // Du serveur, pour deux secondes.
+    // Du serveur, pour huit secondes : sur une machine chargée, revenir en prend
+    // déjà plus de deux.
+    let start = Instant::now();
     alice.s.msg(ClientMsg::BanFor {
         client: carol.me,
         reason: String::new(),
-        seconds: Some(2),
+        seconds: Some(8),
     });
     wait(&carol.s, "bannissement", |ev| {
         matches!(ev, Event::Disconnected { .. }).then_some(())
@@ -7315,7 +7686,8 @@ fn channel_bans_last_as_long_as_chosen() {
     });
     assert!(why.contains("banni de ce serveur"), "{why}");
     drop(refused);
-    std::thread::sleep(Duration::from_millis(2200));
+    // La fin s'arrondit à la seconde.
+    std::thread::sleep(Duration::from_secs(10).saturating_sub(start.elapsed()));
     let carol = join(&srv, "Carol");
     // Celui-ci se lève tel qu'il a été donné.
     alice.s.msg(ClientMsg::BanFor {

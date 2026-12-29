@@ -36,6 +36,8 @@ mod cheers;
 mod chores;
 #[path = "gui/clips.rs"]
 mod clips;
+#[path = "gui/consent.rs"]
+mod consent;
 #[path = "gui/copy.rs"]
 mod copy;
 #[path = "gui/cues.rs"]
@@ -44,6 +46,10 @@ mod cues;
 mod decor;
 #[path = "gui/dial.rs"]
 mod dial;
+#[path = "gui/drill.rs"]
+mod drill;
+#[path = "gui/easel.rs"]
+mod easel;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]
@@ -62,6 +68,8 @@ mod form;
 mod games;
 #[path = "gui/gifs.rs"]
 mod gifs;
+#[path = "gui/giving.rs"]
+mod giving;
 #[path = "gui/hands.rs"]
 mod hands;
 #[path = "gui/history.rs"]
@@ -92,6 +100,8 @@ mod memory;
 mod mentions;
 #[path = "gui/motion.rs"]
 mod motion;
+#[path = "gui/murmur.rs"]
+mod murmur;
 #[path = "gui/overlay.rs"]
 mod overlay;
 #[path = "gui/pace.rs"]
@@ -136,6 +146,8 @@ mod resume;
 mod rules;
 #[path = "gui/season.rs"]
 mod season;
+#[path = "gui/seniority.rs"]
+mod seniority;
 #[path = "gui/server_ui.rs"]
 mod server_ui;
 #[path = "gui/settings.rs"]
@@ -152,6 +164,8 @@ mod sparks;
 mod stage;
 #[path = "gui/stand.rs"]
 mod stand;
+#[path = "gui/stands.rs"]
+mod stands;
 #[path = "gui/startle.rs"]
 mod startle;
 #[path = "gui/style_bar.rs"]
@@ -162,8 +176,12 @@ mod thanks;
 mod theme;
 #[path = "gui/tools.rs"]
 mod tools;
+#[path = "gui/tosses.rs"]
+mod tosses;
 #[path = "gui/tour.rs"]
 mod tour;
+#[path = "gui/toys.rs"]
+mod toys;
 #[path = "gui/tray.rs"]
 mod tray;
 #[path = "gui/tree.rs"]
@@ -178,10 +196,14 @@ mod update_ui;
 mod vault;
 #[path = "gui/viewer.rs"]
 mod viewer;
+#[path = "gui/village.rs"]
+mod village;
 #[path = "gui/welcome.rs"]
 mod welcome;
 #[path = "gui/whole.rs"]
 mod whole;
+#[path = "gui/wolves.rs"]
+mod wolves;
 
 use alerts::{Alert, Go};
 use eframe::egui::{self, Color32, RichText};
@@ -869,6 +891,8 @@ struct App {
     wordmark: Option<(bool, egui::TextureHandle)>,
     /// L'aide pour ouvrir ce port sur la box est à l'écran.
     port_help: Option<u16>,
+    /// Ce que Windows permet à Zogmate.
+    consent: consent::Consent,
     presence: home::Presence,
     trial: Option<trial::Trial>,
     /// La visite guidée en cours.
@@ -1048,6 +1072,7 @@ impl App {
             desk_tab: 0,
             wordmark: None,
             port_help: None,
+            consent: Default::default(),
             presence: Default::default(),
             trial: None,
             tour: None,
@@ -1305,7 +1330,9 @@ impl App {
             Event::Server(msg) => self.handle_server(msg),
             Event::AudioError(e) => {
                 tracing::warn!("audio indisponible : {e}");
-                self.toast(tf!("Audio indisponible : {}", e), true)
+                if !self.mic_held_back() {
+                    self.toast(tf!("Audio indisponible : {}", e), true)
+                }
             }
             Event::Transfer {
                 id,
@@ -1420,6 +1447,9 @@ impl App {
                 self.stage.unshare();
                 if let Some(e) = error {
                     tracing::warn!("partage arrêté : {e}");
+                    if e.contains(zogmate_client::camera::REFUSED) {
+                        self.consent.card = Some(zogmate_client::access::What::Camera);
+                    }
                     let e = te(&e);
                     self.controls.play(Sound::ShareStop);
                     self.toast(tf!("Partage d'écran arrêté : {}", e), true);
@@ -1452,6 +1482,9 @@ impl App {
                 tracing::warn!("webcam du partage : {e}");
                 if let Some(s) = &mut self.stage.sharing {
                     s.camera = None;
+                }
+                if e.contains(zogmate_client::camera::REFUSED) {
+                    self.consent.card = Some(zogmate_client::access::What::Camera);
                 }
                 self.toast(tf!("Le partage continue sans la webcam : {}", te(&e)), true);
             }
@@ -1749,8 +1782,10 @@ impl App {
             | ServerMsg::Inked { .. }
             | ServerMsg::Said(_)
             | ServerMsg::Cheered { .. }
+            | ServerMsg::Thrown { .. }
             | ServerMsg::Steps(_)
-            | ServerMsg::Recess(_) => self.hear_game(msg),
+            | ServerMsg::Recess(_)
+            | ServerMsg::Stands(_) => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
             // Traités par `handle_chat`.
             ServerMsg::MessageEdited { .. }
@@ -2884,6 +2919,7 @@ impl eframe::App for App {
         self.look_tick(ctx);
         self.sparks_tick(ctx);
         self.voice_tick();
+        self.murmur(ctx.input(|i| i.time));
         theme::follow_system(ctx, &self.settings.theme);
 
         self.keys_tick(ctx);
@@ -2917,8 +2953,10 @@ impl eframe::App for App {
         }
         self.trial_tick(ctx);
         self.host_tick(ctx);
+        self.consent_tick(ctx);
         self.calls_tick(ctx);
         self.extras_tick(ctx);
+        self.timer_tick(ctx);
         if self.page == Page::Server && self.view.is_none() {
             self.page = Page::Home;
         }
@@ -2967,6 +3005,7 @@ impl eframe::App for App {
         self.ui_video_big(ctx);
         self.ui_finder(ctx);
         self.ui_dialog(ctx);
+        self.ui_giving(ctx);
         self.ui_game_choice(ctx);
         self.ui_share_picker(ctx);
         self.ui_clips(ctx);
@@ -2974,6 +3013,7 @@ impl eframe::App for App {
         self.ui_call_banner(ctx);
         self.ui_calibration(ctx);
         self.ui_port_help(ctx);
+        self.ui_consent(ctx);
         self.ui_tour(ctx);
         self.ui_thanks(ctx);
         self.close_tick(ctx);
@@ -3339,6 +3379,7 @@ impl App {
                 egui::Frame::new().inner_margin(pad).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     self.ui_trial_banner(ui);
+                    self.ui_consent_banner(ui);
                     self.ui_game_banner(ui);
                     self.ui_share_offers(ui);
                     self.ui_share_preview(ui);
@@ -4442,6 +4483,7 @@ impl App {
             Action::OpenLink(link) => self.open_link(link),
             Action::CopyLink(id) => self.copy_link(id),
             Action::Games => self.open_games(),
+            Action::WatchGame(ch) => self.watch_game(ch),
             Action::Fold(ch, fold) => self.fold(&[ch], fold),
             Action::FoldAll(fold) => {
                 let all: Vec<ChannelId> = self
@@ -4637,6 +4679,7 @@ impl App {
             Action::ToggleMute => {
                 self.controls.toggle_muted();
                 self.sync_state();
+                self.mic_wanted();
             }
             Action::ToggleDeaf => {
                 self.controls.toggle_deafened();
@@ -5113,41 +5156,28 @@ impl App {
                             }
                             keep = false;
                         } else {
-                            let wanted = input.trim().to_string();
-                            let (name, tag) = match wanted.rsplit_once('#') {
-                                Some((n, t)) => {
-                                    (n.trim().to_lowercase(), zogmate_proto::normalize_tag(t))
-                                }
-                                None => (String::new(), zogmate_proto::normalize_tag(&wanted)),
-                            };
-                            let found = self.view.as_ref().and_then(|v| {
-                                v.clients
-                                    .values()
-                                    .find(|c| {
-                                        c.id != v.me
-                                            && zogmate_proto::tag_of(&c.identity) == tag
-                                            && (name.is_empty()
-                                                || c.nickname.to_lowercase() == name)
-                                    })
-                                    .or_else(|| {
-                                        v.clients.values().find(|c| {
-                                            c.id != v.me
-                                                && zogmate_proto::tag_of(&c.identity) == tag
-                                        })
-                                    })
-                                    .map(|c| c.id)
-                            });
-                            match found {
-                                Some(id) => {
+                            let people = self
+                                .view
+                                .iter()
+                                .flat_map(|v| v.clients.values().filter(|c| c.id != v.me));
+                            let refusal = match extras::by_tag(input, people) {
+                                Ok(id) => {
                                     pending_action = Some(Action::AddFriend(id));
                                     keep = false;
+                                    None
                                 }
-                                None => self.toast(
-                                    tr("Ce tag court ne marche que sur le même serveur. \
-                                         Demande-lui son code ami, plus long : il fonctionne \
-                                         partout."),
-                                    true,
-                                ),
+                                Err(extras::NotFound::NameMissing) => {
+                                    Some(tr("Il manque son pseudo : écris Pseudo#TAG."))
+                                }
+                                Err(extras::NotFound::Several) => Some(tr(
+                                    "Deux personnes ont ce pseudo et ce tag. Demande-lui son code ami, plus long.",
+                                )),
+                                Err(extras::NotFound::Nobody) => Some(tr(
+                                    "Personne n'a ce pseudo et ce tag sur ce serveur. Vérifie son pseudo du moment, ou demande-lui son code ami, plus long : il fonctionne partout.",
+                                )),
+                            };
+                            if let Some(text) = refusal {
+                                self.toast(text, true);
                             }
                         }
                     }
@@ -5423,6 +5453,8 @@ enum Action {
     CopyLink(u64),
     /// Propose un jeu dans mon canal, ou montre celui qui s'y joue.
     Games,
+    /// Regarde la partie d'un autre canal, sans y entrer.
+    WatchGame(ChannelId),
     CreateSub(ChannelId),
     /// Replie un canal, ou le déplie.
     Fold(ChannelId, bool),

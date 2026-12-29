@@ -13,6 +13,7 @@ use eframe::egui::{self, Color32, RichText};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc;
+use zogmate_client::access::{Access, What};
 use zogmate_client::camera;
 use zogmate_client::screen::{
     self, CameraOptions, CameraPlace, CameraSize, ShareOptions, Source, SourceInfo,
@@ -201,6 +202,11 @@ impl Default for Stage {
 }
 
 impl Stage {
+    /// Choisit-on en ce moment ce qu'on partage ?
+    pub fn picking(&self) -> bool {
+        self.picker.is_some()
+    }
+
     /// Je ne partage plus rien, quelle que soit la façon dont ça s'est arrêté.
     pub fn unshare(&mut self) {
         self.sharing = None;
@@ -472,6 +478,8 @@ impl App {
         let mut keep = true;
         let mut start = false;
         let mut reload = false;
+        let mut fix_camera = false;
+        let camera_access = self.consent.camera;
         let title = if picker.change {
             tr("Que veux-tu montrer à la place ?")
         } else {
@@ -530,6 +538,19 @@ impl App {
                         reload = b.ui(ui).on_hover_text(tip).clicked();
                     });
                 });
+                if picker.tab == 2 || picker.with_camera {
+                    match camera_access {
+                        Access::Refused => {
+                            let text = tr("Windows bloque ta webcam");
+                            fix_camera = form::banner(ui, icons::CAMERA, text, tr("Réactiver"));
+                        }
+                        Access::Ask => form::note(
+                            ui,
+                            tr("Windows va te demander l'accès à ta webcam. Réponds « Oui » : si tu réponds « Non », personne ne te verra."),
+                        ),
+                        _ => {}
+                    }
+                }
                 let shown: Vec<&Item> = items
                     .iter()
                     .filter(|i| tab_of(i.info.source) == picker.tab)
@@ -693,6 +714,9 @@ impl App {
         });
         picker.voices = wanted;
         keep &= open;
+        if fix_camera {
+            self.consent.card = Some(What::Camera);
+        }
         if reload {
             picker.rx = load_sources(ctx);
             picker.items = None;

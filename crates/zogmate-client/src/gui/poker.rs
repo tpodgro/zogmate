@@ -102,7 +102,10 @@ impl App {
         // La relance prend sa propre ligne quand tout ne tient pas sur une seule.
         let narrow = all.width() < 780.0;
         // Un cashgame se rejoint en cours de route.
-        let joins = me.is_none() && self.play.felt.house.is_cash() && seats.all.len() < MAX_POKER;
+        let joins = me.is_none()
+            && !self.play.far
+            && self.play.felt.house.is_cash()
+            && seats.all.len() < MAX_POKER;
         let tall = parlor::is_tall(all.size());
         let foot = match me {
             Some(_) if narrow => 128.0,
@@ -276,7 +279,7 @@ impl App {
             fire: view.at(view.room.fire),
             seed: c.seat as u32 * 977 + 13,
         };
-        let foot = c.flame + vec2(0.0, c.r * FOOT);
+        let foot = c.flame + vec2(0.0, c.r * FOOT) + self.play.tosses.jolt(seats, c.seat) * c.r;
         let solid = self.settings.solid_flames;
         self.lobby.sit(p, &who, foot, c.r / 0.42, solid);
     }
@@ -487,7 +490,7 @@ impl App {
                 fire: view.at(view.room.fire),
                 seed: 5,
             };
-            let foot = at + vec2(0.0, r * FOOT);
+            let foot = at + vec2(0.0, r * FOOT) + self.play.tosses.jolt(seats, i) * r;
             let solid = self.settings.solid_flames;
             self.lobby.sit(p, &who, foot, r / 0.42, solid);
         }

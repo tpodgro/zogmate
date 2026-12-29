@@ -8,7 +8,7 @@ use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{
     App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, pace,
-    poker, profile, recess, refuge, sketch, sparks,
+    poker, profile, recess, refuge, sketch, sparks, tosses, village, wolves,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -21,8 +21,9 @@ use zogmate_proto::games::{
     self, Act, Brief, DrawPhase, DrawSetup, Felt, House, Kind, MAX_STAKE, MAX_WORDS, Move,
     PokerSetup, Rebuy, Said, Seat, Setup, Stage, Status, Table,
 };
-use zogmate_proto::refuge::{RefugePhase, RefugeSetup, Voices};
-use zogmate_proto::{ClientMsg, ServerMsg};
+use zogmate_proto::refuge::{Place, RefugePhase, RefugeSetup, Voices};
+use zogmate_proto::wolves::WolfPhase;
+use zogmate_proto::{ChannelId, ClientId, ClientInfo, ClientMsg, ServerMsg};
 use zogmate_registre::pots::Fate;
 use zogmate_registre::signed::Action;
 
@@ -83,6 +84,8 @@ pub struct Play {
     length: Option<String>,
     /// Où l'on en est au refuge.
     pub(super) night: refuge::Night,
+    /// Qui je m'apprête à désigner au village.
+    pub(super) village: wolves::Village,
     wager: Option<Wager>,
     /// Le reste de la table de poker : recaves, cashgame.
     pub(super) felt: Felt,
@@ -105,12 +108,24 @@ pub struct Play {
     /// La partie et la mise pour lesquelles mon solde a été redemandé.
     checked: Option<(String, u32)>,
     pub(super) cheers: cheers::Cheers,
+    pub(super) tosses: tosses::Tosses,
     /// La pause, et le vote qui la demande.
     pub(super) halt: recess::Halt,
     /// Le serveur connaît la pause (protocole 39).
     pub(super) knows_pause: bool,
+    /// Le serveur connaît le mode test (protocole 42), et ses choix sont ouverts.
+    pub(super) knows_tests: bool,
+    pub(super) drill: bool,
+    /// Les spectateurs assis, dans l'ordre d'arrivée.
+    pub(super) stands: Vec<ClientId>,
     /// Le canal que j'administre, si c'est le mien.
-    manages: Option<zogmate_proto::ChannelId>,
+    manages: Option<ChannelId>,
+    /// Cette table est celle d'un autre canal : je la regarde sans y être.
+    pub(super) far: bool,
+    /// Le canal dont j'ai demandé à voir la partie.
+    asked: Option<ChannelId>,
+    /// Entrer dans le canal de la partie, une fois la table peinte.
+    enter: bool,
 }
 
 impl Play {
@@ -195,7 +210,7 @@ impl Play {
 pub struct Seats<'a> {
     pub all: &'a [Seat],
     pub me: Option<usize>,
-    view: &'a ServerView,
+    pub(super) view: &'a ServerView,
     /// Voix en ce moment, par identité.
     voices: HashMap<&'a str, f32>,
     /// Où les flammes viennent d'être peintes : les réactions s'y posent.
@@ -222,10 +237,22 @@ impl Seats<'_> {
         let seat = self.all.get(i)?;
         let voice = self.voices.get(seat.identity.as_str()).copied();
         let who = (self.view.clients.values()).find(|c| c.identity == seat.identity);
-        let mood = who.map_or(Mood::Away, |c| lobby::mood_of(c, asleep, voice.is_some()));
+        let mood = match who {
+            Some(c) => lobby::mood_of(c, asleep, voice.is_some()),
+            None if seat.robot() && !asleep => Mood::Calm,
+            None => Mood::Away,
+        };
         let form = look::form_of(&seat.name, self.view.face(&seat.identity));
         let color = look::badge_color(&seat.name, self.view.look(&seat.identity));
         Some((form, color, mood, voice.unwrap_or(0.0)))
+    }
+
+    /// Un spectateur : sa flamme, son humeur et sa voix.
+    pub fn onlooker(&self, ui: &egui::Ui, c: &ClientInfo, center: Pos2, r: f32) {
+        let voice = self.voices.get(c.identity.as_str()).copied();
+        let mood = lobby::mood_of(c, self.view.away(c, voice.is_some()), voice.is_some());
+        let face = self.view.face(&c.identity);
+        look::paint_flame(ui, center, r, &c.nickname, face, mood, voice.unwrap_or(0.0));
     }
 
     /// La même, endormie ou non.
@@ -235,6 +262,7 @@ impl Seats<'_> {
         let who = (self.view.clients.values()).find(|c| c.identity == seat.identity);
         let mood = match who {
             Some(c) => lobby::mood_of(c, asleep, voice.is_some()),
+            None if seat.robot() && !asleep => Mood::Calm,
             None => Mood::Away,
         };
         let face = self.view.face(&seat.identity);
@@ -277,6 +305,7 @@ pub fn name(kind: Kind) -> &'static str {
         // Le même mot partout ; « Poker » quelqu'un, lui, se traduit.
         Kind::Poker => "Poker",
         Kind::Refuge => tr("Qui a soufflé ?"),
+        Kind::Wolves => tr("Loup-garou"),
     }
 }
 
@@ -285,6 +314,7 @@ pub fn icon(kind: Kind) -> &'static str {
         Kind::Draw => icons::BRUSH,
         Kind::Poker => icons::CARDS,
         Kind::Refuge => icons::MOON,
+        Kind::Wolves => icons::PAW,
     }
 }
 
@@ -296,17 +326,21 @@ fn pitch(kind: Kind) -> &'static str {
         Kind::Poker => {
             tr("Texas hold'em, en tournoi ou en cashgame. Gratuit, ou en misant des Sparks.")
         }
-        Kind::Refuge => tr(
-            "Une nuit au refuge. Un Souffleur se cache parmi les flammes et les éteint : démasquez-le.",
-        ),
+        Kind::Refuge => {
+            tr("Un Souffleur se cache parmi les flammes et les éteint, une à une : démasquez-le.")
+        }
+        Kind::Wolves => {
+            tr("La nuit, les Loups-garous dévorent quelqu'un. Le jour, le village débat et vote.")
+        }
     }
 }
 
 /// Le dessin de chaque jeu, sur sa carte et en haut de sa salle d'attente.
-fn art(p: &egui::Painter, rect: Rect, kind: Kind) {
+fn art(p: &egui::Painter, rect: Rect, kind: Kind, place: Place) {
     match kind {
         Kind::Poker => poker::art(p, rect),
-        Kind::Refuge => refuge::art(p, rect),
+        Kind::Refuge => refuge::art(p, rect, place),
+        Kind::Wolves => village::art(p, rect),
         Kind::Draw => {
             let p = &p.with_clip_rect(rect.intersect(p.clip_rect()));
             let dark = pal().dark;
@@ -359,8 +393,17 @@ fn art(p: &egui::Painter, rect: Rect, kind: Kind) {
 
 impl ServerView {
     /// La partie ouverte dans ce canal.
-    pub fn game_in(&self, channel: zogmate_proto::ChannelId) -> Option<&Brief> {
+    pub fn game_in(&self, channel: ChannelId) -> Option<&Brief> {
         self.briefs.as_ref()?.iter().find(|b| b.channel == channel)
+    }
+
+    /// Puis-je regarder d'ici la partie de cet autre canal ? Comme un partage
+    /// d'écran : il faut pouvoir y entrer.
+    pub fn may_watch_game(&self, channel: ChannelId) -> bool {
+        self.protocol >= 46
+            && self.my_channel() != channel
+            && self.game_in(channel).is_some()
+            && self.may_visit(channel)
     }
 }
 
@@ -372,6 +415,7 @@ impl App {
     /// Les jeux que ce serveur connaît.
     fn known_games(&self) -> &'static [Kind] {
         match &self.view {
+            Some(v) if v.protocol >= 43 => &[Kind::Draw, Kind::Poker, Kind::Refuge, Kind::Wolves],
             Some(v) if v.protocol >= 35 => &[Kind::Draw, Kind::Poker, Kind::Refuge],
             _ => &[Kind::Draw, Kind::Poker],
         }
@@ -394,9 +438,43 @@ impl App {
         v.briefs.is_some() && v.afk.1 != Some(mine) && !self.in_call()
     }
 
+    /// Est-ce moi qui gère cette partie ? Jamais depuis un autre canal.
+    pub(super) fn hosts(&self, t: &Table) -> bool {
+        !self.play.far && self.my_identity == t.host
+    }
+
+    /// Regarde la partie d'un autre canal sans y entrer.
+    pub(super) fn watch_game(&mut self, channel: ChannelId) {
+        let there = self.play.table.as_ref().map(|t| t.channel);
+        if self.play.far && there == Some(channel) {
+            self.play.shown = true;
+            return;
+        }
+        if self.play.table.as_ref().is_some_and(|t| t.me.is_some()) {
+            self.toast(tr("Quitte d'abord ta partie."), true);
+            return;
+        }
+        self.play.asked = Some(channel);
+        self.send(ClientMsg::WatchGame(Some(channel)));
+    }
+
+    /// Arrête de regarder la partie d'un autre canal.
+    pub(super) fn unwatch_game(&mut self) {
+        self.play.shown = false;
+        self.play.asked = None;
+        self.send(ClientMsg::WatchGame(None));
+    }
+
     /// Le bouton des jeux : la partie du canal, ou de quoi en proposer une.
     pub(super) fn open_games(&mut self) {
-        if self.play.table.is_some() {
+        if self.play.far {
+            // Le bouton parle de mon canal.
+            self.unwatch_game();
+            let mine = self.view.as_ref().map(ServerView::my_channel);
+            let v = self.view.as_ref();
+            self.play.asked = mine.filter(|ch| v.is_some_and(|v| v.game_in(*ch).is_some()));
+            self.play.choosing = self.play.asked.is_none();
+        } else if self.play.table.is_some() {
             self.play.shown = true;
         } else {
             self.play.choosing = true;
@@ -415,6 +493,7 @@ impl App {
                 && match &t.stage {
                     Stage::Waiting | Stage::Over(_) => false,
                     Stage::Refuge(r) => r.phase != RefugePhase::Over,
+                    Stage::Wolves(w) => w.phase != WolfPhase::Over,
                     _ => true,
                 }
         })
@@ -427,6 +506,7 @@ impl App {
                 order.len() > 1 && t.me.is_some() && order.first().copied() == t.me
             }
             Stage::Refuge(r) => cues::won(r, t.me),
+            Stage::Wolves(w) => t.me.is_some_and(|m| w.winners.contains(&m)),
             _ => false,
         })
     }
@@ -448,6 +528,7 @@ impl App {
                 self.see_table(Some(table), *felt);
             }
             ServerMsg::Recess(now) => self.play.halt.hear(now),
+            ServerMsg::Stands(all) => self.play.stands = all,
             ServerMsg::Steps(steps) => self.play.night.follow(steps),
             ServerMsg::Inked { fresh, strokes } => {
                 if fresh {
@@ -478,7 +559,7 @@ impl App {
                         let mine = me == Some(seat);
                         self.news(Sound::GameFound, if mine { "trouve_moi" } else { "trouve" });
                         let name = who(seat).map_or(String::new(), |s| s.name);
-                        if !self.game_on_screen() {
+                        if !self.game_on_screen() && !self.play.far {
                             let text = tf!("{} a trouvé le mot", name);
                             self.alert(Alert::new(Sound::GameFound, 0u64, text).to(Go::Game));
                         }
@@ -498,12 +579,23 @@ impl App {
                     self.play.cheers.hear(&seat.identity, emoji);
                 }
             }
+            ServerMsg::Thrown { from, to, item } => {
+                let who = |i: u8| {
+                    let seats = self.play.table.as_ref().map(|t| &t.seats);
+                    let seat = seats.and_then(|s| s.get(usize::from(i)));
+                    seat.map(|s| s.identity.clone())
+                };
+                if let (Some(from), Some(to)) = (who(from), who(to)) {
+                    self.play.tosses.hear(from, to, item);
+                    self.effects(&["lance"]);
+                }
+            }
             _ => {}
         }
     }
 
     /// Voit-on la partie en ce moment ? On n'entend ses bruitages que devant elle.
-    fn at_table(&self) -> bool {
+    pub(super) fn at_table(&self) -> bool {
         self.game_shown() && self.lobby_open()
     }
 
@@ -534,14 +626,25 @@ impl App {
 
     fn see_table(&mut self, table: Option<Box<Table>>, felt: Felt) {
         let then = std::mem::replace(&mut self.play.felt, felt);
+        let mine = self.view.as_ref().map(ServerView::my_channel);
         let play = &mut self.play;
-        let before = play.table.take();
+        let mut before = play.table.take();
+        let far = table.as_ref().is_some_and(|t| Some(t.channel) != mine);
+        let was_far = std::mem::replace(&mut play.far, far);
+        let there = table.as_ref().map(|t| t.channel);
+        if before.as_ref().is_some_and(|b| Some(b.channel) != there) {
+            // La table d'un autre canal : rien ne continue de l'une à l'autre.
+            before = None;
+            play.shown = false;
+            self.controls.forget_effects();
+        }
         play.at = Some(Instant::now());
         let Some(table) = table else {
             play.shown = false;
             (play.words, play.length) = (None, None);
             (play.rules, play.caving) = (false, false);
             play.halt = recess::Halt::default();
+            play.stands.clear();
             self.controls.forget_effects();
             self.drop_alerts(|(sound, _)| about_game(sound));
             return;
@@ -558,10 +661,13 @@ impl App {
             play.cave = None;
             (play.rules, play.caving) = (false, false);
             play.night = refuge::Night::default();
+            play.village = wolves::Village::default();
         }
         if before.is_none() {
-            play.shown = seated;
-            if !seated {
+            let asked = play.asked.take();
+            play.shown = seated || asked == Some(table.channel);
+            // Revenu de la partie d'un autre canal, le bandeau suffit.
+            if !seated && !far && !was_far {
                 self.controls.play(Sound::GameNew);
                 let text = match table.stage {
                     Stage::Waiting => {
@@ -640,6 +746,28 @@ impl App {
                     news = told.or(news);
                 }
             }
+            (Stage::Wolves(now), then) => {
+                let then = match then {
+                    Some(Stage::Wolves(w)) => Some(&**w),
+                    _ => None,
+                };
+                if let Some(sound) = wolves::turn(now, then) {
+                    call = Some(sound);
+                    let told = match now.phase {
+                        WolfPhase::Roles if seated => Some((Sound::GameTurn, wolves::state(now))),
+                        WolfPhase::Over => {
+                            let text = tf!("Partie terminée : {}", name(kind));
+                            Some((Sound::GameOver, text))
+                        }
+                        _ if now.may => {
+                            let text = tf!("{} : à toi de jouer", name(kind));
+                            Some((Sound::GameTurn, text))
+                        }
+                        _ => None,
+                    };
+                    news = told.or(news);
+                }
+            }
             (Stage::Over(_), Some(Stage::Draw(_) | Stage::Poker(_))) => {
                 call = Some(Sound::GameOver);
                 let text = tf!("Partie terminée : {}", name(kind));
@@ -662,11 +790,14 @@ impl App {
                 seated && matches!(r.phase, RefugePhase::Roles | RefugePhase::Meeting),
                 false,
             ),
+            Stage::Wolves(w) => (w.may, false),
             _ => (false, false),
         };
         let waiting = table.stage == Stage::Waiting && !seated;
         self.play.table = Some(table);
-        if let Some(sound) = call {
+        if let Some(sound) = call
+            && (!far || self.at_table())
+        {
             self.call(sound, !cues.is_empty());
         }
         self.effects(&cues);
@@ -678,6 +809,7 @@ impl App {
             _ => false,
         });
         if let Some((sound, text)) = news
+            && !far
             && !self.game_on_screen()
         {
             self.alert(Alert::new(sound, 0u64, text).to(Go::Game));
@@ -700,7 +832,15 @@ impl App {
         let kind = t.setup.kind();
         let host = t.seats.iter().find(|s| s.identity == t.host);
         let host = host.map_or(String::new(), |s| s.name.clone());
+        let v = self.view.as_ref().filter(|_| self.play.far);
         let text = match (t.me.is_some(), &t.stage) {
+            _ if let Some(v) = v => {
+                tf!(
+                    "Tu regardes {} dans {}",
+                    name(kind),
+                    v.channel_name(t.channel)
+                )
+            }
             (false, Stage::Waiting) => tf!("{} propose une partie : {}", host, name(kind)),
             _ => tf!("Partie en cours : {}", name(kind)),
         };
@@ -748,9 +888,37 @@ impl App {
             }
         });
         if let Some(kind) = chosen {
-            self.act(Act::Open(Setup::new(kind)));
+            let mut setup = Setup::new(kind);
+            // Un serveur plus ancien prendrait « Auto » pour le minimum.
+            if let Setup::Refuge(r) = &mut setup
+                && self.view.as_ref().is_some_and(|v| v.protocol < 42)
+            {
+                (r.chores, r.breath) = (9, 60);
+            }
+            self.act(Act::Open(setup));
         }
         self.play.choosing = open && chosen.is_none() && self.view.is_some();
+    }
+
+    /// L'horloge de la partie s'entend. Celle du poker s'entend même quand on regarde
+    /// ailleurs : c'est là qu'on oublie de jouer.
+    pub(super) fn timer_tick(&mut self, ctx: &egui::Context) {
+        let left = self.play.remaining();
+        let Some(t) = self.play.table.as_ref().filter(|_| !self.play.halt.on()) else {
+            return;
+        };
+        let secs = left.div_ceil(1000);
+        if secs != self.play.ticked {
+            let heard = matches!(t.stage, Stage::Poker(_)) || self.at_table();
+            if heard && let Some(name) = cues::timer(t, self.play.ticked, secs) {
+                self.controls.play_effects(t.setup.kind(), &[name]);
+            }
+            self.play.ticked = secs;
+        }
+        // Rien d'autre ne réveille l'interface à chaque seconde, hors de la partie.
+        if left > 0 && cues::hurries(t) {
+            ctx.request_repaint_after(Duration::from_millis(u64::from((left - 1) % 1000 + 1)));
+        }
     }
 
     /// La partie, au centre.
@@ -759,19 +927,13 @@ impl App {
         let Some(table) = self.play.table.take() else {
             return;
         };
-        let secs = self.play.remaining().div_ceil(1000);
-        if secs != self.play.ticked {
-            self.play.ticked = secs;
-            if (1..=cues::LAST).contains(&secs) && cues::hurries(&table) {
-                self.controls.play_effects(table.setup.kind(), &["tic"]);
-            }
-        }
         // Le jeu apporte ses couleurs et ses titres, jusque dans ses fenêtres.
         let _style = theme::dress(ui.ctx(), table.setup.kind());
         *ui.visuals_mut() = ui.ctx().style().visuals.clone();
         ground(ui, table.setup.kind(), &table.stage);
         let mine = table.channel;
-        let boss = self.view.as_ref().is_some_and(|v| v.manages(mine));
+        let far = self.play.far;
+        let boss = !far && self.view.as_ref().is_some_and(|v| v.manages(mine));
         self.play.manages = boss.then_some(mine);
         let view = self.view.take();
         if let Some(v) = &view {
@@ -804,7 +966,12 @@ impl App {
                 ..(*table).clone()
             }));
             self.play.knows_pause = v.protocol >= 39;
+            self.play.knows_tests = v.protocol >= 42;
+            self.play.night.set_place(refuge::place_of(&table.setup));
             self.ui_strip(ui, &table, v);
+            if table.stage != Stage::Waiting {
+                self.ui_stands_band(ui, &table, &seats);
+            }
             let room = ui.available_rect_before_wrap();
             let paused = self.play.halt.on();
             match &table.stage {
@@ -813,9 +980,30 @@ impl App {
                 Stage::Draw(d) => self.ui_sketch(ui, d, &seats),
                 Stage::Poker(p) => self.ui_poker(ui, p, &seats, &table),
                 Stage::Over(order) => self.ui_over(ui, &table, order, &seats),
-                Stage::Refuge(r) => self.ui_refuge(ui, &table, r, &seats),
+                Stage::Refuge(r) => {
+                    let room = self.ui_drill(ui, room, &table, &seats);
+                    let inside = egui::UiBuilder::new().id_salt("refuge").max_rect(room);
+                    self.ui_refuge(&mut ui.new_child(inside), &table, r, &seats);
+                }
+                Stage::Wolves(w) => {
+                    let room = self.ui_drill(ui, room, &table, &seats);
+                    let inside = egui::UiBuilder::new().id_salt("village").max_rect(room);
+                    self.ui_wolves(&mut ui.new_child(inside), &table, w, &seats);
+                }
             }
-            self.play.cheers.show(ui, room, &seats);
+            let kind = table.setup.kind();
+            let on_felt = matches!(table.stage, Stage::Poker(_)) && !paused;
+            if on_felt
+                && tosses::allowed(v, &table)
+                && let Some((seat, item)) = self.play.tosses.aim(ui, &table, &seats)
+            {
+                self.throw(seat, item);
+            }
+            let (lines, landed) = self.play.tosses.show(ui, room, &seats);
+            for sound in landed {
+                self.controls.play_effects(kind, &[sound]);
+            }
+            self.play.cheers.show(ui, room, &seats, lines);
             if kind_of_poker(&table) {
                 self.ui_poker_windows(ui.ctx(), &table);
             }
@@ -829,6 +1017,9 @@ impl App {
         }
         self.view = view;
         self.play.table = Some(table);
+        if std::mem::take(&mut self.play.enter) {
+            self.apply(super::Action::Join(mine));
+        }
     }
 
     /// Bandeau du jeu : où on en est, le temps, et comment en sortir.
@@ -850,7 +1041,7 @@ impl App {
             24.0,
             p.accent,
         );
-        let host = self.my_identity == t.host;
+        let host = self.hosts(t);
         let mine = self.view_manages(t.channel);
         let left = egui::Align2::LEFT_CENTER;
         let mut tools = 2.0;
@@ -873,6 +1064,17 @@ impl App {
         egui::Popup::menu(&r)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.ui_loudness(ui));
+        if self.play.far {
+            tools += 2.0;
+            let tip = tr("Arrêter de regarder");
+            if icons::button_with(&mut row, icons::CLOSE, tip, 40.0, None, false).clicked() {
+                self.unwatch_game();
+            }
+            let tip = tr("Entrer dans le canal");
+            if icons::button_with(&mut row, icons::JOIN, tip, 40.0, None, false).clicked() {
+                self.play.enter = true;
+            }
+        }
         if host || mine {
             tools += 1.0;
             let r = icons::button_with(
@@ -895,7 +1097,11 @@ impl App {
                 None,
                 false,
             );
-            let over = matches!(&t.stage, Stage::Refuge(r) if r.phase == RefugePhase::Over);
+            let over = match &t.stage {
+                Stage::Refuge(r) => r.phase == RefugePhase::Over,
+                Stage::Wolves(w) => w.phase == WolfPhase::Over,
+                _ => false,
+            };
             if t.stage == Stage::Waiting || over {
                 if r.clicked() {
                     self.act(Act::Leave);
@@ -915,10 +1121,28 @@ impl App {
         if self.ui_pause_button(&mut row, t) {
             tools += 1.0;
         }
+        if self.ui_drill_button(&mut row, t) {
+            tools += 1.0;
+        }
         if t.me.is_some() && cheers::allowed(v) && cheers::fair(t) {
             tools += 1.0;
-            if let Some(emoji) = self.play.cheers.button(&mut row) {
+            let (mut thrown, mut open) = (None, false);
+            let tosses = &mut self.play.tosses;
+            let emoji = self.play.cheers.button(&mut row, |ui| {
+                open = true;
+                if tosses::allowed(v, t) {
+                    thrown = tosses.menu(ui, t);
+                }
+                thrown.is_some()
+            });
+            if !open {
+                self.play.tosses.drop_held();
+            }
+            if let Some(emoji) = emoji {
                 self.send(ClientMsg::Cheer(emoji.into()));
+            }
+            if let Some((seat, item)) = thrown {
+                self.throw(seat, item);
             }
         }
         if kind == Kind::Poker {
@@ -964,6 +1188,7 @@ impl App {
             }
             Stage::Poker(v) => poker::blinds(v, v.raise_in.saturating_sub(self.play.age())),
             Stage::Refuge(r) => refuge::state(r),
+            Stage::Wolves(w) => wolves::state(w),
         };
         let drawing = match &t.stage {
             Stage::Draw(d) if d.phase == DrawPhase::Drawing => Some(d),
@@ -975,10 +1200,14 @@ impl App {
             None => end - x - 8.0,
         };
         let clip = painter.with_clip_rect(rect.with_max_x(x + room));
+        let title = match self.play.far {
+            true => format!("{} · {}", name(kind), v.channel_name(t.channel)),
+            false => name(kind).to_string(),
+        };
         clip.text(
             pos2(x, y - 9.0),
             left,
-            name(kind),
+            title,
             theme::title_font(17.0),
             p.strong,
         );
@@ -996,7 +1225,16 @@ impl App {
         }
     }
 
-    fn view_manages(&self, channel: zogmate_proto::ChannelId) -> bool {
+    /// Lance un objet sur le joueur de cette place.
+    fn throw(&mut self, seat: usize, item: &str) {
+        self.play.tosses.sent();
+        self.send(ClientMsg::Throw {
+            seat: seat as u8,
+            item: item.into(),
+        });
+    }
+
+    fn view_manages(&self, channel: ChannelId) -> bool {
         self.play.manages == Some(channel)
     }
 
@@ -1065,7 +1303,7 @@ impl App {
     // -- La salle d'attente -------------------------------------------------
 
     fn ui_waiting(&mut self, ui: &mut egui::Ui, t: &Table, seats: &Seats) {
-        let host = self.my_identity == t.host;
+        let host = self.hosts(t);
         let kind = t.setup.kind();
         // Le motif du jeu s'arrête aux bords de la colonne : rien ne gêne la lecture.
         let room = ui.available_rect_before_wrap();
@@ -1081,21 +1319,26 @@ impl App {
             ui.spacing_mut().item_spacing.y = 10.0;
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 150.0), egui::Sense::hover());
-            art(ui.painter(), rect, kind);
+            art(ui.painter(), rect, kind, refuge::place_of(&t.setup));
             form::note(ui, pitch(kind));
             self.ui_chairs(ui, t, seats, host);
             self.ui_ready(ui, t, seats, host);
+            self.ui_stands(ui, t, seats);
             if host {
                 match &t.setup {
                     Setup::Draw(d) => self.ui_draw_setup(ui, d.clone()),
                     Setup::Poker(s) => self.ui_poker_setup(ui, s.clone(), t),
                     Setup::Refuge(s) => self.ui_refuge_setup(ui, s.clone(), t),
+                    Setup::Wolves(s) => self.ui_wolves_setup(ui, s.clone(), t),
                 }
             } else {
                 ui_summary(ui, t, self.play.felt.house);
             }
             if kind == Kind::Refuge {
-                refuge::ui_rules(ui);
+                refuge::ui_rules(ui, refuge::place_of(&t.setup));
+            }
+            if kind == Kind::Wolves {
+                wolves::ui_rules(ui);
             }
             ui.add_space(16.0);
         });
@@ -1125,7 +1368,7 @@ impl App {
                     let inside = egui::StrokeKind::Inside;
                     ui.painter().rect_stroke(rect, 16.0, line, inside);
                     icons::paint(ui.painter(), icons::ADD, rect.center(), 24.0, p.dim);
-                    let joins = t.me.is_none();
+                    let joins = t.me.is_none() && !self.play.far;
                     let sense = if joins {
                         egui::Sense::click()
                     } else {
@@ -1191,6 +1434,16 @@ impl App {
         let stake = t.setup.stake();
         let paid = seats.me.is_some_and(|i| t.seats[i].paid);
         ui.add_space(4.0);
+        if self.play.far {
+            if Btn::main(tr("Entrer dans le canal")).big().wide().show(ui) {
+                self.play.enter = true;
+            }
+            form::note(
+                ui,
+                tr("Tu regardes d'un autre canal. Pour jouer, entre dans celui de la partie."),
+            );
+            return;
+        }
         if seats.me.is_none() {
             let full = t.seats.len() >= t.setup.seats();
             let label = if full {
@@ -1297,6 +1550,7 @@ impl App {
         } else if stake > 0 && missing > 0 {
             form::note(ui, tr("On commence quand chacun a déposé sa mise."));
         }
+        self.ui_crew(ui, t);
     }
 
     fn ui_draw_setup(&mut self, ui: &mut egui::Ui, d: DrawSetup) {
@@ -1478,6 +1732,11 @@ impl App {
     fn ui_refuge_setup(&mut self, ui: &mut egui::Ui, s: RefugeSetup, t: &Table) {
         let mut new = s.clone();
         form::group(ui, tr("Réglages"), |ui| {
+            // Un serveur d'avant les cartes ne connaît que le refuge.
+            if self.play.knows_tests {
+                let places = Place::ALL.map(|p| (p, refuge::place_name(p).to_string()));
+                pills(ui, tr("Carte"), "", &mut new.place, &places);
+            }
             let voices = [
                 (Voices::Near, tr("De près")),
                 (Voices::Meetings, tr("Aux réunions")),
@@ -1493,11 +1752,20 @@ impl App {
             });
             let hint = tr("Jamais plus d'un pour trois flammes");
             pills(ui, tr("Souffleurs"), hint, &mut new.blowers, &blowers);
-            let chores = [3u8, 5, 7].map(|n| (n, n.to_string()));
-            pills(ui, tr("Corvées par flamme"), "", &mut new.chores, &chores);
+            // Ce que donne « Auto » pour cette table.
+            let auto = RefugeSetup::default();
+            let chores = [0u8, 5, 8].map(|n| match n {
+                0 => (n, tf!("Auto ({})", auto.chores_each())),
+                n => (n, n.to_string()),
+            });
+            let hint = tr("Plus il y en a, plus la partie dure");
+            pills(ui, tr("Corvées par flamme"), hint, &mut new.chores, &chores);
             let talk = [45u16, 90, 150].map(|n| (n, format!("{n} s")));
             pills(ui, tr("Temps pour voter"), "", &mut new.talk, &talk);
-            let breath = [15u8, 25, 40].map(|n| (n, format!("{n} s")));
+            let breath = [0u8, 25, 40, 90].map(|n| match n {
+                0 => (n, tf!("Auto ({} s)", auto.breath_for(t.seats.len().max(4)))),
+                n => (n, format!("{n} s")),
+            });
             pills(ui, tr("Entre deux souffles"), "", &mut new.breath, &breath);
             let hint = tr("Après un vote, dit si la personne chassée soufflait");
             form::toggle(ui, &mut new.reveal, tr("Révéler les rôles"), hint);
@@ -1512,7 +1780,7 @@ impl App {
     fn ui_over(&mut self, ui: &mut egui::Ui, t: &Table, order: &[u8], seats: &Seats) {
         let all = ui.available_rect_before_wrap();
         let p = ui.painter().clone();
-        let host = self.my_identity == t.host;
+        let host = self.hosts(t);
         let kind = t.setup.kind();
         let order: Vec<usize> = order.iter().map(|i| usize::from(*i)).collect();
         let Some(first) = order.first() else { return };
@@ -1792,7 +2060,7 @@ fn choice_card(ui: &mut egui::Ui, kind: Kind, width: f32) -> bool {
     let fill = if r.has_focus() { p.raised } else { p.panel };
     blaze::body(ui, &r, (rect, 22.0), (fill, p.raised));
     let top = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(width - 16.0, 140.0));
-    art(ui.painter(), top, kind);
+    art(ui.painter(), top, kind, Place::default());
     let at = pos2(rect.left() + 18.0, top.bottom() + 24.0);
     let left = egui::Align2::LEFT_CENTER;
     ui.painter()
@@ -1805,7 +2073,7 @@ fn choice_card(ui: &mut egui::Ui, kind: Kind, width: f32) -> bool {
 }
 
 /// Un réglage à choisir en pastilles, sous son nom.
-fn pills<T: PartialEq + Clone>(
+pub(super) fn pills<T: PartialEq + Clone>(
     ui: &mut egui::Ui,
     label: &str,
     hint: &str,
@@ -1885,11 +2153,22 @@ fn ui_summary(ui: &mut egui::Ui, t: &Table, house: House) {
                 Voices::Meetings => tr("Voix aux réunions"),
                 Voices::Always => tr("Voix toujours ouvertes"),
             };
+            tags.push(refuge::place_name(s.place).to_string());
             tags.push(voices.to_string());
             let blowers = s.blowers_for(t.seats.len().max(4));
             tags.push(tf!("Souffleurs : {}", blowers));
-            tags.push(tf!("{} corvées chacun", s.chores));
+            tags.push(tf!("{} corvées chacun", s.chores_each()));
             tags.push(tf!("{} s pour voter", s.talk));
+        }
+        Setup::Wolves(s) => {
+            form::note(ui, &wolves::cast_text(s, t.seats.len()));
+            if s.mayor {
+                tags.push(tr("Avec un maire").to_string());
+            }
+            if !s.reveal {
+                tags.push(tr("Rôles secrets").to_string());
+            }
+            tags.push(tf!("{} de débat", games::turn_label(s.talk)));
         }
     }
     ui.add_space(6.0);

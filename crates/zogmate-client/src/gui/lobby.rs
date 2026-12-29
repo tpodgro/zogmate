@@ -863,7 +863,7 @@ impl Lobby {
             .filter(|p| area.contains(*p) && !calm);
         let hover = hover.map_or(egui::Vec2::ZERO, |p| (p - area.center()) / half * SWAY);
         let goal = (self.dragged + hover).clamp(-edge, edge);
-        let dt = ctx.input(|i| i.stable_dt).min(0.1);
+        let dt = pace::dt(ctx, 0.1);
         let rate = if calm || r.dragged() { 30.0 } else { 2.5 };
         ease(&mut self.look.x, goal.x, rate, dt);
         ease(&mut self.look.y, goal.y, rate, dt);
@@ -1574,7 +1574,7 @@ impl App {
         let foot = if self.whole { 96.0 } else { 18.0 }
             + me.map_or(22.0, |p| plate_drop(&p.form, mine_wide, 0.0));
         let high = View::cover(area, foot, 1.0, egui::Vec2::ZERO, plan).floor();
-        let tick = ctx.input(|i| i.stable_dt).min(0.1);
+        let tick = pace::dt(&ctx, 0.1);
         let held = |t: Instant| t.elapsed() < HELD;
         let pulling = self.lobby.sized.is_some_and(held);
         let goal = if pulling {

@@ -533,14 +533,24 @@ impl<'a> Btn<'a> {
                 (Color32::TRANSPARENT, soft, p.red)
             }
         };
-        let text = ui
-            .painter()
-            .layout_no_wrap(self.label.to_string(), font, ink);
         let lead = if self.icon.is_empty() {
             0.0
         } else {
             size + 11.0
         };
+        // Un pseudo dans le bouton peut être long, ou contenir des émojis.
+        let room = if self.wide {
+            (ui.available_width() - lead - 16.0).max(24.0)
+        } else {
+            f32::INFINITY
+        };
+        let faded = if self.enabled && ui.is_enabled() {
+            ink
+        } else {
+            ink.gamma_multiply(0.42)
+        };
+        let laid = emoji::fit(ui, self.label, &font, faded, room);
+        let text = laid.galley.clone();
         let pad = if small { 16.0 } else { 22.0 };
         let mut width = text.size().x + lead + 2.0 * pad;
         if self.wide {
@@ -598,7 +608,10 @@ impl<'a> Btn<'a> {
             icons::paint(ui.painter(), icon, at, size + 4.0, ink);
         }
         let at = egui::pos2(left + lead, rect.center().y - text.size().y / 2.0);
-        ui.painter().galley_with_override_text_color(at, text, ink);
+        ui.painter().galley(at, text, ink);
+        if !copied {
+            laid.paint(ui, at);
+        }
         word.scale(ui, rect.center(), grown);
         motion::press(ui, &r, painted, 0.04);
         if on {
@@ -895,12 +908,15 @@ pub fn banner(ui: &mut egui::Ui, icon: &str, text: &str, action: &str) -> bool {
 
 /// Une étiquette discrète.
 pub fn tag(ui: &mut egui::Ui, text: &str, ink: Color32) {
-    let p = pal();
-    egui::Frame::new()
-        .fill(p.raised)
-        .corner_radius(12)
-        .inner_margin(egui::Margin::symmetric(10, 4))
-        .show(ui, |ui| ui.label(bold(text, 13.0).color(ink)));
+    // Mesurée d'abord : sans place au bout de la ligne, elle passe à la suivante.
+    let text = egui::WidgetText::from(bold(text, 13.0).color(ink));
+    let extend = Some(egui::TextWrapMode::Extend);
+    let laid = text.into_galley(ui, extend, f32::INFINITY, egui::TextStyle::Body);
+    let size = laid.size() + egui::vec2(20.0, 8.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let p = ui.painter();
+    p.rect_filled(rect, 12.0, pal().raised);
+    p.galley(rect.min + egui::vec2(10.0, 4.0), laid, ink);
 }
 
 /// Un volet replié : les réglages dont on se passe presque toujours.
@@ -939,6 +955,28 @@ pub fn fold(ui: &mut egui::Ui, id: &str, label: &str, content: impl FnOnce(&mut 
         painted.shift(ui, egui::vec2(0.0, -8.0 * (1.0 - k)));
     } else {
         motion::changed(ui.ctx(), key.with("contenu"), open, motion::NORMAL);
+    }
+}
+
+/// Des étapes numérotées, à suivre dans l'ordre.
+pub fn steps(ui: &mut egui::Ui, steps: &[impl AsRef<str>]) {
+    for (n, text) in steps.iter().enumerate() {
+        ui.horizontal_top(|ui| {
+            let size = egui::Vec2::splat(28.0);
+            let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            ui.painter().circle_filled(at.center(), 13.0, pal().raised);
+            ui.painter().text(
+                at.center(),
+                egui::Align2::CENTER_CENTER,
+                n + 1,
+                theme::bold_font(14.0),
+                pal().strong,
+            );
+            ui.vertical(|ui| {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(text.as_ref()).wrap());
+            });
+        });
     }
 }
 

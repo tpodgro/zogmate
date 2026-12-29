@@ -1,19 +1,23 @@
 //! La partie de chaque canal : qui y joue, qui la gère, et ce que chacun en voit.
 //! Les règles sont dans `games`.
 
-use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39};
+use super::{
+    Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39, V42, V43, V44, V45,
+};
 use crate::games::holdem::{Holdem, Next};
 use crate::games::refuge::Refuge;
+use crate::games::robots::{self, Lodger, Neighbor};
 use crate::games::sketch::{self, Answer, Sketch};
+use crate::games::wolves::Wolves;
 use crate::store::random_hex;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use zogmate_proto::games::{
     Act, BALLOT, Ballot, Brief, CHEER_EVERY, CHEERS, CHIPS, DrawPhase, DrawView, Felt, HIDDEN,
-    Hand, House, Ink, Kind, MAX_GUESS, Move, Paused, PokerSetup, PokerView, Rebuy, Recess, Said,
-    Seat, Setup, Stage, Status, Table,
+    Hand, House, Ink, Kind, MAX_GUESS, Move, Paused, PokerSetup, PokerView, ROBOT, Rebuy, Recess,
+    Said, Seat, Setup, Stage, Status, THROW_EVERY, THROWS, Table, Test,
 };
-use zogmate_proto::refuge::RefugeAct;
+use zogmate_proto::refuge::{Place, RefugeAct};
 use zogmate_proto::{ClientId, ServerMsg, clean_message, rights, sparks};
 
 /// Une place gardée à qui perd sa connexion, le temps de revenir.
@@ -27,6 +31,7 @@ const HAND_WON: Duration = Duration::from_millis(4500);
 const SHOWDOWN: Duration = Duration::from_millis(7000);
 /// Le délai entre deux réactions, moins ce que le réseau peut resserrer.
 const CHEER_PACE: Duration = Duration::from_millis(CHEER_EVERY - 200);
+const THROW_PACE: Duration = Duration::from_millis(THROW_EVERY - 200);
 /// Des cartes montrées par le gagnant restent au moins ce temps.
 const REVEALED: Duration = Duration::from_millis(4000);
 /// Il ne reste qu'un joueur : le temps laissé aux autres pour se recaver, puis
@@ -58,11 +63,39 @@ struct Chair {
     stack: u32,
     /// Cashgame : il s'en va à la fin du coup.
     leaving: bool,
+    /// Une place du mode test, que personne ne tient.
+    robot: bool,
+    /// Ce robot ne bouge plus.
+    idle: bool,
 }
 
 impl Chair {
+    fn new(identity: String, name: String, client: Option<ClientId>) -> Self {
+        Self {
+            identity,
+            name,
+            client,
+            left: false,
+            since: None,
+            paid: false,
+            score: 0,
+            missed: 0,
+            entries: 0,
+            asked: None,
+            stack: 0,
+            leaving: false,
+            robot: false,
+            idle: false,
+        }
+    }
+
     fn here(&self) -> bool {
-        self.client.is_some() && !self.left
+        (self.client.is_some() || self.robot && !self.idle) && !self.left
+    }
+
+    /// Une vraie personne, qui est là.
+    fn person(&self) -> bool {
+        self.here() && !self.robot
     }
 }
 
@@ -72,6 +105,8 @@ enum Play {
     Poker(Box<Poker>),
     /// Sa fin aussi : c'est elle qui dit qui soufflait.
     Refuge(Box<Refuge>),
+    /// Sa fin aussi : c'est elle qui montre tous les rôles.
+    Wolves(Box<Wolves>),
     Over(Vec<u8>),
 }
 
@@ -126,6 +161,9 @@ pub(super) struct Game {
     closed: bool,
     host: String,
     chairs: Vec<Chair>,
+    /// Les robots de cette partie, à côté de leur place.
+    lodgers: Vec<(usize, Lodger)>,
+    neighbors: Vec<(usize, Neighbor)>,
     play: Play,
     /// Fin de ce qui se passe, et sa durée.
     until: Option<(Instant, Duration)>,
@@ -136,6 +174,8 @@ pub(super) struct Game {
     vote: Option<Vote>,
     /// Quand la dernière proposition de chacun a été refusée.
     refused: BTreeMap<String, Instant>,
+    /// Les spectateurs assis, dans l'ordre d'arrivée. Aucun ne joue.
+    stands: Vec<ClientId>,
 }
 
 impl Game {
@@ -151,6 +191,8 @@ impl Game {
             closed: false,
             host: host.info.identity.clone(),
             chairs: vec![],
+            lodgers: vec![],
+            neighbors: vec![],
             play: Play::Waiting,
             until: None,
             hints: 0,
@@ -158,29 +200,30 @@ impl Game {
             rest: None,
             vote: None,
             refused: BTreeMap::new(),
+            stands: vec![],
         };
         game.sit(host);
         game
     }
 
     fn sit(&mut self, c: &Client) {
-        self.chairs.push(Chair {
-            identity: c.info.identity.clone(),
-            name: c.info.nickname.clone(),
-            client: Some(c.info.id),
-            left: false,
-            since: None,
-            paid: false,
-            score: 0,
-            missed: 0,
-            entries: 0,
-            asked: None,
-            stack: 0,
-            leaving: false,
-        });
+        let info = &c.info;
+        let chair = Chair::new(info.identity.clone(), info.nickname.clone(), Some(info.id));
+        self.chairs.push(chair);
         if let Play::Poker(p) = &mut self.play {
             p.table.sit(0);
         }
+    }
+
+    /// Fait asseoir un spectateur, ou le lève. Dit si cela change quelque chose.
+    fn watch(&mut self, id: ClientId, on: bool) -> bool {
+        let before = self.stands.len();
+        if !on {
+            self.stands.retain(|c| *c != id);
+        } else if !self.stands.contains(&id) {
+            self.stands.push(id);
+        }
+        before != self.stands.len()
     }
 
     fn is_cash(&self) -> bool {
@@ -204,6 +247,7 @@ impl Game {
         match &self.play {
             Play::Draw(_) | Play::Poker(_) => true,
             Play::Refuge(r) => !r.over(),
+            Play::Wolves(w) => !w.over(),
             Play::Waiting | Play::Over(_) => false,
         }
     }
@@ -272,6 +316,15 @@ impl Game {
                 let night = Refuge::new(r.clone(), self.chairs.len(), Instant::now());
                 self.until = night.until;
                 self.play = Play::Refuge(Box::new(night));
+                let robots = self.chairs.iter().enumerate().filter(|(_, c)| c.robot);
+                self.lodgers = robots.map(|(i, _)| (i, Lodger::default())).collect();
+            }
+            Setup::Wolves(w) => {
+                let village = Wolves::new(w.clone(), self.chairs.len(), Instant::now());
+                self.until = village.until;
+                self.play = Play::Wolves(Box::new(village));
+                let robots = self.chairs.iter().enumerate().filter(|(_, c)| c.robot);
+                self.neighbors = robots.map(|(i, _)| (i, Neighbor::default())).collect();
             }
         }
         Ok(())
@@ -304,6 +357,92 @@ impl Game {
         }));
         self.pace();
         Ok(())
+    }
+
+    // -- Mode test ---------------------------------------------------------
+
+    fn tested(&self) -> bool {
+        self.chairs.iter().any(|c| c.robot)
+    }
+
+    /// Le gérant règle son mode test.
+    fn test(&mut self, seat: Option<usize>, what: Test) -> Res {
+        match what {
+            Test::Robots(n) => {
+                if !self.waiting() {
+                    return Err(STARTED.into());
+                }
+                if !self.setup.robots() {
+                    return Err("les robots ne savent pas jouer à ce jeu".into());
+                }
+                let people = self.chairs.iter().filter(|c| !c.robot).count();
+                let room = self.setup.seats().saturating_sub(people);
+                let n = usize::from(n).min(room).min(robots::NAMES.len());
+                self.chairs.retain(|c| !c.robot);
+                for name in &robots::NAMES[..n] {
+                    let mut chair =
+                        Chair::new(format!("{ROBOT}{name}"), format!("🤖 {name}"), None);
+                    chair.robot = true;
+                    self.chairs.push(chair);
+                }
+            }
+            Test::Freeze(on) => {
+                for c in &mut self.chairs {
+                    c.idle = on && c.robot;
+                }
+            }
+            // Rien ne se force dans une partie entre personnes.
+            Test::Refuge(_) | Test::Wolves(_) if !self.tested() => {
+                return Err("le mode test demande au moins un robot".into());
+            }
+            Test::Refuge(what) => {
+                let robots: Vec<bool> = self.chairs.iter().map(|c| c.robot).collect();
+                let now = self.now();
+                let Play::Refuge(r) = &mut self.play else {
+                    return Ok(());
+                };
+                r.test(seat.ok_or("tu ne joues pas")?, what, &robots, now);
+                self.until = r.until;
+            }
+            Test::Wolves(what) => {
+                let now = self.now();
+                let Play::Wolves(w) = &mut self.play else {
+                    return Ok(());
+                };
+                w.test(seat.ok_or("tu ne joues pas")?, what, now);
+                self.until = w.until;
+            }
+        }
+        Ok(())
+    }
+
+    /// Chaque robot joue un instant. Vrai si la table a changé.
+    fn play_robots(&mut self, now: Instant) -> bool {
+        if self.rest.is_some() {
+            return false;
+        }
+        let mut changed = false;
+        match &mut self.play {
+            Play::Refuge(r) => {
+                for (i, robot) in &mut self.lodgers {
+                    if self.chairs[*i].here() && !r.over() {
+                        changed |= robot.play(r, *i, now);
+                    }
+                }
+                self.until = r.until;
+            }
+            Play::Wolves(w) => {
+                let seats = self.chairs.len();
+                for (i, robot) in &mut self.neighbors {
+                    if self.chairs[*i].here() && !w.over() {
+                        changed |= robot.play(w, *i, seats, now);
+                    }
+                }
+                self.until = w.until;
+            }
+            Play::Waiting | Play::Draw(_) | Play::Poker(_) | Play::Over(_) => {}
+        }
+        changed
     }
 
     // -- Pause -------------------------------------------------------------
@@ -377,6 +516,7 @@ impl Game {
                 }
             }
             Play::Refuge(r) => r.shift(time),
+            Play::Wolves(w) => w.shift(time),
             _ => {}
         }
         self.check_sketch();
@@ -384,7 +524,7 @@ impl Game {
 
     /// Les voix pour, contre, et les joueurs présents.
     fn voices(&self, vote: &Vote) -> (usize, usize, usize) {
-        let here = || self.chairs.iter().filter(|c| c.here());
+        let here = || self.chairs.iter().filter(|c| c.person());
         let of = |yes| here().filter(move |c| vote.voices.get(&c.identity) == Some(&yes));
         (of(true).count(), of(false).count(), here().count())
     }
@@ -517,7 +657,7 @@ impl Game {
     fn step_poker(&mut self) {
         let level = match &self.setup {
             Setup::Poker(p) => Duration::from_secs(u64::from(p.level) * 60),
-            Setup::Draw(_) | Setup::Refuge(_) => return,
+            Setup::Draw(_) | Setup::Refuge(_) | Setup::Wolves(_) => return,
         };
         let Play::Poker(p) = &mut self.play else {
             return;
@@ -708,6 +848,7 @@ impl Game {
             return;
         }
         self.chairs[i].left = true;
+        let now = self.now();
         if self.waiting() {
             self.chairs.remove(i);
         } else if let Play::Poker(p) = &mut self.play {
@@ -722,6 +863,9 @@ impl Game {
         } else if let Play::Refuge(r) = &mut self.play {
             r.leave(i);
             self.until = r.until;
+        } else if let Play::Wolves(w) = &mut self.play {
+            w.leave(i, now);
+            self.until = w.until;
         }
         self.check_sketch();
         self.pass_on();
@@ -734,7 +878,7 @@ impl Game {
             let long = |s: Instant| s.elapsed() > Duration::from_secs(20);
             c.left || c.client.is_none() && c.since.is_none_or(long)
         });
-        if gone && let Some(next) = self.chairs.iter().find(|c| c.here()) {
+        if gone && let Some(next) = self.chairs.iter().find(|c| c.person()) {
             self.host = next.identity.clone();
         }
     }
@@ -744,7 +888,7 @@ impl Game {
         if self.closed {
             return true;
         }
-        let gone = |c: &Chair| c.left || c.since.is_some_and(|s| s.elapsed() > GRACE);
+        let gone = |c: &Chair| c.left || c.robot || c.since.is_some_and(|s| s.elapsed() > GRACE);
         self.chairs.iter().all(gone) || !self.running() && self.touched.elapsed() > FORGOTTEN
     }
 
@@ -766,6 +910,7 @@ impl Game {
             Play::Waiting => Stage::Waiting,
             Play::Over(order) => Stage::Over(order.clone()),
             Play::Refuge(r) => Stage::Refuge(Box::new(r.view(me, now))),
+            Play::Wolves(w) => Stage::Wolves(Box::new(w.view(me))),
             Play::Draw(s) => {
                 let knows = s.phase == DrawPhase::Reveal
                     || me.is_some_and(|m| m == s.artist || s.found.contains(&m));
@@ -831,6 +976,11 @@ impl Game {
                 })
             }
         };
+        // Le temps d'un rôle appelé la nuit ne regarde que lui.
+        let until = self.until.filter(|_| match &self.play {
+            Play::Wolves(w) => w.clock(me),
+            _ => true,
+        });
         Table {
             id: self.id.clone(),
             channel,
@@ -848,8 +998,8 @@ impl Game {
                 .collect(),
             me: me.map(|i| i as u8),
             stage,
-            left: self.until.map_or(0, |(end, _)| left(end)),
-            total: self.until.map_or(0, |(_, total)| millis(total)),
+            left: until.map_or(0, |(end, _)| left(end)),
+            total: until.map_or(0, |(_, total)| millis(total)),
         }
     }
 
@@ -900,10 +1050,20 @@ impl Game {
     }
 }
 
+/// La première version qui sait lire ce jeu.
+fn since(kind: Kind) -> u32 {
+    match kind {
+        Kind::Draw | Kind::Poker => V30,
+        Kind::Refuge => V35,
+        Kind::Wolves => V43,
+    }
+}
+
 const NO_GAME: &str = "il n'y a pas de partie dans ce canal";
 const NOT_HOST: &str = "seul celui qui gère la partie peut faire ça";
 const STARTED: &str = "la partie a déjà commencé";
 const PAUSED: &str = "la partie est en pause";
+const AWAY: &str = "tu regardes la partie d'un autre canal : arrête d'abord de la regarder";
 
 impl Server {
     /// Quelqu'un agit dans la partie de son canal.
@@ -911,6 +1071,10 @@ impl Server {
         let mut st = self.lock();
         let st = &mut *st;
         let c = st.clients.get(&id).ok_or("client inconnu")?;
+        // Sa table est celle d'ailleurs : rien de ce qu'il y touche ne vise son canal.
+        if c.watching.is_some() {
+            return Err(AWAY.into());
+        }
         let channel = c.info.channel;
         let me = c.info.identity.clone();
         if let Act::Open(mut setup) = act {
@@ -923,6 +1087,7 @@ impl Server {
             }
             setup.sanitize();
             st.games.insert(channel, Game::new(setup, c));
+            Self::send_stands(st, channel);
             Self::send_table(st, channel);
             Self::send_games(st);
             return Ok(());
@@ -931,6 +1096,15 @@ impl Server {
         let g = st.games.get_mut(&channel).ok_or(NO_GAME)?;
         let seat = g.playing(&me);
         let host = g.host == me;
+        if let Act::Watch(on) = act {
+            if on && seat.is_some() {
+                return Err("tu joues déjà".into());
+            }
+            if g.watch(id, on) {
+                Self::send_stands(st, channel);
+            }
+            return Ok(());
+        }
         g.touched = Instant::now();
         if g.rest.is_some() {
             // Un trait parti juste avant la pause reste sur la feuille, et une mise
@@ -942,12 +1116,14 @@ impl Server {
                 | Act::Pick(_)
                 | Act::Guess(_)
                 | Act::Play(_)
-                | Act::Refuge(_) => return Err(PAUSED.into()),
+                | Act::Refuge(_)
+                | Act::Wolves(_)
+                | Act::Test(_) => return Err(PAUSED.into()),
                 _ => {}
             }
         }
         match act {
-            Act::Open(_) => {}
+            Act::Open(_) | Act::Watch(_) => {}
             Act::Pause(on) => g.ask_pause(on, c)?,
             Act::Ballot(yes) => {
                 seat.ok_or("tu ne joues pas")?;
@@ -965,7 +1141,7 @@ impl Server {
                 let cash = g.is_cash();
                 if !cash
                     && (g.setup.stake() > 0 && !g.waiting()
-                        || matches!(g.play, Play::Poker(_) | Play::Refuge(_)))
+                        || matches!(g.play, Play::Poker(_) | Play::Refuge(_) | Play::Wolves(_)))
                 {
                     return Err(STARTED.into());
                 }
@@ -983,11 +1159,21 @@ impl Server {
                     let chair = &mut g.chairs[i];
                     (chair.left, chair.client, chair.since) = (false, Some(id), None);
                 } else if g.chairs.len() >= g.setup.seats() {
-                    return Err("la table est pleine".into());
+                    // Une personne passe avant un robot.
+                    let robot = g.chairs.iter().rposition(|c| c.robot);
+                    let Some(robot) = robot.filter(|_| g.waiting()) else {
+                        return Err("la table est pleine".into());
+                    };
+                    g.chairs.remove(robot);
+                    g.sit(c);
                 } else if matches!(g.play, Play::Over(_)) {
                     return Err("attends la prochaine partie".into());
                 } else {
                     g.sit(c);
+                }
+                // Il quitte les spectateurs pour jouer.
+                if g.watch(id, false) {
+                    Self::send_stands(st, channel);
                 }
             }
             Act::Leave => g.leave(seat.ok_or("tu ne joues pas")?),
@@ -1018,7 +1204,12 @@ impl Server {
                     return Err("il y a trop de joueurs pour ce jeu".into());
                 }
                 g.setup = setup;
+                if !g.setup.robots() {
+                    g.chairs.retain(|c| !c.robot);
+                }
             }
+            Act::Test(_) if !host => return Err(NOT_HOST.into()),
+            Act::Test(what) => g.test(seat, what)?,
             Act::House(mut house) => {
                 if !host {
                     return Err(NOT_HOST.into());
@@ -1050,7 +1241,12 @@ impl Server {
                 if g.running() {
                     return Err(STARTED.into());
                 }
+                for c in &mut g.chairs {
+                    c.idle = false;
+                }
                 g.chairs.retain(Chair::here);
+                g.lodgers.clear();
+                g.neighbors.clear();
                 for c in &mut g.chairs {
                     (c.score, c.paid, c.entries) = (0, false, 0);
                 }
@@ -1068,6 +1264,7 @@ impl Server {
                     g.set_pause(false, String::new(), false);
                 } else {
                     st.games.remove(&channel);
+                    Self::check_watchers_locked(st);
                 }
             }
             Act::Ticket { body, signature } => {
@@ -1128,6 +1325,17 @@ impl Server {
                 let changed = r.act(seat, act, Instant::now())?;
                 g.until = r.until;
                 if quiet || !changed {
+                    return Ok(());
+                }
+            }
+            Act::Wolves(act) => {
+                let Play::Wolves(w) = &mut g.play else {
+                    return Ok(());
+                };
+                let seat = seat.ok_or("tu ne joues pas")?;
+                let changed = w.act(seat, act, Instant::now());
+                g.until = w.until;
+                if !changed {
                     return Ok(());
                 }
             }
@@ -1243,19 +1451,8 @@ impl Server {
             return Err("réaction invalide".into());
         }
         let mut st = self.lock();
+        let (channel, seat) = Self::reacting(&st, id)?;
         let c = st.clients.get(&id).ok_or("client inconnu")?;
-        let channel = c.info.channel;
-        if st.rights_in(c, channel) & rights::REACT == 0 {
-            return Err("ton rôle ne permet pas de réagir ici".into());
-        }
-        let g = st.games.get(&channel).ok_or(NO_GAME)?;
-        let seat = (g.seat_of(&c.info.identity).filter(|i| !g.chairs[*i].left))
-            .ok_or("tu ne joues pas")?;
-        if let Play::Refuge(r) = &g.play
-            && !r.may_cheer(seat)
-        {
-            return Err("on ne réagit pas pendant la nuit".into());
-        }
         if c.cheered.is_some_and(|at| at.elapsed() < CHEER_PACE) {
             return Err("tu réagis trop vite".into());
         }
@@ -1272,18 +1469,140 @@ impl Server {
         Ok(())
     }
 
+    /// Un joueur lance un objet sur un autre, avec le même droit et aux mêmes
+    /// moments qu'une réaction, et son propre délai.
+    pub fn throw(&self, id: ClientId, target: u8, item: String) -> Res {
+        if !THROWS.contains(&item.as_str()) {
+            return Err("objet invalide".into());
+        }
+        let mut st = self.lock();
+        let (channel, seat) = Self::reacting(&st, id)?;
+        let to = usize::from(target);
+        if to == seat {
+            return Err("tu ne peux pas te viser".into());
+        }
+        let g = st.games.get(&channel).ok_or(NO_GAME)?;
+        let there = g.chairs.get(to).is_some_and(|c| !c.left);
+        // Un éteint ou un mort ne joue plus : on le laisse tranquille.
+        if !there || !Self::awake(g, to) {
+            return Err("ce joueur n'est plus là".into());
+        }
+        let c = st.clients.get_mut(&id).ok_or("client inconnu")?;
+        if c.threw.is_some_and(|at| at.elapsed() < THROW_PACE) {
+            return Err("tu lances trop vite".into());
+        }
+        c.threw = Some(Instant::now());
+        let msg = ServerMsg::Thrown {
+            from: seat as u8,
+            to: target,
+            item,
+        };
+        for c in Self::players_in(&st, channel).filter(|c| c.protocol >= V45) {
+            Self::send_to(c, &msg);
+        }
+        Ok(())
+    }
+
+    /// Le canal et la place de quelqu'un qui a le droit de réagir en ce moment.
+    fn reacting(st: &Inner, id: ClientId) -> Result<(ChannelId, usize), String> {
+        let c = st.clients.get(&id).ok_or("client inconnu")?;
+        let channel = c.info.channel;
+        if st.rights_in(c, channel) & rights::REACT == 0 {
+            return Err("ton rôle ne permet pas de réagir ici".into());
+        }
+        let g = st.games.get(&channel).ok_or(NO_GAME)?;
+        let seat = (g.seat_of(&c.info.identity).filter(|i| !g.chairs[*i].left))
+            .ok_or("tu ne joues pas")?;
+        if !Self::awake(g, seat) {
+            return Err("on ne réagit pas pendant la nuit".into());
+        }
+        Ok((channel, seat))
+    }
+
+    /// Ce joueur peut-il réagir ? Ni la nuit, ni une fois mort ou éteint.
+    fn awake(g: &Game, seat: usize) -> bool {
+        match &g.play {
+            Play::Refuge(r) => r.may_cheer(seat),
+            Play::Wolves(w) => w.may_cheer(seat),
+            _ => true,
+        }
+    }
+
+    /// Ceux qui ont cette table sous les yeux : le canal, et qui la regarde
+    /// d'ailleurs.
     fn players_in(st: &Inner, channel: ChannelId) -> impl Iterator<Item = &Client> {
-        let inside = move |c: &&Client| c.info.channel == channel && c.protocol >= V30;
+        let inside = move |c: &&Client| c.table_channel() == channel && c.protocol >= V30;
         st.clients.values().filter(inside)
     }
 
+    /// Regarde la partie d'un autre canal sans y entrer, ou revient à celle du sien
+    /// (`None`). Il faut le même accès que pour regarder un partage d'écran.
+    pub fn watch_game(&self, id: ClientId, channel: Option<ChannelId>) -> Res {
+        let mut st = self.lock();
+        let c = st.clients.get(&id).ok_or("client inconnu")?;
+        // Le mien se regarde déjà.
+        let channel = channel.filter(|ch| *ch != c.info.channel);
+        if channel == c.watching {
+            return Ok(());
+        }
+        if let Some(channel) = channel {
+            if !Self::may_watch_game(&st, c, channel) {
+                return Err("tu n'as pas accès à cette partie".into());
+            }
+            let seated = |g: &Game| g.playing(&c.info.identity).is_some();
+            if st.games.get(&channel).is_some_and(seated) {
+                return Err("tu joues dans cette partie : reviens dans son canal".into());
+            }
+            if (st.games.get(&c.info.channel)).is_some_and(seated) {
+                return Err("quitte d'abord ta partie".into());
+            }
+        }
+        if let Some(c) = st.clients.get_mut(&id) {
+            c.watching = channel;
+        }
+        Self::send_game(&st, id);
+        Ok(())
+    }
+
+    fn may_watch_game(st: &Inner, c: &Client, channel: ChannelId) -> bool {
+        st.games.contains_key(&channel)
+            && st.rights_in(c, channel) & rights::WATCH != 0
+            && Self::may_visit(st, c, channel)
+    }
+
+    /// Ramène à la table de leur canal ceux dont la partie regardée est finie ou ne
+    /// leur est plus ouverte.
+    pub(super) fn check_watchers_locked(st: &mut Inner) {
+        let stale = |c: &&Client| (c.watching).is_some_and(|ch| !Self::may_watch_game(st, c, ch));
+        let stale: Vec<ClientId> = (st.clients.values().filter(stale))
+            .map(|c| c.info.id)
+            .collect();
+        for id in stale {
+            if let Some(c) = st.clients.get_mut(&id) {
+                c.watching = None;
+            }
+            Self::send_game(st, id);
+        }
+    }
+
+    fn send_game(st: &Inner, id: ClientId) {
+        if let Some(c) = st.clients.get(&id) {
+            for m in Self::show_game(st, id) {
+                Self::send_to(c, &m);
+            }
+        }
+    }
+
     fn table_msg(st: &Inner, c: &Client) -> ServerMsg {
-        let channel = c.info.channel;
-        let known = |g: &&Game| c.protocol >= V35 || g.setup.kind() != Kind::Refuge;
+        let channel = c.table_channel();
+        let known = |g: &&Game| match &g.setup {
+            Setup::Refuge(r) if r.place != Place::Refuge => c.protocol >= V42,
+            setup => c.protocol >= since(setup.kind()),
+        };
         let Some(g) = st.games.get(&channel).filter(known) else {
             return ServerMsg::Table(None);
         };
-        let me = &c.info.identity;
+        let me = c.table_name();
         let mut view = Box::new(g.view(channel, me));
         if g.rest.is_some() && c.protocol < V39 {
             // Une version d'avant la pause verrait le temps filer.
@@ -1301,9 +1620,22 @@ impl Server {
     fn recess_msg(st: &Inner, c: &Client) -> Option<ServerMsg> {
         let g = st
             .games
-            .get(&c.info.channel)
+            .get(&c.table_channel())
             .filter(|_| c.protocol >= V39)?;
-        Some(ServerMsg::Recess(g.recess(&c.info.identity)))
+        Some(ServerMsg::Recess(g.recess(c.table_name())))
+    }
+
+    /// Les spectateurs assis à la partie de ce canal.
+    fn stands_msg(st: &Inner, channel: ChannelId) -> ServerMsg {
+        let stands = st.games.get(&channel).map(|g| g.stands.clone());
+        ServerMsg::Stands(stands.unwrap_or_default())
+    }
+
+    fn send_stands(st: &Inner, channel: ChannelId) {
+        let msg = Self::stands_msg(st, channel);
+        for c in Self::players_in(st, channel).filter(|c| c.protocol >= V44) {
+            Self::send_to(c, &msg);
+        }
     }
 
     /// Envoie la table à chacun de ce canal, comme il doit la voir.
@@ -1346,18 +1678,18 @@ impl Server {
             channel: *channel,
             kind: g.setup.kind(),
             host: g.host.clone(),
-            players: g.chairs.iter().filter(|c| !c.left).count() as u8,
+            players: g.chairs.iter().filter(|c| !c.left && !c.robot).count() as u8,
             running: g.running(),
         };
         ServerMsg::Games(st.games.iter().map(brief).collect())
     }
 
-    /// Les parties qu'un client d'avant comprend.
-    pub(super) fn older_games(msg: &ServerMsg) -> Option<ServerMsg> {
+    /// Les parties qu'un client de cette version comprend, si ce n'est pas toutes.
+    pub(super) fn older_games(msg: &ServerMsg, protocol: u32) -> Option<ServerMsg> {
         let ServerMsg::Games(list) = msg else {
             return None;
         };
-        let new = |b: &Brief| b.kind == Kind::Refuge;
+        let new = |b: &Brief| protocol < since(b.kind);
         let old = || list.iter().filter(|b| !new(b)).cloned().collect();
         (list.iter().any(new)).then(|| ServerMsg::Games(old()))
     }
@@ -1365,14 +1697,28 @@ impl Server {
     /// Envoie à chacun ce qu'il voit bouger dans les refuges. Appelé souvent : un
     /// client en retard saute un tour, sans rien perdre.
     pub fn games_steps(&self) {
-        let st = self.lock();
+        let mut st = self.lock();
+        let st = &mut *st;
+        let now = Instant::now();
+        let mut changed = vec![];
+        for (channel, g) in &mut st.games {
+            if g.play_robots(now) {
+                changed.push(*channel);
+            }
+        }
+        for channel in &changed {
+            Self::send_table(st, *channel);
+        }
+        if !changed.is_empty() {
+            Self::send_games(st);
+        }
         for (channel, g) in &st.games {
             let Play::Refuge(r) = &g.play else { continue };
-            for c in Self::players_in(&st, *channel) {
+            for c in Self::players_in(st, *channel) {
                 if c.protocol < V35 || c.tx.capacity() < super::CLIENT_QUEUE / 2 {
                     continue;
                 }
-                if let Some(steps) = r.steps(g.playing(&c.info.identity)) {
+                if let Some(steps) = r.steps(g.playing(c.table_name())) {
                     let _ = c.tx.try_send(ServerMsg::Steps(steps));
                 }
             }
@@ -1390,12 +1736,20 @@ impl Server {
         let Some(g) = st.games.get(&channel) else {
             return true;
         };
-        let Play::Refuge(r) = &g.play else {
-            return true;
-        };
         // D'un autre canal, on écoute sans jouer.
         let seat = |c: &Client| (c.info.channel == channel).then(|| g.playing(&c.info.identity));
-        r.hears(seat(listener).flatten(), seat(speaker).flatten())
+        let both = || (seat(listener).flatten(), seat(speaker).flatten());
+        match &g.play {
+            Play::Refuge(r) => {
+                let (ear, mouth) = both();
+                r.hears(ear, mouth)
+            }
+            Play::Wolves(w) => {
+                let (ear, mouth) = both();
+                w.hears(ear, mouth)
+            }
+            _ => true,
+        }
     }
 
     /// Dit à tous quelles parties sont ouvertes, si cela a changé.
@@ -1407,14 +1761,18 @@ impl Server {
         }
     }
 
-    /// La partie du canal où quelqu'un vient d'arriver.
+    /// La partie que quelqu'un a sous les yeux : celle du canal où il vient
+    /// d'arriver, ou celle qu'il regarde d'ailleurs.
     pub(super) fn show_game(st: &Inner, id: ClientId) -> Vec<ServerMsg> {
         let Some(c) = st.clients.get(&id).filter(|c| c.protocol >= V30) else {
             return vec![];
         };
         let mut out = Vec::from_iter(Self::recess_msg(st, c));
+        if c.protocol >= V44 {
+            out.push(Self::stands_msg(st, c.table_channel()));
+        }
         out.push(Self::table_msg(st, c));
-        if let Some(g) = st.games.get(&c.info.channel)
+        if let Some(g) = st.games.get(&c.table_channel())
             && let Play::Draw(s) = &g.play
         {
             // Par morceaux : une feuille pleine ne tient pas dans une trame.
@@ -1431,9 +1789,23 @@ impl Server {
 
     /// Quelqu'un arrive dans un canal, en change ou s'en va.
     pub(super) fn moved_games(st: &mut Inner, id: ClientId, identity: &str) {
+        // Arrivé là où il regardait, ou à une place qu'on lui gardait : sa table est
+        // celle de son canal.
         let now = st.clients.get(&id).map(|c| c.info.channel);
+        let kept = now.and_then(|ch| st.games.get(&ch));
+        let kept = kept.is_some_and(|g| g.playing(identity).is_some());
+        if let Some(c) = st.clients.get_mut(&id)
+            && (kept || c.watching == now)
+        {
+            c.watching = None;
+        }
         let mut changed = vec![];
+        let mut risen = vec![];
         for (channel, g) in &mut st.games {
+            // Un spectateur ne garde pas sa place en changeant de canal.
+            if now != Some(*channel) && g.watch(id, false) {
+                risen.push(*channel);
+            }
             let Some(i) = g.seat_of(identity) else {
                 continue;
             };
@@ -1457,6 +1829,9 @@ impl Server {
                 continue;
             }
             changed.push(*channel);
+        }
+        for channel in risen {
+            Self::send_stands(st, channel);
         }
         for channel in changed {
             Self::send_table(st, channel);
@@ -1503,6 +1878,9 @@ impl Server {
             } else if let Play::Refuge(r) = &mut g.play {
                 moved |= r.tick(now, &here);
                 g.until = r.until;
+            } else if let Play::Wolves(w) = &mut g.play {
+                moved |= w.tick(now, &here);
+                g.until = w.until;
             } else if g.until.is_some_and(|(end, _)| now >= end) {
                 moved = true;
                 match &mut g.play {
@@ -1531,6 +1909,9 @@ impl Server {
                 changed.push(*channel);
             }
         }
+        if before != st.games.len() {
+            Self::check_watchers_locked(st);
+        }
         for channel in &changed {
             Self::send_table(st, *channel);
         }
@@ -1557,9 +1938,9 @@ fn ticket(kind: &[u8], body: &str, signature: &str, table: &str, identity: &str)
 mod tests {
     use super::*;
 
-    /// Un client d'avant le refuge ne reçoit jamais un jeu qu'il ne sait pas lire.
+    /// Un client d'avant ne reçoit jamais un jeu qu'il ne sait pas lire.
     #[test]
-    fn older_clients_never_hear_of_the_refuge() {
+    fn older_clients_never_hear_of_newer_games() {
         let brief = |kind, channel| Brief {
             channel,
             kind,
@@ -1568,12 +1949,18 @@ mod tests {
             running: false,
         };
         let old = vec![brief(Kind::Draw, 1), brief(Kind::Poker, 3)];
-        assert!(Server::older_games(&ServerMsg::Games(old.clone())).is_none());
+        assert!(Server::older_games(&ServerMsg::Games(old.clone()), V34).is_none());
         let mut all = old.clone();
         all.insert(1, brief(Kind::Refuge, 2));
-        match Server::older_games(&ServerMsg::Games(all)) {
-            Some(ServerMsg::Games(list)) => assert_eq!(list, old),
-            m => panic!("{m:?}"),
+        let refuge = all.clone();
+        all.push(brief(Kind::Wolves, 4));
+        let all = ServerMsg::Games(all);
+        for (protocol, known) in [(V34, old), (V35, refuge.clone()), (V35 + 5, refuge)] {
+            match Server::older_games(&all, protocol) {
+                Some(ServerMsg::Games(list)) => assert_eq!(list, known),
+                m => panic!("{m:?}"),
+            }
         }
+        assert!(Server::older_games(&all, V43).is_none());
     }
 }

@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use zogmate_proto::games::{CHEER_EVERY, CHEER_SHOWN, CHEERS, Stage, Table};
 use zogmate_proto::refuge::RefugePhase;
 use zogmate_proto::rights;
+use zogmate_proto::wolves::WolfPhase;
 
 const EVERY: Duration = Duration::from_millis(CHEER_EVERY);
 const SHOWN: Duration = Duration::from_millis(CHEER_SHOWN);
@@ -24,9 +25,9 @@ const PER_ROW: usize = 6;
 
 /// Une flamme qui vient d'être peinte.
 pub struct Spot {
-    seat: usize,
-    center: Pos2,
-    r: f32,
+    pub(super) seat: usize,
+    pub(super) center: Pos2,
+    pub(super) r: f32,
     /// La réaction se met à côté de la tête, pas au-dessus.
     beside: bool,
 }
@@ -60,7 +61,12 @@ pub fn allowed(v: &ServerView) -> bool {
 
 /// Une réaction en pleine nuit dirait qui est là, et un éteint se tairait mal :
 /// au refuge, on ne réagit qu'en réunion, entre vivants, ou une fois le jour levé.
+/// Au village, on ne réagit que le jour, entre vivants.
 pub fn fair(t: &Table) -> bool {
+    if let Stage::Wolves(w) = &t.stage {
+        let alive = t.me.is_some_and(|m| !w.dead.contains(&m));
+        return w.phase == WolfPhase::Over || !w.phase.is_night() && alive;
+    }
     let Stage::Refuge(r) = &t.stage else {
         return true;
     };
@@ -88,8 +94,13 @@ impl Cheers {
             .insert(identity.to_string(), (emoji, Instant::now()));
     }
 
-    /// Le bouton du bandeau, et ses émojis. Rend celui que j'ai choisi.
-    pub fn button(&mut self, ui: &mut egui::Ui) -> Option<&'static str> {
+    /// Le bouton du bandeau, et ses émojis. Rend celui que j'ai choisi. `more` ajoute
+    /// de quoi lancer un objet ; à `true`, son choix est fait et le menu se ferme.
+    pub fn button(
+        &mut self,
+        ui: &mut egui::Ui,
+        more: impl FnOnce(&mut egui::Ui) -> bool,
+    ) -> Option<&'static str> {
         let since = self.sent.map(|at| at.elapsed()).filter(|t| *t < EVERY);
         let tip = tr("Réagir au-dessus de ta flamme");
         let r = ui
@@ -106,7 +117,9 @@ impl Cheers {
             return None;
         }
         let mut chosen = None;
-        egui::Popup::menu(&r).show(|ui| {
+        // Choisir un objet mène au choix du joueur : le menu reste ouvert.
+        let stays = egui::PopupCloseBehavior::CloseOnClickOutside;
+        egui::Popup::menu(&r).close_behavior(stays).show(|ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(2.0);
             for row in CHEERS.chunks(PER_ROW) {
                 ui.horizontal(|ui| {
@@ -118,6 +131,9 @@ impl Cheers {
                     }
                 });
             }
+            if more(ui) {
+                ui.close();
+            }
         });
         if chosen.is_some() {
             self.sent = Some(Instant::now());
@@ -125,14 +141,14 @@ impl Cheers {
         chosen
     }
 
-    /// Pose les réactions sur les flammes, dans la zone du jeu.
-    pub fn show(&mut self, ui: &egui::Ui, area: Rect, seats: &Seats) {
+    /// Pose les réactions sur les flammes, dans la zone du jeu. `line` : les lignes
+    /// déjà prises en haut.
+    pub fn show(&mut self, ui: &egui::Ui, area: Rect, seats: &Seats, mut line: f32) {
         self.live.retain(|_, (_, at)| at.elapsed() < SHOWN);
         if self.live.is_empty() {
             return;
         }
         let spots = seats.spots.borrow();
-        let mut line = 0.0;
         for (i, seat) in seats.all.iter().enumerate() {
             let Some((e, at)) = self.live.get(&seat.identity) else {
                 continue;
@@ -142,8 +158,7 @@ impl Cheers {
                 Some(spot) => bubble(ui, area, spot, e, grown, shown),
                 None => {
                     // Sa flamme n'est pas à l'écran : on dit qui réagit.
-                    let top = area.top() + 8.0 + line * 40.0;
-                    named(ui, pos2(area.center().x, top), &seat.name, e, shown);
+                    named(ui, area, line, &seat.name, e, shown);
                     line += 1.0;
                 }
             }
@@ -186,7 +201,8 @@ fn bubble(ui: &egui::Ui, area: Rect, spot: &Spot, e: &str, grown: f32, shown: f3
 }
 
 /// L'émoji et le nom de qui réagit, en haut du jeu.
-fn named(ui: &egui::Ui, top: Pos2, name: &str, e: &str, shown: f32) {
+pub(super) fn named(ui: &egui::Ui, area: Rect, line: f32, name: &str, e: &str, shown: f32) {
+    let top = pos2(area.center().x, area.top() + 8.0 + line * 40.0);
     let ink = pal().strong.gamma_multiply(shown);
     let font = theme::bold_font(14.0);
     let laid = emoji::fit(ui, name, &font, ink, 180.0);

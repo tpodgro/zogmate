@@ -6,7 +6,7 @@
 
 use super::alerts::{self, Go, Key};
 use super::theme::{self, pal};
-use super::{App, ChatTab, Toast, emoji, icons, motion};
+use super::{App, ChatTab, Toast, emoji, icons, motion, pace};
 use eframe::egui::{self, FontId, Rect, Sense, Stroke, Vec2, pos2, vec2};
 use std::time::{Duration, Instant};
 use zogmate_client::sounds::Sound;
@@ -98,7 +98,7 @@ impl App {
             left,
         }));
         let p = pal();
-        let dt = ctx.input(|i| i.stable_dt).min(0.05);
+        let dt = pace::dt(&ctx, 0.05);
         let mut taken: Vec<Rect> = Vec::new();
         let mut clicked = None;
         for n in notes {

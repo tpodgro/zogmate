@@ -125,7 +125,7 @@ nouvelle note, réponds comme ci-dessus.
 > Per channel, server-wide or private. Paste images, drop files, play videos in place, color emoji and GIF search.
 >
 > GAMES
-> Start a game in your channel: Scribble, where one draws and the others guess, Who Blew It?, where a traitor hides among you, or Texas hold'em poker, free or with Sparks at stake. Sparks are points you earn in the app: they can't be bought or turned into money.
+> Start a game in your channel: Scribble, where one draws and the others guess, Who Blew It?, where a traitor hides among you, Werewolf, where the village hunts its wolves, or Texas hold'em poker, free or with Sparks at stake. Sparks are points you earn in the app: they can't be bought or turned into money.
 >
 > FRIENDS AND DIRECT CALLS
 > Add a friend with a friend code, then call them without any server, machine to machine, end-to-end encrypted.
@@ -138,18 +138,17 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> THE SEASON IS OPEN until March 28: daily and weekly challenges earn stars that unlock Sparks and exclusive items. Free, nothing to buy.
-> EXCLUDE OR BAN: "Exclude" takes someone out of a channel once. "Ban", from a channel or the server, lasts as long as you choose, from seconds to forever.
-> CHANNEL PASSWORD: no need to type it again after a dropped connection.
-> PRIVATE MESSAGES: from a private channel you can write to anyone, and they can answer.
-> BOTS answer in every channel, and everyone can write to them.
-> SOUND: turning the sound off also mutes your microphone, which comes back as it was.
-> VOICE ALERTS no longer play a beep on top of the voice.
-> DESKTOP SHORTCUT: added on Windows 11, and removed when you uninstall.
-> SCREEN SHARING: choose who can watch, the whole server or only your channel.
-> GAMES can be paused by the host, or by a vote of the players.
-> POKES: the same person can poke you 5 times a minute at most, and you can pick your own limit.
-> FIXED: Zogmate no longer freezes when Windows Explorer is stuck while an alert shows up.
+> NEW GAME, WEREWOLF: 5 to 18 players, and the game hosts itself. At night, only the wolves hear each other.
+> WHO BLEW IT?: movement is fixed, and nobody gets pulled back anymore. Three maps, 21 mini-games, sounds everywhere and longer games.
+> TEST MODE: try Werewolf or Who Blew It? on your own, with robots.
+> WATCH A GAME from another channel without joining it. Onlookers in the channel get their own seats.
+> THROW THINGS at other players: a tomato, a banana, a rose, a bucket of water...
+> POKER: a timer you can hear when you take too long, and a more detailed hand history.
+> GIFTS: give an item or a pack with your Sparks. Sparks are earned in the app and can't be bought.
+> WORKSHOP: 147 new items and 20 packs, with a search and a rarity filter.
+> MEMBER SINCE: your profile shows how long you have been here, with badges to unlock.
+> MICROPHONE, WEBCAM, FIREWALL: if Windows said no, Zogmate shows you how to fix it.
+> THE SEASON is open until March 28, with daily and weekly challenges.
 
 **Product features**
 
@@ -161,7 +160,7 @@ nouvelle note, réponds comme ci-dessus.
 - Direct end-to-end encrypted calls between friends
 - Chat with files, images, videos, color emoji and GIFs
 - No account: pair your devices with a one-time code
-- Three games to play in a channel: Scribble, Who Blew It? and poker
+- Four games to play in a channel: Scribble, Who Blew It?, Werewolf and poker
 - Roles, permissions and moderation tools
 - Friends can join from a web browser, even on a phone
 - Free and open source, no ads
@@ -204,7 +203,7 @@ open source, team chat
 > Par canal, global ou privé. Colle des images, dépose des fichiers, lis les vidéos sur place, émojis en couleur et recherche de GIF.
 >
 > JEUX
-> Lance une partie dans ton canal : Gribouille, où l'un dessine et les autres devinent, Qui a soufflé ?, où un traître se cache parmi vous, ou un poker Texas hold'em, gratuit ou en misant des Sparks. Les Sparks sont des points gagnés dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
+> Lance une partie dans ton canal : Gribouille, où l'un dessine et les autres devinent, Qui a soufflé ?, où un traître se cache parmi vous, Loup-garou, où le village cherche ses loups, ou un poker Texas hold'em, gratuit ou en misant des Sparks. Les Sparks sont des points gagnés dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 >
 > AMIS ET APPELS DIRECTS
 > Ajoute un ami avec son code ami, puis appelle-le sans serveur, d'une machine à l'autre, chiffré de bout en bout.
@@ -217,18 +216,17 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> LA SAISON EST OUVERTE jusqu'au 28 mars : les défis du jour et de la semaine donnent des étoiles, qui débloquent des Sparks et des objets exclusifs. C'est gratuit, il n'y a rien à acheter.
-> EXCLURE OU BANNIR : « Exclure » fait sortir d'un canal une seule fois. « Bannir », d'un canal ou du serveur, dure le temps que tu choisis, de quelques secondes à toujours.
-> LE MOT DE PASSE D'UN CANAL ne t'est plus redemandé après une coupure.
-> LES MESSAGES PRIVÉS : depuis un canal privé, tu peux écrire à tout le monde, et on peut te répondre.
-> LES BOTS répondent dans tous les canaux, et tout le monde peut leur écrire.
-> LE SON : le couper coupe aussi ton micro, qui revient ensuite comme il était.
-> LES ALERTES VOCALES ne jouent plus un bip par-dessus la voix.
-> LE RACCOURCI sur le bureau est ajouté sous Windows 11, et retiré à la désinstallation.
-> LE PARTAGE D'ÉCRAN : choisis qui le voit, tout le serveur ou ton canal seulement.
-> LES JEUX se mettent en pause, par le gérant ou par un vote des joueurs.
-> LES POKES : une même personne peut te poker 5 fois par minute au plus, et tu peux choisir ta limite.
-> CORRIGÉ : Zogmate ne gèle plus quand l'explorateur de Windows est bloqué au moment d'une alerte.
+> NOUVEAU JEU, LOUP-GAROU : de 5 à 18 joueurs, et le jeu mène la partie. La nuit, seuls les loups s'entendent entre eux.
+> QUI A SOUFFLÉ ? : les déplacements sont réparés, personne n'est plus ramené en arrière. Trois cartes, 21 mini-jeux, des sons partout et des parties plus longues.
+> LE MODE TEST : essaie Loup-garou ou Qui a soufflé ? tout seul, avec des robots.
+> REGARDE UNE PARTIE depuis un autre canal, sans y entrer. Dans le canal, les spectateurs ont leur tribune.
+> LANCE DES OBJETS sur les autres joueurs : une tomate, une banane, une rose, un seau d'eau...
+> LE POKER : un timer s'entend quand tu tardes à jouer, et l'historique des mains est plus détaillé.
+> LES CADEAUX : offre un objet ou un pack avec tes Sparks. Ils se gagnent dans l'application et ne s'achètent pas.
+> L'ATELIER : 147 nouveaux objets et 20 packs, avec une recherche et un filtre par rareté.
+> L'ANCIENNETÉ : ton profil dit depuis quand tu es membre, avec des badges à débloquer.
+> MICRO, WEBCAM, PARE-FEU : si Windows a dit non, Zogmate te montre comment réparer.
+> LA SAISON est ouverte jusqu'au 28 mars, avec des défis du jour et de la semaine.
 
 **Fonctionnalités**
 
@@ -240,7 +238,7 @@ open source, team chat
 - Appels directs chiffrés de bout en bout entre amis
 - Tchat avec fichiers, images, vidéos, émojis en couleur et GIF
 - Sans compte : appaire tes appareils avec un code à usage unique
-- Trois jeux à lancer dans un canal : Gribouille, Qui a soufflé ? et le poker
+- Quatre jeux à lancer dans un canal : Gribouille, Qui a soufflé ?, Loup-garou et le poker
 - Rôles, permissions et outils de modération
 - Tes amis peuvent venir depuis un navigateur, même sur téléphone
 - Libre et gratuit, sans publicité

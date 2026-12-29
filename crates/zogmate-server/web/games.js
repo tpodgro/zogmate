@@ -1,5 +1,5 @@
 // Les jeux d'un canal : proposer une partie, l'attendre, y jouer. Les mêmes
-// tables que dans l'application (`gui/games.rs`, `sketch.rs`, `poker.rs`, `refuge.rs`), avec
+// tables que dans l'application (`gui/games.rs`, `sketch.rs`, `poker.rs`, `refuge.rs`, `wolves.rs`), avec
 // les mêmes proportions. On ne mise des Sparks que depuis l'application.
 'use strict';
 
@@ -12,21 +12,27 @@ const G = {
   felt: null, hands: [], history: false,
   // La pause et son vote, leur arrivée, et l'état d'avant tant que la table n'a pas suivi.
   recess: null, recessAt: 0, recessOld: null,
+  // Les spectateurs assis, dans l'ordre d'arrivée.
+  stands: [],
+  // Cette table est celle d'un autre canal, que je regarde sans y être ; et celle que j'ai demandé à voir.
+  far: false, asked: null,
 };
 // « Poker » reste tel quel : traduit, il deviendrait l'action de poker quelqu'un.
-const GAME_NAMES = { Draw: tr('Gribouille'), Poker: 'Poker', Refuge: tr('Qui a soufflé ?') };
-const GAME_ICONS = { Draw: 'brush', Poker: 'cards', Refuge: 'moon' };
+const GAME_NAMES = { Draw: tr('Gribouille'), Poker: 'Poker', Refuge: tr('Qui a soufflé ?'), Wolves: tr('Loup-garou') };
+const GAME_ICONS = { Draw: 'brush', Poker: 'cards', Refuge: 'moon', Wolves: 'paw' };
 const GAME_PITCH = {
   Draw: tr('Chacun dessine un mot à son tour. Les autres le devinent, le plus vite possible.'),
   Poker: tr("Texas hold'em, en tournoi ou en cashgame. Gratuit, ou en misant des Sparks."),
-  Refuge: tr('Une nuit au refuge. Un Souffleur se cache parmi les flammes et les éteint : démasquez-le.'),
+  Refuge: tr('Un Souffleur se cache parmi les flammes et les éteint, une à une : démasquez-le.'),
+  Wolves: tr("La nuit, les Loups-garous dévorent quelqu'un. Le jour, le village débat et vote."),
 };
 const GAME_STARTS = {
   Draw: { rounds: 3, seconds: 80, english: LANG === 'en', words: [], only_mine: false },
   Poker: { stake: 0, seconds: 30, level: 4 },
-  Refuge: { blowers: 0, chores: 5, talk: 90, breath: 25, voices: 'Near', reveal: true },
+  Refuge: { blowers: 0, chores: 0, talk: 90, breath: 0, voices: 'Near', reveal: true },
+  Wolves: { wolves: 0, seer: true, witch: true, hunter: true, cupid: true, girl: true, mayor: true, reveal: true, talk: 120 },
 };
-const GAME_LEAST = { Draw: 2, Poker: 2, Refuge: 4 }, GAME_MOST = { Draw: 12, Poker: 8, Refuge: 12 };
+const GAME_LEAST = { Draw: 2, Poker: 2, Refuge: 4, Wolves: 5 }, GAME_MOST = { Draw: 12, Poker: 8, Refuge: 12, Wolves: 18 };
 const act = (what) => send({ Game: what });
 const kindOf = (t) => Object.keys(t.setup)[0];
 const setupOf = (t) => t.setup[kindOf(t)];
@@ -38,9 +44,18 @@ const entriesOf = (t) => t.seats.reduce((n, s, i) => n + (s.paid ? Math.max(1, (
 // Les jetons d'une place, avec ceux qui arrivent.
 const stackOf = (t, i) => (stageOf(t) === 'Poker' ? t.stage.Poker.hands[i].chips : 0) + (G.felt ? G.felt.coming[i] || 0 : 0);
 const seatName = (i) => (G.table.seats[i] || {}).name || '';
-const hosting = () => !!G.table && G.table.host === S.identity;
+const hosting = () => !!G.table && !G.far && G.table.host === S.identity;
 const playable = () => !!G.briefs && S.afk.channel !== myChannel();
 const gameIn = (id) => (G.briefs || []).find((b) => b.channel === id);
+// Regarder d'ici la partie d'un autre canal (protocole 46) : comme un partage d'écran, il faut pouvoir y entrer.
+const mayWatchGame = (id) => S.protocol >= 46 && id !== myChannel() && !!gameIn(id) && mayWatch(id);
+function showGame() { G.shown = true; if (phone()) { showTree(false); setNav(true); } renderGame(); }
+function watchGame(id) {
+  if (G.far && G.table && G.table.channel === id) return showGame();
+  if (G.table && G.table.me !== null) return toast(tr("Quitte d'abord ta partie."), { error: true });
+  G.asked = id; send({ WatchGame: id });
+}
+function unwatchGame() { G.asked = null; send({ WatchGame: null }); hideGame(); }
 // Un nombre avec ses séparateurs.
 const amount = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, '\u202f');
 
@@ -171,20 +186,30 @@ function onSaid(v) {
   else if (v.Guess) { const seat = G.table.seats[v.Guess.seat]; if (seat) noteGuess({ name: seat.name, identity: seat.identity, text: v.Guess.text, secret: v.Guess.secret }); }
 }
 // Inutile quand la partie est sous les yeux.
-function alertGame(kind, text) { if (!G.shown) alertOf(kind, '', text, { go: openGames }); }
+function alertGame(kind, text) { if (!G.shown && !G.far) alertOf(kind, '', text, { go: openGames }); }
 const hostName = (t) => (t.seats.find((s) => s.identity === t.host) || { name: '' }).name;
 function onTable(table, felt = null) {
-  const before = G.table, feltBefore = G.felt;
+  let before = G.table;
+  const feltBefore = G.felt, wasFar = G.far;
+  G.far = !!table && table.channel !== myChannel();
   G.felt = felt;
   G.table = table; G.at = performance.now();
   // Une nouvelle partie part d'une carte vide.
   if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
-  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.recess = G.recessOld = null; G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
+  // La table d'un autre canal : rien ne continue de l'une à l'autre.
+  if (table && before && before.channel !== table.channel) { before = null; G.shown = false; }
+  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.recess = G.recessOld = null; G.stands = []; G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
   const game = GAME_NAMES[kindOf(table)];
   let news = null;
-  if (!before || before.id !== table.id) { G.said = []; sheet.clear(); forgetNight(); G.nodes = null; G.raise = { key: '', to: 0 }; G.hands = []; }
-  if (!before) { G.shown = seated; if (!seated) { beep('gamenew'); news = ['gamenew', now === 'Waiting' ? tr`${hostName(table)} propose une partie : ${game}` : tr`Partie en cours : ${game}`]; } }
+  if (!before || before.id !== table.id) { G.said = []; sheet.clear(); forgetNight(); forgetVillage(); G.nodes = null; G.raise = { key: '', to: 0 }; G.hands = []; }
+  if (!before) {
+    const asked = G.asked === table.channel; G.asked = null;
+    G.shown = seated || asked;
+    if (asked && phone()) { showTree(false); setNav(true); }
+    // Revenu de la partie d'un autre canal, le bandeau suffit.
+    if (!seated && !G.far && !wasFar) { beep('gamenew'); news = ['gamenew', now === 'Waiting' ? tr`${hostName(table)} propose une partie : ${game}` : tr`Partie en cours : ${game}`]; }
+  }
   if (seated && (!before || before.me === null || (then === 'Waiting' && now !== 'Waiting'))) { G.shown = true; if (phone() && !atHome()) setNav(true); }
   let call = ''; // ce qui m'appelle : une notification, ou le bruitage du jeu à sa place
   if (now === 'Draw') {
@@ -202,12 +227,17 @@ function onTable(table, felt = null) {
     call = refugeNews(table.stage.Refuge, then === 'Refuge' ? before.stage.Refuge : null, table.me);
     if (call && (v.phase === 'Roles' || v.phase === 'Meeting')) news = ['gameturn', refugeState(v)];
     if (call && v.phase === 'Over') news = ['gameover', tr`Partie terminée : ${game}`];
+  } else if (now === 'Wolves') {
+    const v = table.stage.Wolves;
+    call = wolvesNews(v, then === 'Wolves' ? before.stage.Wolves : null);
+    if (call === 'gameturn' && seated) news = ['gameturn', v.phase === 'Roles' ? wolvesState(v) : tr`${game} : à toi de jouer`];
+    if (call === 'gameover') news = ['gameover', tr`Partie terminée : ${game}`];
   } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) { call = 'gameover'; news = ['gameover', tr`Partie terminée : ${game}`]; }
   const cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt) : [];
-  if (call) gameCall(call, cues.length > 0);
+  if (call && (!G.far || G.shown)) gameCall(call, cues.length > 0);
   gameEffect(...cues);
   // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
-  const turn = (now === 'Refuge' && seated && ['Roles', 'Meeting'].includes(table.stage.Refuge.phase)) || now === 'Poker' && table.stage.Poker.turn !== null && table.stage.Poker.turn === table.me;
+  const turn = (now === 'Refuge' && seated && ['Roles', 'Meeting'].includes(table.stage.Refuge.phase)) || (now === 'Wolves' && table.stage.Wolves.may) || now === 'Poker' && table.stage.Poker.turn !== null && table.stage.Poker.turn === table.me;
   const draw = now === 'Draw' && table.stage.Draw.phase === 'Choosing' && table.stage.Draw.artist === table.me;
   dropAlerts(({ alert, who }) => who !== 'pause' && ((alert === 'gamenew' && (seated || now !== 'Waiting')) || (alert === 'gameturn' && !turn) || (alert === 'gamedraw' && !draw)));
   if (news) alertGame(...news);
@@ -219,13 +249,15 @@ function dropGames() { G.briefs = null; onTable(null); }
 
 // --- Proposer, revenir, quitter ------------------------------------------------------------------
 function openGames() {
-  if (G.table) { G.shown = true; if (phone()) { showTree(false); setNav(true); } renderGame(); return; }
+  // Le bouton parle de mon canal.
+  if (G.far) { unwatchGame(); if (gameIn(myChannel())) { G.asked = myChannel(); return; } }
+  else if (G.table) return showGame();
   modal((card, close) => {
     card.classList.add('game-choice');
     card.append(el('h2', '', tr('À quoi on joue ?')), el('p', 'muted', tr("La partie s'ouvre dans ton canal et tu la gères. Tu règles tout avant de commencer.")));
     const row = el('div', 'game-cards');
-    // Le refuge est venu avec le protocole 35.
-    for (const kind of S.protocol >= 35 ? ['Draw', 'Poker', 'Refuge'] : ['Draw', 'Poker']) {
+    // Le refuge est venu avec le protocole 35, le village avec le 43.
+    for (const kind of ['Draw', 'Poker', ...(S.protocol >= 35 ? ['Refuge'] : []), ...(S.protocol >= 43 ? ['Wolves'] : [])]) {
       const b = el('button', 'game-card'); b.type = 'button'; b.dataset.game = kind;
       b.append(gameArt(kind), el('b', '', GAME_NAMES[kind]), el('span', '', GAME_PITCH[kind]));
       b.onclick = () => { close(); act({ Open: { [kind]: GAME_STARTS[kind] } }); };
@@ -245,7 +277,7 @@ function askGame(question, what) {
 function renderGame() {
   const t = G.table, on = !!t && G.shown, box = $('game');
   $('btn-game').hidden = !playable();
-  $('btn-game').title = t ? tr('Voir la partie') : tr('Jouer à un jeu');
+  $('btn-game').title = t && !G.far ? tr('Voir la partie') : tr('Jouer à un jeu');
   $('app').classList.toggle('gaming', on);
   box.hidden = !on;
   renderCentre(); layCheers();
@@ -254,8 +286,8 @@ function renderGame() {
   if (t && !on) {
     const kind = kindOf(t), host = t.seats.find((s) => s.identity === t.host);
     banner.textContent = '';
-    const text = t.me === null && stageOf(t) === 'Waiting' ? tr`${host ? host.name : ''} propose une partie : ${GAME_NAMES[kind]}` : tr`Partie en cours : ${GAME_NAMES[kind]}`;
-    const b = el('button', '', t.me === null ? tr('Voir la partie') : tr('Revenir au jeu')); b.type = 'button'; b.onclick = openGames;
+    const text = G.far ? tr`Tu regardes ${GAME_NAMES[kind]} dans ${channelName(t.channel)}` : t.me === null && stageOf(t) === 'Waiting' ? tr`${host ? host.name : ''} propose une partie : ${GAME_NAMES[kind]}` : tr`Partie en cours : ${GAME_NAMES[kind]}`;
+    const b = el('button', '', t.me === null ? tr('Voir la partie') : tr('Revenir au jeu')); b.type = 'button'; b.onclick = showGame;
     banner.append(icon(GAME_ICONS[kind], 20), el('span', 'grow clip', text), b);
   }
   if (!on) { box.textContent = ''; G.nodes = null; return; }
@@ -269,10 +301,13 @@ function renderGame() {
   }
   renderStrip();
   renderRecess();
+  renderDrill();
+  if (stage !== 'Waiting') renderStands();
   if (stage === 'Waiting') renderWaiting();
   else if (stage === 'Draw') renderSketch();
   else if (stage === 'Poker') renderPoker();
   else if (stage === 'Refuge') renderRefuge();
+  else if (stage === 'Wolves') renderWolves();
   else renderOver();
 }
 // Millisecondes depuis cette vue de la table. Rien ne passe pendant une pause.
@@ -282,7 +317,7 @@ function renderStrip() {
   const t = G.table, stage = stageOf(t), { strip } = G.nodes, kind = kindOf(t);
   strip.textContent = '';
   const names = el('div', 'game-names clip');
-  names.append(el('b', 'clip', GAME_NAMES[kind]), el('span', 'clip'));
+  names.append(el('b', 'clip', G.far ? `${GAME_NAMES[kind]} · ${channelName(t.channel)}` : GAME_NAMES[kind]), el('span', 'clip'));
   G.nodes.sub = names.lastChild;
   strip.append(icon(GAME_ICONS[kind], 24, 'accent'), names);
   const word = el('div', 'game-word');
@@ -308,14 +343,19 @@ function renderStrip() {
     strip.lastChild.disabled = !hosting() && !!G.recess.ballot;
   }
   if (t.me !== null) {
-    tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' || (stage === 'Refuge' && t.stage.Refuge.phase === 'Over') ? act('Leave') : askGame(inCash() ? tr('Quitter la table ? Tu repars avec tes jetons, ce coup-ci est abandonné.') : stage === 'Poker' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
+    tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' || ((stage === 'Refuge' || stage === 'Wolves') && t.stage[stage].phase === 'Over') ? act('Leave') : askGame(inCash() ? tr('Quitter la table ? Tu repars avec tes jetons, ce coup-ci est abandonné.') : stage === 'Poker' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
   }
-  if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(tr('Fermer la partie pour tout le monde ?'), 'Close'));
+  if (!G.far && mayDrill()) { tool('tool', tr('Mode test'), () => { G.drill = !G.drill; renderGame(); }); strip.lastChild.setAttribute('aria-pressed', !!G.drill); }
+  if (G.far) {
+    tool('join', tr('Entrer dans le canal'), () => joinGameChannel());
+    tool('close', tr('Arrêter de regarder'), unwatchGame);
+  } else if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(tr('Fermer la partie pour tout le monde ?'), 'Close'));
   if (kind === 'Poker') { tool('info', tr('Règles de la partie'), pokerRules); tool('recent', tr('Historique des mains'), () => { G.history = !G.history; renderHands(); }); }
   tool(gameVolume() > 0 ? 'volume' : 'volumeOff', tr('Son du jeu'), (e) => openMenu(e, (m) => m.node(gameVolumeRow())));
   tool('minimize', tr('Revoir le lobby, la partie continue'), hideGame);
   tickGame();
 }
+const joinGameChannel = () => { const c = S.channels.get(G.table.channel); if (c) joinChannel(c); };
 // Le son du jeu : l'icône le coupe ou le remet, le curseur règle son volume.
 function gameVolumeRow() {
   const row = el('div', 'slider'), mute = el('button', 'ghost sq'), vol = el('input'), shown = el('span', 'muted small');
@@ -342,7 +382,6 @@ function tickGame() {
   if (!t || !n || !G.shown) return;
   const left = timeLeft(), k = t.total ? left / t.total : 0, stage = stageOf(t);
   const secs = Math.ceil(left / 1000);
-  if (secs !== G.ticked) { G.ticked = secs; if (secs >= 1 && secs <= LAST_SECONDS && hurries(t)) gameEffect('tic'); }
   if (n.clock) {
     const label = n.clock.lastChild;
     n.clock.querySelector('.k').style.strokeDasharray = `${k * 100} 100`;
@@ -354,6 +393,7 @@ function tickGame() {
   else if (stage === 'Over') sub = tr('La partie est finie');
   else if (stage === 'Draw') sub = tr`Manche ${t.stage.Draw.round} sur ${setupOf(t).rounds}`;
   else if (stage === 'Refuge') sub = refugeState(t.stage.Refuge);
+  else if (stage === 'Wolves') sub = wolvesState(t.stage.Wolves);
   else {
     const p = t.stage.Poker, up = Math.max(0, p.raise_in - tableAge()), secs = Math.floor(up / 1000), [small, big] = p.blinds;
     sub = inCash() ? tr`Cashgame, blindes ${small} / ${big}` : up ? tr`Blindes ${small} / ${big}, elles montent dans ${`${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`}` : tr`Blindes ${small} / ${big}, elles montent au prochain coup`;
@@ -361,13 +401,24 @@ function tickGame() {
   if (n.sub.textContent !== sub) n.sub.textContent = sub;
   tickRecess();
 }
-setInterval(() => { if (!document.hidden) tickGame(); }, 200);
+// L'horloge s'entend. Celle du poker s'entend même quand on regarde ailleurs : c'est là
+// qu'on oublie de jouer.
+function tickTimer() {
+  const t = G.table;
+  if (!t || paused()) return;
+  const secs = Math.ceil(timeLeft() / 1000), before = G.ticked;
+  if (secs === before) return;
+  G.ticked = secs;
+  const name = timerSound(t, before, secs);
+  if (name && (stageOf(t) === 'Poker' || (G.shown && !document.hidden))) playEffects(kindOf(t), [name]);
+}
+setInterval(() => { tickTimer(); if (!document.hidden) tickGame(); }, 200);
 
 // --- La pause -------------------------------------------------------------------------------------
 // Comme dans l'application (`gui/recess.rs`) : le gérant décide, un autre joueur propose et on vote.
 // Le serveur envoie `Recess` juste avant chaque table, s'il connaît la pause (protocole 39).
 const paused = () => !!G.recess && !!G.recess.paused;
-const gameRuns = (t) => { const stage = stageOf(t); return stage === 'Draw' || stage === 'Poker' || (stage === 'Refuge' && t.stage.Refuge.phase !== 'Over'); };
+const gameRuns = (t) => { const stage = stageOf(t); return stage === 'Draw' || stage === 'Poker' || ((stage === 'Refuge' || stage === 'Wolves') && t.stage[stage].phase !== 'Over'); };
 const mayPause = () => !!G.recess && gameRuns(G.table) && (G.table.me !== null || hosting());
 const ballotText = (b) => (b.pause ? tr`${b.by} propose une pause` : tr`${b.by} propose de reprendre la partie`);
 const pausedText = (p) => (p.voted ? tr`Pause proposée par ${p.by}, et votée` : tr`${p.by} a mis la partie en pause`);
@@ -429,12 +480,108 @@ function tickRecess() {
   if (n.ballot && r && r.ballot) { const b = r.ballot; n.ballot.querySelector('.count').textContent = `${tr`${b.yes} pour, ${b.no} contre, sur ${b.voters} joueurs`} · ${Math.ceil(Math.max(0, b.left - age) / 1000)} s`; }
 }
 
+// --- Le mode test ---------------------------------------------------------------------------------
+// Comme dans l'application (`gui/drill.rs`) : des robots tiennent les places libres, et le gérant
+// déclenche ce qu'il veut voir. Depuis le protocole 42.
+const CREW = 6, DRILLS = ['Refuge', 'Wolves'];
+const isRobot = (seat) => seat.identity.startsWith('robot:');
+const robotsIn = (t) => t.seats.filter(isRobot).length;
+const mayDrill = () => S.protocol >= 42 && hosting() && DRILLS.includes(kindOf(G.table)) && gameRuns(G.table) && robotsIn(G.table) > 0;
+const tryOut = (what) => act({ Test: what });
+// Seul dans la salle d'attente : des robots complètent la table.
+function crewChoice(t, kind, page) {
+  if (S.protocol < 42 || !DRILLS.includes(kind)) return;
+  const now = robotsIn(t);
+  if (!now && t.seats.length < GAME_LEAST[kind]) {
+    const b = el('button', 'big with-icon'); b.type = 'button'; b.append(icon('tool', 20), tr('Essayer seul, avec des robots')); b.onclick = () => tryOut({ Robots: CREW });
+    page.append(b);
+    return;
+  }
+  const box = el('div', 'game-setup'), row = el('div', 'game-pills'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', tr('Robots'));
+  for (const n of [...new Set([0, 3, CREW, 11, now])].sort((a, b) => a - b)) {
+    const b = el('button', n === now ? 'on' : '', String(n)); b.type = 'button'; b.setAttribute('aria-pressed', n === now); b.onclick = () => tryOut({ Robots: n }); row.append(b);
+  }
+  box.append(el('b', '', `${tr('Mode test')} · ${tr('Robots')}`), el('span', 'muted small', tr("Ils tiennent les places libres. Pendant la partie, l'outil en haut de l'écran déclenche ce que tu veux voir.")), row);
+  page.append(box);
+}
+// Ce que le gérant déclenche, sur le côté du jeu.
+function renderDrill() {
+  const n = G.nodes, t = G.table;
+  if (!G.drill || !mayDrill() || paused()) { if (n.drill) { n.drill.remove(); n.drill = null; } return; }
+  const kind = kindOf(t), v = t.stage[kind], me = t.me, still = t.seats.some((s) => isRobot(s) && !s.here);
+  const key = JSON.stringify(kind === 'Wolves' ? [me, v.role, still] : [v.phase, v.trouble, me, blows(v, me), gone(v, me), still]);
+  // Les boutons ne se refont que s'ils changent : un clic en cours arrive toujours.
+  if (n.drill && n.drill.dataset.key === key) return;
+  const box = el('div', 'game-drill'); box.dataset.key = key;
+  const line = (title, list) => {
+    const row = el('div', 'row wrap');
+    for (const [label, on, what] of list) { const b = el('button', '', label); b.type = 'button'; b.disabled = !on; b.onclick = () => tryOut(what); row.append(b); }
+    box.append(el('b', '', title), row);
+  };
+  const does = (what) => ({ [kind]: what }), rest = () => line(tr('Robots'), [[still ? tr('Relancer les robots') : tr('Arrêter les robots'), true, { Freeze: !still }]]);
+  if (kind === 'Wolves') {
+    if (me !== null) line(tr('Changer de carte'), WOLF_ROLES.map((r) => [WOLF_NAMES[r], v.role !== r, does({ Role: r })]));
+    line(tr('La partie'), [[tr('Passer à la suite'), true, does('Skip')]]);
+    rest();
+    line(tr('Voir une fin'), [['Village', tr('Le village gagne !')], ['Wolves', tr('Les Loups-garous gagnent !')], ['Lovers', tr('Les amoureux gagnent !')], ['Nobody', tr('Personne ne gagne')]].map(([end, label]) => [label, true, does({ End: end })]));
+  } else {
+    const night = v.phase === 'Night', calm = night && !v.trouble, blower = blows(v, me), out = gone(v, me);
+    if (me !== null) line(tr('Toi'), [[blower ? tr('Devenir une flamme') : tr('Devenir Souffleur'), true, does({ Blower: !blower })], [out ? tr('Me rallumer') : tr("M'éteindre"), night, does({ Out: !out })], [tr('Souffle prêt'), blower, does('Ready')]]);
+    line(tr('Pendant la nuit'), [[tr('Bourrasque'), calm, does({ Trick: 'Gust' })], [tr('Tempête'), calm, does({ Trick: 'Storm' })], [tr('Réunion'), night, does('Meet')], [tr('Passer à la suite'), !night, does('Skip')]]);
+    rest();
+    line(tr('Voir une fin'), [['Chores', tr('Corvées finies')], ['Chased', tr('Souffleurs chassés')], ['Outnumbered', tr('Flammes trop peu nombreuses')], ['Storm', tr('Feu éteint par la tempête')]].map(([end, label]) => [label, true, does({ End: end })]));
+  }
+  if (n.drill) n.drill.replaceWith(box); else $('game').append(box);
+  n.drill = box;
+}
+
 // La flamme d'un joueur, avec son humeur et sa voix s'il est là.
 function gameFace(i, size, asleep = false) {
   const seat = G.table.seats[i], u = personHere(seat.identity);
   const a = avatar(seat.name, size, seat.identity, asleep ? null : u);
   if (asleep || !seat.here) a.classList.add('away');
   return a;
+}
+
+// --- Les spectateurs ---------------------------------------------------------------------------
+// Comme dans l'application (`gui/stands.rs`) : ceux du canal qui regardent sans jouer s'assoient dans
+// une tribune à part, dans la salle d'attente puis dans une bande sous le jeu (protocole 44).
+function onStands(all) { G.stands = all; renderStands(); }
+const onlookers = () => G.stands.map((id) => S.clients.get(id)).filter(Boolean);
+const maySit = () => S.protocol >= 44 && !G.far && G.table.me === null && !G.stands.includes(S.me);
+const mayRise = () => S.protocol >= 44 && !G.far && G.table.me === null && G.stands.includes(S.me);
+function standButton() {
+  const sit = maySit(), b = el('button', 'stand-act', sit ? tr("S'asseoir") : tr('Se lever'));
+  b.type = 'button'; b.title = sit ? tr("S'asseoir avec les spectateurs") : tr('Quitter les spectateurs');
+  b.onclick = () => act({ Watch: sit });
+  return b;
+}
+function renderStands() {
+  const n = G.nodes;
+  if (!G.table || !G.shown || !n) return;
+  const all = onlookers(), waiting = stageOf(G.table) === 'Waiting', shown = all.length > 0 || maySit();
+  const focused = n.stands && n.stands.contains(document.activeElement);
+  if (n.stands) { n.stands.remove(); n.stands = null; }
+  if (!shown || (waiting && !n.standsAt)) return;
+  const box = el('section', waiting ? 'game-stands' : 'game-band');
+  const face = (u, size) => { const a = avatar(u.nickname, size, u.identity, u); a.title = u.nickname; return a; };
+  const count = tr`Spectateurs (${all.length})`;
+  if (waiting) {
+    const head = el('div', 'stands-head'), bench = el('div', 'stands-bench');
+    head.append(el('h3', '', count));
+    if (mayRise()) head.append(standButton());
+    for (const u of all) { const one = el('div', 'stand'); one.append(face(u, 42), el('b', 'clip', u.nickname)); bench.append(one); }
+    if (maySit()) { const b = standButton(), label = b.textContent; b.className = 'stand free'; b.textContent = ''; b.append(icon('add', 20), el('b', 'clip', label)); bench.append(b); }
+    box.append(head, bench); n.standsAt.append(box);
+  } else {
+    const row = el('div', 'band-faces');
+    for (const u of all) row.append(face(u, 30));
+    box.append(icon('eye', 20), el('b', '', all.length ? count : tr("Personne n'est assis")), row);
+    if (maySit() || mayRise()) box.append(standButton());
+    $('game').append(box);
+  }
+  n.stands = box;
+  if (focused) { const b = box.querySelector('button'); if (b) b.focus(); }
 }
 
 // --- La salle d'attente -------------------------------------------------------------------------
@@ -444,8 +591,10 @@ function renderWaiting() {
   const field = writing && document.activeElement.tagName === 'TEXTAREA' ? 'textarea' : '.game-length', scroll = body.scrollTop;
   body.textContent = '';
   const page = el('div', 'game-page');
-  if (kind === 'Refuge') warmRefuge(); else { if (kind === 'Poker') warmParlor(); else warmDecor('atelier'); warmDecor('podium'); }
-  page.append(gameArt(kind), el('p', 'muted', GAME_PITCH[kind]), el('h3', '', tr`Joueurs (${t.seats.length} sur ${most})`));
+  if (kind === 'Refuge') warmRefuge(); else if (kind === 'Wolves') warmVillage(); else { if (kind === 'Poker') warmParlor(); else warmDecor('atelier'); warmDecor('podium'); }
+  const art = gameArt(kind);
+  if (kind === 'Refuge') art.style.backgroundImage = `url(jeux/${nightHere()}-mini.webp)`;
+  page.append(art, el('p', 'muted', GAME_PITCH[kind]), el('h3', '', tr`Joueurs (${t.seats.length} sur ${most})`));
   const chairs = el('div', 'game-chairs');
   t.seats.forEach((seat, i) => {
     const c = el('div', 'game-chair'); c.dataset.seat = i;
@@ -460,7 +609,7 @@ function renderWaiting() {
     chairs.append(c);
   });
   if (t.seats.length < most) {
-    const free = el(t.me === null && !stake && !cash ? 'button' : 'div', 'game-chair free');
+    const free = el(t.me === null && !G.far && !stake && !cash ? 'button' : 'div', 'game-chair free');
     if (free.tagName === 'BUTTON') { free.type = 'button'; free.title = tr('Rejoindre la partie'); free.setAttribute('aria-label', free.title); free.onclick = () => act('Join'); }
     free.append(icon('add', 24)); chairs.append(free);
   }
@@ -468,29 +617,35 @@ function renderWaiting() {
   const main = (label, on, fn) => { const b = el('button', 'primary big', label); b.type = 'button'; b.disabled = !on; b.onclick = fn; page.append(b); };
   const note = (text) => page.append(el('p', 'muted', text));
   const here = t.seats.filter((s) => s.here), missing = here.filter((s) => !s.paid).length;
-  if (cash) note(tr("Le cashgame se joue avec des Sparks : les jetons se prennent depuis l'application. Ici, tu peux le regarder."));
+  if (G.far) { main(tr('Entrer dans le canal'), true, joinGameChannel); note(tr("Tu regardes d'un autre canal. Pour jouer, entre dans celui de la partie.")); }
+  else if (cash) note(tr("Le cashgame se joue avec des Sparks : les jetons se prennent depuis l'application. Ici, tu peux le regarder."));
   else if (stake && (t.me === null || !t.seats[t.me].paid)) note(tr("Cette partie se joue avec des Sparks : la mise se dépose depuis l'application. Ici, tu peux la regarder."));
   else if (t.me === null) { const full = t.seats.length >= most; main(full ? tr('La table est pleine') : tr('Rejoindre la partie'), !full, () => act('Join')); }
   else if (!host) { const boss = t.seats.find((s) => s.identity === t.host); note(tr`${boss ? boss.name : ''} lancera la partie quand tout le monde sera prêt.`); }
+  G.nodes.standsAt = el('div', 'stands-at'); page.append(G.nodes.standsAt);
   if (host) {
     if (cash) main(tr('Commencer'), t.seats.filter((s) => s.here && s.paid).length >= 2, () => act('Start'));
     else if (!stake) main(tr('Commencer'), here.length >= least, () => act('Start'));
     if (here.length < least && least > 2) note(tr`Il faut être au moins ${least}. Tout le canal voit ta partie et peut la rejoindre.`);
     else if (here.length < least) note(tr('Il faut être au moins deux. Tout le canal voit ta partie et peut la rejoindre.'));
     else if (stake && missing) note(tr('On commence quand chacun a déposé sa mise.'));
+    crewChoice(t, kind, page);
     page.append(gameSetup(t, kind));
   } else {
     const s = setupOf(t), tags = el('div', 'game-tags');
     const all = kind === 'Draw'
       ? [tr`${s.rounds} manches`, tr`${turnLabel(s.seconds)} par dessin`, s.english ? tr('Mots en anglais') : tr('Mots en français'), t.custom ? tr`${t.custom} mots ajoutés` : '']
       : cash ? [tr('Cashgame'), tr`Blindes ${G.felt.house.cash} / ${G.felt.house.cash * 2}`, tr`${s.seconds} s pour jouer`]
-      : kind === 'Refuge' ? [{ Near: tr('Voix de près'), Meetings: tr('Voix aux réunions'), Always: tr('Voix toujours ouvertes') }[s.voices], tr`Souffleurs : ${blowersFor(s, Math.max(4, t.seats.length))}`, tr`${s.chores} corvées chacun`, tr`${s.talk} s pour voter`]
+      : kind === 'Refuge' ? [PLACE_NAMES[nightPlace(s)], { Near: tr('Voix de près'), Meetings: tr('Voix aux réunions'), Always: tr('Voix toujours ouvertes') }[s.voices], tr`Souffleurs : ${blowersFor(s, Math.max(4, t.seats.length))}`, tr`${choresEach(s)} corvées chacun`, tr`${s.talk} s pour voter`]
+      : kind === 'Wolves' ? [castText(villageCast(s, Math.max(least, t.seats.length)), Math.max(least, t.seats.length)), s.mayor ? tr('Avec un maire') : '', s.reveal ? '' : tr('Rôles secrets'), tr`${turnLabel(s.talk)} de débat`]
       : [G.felt && G.felt.house.rebuy ? tr`Recave jusqu'au niveau ${G.felt.house.rebuy}` : '', stake ? tr`Mise : ${stake} Sparks` : tr('Gratuit'), tr`${s.seconds} s pour jouer`, tr`Blindes toutes les ${s.level} min`];
     for (const text of all) if (text) tags.append(el('span', '', text));
     page.append(tags);
   }
   if (kind === 'Refuge') page.append(refugeRules());
+  if (kind === 'Wolves') page.append(wolvesRules());
   body.append(page);
+  renderStands();
   body.scrollTop = scroll;
   if (writing) { const area = body.querySelector(field); if (area) { area.focus(); area.setSelectionRange(...writing); } }
 }
@@ -530,13 +685,16 @@ function gameSetup(t, kind) {
     box.append(fold);
   } else if (kind === 'Refuge') {
     const plain = (list) => list.map((n) => [n, String(n)]);
+    // Un serveur d'avant les cartes ne connaît que le refuge.
+    if (S.protocol >= 42) pills(tr('Carte'), '', '', NIGHT_PLACES.map((name) => [name, PLACE_NAMES[name]]), nightPlace(s), (name) => change({ blowers: (s.blowers & 15) | NIGHT_PLACES.indexOf(name) << 4 }));
     pills(tr('Voix'), VOICE_HINTS[s.voices], 'voices', [['Near', tr('De près')], ['Meetings', tr('Aux réunions')], ['Always', tr('Toujours')]]);
-    pills(tr('Souffleurs'), tr("Jamais plus d'un pour trois flammes"), 'blowers', [[0, tr`Auto (${blowersFor({ blowers: 0 }, Math.max(4, t.seats.length))})`], ...plain([1, 2, 3])]);
-    pills(tr('Corvées par flamme'), '', 'chores', plain([3, 5, 7]));
+    pills(tr('Souffleurs'), tr("Jamais plus d'un pour trois flammes"), 'blowers', [[0, tr`Auto (${blowersFor({ blowers: 0 }, Math.max(4, t.seats.length))})`], ...plain([1, 2, 3])], s.blowers & 15, (n) => change({ blowers: (s.blowers & ~15) | n }));
+    pills(tr('Corvées par flamme'), tr('Plus il y en a, plus la partie dure'), 'chores', [[0, tr`Auto (${choresEach({})})`], ...plain([5, 8])]);
     pills(tr('Temps pour voter'), '', 'talk', secs([45, 90, 150]));
-    pills(tr('Entre deux souffles'), '', 'breath', secs([15, 25, 40]));
+    pills(tr('Entre deux souffles'), '', 'breath', [[0, tr`Auto (${breathFor({}, Math.max(4, t.seats.length))} s)`], ...secs([25, 40, 90])]);
     pills(tr('Révéler les rôles'), tr('Après un vote, dit si la personne chassée soufflait'), 'reveal', [[true, tr('Oui')], [false, tr('Non')]]);
-  } else {
+  } else if (kind === 'Wolves') wolvesSetup(t, s, box, pills, change);
+  else {
     pills(tr('Temps pour jouer'), '', 'seconds', secs([15, 30, 60]));
     if (inCash()) return box;
     pills(tr('Partie'), tr`Les blindes montent toutes les ${s.level} minutes`, 'level', [[2, tr('Courte')], [4, tr('Normale')], [8, tr('Longue')]]);
@@ -753,6 +911,8 @@ function gameArt(kind) {
     const canvas = el('canvas'); canvas.width = 900; canvas.height = 450; box.append(canvas); pokerArt(canvas);
   } else if (kind === 'Refuge') {
     const canvas = el('canvas'); canvas.width = 900; canvas.height = 450; box.append(canvas); refugeArt(canvas);
+  } else if (kind === 'Wolves') {
+    for (const role of ['Seer', 'Wolf', 'Witch']) box.append(roleCard(role));
   } else {
     const stroke = (d, color, w = 5) => `<path d="${d}" fill="none" stroke="${color}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round"/>`;
     box.innerHTML = `<svg viewBox="-150 -75 300 150" aria-hidden="true"><rect class="under" x="-90" y="-53" width="190" height="118" rx="12"/><rect class="paper" x="-95" y="-59" width="190" height="118" rx="12"/><path transform="translate(-34 45) scale(.071)" fill="#ffb45c" d="${ICONS.fire}"/>${stroke('M0-52C8-34 34-18 35 10 36 32 20 42 0 42S-36 32-35 10C-34-18-8-34 0-52Z', '#ff502b')}${stroke('M-11 6V13M11 6V13', '#141518')}${stroke('M-8 24 0 29 8 24', '#141518', 4)}${stroke('M-78 40-66 34-56 42-44 35', '#1f6fd6')}${stroke('M52-34 62-44 72-34 82-44', '#2f8f4e')}</svg>`;
@@ -762,4 +922,4 @@ function gameArt(kind) {
 
 setIcon($('btn-game'), 'gamepad', 22);
 $('btn-game').onclick = openGames;
-new ResizeObserver(() => { if (!G.table || !G.shown || !G.nodes) return; const s = G.nodes.stage; if (s === 'Draw') laySketch(); else if (s === 'Poker') renderPoker(); else if (s === 'Refuge') renderRefuge(); }).observe($('game'));
+new ResizeObserver(() => { if (!G.table || !G.shown || !G.nodes) return; const s = G.nodes.stage; if (s === 'Draw') laySketch(); else if (s === 'Poker') renderPoker(); else if (s === 'Refuge') renderRefuge(); else if (s === 'Wolves') renderWolves(); }).observe($('game'));

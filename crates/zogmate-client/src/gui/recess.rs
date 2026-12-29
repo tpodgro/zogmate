@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use zogmate_client::sounds::Sound;
 use zogmate_proto::games::{Act, Ballot, Paused, Recess, Stage, Table};
 use zogmate_proto::refuge::RefugePhase;
+use zogmate_proto::wolves::WolfPhase;
 
 /// Ses alertes, à côté de celles de la partie elle-même.
 pub(super) const ALERT: u64 = 1;
@@ -72,6 +73,7 @@ fn running(t: &Table) -> bool {
     match &t.stage {
         Stage::Waiting | Stage::Over(_) => false,
         Stage::Refuge(r) => r.phase != RefugePhase::Over,
+        Stage::Wolves(w) => w.phase != WolfPhase::Over,
         Stage::Draw(_) | Stage::Poker(_) => true,
     }
 }
@@ -133,7 +135,7 @@ impl App {
 
     fn may_pause(&self, t: &Table) -> bool {
         let known = self.play.knows_pause;
-        known && running(t) && (t.me.is_some() || self.my_identity == t.host)
+        known && running(t) && (t.me.is_some() || self.hosts(t))
     }
 
     /// Le bouton du bandeau. Vrai s'il est là.
@@ -141,7 +143,7 @@ impl App {
         if !self.may_pause(t) || self.play.halt.on() {
             return false;
         }
-        let host = self.my_identity == t.host;
+        let host = self.hosts(t);
         let tip = if host {
             tr("Mettre la partie en pause")
         } else {
@@ -195,7 +197,7 @@ impl App {
             return;
         }
         ui.add_space(8.0);
-        let host = self.my_identity == t.host;
+        let host = self.hosts(t);
         let label = if host {
             tr("Reprendre la partie")
         } else {

@@ -14,8 +14,10 @@ function cheerSpots(chairs) {
 }
 
 // Une réaction en pleine nuit dirait qui est là : au refuge, on ne réagit qu'en réunion,
-// entre vivants, ou une fois le jour levé.
+// entre vivants, ou une fois le jour levé. Au village, le jour seulement.
 function mayCheer(t) {
+  const w = t.stage.Wolves;
+  if (w) return w.phase === 'Over' || (!hamletNight(w) && !w.dead.includes(t.me));
   const v = t.stage.Refuge;
   return !v || v.phase === 'Over' || ((v.phase === 'Meeting' || v.phase === 'Verdict') && !v.gone.includes(t.me));
 }
@@ -33,6 +35,7 @@ function cheerButton() {
     const grid = el('div', 'cheer-grid');
     for (const e of CHEERS) { const one = el('button', '', e); one.type = 'button'; one.onclick = () => { closeMenu(); cheer(e); }; grid.append(one); }
     menu.append(grid);
+    if (mayThrow(G.table)) tossMenu(menu);
   });
   return b;
 }
