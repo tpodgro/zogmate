@@ -1,7 +1,10 @@
 package com.zogmate.ui
 
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -55,6 +59,7 @@ import com.zogmate.model.Look
 import com.zogmate.model.Right
 import com.zogmate.model.may
 import com.zogmate.model.tr
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -346,6 +351,7 @@ private fun Devices(state: State) {
     val scope = rememberCoroutineScope()
     var code by remember { mutableStateOf<String?>(null) }
     var linking by remember { mutableStateOf(false) }
+    var filing by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
     Section("") {
         Toggle(tr("Garder mes appareils à jour"), state.account.syncDevices, tr("Pseudo, amis, serveurs et réglages suivent d'un appareil à l'autre, chiffrés."), Icon.Refresh) { on ->
@@ -367,7 +373,66 @@ private fun Devices(state: State) {
         })
         Item(tr("Reprendre le compte d'un autre appareil"), sub = tr("Remplace celui de ce téléphone"), icon = Icon.Download, onClick = { linking = true })
     }
+    Section(tr("Fichier de compte")) {
+        Item(tr("Exporter mon compte"), sub = tr("Une sauvegarde protégée par un mot de passe, pour ne jamais perdre ton compte"), icon = Icon.Download, onClick = { filing = true })
+        Item(tr("Importer un fichier de compte"), sub = tr("Remplace celui de ce téléphone"), icon = Icon.Folder, onClick = { filing = false })
+    }
     if (linking) LinkSheet { linking = false }
+    filing?.let { FileSheet(it) { filing = null } }
+}
+
+/** Le compte dans un fichier, écrit ou relu là où la personne le choisit. */
+@Composable
+private fun FileSheet(export: Boolean, close: () -> Unit) {
+    val store = LocalStore.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    fun run(uri: Uri?) {
+        if (uri == null || busy) return
+        busy = true
+        scope.launch {
+            // Le cœur ne lit que de vrais fichiers : on passe par une copie, effacée aussitôt.
+            val copy = File(context.cacheDir, "compte.zogmate")
+            val files = context.contentResolver
+            val ok = try {
+                if (export) {
+                    store.export(copy.path, password) && withContext(Dispatchers.IO) { files.openOutputStream(uri)!!.use { o -> copy.inputStream().use { it.copyTo(o) } }; true }
+                } else {
+                    withContext(Dispatchers.IO) { files.openInputStream(uri)!!.use { i -> copy.outputStream().use(i::copyTo) } }
+                    store.import(copy.path, password)
+                }
+            } catch (_: java.io.IOException) {
+                store.toast(tr("Ce fichier ne s'ouvre pas. Essaie un autre dossier."), true)
+                false
+            } finally {
+                copy.delete()
+            }
+            busy = false
+            if (ok) {
+                store.toast(if (export) tr("Compte exporté. Garde ce fichier et son mot de passe en lieu sûr.") else tr("C'est fait : tes amis et tes serveurs sont là."))
+                close()
+            }
+        }
+    }
+    val write = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream"), ::run)
+    val read = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), ::run)
+    val ready = !busy && if (export) password.length >= 8 else password.isNotEmpty()
+    Sheet(close) {
+        SheetTitle(
+            if (export) tr("Exporter mon compte") else tr("Importer un fichier de compte"),
+            if (export) tr("Choisis un mot de passe. Sans lui, personne ne peut ouvrir le fichier, toi compris.")
+            else tr("Le compte du fichier remplace celui de ce téléphone. Exporte d'abord celui-ci si tu y tiens."),
+        )
+        Field(password, { password = it }, hint = if (export) tr("8 caractères au moins") else tr("Mot de passe du fichier"), icon = Icon.Key, secret = true)
+        Actions {
+            Button(tr("Annuler"), close)
+            Button(if (busy) tr("Un instant…") else if (export) tr("Exporter") else tr("Choisir le fichier"), {
+                if (export) write.launch("mon-compte.zogmate") else read.launch(arrayOf("*/*"))
+            }, main = true, enabled = ready)
+        }
+    }
 }
 
 // --- À propos ----------------------------------------------------------------------------------------------------

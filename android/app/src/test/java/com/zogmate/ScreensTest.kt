@@ -92,6 +92,16 @@ class ScreensTest {
     }
 
     @Test
+    fun devices() {
+        show()
+        tap("Toi")
+        rule.onAllNodesWithText("Mes appareils").onLast().performClick()
+        picture("17-appareils")
+        rule.onNodeWithText("Exporter mon compte").performClick()
+        picture("18-export")
+    }
+
+    @Test
     fun server() {
         show()
         rule.runOnIdle { store.party() }
