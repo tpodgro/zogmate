@@ -133,7 +133,7 @@ function shaken(x, size, { t = 0, shout = 0 }) {
 }
 function flameVolume(x, y, size, { form, now, gaze, back, spin = 0 }) {
   const [px, u] = shaken(x, size, now), { tips, roof, wide } = flameCurves(form, now).bones, tall = FLAME_BASE - roof, middle = roof + tall * 0.4917, side = form.mirror ? -1 : 1;
-  const yaw = spin + (back ? 0 : turned(gaze)[0]), sin = Math.sin(yaw), cos = Math.cos(yaw), put = (list, i, [a, b, c], w) => list.set([a * cos + c * sin, b, c * cos - a * sin, w], i * 4);
+  const facing = spin + (back ? Math.PI : 0), yaw = facing + turned(gaze)[0] * Math.max(0, Math.cos(facing)), sin = Math.sin(yaw), cos = Math.cos(yaw), put = (list, i, [a, b, c], w) => list.set([a * cos + c * sin, b, c * cos - a * sin, w], i * 4);
   const count = Math.min(5, tips.length), thick = [0.84, 0.84, 0.6, 0.45, 0.39, 0.35][count], floor = (middle - FLAME_BASE) / FLAME_BODY;
   const v = { tips: new Float32Array(20), bends: new Float32Array(20), roots: new Float32Array(20), count, body: [wide, tall * (count > 1 ? 0.44 : 0.5) / FLAME_BODY, 0.94 * wide], floor: floor + 0.02, x: px + (FLAME_X - 200) * u, y: y + (middle - FLAME_BASE) * u, unit: FLAME_BODY * u, around: [-1.2, floor - 0.05, 1.2, 1] };
   tips.slice(0, 5).forEach((m, i) => {
@@ -146,25 +146,47 @@ function flameVolume(x, y, size, { form, now, gaze, back, spin = 0 }) {
   });
   return v;
 }
-// Un point de la flamme quand la tête tourne : le visage et ses lunettes sont sur
-// une boule, un chapeau tourne d'un bloc, ce qui est au sol ne bouge pas.
+// Où va une forme quand la tête tourne : rien si elle est passée de l'autre côté, deux
+// fois si un motif est peint devant et derrière. `how` : 'ball', posé sur le visage ;
+// 'rigid', un chapeau ; 'neck', au cou ; 'back', dans le dos ; 'tool', dans sa main ;
+// rien, au sol. `side` : 1, devant seulement ; -1, dans le dos seulement ; 2, devant,
+// mais dessiné vu de dos.
 function turnHead(gaze, middle, back, spin = 0) {
-  const [yaw, pitch] = back ? [0, 0] : turned(gaze), R = 150, side = Math.cos(spin);
-  return ([a, b], how = 'ball') => {
-    if (!how) return [a, b];
-    // Ce qui est dans le dos s'efface de profil ; un chapeau est rond, il rétrécit à peine.
-    if (how === 'back') return [200 + (a - 200) * side, b];
-    const rigid = how === 'rigid', X = (a - 200) / R * (rigid ? 0.75 + 0.25 * side : 1), Y = (b - middle) / R, Z = rigid ? 0.35 : Math.sqrt(Math.max(0.05, 1 - X * X - Y * Y)), q = rigid ? yaw : yaw + spin;
-    let x = X * Math.cos(q) + Z * Math.sin(q), z = Z * Math.cos(q) - X * Math.sin(q);
-    if (back && !spin) { x = X; z = 0; }
-    // Passé de l'autre côté : il s'arrête au bord de la boule.
-    else if (z < 0 && spin) { x = Math.hypot(x, z) * Math.sign(x); z = 0; }
-    return [200 + x * R, middle + (Y * Math.cos(pitch) + z * Math.sin(pitch)) * R];
+  const facing = spin + (back ? Math.PI : 0), cos = Math.cos(facing), sin = Math.sin(facing), [yaw, pitch] = turned(gaze).map((v) => v * Math.max(0, cos)), R = 150;
+  // Un point du dessin, à la profondeur `deep`, tourné de `q`. Passé de l'autre côté, il
+  // s'arrête au bord par où il est sorti. Il faut en voir au moins `least`.
+  const around = (points, turn, deep, tilt = 0, least = 0) => {
+    const q = turn - TAU * Math.round(turn / TAU), c = Math.cos(q), s = Math.sin(q);
+    let seen = false;
+    const out = points.map(([a, b]) => {
+      const X = (a - 200) / R, Y = (b - middle) / R, Z = Math.sqrt(Math.max(0.05, deep(X, Y)));
+      let x = X * c + Z * s, z = Z * c - X * s;
+      if (z > least) seen = true;
+      if (z < 0) { x = Math.hypot(X, Z) * Math.sign(q + Math.atan2(X, Z)); z = 0; }
+      return [200 + x * R, middle + (Y * Math.cos(tilt) + z * Math.sin(tilt)) * R];
+    });
+    return seen ? [out] : [];
+  };
+  const ball = (X, Y) => 1 - X * X - Y * Y, hat = (X) => 0.3 - X * X, neck = (X) => 0.8 - X * X;
+  const nod = ([a, b]) => { const X = (a - 200) / R, Y = (b - middle) / R; return [200 + (X * Math.cos(yaw) + 0.35 * Math.sin(yaw)) * R, middle + (Y * Math.cos(pitch) + (0.35 * Math.cos(yaw) - X * Math.sin(yaw)) * Math.sin(pitch)) * R]; };
+  const flat = (points, wide, by = 0) => points.map(([a, b]) => [200 + (a - 200) * wide + by, b]);
+  return (points, how = 'ball', side = 1) => {
+    if (!how) return [points];
+    if (how === 'tool') return [handTurn(points, cos, sin)];
+    // Une cape ou des ailes gardent leur épaisseur de profil, du côté du dos.
+    if (how === 'back') return [flat(points, Math.max(0.34, Math.abs(cos)), -93 * sin)];
+    const from = side < 0 ? facing + Math.PI : facing;
+    if (how === 'neck') return !side || !spin ? [points] : around(points, from, neck);
+    // Un chapeau est rond : de profil, il est à peine plus étroit. De dos, c'est son reflet.
+    if (how === 'rigid') return (side === 2 ? [points.map(([a, b]) => [200 - (a - 200) * cos + 82 * sin, b])] : side ? (spin ? around(points, from, hat, 0, 0.15) : [points]) : [flat(points, (0.75 + 0.25 * Math.abs(cos)) * (cos < 0 ? -1 : 1))]).map((shape) => shape.map(nod));
+    if (side) return around(points, from + yaw, ball, pitch);
+    if (!spin) return back ? [points] : around(points, yaw, ball, pitch);
+    return [...around(points, facing + yaw, ball, pitch), ...around(points, facing + Math.PI, ball)];
   };
 }
 // Ce qui passe derrière une flamme en volume : cornes, oreilles, dos d'une couronne.
 function paintBehind(g, x, y, size, { form, now, mood, color, gaze = {}, back, spin, light }) {
-  const parts = skinParts(form, 'behind', mood, gaze, now, back), open = clamp((now.life - 0.5) * 2.6);
+  const parts = skinParts(form, 'behind', mood, gaze, now, back, spin, true), open = clamp((now.life - 0.5) * 2.6);
   if (!parts.length || open <= 0.02) return;
   const [px, u] = shaken(x, size, now), { roof } = flameCurves(form, now).bones;
   g.save();
@@ -179,19 +201,20 @@ function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back, spi
   g.translate(px, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
   if (curves.length > 1) { g.globalAlpha = clamp(now.life * 9); g.fillStyle = blend(color, '#ffe0a0', 0.35); g.fill(new Path2D(curvesPath(curves.slice(1)))); }
   if (open > 0.02) {
-    const on = turnHead(gaze, middle, back, spin), parts = (when) => paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now, form, mood }, open, on);
+    const on = turnHead(gaze, middle, back, spin), parts = (when) => paintParts(g, skinParts(form, when, mood, gaze, now, back, spin, true), { color, light, now, form, mood }, open, on);
     g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
     parts('under');
     g.lineCap = g.lineJoin = 'round';
-    for (const { tint, width, points } of back ? [] : flameFace(form, mood, gaze, now)) {
-      const [ink, alpha] = tintOf(tint), at = points.map((p) => on(p));
+    for (const { tint, width, points } of back && !spin ? [] : flameFace(form, mood, gaze, now)) {
+      const [ink, alpha] = tintOf(tint), [at] = on(points);
+      if (!at) continue;
       g.globalAlpha = open * alpha; g.beginPath(); at.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b)));
       if (width) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(); continue; }
       g.closePath(); g.fillStyle = ink; g.fill();
       if (tint !== 'ink' || at.length !== 28) continue;
       // Un œil est une bille : la lumière s'y reflète.
       const xs = at.map((p) => p[0]), ys = at.map((p) => p[1]), top = Math.min(...ys), h = Math.max(...ys) - top;
-      if (h < 14) continue;
+      if (h < 14 || Math.max(...xs) - Math.min(...xs) < h * 0.5) continue;
       g.fillStyle = '#8c93a6'; g.beginPath(); g.ellipse((Math.min(...xs) + Math.max(...xs)) / 2 - h * 0.2, top + h * 0.17, h * 0.14, h * 0.075, -0.4, 0, TAU); g.fill();
     }
     parts('over');

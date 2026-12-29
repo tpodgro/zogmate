@@ -5,7 +5,7 @@
 //! large. Une flamme tient dans un cadre de 360 sur 380 qui commence en (20, 0),
 //! et ses mèches en débordent quand elle parle fort.
 
-use super::skin::{self, Drawn, Eyes, Hold, Skin, When};
+use super::skin::{self, Drawn, Eyes, Hold, Side, Skin, When};
 use super::theme::{INK, mix};
 use super::tools::Art;
 use eframe::egui::{self, Color32, Pos2, Vec2, epaint::Mesh, pos2, vec2};
@@ -1064,6 +1064,15 @@ fn turned(gaze: Gaze) -> (f32, f32) {
     (gaze.x * 0.24, gaze.y * 0.16)
 }
 
+/// Sa main gauche et ce qu'elle tient : à droite de face, à gauche de dos, et devant
+/// le corps entre les deux.
+fn handed(points: &[Pos2], sin: f32, cos: f32) -> Vec<Pos2> {
+    let x = 200.0 + skin::HAND * cos - 7.0 * (1.0 - cos) + skin::HAND_NEAR * sin;
+    let wide = cos.abs().max(0.2) * if cos < 0.0 { -1.0 } else { 1.0 };
+    let put = |p: &Pos2| pos2(x + (p.x - 200.0 - skin::HAND) * wide, p.y);
+    points.iter().map(put).collect()
+}
+
 impl Flame<'_> {
     /// Agrandissement et tremblement d'un cri.
     fn shaken(&self, at: Pos2, size: f32) -> (Pos2, f32) {
@@ -1080,7 +1089,8 @@ impl Flame<'_> {
         let tall = BASE - bones.roof;
         let middle = bones.roof + tall * 0.4917;
         let side = if self.form.mirror { -1.0 } else { 1.0 };
-        let yaw = self.spin + if self.back { 0.0 } else { turned(self.gaze).0 };
+        let facing = self.facing();
+        let yaw = facing + turned(self.gaze).0 * facing.cos().max(0.0);
         let (sin, cos) = yaw.sin_cos();
         let turn = |[x, y, z]: [f32; 3], w| [x * cos + z * sin, y, z * cos - x * sin, w];
         let count = bones.tips.len().min(5);
@@ -1144,20 +1154,25 @@ impl Flame<'_> {
                 feather,
             );
         }
-        let on = |p, hold| place(self.turn(p, hold, bones.roof));
-        self.dress(art, When::Under, &on, u, feather);
+        let on = |points: &[Pos2], hold, side| -> Vec<Vec<Pos2>> {
+            let mut all = self.turn(points, hold, side, bones.roof);
+            all.iter_mut().flatten().for_each(|p| *p = place(*p));
+            all
+        };
+        self.dress(art, When::Under, &on, true, u, feather);
         let open = cl((self.now.life - 0.5) * 2.6);
-        if !self.back && open > 0.02 {
+        // De profil, un œil se voit encore un peu après le quart de tour.
+        if !(self.back && self.spin == 0.0) && open > 0.02 {
             self.face(
                 &mut art.mesh,
-                &|p| on(p, Hold::Ball),
+                &|points| on(points, Hold::Ball, Side::Front).pop(),
                 u,
                 feather,
                 open,
                 true,
             );
         }
-        self.dress(art, When::Over, &on, u, feather);
+        self.dress(art, When::Over, &on, true, u, feather);
         self.snore(&mut art.mesh, &place, u, feather);
     }
 
@@ -1166,39 +1181,104 @@ impl Flame<'_> {
         let (at, u) = self.shaken(at, size);
         let place = |p: Pos2| at + vec2((p.x - 200.0) * u, (p.y - BASE) * u);
         let roof = grow(self.form, self.now).1.roof;
-        let on = |p, hold| place(self.turn(p, hold, roof));
-        self.dress(art, When::Behind, &on, u, pixel * 0.6);
+        let on = |points: &[Pos2], hold, side| -> Vec<Vec<Pos2>> {
+            let mut all = self.turn(points, hold, side, roof);
+            all.iter_mut().flatten().for_each(|p| *p = place(*p));
+            all
+        };
+        self.dress(art, When::Behind, &on, true, u, pixel * 0.6);
     }
 
-    /// Un point quand la tête tourne : le visage et ses lunettes sont sur une
-    /// boule, un chapeau tourne d'un bloc, ce qui est au sol ne bouge pas.
-    fn turn(&self, p: Pos2, hold: Hold, roof: f32) -> Pos2 {
+    /// De combien elle est tournée : zéro de face, un demi-tour de dos.
+    fn facing(&self) -> f32 {
+        self.spin + if self.back { PI } else { 0.0 }
+    }
+
+    /// Où va une forme quand la tête tourne : rien si elle est passée de l'autre
+    /// côté, deux fois si un motif est peint devant et derrière.
+    fn turn(&self, points: &[Pos2], hold: Hold, side: Side, roof: f32) -> Vec<Vec<Pos2>> {
         const R: f32 = 150.0;
         let middle = roof + (BASE - roof) * 0.4917;
-        let (yaw, pitch) = if self.back {
-            (0.0, 0.0)
+        let facing = self.facing();
+        let (sin, cos) = facing.sin_cos();
+        let (yaw, pitch) = turned(self.gaze);
+        let (yaw, pitch) = (yaw * cos.max(0.0), pitch * cos.max(0.0));
+        let still = self.spin == 0.0;
+        let own = |p: Pos2| ((p.x - 200.0) / R, (p.y - middle) / R);
+        let flat = |wide: f32, by: f32| -> Vec<Pos2> {
+            let put = |p: &Pos2| pos2(200.0 + (p.x - 200.0) * wide + by, p.y);
+            points.iter().map(put).collect()
+        };
+        // Tournée de `turn`, à la profondeur `deep`. Un point passé de l'autre côté
+        // s'arrête au bord par où il est sorti. Il faut en voir au moins `least`.
+        let around = |turn: f32, deep: &dyn Fn(f32, f32) -> f32, tilt: f32, least: f32| {
+            let turn = turn - TAU * (turn / TAU).round();
+            let (sin, cos) = turn.sin_cos();
+            let mut seen = false;
+            let put = |p: &Pos2| {
+                let (x, y) = own(*p);
+                let z = deep(x, y).max(0.05).sqrt();
+                let edge = x.hypot(z).copysign(turn + x.atan2(z));
+                let (mut x, mut z) = (x * cos + z * sin, z * cos - x * sin);
+                seen |= z > least;
+                if z < 0.0 {
+                    (x, z) = (edge, 0.0);
+                }
+                let y = y * tilt.cos() + z * tilt.sin();
+                pos2(200.0 + x * R, middle + y * R)
+            };
+            let out: Vec<Pos2> = points.iter().map(put).collect();
+            seen.then_some(out)
+        };
+        let from = if side == Side::Rear {
+            facing + PI
         } else {
-            turned(self.gaze)
+            facing
         };
-        let (x, y) = ((p.x - 200.0) / R, (p.y - middle) / R);
-        let (x, z, yaw) = match hold {
-            Hold::Still => return p,
-            Hold::Back => return pos2(200.0 + x * R * self.spin.cos(), p.y),
-            _ if self.back && self.spin == 0.0 => return p,
-            // Un chapeau est rond : de profil, il est à peine plus étroit.
-            Hold::Rigid => (x * (0.75 + 0.25 * self.spin.cos()), 0.35, yaw),
-            Hold::Ball => {
-                let z = (1.0 - x * x - y * y).max(0.05).sqrt();
-                (x, z, yaw + self.spin)
+        let ball = |x: f32, y: f32| 1.0 - x * x - y * y;
+        match hold {
+            Hold::Still => vec![points.to_vec()],
+            Hold::Hand => vec![handed(points, sin, cos)],
+            // Une cape ou des ailes gardent leur épaisseur de profil, du côté du dos.
+            Hold::Back => vec![flat(cos.abs().max(0.34), -93.0 * sin)],
+            Hold::Neck if still || matches!(side, Side::Both | Side::Beyond) => {
+                vec![points.to_vec()]
             }
-        };
-        let (mut x, mut z) = (x * yaw.cos() + z * yaw.sin(), z * yaw.cos() - x * yaw.sin());
-        if z < 0.0 && self.spin != 0.0 {
-            // Passé de l'autre côté : il s'arrête au bord de la boule.
-            (x, z) = (x.hypot(z).copysign(x), 0.0);
+            Hold::Neck => around(from, &|x, _| 0.8 - x * x, 0.0, 0.0)
+                .into_iter()
+                .collect(),
+            Hold::Rigid => {
+                let shape = match side {
+                    Side::Beyond => Some(flat(-cos, 82.0 * sin)),
+                    // Un chapeau est rond : de profil, il est à peine plus étroit. De
+                    // dos, c'est son reflet.
+                    Side::Both => Some(flat(
+                        (0.75 + 0.25 * cos.abs()) * if cos < 0.0 { -1.0 } else { 1.0 },
+                        0.0,
+                    )),
+                    _ if still => Some(points.to_vec()),
+                    _ => around(from, &|x, _| 0.3 - x * x, 0.0, 0.15),
+                };
+                let nod = |p: Pos2| {
+                    let ((x, y), z) = (own(p), 0.35);
+                    let (x, z) = (x * yaw.cos() + z * yaw.sin(), z * yaw.cos() - x * yaw.sin());
+                    let y = y * pitch.cos() + z * pitch.sin();
+                    pos2(200.0 + x * R, middle + y * R)
+                };
+                let nodded = |shape: Vec<Pos2>| shape.into_iter().map(nod).collect();
+                shape.map(nodded).into_iter().collect()
+            }
+            Hold::Ball if side != Side::Both => {
+                around(from + yaw, &ball, pitch, 0.0).into_iter().collect()
+            }
+            Hold::Ball if still && self.back => vec![points.to_vec()],
+            Hold::Ball if still => around(yaw, &ball, pitch, 0.0).into_iter().collect(),
+            Hold::Ball => {
+                let front = around(facing + yaw, &ball, pitch, 0.0);
+                let rear = around(facing + PI, &ball, 0.0, 0.0);
+                front.into_iter().chain(rear).collect()
+            }
         }
-        let y = y * pitch.cos() + z * pitch.sin();
-        pos2(200.0 + x * R, middle + y * R)
     }
 
     /// Les accessoires qui se peignent à ce moment.
@@ -1206,7 +1286,8 @@ impl Flame<'_> {
         &self,
         art: &mut Art,
         when: When,
-        place: &impl Fn(Pos2, Hold) -> Pos2,
+        place: &impl Fn(&[Pos2], Hold, Side) -> Vec<Vec<Pos2>>,
+        solid: bool,
         u: f32,
         feather: f32,
     ) {
@@ -1221,6 +1302,8 @@ impl Flame<'_> {
             phase: self.form.phase,
             mood: self.mood,
             back: self.back,
+            spin: self.spin,
+            solid,
         };
         for p in skin::pieces(wearer, when, self.now, self.gaze) {
             let sum = p.points.iter().fold(vec2(0.0, 0.0), |a, b| a + b.to_vec2());
@@ -1236,20 +1319,22 @@ impl Flame<'_> {
                 }
             }
             let color = color.gamma_multiply(p.alpha * open);
-            let grown = |q: &Pos2| place(pos2(200.0, 270.0).lerp(*q, open), p.hold);
+            let grown = |q: &Pos2| pos2(200.0, 270.0).lerp(*q, open);
             let points: Vec<Pos2> = p.points.iter().map(grown).collect();
-            if let (Some(frame), [a, b, c, d]) = (p.image, &points[..]) {
-                art.image(frame, [*a, *b, *c, *d], color, 400.0 * u);
-                continue;
-            }
-            // Le catalogue est dessiné pour une grande flamme.
-            let line = p.width > 0.0;
-            let points = thinned(points, p.closed || !line, feather * 0.2);
-            let mesh = &mut art.mesh;
-            if line {
-                ribbon(mesh, &points, p.width * u * open, color, feather, p.closed);
-            } else {
-                fill(mesh, &points, color, feather);
+            for points in place(&points, p.hold, p.side) {
+                if let (Some(frame), [a, b, c, d]) = (p.image, &points[..]) {
+                    art.image(frame, [*a, *b, *c, *d], color, 400.0 * u);
+                    continue;
+                }
+                // Le catalogue est dessiné pour une grande flamme.
+                let line = p.width > 0.0;
+                let points = thinned(points, p.closed || !line, feather * 0.2);
+                let mesh = &mut art.mesh;
+                if line {
+                    ribbon(mesh, &points, p.width * u * open, color, feather, p.closed);
+                } else {
+                    fill(mesh, &points, color, feather);
+                }
             }
         }
     }
@@ -1259,6 +1344,9 @@ impl Flame<'_> {
         // Une flamme plate se retourne comme une carte.
         let thin = self.spin.cos().max(0.05);
         let place = |p: Pos2| at + vec2((p.x - 200.0) * u * thin, (p.y - BASE) * u);
+        // De dos, sa silhouette est le reflet de celle de face.
+        let across = if self.back { -thin } else { thin };
+        let outline = |p: Pos2| at + vec2((p.x - 200.0) * u * across, (p.y - BASE) * u);
         let feather = pixel * 0.6;
         // Assez de points pour la taille, pas plus.
         let steps = ((size / pixel / 5.0).sqrt().ceil() as usize).clamp(3, 12);
@@ -1266,15 +1354,29 @@ impl Flame<'_> {
         if shown <= 0.0 {
             return;
         }
-        let flat = |p: Pos2, _: Hold| place(p);
-        self.dress(art, When::Behind, &flat, u, feather);
+        let flat = |points: &[Pos2], hold, side| -> Vec<Vec<Pos2>> {
+            let up = |p: Pos2| at + vec2((p.x - 200.0) * u, (p.y - BASE) * u);
+            vec![match hold {
+                Hold::Hand => {
+                    let points = handed(points, 0.0, self.facing().cos());
+                    points.into_iter().map(up).collect()
+                }
+                Hold::Still => points.iter().map(|p| up(*p)).collect(),
+                Hold::Rigid if side == Side::Both => points.iter().map(|p| outline(*p)).collect(),
+                _ => points.iter().map(|p| place(*p)).collect(),
+            }]
+        };
+        self.dress(art, When::Behind, &flat, false, u, feather);
         let color = self.color.gamma_multiply(shown);
         let matter = self.form.skin.get(zogmate_proto::skin::MATTER) != 0;
-        let from = |p: Pos2| pos2(200.0 + (p.x - at.x) / (u * thin), BASE + (p.y - at.y) / u);
+        let from = |p: Pos2| pos2(200.0 + (p.x - at.x) / (u * across), BASE + (p.y - at.y) / u);
         let mut points = Vec::new();
         for curve in trace(self.form, self.now) {
             flatten(&curve, steps, &mut points);
-            points.iter_mut().for_each(|p| *p = place(*p));
+            points.iter_mut().for_each(|p| *p = outline(*p));
+            if self.back {
+                points.reverse();
+            }
             if let Some(light) = &self.light {
                 let low = self.now.pose.sag * 150.0;
                 let lit = |p: Pos2| {
@@ -1294,12 +1396,13 @@ impl Flame<'_> {
                 fill(&mut art.mesh, &points, color, feather);
             }
         }
-        self.dress(art, When::Under, &flat, u, feather);
+        self.dress(art, When::Under, &flat, false, u, feather);
         let open = cl((self.now.life - 0.5) * 2.6);
         if !self.back && open > 0.02 {
-            self.face(&mut art.mesh, &place, u, feather, open, false);
+            let face = |points: &[Pos2]| Some(points.iter().map(|p| place(*p)).collect());
+            self.face(&mut art.mesh, &face, u, feather, open, false);
         }
-        self.dress(art, When::Over, &flat, u, feather);
+        self.dress(art, When::Over, &flat, false, u, feather);
         self.snore(&mut art.mesh, &place, u, feather);
     }
 
@@ -1317,7 +1420,7 @@ impl Flame<'_> {
     fn face(
         &self,
         mesh: &mut Mesh,
-        place: &impl Fn(Pos2) -> Pos2,
+        place: &impl Fn(&[Pos2]) -> Option<Vec<Pos2>>,
         u: f32,
         feather: f32,
         open: f32,
@@ -1325,7 +1428,7 @@ impl Flame<'_> {
     ) {
         let tongue = Color32::from_rgb(0xff, 0x6f, 0x61);
         let blush = Color32::from_rgb(0xff, 0x4a, 0x5e);
-        let grown = |p: &Pos2| place(pos2(200.0, 270.0).lerp(*p, open));
+        let grown = |p: &Pos2| pos2(200.0, 270.0).lerp(*p, open);
         for part in features(self.form, self.mood, self.now, self.gaze) {
             let color = match part.tint {
                 Tint::Own(color) => color,
@@ -1341,6 +1444,9 @@ impl Flame<'_> {
             };
             let color = color.gamma_multiply(open);
             let points: Vec<Pos2> = part.points.iter().map(grown).collect();
+            let Some(points) = place(&points) else {
+                continue;
+            };
             if part.width > 0.0 {
                 stroke(mesh, &points, part.width * u * open, color, feather);
             } else {
@@ -1350,7 +1456,7 @@ impl Flame<'_> {
             if shine && part.tint == Tint::Ink && part.width == 0.0 && points.len() == EYE {
                 let all = egui::Rect::from_points(&points);
                 let h = all.height();
-                if h > 14.0 * u {
+                if h > 14.0 * u && all.width() > h * 0.5 {
                     let at = pos2(all.center().x - h * 0.2, all.top() + h * 0.17);
                     let spot = |i: usize| {
                         let (sin, cos) = (i as f32 / 16.0 * TAU).sin_cos();
@@ -2167,7 +2273,15 @@ mod tests {
                     Mood::Deaf,
                     Mood::Away,
                 ] {
-                    for (step, back) in [(0, false), (3, true), (7, false), (9, true)] {
+                    for (step, back, spin) in [
+                        (0, false, 0.0),
+                        (3, true, 0.0),
+                        (7, false, 0.0),
+                        (9, true, 0.0),
+                        (2, true, 1.5),
+                        (4, false, -1.2),
+                        (6, true, -0.4),
+                    ] {
                         let part = step as f32 / 9.0;
                         let flame = Flame {
                             form: &form,
@@ -2187,7 +2301,7 @@ mod tests {
                                 blink: step == 7,
                             },
                             back,
-                            spin: 0.0,
+                            spin,
                             light: None,
                         };
                         let mut art = Art::default();
@@ -2196,9 +2310,9 @@ mod tests {
                         flame.over(&mut art, Pos2::ZERO, 400.0, 1.0);
                         for p in art.vertices().map(|v| v.pos) {
                             let far = if slot == zogmate_proto::skin::TOOL {
-                                430.0
+                                470.0
                             } else {
-                                340.0
+                                350.0
                             };
                             let near = p.x.abs() < far && (-900.0..130.0).contains(&p.y);
                             assert!(near, "{slot} {item} {mood:?} {step} : {p:?}");
@@ -2206,6 +2320,49 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// Sa main gauche passe de droite à gauche quand elle se retourne, et rien ne
+    /// saute au moment où elle est de profil.
+    #[test]
+    fn a_turn_carries_the_hand_and_never_jumps() {
+        let form = Form::new("abc", 3);
+        let turned = |back: bool, spin: f32| Flame {
+            form: &form,
+            now: Now::default(),
+            mood: Mood::Calm,
+            color: Color32::RED,
+            gaze: Gaze::default(),
+            back,
+            spin,
+            light: None,
+        };
+        let at = |f: &Flame, x: f32, hold, side| f.turn(&[pos2(x, 246.0)], hold, side, 30.0);
+        let hand = |back| at(&turned(back, 0.0), 334.0, Hold::Hand, Side::Both)[0][0].x;
+        assert!(hand(false) > 320.0 && hand(true) < 80.0);
+        let (before, after) = (
+            turned(true, PI / 2.0 - 0.001),
+            turned(false, 0.001 - PI / 2.0),
+        );
+        for (hold, x) in [
+            (Hold::Hand, 334.0),
+            (Hold::Back, 210.0),
+            (Hold::Ball, 210.0),
+            (Hold::Neck, 210.0),
+        ] {
+            let sides = [&before, &after].map(|f| at(f, x, hold, Side::Front));
+            let [a, b] = sides.map(|s| s.first().map(|p| p[0].x));
+            assert_eq!(a.is_some(), b.is_some(), "{hold:?}");
+            assert!(
+                (a.unwrap_or(0.0) - b.unwrap_or(0.0)).abs() < 8.0,
+                "{hold:?} {a:?} {b:?}"
+            );
+        }
+        for (a, b) in
+            (before.volume(Pos2::ZERO, 400.0).tips.iter()).zip(after.volume(Pos2::ZERO, 400.0).tips)
+        {
+            assert!((a[0] - b[0]).abs() < 0.02 && (a[2] - b[2]).abs() < 0.02);
         }
     }
 
