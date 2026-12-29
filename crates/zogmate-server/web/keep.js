@@ -358,7 +358,7 @@ const keep = {
         : days ? tr`${c.nickname} propose de sauvegarder vos messages privés ${daySpan(days)}. Rien n'est gardé sans ton accord.`
           : r.mine ? tr`${c.nickname} ne veut plus garder vos messages : ils sont effacés des deux côtés` : '';
       const key = 'd' + from;
-      if (text && S.dms.includes(key)) sys(key, text); else if (text) toast(text, { long: true });
+      if (text && S.dms.includes(key)) sys(key, text); else if (text) toast(text, { long: true, ...toPerson(from) });
     }
     for (const id of gone) dropMessage(id);
     renderKeep();

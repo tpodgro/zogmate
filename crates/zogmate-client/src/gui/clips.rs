@@ -1,6 +1,7 @@
 //! Clips : choisir un moment d'un partage regardé, le garder dans une vidéo, le
 //! revoir, l'envoyer dans le tchat (voir `zogmate_client::clip`).
 
+use super::alerts::Go;
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::icons;
@@ -242,7 +243,7 @@ impl App {
         }
     }
 
-    fn open_clips(&mut self) {
+    pub(super) fn open_clips(&mut self) {
         let folder = clip::folder();
         let opened = std::fs::create_dir_all(&folder).and_then(|()| open::that(&folder));
         if let Err(e) = opened {
@@ -368,15 +369,19 @@ impl App {
                     Ok(player) => self.clips.shown = Some((clip, Some(player))),
                     Err(e) => {
                         tracing::warn!("lecture du clip : {e:#}");
-                        self.toast(tf!("Impossible de lire ce clip : {}", e), true);
+                        self.toast_to(tf!("Impossible de lire ce clip : {}", e), true, Go::Clips);
                     }
                 }
             }
             Act::Send => self.send_files(vec![clip.path]),
             Act::Folder => self.open_clips(),
             Act::Delete => match std::fs::remove_file(&clip.path) {
-                Ok(()) => self.toast(tr("Clip supprimé."), false),
-                Err(e) => self.toast(tf!("Impossible de supprimer ce clip : {}", e), true),
+                Ok(()) => self.toast_to(tr("Clip supprimé."), false, Go::Clips),
+                Err(e) => self.toast_to(
+                    tf!("Impossible de supprimer ce clip : {}", e),
+                    true,
+                    Go::Clips,
+                ),
             },
             Act::Close => {}
         }

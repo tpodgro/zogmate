@@ -2,6 +2,7 @@
 //! favoris, amis, préférences) sur plusieurs appareils.
 
 use super::App;
+use super::alerts::Go;
 use super::finder;
 use super::form::{self, Btn};
 use super::i18n::tr;
@@ -176,9 +177,10 @@ impl App {
             self.settings.save();
             self.account.last_shared = self.settings.shared_toml();
             super::theme::apply(ctx, &self.settings.theme);
-            self.toast(
+            self.toast_to(
                 tr("Réglages mis à jour depuis un autre de tes appareils"),
                 false,
+                Go::Settings(super::prefs::DEVICES),
             );
         }
 

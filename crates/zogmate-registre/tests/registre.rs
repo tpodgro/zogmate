@@ -1824,3 +1824,150 @@ fn the_proof_says_since_when() {
     let old: zogmate_registre::signed::Unlocked = serde_json::from_str(old).unwrap();
     assert_eq!(old.since, None);
 }
+
+/// Passé le dernier palier, les étoiles rapportent encore.
+#[test]
+fn a_season_goes_on_after_the_last_tier() {
+    let dir = Dir::new();
+    let mut l = Ledger::open(&dir.journal(), Catalogue::builtin()).unwrap();
+    let mut state = open(&mut l, "a", SEASON);
+    let last = rules::TIERS as u32 * rules::TIER_STARS;
+    let mut spent = 0;
+    for d in 0..rules::SEASON_WEEKS * 7 {
+        let before = state.season.unwrap();
+        state = challenges(&mut l, "a", SEASON + d * DAY);
+        let season = state.season.clone().unwrap();
+        let got = u32::from(season.beyond.unwrap().got);
+        let due = season.stars.saturating_sub(last) / rules::TIER_STARS;
+        assert_eq!(got, due, "{} étoiles", season.stars);
+        spent += (got - u32::from(before.beyond.unwrap().got)) * rules::BEYOND;
+    }
+    let season = state.season.clone().unwrap();
+    assert!(season.beyond.unwrap().got > 3);
+    assert!(season.rewards.iter().all(|r| r.got));
+    let tiers: u32 = season.rewards.iter().map(|r| r.amount).sum();
+    let quests = SEASON_DAYS * 3 * rules::QUEST;
+    assert_eq!(state.balance, quests + tiers + spent);
+    // Rien ne se paie deux fois, même après un redémarrage.
+    drop(l);
+    let mut l = Ledger::open(&dir.journal(), Catalogue::builtin()).unwrap();
+    let again = open(&mut l, "a", rules::season_end(0) * DAY - 1);
+    assert_eq!((again.balance, again.season), (state.balance, state.season));
+    // La saison suivante repart sans rien.
+    let next = open(&mut l, "a", rules::season_end(0) * DAY);
+    assert_eq!(next.season.unwrap().beyond.unwrap().got, 0);
+}
+
+const SEASON_DAYS: u32 = rules::SEASON_WEEKS as u32 * 7;
+
+#[test]
+fn the_shop_changes_every_day_and_shows_everything_in_turn() {
+    let all = Catalogue::builtin();
+    let mut seen = std::collections::BTreeSet::new();
+    for day in 20_815..20_815 + 365 {
+        let shop = all.shop(day);
+        assert_eq!(shop, all.shop(day));
+        assert_ne!(shop, all.shop(day + 1));
+        assert_eq!(shop.len(), 6);
+        assert_eq!(
+            shop.iter().collect::<std::collections::BTreeSet<_>>().len(),
+            6
+        );
+        for (family, n) in &shop {
+            assert!(zogmate_proto::skin::offered((*family).into(), *n));
+            assert!(!zogmate_proto::skin::seasonal((*family).into(), *n));
+            assert!(all.price((*family, *n)).unwrap() > 0);
+        }
+        seen.extend(shop);
+    }
+    // En un an, tout ce qui se porte et se vend est passé au moins une fois.
+    let worn = |(f, _): &(u8, u8)| usize::from(*f) < zogmate_proto::skin::SLOTS.len();
+    let sold = all.prices().into_iter().filter(|(i, p)| *p > 0 && worn(i));
+    let sold = sold.filter(|((f, n), _)| zogmate_proto::skin::offered((*f).into(), *n));
+    for (item, _) in sold {
+        assert!(seen.contains(&item), "{item:?}");
+    }
+}
+
+#[test]
+fn the_shop_sells_for_less_and_never_for_more_than_shown() {
+    let dir = Dir::new();
+    let mut l = Ledger::open(&dir.journal(), Catalogue::builtin()).unwrap();
+    let all = Catalogue::builtin();
+    let shop = open(&mut l, "a", MONDAY).shop.unwrap();
+    open(&mut l, "b", MONDAY);
+    l.adjust("a", 50_000, "", MONDAY).unwrap();
+    assert_eq!(shop.day, MONDAY / DAY);
+    let deal = |(item, price), to: Option<&str>| Action::Deal {
+        item,
+        price,
+        to: to.map(String::from),
+    };
+    let (first, second) = (shop.items[0], shop.items[2]);
+    for (item, price) in &shop.items {
+        let full = all.price(*item).unwrap();
+        assert!(*price < full && *price * 100 >= full * 65, "{price} {full}");
+    }
+    // Minuit est passé : le prix de la veille ne vaut plus, et rien n'est débité.
+    let late = l.act("a", deal(first, None), MONDAY + DAY);
+    assert_eq!(late, Err(Refusal::PriceChanged));
+    let paid = l.act("a", deal(first, None), MONDAY).unwrap();
+    assert_eq!(paid.balance, 50_000 - first.1);
+    // Une application d'avant demande sans prix : elle paie celui du jour.
+    let paid = l.act("a", Action::Buy(second.0), MONDAY).unwrap();
+    assert_eq!(paid.balance, 50_000 - first.1 - second.1);
+    // Pour quelqu'un d'autre, le même prix.
+    let paid = l.act("a", deal(first, Some("b")), MONDAY).unwrap();
+    assert_eq!(paid.balance, 50_000 - 2 * first.1 - second.1);
+    assert!(l.unlocked("b").items.contains(&first.0));
+    assert_eq!(
+        l.act("a", deal(first, Some("b")), MONDAY),
+        Err(Refusal::TheyOwnIt)
+    );
+}
+
+#[test]
+fn a_wish_list_is_short_and_forgets_what_is_owned() {
+    let dir = Dir::new();
+    let mut l = Ledger::open(&dir.journal(), Catalogue::builtin()).unwrap();
+    open(&mut l, "a", MONDAY);
+    let wish = |item, on| Action::Wish { item, on };
+    let sold = Catalogue::builtin().prices().into_iter();
+    let sold: Vec<_> = sold.filter(|(_, p)| *p > 0).map(|(i, _)| i).collect();
+    for item in &sold[..rules::WISHES] {
+        l.act("a", wish(*item, true), MONDAY).unwrap();
+        l.act("a", wish(*item, true), MONDAY).unwrap();
+    }
+    assert_eq!(l.unlocked("a").wishes, sold[..rules::WISHES]);
+    let more = sold[rules::WISHES];
+    assert_eq!(
+        l.act("a", wish(more, true), MONDAY),
+        Err(Refusal::WishesFull)
+    );
+    // Reçu : il quitte la liste, et laisse sa place.
+    l.give("a", sold[0], MONDAY).unwrap();
+    assert_eq!(l.unlocked("a").wishes, sold[1..rules::WISHES]);
+    assert_eq!(
+        l.act("a", wish(sold[0], true), MONDAY),
+        Ok(open(&mut l, "a", MONDAY))
+    );
+    l.act("a", wish(more, true), MONDAY).unwrap();
+    l.act("a", wish(sold[1], false), MONDAY).unwrap();
+    // Un objet gratuit, ou inconnu, ne se souhaite pas.
+    assert_eq!(
+        l.act("a", wish((0, 1), true), MONDAY),
+        Err(Refusal::AlreadyOwned)
+    );
+    assert_eq!(
+        l.act("a", wish((0, 250), true), MONDAY),
+        Err(Refusal::UnknownItem)
+    );
+    let kept = l.unlocked("a").wishes;
+    drop(l);
+    let mut l = Ledger::open(&dir.journal(), Catalogue::builtin()).unwrap();
+    assert_eq!(l.unlocked("a").wishes, kept);
+    l.act("a", Action::Erase, MONDAY).unwrap();
+    // Windows refuse de lire un journal que le registre tient encore.
+    drop(l);
+    assert!(std::fs::read_to_string(dir.journal()).unwrap().is_empty());
+}

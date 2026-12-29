@@ -798,10 +798,10 @@ impl Toast {
     /// Le temps de le lire.
     fn life(&self) -> Duration {
         Duration::from_secs(match self {
-            _ if self.error || self.go.is_some() => 8,
             // Plusieurs lignes à lire.
             _ if self.gains.len() > 1 => 8,
             _ if !self.gains.is_empty() => 4,
+            _ if self.error || self.go.is_some() => 8,
             _ => 5,
         })
     }
@@ -1101,10 +1101,9 @@ impl App {
         };
         app.take_place();
         if report::crashed() {
-            app.toast(
+            app.toast_to(
                 tr("Zogmate s'est arrêté tout seul la dernière fois. Pour aider à comprendre pourquoi : Réglages, « Signaler un problème »."),
-                true,
-            );
+                true, Go::Settings(prefs::REPORT));
         }
         app
     }
@@ -1126,6 +1125,14 @@ impl App {
             gains: Vec::new(),
             at: Instant::now(),
         });
+    }
+
+    /// Un message qui mène quelque part quand on clique dessus.
+    fn toast_to(&mut self, text: impl Into<String>, error: bool, go: Go) {
+        self.toast(text, error);
+        if let Some(t) = self.toasts.last_mut() {
+            t.go = Some(go);
+        }
     }
 
     fn send(&self, msg: ClientMsg) {
@@ -1267,7 +1274,8 @@ impl App {
 
     fn disconnect(&mut self) {
         // Ce qu'elles montraient était sur ce serveur.
-        self.toasts.retain(|t| t.go.is_none());
+        self.toasts
+            .retain(|t| !t.go.as_ref().is_some_and(Go::is_here));
         self.stage.interrupted = None;
         // La session part avec son dernier évènement : personne d'autre ne le dira.
         self.stage.unshare();
@@ -1331,7 +1339,11 @@ impl App {
             Event::AudioError(e) => {
                 tracing::warn!("audio indisponible : {e}");
                 if !self.mic_held_back() {
-                    self.toast(tf!("Audio indisponible : {}", e), true)
+                    self.toast_to(
+                        tf!("Audio indisponible : {}", e),
+                        true,
+                        Go::Settings(prefs::VOICE),
+                    )
                 }
             }
             Event::Transfer {
@@ -1414,7 +1426,7 @@ impl App {
                     }
                     Some(Purpose::Play) => self.start_video(&file, &path),
                     Some(Purpose::Save) | None => {
-                        self.toast(tf!("« {} » enregistré.", file.name), false)
+                        self.toast_to(tf!("« {} » enregistré.", file.name), false, Go::File(path))
                     }
                 }
             }
@@ -1672,7 +1684,8 @@ impl App {
             let present: Vec<ClientInfo> = view.clients.values().cloned().collect();
             let before = self.view.replace(view);
             // Chacun a un nouvel identifiant : les anciennes bulles ne mènent plus nulle part.
-            self.toasts.retain(|t| t.go.is_none());
+            self.toasts
+                .retain(|t| !t.go.as_ref().is_some_and(Go::is_here));
             self.set_server_icon(icon);
             self.page = Page::Server;
             for c in &present {
@@ -1754,7 +1767,7 @@ impl App {
             _ => {}
         }
         let Some(v) = &mut self.view else { return };
-        let mut toast: Option<(String, bool)> = None;
+        let mut toast: Option<(String, bool, Option<Go>)> = None;
         let mut new_files: Vec<FileInfo> = Vec::new();
         // Ce qui arrive, à annoncer à l'écran ; ce qui n'est plus vrai.
         let mut alerts: Vec<Alert> = Vec::new();
@@ -1826,13 +1839,13 @@ impl App {
                     (false, true) => {
                         controls.play(Sound::MicBlocked);
                         let text = tr("Un modérateur a bloqué ton micro.");
-                        alerts.push(Alert::new(Sound::MicBlocked, 0u64, text.into()));
+                        alerts.push(Alert::new(Sound::MicBlocked, 0u64, text.into()).to(Go::Chat));
                         stale = Some((Sound::MicFreed, 0));
                     }
                     (true, false) => {
                         controls.play(Sound::MicFreed);
                         let text = tr("Un modérateur a débloqué ton micro.");
-                        alerts.push(Alert::new(Sound::MicFreed, 0u64, text.into()));
+                        alerts.push(Alert::new(Sound::MicFreed, 0u64, text.into()).to(Go::Chat));
                         stale = Some((Sound::MicBlocked, 0));
                     }
                     _ => {}
@@ -1954,7 +1967,7 @@ impl App {
             ServerMsg::NoWhispers(list) => v.no_whispers = Some(list.into_iter().collect()),
             ServerMsg::HiddenChannels(list) => v.hidden = Some(list.into_iter().collect()),
             ServerMsg::Asleep(list) => v.asleep = list.into_iter().collect(),
-            ServerMsg::Rejected { reason } => toast = Some((reason, true)),
+            ServerMsg::Rejected { reason } => toast = Some((reason, true, None)),
             ServerMsg::ChannelCreated(c) | ServerMsg::ChannelUpdated(c) => {
                 v.channels.insert(c.id, c);
             }
@@ -1970,7 +1983,8 @@ impl App {
                 if here {
                     controls.play(Sound::Join);
                     let text = tf!("{} a rejoint le canal", c.nickname);
-                    alerts.push(Alert::new(Sound::Join, c.id, text));
+                    let go = Go::Person(c.id);
+                    alerts.push(Alert::new(Sound::Join, c.id, text).to(go));
                 }
                 if friend {
                     seen = Some(c.clone());
@@ -2052,7 +2066,7 @@ impl App {
                             Some("") => tf!("{} a été déplacé ici", name),
                             Some(by) => tf!("{} a été déplacé ici par {}", name, by),
                         };
-                        alerts.push(Alert::new(Sound::Join, id, text.clone()));
+                        alerts.push(Alert::new(Sound::Join, id, text.clone()).to(Go::Person(id)));
                         v.info(text);
                     } else if old == mine {
                         controls.play(Sound::Leave);
@@ -2065,7 +2079,7 @@ impl App {
                                 tf!("{} a été déplacé vers « {} » par {}", name, to, by)
                             }
                         };
-                        alerts.push(Alert::new(Sound::Leave, id, text.clone()));
+                        alerts.push(Alert::new(Sound::Leave, id, text.clone()).to(Go::Person(id)));
                         v.info(text);
                     }
                 }
@@ -2079,7 +2093,7 @@ impl App {
                         None => tf!("{} t'a déplacé vers « {} »", by, to),
                     };
                     v.info(text.clone());
-                    toast = Some((text, false));
+                    toast = Some((text, false, Some(Go::Chat)));
                 } else {
                     v.moved_by = Some((client, by));
                 }
@@ -2125,7 +2139,8 @@ impl App {
                     if was_sharing && c.channel == v.my_channel() && c.id != v.me {
                         controls.play(Sound::ShareStop);
                         let text = tf!("{} ne partage plus son écran", c.nickname);
-                        alerts.push(Alert::new(Sound::ShareStop, c.id, text));
+                        let go = Go::Person(c.id);
+                        alerts.push(Alert::new(Sound::ShareStop, c.id, text).to(go));
                     }
                     stale = Some((Sound::ShareStart, c.id.into()));
                     v.watching.remove(&c.id);
@@ -2209,7 +2224,7 @@ impl App {
                 motion::kick(&self.ctx, chat::arrival(m.id));
                 let mine = m.from == v.me;
                 if matches!(m.target, ChatTarget::Channel(c) if c == v.my_channel()) {
-                    self.lobby.say(m.from, &m.text);
+                    self.lobby.say(m.from, &m.text, m.id);
                 }
                 // Tagué : un son à part, même si le message est sous mes yeux.
                 let tagged = !mine && v.mentions_me(&m.text);
@@ -2313,14 +2328,14 @@ impl App {
             ServerMsg::ChannelBans { channel, bans } => {
                 v.channel_bans.insert(channel, bans);
             }
-            ServerMsg::Notice { message } => toast = Some((message, false)),
+            ServerMsg::Notice { message } => toast = Some((message, false, None)),
             ServerMsg::Error { message } if message == zogmate_proto::WRONG_CHANNEL_PASSWORD => {
                 self.refused_password();
                 return;
             }
             ServerMsg::Error { message } => {
                 controls.play(Sound::Error);
-                toast = Some((capitalize(&i18n::td(&message)), true));
+                toast = Some((capitalize(&i18n::td(&message)), true, None));
             }
             ServerMsg::ServerInfo {
                 name,
@@ -2420,7 +2435,7 @@ impl App {
                             c.nickname,
                             zogmate_proto::tag_of(&c.identity)
                         );
-                        alerts.push(Alert::new(Sound::Request, from, text));
+                        alerts.push(Alert::new(Sound::Request, from, text).to(Go::Friends));
                     }
                 }
             }
@@ -2442,10 +2457,11 @@ impl App {
                     if accept {
                         controls.play(Sound::Accepted);
                         let text = tf!("{} a accepté ta demande d'ami.", c.nickname);
-                        alerts.push(Alert::new(Sound::Accepted, from, text));
+                        alerts.push(Alert::new(Sound::Accepted, from, text).to(Go::Person(from)));
                         new_friend = Some(c.clone());
                     } else {
-                        toast = Some((tf!("{} a refusé ta demande d'ami.", c.nickname), false));
+                        let text = tf!("{} a refusé ta demande d'ami.", c.nickname);
+                        toast = Some((text, false, Some(Go::Person(from))));
                     }
                 }
             }
@@ -2497,8 +2513,11 @@ impl App {
         if let Some((who, name, message, voice)) = poke {
             self.receive_poke(Some(who), name, message, voice);
         }
-        if let Some((t, e)) = toast {
+        if let Some((t, e, go)) = toast {
             self.toast(t, e);
+            if let Some(last) = self.toasts.last_mut() {
+                last.go = go;
+            }
         }
         if mention && !focused {
             self.ctx
@@ -2782,7 +2801,7 @@ impl App {
         // Déjà là : inutile de la redemander au serveur.
         if copy.is_some_and(|s| s.copy_to(&dest).is_ok()) {
             mark_from_internet(&dest);
-            self.toast(tf!("« {} » enregistré.", file.name), false);
+            self.toast_to(tf!("« {} » enregistré.", file.name), false, Go::File(dest));
             return;
         }
         self.downloads.insert(dest.clone(), Purpose::Save);
@@ -4589,7 +4608,11 @@ impl App {
                         client: id,
                         rendezvous: self.settings.rendezvous.clone(),
                     });
-                    self.toast(tf!("Demande d'ami envoyée à {}.", name), false);
+                    self.toast_to(
+                        tf!("Demande d'ami envoyée à {}.", name),
+                        false,
+                        Go::Person(id),
+                    );
                 }
             }
             Action::AnswerFriend(id, accept) => {
@@ -4608,9 +4631,10 @@ impl App {
                 });
                 if let (true, Some(c)) = (accept, client) {
                     self.note_friend(&c, true);
-                    self.toast(
+                    self.toast_to(
                         tf!("{} fait maintenant partie de tes amis.", c.nickname),
                         false,
+                        Go::Person(id),
                     );
                 }
             }
@@ -4638,6 +4662,7 @@ impl App {
             Action::Leave => self.dialog = Dialog::ConfirmLeave,
             Action::Call(_) => {}
             Action::ShowFlame(identity, name) => self.show_flame(identity, name),
+            Action::GiveWish(identity, item) => self.give_wish(identity, item),
             Action::AskPoke(client) => {
                 self.dialog = Dialog::Poke {
                     client,
@@ -5339,10 +5364,9 @@ impl App {
 
         if (friend_code.is_some() || invite.is_some()) && !self.settings.direct_calls {
             // Ce sont eux qui portent la demande et la réponse.
-            self.toast(
+            self.toast_to(
                 tr("Active d'abord les appels directs dans les réglages : la demande passe par là."),
-                true,
-            );
+                true, Go::Settings(prefs::CONTACTS));
         } else if let Some(code) = friend_code {
             self.add_friend_by_code(code);
         } else if let Some((name, code)) = invite {
@@ -5508,6 +5532,8 @@ enum Action {
     AskPoke(ClientId),
     /// Montre la flamme de quelqu'un en grand : son identité, son pseudo.
     ShowFlame(String, String),
+    /// Offrir à quelqu'un un objet de sa liste d'envies : sa famille et son numéro.
+    GiveWish(String, (usize, u8)),
     /// Appelle un ami directement, ou l'invite dans l'appel en cours.
     Call(String),
     DeleteMessage(u64),

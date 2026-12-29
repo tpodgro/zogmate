@@ -1,6 +1,7 @@
 //! Tout ce qui se règle : combien rapporte une action, combien coûte un objet.
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
 pub const DAY: u64 = 86_400;
@@ -216,6 +217,9 @@ pub const WEEKLIES: usize = 4;
 /// Étoiles entre deux paliers. Une saison en offre bien plus que la récompense
 /// finale n'en demande : on peut arriver en cours de route.
 pub const TIER_STARS: u32 = 15;
+/// Après le dernier palier, chaque `TIER_STARS` étoiles de plus : la saison ne
+/// s'arrête pas pour qui l'a finie.
+pub const BEYOND: u32 = 30;
 /// Ce que vaut un objet exclusif qu'on a déjà, gagné un an plus tôt. Les autres
 /// valent la moitié de leur prix.
 pub const SPARE: u32 = 300;
@@ -393,18 +397,59 @@ pub fn pack_price(missing: u32) -> u32 {
     (missing * (100 - PACK_DISCOUNT) + 500) / 1_000 * 10
 }
 
-/// Niveau de chaque objet, et objets de chaque pack.
+/// Remise de la vitrine du jour, en centièmes.
+pub const SHOP_DISCOUNT: u32 = 30;
+/// Ce que la vitrine prend chaque jour dans chaque rayon : peu commun, rare,
+/// épique, puis légendaire et mythique ensemble.
+const SHOP: [usize; 4] = [2, 2, 1, 1];
+/// Objets qu'une liste d'envies peut contenir.
+pub const WISHES: usize = 6;
+
+/// Prix d'un objet de la vitrine, à la dizaine la plus proche.
+pub fn shop_price(full: u32) -> u32 {
+    (full * (100 - SHOP_DISCOUNT) + 500) / 1_000 * 10
+}
+
+/// Niveau de chaque objet, objets de chaque pack, et rayons de la vitrine.
 #[derive(Debug, Clone, Default)]
-pub struct Catalogue(BTreeMap<Item, u8>, Vec<Vec<Item>>);
+pub struct Catalogue(BTreeMap<Item, u8>, Vec<Vec<Item>>, [Vec<Item>; SHOP.len()]);
 
 impl Catalogue {
     pub fn new(items: impl IntoIterator<Item = (Item, u8)>) -> Self {
-        Self(items.into_iter().collect(), Vec::new())
+        Self(items.into_iter().collect(), Vec::new(), Default::default())
     }
 
     /// Avec ces packs, numérotés à partir de 1. Un numéro ne change jamais.
     pub fn with_packs(self, packs: Vec<Vec<Item>>) -> Self {
-        Self(self.0, packs)
+        Self(self.0, packs, self.2)
+    }
+
+    /// Avec une vitrine, qui choisit parmi ces objets. Les gratuits n'y vont pas.
+    pub fn with_shop(mut self, items: impl IntoIterator<Item = Item>) -> Self {
+        for item in items {
+            let level = self.0.get(&item).copied().unwrap_or(0);
+            if let Some(shelf) = usize::from(level).checked_sub(1) {
+                self.2[shelf.min(SHOP.len() - 1)].push(item);
+            }
+        }
+        self
+    }
+
+    /// La vitrine de ce jour, compté depuis 1970 : la même pour tout le monde. Un
+    /// rayon montre tous ses objets, ou presque, avant de recommencer dans un autre
+    /// ordre.
+    pub fn shop(&self, day: u64) -> Vec<Item> {
+        let mut shown = Vec::new();
+        for (shelf, take) in self.2.iter().zip(SHOP) {
+            let days = (shelf.len() / take).max(1) as u64;
+            let (turn, at) = (day / days, (day % days) as usize);
+            let mut order = shelf.clone();
+            order.sort_by_cached_key(|(family, n)| {
+                Sha256::digest(format!("zogmate-vitrine:{turn}:{family}:{n}")).to_vec()
+            });
+            shown.extend(order.into_iter().skip(at * take).take(take));
+        }
+        shown
     }
 
     pub fn pack(&self, n: u8) -> Option<&[Item]> {
@@ -415,7 +460,7 @@ impl Catalogue {
     /// Celui de l'application : les tenues (`assets/accessoires.json`), les voix
     /// et les animations de poke.
     pub fn builtin() -> Self {
-        use zogmate_proto::skin::{SLOTS, count, level, pack_items, packs, seasonal};
+        use zogmate_proto::skin::{SLOTS, count, level, offered, pack_items, packs, seasonal};
         use zogmate_proto::{pokes, voices};
         let items = (0..SLOTS.len()).flat_map(|slot| (1..=count(slot)).map(move |n| (slot, n)));
         // Un objet de saison se gagne, il n'a pas de prix.
@@ -428,7 +473,12 @@ impl Catalogue {
         let pack = |(_, skin): &(String, Vec<u8>)| {
             pack_items(skin).map(|(slot, n)| (slot as u8, n)).collect()
         };
-        Self::new(items.chain(voices).chain(pokes)).with_packs(packs().iter().map(pack).collect())
+        // La vitrine habille ma flamme : ni les voix, ni les animations.
+        let shown = (0..SLOTS.len()).flat_map(|slot| (1..=count(slot)).map(move |n| (slot, n)));
+        let shown = shown.filter(|(slot, n)| offered(*slot, *n) && !seasonal(*slot, *n));
+        Self::new(items.chain(voices).chain(pokes))
+            .with_packs(packs().iter().map(pack).collect())
+            .with_shop(shown.map(|(slot, n)| (slot as u8, n)))
     }
 
     pub fn price(&self, item: Item) -> Option<u32> {

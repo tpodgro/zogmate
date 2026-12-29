@@ -6,6 +6,7 @@
 //! coffre chiffré (voir `vault.rs`). Leurs images y entrent aussi ; passé un
 //! mois, il n'en reste qu'une version réduite, de quoi savoir de quoi on parlait.
 
+use super::alerts::Go;
 use super::pictures::Source;
 use super::theme::{self, pal};
 use super::vault::Vault;
@@ -702,7 +703,7 @@ impl App {
             if let Some(text) = text {
                 match v.dms.get_mut(&from) {
                     Some(dm) => dm.lines.push(Line::Info(text)),
-                    None => self.toast(text, false),
+                    None => self.toast_to(text, false, Go::Person(from)),
                 }
             }
         }

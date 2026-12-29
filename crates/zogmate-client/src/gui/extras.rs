@@ -1,7 +1,7 @@
 //! Compléments de l'interface : amis à gauche, pokes, collage, émojis, GIF,
 //! aperçu du partage d'écran, réglages du serveur, barre de titre.
 
-use super::alerts::Alert;
+use super::alerts::{Alert, Go};
 use super::emoji;
 use super::form::Btn;
 use super::i18n::tr;
@@ -73,8 +73,9 @@ impl Extras {
         Some((b.who?, b.text(), age.as_secs_f32(), left.as_secs_f32()))
     }
 
-    pub(super) fn drop_poke(&mut self) {
-        self.poke = None;
+    /// On répond déjà à cette personne : son poke a été vu.
+    pub(super) fn drop_poke_of(&mut self, who: ClientId) {
+        self.poke.take_if(|b| b.who == Some(who));
     }
 
     pub(super) fn hold_poke(&mut self, more: Duration) {
@@ -229,9 +230,10 @@ impl App {
         match std::fs::write(&path, text) {
             Ok(()) => {
                 self.send_files(vec![path]);
-                self.toast(
+                self.toast_to(
                     tr("Texte long : envoyé comme fichier « message.txt »."),
                     false,
+                    Go::Chat,
                 );
             }
             Err(e) => self.toast(tf!("Collage impossible : {}", e), true),
@@ -329,7 +331,9 @@ impl App {
         if self.settings.alert(Sound::Poke) {
             // La carte, dans la fenêtre, permet de répondre.
             if self.alerts_go_out() {
-                self.alert(Alert::new(Sound::Poke, 0u64, text));
+                let mut alert = Alert::new(Sound::Poke, 0u64, text);
+                alert.go = who.map(Go::Person);
+                self.alert(alert);
             }
             self.extras.poke = Some(banner);
         }
@@ -350,9 +354,13 @@ impl App {
             return;
         }
         let title = tf!("{} t'a poké", b.from);
-        let close = notice(ctx, icons::POKE, &title, &b.message, tr("OK"));
-        if close {
+        let who = b.who;
+        let (close, opened) = notice(ctx, icons::POKE, &title, &b.message, tr("OK"));
+        if close || opened {
             self.extras.poke = None;
+        }
+        if let Some(who) = who.filter(|_| opened && !close) {
+            self.follow_alert(Go::Person(who));
         }
     }
 
@@ -943,10 +951,12 @@ pub(super) fn tint_titlebars() {}
 
 /// Une carte en haut de la fenêtre : quelqu'un demande mon attention. Renvoie
 /// vrai quand on clique sur son bouton.
-fn notice(ctx: &egui::Context, icon: &str, title: &str, text: &str, action: &str) -> bool {
+/// Vrai si on a cliqué sur son bouton, puis sur le reste de la carte.
+fn notice(ctx: &egui::Context, icon: &str, title: &str, text: &str, action: &str) -> (bool, bool) {
     let p = pal();
     let mut done = false;
-    egui::Area::new(egui::Id::new(("carte", icon)))
+    let card = egui::Area::new(egui::Id::new(("carte", icon)))
+        .sense(egui::Sense::click())
         .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-18.0, 70.0))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -976,7 +986,10 @@ fn notice(ctx: &egui::Context, icon: &str, title: &str, text: &str, action: &str
                     });
                 });
         });
-    done
+    let r = card
+        .response
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    (done, r.clicked())
 }
 
 /// Ligne d'ami qu'on vient de cliquer, et quand.

@@ -41,8 +41,27 @@ fn cost(what: Trying, owned: Option<&Unlocked>) -> Option<u32> {
 }
 
 impl App {
+    /// Le même prix, ou celui de la vitrine du jour.
+    fn gift_cost(&self, what: Trying, owned: Option<&Unlocked>) -> Option<u32> {
+        let full = cost(what, owned)?;
+        let deal = match what {
+            Trying::Item(slot, n) => self.deal((slot as u8, n)),
+            Trying::Pack(_) => None,
+        };
+        Some(deal.unwrap_or(full))
+    }
+
+    /// Ouvre la fenêtre pour offrir à quelqu'un un objet de sa liste d'envies.
+    pub(super) fn give_wish(&mut self, to: String, (slot, n): (usize, u8)) {
+        if self.can_give() {
+            let what = Trying::Item(slot, n);
+            self.sparks.message = None;
+            self.sparks.giving = Some(Giving { what, to });
+        }
+    }
+
     /// Le registre sait offrir, et mon compte est ouvert.
-    fn can_give(&self) -> bool {
+    pub(super) fn can_give(&self) -> bool {
         let state = self.sparks.state.as_ref();
         let sending = state.and_then(|s| s.sending.as_ref());
         !self.settings.sparks_off && sending.is_some_and(|s| s.gifts)
@@ -94,7 +113,16 @@ impl App {
             let to = giving.to.clone();
             self.sparks.giving = Some(giving);
             if give {
+                let deal = match what {
+                    Trying::Item(slot, n) => self.deal((slot as u8, n)),
+                    Trying::Pack(_) => None,
+                };
                 self.click_sparks(match what {
+                    Trying::Item(slot, n) if deal.is_some() => Action::Deal {
+                        item: (slot as u8, n),
+                        price: deal.unwrap_or(0),
+                        to: Some(to),
+                    },
                     Trying::Item(slot, n) => Action::Gift {
                         to,
                         item: (slot as u8, n),
@@ -138,6 +166,10 @@ impl App {
             let v = self.view.as_ref()?;
             v.proofs.get(id).map(|(_, owned)| owned)
         };
+        let wanted = |id: &str| match what {
+            Trying::Item(slot, n) => self.wishes(id).contains(&(slot, n)),
+            Trying::Pack(_) => false,
+        };
         let label = |id: &str, name: &str| format!("{name} #{}", zogmate_proto::tag_of(id));
         let from = self.sparks.state.as_ref().and_then(|s| s.sending.as_ref());
         let wait = from.map_or(0, |s| s.from.saturating_sub(zogmate_registre::now()));
@@ -160,6 +192,8 @@ impl App {
                                 let mut label = label(id, name);
                                 if has {
                                     label = format!("{label} · {}", tr("l'a déjà"));
+                                } else if wanted(id) {
+                                    label = format!("{label} · {}", tr("en a envie"));
                                 }
                                 ui.add_enabled_ui(!has, |ui| {
                                     ui.selectable_value(&mut giving.to, id.clone(), label);
@@ -171,7 +205,7 @@ impl App {
         }
         // Quelqu'un parti du serveur entre-temps n'est plus dans la liste.
         let chosen = people.iter().any(|(id, _)| *id == giving.to);
-        let price = cost(what, owned(&giving.to));
+        let price = self.gift_cost(what, owned(&giving.to));
         let balance = self.sparks_balance();
         let hint = match (price, balance) {
             _ if wait > 0 => tf!(
@@ -189,7 +223,7 @@ impl App {
             sparks::paint_coin(ui, &coin, at.center(), 28.0);
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                let price = price.or_else(|| cost(what, None)).unwrap_or(0);
+                let price = price.or_else(|| self.gift_cost(what, None)).unwrap_or(0);
                 // Un pack coûte moins à qui en a déjà une partie : le registre le sait.
                 let unsure = matches!(what, Trying::Pack(_)) && owned(&giving.to).is_none();
                 let price = if unsure {
@@ -224,6 +258,7 @@ mod tests {
             all: false,
             items,
             since: None,
+            wishes: vec![],
         }
     }
 

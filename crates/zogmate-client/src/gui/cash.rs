@@ -1,6 +1,7 @@
 //! Le cashgame, les recaves et les règles d'une partie de poker : ce qu'on
 //! apporte à la table, ce qu'on y gagne, et ce que le registre doit en savoir.
 
+use super::alerts::Go;
 use super::form::{self, Btn};
 use super::games::Play;
 use super::i18n::tr;
@@ -143,7 +144,7 @@ impl App {
                 self.play.cashed = Some(table.clone());
                 if let Some(back) = stake.map(|s| s.pot).filter(|n| *n > 0) {
                     let text = tf!("Tu quittes la table avec {} Sparks.", amount(back));
-                    self.toast(&text, false);
+                    self.toast_to(&text, false, Go::Sparks);
                 }
             }
             _ => {}
