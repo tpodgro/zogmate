@@ -628,24 +628,26 @@ NOTE = "M 6 -2 L 6 -28 L 20 -21 L 20 -14 L 10 -18 L 10 2 C 9 11 -8 13 -9 5 C -9 
 
 TETE = [
     ("Casquette", [
-        ombre(204),
-        fill("#3f5bb5", lisse("M 70 178 C 62 96 126 46 204 46 C 282 46 340 98 330 178 C 290 192 110 192 70 178 Z")),
-        fill("#5f7bd6", lisse("M 70 178 C 62 96 126 46 204 46 C 164 72 142 118 141 187 C 112 186 86 183 70 178 Z")),
-        fill("#33499a", lisse("M 330 178 C 340 98 282 46 204 46 C 252 68 276 114 279 187 C 300 185 318 182 330 178 Z")),
+        ombre(208),
+        fill("#3f5bb5", lisse("M 69 170 C 64 94 126 46 204 46 C 282 46 338 96 331 172 C 331 180 328 185 320 187 C 284 195 116 195 84 189 C 75 187 69 181 69 170 Z")),
+        fill("#5f7bd6", lisse("M 69 170 C 64 94 126 46 204 46 C 164 72 142 118 141 192 C 118 192 98 191 84 189 C 75 187 69 181 69 170 Z")),
+        fill("#33499a", lisse("M 331 172 C 338 96 282 46 204 46 C 252 68 276 114 279 192 C 296 191 310 189 320 187 C 328 185 331 180 331 172 Z")),
         fill("#8ba3f0", lisse("M 88 138 C 94 104 120 76 154 62 C 130 84 114 108 108 142 C 102 150 90 148 88 138 Z"), "", 0.55),
-        line("#2b3f86", 4, lisse("M 141 187 C 142 118 164 72 204 47")), line("#2b3f86", 4, lisse("M 279 187 C 276 114 252 68 204 47")),
+        line("#2b3f86", 4, lisse("M 141 191 C 142 118 164 72 204 47")), line("#2b3f86", 4, lisse("M 279 191 C 276 114 252 68 204 47")),
         *couture("M 150 184 C 152 122 170 80 202 57", "#8ba3f0", 9), *couture("M 270 184 C 267 118 246 78 208 57", "#8ba3f0", 9), *couture("M 132 183 C 133 118 154 76 188 54", "#a9bcf6", 9), *couture("M 288 183 C 285 116 262 74 222 54", "#5a74cc", 9),
         *[fill("#2b3f86", oval(x, y, 4.6)) for x, y in ((112, 116), (296, 116))],
         fill("#2b3f86", oval(204, 46, 16, 8)), fill("#5f7bd6", oval(202, 44, 10, 4)),
         # Derrière : l'ouverture, sa patte et son bouton.
-        fill("#1c2a5c", lisse("M 162 190 C 160 150 178 134 200 134 C 222 134 240 150 238 190 Z"), "q"), *couture("M 153 188 C 150 142 174 124 200 124 C 226 124 250 142 247 188", "#8ba3f0", 11, "q"), line("#2b3f86", 13, "M 156 176 C 180 182 220 182 244 176", "q"), line("#5f7bd6", 8, "M 156 174 C 180 180 220 180 244 174", "q"), fill(GOLD, oval(214, 178, 4.4), "q"),
-        line("#2b3f86", 6, lisse("M 71 178 C 110 192 290 192 329 178")),
+        fill("#1c2a5c", lisse("M 162 190 C 160 150 178 134 200 134 C 222 134 240 150 238 190 Z"), "q"), *couture("M 153 188 C 150 142 174 124 200 124 C 226 124 250 142 247 188", "#8ba3f0", 11, "q"), line("#2b3f86", 13, "M 156 180 C 180 186 220 186 244 180", "q"), line("#5f7bd6", 8, "M 156 178 C 180 184 220 184 244 178", "q"), fill(GOLD, oval(214, 182, 4.4), "q"),
+        line("#2b3f86", 6, lisse("M 74 183 C 84 192 140 194 200 194 C 260 194 316 192 326 183"), "q"),
         fill(CREAM, oval(210, 116, 30), "f"), line("#2b3f86", 3, oval(210, 116, 30), "fo"),
         *vit((210, 138), fill(ORANGE, "M 210 139 C 191 139 189 121 199 109 C 202 116 205 116 206 109 C 206 102 211 96 217 92 C 216 104 231 109 231 123 C 231 132 222 139 210 139 Z", "f"), tourne=5, gonfle=0.09, vite=4),
-        *vit((160, 186), fill("#1c2a5c", lisse("M 108 186 C 124 170 196 164 262 167 C 324 170 374 186 397 206 C 405 214 398 222 385 220 C 328 205 226 202 150 211 C 120 214 100 202 108 186 Z"), "f"),
-            fill("#4a68c8", lisse("M 108 180 C 124 163 196 156 262 159 C 324 162 374 178 397 198 C 405 206 398 214 385 212 C 328 197 226 194 150 203 C 120 206 100 196 108 180 Z"), "f"),
-            fill("#6f8be4", lisse("M 126 180 C 150 168 208 163 262 166 C 308 169 348 178 374 191 C 320 178 206 174 126 188 C 120 188 120 184 126 180 Z"), "f"),
-            *couture("M 124 196 C 206 184 318 184 384 203", "#a9bcf6", 14, "f"), tourne=1.6, vite=2),
+        # La visière naît sur l'ourlet, en pointe, et pivote autour de ce point : le raccord ne bouge pas.
+        *vit((82, 187), fill("#1c2a5c", lisse("M 77 186 C 118 180 196 166 262 168 C 324 171 374 187 397 207 C 405 215 398 223 385 221 C 328 206 236 205 168 213 C 126 217 94 204 77 186 Z"), "f"),
+            fill("#4a68c8", lisse("M 77 185 C 118 172 196 158 262 160 C 324 163 374 179 397 199 C 405 207 398 215 385 213 C 328 198 236 197 168 205 C 128 209 96 200 77 185 Z"), "f"),
+            fill("#6f8be4", lisse("M 112 187 C 150 173 208 165 262 167 C 308 170 348 179 374 192 C 320 179 212 176 138 190 C 126 192 116 191 112 187 Z"), "f"),
+            line("#2b3f86", 3.4, lisse("M 80 185 C 118 172 196 157 262 159 C 290 160 312 164 332 170"), "f"),
+            *couture("M 110 194 C 170 202 256 180 384 204", "#a9bcf6", 15, "f"), tourne=1.1, vite=2),
     ]),
     ("Bonnet", [
         ombre(198),
@@ -1083,17 +1085,16 @@ def raie(y, h, pente=-0.34):
     return dans_pan([(160, y - h / 2 - 40 * pente), (240, y - h / 2 + 40 * pente), (240, y + h / 2 + 40 * pente), (160, y + h / 2 - 40 * pente)])
 
 
-def cravate(fond, sombre, clair, *motif, noeud=(), col="#fffaf0", brille=False):
-    """Une cravate et le col de sa chemise. `motif` va sur le pan, `noeud` sur le nœud."""
+def cravate(fond, sombre, clair, *motif, noeud=(), brille=False):
+    """Une cravate, sans col. `motif` va sur le pan, `noeud` sur le nœud."""
     pan = "M 188 354 L 212 354 L 231 406 L 200 430 L 169 406 Z"
     return devant(
         *vit((200, 346), fill(sombre, pan, "s"), fill(fond, "M 190 354 L 210 354 L 227 405 L 200 425 L 173 405 Z", "s"),
              *[[*one[:5]] if "s" in one[0] else ["s" + one[0], *one[1:5]] for one in motif],
              fill(clair, "M 190 354 L 195 354 L 181 406 L 173 404 Z", "s", 0.5), fill("#1a0a10", "M 188 354 L 212 354 L 214.5 361 C 206 365 194 365 185.5 361 Z", "s", 0.24),
-             *([fill(WHITE, "M 183 380 L 222 366 L 224 373 L 180 389 Z", "slc", 0.75)] if brille else []), tourne=6, vite=2),
+             *([fill(WHITE, raie(377, 8), "slc", 0.75)] if brille else []), tourne=6, vite=2),
         fill(sombre, "M 179 333 C 190 329 210 329 221 333 L 213 357 C 206 360 194 360 187 357 Z", "s"), fill(fond, "M 182 335 C 192 331 208 331 218 335 L 211 354 C 205 357 195 357 189 354 Z", "s"), *[["s" + one[0], *one[1:]] for one in noeud],
-        fill(clair, "M 185 336 L 191 334 L 194 354 L 190 353 Z", "s", 0.5),
-        fill("#d9cfbf", "M 190 340 L 147 329 L 165 368 Z", "ms"), fill(col, "M 189 337 L 147 327 L 165 363 Z", "ms"))
+        fill(clair, "M 185 336 L 191 334 L 194 354 L 190 353 Z", "s", 0.5))
 
 
 # --- Parures : le reste du visage et le pied ---------------------------------------------------
@@ -1192,9 +1193,7 @@ PARURE = [
         fill(WHITE, star(124, 366, 13, 0.3, points=4), "slcd"), fill(WHITE, star(268, 364, 10, 0.3, points=4), "slcd"),
         fill("#ffe9a8", star(384, 268, 11, 0.3, points=4), "slcd"), fill("#ffe9a8", star(8, 262, 9, 0.3, points=4), "slcd"),
     ]),
-    ("Cravate", devant(
-        fill("#1f3a78", "M 184 338 L 216 338 L 210 358 L 190 358 Z", "s"), *vit((200, 352), fill("#3f66c8", "M 190 356 L 210 356 L 224 404 L 200 424 L 176 404 Z", "s"), fill("#1f3a78", "M 182 382 L 219 370 L 222 382 L 179 396 Z", "s"), fill("#1f3a78", "M 178 402 L 224 389 L 224 404 L 186 412 Z", "s"),
-        fill("#6f92ea", "M 190 356 L 197 356 L 188 412 L 176 404 Z", "s", 0.7), tourne=7, vite=2), fill("#fffaf0", "M 200 346 L 152 330 L 164 362 Z", "ms"))),
+    ("Cravate", cravate("#3f66c8", "#1f3a78", "#8fb0ff", *[fill("#1f3a78", raie(y, 10)) for y in (374, 396, 418)], noeud=[fill("#1f3a78", "M 184 342 L 217 337 L 215 345 L 186 350 Z")])),
     ("Collier de perles", [
         *[fill(c, oval(200 + 128 * math.sin(a) + o, 318 + 48 * math.cos(a) + o, r), "s") for a in (math.radians(v) for v in range(-78, 79, 12)) for c, r, o in (("#c9bfae", 10.5, 0), ("#fff6ea", 8.5, -1), (WHITE, 2.8, -3.5))],
         eclat(104, 344, 15, "sf"), eclat(188, 362, 17, "sf"), eclat(286, 348, 15, "sf"),
