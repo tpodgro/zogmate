@@ -51,6 +51,7 @@ import com.zogmate.app.Phase
 import com.zogmate.app.Show
 import com.zogmate.model.Right
 import com.zogmate.model.may
+import com.zogmate.model.sharer
 import com.zogmate.app.State
 import com.zogmate.app.Store
 import com.zogmate.app.Voices
@@ -118,7 +119,7 @@ fun Root(store: Store, hands: Hands, theme: String) {
                         val s = state.server
                         if (state.play.shown && state.play.table != null && !calling && state.watching == null && !state.small) GameScreen(state, voices)
                         if (calling) CallScreen(state, voices)
-                        s?.people?.get(state.watching)?.let { WatchScreen(state, voices, s, it) }
+                        state.watching?.let { s?.sharer(it) }?.let { WatchScreen(state, voices, s!!, it) }
                     }
                 }
                 state.caller?.let { if (!state.small) Ringing(state, it) }
@@ -257,7 +258,7 @@ private fun VoiceBar(state: State, voices: Voices) {
             else if (s.may(Right.SHARE) && state.showing == null) RoundButton(Icon.Screen, tr("Partager"), { sharing = true }, Modifier.padding(start = 6.dp), back = pal.raised, tint = pal.strong)
             RoundButton(hands.ways.now.icon(), tr("Choisir par où sort le son"), { routes = true }, Modifier.padding(start = 6.dp), back = pal.raised, tint = pal.strong)
         }
-        state.showing?.let { Showing(it) }
+        state.showing?.let { Showing(state, it) }
         if (state.account.mode == "PushToTalk" && !state.micCut) TalkButton()
         state.whisperTo?.let { id ->
             s.people[id]?.let { p ->
@@ -269,7 +270,7 @@ private fun VoiceBar(state: State, voices: Voices) {
             }
         }
     }
-    if (sharing) ShareSheet { sharing = false }
+    if (sharing) ShareSheet(state) { sharing = false }
     if (routes) RouteSheet { routes = false }
 }
 

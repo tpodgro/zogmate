@@ -237,12 +237,34 @@ class Reducer(private var s: Server, private val on: Watching) {
             "RoleIcons" -> s = s.copy(roleIcons = v.pairs().associate { (k, i) -> k.count() to (i.text() ?: "") })
             "IdleKick" -> s = s.copy(idleKick = v.count())
             "PokeLimit" -> s = s.copy(pokeLimit = v.count())
-            "ShareReaches" -> s = s.copy(openShares = o["open"].list(), narrowShares = o["narrow"].ids())
-            "VoicedShares" -> s = s.copy(voicedShares = v.ids())
+            "ShareReaches" -> {
+                val old = s
+                s = s.copy(openShares = o["open"].list(), narrowShares = o["narrow"].ids())
+                if (s.isClosed(s.myChannel)) for (p in s.inside(s.myChannel)) if (p.id != s.me && p.sharing && s.showsAll(p.id) && !old.showsAll(p.id)) {
+                    note(s.here, tr("{} montre son écran à tout le serveur. Ceux qui ne peuvent pas entrer ici n'entendent pas ta voix.", p.nickname))
+                }
+            }
+            "VoicedShares" -> {
+                val old = s.carriers.map { it.id }
+                s = s.copy(voicedShares = v.ids())
+                for (p in s.carriers) if (p.id !in old) {
+                    note(s.here, tr("Le partage de {} fait aussi entendre les voix de ce canal à ceux qui le regardent d'ailleurs", p.nickname))
+                }
+            }
             "Twitch" -> s = s.copy(
                 twitch = v.list<TwitchLink>().fold(s.twitch) { all, l -> if (l.channel.isEmpty()) all - l.identity else all + (l.identity to l.channel) },
             )
-            "TwitchLive" -> s = s.copy(twitchLive = (v as? JsonArray).orEmpty().mapNotNull { it.text() }.toSet())
+            "TwitchLive" -> {
+                val old = s
+                s = s.copy(twitchLive = (v as? JsonArray).orEmpty().mapNotNull { it.text() }.toSet())
+                // En arrivant, ceux qui sont déjà en direct ne sont pas une nouvelle.
+                if (old.described) for (p in s.inside(s.myChannel)) if (p.id != s.me && s.onTwitch(p) && !old.onTwitch(p)) {
+                    val text = tr("{} est en direct sur Twitch", p.nickname)
+                    note(s.here, text)
+                    play("live")
+                    alert("live", p.id, p.nickname, text, s.here)
+                }
+            }
             "ScreenSizes" -> s = s.copy(screenSizes = v.pairs().associate { (id, n) -> (id.long() ?: 0) to n.count() })
             "Notice" -> effects.add(Effect.Toast(said(o)))
             "Error" -> {

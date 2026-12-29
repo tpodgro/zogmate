@@ -131,7 +131,7 @@ fun CallScreen(state: State, voices: Voices) {
                 state.back?.let { Dim(tr("Tu retrouveras {} en raccrochant.", it.name), Modifier.padding(top = 10.dp), align = TextAlign.Center) }
             }
             Column(Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
-                state.showing?.let { Showing(it) }
+                state.showing?.let { Showing(state, it) }
                 Row(Modifier.fillMaxWidth().padding(vertical = if (flat) 6.dp else 16.dp), Arrangement.SpaceEvenly) {
                     RoundButton(
                         if (state.micCut) Icon.MicOff else Icon.Mic, if (state.micCut) tr("Rendre le micro") else tr("Couper le micro"),
@@ -145,7 +145,7 @@ fun CallScreen(state: State, voices: Voices) {
             }
         }
     }
-    if (sharing) ShareSheet { sharing = false }
+    if (sharing) ShareSheet(state) { sharing = false }
     if (routes) RouteSheet { routes = false }
     if (inviting) Sheet({ inviting = false }) {
         SheetTitle(tr("Ajouter à l'appel"))

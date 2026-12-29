@@ -201,7 +201,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         when (e["on"].text()) {
             "connected" -> server { it.copy(fingerprint = e["fingerprint"].text() ?: "") }
             "server" -> e["msg"]?.let(::received)
-            "screen_ended" -> if (now.watching == e["sharer"].long()) set { it.copy(watching = null) }
+            "screen_ended" -> e["sharer"].long()?.let(::unlook)
             "share_stopped" -> shareStopped(e["error"].text(), e["lost"].flag())
             "voices" -> ownVoices.value = Voices(
                 (e["speaking"] as? JsonArray).orEmpty().mapNotNull { it.long() }.toSet(),
@@ -409,7 +409,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         set {
             it.copy(
                 phase = Phase.Off, server = null, retry = null, chat = null, ended = reason, transfers = emptyList(),
-                whisperTo = null, noMic = false, ask = null, watching = null, back = null, dials = emptyMap(), callSince = 0,
+                whisperTo = null, noMic = false, ask = null, watching = null, beside = emptyList(), back = null, dials = emptyMap(), callSince = 0,
             )
         }
         ownVoices.value = Voices()
@@ -455,7 +455,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val channel = s.retry?.channel ?: s.server?.let { it.channels[it.myChannel]?.name }
         if (!resuming) tell("play") { put("sound", "lost") }
         set {
-            it.copy(phase = Phase.Waiting, watching = null, retry = Retry(attempt, since, System.currentTimeMillis() + wait, channel))
+            it.copy(phase = Phase.Waiting, watching = null, beside = emptyList(), retry = Retry(attempt, since, System.currentTimeMillis() + wait, channel))
         }
         ownVoices.value = Voices()
         retrying?.cancel()
@@ -582,7 +582,13 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         if (quiet(old) != quiet(new)) tell("tune") { put("silenced", quiet(new)) }
         if (old.myChannel != new.myChannel && now.chat == old.here) openChat(new.here)
         now.whisperTo?.let { if (it !in new.people) whisper(null) }
-        now.watching?.let { if (new.people[it]?.sharing != true) look(null) }
+        for (id in now.beside + listOfNotNull(now.watching)) if (new.sharer(id) == null) unlook(id)
+        if (old.voicedShares !== new.voicedShares) for (p in new.carriers) if (old.carriers.none { it.id == p.id }) {
+            toast(tr("Les spectateurs de {} t'entendent aussi.", p.nickname))
+        }
+        if (now.showing != null && old.showsAll(old.me) && new.showsHere(new.me) && new.isClosed(new.myChannel)) {
+            toast(tr("Ce canal est fermé : ton partage ne se voit plus que d'ici."))
+        }
     }
 
     fun sha(text: String): String =
@@ -654,6 +660,9 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
                 send("SetLook") { put("name", color); put("badge", color); put("mark", a.look.mark) }
             }
         }
+        if (s.protocol >= 18 && a.shareVoices) sendRaw("ShareVoices", JsonPrimitive(true))
+        if (s.protocol >= 19 && a.twitch != null && (s.twitch[me] ?: "") != a.twitch) sendRaw("SetTwitch", JsonPrimitive(a.twitch))
+        if (s.pokeLimit != null && a.pokeLimit != null) sendRaw("LimitPokes", JsonPrimitive(a.pokeLimit))
         if (s.protocol >= 21 && a.shape != 0 && s.shapes[me] != a.shape) sendRaw("SetShape", JsonPrimitive(a.shape))
         if (s.protocol >= 25 && a.skinSet && s.skins[me].orEmpty() != a.skin) sendRaw("SetSkin", json.encodeToJsonElement(a.skin))
     }
@@ -709,11 +718,75 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     fun look(sharer: Long?) {
         val old = now.watching
         if (old == sharer) return
-        old?.let { tell("unwatch") { put("client", it) } }
-        set { it.copy(watching = sharer) }
-        val p = now.server?.people?.get(sharer ?: return) ?: return
+        val kept = if (sharer == null) emptyList() else now.beside
+        for (id in now.beside + listOfNotNull(old)) if (id !in kept && id != sharer) tell("unwatch") { put("client", id) }
+        // Celui qu'on met devant laisse sa place à l'autre.
+        val around = if (sharer != null && sharer in kept && old != null) kept.map { if (it == sharer) old else it } else kept
+        if (sharer != null && sharer !in kept) watch(sharer)
+        set { it.copy(watching = sharer, beside = around) }
+    }
+
+    private fun watch(sharer: Long) {
+        val p = now.server?.sharer(sharer) ?: return
         shareVolumes[p.identity]?.let { shareVolume(p, it) }
         tell("watch") { put("client", sharer) }
+    }
+
+    /** Pose un partage à côté de celui qu'on regarde. */
+    fun beside(sharer: Long) {
+        if (now.watching == null) return look(sharer)
+        if (sharer == now.watching || sharer in now.beside || now.beside.size >= 3) return
+        watch(sharer)
+        set { it.copy(beside = it.beside + sharer) }
+    }
+
+    /** N'en regarde plus un seul : le suivant passe devant. */
+    fun unlook(sharer: Long) {
+        val s = now
+        if (sharer != s.watching && sharer !in s.beside) return
+        tell("unwatch") { put("client", sharer) }
+        set { if (sharer == it.watching) it.copy(watching = it.beside.firstOrNull(), beside = it.beside.drop(1)) else it.copy(beside = it.beside - sharer) }
+    }
+
+    // Depuis un canal fermé, on part toujours de « Mon canal », et ouvrir à tous ne vaut que pour ce canal-là.
+    private var aimed: Pair<Long, Boolean>? = null
+
+    /** Mon partage se montre-t-il à tout le serveur ? */
+    fun reachAll(): Boolean {
+        val s = now.server ?: return false
+        if (now.showing != null && (s.showsAll(s.me) || s.showsHere(s.me))) return s.showsAll(s.me)
+        return aimed?.takeIf { it.first == s.myChannel }?.second ?: (!s.isClosed(s.myChannel) && !now.account.shareToChannel)
+    }
+
+    fun setReach(all: Boolean) {
+        val s = now.server ?: return
+        aimed = s.myChannel to all
+        if (!s.isClosed(s.myChannel)) patch { put("share_to_channel", !all) }
+        if (now.showing != null) send("SetShareReach") { put("reach", if (all) "Server" else "Channel"); put("channel", s.myChannel) }
+    }
+
+    fun shareVoices(on: Boolean) {
+        patch { put("share_voices", on) }
+        sendRaw("ShareVoices", JsonPrimitive(on))
+    }
+
+    /** Mes spectateurs m'entendent-ils encore quand mon micro est coupé dans le canal ? */
+    fun streamVoice(on: Boolean) {
+        patch { put("stream_voice", on) }
+        onAir()
+    }
+
+    private fun onAir() = tell("tune") { put("on_air", now.showing != null && now.account.streamVoice && (now.server?.protocol ?: 0) >= 22) }
+
+    /** Combien de pokes par minute j'accepte d'une même personne. Rien : ce que dit le serveur. */
+    fun limitPokes(limit: Int?) {
+        patch { put("poke_limit", limit) }
+        if (now.server?.pokeLimit != null) sendRaw("LimitPokes", limit?.let(::JsonPrimitive) ?: JsonNull)
+    }
+
+    fun setTwitch(channel: String) {
+        patch { put("twitch", channel) }
+        sendRaw("SetTwitch", JsonPrimitive(channel))
     }
 
     /** Volume du son de chaque partage, retenu pendant que l'app vit. */
@@ -731,8 +804,9 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         tell("share") {
             put("max_height", if (what == Show.Screen) 1080 else 720)
             put("fps", if (what == Show.Screen) 15 else 20)
-            if (s.protocol >= 40) put("reach", JsonArray(listOf(JsonPrimitive("Channel"), JsonPrimitive(s.myChannel))))
+            if (s.protocol >= 40) put("reach", JsonArray(listOf(JsonPrimitive(if (reachAll()) "Server" else "Channel"), JsonPrimitive(s.myChannel))))
         }
+        onAir()
     }
 
     /** La même caméra tournée de l'autre côté : le partage ne s'arrête pas. */
@@ -742,6 +816,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         if (now.showing == null) return
         set { it.copy(showing = null) }
         tell("stop_share")
+        onAir()
         shell.hide()
     }
 

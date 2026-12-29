@@ -127,6 +127,8 @@ struct Tune {
     ptt: Option<bool>,
     held: Option<bool>,
     silenced: Option<bool>,
+    /// Ceux qui regardent mon partage m'entendent même micro coupé.
+    on_air: Option<bool>,
     quiet_deaf: Option<bool>,
 }
 
@@ -641,6 +643,7 @@ impl Hub {
         set(&c.ptt_down, t.ptt);
         set(&c.held, t.held);
         set(&c.silenced, t.silenced);
+        set(&c.on_air, t.on_air);
         if let Some(m) = t.mode {
             c.set_mode(m);
         }

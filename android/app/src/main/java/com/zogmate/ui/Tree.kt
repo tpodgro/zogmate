@@ -1,5 +1,6 @@
 package com.zogmate.ui
 
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -122,6 +123,16 @@ fun ServerPage(state: State, voices: Voices) {
             item(key = "global") {
                 RoomRow(tr("Global"), Icon.Global, 0, unread = s.unread["s"] ?: 0, hot = "s" in s.mentioned, onClick = { store.openChat("s") }, onLong = {})
             }
+            for (p in s.unseenShares) item(key = "vu${p.id}") {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 8.dp, end = 8.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                    PersonFlame(s, p, 40.dp)
+                    Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                        Txt(p.nickname, style = Type.label, color = nameColor(s, p.identity, p.nickname), lines = 1)
+                        Dim(tr("Montre son écran à tout le serveur"), lines = 1)
+                    }
+                    Live(s, p)
+                }
+            }
             items(tree, key = { it.key }, contentType = { it::class }) { leaf ->
                 when (leaf) {
                     is Leaf.Room -> Room(s, leaf, state.play.game(leaf.c.id), Modifier.animateItem(), { channel = leaf.c.id }) {
@@ -201,9 +212,25 @@ fun PersonRow(s: Server, p: Person, voices: Voices, depth: Int, modifier: Modifi
         if (p.role != Role.Admin && s.isBoss(p.channel, p.identity)) Glyph(Icon.Key, size = 17.dp, tint = pal.gold, label = tr("Administrateur de ce canal"))
         RoleBadge(s, s.roleKey(p))
         if (p.sharing) Live(s, p)
+        if (s.onTwitch(p)) OnTwitch(s, p)
         if (p.id in s.muzzled) Glyph(Icon.Block, size = 19.dp, tint = pal.red, label = tr("Rendu muet par un modérateur"))
         if (p.muted) Glyph(Icon.MicOff, size = 19.dp, tint = pal.red, label = tr("Micro coupé"))
         if (p.deafened) Glyph(Icon.HeadsetOff, size = 19.dp, tint = pal.red, label = tr("Son coupé"))
+    }
+}
+
+/** En direct sur Twitch : un toucher et on regarde. */
+@Composable
+private fun OnTwitch(s: Server, p: Person) {
+    val hands = LocalHands.current
+    val label = tr("{} est en direct sur Twitch", p.nickname)
+    Row(
+        Modifier.clip(Pill).background(pal.raised).clickable(onClickLabel = tr("Regarder son stream Twitch")) { hands.link("https://www.twitch.tv/${s.twitchOf(p)}") }
+            .semantics { contentDescription = label }.heightIn(min = 40.dp).padding(horizontal = 12.dp),
+        Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+    ) {
+        Glyph(Icon.Live, size = 18.dp, tint = pal.accentText)
+        Txt("Twitch", style = Type.tinyBold, color = pal.strong, lines = 1)
     }
 }
 
@@ -351,6 +378,7 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
     val mine = p.id == s.me
     var page by remember { mutableStateOf("") }
     when (page) {
+        "audience" -> return AudienceSheet(s, p.id, close)
         "poke" -> return PokeSheet(state, s, p, close)
         "kick" -> return Prompt(tr("Expulser {} ?", p.nickname), "", tr("Expulser"), 200, close, tr("Cette personne pourra revenir."), empty = true, hint = tr("Raison (facultatif)")) { why ->
             store.send("Kick") { put("client", p.id); put("reason", why) }
@@ -389,6 +417,9 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
         }
         (if (mine) state.sparks.owned else s.proofs[p.identity]?.owned)?.since?.let { SeniorityLine(it, Modifier.padding(start = 8.dp, top = 10.dp)) }
         s.profiles[p.identity]?.about?.takeIf { it.isNotBlank() }?.let { Txt(it, Modifier.padding(horizontal = 8.dp, vertical = 12.dp), Type.body) }
+        s.twitchOf(p).takeIf { it.isNotEmpty() }?.let { channel ->
+            Item(if (s.onTwitch(p)) tr("Regarder son stream Twitch") else tr("Chaîne Twitch"), sub = "twitch.tv/$channel", icon = Icon.Live, onClick = { hands.link("https://www.twitch.tv/$channel") })
+        }
         Spacer(Modifier.padding(top = 6.dp))
         if (mine) {
             Dim(tr("C'est toi. Ta flamme et ton pseudo se règlent dans l'onglet Toi."), Modifier.padding(8.dp))
@@ -400,6 +431,9 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
             Gauge(tr("Volume de sa voix"), v, 0f..2f, "${(v * 100).toInt()} %", done = { store.volume(p, (v * 20).toInt() / 20f) }) { v = it }
         }
         if (p.sharing && s.mayWatch(p)) Item(tr("Regarder son partage"), icon = Icon.Monitor, onClick = { close(); store.look(p.id) })
+        if (p.sharing) s.audience(p.id).size.let { n ->
+            Item(if (n == 0) tr("Personne ne regarde son partage") else if (n == 1) tr("1 personne regarde son partage") else tr("{} personnes regardent son partage", n), icon = Icon.Eye, enabled = n > 0, onClick = { page = "audience" })
+        }
         if (s.may(Right.PRIVATE)) Item(tr("Écrire en privé"), icon = Icon.Mail, onClick = { close(); store.openDm(p) })
         state.account.friends.find { it.identity == p.identity && it.callable }?.takeIf { !state.inCall }?.let { f ->
             Item(tr("Appeler"), sub = tr("Directement, sans serveur"), icon = Icon.Call, onClick = { close(); hands.call(f.identity) })

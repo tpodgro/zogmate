@@ -23,6 +23,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import com.zogmate.model.sharer
+import com.zogmate.model.isClosed
+import androidx.compose.foundation.layout.fillMaxHeight
+import com.zogmate.model.audience
+import com.zogmate.model.sharers
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -108,35 +115,19 @@ private fun frames(sharer: Long, camera: Boolean): Seen<ImageBitmap?> {
     }
 }
 
-/** Ce que quelqu'un montre, en plein écran. On pince pour grossir, on touche pour les boutons. */
+/** Une image qu'on pince pour grossir. */
 @Composable
-fun WatchScreen(state: State, voices: Voices, s: Server, p: Person) {
-    val store = LocalStore.current
-    val hands = LocalHands.current
-    var tools by rememberSaveable { mutableStateOf(true) }
-    var wide by rememberSaveable { mutableStateOf(false) }
-    var volume by remember { mutableStateOf(false) }
-    var hideCamera by rememberSaveable(p.id) { mutableStateOf(false) }
+private fun Stream(state: State, s: Server, p: Person, tools: Boolean, hideCamera: Boolean, modifier: Modifier, facing: (Boolean) -> Unit = {}, sized: (ImageBitmap) -> Unit = {}, tap: () -> Unit) {
     val screen by frames(p.id, false)
     val camera by frames(p.id, true)
-    BackHandler { store.look(null) }
-    LaunchedEffect(tools, volume) {
-        if (tools && !volume) {
-            delay(5000)
-            tools = false
-        }
-    }
-    LaunchedEffect(tools, state.small) { hands.alone(!tools && !state.small) }
-    DisposableEffect(Unit) {
-        onDispose {
-            hands.alone(false)
-            hands.sideways(false)
-        }
-    }
     var zoom by remember(p.id) { mutableFloatStateOf(1f) }
     var shift by remember(p.id) { mutableStateOf(Offset.Zero) }
+    val act by androidx.compose.runtime.rememberUpdatedState(tap)
+    val image = screen
+    LaunchedEffect(camera != null) { facing(camera != null) }
+    LaunchedEffect(image?.width, image?.height) { image?.let(sized) }
     Box(
-        Modifier.fillMaxSize().background(Color.Black)
+        modifier.clipToBounds()
             .pointerInput(p.id) {
                 detectTapGestures(
                     onDoubleTap = { at ->
@@ -144,7 +135,7 @@ fun WatchScreen(state: State, voices: Voices, s: Server, p: Person) {
                         zoom = if (near) 2.5f else 1f
                         shift = if (near) Offset(size.width / 2f - at.x, size.height / 2f - at.y) * 1.5f else Offset.Zero
                     },
-                    onTap = { tools = !tools },
+                    onTap = { act() },
                 )
             }
             .pointerInput(p.id) {
@@ -155,7 +146,6 @@ fun WatchScreen(state: State, voices: Voices, s: Server, p: Person) {
                 }
             },
     ) {
-        val image = screen
         if (image == null) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
             PersonFlame(s, p, 96.dp)
             Txt(tr("L'image arrive…"), Modifier.padding(top = 12.dp), Type.label, Color.White)
@@ -174,8 +164,64 @@ fun WatchScreen(state: State, voices: Voices, s: Server, p: Person) {
             Image(
                 face, tr("Caméra de {}", p.nickname),
                 Modifier.align(Alignment.TopEnd).padding(top = if (tools) 60.dp else 0.dp).heightIn(max = 150.dp)
-                    .aspectRatio(face.width.toFloat() / face.height, matchHeightConstraintsFirst = true).clip(Round).clickable { tools = !tools },
+                    .aspectRatio(face.width.toFloat() / face.height, matchHeightConstraintsFirst = true).clip(Round).clickable { tap() },
             )
+        }
+    }
+}
+
+/** Ce que quelqu'un montre, en plein écran, et ce que d'autres montrent à côté. */
+@Composable
+fun WatchScreen(state: State, voices: Voices, s: Server, p: Person) {
+    val store = LocalStore.current
+    val hands = LocalHands.current
+    var tools by rememberSaveable { mutableStateOf(true) }
+    var wide by rememberSaveable { mutableStateOf(false) }
+    var volume by remember { mutableStateOf(false) }
+    var public by remember { mutableStateOf(false) }
+    var hideCamera by rememberSaveable(p.id) { mutableStateOf(false) }
+    var face by remember(p.id) { mutableStateOf(false) }
+    var image by remember(p.id) { mutableStateOf("") }
+    val around = state.beside.mapNotNull(s::sharer)
+    BackHandler { store.look(null) }
+    LaunchedEffect(tools, volume, public) {
+        if (tools && !volume && !public) {
+            delay(5000)
+            tools = false
+        }
+    }
+    LaunchedEffect(tools, state.small) { hands.alone(!tools && !state.small) }
+    DisposableEffect(Unit) {
+        onDispose {
+            hands.alone(false)
+            hands.sideways(false)
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        @Composable
+        fun main(modifier: Modifier) = Stream(state, s, p, tools, hideCamera, modifier, { face = it }, { image = "${it.width} × ${it.height}" }) { tools = !tools }
+        // Dans un coin de l'écran, un seul suffit.
+        if (around.isEmpty() || state.small) main(Modifier.fillMaxSize())
+        else BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+            val across = maxWidth > maxHeight
+            val all = listOf(p) + around
+            val columns = if (across || all.size == 4) 2 else 1
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                for (row in all.chunked(columns)) Row(Modifier.fillMaxWidth().weight(1f), Arrangement.spacedBy(3.dp)) {
+                    for (o in row) androidx.compose.runtime.key(o.id) {
+                        val cell = Modifier.weight(1f).fillMaxHeight()
+                        if (o.id == p.id) main(cell) else Box(cell) {
+                            Stream(state, s, o, false, true, Modifier.fillMaxSize()) { tools = !tools }
+                            if (tools) Row(
+                                Modifier.align(Alignment.TopStart).padding(6.dp).clip(Pill).background(Color(0xb3141518)), verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Txt(o.nickname, Modifier.clickable(onClickLabel = tr("Mettre devant")) { store.look(o.id) }.padding(horizontal = 14.dp, vertical = 12.dp), Type.small, Color.White, lines = 1)
+                                RoundButton(Icon.Close, tr("Ne plus regarder {}", o.nickname), { store.unlook(o.id) }, tint = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
         }
         if (!state.small) AnimatedVisibility(tools, Modifier.align(Alignment.TopCenter), enter = fadeIn(), exit = fadeOut()) {
             Row(
@@ -185,9 +231,17 @@ fun WatchScreen(state: State, voices: Voices, s: Server, p: Person) {
                 RoundButton(Icon.Close, tr("Arrêter de regarder"), { store.look(null) }, tint = Color.White)
                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     Txt(p.nickname, style = Type.head, color = Color.White, lines = 1)
-                    if (image != null) Txt("${image.width} × ${image.height}", style = Type.tiny, color = Color(0xffc8c8d0))
+                    if (image.isNotEmpty()) Txt(image, style = Type.tiny, color = Color(0xffc8c8d0))
                 }
-                if (face != null) RoundButton(Icon.Camera, if (hideCamera) tr("Montrer la caméra") else tr("Cacher la caméra"), { hideCamera = !hideCamera }, tint = if (hideCamera) Color(0xff9a9aa6) else Color.White)
+                val n = s.audience(p.id).size
+                if (n > 0) Row(
+                    Modifier.clip(Pill).clickable(onClickLabel = tr("Voir qui regarde")) { public = true }.heightIn(min = 48.dp).padding(horizontal = 12.dp),
+                    Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+                ) {
+                    Glyph(Icon.Eye, size = 20.dp, tint = Color.White, label = tr("Regardent"))
+                    Txt("$n", style = Type.label, color = Color.White)
+                }
+                if (face) RoundButton(Icon.Camera, if (hideCamera) tr("Montrer la caméra") else tr("Cacher la caméra"), { hideCamera = !hideCamera }, tint = if (hideCamera) Color(0xff9a9aa6) else Color.White)
                 RoundButton(if (wide) Icon.FullscreenExit else Icon.Fullscreen, if (wide) tr("Remettre droit") else tr("Mettre en largeur"), { wide = !wide; hands.sideways(wide) }, tint = Color.White)
             }
         }
@@ -196,9 +250,15 @@ fun WatchScreen(state: State, voices: Voices, s: Server, p: Person) {
                 Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xcc000000)))).safeDrawingPadding().padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                val others = s.people.values.filter { it.sharing && it.id != p.id && s.mayWatch(it) }
+                val others = s.sharers.filter { o -> o.id != p.id && o.id !in state.beside }
                 if (others.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                    for (o in others) Button(o.nickname, { store.look(o.id) }, icon = Icon.Monitor)
+                    for (o in others) Row(Modifier.clip(Pill).background(Color(0xcc303038)), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.clickable(onClickLabel = tr("Regarder le partage de {}", o.nickname)) { store.look(o.id) }.heightIn(min = 48.dp).padding(start = 16.dp, end = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                            Glyph(Icon.Monitor, size = 19.dp, tint = Color.White)
+                            Txt(o.nickname, style = Type.label, color = Color.White, lines = 1)
+                        }
+                        if (state.beside.size < 3) RoundButton(Icon.Add, tr("Regarder aussi {}, à côté", o.nickname), { store.beside(o.id) }, tint = Color.White)
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     RoundButton(
@@ -217,10 +277,22 @@ fun WatchScreen(state: State, voices: Voices, s: Server, p: Person) {
         }
     }
     if (volume) Sheet({ volume = false }) {
-        var v by remember { mutableFloatStateOf(store.shareVolumes[p.identity] ?: 1f) }
-        SheetTitle(tr("Volume du partage"), tr("Le son de ce que montre {}. Sa voix se règle à part.", p.nickname))
-        Gauge(tr("Volume"), v, 0f..2f, "${(v * 100).toInt()} %") { v = it; store.shareVolume(p, it) }
+        SheetTitle(tr("Volume du partage"), if (around.isEmpty()) tr("Le son de ce que montre {}. Sa voix se règle à part.", p.nickname) else tr("Le son de ce qu'on te montre. Les voix se règlent à part."))
+        for (o in listOf(p) + around) {
+            var v by remember(o.id) { mutableFloatStateOf(store.shareVolumes[o.identity] ?: 1f) }
+            Gauge(if (around.isEmpty()) tr("Volume") else o.nickname, v, 0f..2f, "${(v * 100).toInt()} %") { v = it; store.shareVolume(o, it) }
+        }
     }
+    if (public) AudienceSheet(s, p.id) { public = false }
+}
+
+/** Ceux qui regardent. Ceux d'un autre canal que celui du partage disent lequel. */
+@Composable
+fun AudienceSheet(s: Server, sharer: Long, close: () -> Unit) = Sheet(close) {
+    val all = s.audience(sharer)
+    SheetTitle(if (all.isEmpty()) tr("Personne ne regarde pour le moment") else if (all.size == 1) tr("1 personne regarde") else tr("{} personnes regardent", all.size))
+    val home = s.people[sharer]?.channel
+    for (o in all) Item(o.nickname, sub = if (o.channel != home) s.channels[o.channel]?.name ?: "" else "", before = { PersonFlame(s, o, 40.dp) })
 }
 
 /** À côté d'une personne qui partage : un toucher et on regarde. */
@@ -239,21 +311,52 @@ fun Live(s: Server, p: Person) {
     }
 }
 
-/** Montrer son écran ou sa caméra. */
+/** Montrer son écran ou sa caméra, et à qui. */
 @Composable
-fun ShareSheet(close: () -> Unit) {
+fun ShareSheet(state: State, close: () -> Unit) {
     val hands = LocalHands.current
+    val s = state.server ?: return
     Sheet(close) {
-        SheetTitle(tr("Partager"), tr("Les personnes de ton canal pourront regarder."))
-        Item(tr("Ma caméra"), sub = tr("Tu choisis l'avant ou l'arrière quand tu veux"), icon = Icon.Camera, onClick = { close(); hands.show(Show.Front) })
-        Item(tr("Mon écran"), sub = tr("Tout ce qui s'y affiche, notifications comprises. Le son du téléphone reste chez toi."), icon = Icon.Screen, onClick = { close(); hands.show(Show.Screen) })
+        SheetTitle(tr("Partager"))
+        if (state.showing != Show.Front && state.showing != Show.Back) Item(tr("Ma caméra"), sub = tr("Tu choisis l'avant ou l'arrière quand tu veux"), icon = Icon.Camera, onClick = { close(); hands.show(Show.Front) })
+        if (state.showing != Show.Screen) Item(tr("Mon écran"), sub = tr("Tout ce qui s'y affiche, notifications comprises. Le son du téléphone reste chez toi."), icon = Icon.Screen, onClick = { close(); hands.show(Show.Screen) })
+        if (!state.inCall) ShareRules(state, s)
     }
+}
+
+/** Qui voit mon partage, et ce qu'on y entend. */
+@Composable
+private fun ShareRules(state: State, s: Server) {
+    val store = LocalStore.current
+    val all = store.reachAll()
+    val closed = s.isClosed(s.myChannel)
+    if (s.protocol >= 40) Column(Modifier.padding(top = 10.dp)) {
+        var chosen by remember(all, state.showing) { mutableStateOf(all) }
+        Choice(listOf(true to tr("Tout le serveur"), false to tr("Mon canal")), chosen) { chosen = it; store.setReach(it) }
+        val hidden = generateSequence(s.channels[s.myChannel]) { c -> c.parent?.let(s.channels::get) }.take(20).any { it.id in s.hidden }
+        Dim(
+            if (!chosen) tr("Seulement ceux qui sont ici avec toi") else if (hidden) tr("Tous voient ton pseudo et ton partage, jamais le nom du canal")
+            else if (closed) tr("Même ceux qui ne peuvent pas entrer dans ce canal") else tr("Tous ceux qui sont connectés"),
+            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+        // Réservé au canal, personne n'écoute d'ailleurs.
+        if (chosen) Toggle(
+            tr("Faire entendre les voix de mon canal"), state.account.shareVoices,
+            if (closed) tr("Ceux qui ne peuvent pas entrer ici n'entendent que toi") else tr("À ceux qui regardent d'un autre canal. Les personnes de ton canal sont prévenues."), Icon.Hearing,
+        ) { store.shareVoices(it) }
+    }
+    if (s.protocol >= 22) Toggle(tr("Mes spectateurs m'entendent toujours"), state.account.streamVoice, tr("Même quand mon micro est coupé dans le canal"), Icon.Mic) { store.streamVoice(it) }
 }
 
 /** Ce que je montre en ce moment, et de quoi l'arrêter. */
 @Composable
-fun Showing(what: Show) {
+fun Showing(state: State, what: Show) {
     val store = LocalStore.current
+    val s = state.server ?: return
+    var more by remember { mutableStateOf(false) }
+    var public by remember { mutableStateOf(false) }
+    if (more) ShareSheet(state) { more = false }
+    if (public) AudienceSheet(s, s.me) { public = false }
     val hands = LocalHands.current
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         val mine by frames(0, false)
@@ -261,7 +364,13 @@ fun Showing(what: Show) {
         // Pour l'écran, l'aperçu se filmerait lui-même.
         if (what != Show.Screen && image != null) Image(image, tr("Ce que tu montres"), Modifier.size(64.dp).clip(Round), contentScale = ContentScale.Crop)
         else Box(Modifier.size(48.dp), Alignment.Center) { Glyph(Icon.Screen, tint = pal.accentText) }
-        Txt(if (what == Show.Screen) tr("Tu partages ton écran") else tr("On voit ta caméra"), Modifier.weight(1f), Type.small, lines = 2)
+        Column(Modifier.weight(1f).clip(Round).clickable(onClickLabel = tr("Voir qui regarde")) { public = true }.padding(vertical = 4.dp)) {
+            Txt(if (what == Show.Screen) tr("Tu partages ton écran") else tr("On voit ta caméra"), style = Type.small, lines = 2)
+            val n = s.audience(s.me).size
+            Dim(if (n == 0) tr("Personne ne regarde") else if (n == 1) tr("1 personne regarde") else tr("{} personnes regardent", n))
+            if (state.micCut && state.account.streamVoice && s.protocol >= 22) Txt(tr("Tes spectateurs t'entendent encore"), style = Type.small, color = pal.accentText)
+        }
+        if (!state.inCall) RoundButton(Icon.Tune, tr("Régler le partage"), { more = true }, back = pal.raised, tint = pal.strong)
         if (what != Show.Screen) RoundButton(Icon.CameraFlip, tr("Changer de caméra"), { hands.show(if (what == Show.Front) Show.Back else Show.Front) }, back = pal.raised, tint = pal.strong)
         Button(tr("Arrêter"), store::hide)
     }

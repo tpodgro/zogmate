@@ -100,6 +100,7 @@ private fun Menu(state: State, go: (Page) -> Unit) {
     val a = state.account
     var naming by remember { mutableStateOf(false) }
     var telling by remember { mutableStateOf(false) }
+    var twitching by remember { mutableStateOf(false) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
         Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.clip(Big).clickable(onClickLabel = tr("Changer ta flamme")) { go(Page.Look) }.padding(8.dp)) {
@@ -118,6 +119,7 @@ private fun Menu(state: State, go: (Page) -> Unit) {
         Section(tr("Profil")) {
             Item(tr("Pseudo"), sub = a.nickname, icon = Icon.Person, onClick = { naming = true })
             Item(tr("À propos de toi"), sub = a.about.ifEmpty { tr("Quelques mots que les autres verront") }, icon = Icon.Info, onClick = { telling = true })
+            Item(tr("Ta chaîne Twitch"), sub = a.twitch?.takeIf { it.isNotEmpty() }?.let { "twitch.tv/$it" } ?: tr("Les autres verront quand tu es en direct"), icon = Icon.Live, onClick = { twitching = true })
             Item(tr("Ta flamme"), sub = tr("Couleur, silhouette, visage et tenue"), icon = Icon.Palette, onClick = { go(Page.Look) })
             Item("Sparks", sub = tr("Ta saison, tes défis et ce qui en rapporte"), icon = Icon.Diamond, onClick = { go(Page.Sparks) })
         }
@@ -141,6 +143,10 @@ private fun Menu(state: State, go: (Page) -> Unit) {
     if (naming) Prompt(tr("Ton pseudo"), a.nickname, tr("Enregistrer"), 32, { naming = false }) { name ->
         store.patch { put("nickname", name) }
         if (state.online && state.server?.may(Right.NICKNAME) == true) store.send("SetNickname") { put("nickname", name) }
+    }
+    if (twitching) Prompt(tr("Ta chaîne Twitch"), a.twitch ?: "", tr("Enregistrer"), 80, { twitching = false }, tr("Son nom ou son adresse. Vide : aucune chaîne."), empty = true, hint = "twitch.tv/…") { text ->
+        val channel = com.zogmate.model.twitchChannel(text)
+        if (channel == null && text.isNotEmpty()) store.toast(tr("Ce n'est pas un nom de chaîne Twitch."), error = true) else store.setTwitch(channel ?: "")
     }
     if (telling) Prompt(tr("À propos de toi"), a.about, tr("Enregistrer"), 190, { telling = false }, tr("Quelques mots que les autres verront"), empty = true, lines = 4) { store.about(it) }
 }
@@ -214,7 +220,7 @@ private fun AlertSettings(state: State) {
     Section(tr("Notifications")) {
         val kinds = listOf(
             "private" to tr("Messages privés"), "mention" to tr("Quand on te tague"), "message" to tr("Messages de ton canal"),
-            "poke" to tr("Pokes"), "request" to tr("Demandes d'ami"), "join" to tr("Arrivées dans ton canal"), "leave" to tr("Départs de ton canal"), "share" to tr("Partages d'écran"),
+            "live" to tr("Directs sur Twitch"), "poke" to tr("Pokes"), "request" to tr("Demandes d'ami"), "join" to tr("Arrivées dans ton canal"), "leave" to tr("Départs de ton canal"), "share" to tr("Partages d'écran"),
         )
         for ((kind, name) in kinds) Toggle(name, a.alertChoices[kind] ?: (kind !in QUIET)) { on ->
             store.patch { put("alert_choices", json.encodeToJsonElement(a.alertChoices + (kind to on))) }

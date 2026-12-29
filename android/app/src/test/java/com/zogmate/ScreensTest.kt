@@ -740,4 +740,39 @@ class ScreensTest {
         settle()
         assertEquals("4", engine.sent("MoveChannel").single().jsonObject["before"].text())
     }
+
+    @Test
+    fun shares() {
+        show()
+        rule.runOnIdle {
+            store.party()
+            store.says("""{"ShareReaches":{"open":[{"sharer":40,"nickname":"Inconnu","identity":"zz"},{"sharer":5,"nickname":"Zoé","identity":"${id(4)}"}],"narrow":[]}}""")
+            store.says("""{"Viewers":{"sharer":5,"viewers":[1,2,3]}}""")
+            store.says("""{"Twitch":[{"identity":"${id(2)}","channel":"max_joue"}]}""")
+            store.says("""{"TwitchLive":["max_joue"]}""")
+        }
+        settle()
+        picture("121-partages")
+        rule.runOnIdle { store.look(5) }
+        settle()
+        rule.onNodeWithContentDescription("Regarder aussi Inconnu, à côté").performClick()
+        settle()
+        assertEquals(listOf(40L), store.now.beside)
+        picture("122-deux-partages")
+        rule.onNodeWithContentDescription("Voir qui regarde", useUnmergedTree = true)
+        rule.runOnIdle { store.look(40) }
+        assertEquals(40L to listOf(5L), store.now.watching to store.now.beside)
+        rule.runOnIdle { store.says("""{"ShareReaches":{"open":[],"narrow":[]}}""") }
+        assertEquals(5L to emptyList<Long>(), store.now.watching to store.now.beside)
+        rule.runOnIdle { store.look(null) }
+        settle()
+        rule.onNodeWithContentDescription("Partager").performClick()
+        settle()
+        picture("123-partager")
+        tap("Mon canal")
+        rule.runOnIdle { store.show(com.zogmate.app.Show.Front) }
+        assertEquals("Channel", engine.asked.toList().last { it.first == "share" }.second.jsonObject["reach"]!!.jsonArray[0].text())
+        rule.runOnIdle { store.says("""{"Viewers":{"sharer":1,"viewers":[2]}}""") }
+        settle()
+    }
 }

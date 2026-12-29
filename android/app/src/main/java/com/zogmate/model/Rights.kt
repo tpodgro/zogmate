@@ -113,8 +113,54 @@ fun Server.bannedFrom(channel: Long): Boolean {
     return !isAdmin && !a.admins.has(identity) && a.banned.has(identity)
 }
 
+/** Un partage montré à tout le serveur, ou gardé pour son canal (protocole 40). */
+fun Server.showsAll(id: Long) = openShares.any { it.sharer == id }
+fun Server.showsHere(id: Long) = id in narrowShares
+
 /** Puis-je regarder ce partage ? Le serveur a le dernier mot. */
-fun Server.mayWatch(p: Person) = p.id != me && mayIn(p.channel, Right.WATCH)
+fun Server.mayWatch(p: Person): Boolean {
+    if (p.id == me) return false
+    val near = p.channel == myChannel
+    if (showsAll(p.id) && !near) return may(Right.WATCH)
+    if (!mayIn(p.channel, Right.WATCH)) return false
+    if (near || showsAll(p.id)) return true
+    if (showsHere(p.id)) return false
+    // D'un autre canal, il faut avoir de quoi y entrer.
+    val c = channels[p.channel] ?: return false
+    return listening[me] == p.channel || (!lockedOut(p.channel) && !needsPassword(c))
+}
+
+/** Qui partage, même depuis un canal que je ne vois pas. */
+fun Server.sharer(id: Long): Person? = people[id]?.takeIf { it.sharing }
+    ?: openShares.find { it.sharer == id && id != me && id !in people }?.let { Person(it.sharer, it.nickname, sharing = true, identity = it.identity) }
+
+/** Les partages montrés à tous depuis un canal que je ne vois pas. */
+val Server.unseenShares: List<Person> get() = if (!may(Right.WATCH)) emptyList() else openShares.filter { it.sharer !in people }.mapNotNull { sharer(it.sharer) }
+
+/** Tous ceux que je peux regarder : mon canal d'abord. */
+val Server.sharers: List<Person> get() = people.values.filter { it.sharing && mayWatch(it) }.sortedBy { it.channel != myChannel } + unseenShares
+
+/** Privé, verrouillé ou protégé par un mot de passe, lui ou un canal privé autour. */
+fun Server.isClosed(id: Long): Boolean {
+    val c = channels[id] ?: return false
+    return c.hasPassword || lockOf(id) != null || generateSequence(c) { it.parent?.let(channels::get) }.take(20).any { it.id in hidden }
+}
+
+/** Ceux dont le partage emporte ma voix vers d'autres canaux. */
+val Server.carriers: List<Person> get() = inside(myChannel).filter { it.id != me && it.sharing && it.id in voicedShares && !showsHere(it.id) }
+
+/** Ceux qui regardent ce partage. */
+fun Server.audience(id: Long): List<Person> = viewers[id].orEmpty().mapNotNull { people[it] }.sortedBy { it.nickname.lowercase() }
+
+fun Server.twitchOf(p: Person) = twitch[p.identity] ?: ""
+fun Server.onTwitch(p: Person) = twitchOf(p).let { it.isNotEmpty() && it in twitchLive }
+
+/** Le nom d'une chaîne Twitch, seul ou dans une adresse. Rien si ce n'en est pas un. */
+fun twitchChannel(text: String): String? {
+    val name = text.trim().lowercase().replace(Regex("^https?://"), "").replace(Regex("^(www|m)\\."), "").removePrefix("twitch.tv/")
+        .split('/', '?', '#').first().removePrefix("@")
+    return name.takeIf { Regex("[a-z0-9_]{3,25}").matches(it) }
+}
 
 /** Je n'ai pas le droit d'y entrer, même avec un mot de passe. */
 fun Server.lockedOut(channel: Long): Boolean {

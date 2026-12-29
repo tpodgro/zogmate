@@ -77,6 +77,13 @@ data class Account(
     @SerialName("look_set") val lookSet: Boolean = false,
     val shape: Int = 0,
     val skin: List<Int> = emptyList(),
+    /** Ma chaîne Twitch. Rien : je n'en ai jamais parlé. */
+    val twitch: String? = null,
+    /** Mon partage : gardé pour mon canal, emportant ses voix, et la mienne même micro coupé. */
+    @SerialName("share_to_channel") val shareToChannel: Boolean = false,
+    @SerialName("share_voices") val shareVoices: Boolean = true,
+    @SerialName("stream_voice") val streamVoice: Boolean = true,
+    @SerialName("poke_limit") val pokeLimit: Int? = null,
     @SerialName("skin_set") val skinSet: Boolean = false,
     @SerialName("poke_style") val pokeStyle: Int = 0,
     @SerialName("share_hides_sparks") val shareHidesSparks: Boolean = false,
@@ -151,6 +158,8 @@ data class State(
     val whisperTo: Long? = null,
     /** Le partage que je regarde. */
     val watching: Long? = null,
+    /** Les autres partages posés à côté, trois au plus. */
+    val beside: List<Long> = emptyList(),
     val showing: Show? = null,
     /** Les réglages du serveur, tels qu'il les a donnés. */
     val setup: JsonObject? = null,
