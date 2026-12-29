@@ -1,0 +1,165 @@
+package com.zogmate.flame
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.graphics.Paint as RawPaint
+import android.graphics.Rect
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke as Line
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.unit.Dp
+import com.zogmate.model.Mood
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Le catalogue et la planche des outils, lus une seule fois et loin de l'écran. */
+object Closet {
+    var wardrobe by mutableStateOf<Wardrobe?>(null)
+        private set
+    internal var sheet: android.graphics.Bitmap? = null
+        private set
+
+    suspend fun load(context: Context) {
+        if (wardrobe != null) return
+        val made = withContext(Dispatchers.Default) {
+            sheet = context.assets.open("outils/repos.webp").use(BitmapFactory::decodeStream)
+            Wardrobe(context.assets.open("accessoires.json").bufferedReader().use { it.readText() })
+        }
+        wardrobe = made
+    }
+}
+
+private fun Int.solid() = Color(0xff000000 or toLong())
+
+private fun DrawScope.paint(part: Stroke) {
+    val tool = part.tool
+    if (tool != null) {
+        val sheet = Closet.sheet ?: return
+        val (x, y, w, h) = tool.sheet
+        val (a, b, _, d) = part.points
+        val m = Matrix().apply {
+            setValues(
+                floatArrayOf(
+                    ((b.x - a.x) / w).toFloat(), ((d.x - a.x) / h).toFloat(), a.x.toFloat(),
+                    ((b.y - a.y) / w).toFloat(), ((d.y - a.y) / h).toFloat(), a.y.toFloat(), 0f, 0f, 1f,
+                ),
+            )
+        }
+        drawIntoCanvas {
+            val c = it.nativeCanvas
+            c.save()
+            c.concat(m)
+            c.drawBitmap(
+                sheet, Rect(x.toInt(), y.toInt(), (x + w).toInt(), (y + h).toInt()),
+                Rect(0, 0, w.toInt(), h.toInt()), RawPaint(RawPaint.FILTER_BITMAP_FLAG),
+            )
+            c.restore()
+        }
+        return
+    }
+    val path = Path()
+    part.points.forEachIndexed { i, p ->
+        if (i == 0) path.moveTo(p.x.toFloat(), p.y.toFloat()) else path.lineTo(p.x.toFloat(), p.y.toFloat())
+    }
+    if (part.closed) path.close()
+    val color = part.color.solid().copy(alpha = part.alpha.toFloat().coerceIn(0f, 1f))
+    if (part.width > 0) {
+        drawPath(path, color, style = Line(part.width.toFloat(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    } else {
+        drawPath(path, color)
+    }
+}
+
+/** Peint une flamme dans le repère de 400 de côté. */
+fun DrawScope.drawFlame(form: Form, color: Int, mood: Mood, now: Now, gaze: P = P(0.0, 0.0), blink: Boolean = false) {
+    skinParts(form, Depth.Behind, mood, now, color, gaze, blink).forEach { paint(it) }
+    val body = Path()
+    for (c in flameCurves(form, now)) {
+        body.moveTo(c.from.x.toFloat(), c.from.y.toFloat())
+        for ((a, b, p) in c.steps) {
+            body.cubicTo(a.x.toFloat(), a.y.toFloat(), b.x.toFloat(), b.y.toFloat(), p.x.toFloat(), p.y.toFloat())
+        }
+        body.close()
+    }
+    if (form.wears("matiere") > 0) {
+        val stops = listOf(30, 80, 130, 180, 215, 250, 290, 330, 368)
+            .map { (it - 30) / 338f to form.colorAt(color, it.toDouble()).solid() }.toTypedArray()
+        drawPath(body, Brush.linearGradient(*stops, start = Offset(0f, 30f), end = Offset(0f, 368f)))
+    } else {
+        drawPath(body, color.solid())
+    }
+    skinParts(form, Depth.Under, mood, now, color, gaze, blink).forEach { paint(it) }
+    flameFace(form, mood, now, gaze, blink).forEach { paint(it) }
+    skinParts(form, Depth.Over, mood, now, color, gaze, blink).forEach { paint(it) }
+    snores(now).forEach { paint(it) }
+}
+
+/**
+ * La flamme de quelqu'un. Seule la voix l'anime (charte : c'est la seule animation
+ * continue) ; `level` donne sa force.
+ */
+@Composable
+fun FlameView(
+    key: String,
+    color: Int,
+    size: Dp,
+    modifier: Modifier = Modifier,
+    shape: Int = 0,
+    skin: List<Int> = emptyList(),
+    mood: Mood = Mood.Calm,
+    level: (() -> Float)? = null,
+) {
+    val closet = Closet.wardrobe.takeIf { skin.isNotEmpty() }
+    val form = remember(key, shape, skin, closet) { flameForm(key, shape, skin, closet) }
+    var time by remember { mutableDoubleStateOf(0.0) }
+    var voice by remember { mutableDoubleStateOf(0.0) }
+    val talks = mood == Mood.Talking && level != null
+    LaunchedEffect(talks) {
+        if (!talks) {
+            time = 0.0
+            voice = 0.0
+            return@LaunchedEffect
+        }
+        val start = withFrameNanos { it }
+        var last = start
+        while (true) withFrameNanos {
+            val dt = (it - last) / 1e9
+            last = it
+            time = (it - start) / 1e9
+            voice += ((level?.invoke()?.toDouble() ?: 0.0) - voice) * (1 - Math.exp(-dt * 14))
+        }
+    }
+    val pose = when (mood) {
+        Mood.Mute -> Pose.MUTE
+        Mood.Deaf -> Pose.DEAF
+        Mood.Away -> Pose.AWAY
+        else -> Pose.CALM
+    }
+    Canvas(modifier.size(size)) {
+        val k = this.size.minDimension / 360f
+        scale(k, k, Offset.Zero) {
+            translate(-20f, -4f) { drawFlame(form, color, mood, Now(time, voice, pose)) }
+        }
+    }
+}

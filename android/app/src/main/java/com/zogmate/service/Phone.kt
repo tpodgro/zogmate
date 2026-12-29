@@ -1,0 +1,187 @@
+package com.zogmate.service
+
+import android.Manifest
+import android.app.Activity
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
+import androidx.core.content.ContextCompat
+import com.zogmate.App
+import com.zogmate.MainActivity
+import com.zogmate.R
+import com.zogmate.app.Local
+import com.zogmate.app.Phase
+import com.zogmate.app.Shell
+import com.zogmate.app.Store
+import com.zogmate.model.Effect
+import com.zogmate.model.tr
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+fun Context.granted(permission: String) =
+    ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+const val VOICE_NOTE = 1
+private const val VOICE = "vocal"
+private const val TALK = "messages"
+private const val FRIENDS = "amis"
+private const val PRESENCE = "presence"
+
+/** Le téléphone autour de l'app : service du vocal, notifications, écran devant ou non. */
+class Phone(private val app: App) : Shell {
+    private val notes = NotificationManagerCompat.from(app)
+    private var shown = 0
+    override val visible get() = shown > 0
+
+    init {
+        channels()
+        app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityStarted(activity: Activity) {
+                shown++
+                app.store.looked()
+                app.store.retryNow()
+            }
+
+            override fun onActivityStopped(activity: Activity) {
+                shown--
+            }
+
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+    }
+
+    private fun channels() {
+        if (Build.VERSION.SDK_INT < 26) return
+        fun channel(id: String, name: String, importance: Int, silent: Boolean = false) =
+            NotificationChannel(id, name, importance).apply {
+                if (silent) setSound(null, null)
+                if (id == VOICE) setShowBadge(false)
+            }
+        // En vocal, l'app joue déjà ses propres sons : ces notifications n'en ajoutent pas.
+        app.getSystemService(NotificationManager::class.java).createNotificationChannels(
+            listOf(
+                channel(VOICE, tr("Vocal en cours"), NotificationManager.IMPORTANCE_LOW, silent = true),
+                channel(TALK, tr("Messages et tags"), NotificationManager.IMPORTANCE_HIGH, silent = true),
+                channel(FRIENDS, tr("Demandes d'ami"), NotificationManager.IMPORTANCE_DEFAULT),
+                channel(PRESENCE, tr("Arrivées, départs et partages"), NotificationManager.IMPORTANCE_LOW, silent = true),
+            ),
+        )
+    }
+
+    /** La notification du vocal suit l'état du micro, du canal et de la connexion. */
+    fun watch(store: Store) {
+        store.scope.launch {
+            combine(store.state, Local.prefs) { s, _ -> s }
+                .map { listOf(it.phase, it.server?.name, it.server?.let { v -> v.channels[v.myChannel]?.name }, it.micCut, it.soundCut) }
+                .distinctUntilChanged().collect {
+                    if (store.now.phase != Phase.Off) post(VOICE_NOTE, voiceNote())
+                }
+        }
+    }
+
+    override fun connected() {
+        app.sound.enter()
+        val intent = Intent(app, VoiceService::class.java)
+        // Interdit depuis l'arrière-plan : on se connecte toujours depuis l'écran, sauf une reprise.
+        runCatching { ContextCompat.startForegroundService(app, intent) }
+    }
+
+    override fun left() {
+        app.sound.exit()
+        app.stopService(Intent(app, VoiceService::class.java))
+        notes.cancel(VOICE_NOTE)
+    }
+
+    private fun open(chat: String?): PendingIntent {
+        val intent = Intent(app, MainActivity::class.java).setAction("chat.${chat ?: ""}")
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        chat?.let { intent.putExtra("chat", it) }
+        return PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun act(action: String): PendingIntent = PendingIntent.getService(
+        app, action.hashCode(), Intent(app, VoiceService::class.java).setAction(action),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    fun voiceNote() = app.store.now.let { s ->
+        val server = s.server
+        val place = server?.channels?.get(server.myChannel)?.name
+        val text = when (s.phase) {
+            Phase.Waiting -> tr("Connexion perdue. On réessaie tout seul.")
+            Phase.Connecting -> tr("Connexion…")
+            else -> server?.name ?: ""
+        }
+        NotificationCompat.Builder(app, VOICE)
+            .setSmallIcon(R.drawable.flamme)
+            .setColor(0xffff502b.toInt())
+            .setContentTitle(place?.takeIf { s.phase == Phase.Online } ?: "Zogmate")
+            .setContentText(text)
+            .setContentIntent(open(null))
+            .setOngoing(true).setSilent(true).setOnlyAlertOnce(true).setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(0, if (s.micCut) tr("Rendre le micro") else tr("Couper le micro"), act(VoiceService.MIC))
+            .addAction(0, if (s.soundCut) tr("Rendre le son") else tr("Couper le son"), act(VoiceService.SOUND))
+            .addAction(0, tr("Quitter"), act(VoiceService.LEAVE))
+            .build()
+    }
+
+    fun post(id: Int, note: android.app.Notification) {
+        if (Build.VERSION.SDK_INT >= 33 && !app.granted(Manifest.permission.POST_NOTIFICATIONS)) return
+        runCatching { notes.notify(id, note) }
+    }
+
+    private fun idOf(key: String) = 100 + (key.hashCode() and 0xffffff)
+
+    override fun alert(effect: Effect.Alert) {
+        val key = effect.chat ?: effect.kind
+        if (visible && (effect.chat == null || app.store.now.chat == effect.chat)) return
+        val channel = when (effect.kind) {
+            "message", "private", "mention", "poke", "micblocked", "micfreed" -> TALK
+            "request", "accepted" -> FRIENDS
+            else -> PRESENCE
+        }
+        // Dans l'app, seules les paroles qu'on ne voit pas s'annoncent.
+        if (visible && channel != TALK) return
+        val hidden = !Local.prefs.value.preview && channel == TALK
+        val note = NotificationCompat.Builder(app, channel)
+            .setSmallIcon(R.drawable.flamme)
+            .setColor(0xffff502b.toInt())
+            .setContentTitle(if (hidden) "Zogmate" else effect.title)
+            .setContentText(if (hidden) tr("Nouveau message") else effect.text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(if (hidden) tr("Nouveau message") else effect.text))
+            .setContentIntent(open(effect.chat))
+            .setAutoCancel(true)
+            .setGroup(channel)
+            .setCategory(if (channel == TALK) NotificationCompat.CATEGORY_MESSAGE else NotificationCompat.CATEGORY_SOCIAL)
+            .setPriority(if (channel == TALK) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_LOW)
+        if (Local.prefs.value.vibrate && channel == TALK) note.setVibrate(longArrayOf(0, 60))
+        if (effect.chat != null && channel == TALK && effect.kind != "poke") {
+            val reply = RemoteInput.Builder("text").setLabel(tr("Répondre")).build()
+            val intent = Intent(app, VoiceService::class.java).setAction(VoiceService.REPLY + key).putExtra("chat", key)
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
+            val pending = PendingIntent.getService(app, idOf(key), intent, flags)
+            note.addAction(NotificationCompat.Action.Builder(0, tr("Répondre"), pending).addRemoteInput(reply).build())
+        }
+        post(idOf(key), note.build())
+    }
+
+    override fun read(chat: String) = notes.cancel(idOf(chat))
+}

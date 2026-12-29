@@ -1,0 +1,8 @@
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="." />
+        <exclude domain="sharedpref" path="." />
+    </cloud-backup>
+    <!-- D'un téléphone à l'autre, sur le même compte : tout suit. -->
+    <device-transfer />
+</data-extraction-rules>

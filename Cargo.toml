@@ -43,3 +43,9 @@ unsafe-libopus = { path = "vendor/unsafe-libopus" }
 # Copie corrigée : l'originale ferme l'application dès que Windows refuse une
 # image, par exemple quand un jeu change la définition de l'écran.
 eframe = { path = "vendor/eframe" }
+
+# Le cœur de l'app Android : petit avant tout, mais la voix se calcule à temps même
+# sur un vieux téléphone.
+[profile.mobile]
+inherits = "release"
+opt-level = 3

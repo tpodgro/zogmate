@@ -1,0 +1,36 @@
+package com.zogmate.app
+
+import android.content.Context
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** Ce qui ne regarde que ce téléphone. */
+data class Prefs(
+    /** `auto`, `sombre` ou `clair`. */
+    val theme: String = "auto",
+    /** Le contenu des messages se lit dans les notifications. */
+    val preview: Boolean = true,
+    val awake: Boolean = false,
+    val vibrate: Boolean = true,
+    val batteryTold: Boolean = false,
+)
+
+object Local {
+    private lateinit var file: SharedPreferences
+    val prefs = MutableStateFlow(Prefs())
+
+    fun open(context: Context) {
+        file = context.getSharedPreferences("telephone", Context.MODE_PRIVATE)
+        prefs.value = Prefs(
+            file.getString("theme", "auto") ?: "auto", file.getBoolean("preview", true), file.getBoolean("awake", false),
+            file.getBoolean("vibrate", true), file.getBoolean("batteryTold", false),
+        )
+    }
+
+    fun set(change: (Prefs) -> Prefs) {
+        val p = change(prefs.value)
+        prefs.value = p
+        file.edit().putString("theme", p.theme).putBoolean("preview", p.preview).putBoolean("awake", p.awake)
+            .putBoolean("vibrate", p.vibrate).putBoolean("batteryTold", p.batteryTold).apply()
+    }
+}

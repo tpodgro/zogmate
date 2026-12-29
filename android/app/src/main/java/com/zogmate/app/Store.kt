@@ -1,0 +1,1050 @@
+package com.zogmate.app
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.zogmate.core.CoreException
+import com.zogmate.core.Engine
+import com.zogmate.core.call
+import com.zogmate.core.json
+import com.zogmate.model.*
+import com.zogmate.model.Target
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import java.io.File
+import java.security.MessageDigest
+
+/** Ce qui ne s'annonce pas tant qu'on ne l'a pas demandé. */
+val QUIET = setOf("join", "leave", "shareend", "message")
+
+/** Attente avant chaque nouvel essai, en secondes. */
+private val WAITS = longArrayOf(1, 2, 4, 8, 15, 30)
+private const val GIVE_UP = 15 * 60_000L
+
+/** Ce que le téléphone fait pour l'app : service, notifications. Rien dans les essais. */
+interface Shell {
+    fun connected() {}
+    fun left() {}
+    fun alert(effect: Effect.Alert) {}
+    fun read(chat: String) {}
+
+    /** L'écran de l'app est-il devant moi ? */
+    val visible: Boolean get() = true
+}
+
+/**
+ * Tout l'état de l'app et tout ce qu'on peut y faire. On n'y touche que du fil de
+ * l'écran ; le cœur travaille sur le sien, dans l'ordre des demandes.
+ */
+class Store(private val engine: Engine, val shell: Shell, private val files: File) {
+    private val own = MutableStateFlow(State())
+    val state: StateFlow<State> = own.asStateFlow()
+    val now get() = own.value
+
+    private val ownVoices = MutableStateFlow(Voices())
+    val voices: StateFlow<Voices> = ownVoices.asStateFlow()
+
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val line = Dispatchers.IO.limitedParallelism(1)
+    private val main = Handler(Looper.getMainLooper())
+
+    /** Ce que dit encore une connexion quittée est à jeter. */
+    private var dead = 0L
+    private var seen = 0L
+    private var retrying: Job? = null
+    private var syncing: Job? = null
+    private var toasts = 0L
+
+    /** Mots de passe de canaux donnés pendant cette visite. */
+    private val keys = mutableMapOf<Long, String>()
+    private var lastKey: Ask.ChannelKey? = null
+    private var password: String? = null
+    private var wantedMessage: Long? = null
+
+    private inline fun set(change: (State) -> State) = own.update(change)
+    private fun server(change: (Server) -> Server) = set { s -> s.copy(server = s.server?.let(change)) }
+
+    // --- Le cœur ----------------------------------------------------------------------------
+
+    /** Une demande au cœur, sans attendre. Les erreurs vont au journal. */
+    private fun tell(name: String, args: JsonElement = JsonObject(emptyMap())) {
+        scope.launch(line) {
+            runCatching { engine.call(name, args) }.onFailure { Log.w("Zogmate", "$name : ${it.message}") }
+        }
+    }
+
+    private inline fun tell(name: String, args: JsonObjectBuilder.() -> Unit) = tell(name, buildJsonObject(args))
+
+    /** Une demande dont on attend la réponse ; `null` si elle a échoué, et la raison est affichée. */
+    private suspend fun ask(name: String, args: JsonObjectBuilder.() -> Unit = {}): JsonElement? = try {
+        val given = buildJsonObject(args)
+        withContext(Dispatchers.IO) { engine.call(name, given) }
+    } catch (e: CoreException) {
+        toast(tr(e.message ?: "").replaceFirstChar { it.uppercase() }, error = true)
+        null
+    }
+
+    private suspend fun quietly(name: String, args: JsonObjectBuilder.() -> Unit = {}): JsonElement? {
+        val given = buildJsonObject(args)
+        return withContext(Dispatchers.IO) { runCatching { engine.call(name, given) }.getOrNull() }
+    }
+
+    fun send(kind: String, args: JsonObjectBuilder.() -> Unit) = sendRaw(kind, buildJsonObject(args))
+    fun sendRaw(kind: String, value: JsonElement) = tell("send", JsonObject(mapOf(kind to value)))
+
+    fun started() {
+        val me = engine.call("identity").jsonObject
+        val account = read(engine.call("account"))
+        set {
+            it.copy(
+                ready = true, account = account,
+                me = Me(me["tag"].text() ?: "", me["code"].text() ?: "", me["identity"].text() ?: "", me["version"].text() ?: ""),
+            )
+        }
+        Lang.choose(account.language)
+        tuneAll()
+        postman()
+        sync()
+        scope.launch { checkUpdate() }
+    }
+
+    /** Fait ceci dès que le cœur a démarré. */
+    suspend fun whenReady(then: () -> Unit) {
+        state.first { it.ready }
+        then()
+    }
+
+    fun failed(why: String) = set { it.copy(failure = why) }
+
+    /** Appelé par le cœur, de n'importe quel fil. */
+    fun onEvent(text: String) {
+        val e = json.parseToJsonElement(text).jsonObject
+        main.post { handle(e) }
+    }
+
+    fun handle(e: JsonObject) {
+        e["link"].long()?.let {
+            if (it <= dead) return
+            seen = maxOf(seen, it)
+        }
+        when (e["on"].text()) {
+            "connected" -> server { it.copy(fingerprint = e["fingerprint"].text() ?: "") }
+            "server" -> e["msg"]?.let(::received)
+            "voices" -> ownVoices.value = Voices(
+                (e["speaking"] as? JsonArray).orEmpty().mapNotNull { it.long() }.toSet(),
+                (e["whisperers"] as? JsonArray).orEmpty().mapNotNull { it.long() }.toSet(),
+                e["me"].flag(), e["whispering"].flag(),
+            )
+            "cut" -> set { it.copy(micCut = e["mic"].flag(), soundCut = e["sound"].flag()) }
+            "audio_error" -> toast(tr("Audio indisponible : {}", e["error"].text()), error = true)
+            "transfer" -> {
+                val t = Transfer(
+                    e["id"].text() ?: "", e["name"].text() ?: "", e["done"].long() ?: 0,
+                    e["total"].long() ?: 0, e["upload"].flag(),
+                )
+                set { s ->
+                    val known = s.transfers.any { it.id == t.id }
+                    s.copy(transfers = if (known) s.transfers.map { if (it.id == t.id) t else it } else s.transfers + t)
+                }
+            }
+            "upload_done" -> endTransfer(e["id"].text())
+            "download_done" -> {
+                endTransfer(e["id"].text())
+                val id = (e["file"] as? JsonObject)?.get("id").text() ?: return
+                set { it.copy(downloaded = it.downloaded + (id to (e["path"].text() ?: ""))) }
+                saved(id, (e["file"] as JsonObject)["name"].text() ?: "", e["path"].text() ?: return)
+            }
+            "transfer_failed" -> {
+                endTransfer(e["id"].text())
+                wanted.remove(e["id"].text())
+                toast(tr("Transfert de « {} » impossible : {}", e["name"].text(), e["error"].said()), error = true)
+            }
+            "deposited" -> deposited(e)
+            "disconnected" -> dropped(e["reason"].text() ?: "", e["lost"].flag(), e["changed"].flag())
+            "friend_found" -> found(e)
+            "friend_letter" -> letter(e)
+        }
+    }
+
+    private fun endTransfer(id: String?) = set { s -> s.copy(transfers = s.transfers.filter { it.id != id }) }
+
+    // --- Réglages ---------------------------------------------------------------------------
+
+    private fun read(doc: JsonElement): Account = json.decodeFromJsonElement(doc)
+
+    /** Change le compte, ici tout de suite et dans le fichier ensuite. */
+    fun patch(changes: JsonObjectBuilder.() -> Unit) {
+        val given = buildJsonObject(changes)
+        val merged = json.encodeToJsonElement(now.account).jsonObject + given.mapValues { it.value }
+        val account = read(JsonObject(merged))
+        set { it.copy(account = account) }
+        tell("patch", given)
+        if (given.keys.any { it in VOICE }) tuneAll()
+        if ("language" in given) Lang.choose(account.language)
+        if (given.keys.any { it in POST }) postman()
+        syncSoon()
+    }
+
+    private inline fun <reified T> JsonObjectBuilder.keep(key: String, value: T) = put(key, json.encodeToJsonElement(value))
+
+    fun saveServers(list: List<Bookmark>) = patch { keep("servers", list) }
+    private fun saveFriends(list: List<Friend>) = patch { keep("friends", list) }
+
+    private fun syncSoon() {
+        if (!now.account.syncDevices) return
+        syncing?.cancel()
+        syncing = scope.launch {
+            delay(3000)
+            sync()
+        }
+    }
+
+    /** Prend ce qui a changé sur mes autres appareils, ou leur donne ce qui a changé ici. */
+    fun sync() {
+        if (!now.account.syncDevices) return
+        scope.launch {
+            val doc = quietly("sync")
+            if (doc is JsonObject) adopt(doc)
+        }
+    }
+
+    private fun adopt(doc: JsonElement) {
+        val account = read(doc)
+        set { it.copy(account = account) }
+        Lang.choose(account.language)
+        tuneAll()
+        postman()
+        presentMyself()
+    }
+
+    /** Reprend le compte d'un autre appareil. Vrai si c'est fait. */
+    suspend fun claim(code: String): Boolean {
+        val doc = ask("claim") { put("code", code.trim()) } ?: return false
+        return installed(doc)
+    }
+
+    suspend fun import(path: String, password: String): Boolean {
+        val doc = ask("import") { put("path", path); put("password", password) } ?: return false
+        return installed(doc)
+    }
+
+    private suspend fun installed(doc: JsonElement): Boolean {
+        val me = quietly("identity")?.jsonObject ?: return false
+        set {
+            it.copy(me = it.me.copy(tag = me["tag"].text() ?: "", code = me["code"].text() ?: "", identity = me["identity"].text() ?: ""))
+        }
+        adopt(doc)
+        patch { put("sync_devices", true) }
+        return true
+    }
+
+    suspend fun offer(): String? {
+        val code = ask("offer").text() ?: return null
+        if (!now.account.syncDevices) patch { put("sync_devices", true) }
+        return code
+    }
+
+    fun withdraw(code: String) = tell("withdraw") { put("code", code) }
+    suspend fun export(path: String, password: String): Boolean =
+        ask("export") { put("path", path); put("password", password) } != null
+
+    /** Donne au moteur tous les réglages de la voix. */
+    private fun tuneAll() {
+        val a = now.account
+        tell("tune") {
+            put("mode", a.mode); put("vad_db", a.vadDb); put("gate", a.gate); put("mic_gain", a.micGain)
+            put("denoise", if (a.denoise) a.denoiseLevel else 0)
+            put("ease", true); put("low_cut", a.lowCut); put("clarity", a.clarity); put("typing", a.typing)
+            // L'écho est retiré par le téléphone, qui connaît son haut-parleur ; le nôtre complète.
+            put("echo", a.echo)
+            put("volume", a.volume); put("voice_volume", a.voiceVolume); put("even_voices", a.evenVoices)
+            put("sound_volume", if (a.sounds) a.soundVolume else 0f)
+            put("notices", json.encodeToJsonElement(a.notices))
+            put("spoken", buildJsonObject {
+                put("on", a.soundVoice); put("voice", a.soundSpeaker); put("english", Lang.english)
+            })
+            put("quiet_deaf", a.quietDeaf)
+        }
+    }
+
+    // --- Connexion --------------------------------------------------------------------------
+
+    fun connect(address: String, key: String? = null, message: Long? = null) {
+        val clean = address.trim()
+        if (clean.isEmpty()) return
+        val current = now
+        wantedMessage = message
+        if (current.online && sameServer(current.address, clean)) {
+            message?.let(::find)
+            return
+        }
+        retrying?.cancel()
+        keys.clear()
+        val known = current.account.servers.find { sameServer(it.address, clean) }
+        password = key ?: known?.password
+        set {
+            it.copy(
+                phase = Phase.Connecting, address = known?.address ?: clean, retry = null, ended = "", chat = null,
+                server = Server(address = known?.address ?: clean), ask = null, transfers = emptyList(), whisperTo = null,
+            )
+        }
+        shell.connected()
+        open()
+    }
+
+    private fun open() {
+        val s = now
+        val given = buildJsonObject {
+            put("server", s.address); put("nickname", s.account.nickname.trim())
+            password?.let { put("password", it) }
+            put("bitrate", s.account.bitrate)
+        }
+        dead = seen
+        scope.launch(line) {
+            val link = runCatching { engine.call("connect", given).long() ?: 0 }
+            withContext(Dispatchers.Main) {
+                link.onSuccess { seen = maxOf(seen, it) }
+                link.onFailure { dropped(it.message ?: "", lost = false, changed = false) }
+            }
+        }
+    }
+
+    fun leave(reason: String = "", sound: String = "disconnect") {
+        retrying?.cancel()
+        dead = seen
+        val was = now.phase != Phase.Off
+        set {
+            it.copy(
+                phase = Phase.Off, server = null, retry = null, chat = null, ended = reason, transfers = emptyList(),
+                whisperTo = null, noMic = false, ask = null,
+            )
+        }
+        ownVoices.value = Voices()
+        tell("disconnect") { put("sound", sound) }
+        if (was) shell.left()
+    }
+
+    private fun dropped(reason: String, lost: Boolean, changed: Boolean) {
+        val s = now
+        if (s.phase == Phase.Off) return
+        if (changed) {
+            leave("")
+            set { it.copy(ask = Ask.Changed(s.address)) }
+            return
+        }
+        val resuming = s.retry != null
+        if (!resuming && !(lost && s.phase == Phase.Online)) {
+            val said = tr(reason).replaceFirstChar { it.uppercase() }
+            if (reason.contains("mot de passe", ignoreCase = true)) {
+                leave("")
+                set { it.copy(ask = Ask.ServerKey(s.address, wrong = password != null)) }
+            } else {
+                leave(said.ifEmpty { tr("Connexion impossible.") })
+            }
+            return
+        }
+        val since = s.retry?.since ?: System.currentTimeMillis()
+        if (System.currentTimeMillis() - since > GIVE_UP) {
+            leave(tr("Le serveur ne répond plus."), "lost")
+            return
+        }
+        val attempt = (s.retry?.attempt ?: -1) + 1
+        val wait = WAITS[attempt.coerceAtMost(WAITS.lastIndex)] * 1000
+        val channel = s.retry?.channel ?: s.server?.let { it.channels[it.myChannel]?.name }
+        if (!resuming) tell("play") { put("sound", "lost") }
+        set {
+            it.copy(phase = Phase.Waiting, retry = Retry(attempt, since, System.currentTimeMillis() + wait, channel))
+        }
+        ownVoices.value = Voices()
+        retrying?.cancel()
+        retrying = scope.launch {
+            delay(wait)
+            again()
+        }
+    }
+
+    private fun again() {
+        if (now.phase != Phase.Waiting) return
+        set { it.copy(phase = Phase.Connecting) }
+        open()
+    }
+
+    /** Le réseau est revenu, ou on touche « Réessayer ». */
+    fun retryNow() {
+        if (now.phase != Phase.Waiting) return
+        retrying?.cancel()
+        again()
+    }
+
+    private fun received(msg: JsonElement) {
+        val before = now.server ?: return
+        val first = msg is JsonObject && "Welcome" in msg
+        if (msg is JsonObject && "Rejected" in msg) {
+            val reason = (msg["Rejected"] as? JsonObject)?.get("reason").text() ?: ""
+            // Mon ancienne place n'est pas encore libre : on repassera.
+            val busy = now.retry != null && Regex("serveur plein|trop de connexions").containsMatchIn(reason)
+            dead = seen
+            dropped(reason, lost = busy, changed = false)
+            return
+        }
+        val a = now.account
+        val watching = Watching(
+            chat = now.chat.takeIf { shell.visible }, friends = a.friends.mapTo(HashSet()) { it.identity },
+            pokes = a.acceptPokes,
+        )
+        val (server, effects) = Reducer(before, watching).run(msg)
+        set { it.copy(server = server) }
+        if (first) welcomed(before.me != 0L)
+        else after(before, server)
+        effects.forEach(::act)
+    }
+
+    private fun welcomed(back: Boolean) {
+        val s = now.server ?: return
+        val rulesDue = !back && s.rules.isNotBlank() && now.account.acceptedRules[s.fingerprint] != sha(s.rules)
+        val resumed = now.retry
+        set { it.copy(phase = Phase.Online, retry = null, server = s.copy(held = rulesDue || (back && s.held))) }
+        tell("tune") { put("held", now.server?.held == true); put("silenced", false) }
+        // Mon micro et mon son restent comme je les avais laissés.
+        tell("cut")
+        if (!now.account.acceptPokes) send("SetPrefs") { put("accept_pokes", false) }
+        s.people.values.forEach(::tunePerson)
+        remember(s)
+        if (resumed != null) {
+            s.opened.forEach { id -> read(id, true) }
+            val place = s.channels.values.find { it.name == resumed.channel }
+            if (place != null && place.id != s.myChannel) enter(place.id, keys[place.id])
+            tell("play") { put("sound", "back") }
+            toast(tr("Connexion rétablie."))
+        } else {
+            tell("play") { put("sound", "connect") }
+        }
+        wantedMessage?.let(::find)
+        wantedMessage = null
+    }
+
+    /** Garde ce serveur dans ma liste, avec son nom et son image du moment. */
+    private fun remember(s: Server) {
+        val list = now.account.servers
+        val old = list.find { sameServer(it.address, s.address) }
+        val new = (old ?: Bookmark(s.address)).copy(name = s.name, password = password ?: old?.password)
+        val next = if (old == null) list + new else list.map { if (it == old) new else it }
+        patch {
+            if (next != list) keep("servers", next)
+            if (now.account.lastServer != s.address) put("last_server", s.address)
+        }
+    }
+
+    /** Ce que le moteur du son doit savoir de ce qui vient de changer. */
+    private fun after(old: Server, new: Server) {
+        if (old.people !== new.people) {
+            new.people.values.filter { old.people[it.id]?.identity != it.identity }.forEach(::tunePerson)
+        }
+        val quiet = { s: Server -> s.silences[s.myChannel]?.voice == true && !s.mayIn(s.myChannel, Right.NO_SILENCE) }
+        if (quiet(old) != quiet(new)) tell("tune") { put("silenced", quiet(new)) }
+        if (old.myChannel != new.myChannel && now.chat == old.here) openChat(new.here)
+        now.whisperTo?.let { if (it !in new.people) whisper(null) }
+    }
+
+    fun sha(text: String): String =
+        MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    fun acceptRules() {
+        val s = now.server ?: return
+        patch { keep("accepted_rules", now.account.acceptedRules + (s.fingerprint to sha(s.rules))) }
+        server { it.copy(held = false) }
+        tell("tune") { put("held", false) }
+        tell("cut")
+    }
+
+    fun refuseRules() = leave(tr("Tu as refusé le règlement."))
+
+    fun forgetServer(address: String) {
+        scope.launch {
+            ask("forget_server") { put("server", address) }
+            set { it.copy(ask = null) }
+            connect(address)
+        }
+    }
+
+    // --- Ce que les évènements demandent ------------------------------------------------------
+
+    private fun act(e: Effect) {
+        when (e) {
+            is Effect.Play -> tell("play") { put("sound", e.sound) }
+            is Effect.Toast -> toast(e.text, e.error)
+            is Effect.Alert -> if (now.account.alertChoices[e.kind] ?: (e.kind !in QUIET)) shell.alert(e)
+            Effect.WrongPassword -> lastKey?.let { k ->
+                keys.remove(k.channel)
+                set { it.copy(ask = k.copy(wrong = true)) }
+            }
+            is Effect.Seen -> seen(e.person)
+            is Effect.Befriend -> answerFriend(e.person.id, true)
+            is Effect.Friendship -> befriend(e.person)
+            is Effect.Found -> foundMessage(e.message)
+            is Effect.Rejected -> Unit
+            Effect.Described -> presentMyself()
+        }
+    }
+
+    /** Donne au serveur mon texte, ma couleur, ma silhouette et ma tenue, s'il ne les a pas. */
+    private fun presentMyself() {
+        val s = now.server?.takeIf { it.described } ?: return
+        val a = now.account
+        val me = s.identity
+        if (a.profileSet) {
+            val known = s.profiles[me]
+            if ((known?.about ?: "") != a.about) send("SetProfile") {
+                put("avatar", known?.avatar?.id); put("about", a.about)
+            }
+        }
+        if (a.lookSet) {
+            val color = a.look.badge ?: a.look.name
+            val known = s.looks[me]
+            if (known?.badge != color || known?.name != color || (known?.mark ?: "") != a.look.mark) {
+                send("SetLook") { put("name", color); put("badge", color); put("mark", a.look.mark) }
+            }
+        }
+        if (s.protocol >= 21 && a.shape != 0 && s.shapes[me] != a.shape) sendRaw("SetShape", JsonPrimitive(a.shape))
+        if (s.protocol >= 25 && a.skinSet && s.skins[me].orEmpty() != a.skin) sendRaw("SetSkin", json.encodeToJsonElement(a.skin))
+    }
+
+    fun toast(text: String, error: Boolean = false, action: Pair<String, () -> Unit>? = null) {
+        if (text.isBlank()) return
+        val t = Toast(++toasts, text, error, action)
+        set { s -> s.copy(toasts = (s.toasts.filter { it.text != text } + t).takeLast(3)) }
+        scope.launch {
+            delay(if (error || action != null) 6000 else 3500)
+            dismiss(t.id)
+        }
+    }
+
+    fun dismiss(id: Long) = set { s -> s.copy(toasts = s.toasts.filter { it.id != id }) }
+    fun ask(question: Ask?) = set { it.copy(ask = question) }
+
+    // --- Vocal ------------------------------------------------------------------------------
+
+    fun cutMic(on: Boolean = !now.micCut) = tell("cut") { put("mic", on) }
+    fun cutSound(on: Boolean = !now.soundCut) = tell("cut") { put("sound", on) }
+    fun talk(down: Boolean) = tell("tune") { put("ptt", down) }
+    fun noMic(on: Boolean) = set { it.copy(noMic = on) }
+    fun levels(): Map<Long, Float> = runCatching {
+        ((engine.call("levels") as JsonObject)["people"] as JsonArray).associate {
+            val (id, level) = it as JsonArray
+            (id.long() ?: 0) to ((level as JsonPrimitive).content.toFloatOrNull() ?: 0f)
+        }
+    }.getOrDefault(emptyMap())
+
+    fun micLevel(): Int = runCatching { (engine.call("levels") as JsonObject)["mic"].text()?.toInt() }.getOrNull() ?: -90
+
+    fun whisper(to: Long?) {
+        set { it.copy(whisperTo = to) }
+        tell("whisper") { put("client", to) }
+    }
+
+    /** 1 : normal, 0 : muet, jusqu'à 2. */
+    fun volume(p: Person, value: Float) {
+        val all = now.account.userVolumes
+        patch { keep("user_volumes", if (value == 1f) all - p.identity else all + (p.identity to value)) }
+        tunePerson(p)
+    }
+
+    fun block(p: Person, blocked: Blocked) {
+        val all = now.account.blocked
+        val none = !blocked.pokes && !blocked.whispers
+        patch { keep("blocked", if (none) all - p.identity else all + (p.identity to blocked.copy(name = p.nickname))) }
+        tunePerson(p)
+    }
+
+    private fun tunePerson(p: Person) {
+        val a = now.account
+        val b = a.blocked[p.identity]
+        tell("person") {
+            put("client", p.id); put("volume", a.userVolumes[p.identity] ?: 1f)
+            put("pokes_blocked", b?.pokes == true); put("whispers_blocked", b?.whispers == true)
+        }
+    }
+
+    // --- Canaux -----------------------------------------------------------------------------
+
+    /** Entre dans un canal vocal, ou demande son mot de passe. */
+    fun join(id: Long) {
+        val s = now.server ?: return
+        val c = s.channels[id] ?: return
+        when {
+            id == s.myChannel -> Unit
+            s.lockedOut(id) -> toast(tr("Ce canal est privé : tu n'as pas le droit d'y entrer."), error = true)
+            s.needsPassword(c) && keys[id] == null -> set { it.copy(ask = Ask.ChannelKey(id, read = false, wrong = false)) }
+            else -> enter(id, keys[id])
+        }
+    }
+
+    private fun enter(id: Long, key: String?) {
+        lastKey = Ask.ChannelKey(id, read = false, wrong = false)
+        send("JoinChannel") { put("channel", id); put("password", key) }
+    }
+
+    fun giveKey(q: Ask.ChannelKey, key: String) {
+        keys[q.channel] = key
+        set { it.copy(ask = null) }
+        if (q.read) read(q.channel, true) else enter(q.channel, key)
+    }
+
+    private fun read(id: Long, open: Boolean) {
+        lastKey = Ask.ChannelKey(id, read = true, wrong = false)
+        send("ReadChannel") { put("channel", id); put("open", open); put("password", keys[id]) }
+    }
+
+    /** Affiche une discussion : `s`, `c<canal>` ou `d<personne>`. */
+    fun openChat(key: String?) {
+        val s = now.server
+        if (key == null || s == null) {
+            set { it.copy(chat = null) }
+            return
+        }
+        if (key.startsWith("c")) {
+            val id = key.drop(1).toLong()
+            val c = s.channels[id] ?: return
+            if (!s.reads(id)) {
+                if (s.lockedOut(id)) return toast(tr("Ce canal est privé : tu n'as pas le droit d'y entrer."), error = true)
+                if (s.needsPassword(c) && keys[id] == null) {
+                    set { it.copy(ask = Ask.ChannelKey(id, read = true, wrong = false)) }
+                    return
+                }
+                read(id, true)
+            }
+        }
+        set {
+            it.copy(
+                chat = key,
+                server = s.copy(
+                    unread = s.unread - key, mentioned = s.mentioned - key,
+                    activity = if (key.startsWith("c")) s.activity - key.drop(1).toLong() else s.activity,
+                    search = SearchState(),
+                ),
+            )
+        }
+        if (key == "s" && s.chats["s"].isNullOrEmpty() && s.older["s"] == null) older("s")
+        shell.read(key)
+    }
+
+    fun closeReading(id: Long) {
+        read(id, false)
+        server {
+            it.copy(opened = it.opened - id, chats = it.chats - "c$id", older = it.older - "c$id", unread = it.unread - "c$id")
+        }
+        if (now.chat == "c$id") set { it.copy(chat = null) }
+    }
+
+    fun closeDm(key: String) {
+        server { s -> s.copy(dms = s.dms.filter { it.key != key }, unread = s.unread - key) }
+        if (now.chat == key) set { it.copy(chat = null) }
+    }
+
+    fun openDm(p: Person) {
+        val key = "d${p.id}"
+        server { s ->
+            if (s.dms.any { it.key == key }) s
+            else s.copy(dms = s.dms.filter { it.identity != p.identity } + Dm(key, p.nickname, p.identity))
+        }
+        openChat(key)
+    }
+
+    /** Je reviens devant l'app : ce qui est affiché est lu. */
+    fun looked() {
+        val key = now.chat ?: return
+        if ((now.server?.unread?.get(key) ?: 0) > 0) openChat(key)
+        shell.read(key)
+    }
+
+    // --- Messages ---------------------------------------------------------------------------
+
+    fun say(key: String, text: String, marks: Marks = Marks()) {
+        val s = now.server ?: return
+        if (text.isBlank()) return
+        scope.launch(line) {
+            val expanded = runCatching { engine.call("expand") { put("text", text.trim()) }.text() }.getOrNull() ?: text.trim()
+            val msg = buildJsonObject {
+                put("target", json.encodeToJsonElement<Target>(s.target(key))); put("text", expanded); put("file", JsonNull)
+                if (marks != Marks()) put("marks", buildJsonObject { put("lifetime", marks.lifetime); put("sensitive", marks.sensitive) })
+            }
+            val kind = if (marks == Marks()) "Chat" else "ChatMarked"
+            runCatching { engine.call("send", JsonObject(mapOf(kind to msg))) }
+                .onFailure { e -> main.post { toast(tr(e.message ?: ""), error = true) } }
+        }
+    }
+
+    fun sendFile(key: String, path: String, text: String, marks: Marks = Marks()) {
+        val s = now.server ?: return
+        tell("send_file") {
+            put("target", json.encodeToJsonElement<Target>(s.target(key))); put("path", path); put("text", text.trim())
+            put("lifetime", marks.lifetime); put("sensitive", marks.sensitive)
+        }
+    }
+
+    fun edit(id: Long, text: String) = send("EditMessage") { put("id", id); put("text", text.trim()) }
+    fun delete(id: Long) = send("DeleteMessage") { put("id", id) }
+    fun pin(id: Long, on: Boolean) = send("PinMessage") { put("id", id); put("pinned", on) }
+    fun vote(id: Long, choices: List<Int>) = send("Vote") { put("id", id); put("choices", json.encodeToJsonElement(choices)) }
+
+    fun react(id: Long, emoji: String) {
+        send("React") { put("id", id); put("emoji", emoji) }
+        used(emoji)
+    }
+
+    fun used(emoji: String) {
+        val recent = now.account.recentEmojis
+        if (recent.firstOrNull() == emoji) return
+        patch { keep("recent_emojis", (listOf(emoji) + recent.filter { it != emoji }).take(24)) }
+    }
+
+    fun poll(key: String, poll: Poll) {
+        val s = now.server ?: return
+        send("ChatCard") {
+            put("target", json.encodeToJsonElement<Target>(s.target(key)))
+            put("body", buildJsonObject { put("Poll", json.encodeToJsonElement(poll)) })
+            put("marks", buildJsonObject { put("lifetime", 0); put("sensitive", false) })
+        }
+    }
+
+    /** Retire les messages éphémères arrivés à leur heure. */
+    fun expire(now: Long) {
+        val s = this.now.server ?: return
+        val gone = s.marks.filter { it.value.until in 1..now - 1000 }.keys
+        if (gone.isNotEmpty()) server { Reducer(it, Watching()).drop(gone) }
+    }
+
+    private val loading = mutableSetOf<String>()
+
+    fun older(key: String) {
+        val s = now.server ?: return
+        if (key.startsWith("d") || s.protocol < 20 || s.older[key] == false) return
+        val first = s.chats[key].orEmpty().firstOrNull { it.message != null }?.message?.id ?: Long.MAX_VALUE
+        if (!loading.add("$key $first")) return
+        send("LoadOlder") {
+            if (key == "s") put("channel", JsonNull) else put("channel", key.drop(1).toLong())
+            put("before", first)
+        }
+    }
+
+    fun search(text: String, channel: Long?, more: Boolean = false) {
+        val s = now.server ?: return
+        val old = s.search
+        server {
+            it.copy(search = if (more) old.copy(waiting = true) else SearchState(text.trim(), waiting = text.isNotBlank()))
+        }
+        if (text.isBlank()) return
+        send("Search") {
+            put("text", text.trim()); put("channel", channel); put("before", if (more) old.results.minOfOrNull { it.id } else null)
+        }
+    }
+
+    fun find(id: Long) {
+        wanting = id
+        send("FindMessage") { put("id", id) }
+    }
+
+    /** Retrouve un message cité, sans y aller. */
+    fun fetch(id: Long) {
+        if (now.server?.quoted?.containsKey(id) != false || !loading.add("q$id")) return
+        send("FindMessage") { put("id", id) }
+    }
+
+    private var wanting: Long? = null
+
+    /** Le message à montrer dès qu'il est là. */
+    val goto = MutableStateFlow<Long?>(null)
+
+    private fun foundMessage(m: Message?) {
+        val want = wanting ?: return
+        if (m == null) {
+            wanting = null
+            toast(tr("Ce message n'existe plus, ou tu n'y as pas accès."), error = true)
+        } else if (m.id == want) {
+            wanting = null
+            now.server?.keyOf(m)?.let(::openChat)
+            goto.value = m.id
+        }
+    }
+
+    // --- Fichiers ---------------------------------------------------------------------------
+
+    private val wanted = mutableMapOf<String, MutableList<(File) -> Unit>>()
+
+    /** Télécharge un fichier du serveur, puis en fait quelque chose. */
+    fun fetchFile(file: FileInfo, then: (File) -> Unit) {
+        val dest = File(files, "recus/${file.id.filter { it.isLetterOrDigit() }.take(40)}/${safeName(file.name)}")
+        if (dest.length() == file.size && file.size > 0) return then(dest)
+        val waiting = wanted.getOrPut(file.id) { mutableListOf() }
+        waiting += then
+        if (waiting.size > 1) return
+        dest.parentFile?.mkdirs()
+        tell("download") { put("file", json.encodeToJsonElement(file)); put("dest", dest.path) }
+    }
+
+    private fun saved(id: String, name: String, path: String) {
+        wanted.remove(id)?.forEach { it(File(path)) } ?: toast(tr("« {} » enregistré.", name))
+    }
+
+    private var deposits = mutableMapOf<String, (FileInfo) -> Unit>()
+
+    fun upload(kind: String, path: String, then: (FileInfo) -> Unit) {
+        deposits[kind] = then
+        tell("upload") { put("kind", kind); put("path", path) }
+    }
+
+    private fun deposited(e: JsonObject) {
+        val file: FileInfo = json.decodeFromJsonElement(e["file"] ?: return)
+        deposits.remove(e["kind"].text())?.invoke(file)
+    }
+
+    // --- Mon apparence --------------------------------------------------------------------------
+
+    fun about(text: String) {
+        patch { put("about", text); put("profile_set", true) }
+        presentMyself()
+    }
+
+    fun look(look: Look) {
+        patch { keep("look", look); put("look_set", true) }
+        presentMyself()
+    }
+
+    fun shape(shape: Int) {
+        patch { put("shape", shape) }
+        if (shape == 0 && now.server?.described == true) sendRaw("SetShape", JsonPrimitive(0)) else presentMyself()
+    }
+
+    fun skin(skin: List<Int>) {
+        patch { keep("skin", skin); put("skin_set", true) }
+        presentMyself()
+    }
+
+    // --- Mises à jour ---------------------------------------------------------------------------
+
+    /** Demande à GitHub s'il y a plus récent. `told` : on répond même quand il n'y a rien. */
+    suspend fun checkUpdate(told: Boolean = false) {
+        if (!told && !now.account.checkUpdates) return
+        val found = withContext(Dispatchers.IO) {
+            runCatching {
+                val c = java.net.URL("https://api.github.com/repos/tpodgro/zogmate/releases/latest").openConnection() as java.net.HttpURLConnection
+                c.setRequestProperty("User-Agent", "Zogmate-Android")
+                c.connectTimeout = 10_000
+                c.readTimeout = 10_000
+                val o = json.parseToJsonElement(c.inputStream.bufferedReader().use { it.readText() }).jsonObject
+                val apk = (o["assets"] as JsonArray).map { it.jsonObject }.firstOrNull { it["name"].text()?.endsWith(".apk") == true }
+                (o["tag_name"].text() ?: "").removePrefix("v") to apk?.get("browser_download_url").text()
+            }
+        }
+        val (version, url) = found.getOrElse {
+            if (told) toast(tr("Impossible de vérifier : pas de réseau."), error = true)
+            return
+        }
+        if (url != null && newer(version, now.me.version)) set { it.copy(ask = Ask.Release(version, url)) }
+        else if (told) toast(tr("Tu as la dernière version."))
+    }
+
+    // --- Amis -------------------------------------------------------------------------------
+
+    /** Donne ses consignes au facteur, qui relève mes demandes d'ami même sans serveur. */
+    private fun postman(hurry: Boolean = false) {
+        val a = now.account
+        if (a.nickname.isBlank()) return
+        tell("friends") {
+            put("on", a.directCalls); put("name", a.nickname.trim()); put("rendezvous", a.rendezvous)
+            put("wanted", json.encodeToJsonElement(a.invites.map { it.code }))
+            put("pending", json.encodeToJsonElement(a.friends.filter { it.pending }.map { it.identity }))
+            put("hurry", hurry)
+        }
+    }
+
+    private fun sameCode(identity: String, code: String) = codeOf(identity) == code
+
+    /** Ajoute un ami par son code (`Pseudo#CODE`). Vrai si le code se lit. */
+    fun addFriend(text: String): Boolean {
+        val code = codeIn("#" + text.trim().substringAfterLast('#')) ?: return false
+        val name = text.trim().substringBeforeLast('#', "").trim()
+        val a = now.account
+        if (code == now.me.code.replace("-", "")) {
+            toast(tr("C'est ton propre code ami."), error = true)
+            return true
+        }
+        val asked = a.asks.find { sameCode(it.identity, code) }
+        val friend = a.friends.find { sameCode(it.identity, code) }
+        when {
+            asked != null -> answerAsk(asked, true)
+            friend != null -> toast(tr("{} est déjà dans tes amis.", friend.name))
+            else -> {
+                patch {
+                    keep("invites", a.invites.filter { it.code != code } + Invite(code, name))
+                    keep("refused", a.refused.filter { !sameCode(it, code) })
+                }
+                toast(tr("On cherche {}. Ta demande part dès que son application est ouverte.", name.ifEmpty { "#$code" }))
+            }
+        }
+        postman(hurry = true)
+        return true
+    }
+
+    private fun found(e: JsonObject) {
+        val a = now.account
+        val code = e["code"].text() ?: return
+        val identity = e["identity"].text() ?: return
+        if (a.invites.none { it.code == code }) return
+        val asked = a.asks.find { it.identity == identity }
+        patch {
+            keep("invites", a.invites.filter { it.code != code })
+            if (asked == null && a.friends.none { it.identity == identity }) {
+                keep("friends", a.friends + Friend(identity, e["name"].text() ?: "", pending = true, waiting = true))
+            }
+        }
+        if (asked != null) answerAsk(asked, true)
+    }
+
+    private fun letter(e: JsonObject) {
+        val a = now.account
+        val identity = e["identity"].text() ?: return
+        val name = e["name"].text() ?: ""
+        val rendezvous = e["rendezvous"].text() ?: ""
+        val friend = a.friends.find { it.identity == identity }
+        when {
+            friend != null -> {
+                val accepted = friend.awaited
+                saveFriends(a.friends.map {
+                    if (it == friend) it.copy(name = name.ifEmpty { it.name }, rendezvous = rendezvous, pending = false, waiting = false)
+                    else it
+                })
+                if (!e["answer"].flag()) tell("friend_reply") { put("identity", identity) }
+                if (accepted) alertFriend("accepted", identity, name, tr("{} a accepté ta demande d'ami.", name))
+            }
+            e["answer"].flag() || identity in a.refused || a.asks.any { it.identity == identity } -> Unit
+            else -> {
+                patch { keep("asks", a.asks + FriendAsk(identity, name, rendezvous)) }
+                alertFriend("request", identity, name, tr("{} veut t'ajouter en ami", name))
+            }
+        }
+    }
+
+    private fun alertFriend(kind: String, identity: String, name: String, text: String) {
+        act(Effect.Alert(kind, identity, name, text))
+        act(Effect.Play(kind))
+        if (shell.visible) toast(text)
+    }
+
+    fun answerAsk(ask: FriendAsk, accept: Boolean) {
+        val a = now.account
+        patch {
+            keep("asks", a.asks.filter { it.identity != ask.identity })
+            if (accept) keep("friends", a.friends + Friend(ask.identity, ask.name, rendezvous = ask.rendezvous, pending = true))
+            else keep("refused", (a.refused + ask.identity).takeLast(200))
+        }
+        if (accept) toast(tr("{} fait maintenant partie de tes amis.", ask.name))
+    }
+
+    fun forgetInvite(invite: Invite) = patch { keep("invites", now.account.invites - invite) }
+
+    fun askFriend(p: Person) {
+        server { it.copy(sentRequests = it.sentRequests + p.id) }
+        send("FriendRequest") { put("client", p.id); put("rendezvous", now.account.rendezvous) }
+        toast(tr("Demande d'ami envoyée à {}.", p.nickname))
+    }
+
+    fun answerFriend(id: Long, accept: Boolean) {
+        val p = now.server?.people?.get(id)
+        server { it.copy(requests = it.requests - id) }
+        send("FriendAnswer") {
+            put("client", id); put("accept", accept); put("rendezvous", if (accept) now.account.rendezvous else "")
+        }
+        if (accept && p != null) befriend(p)
+    }
+
+    private fun befriend(p: Person) {
+        val a = now.account
+        val s = now.server ?: return
+        val old = a.friends.find { it.identity == p.identity }
+        val new = (old ?: Friend(p.identity)).copy(
+            name = p.nickname, rendezvous = s.friendKeys[p.id]?.ifEmpty { null } ?: old?.rendezvous ?: "",
+            lastServer = s.address, lastServerName = s.name, lastSeen = System.currentTimeMillis() / 1000,
+            pending = false, waiting = false,
+        )
+        saveFriends(if (old == null) a.friends + new else a.friends.map { if (it == old) new else it })
+        if (old == null) toast(tr("{} fait maintenant partie de tes amis.", p.nickname))
+    }
+
+    private fun seen(p: Person) {
+        val s = now.server ?: return
+        saveFriends(now.account.friends.map {
+            if (it.identity != p.identity) it
+            else it.copy(name = p.nickname, lastServer = s.address, lastServerName = s.name, lastSeen = System.currentTimeMillis() / 1000)
+        })
+    }
+
+    fun unfriend(identity: String) = saveFriends(now.account.friends.filter { it.identity != identity })
+
+    // --- Formes du texte ----------------------------------------------------------------------
+
+    /** Un message découpé pour l'affichage. Appelé hors du fil de l'écran. */
+    fun blocks(text: String, names: List<String>): JsonElement =
+        engine.call("blocks") { put("text", text); put("names", json.encodeToJsonElement(names)) }
+
+    fun plainText(text: String): String = runCatching { engine.call("plain") { put("text", text) }.text() }.getOrNull() ?: text
+
+    companion object {
+        private val VOICE = setOf(
+            "mode", "vad_db", "gate", "mic_gain", "denoise", "denoise_level", "low_cut", "clarity", "typing", "echo",
+            "volume", "voice_volume", "even_voices", "sounds", "sound_volume", "notices", "sound_voice", "sound_speaker",
+            "quiet_deaf", "language",
+        )
+        private val POST = setOf("nickname", "direct_calls", "invites", "friends")
+    }
+}
+
+fun safeName(name: String) = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim('.', ' ').ifEmpty { "fichier" }.takeLast(120)
+
+fun newer(a: String, b: String): Boolean {
+    fun parts(v: String) = v.split('.').map { it.toIntOrNull() ?: 0 }
+    val (x, y) = parts(a) to parts(b)
+    for (i in 0 until maxOf(x.size, y.size)) (x.getOrElse(i) { 0 } - y.getOrElse(i) { 0 }).let { if (it != 0) return it > 0 }
+    return false
+}
+
+private const val ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+private fun coded(identity: String, digits: Int, length: Int): String {
+    val hex = identity.filter { it.digitToIntOrNull(16) != null }.take(digits)
+    val bits = hex.fold(0L) { n, c -> (n shl 4) or c.digitToInt(16).toLong() } shr (digits * 4 - length * 5)
+    return (length - 1 downTo 0).joinToString("") { ALPHABET[((bits shr (it * 5)) and 31).toInt()].toString() }
+}
+
+/** Le code de quelqu'un ou d'un serveur (`names::code_of`). */
+fun codeOf(identity: String) = coded(identity, 13, 10)
+fun tagOf(identity: String) = coded(identity, 8, 5)
+
+/** Un code tapé à la main : majuscules, et les lettres qu'on confond. */
+fun codeIn(address: String): String? {
+    val code = address.trim().substringAfterLast('#', "").trim().uppercase().filter { it != '-' && it != ' ' }
+        .replace('O', '0').replace('I', '1').replace('L', '1').replace('U', 'V')
+    return code.takeIf { it.length == 10 && it.all(ALPHABET::contains) }
+}

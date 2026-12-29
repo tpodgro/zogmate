@@ -1,0 +1,10 @@
+<resources>
+    <style name="Zogmate" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/fond</item>
+    </style>
+    <style name="Zogmate.Demarrage" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/fond</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/demarrage</item>
+        <item name="postSplashScreenTheme">@style/Zogmate</item>
+    </style>
+</resources>

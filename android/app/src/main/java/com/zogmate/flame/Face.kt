@@ -1,0 +1,598 @@
+package com.zogmate.flame
+
+import com.zogmate.model.Mood
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/** Une forme pleine, ou un trait si `width` compte. `tool` : un morceau de la planche d'outils. */
+class Stroke(
+    val color: Int,
+    val alpha: Double,
+    val width: Double,
+    val points: List<P>,
+    val closed: Boolean = width == 0.0,
+    val tool: Wardrobe.Picture? = null,
+)
+
+/** Un œil : rayon (0 : il rit, fermé), part cachée par la paupière puis par la joue, pente, pupille. */
+internal class Eye(val r: Double, val lid: Double, val cheek: Double, val tilt: Double, val pupil: Double)
+
+private fun eye(r: Int, lid: Double = 0.0, cheek: Double = 0.0, tilt: Int = 0, pupil: Int = 20) =
+    Eye(r.toDouble(), lid, cheek, tilt.toDouble(), pupil.toDouble())
+
+private val LAUGH = eye(0, pupil = 0)
+private val ROUND = eye(42)
+private val SLY = eye(44, 0.28, 0.18, 2, 19)
+private val SHY = eye(39, pupil = 23)
+private val WOW = eye(45, pupil = 14)
+private val COOL = eye(46, 0.37, 0.0, -5, 22)
+private val BITE = eye(43, 0.12, 0.0, 0, 18)
+private val DREAM = eye(43, 0.36, 0.0, 6, 20)
+private val GRUMPY = eye(43, 0.3, 0.0, -11, 18)
+private val SINGLE = eye(56, pupil = 26)
+
+/** Une bouche : demi-largeur, sourire, travers, ouverture au repos, et son détail. */
+internal class Look(val name: String, val eyes: List<Eye>, val mouth: DoubleArray, val extra: String = "")
+
+private fun mouth(w: Int, smile: Double, skew: Double = 0.0, open: Double = 0.0) = doubleArrayOf(w.toDouble(), smile, skew, open)
+
+internal val FACES = listOf(
+    Look("Joyeux", listOf(ROUND, ROUND), mouth(36, 1.0)),
+    Look("Rieur", listOf(LAUGH, LAUGH), mouth(40, 0.9, 0.0, 0.55)),
+    Look("Malicieux", listOf(SLY, SLY), mouth(34, 0.7, 1.0)),
+    Look("Timide", listOf(SHY, SHY), mouth(15, 0.9), "blush"),
+    Look("Étonné", listOf(WOW, WOW), mouth(13, 0.0, 0.0, 0.5)),
+    Look("Blasé", listOf(COOL, COOL), mouth(26, 0.1, 0.7)),
+    Look("Taquin", listOf(ROUND, LAUGH), mouth(34, 0.9), "tongue"),
+    Look("Cyclope", listOf(SINGLE), mouth(32, 0.9), "one"),
+    Look("Croqueur", listOf(BITE, BITE), mouth(42, 0.8), "fangs"),
+    Look("Rêveur", listOf(DREAM, DREAM), mouth(20, 0.8)),
+    Look("Grognon", listOf(GRUMPY, GRUMPY), mouth(28, -0.8)),
+)
+val FACE_NAMES = FACES.map { it.name }
+
+/** Les yeux qu'on peut choisir : deux yeux de [FACES], ou un dessin à part. */
+private val EYES: List<Any> = listOf(
+    listOf(ROUND, ROUND), listOf(LAUGH, LAUGH), listOf(SLY, SLY), listOf(SHY, SHY), listOf(WOW, WOW),
+    listOf(COOL, COOL), listOf(DREAM, DREAM), listOf(GRUMPY, GRUMPY), listOf(ROUND, LAUGH),
+    "pearl", "heart", "star", "sparkle", "spiral", "cat", "lash", listOf(ROUND, ROUND), listOf(BITE, BITE),
+)
+private const val CYCLOPS = 17
+private val MOUTHS: List<Pair<DoubleArray, String>> = listOf(
+    mouth(36, 1.0) to "", mouth(40, 0.9, 0.0, 0.55) to "", mouth(34, 0.7, 1.0) to "", mouth(15, 0.9) to "",
+    mouth(13, 0.0, 0.0, 0.5) to "", mouth(26, 0.1, 0.7) to "", mouth(34, 0.9) to "tongue", mouth(42, 0.8) to "fangs",
+    mouth(28, -0.8) to "", mouth(30, 0.6) to "cat", mouth(36, 0.9) to "rabbit", mouth(45, 0.9, 0.0, 0.5) to "grin",
+    mouth(30, 0.4) to "lips",
+)
+
+private const val INK = 0x141518
+private const val WHITE = 0xffffff
+private const val TONGUE = 0xff6f61
+private const val RED = 0xe2264d
+
+internal fun Form.oneEyed() =
+    wears("yeux").let { if (it > 0) it == CYCLOPS else FACES[face - 1].extra == "one" }
+
+private fun List<P>.moved(put: (P) -> P) = map(put)
+private fun twinkle(has: (Char) -> Boolean, x: Double, t: Double) =
+    if (has('c')) 1 - clamp(t) * 0.35 * (1 + sin(t * 3.1 + x)) else 1.0
+
+/** Une couche vit autour d'un point : elle se balance, gonfle, tourne ou glisse. */
+private fun Layer.alive(t: Double, phase: Double, level: Double): List<P> {
+    val v = life
+    if (v == null || t <= 0) return points
+    val on = clamp(t)
+    val wave = on * sin(t * v[3] + phase + v[4])
+    val angle = v[2] * wave * (1 + level) + v[6] * t
+    val size = 1 + v[5] * wave
+    val c = cos(angle) * size
+    val s = sin(angle) * size
+    return points.map { P(v[0] + (it.x - v[0]) * c - (it.y - v[1]) * s + v[7] * wave, v[1] + (it.x - v[0]) * s + (it.y - v[1]) * c + v[8] * wave) }
+}
+
+/** Le visage d'un instant. `gaze` : où il regarde, de -1 à 1. */
+fun flameFace(form: Form, mood: Mood, now: Now, gaze: P = P(0.0, 0.0), blink: Boolean = false): List<Stroke> {
+    val t = now.t
+    val pose = now.pose
+    val look = FACES[form.face - 1]
+    val closet = form.closet
+    val eyesWorn = form.wears("yeux")
+    val mouthWorn = form.wears("bouche")
+    val own = mouthWorn - MOUTHS.size
+    val chosen = when {
+        mouthWorn == 0 || closet == null -> null
+        own <= 0 -> MOUTHS[mouthWorn - 1]
+        else -> closet.mouth(own)
+    }
+    val on = clamp(t)
+    val extra = chosen?.second ?: look.extra
+    val talking = mood == Mood.Talking
+    val away = mood == Mood.Away
+    val shout = if (talking) now.shout else 0.0
+    val level = if (talking) clamp(now.level) else 0.0
+    val one = form.oneEyed()
+    val my0 = pose.sag * 150
+    val parts = mutableListOf<Stroke>()
+    fun add(color: Int, width: Double, points: List<P>, alpha: Double = 1.0) {
+        if (points.isNotEmpty()) parts.add(Stroke(color, alpha, width, points.map { P(it.x, it.y + my0) }))
+    }
+    fun layers(slot: String, n: Int, keep: ((Char) -> Boolean) -> Boolean, put: (has: (Char) -> Boolean, pts: List<P>, first: P) -> Pair<List<P>, Double>) {
+        for (l in closet?.layers(slot, n).orEmpty()) {
+            val has = { f: Char -> f in l.flags }
+            if (!keep(has)) continue
+            val (pts, alpha) = put(has, l.alive(t, 0.0, 0.0), l.points.first())
+            add(rgb(l.color), l.width, if (l.width > 0 && has('o')) pts + pts.first() else pts, l.alpha * alpha)
+        }
+    }
+    val high = 246 - 14 * shout
+    fun arc(c: Double, w: Double, from: Double, by: Double) = List(11) { i ->
+        val k = i / 10.0
+        P(c - w + 2 * w * k, from + 4 * by * k * (1 - k))
+    }
+
+    val glasses = form.wears("lunettes")
+    val clear = glasses > 0 && closet?.layers("lunettes", glasses)?.find { 'v' in it.flags && it.width == 0.0 }?.let { it.alpha < 0.3 } == true
+    val hides = glasses > 0 && !clear
+    val hidden = closet != null && glasses in closet.hiding
+    val hiddenLeft = hidden || (closet != null && glasses in closet.hidingLeft)
+    val choice: Any = if (eyesWorn in 1..EYES.size) EYES[eyesWorn - 1] else if (eyesWorn > 0) eyesWorn - EYES.size else look.eyes
+    val count = if (one) (if (hides && !away) 0 else 1) else 2
+    for (i in 0 until count) {
+        val s = if (i == 1 || one) 1.0 else -1.0
+        val c = if (one) 200.0 else 200 + s * 62
+        if (!one && (if (i == 0) hiddenLeft else hidden)) continue
+        if (away) {
+            add(INK, 15.0, arc(c, 40.0, high + 6, 20.0))
+            continue
+        }
+        if (mood == Mood.Deaf) {
+            add(INK, 16.0, listOf(P(c + s * 34, high - 24), P(c - s * 24, high), P(c + s * 34, high + 24)))
+            continue
+        }
+        val big = 1 + 0.05 * level + 0.1 * shout
+        val shut = if (blink) 0.12 else 1.0
+        if (!one && choice is Int) {
+            layers("yeux", choice, { true }) { has, pts, first ->
+                val size = big * (if (has('g')) 1 + 0.18 * level - 0.3 * shout else 1.0)
+                val side = if (has('m')) s else 1.0
+                val fall = if (has('y')) (t * 0.45 + (if (s > 0) 0.5 else 0.0)) % 1 else 0.0
+                val ox = if (has('p')) gaze.x * 9 else 0.0
+                val oy = if (has('p')) gaze.y * 9 else 0.0
+                val alpha = twinkle(has, first.x, t) * (if (has('y')) mixed(1.0, sin(min(1.0, fall * 1.15) * PI), on) else 1.0)
+                pts.moved { P(c + it.x * side * size + ox, high + (it.y * size + oy) * shut + on * fall * 34) } to alpha
+            }
+            continue
+        }
+        if (!one && choice is String) {
+            drawnEye(choice, ::add, c, high, s, gaze, t, level, shout, blink)
+            if (choice != "lash") continue
+        }
+        @Suppress("UNCHECKED_CAST")
+        val e = when {
+            one -> SINGLE
+            choice is List<*> -> (choice as List<Eye>).let { it.getOrNull(i) ?: it[0] }
+            else -> ROUND
+        }
+        if (e.r == 0.0) {
+            add(INK, 16.0, arc(c, 36.0, high + 12, -26 - 10 * shout))
+            continue
+        }
+        val wide = (if (talking) 0.45 - 0.2 * level else 1.0) * (1 - shout)
+        val r = e.r * big
+        val lid = e.lid * wide
+        val cheek = e.cheek * wide
+        fun ball(q: Double, ox: Double, oy: Double, edge: Double) = List(28) { n ->
+            val a = n / 28.0 * TAU
+            val px = ox + cos(a) * q
+            var py = oy + sin(a) * q
+            if (lid > 0) py = max(py, -r + 2 * r * lid + e.tilt * wide * px / r * s + edge)
+            if (cheek > 0) py = min(py, r - 2 * r * cheek - edge)
+            P(c + px, high + py * shut)
+        }
+        add(INK, 0.0, ball(r, 0.0, 0.0, 0.0))
+        val pupil = e.pupil * (1 - 0.45 * shout)
+        val far = max(0.0, r - pupil - 5)
+        add(
+            WHITE, 0.0,
+            ball(
+                pupil, gaze.x * far + sin(t * 41) * 3 * shout,
+                gaze.y * far * (1 - lid - cheek) + r * lid * 0.9 - r * cheek * 0.9 + cos(t * 37) * 3 * shout,
+                if (blink) 60.0 else 0.0,
+            ),
+        )
+    }
+    if (look.extra == "blush" && !away) for (s in listOf(-1, 1)) {
+        add(0xff4a5e, 0.0, List(20) { P(200 + s * 98 + cos(it / 20.0 * TAU) * 20, 298 + sin(it / 20.0 * TAU) * 12) }, 0.38)
+    }
+
+    // La bouche.
+    val m = chosen?.first ?: look.mouth
+    var w = m[0]
+    var smile = m[1] * min(1.0, m[0] / 32) // Un petit sourire reste un sourire, pas un V.
+    var skew = m[2]
+    var open = m[3]
+    var my = if (one) 320.0 else 313.0
+    if (mood == Mood.Mute) {
+        // Un pansement posé un peu de travers.
+        fun plaster(ox: Double, oy: Double, w: Double, h: Double, r: Double) = List(24) { i ->
+            val c = i / 6
+            val q = (c - 1 + i % 6 / 5.0) * PI / 2
+            val x = (if (c < 2) 1 else -1) * (w - r) + cos(q) * r
+            val y = (if (c % 3 != 0) 1 else -1) * (h - r) + sin(q) * r
+            P(200 + ox + x * cos(-0.1) - y * sin(-0.1), my + 5 + oy + x * sin(-0.1) + y * cos(-0.1))
+        }
+        add(INK, 0.0, plaster(0.0, 0.0, 47.0, 21.0, 13.0))
+        add(0xffe3cf, 0.0, plaster(0.0, 0.0, 42.0, 16.0, 9.0))
+        add(0xf3b99b, 0.0, plaster(0.0, 0.0, 15.0, 16.0, 2.0))
+        for (x in listOf(-28.0, 28.0)) for (y in listOf(-6.0, 6.0)) add(INK, 0.0, plaster(x, y - x * 0.1, 2.7, 2.7, 2.7))
+        return parts
+    }
+    if (mood == Mood.Deaf) {
+        add(INK, 10.0, List(17) { P(168.0 + 4 * it, my + 5 + 6 * sin(it / 16.0 * TAU * 1.5 + t * 3)) })
+        return parts
+    }
+    // Une voix ne fait pas que s'ouvrir : elle s'arrondit et s'étire aussi.
+    val beat = 0.5 + 0.5 * sin(t * 13 + form.phase)
+    val vowel = 0.5 + 0.5 * sin(t * 5.3 + form.phase * 2)
+    val rest = open
+    if (away) {
+        val breath = 0.5 + 0.5 * sin(t * 1.6)
+        w = 8 + 3 * breath; smile = 0.0; skew = 0.0; open = 0.28 + 0.16 * breath
+    } else if (talking) {
+        val said = 0.16 + level.pow(0.8) * (0.42 + 0.5 * beat)
+        w = mixed(mixed(max(26.0, w), 42.0, 0.5) * (1 - 0.38 * vowel * level), 60.0, shout)
+        smile = mixed(smile * 0.8, 0.35, shout)
+        skew *= 1 - shout
+        open = max(said, rest * 0.6)
+    }
+    val tall = mixed(open * 54, 66 + 6 * sin(t * 27), shout) * (if (one) 0.8 else 1.0)
+    my -= 6 * shout
+    // Une bouche du catalogue : ce qu'elle ajoute, sous la bouche puis par-dessus.
+    fun extras(under: Boolean) {
+        if (own <= 0 || away) return
+        layers("bouche", own, { has -> !has('t') && has('u') == under && !has(if (tall < (if (extra == "grin") 40 else 5)) 'g' else 'r') }) { has, pts, first ->
+            val pulse = if (has('b')) 1 + on * 0.06 * sin(t * 2.6) else 1.0
+            val down = if (has('j') && tall >= 5) tall * 0.55 else 0.0
+            pts.moved { P(200 + it.x * pulse, my + it.y * pulse + down) } to twinkle(has, first.x, t)
+        }
+    }
+    fun middle(k: Double) = my + smile * (9 - 20 * k * k) - skew * k * 7 + (1 - abs(k)) * 0.5
+    fun line(f: (Double) -> Double, wide: Double, back: Boolean = false) = List(17) { i ->
+        val k = (i / 8.0 - 1) * (if (back) -1 else 1)
+        P(200 + k * wide, f(k))
+    }
+    // Un contour : le bord du haut, puis celui du bas à rebours.
+    fun shape(up: (Double) -> Double, down: (Double) -> Double, wide: Double) = line(up, wide) + line(down, wide, true).subList(1, 16)
+    fun onTeeth(wide: Double, gum: (Double) -> Double, end: (Double) -> Double) {
+        if (own <= 0) return
+        layers("bouche", own, { has -> has('t') }) { has, pts, first ->
+            pts.moved { val k = it.x / 45; P(200 + k * wide, gum(k) + max(0.0, end(k) - gum(k)) * it.y / 10) } to twinkle(has, first.x, t)
+        }
+    }
+    fun poly(vararg v: Double) = v.toList().chunked(2).map { (a, b) -> P(a, b) }
+    fun bulge(k: Double) = sqrt(max(0.0, 1 - k * k))
+    extras(true)
+    if (tall < 5) {
+        when (extra) {
+            "cat" -> {
+                add(TONGUE, 0.0, poly(190.0, my - 17, 210.0, my - 17, 200.0, my - 7))
+                add(INK, 9.0, List(25) { val k = it / 12.0 - 1; P(200 + k * w, my + 13 * abs(sin(k * PI)) - 3 * abs(k)) })
+            }
+            "lips" -> {
+                add(RED, 0.0, shape({ k -> middle(k) - 13 * bulge(k) * (1 - 0.45 * exp(-(k / 0.17).pow(2))) }, { k -> middle(k) + 15 * bulge(k) }, w + 6))
+                add(INK, 4.5, line(::middle, w * 0.9))
+            }
+            else -> {
+                if (extra == "tongue") {
+                    val c = 200 + w * 0.35
+                    val top = middle(0.35)
+                    add(TONGUE, 0.0, poly(c - 13, top, c + 13, top) + List(11) { P(c + cos(it / 10.0 * PI) * 13, top + 9 + sin(it / 10.0 * PI) * 13) })
+                }
+                if (extra != "blank") add(INK, 10.0, line(::middle, w))
+                if (extra == "fangs") for (k in listOf(-0.55, 0.55)) {
+                    val a = 200 + k * w
+                    val b = middle(k) + 2
+                    add(WHITE, 0.0, poly(a - 7.5, b, a + 7.5, b, a, b + 17))
+                }
+                if (extra == "rabbit") {
+                    val b = middle(0.0) + 1
+                    add(INK, 0.0, poly(183.0, b, 217.0, b, 215.0, b + 25, 185.0, b + 25))
+                    for (a in listOf(187.0, 201.5)) add(WHITE, 0.0, poly(a, b + 2, a + 11.5, b + 2, a + 11.5, b + 21, a, b + 21))
+                }
+            }
+        }
+        extras(false)
+        return parts
+    }
+    val part = 0.42 - 0.27 * max(0.0, smile)
+    fun top(k: Double) = middle(k) - tall * part * bulge(k)
+    fun low(k: Double) = middle(k) + tall * (1 - part) * bulge(k)
+    if (extra == "lips") add(RED, 0.0, shape({ k -> top(k) - 9 * bulge(k) }, { k -> low(k) + 11 * bulge(k) }, w + 14))
+    add(INK, 0.0, shape(::top, ::low, w + 5))
+    if (away || tall < 16) {
+        extras(false)
+        return parts
+    }
+    if (extra == "grin" && tall < 40) {
+        fun upper(k: Double) = top(k * 0.86) + 4.5
+        fun under(k: Double) = max(upper(k), low(k * 0.86) - 4.5)
+        add(WHITE, 0.0, shape(::upper, ::under, w * 0.9))
+        add(INK, 3.0, line({ k -> (upper(k) + under(k)) / 2 }, w * 0.86))
+        for (k in listOf(-0.5, 0.0, 0.5)) add(INK, 3.0, poly(200 + k * w * 0.9, upper(k), 200 + k * w * 0.9, under(k)))
+        onTeeth(w * 0.9, ::upper) { k -> (upper(k) + under(k)) / 2 - 1.5 }
+        extras(false)
+        return parts
+    }
+    // La langue, posée au fond.
+    fun deep(k: Double) = low(k * 0.74) - 4.5
+    fun back(k: Double) = min(deep(k), max(deep(0.0) - tall * 0.36 * bulge(k), top(k * 0.74) + 4))
+    add(TONGUE, 0.0, shape(::back, ::deep, w * 0.74))
+    // Les dents : deux crocs, ou une rangée quand la bouche est grande.
+    if (extra == "fangs") {
+        for (k in listOf(-0.5, 0.5)) {
+            val a = 200 + k * w
+            val b = top(k) + 3
+            add(WHITE, 0.0, poly(a - 8, b, a + 8, b, a, b + min(20.0, tall * 0.36)))
+        }
+    } else if (extra == "rabbit") {
+        val b = top(0.0) + 4
+        val h = min(24.0, tall * 0.42)
+        for (a in listOf(186.0, 201.0)) add(WHITE, 0.0, poly(a, b, a + 13, b, a + 13, b + h, a, b + h))
+    } else if (tall > 30) {
+        val h = min(13.0, (tall - 30) * 0.5)
+        fun row(k: Double) = top(k * 0.8) + 4.5
+        fun under(k: Double) = row(k) + h * sqrt(bulge(k))
+        add(WHITE, 0.0, shape(::row, ::under, w * 0.8))
+        onTeeth(w * 0.8, ::row, ::under)
+    }
+    extras(false)
+    return parts
+}
+
+private fun drawnEye(
+    kind: String, add: (Int, Double, List<P>, Double) -> Unit, c: Double, high: Double, s: Double,
+    gaze: P, t: Double, level: Double, shout: Double, blink: Boolean,
+) {
+    val big = 1 + 0.05 * level + 0.1 * shout
+    val shut = if (blink) 0.12 else 1.0
+    fun put(points: List<P>) = points.map { P(c + it.x * big, high + it.y * big * shut) }
+    fun oval(rx: Double, ry: Double, ox: Double = 0.0, oy: Double = 0.0, n: Int = 28) =
+        put(List(n) { P(ox + cos(it / n.toDouble() * TAU) * rx, oy + sin(it / n.toDouble() * TAU) * ry) })
+    fun fill(color: Int, points: List<P>) = add(color, 0.0, points, 1.0)
+    val x = gaze.x
+    val y = gaze.y
+    when (kind) {
+        "heart" -> {
+            val beat = 1 + 0.07 * sin(t * 5)
+            fun heart(r: Double) = put(List(32) {
+                val a = it / 32.0 * TAU
+                P(sin(a).pow(3) * r * beat, -(13 * cos(a) - 5 * cos(2 * a) - 2 * cos(3 * a) - cos(4 * a)) / 16 * r * beat + r * 0.05)
+            })
+            fill(INK, heart(52.0)); fill(RED, heart(40.0)); fill(WHITE, oval(8.0, 6.0, -17 + x * 4, -15 + y * 4, 14))
+        }
+        "star" -> {
+            fun star(r: Double) = put(List(10) {
+                val a = it / 10.0 * TAU - TAU / 4 + 0.1 * sin(t * 2)
+                val q = if (it % 2 == 1) r * 0.56 else r
+                P(cos(a) * q + x * 3, sin(a) * q + 3 + y * 3)
+            })
+            fill(INK, star(60.0)); fill(0xffd34f, star(43.0))
+        }
+        "cat" -> {
+            fill(INK, oval(45.0, 45.0)); fill(0xa8e05f, oval(37.0, 37.0, n = 27))
+            fill(INK, oval(7 + 9 * level + 8 * shout, 30.0, x * 16, y * 5, 20)); fill(WHITE, oval(7.0, 6.0, -14.0, -17.0, 14))
+        }
+        "spiral" -> {
+            fill(INK, oval(45.0, 45.0, n = 27)); fill(WHITE, oval(38.0, 38.0, n = 27))
+            add(INK, 6.0, put(List(34) {
+                val k = it / 33.0
+                val a = k * TAU * 2.3 - t * 2.4 * s
+                P(cos(a) * (2 + 29 * k), sin(a) * (2 + 29 * k))
+            }), 1.0)
+        }
+        "sparkle" -> {
+            fill(INK, oval(46.0, 46.0, n = 27)); fill(WHITE, oval(16.0, 17.0, -13 + x * 7, -14 + y * 7, 18))
+            fill(WHITE, oval(8.0, 8.0, 15 + x * 7, 14 + y * 7, 14)); fill(WHITE, oval(4.0, 4.0, 19 + x * 7, -13 + y * 7, 10))
+        }
+        "pearl" -> {
+            fill(INK, oval(22.0, 23.0, x * 12, y * 10, 26)); fill(WHITE, oval(6.5, 6.5, x * 12 - 7, y * 10 - 8, 14))
+        }
+        else -> if (!blink) for (a in listOf(-0.35, -0.75, -1.15)) {
+            add(INK, 9.0, put(listOf(P(cos(a) * 40 * s, sin(a) * 40), P(cos(a + 0.12) * 60 * s, sin(a + 0.12) * 60))), 1.0)
+        }
+    }
+}
+
+/** Trois Z qui montent en grandissant au-dessus d'un dormeur. */
+fun snores(now: Now): List<Stroke> {
+    val there = clamp((now.pose.sag - 0.04) / 0.09)
+    if (there <= 0) return emptyList()
+    return (0..2).flatMap { i ->
+        val f = (now.t * 0.2 + 0.2 + i / 3.0) % 1
+        val sway = f * 6 + i
+        val x = 270 + 78 * f + 5 * sin(sway)
+        val y = 160 - 140 * f
+        val a = 0.14 + 0.12 * cos(sway)
+        val shown = there * clamp(f * 6) * clamp((1 - f) * 8)
+        val h = (10 + 14 * f) * shown
+        val width = (6 + 5 * f) * shown
+        val points = listOf(P(-0.85, -1.0), P(0.85, -1.0), P(-0.85, 1.0), P(0.85, 1.0))
+            .map { P(x + (it.x * cos(a) - it.y * sin(a)) * h, y + (it.x * sin(a) + it.y * cos(a)) * h) }
+        if (width <= 0) emptyList() else listOf(Stroke(INK, 1.0, width * 2, points), Stroke(0xcfd8ff, 1.0, width, points))
+    }
+}
+
+private fun lightness(c: Int) = (0.299 * ((c shr 16) and 255) + 0.587 * ((c shr 8) and 255) + 0.114 * (c and 255)) / 255
+
+/** Un poil teint garde l'écart de clarté qu'il avait avec la première couche. */
+private fun hairInk(color: Int, base: Int, chosen: Int): Int {
+    val own = lightness(chosen)
+    var by = lightness(color) - lightness(base)
+    if (own < 0.22) by = abs(by) else if (own > 0.8) by = min(by, -0.5 * by) * 0.5
+    return if (by < 0) blend(chosen, 0, -by * 1.4) else blend(chosen, WHITE, by)
+}
+
+/** Couleur du corps à la hauteur `y` : une matière teinte ses pointes et son pied. */
+fun Form.colorAt(color: Int, y: Double): Int {
+    val m = closet?.tint(wears("matiere")) ?: return color
+    fun soft(k: Double) = k * k * (3 - 2 * k)
+    val up = blend(blend(color, m.body, m.strong), m.tip, m.tipStrong * soft(clamp((250 - y) / 210)))
+    return blend(up, m.foot, m.footStrong * soft(clamp((y - 225) / 125)))
+}
+
+enum class Depth { Behind, Under, Over }
+
+/** Les accessoires d'un instant, vus de face. */
+fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: P = P(0.0, 0.0), blink: Boolean = false): List<Stroke> {
+    val closet = form.closet ?: return emptyList()
+    val t = now.t
+    val pose = now.pose
+    val talking = mood == Mood.Talking
+    val shout = if (talking) now.shout else 0.0
+    val level = if (talking) clamp(now.level) else 0.0
+    val on = clamp(t)
+    val out = mutableListOf<Stroke>()
+    val wide = form.wide * (1 + pose.sag * 0.4)
+    fun wave(speed: Double) = sin(t * speed + form.phase)
+    for (slot in listOf("matiere", "barbe", "parure", "lunettes", "tete", "outil")) {
+        val n = form.wears(slot)
+        if (n == 0) continue
+        var layers = closet.layers(slot, n)
+        var dx = 0.0
+        var dy = 0.0
+        var angle = 0.0
+        var about = P(200.0, 170.0)
+        var size = 1.0
+        var held = P(0.0, 0.0)
+        var early = false
+        var orbits = false
+        when (slot) {
+            "tete" -> {
+                // Un chapeau suit la tête, frémit avec la voix et saute quand on crie.
+                dy = pose.sag * 250 - level * 5 - shout * (8 + 22 * abs(sin(t * 13)))
+                angle = on * (0.026 * wave(1.7) + 0.03 * level * wave(9.4)) + 0.07 * shout * sin(t * 21)
+            }
+            "outil" -> {
+                val g = closet.gesture(n)
+                about = P(334.0, 318.0)
+                angle = on * (g[0] * wave(g[1]) * (1 + level) + g[2] * max(0.0, wave(g[3])).pow(6) + 0.04 * level * sin(t * 8)) + 0.08 * shout * sin(t * 25)
+                dx = 134 * (wide - 1) + on * g[4] * wave(g[6] / 2)
+                dy = pose.sag * 60 - on * g[5] * wave(g[6]) - 10 * shout
+                val orbit = g.getOrElse(7) { 0.0 }
+                if (orbit > 0) {
+                    // Il tourne autour de la flamme, et passe derrière elle.
+                    orbits = true
+                    val a = 0.5 + t * 1.1
+                    val near = sin(a)
+                    dx = 200 + orbit * wide * cos(a) - about.x
+                    dy += 262 + 62 * near - about.y
+                    size = 0.72 + 0.12 * near
+                    early = near < 0
+                    angle = -0.35
+                }
+                held = P(dx, dy)
+            }
+            "matiere" -> {}
+            else -> {
+                dy = pose.sag * 150 - (if (slot == "lunettes") 2 * level + 14 * shout else 4 * level + 12 * shout)
+                if (slot == "lunettes" && form.oneEyed() && layers.any { 'v' in it.flags }) {
+                    layers = layers.filter { 'v' in it.flags }.map { Layer(it.flags.replace("m", ""), it.color, it.alpha, it.width, it.points, it.life) }
+                    dx += 62
+                    size = 1.14
+                    about = P(138.0, 246.0)
+                }
+            }
+        }
+        val c = cos(angle) * size
+        val s = sin(angle) * size
+        fun turned(p: P): P {
+            val a = p.x - about.x
+            val b = p.y - about.y
+            return P(about.x + a * c - b * s + dx, about.y + a * s + b * c + dy)
+        }
+        if (slot == "outil") {
+            val pic = closet.picture(n)
+            val at = if (orbits) (if (early) Depth.Behind else Depth.Over) else if ('b' in pic.flags) Depth.Behind else Depth.Over
+            if (at == depth) {
+                val (x, y, w, h) = pic.at
+                val corners = listOf(P(x, y), P(x + w, y), P(x + w, y + h), P(x, y + h)).map(::turned)
+                out.add(Stroke(WHITE, 1.0, 0.0, corners, tool = pic))
+            }
+        }
+        val hair = if (slot == "barbe" && form.beard != null) layers.find { 'w' in it.flags } else null
+        for (l in layers) {
+            val has = { f: Char -> f in l.flags }
+            val time = when {
+                slot == "outil" && !orbits -> Depth.Over
+                early || has('b') -> Depth.Behind
+                has('u') || slot == "matiere" -> Depth.Under
+                else -> Depth.Over
+            }
+            if (time != depth || has('q')) continue
+            val fixed = has('s') && slot != "outil"
+            val broad = when {
+                has('k') -> 1 + (wide - 1) * 0.4 // Des ailes ne grandissent qu'un peu.
+                fixed || slot == "tete" || slot == "matiere" || slot == "barbe" -> wide
+                else -> 1.0
+            }
+            val flap = if (has('a')) 1 + on * (0.13 * wave(2.6) + 0.06 * level * sin(t * 9)) else 1.0
+            val hover = if (has('d')) on * 6 * wave(1.7) else 0.0
+            val first = l.points.first()
+            val climb = if (has('r')) (t * 0.32 + first.x * 0.137 + first.y * 0.071).mod(1.0) else 0.0
+            val rise = on * climb * 64
+            val whirl = t * 1.3
+            val spark = if (has('e')) on * max(0.0, sin(t * 0.9 + first.x * 0.11 + first.y * 0.07)).pow(16) else 1.0
+            if (spark < 0.02) continue
+            val alpha = l.alpha * (if (has('c')) 1 - on * 0.35 * (1 + sin(t * 3.1 + first.x)) else 1.0) *
+                (if (has('r')) mixed(1.0, sin(climb * PI), on) else 1.0) * (if (has('n')) 1 - 0.75 * shout else 1.0)
+            val middle = if (slot == "outil") about.x else 200.0
+            val squash = 1 - 1.375 * pose.sag
+            val drop = if (has('j')) 16 * shout else 0.0
+            fun put(p: P): P {
+                var a = middle + (p.x - middle) * broad * flap
+                var b = p.y + hover - rise
+                // Des yeux dessinés sur des lunettes regardent, clignent et dorment.
+                if (has('y')) b = 248 + (b - 248) * (if (blink) 0.12 else 1 - 0.92 * clamp((pose.sag - 0.04) / 0.09))
+                if (has('p')) { a += gaze.x * 8; b += gaze.y * 6 }
+                if (fixed) return P(a, b + drop)
+                // Une barbe pend du menton : le bas se balance, et ne quitte pas le sol.
+                if (slot == "barbe") return P(a + dx + on * max(0.0, b - 300) * 0.05 * wave(1.7) * (1 + level), b + dy * clamp((380 - b) / 60))
+                if (slot == "matiere") return P(a, BASE - (BASE - b) * squash)
+                if (has('h')) return P(a + held.x, b + held.y)
+                if (has('t')) {
+                    val x = a - about.x
+                    val y = b - about.y
+                    return turned(P(about.x + x * cos(whirl) - y * sin(whirl), about.y + (x * sin(whirl) + y * cos(whirl)) * 0.5))
+                }
+                return turned(P(a, b))
+            }
+            var points = l.alive(t, form.phase, level)
+            if (has('e')) {
+                val cx = points.sumOf { it.x } / points.size
+                val cy = points.sumOf { it.y } / points.size
+                val co = cos(spark) * spark
+                val si = sin(spark) * spark
+                points = points.map { P(cx + (it.x - cx) * co - (it.y - cy) * si, cy + (it.x - cx) * si + (it.y - cy) * co) }
+            }
+            fun add(pts: List<P>) {
+                val placed = pts.map(::put)
+                val ink = when {
+                    l.color == "F" -> form.colorAt(color, placed.sumOf { it.y } / placed.size)
+                    hair != null && has('w') && hair.color != "F" -> hairInk(rgb(l.color), rgb(hair.color), form.beard ?: 0)
+                    else -> rgb(l.color)
+                }
+                out.add(Stroke(ink, alpha, l.width, placed, closed = l.width == 0.0 || has('o')))
+            }
+            add(points)
+            if (has('m')) add(points.map { P(400 - it.x, it.y) })
+        }
+    }
+    return out
+}

@@ -1,0 +1,147 @@
+package com.zogmate.app
+
+import com.zogmate.model.Bookmark
+import com.zogmate.model.Friend
+import com.zogmate.model.FriendAsk
+import com.zogmate.model.Invite
+import com.zogmate.model.Look
+import com.zogmate.model.Server
+import com.zogmate.model.text
+import com.zogmate.model.tr
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+
+@Serializable
+data class Folder(val id: Int, val name: String = "", val open: Boolean = false)
+
+@Serializable
+data class Blocked(val name: String = "", val pokes: Boolean = false, val whispers: Boolean = false)
+
+/**
+ * Ce que mes appareils partagent, avec les noms et les valeurs de départ de l'application
+ * Windows (`Settings`). Ce qui manque ici reste dans le document, intact.
+ */
+@Serializable
+data class Account(
+    val nickname: String = "",
+    val servers: List<Bookmark> = emptyList(),
+    val folders: List<Folder> = emptyList(),
+    val friends: List<Friend> = emptyList(),
+    val invites: List<Invite> = emptyList(),
+    val asks: List<FriendAsk> = emptyList(),
+    val refused: List<String> = emptyList(),
+    val rendezvous: String = "",
+    @SerialName("direct_calls") val directCalls: Boolean = true,
+    val mode: String = "Vad",
+    @SerialName("vad_db") val vadDb: Int = -45,
+    val gate: String = "hybrid",
+    @SerialName("mic_gain") val micGain: Float = 0f,
+    val denoise: Boolean = true,
+    @SerialName("denoise_level") val denoiseLevel: Int = 100,
+    @SerialName("low_cut") val lowCut: Boolean = true,
+    val clarity: Boolean = true,
+    val typing: Boolean = true,
+    val echo: Boolean = true,
+    val volume: Float = 1f,
+    @SerialName("voice_volume") val voiceVolume: Float = 1f,
+    @SerialName("even_voices") val evenVoices: Boolean = true,
+    val bitrate: Int = 64_000,
+    val sounds: Boolean = true,
+    @SerialName("sound_volume") val soundVolume: Float = 0.8f,
+    val notices: Map<String, String> = emptyMap(),
+    @SerialName("sound_voice") val soundVoice: Boolean = false,
+    @SerialName("sound_speaker") val soundSpeaker: String = "",
+    @SerialName("quiet_deaf") val quietDeaf: Boolean = true,
+    @SerialName("alert_choices") val alertChoices: Map<String, Boolean> = emptyMap(),
+    @SerialName("accept_pokes") val acceptPokes: Boolean = true,
+    @SerialName("poke_voice") val pokeVoice: Int = 1,
+    @SerialName("user_volumes") val userVolumes: Map<String, Float> = emptyMap(),
+    val blocked: Map<String, Blocked> = emptyMap(),
+    @SerialName("accepted_rules") val acceptedRules: Map<String, String> = emptyMap(),
+    val language: String = "auto",
+    @SerialName("sync_devices") val syncDevices: Boolean = false,
+    @SerialName("check_updates") val checkUpdates: Boolean = true,
+    @SerialName("auto_download_images") val showImages: Boolean = true,
+    @SerialName("recent_emojis") val recentEmojis: List<String> = emptyList(),
+    @SerialName("last_server") val lastServer: String = "",
+    @SerialName("profile_set") val profileSet: Boolean = false,
+    val about: String = "",
+    val look: Look = Look(),
+    @SerialName("look_set") val lookSet: Boolean = false,
+    val shape: Int = 0,
+    val skin: List<Int> = emptyList(),
+    @SerialName("skin_set") val skinSet: Boolean = false,
+)
+
+data class Me(val tag: String = "", val code: String = "", val identity: String = "", val version: String = "")
+
+/** Où en est la connexion. */
+enum class Phase { Off, Connecting, Online, Waiting }
+
+/** Une coupure : on retente seul, de moins en moins souvent. */
+data class Retry(val attempt: Int, val since: Long, val at: Long, val channel: String?)
+
+data class Voices(
+    val speaking: Set<Long> = emptySet(),
+    val whisperers: Set<Long> = emptySet(),
+    val me: Boolean = false,
+    val whispering: Boolean = false,
+)
+
+data class Transfer(val id: String, val name: String, val done: Long, val total: Long, val upload: Boolean)
+
+data class Toast(val id: Long, val text: String, val error: Boolean, val action: Pair<String, () -> Unit>? = null)
+
+/** Une question posée par-dessus l'écran. */
+sealed interface Ask {
+    data class ChannelKey(val channel: Long, val read: Boolean, val wrong: Boolean) : Ask
+    data class ServerKey(val address: String, val wrong: Boolean) : Ask
+
+    /** Ce serveur n'est plus celui que je connaissais. */
+    data class Changed(val address: String) : Ask
+    data class Join(val address: String, val name: String) : Ask
+    data class Release(val version: String, val url: String) : Ask
+}
+
+data class State(
+    val ready: Boolean = false,
+    val failure: String = "",
+    val me: Me = Me(),
+    val account: Account = Account(),
+    val phase: Phase = Phase.Off,
+    val address: String = "",
+    val retry: Retry? = null,
+    val server: Server? = null,
+    /** Pourquoi je ne suis plus connecté. */
+    val ended: String = "",
+    /** La discussion affichée. */
+    val chat: String? = null,
+    val micCut: Boolean = false,
+    val soundCut: Boolean = false,
+    val whisperTo: Long? = null,
+    /** Le micro n'a pas pu s'ouvrir. */
+    val noMic: Boolean = false,
+    val transfers: List<Transfer> = emptyList(),
+    val toasts: List<Toast> = emptyList(),
+    val ask: Ask? = null,
+    val downloaded: Map<String, String> = emptyMap(),
+) {
+    val online get() = phase == Phase.Online && server != null
+}
+
+/** Dans `Nom#CODE`, seul le code compte : le nom change avec le serveur. */
+fun sameServer(a: String, b: String): Boolean = a.trim() == b.trim() || (codeIn(a) != null && codeIn(a) == codeIn(b))
+
+/** L'adresse dans ce que quelqu'un a collé : un lien d'invitation, ou des mots autour. */
+fun addressIn(text: String): String {
+    val t = text.trim()
+    Regex("https://app\\.zogmate\\.com/\\S*[?&#]s=([^&\\s]+)").find(t)?.let { return android.net.Uri.decode(it.groupValues[1]) }
+    Regex("zogmate://(\\S+)").find(t)?.let { return android.net.Uri.decode(it.groupValues[1]).substringBefore("/m/").trimEnd('/') }
+    Regex("[^\\s«»\"]+#[0-9A-Za-z-]{8,14}").find(t)?.let { return it.value }
+    return t.trim('/', '"', '«', '»', ' ', '.')
+}
+
+fun shownName(b: Bookmark) = b.name.ifBlank { b.address.substringBefore('#') }
+
+fun JsonElement?.said(): String = text()?.let { tr(it).replaceFirstChar { c -> c.uppercase() } } ?: ""
