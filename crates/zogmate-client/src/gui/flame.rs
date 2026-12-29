@@ -1245,6 +1245,18 @@ impl Flame<'_> {
         match hold {
             Hold::Still => vec![points.to_vec()],
             Hold::Hand => vec![handed(points, sin, cos)],
+            // Une cravate reste droite, sous l'avant du menton.
+            Hold::Neck if side == Side::Chin => {
+                vec![flat(cos.abs().max(0.2).copysign(cos), 38.0 * sin)]
+            }
+            _ if side == Side::Chin => {
+                let put = |p: &Pos2| {
+                    let (x, y) = own(*p);
+                    let z = ball(x, y).max(0.05).sqrt();
+                    pos2(200.0 + (x * cos + z * sin) * R, p.y)
+                };
+                vec![points.iter().map(put).collect()]
+            }
             // Une cape ou des ailes gardent leur épaisseur de profil, du côté du dos.
             Hold::Back => vec![flat(cos.abs().max(0.34), -93.0 * sin)],
             Hold::Neck if still || matches!(side, Side::Both | Side::Beyond) => {
@@ -1374,6 +1386,7 @@ impl Flame<'_> {
                 }
                 Hold::Still => points.iter().map(|p| up(*p)).collect(),
                 Hold::Rigid if side == Side::Both => points.iter().map(|p| outline(*p)).collect(),
+                _ if side == Side::Chin => points.iter().map(|p| outline(*p)).collect(),
                 _ => points.iter().map(|p| place(*p)).collect(),
             }]
         };
