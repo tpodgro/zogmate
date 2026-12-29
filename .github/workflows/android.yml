@@ -99,7 +99,7 @@ jobs:
           target: ${{ matrix.image }}
           arch: x86_64
           profile: ${{ matrix.modele }}
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           disable-animations: true
           script: bash android/essais.sh
       - uses: actions/upload-artifact@v4
