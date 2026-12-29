@@ -1979,6 +1979,7 @@ const EN = new Map([
   ["Rectangles en marbre", "Marble rectangles"],
   ["Rectangles léopard", "Leopard rectangles"],
   ["Rectangles en nacre", "Pearl rectangles"],
+  ["Trident des enfers", "Hellfire trident"],
   ["Noir", "Black"],
   ["Brun", "Brown"],
   ["Châtain", "Chestnut"],

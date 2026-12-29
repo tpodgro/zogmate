@@ -2294,6 +2294,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Rectangles en marbre", "Marble rectangles"),
     ("Rectangles léopard", "Leopard rectangles"),
     ("Rectangles en nacre", "Pearl rectangles"),
+    ("Trident des enfers", "Hellfire trident"),
     ("Noir", "Black"),
     ("Brun", "Brown"),
     ("Châtain", "Chestnut"),

@@ -1498,12 +1498,13 @@ _NOMS = [
     "Pizza", "Glace", "Lanterne", "Appareil photo", "Pinceau", "Drapeau", "Bouclier", "Potion", "Foudre", "Comète",
     "Bouquet", "Miroir", "Sac à main", "Rouge à lèvres", "Éventail", "Barbe à papa", "Bubble tea", "Nounours", "Rose éternelle", "Pop-corn",
     "Hache", "Arc", "Loupe", "Téléphone", "Radio", "Trophée", "Chaton", "Fée",
+    "Trident des enfers",
 ]
 # Ceux-là volent tout seuls ou cachent la main ; les autres sont tenus.
 LIBRES = {"Galaxie", "Dragonnet", "Bouclier", "Comète", "Nounours", "Chaton", "Fée"}
 OUTILS = [(name, [] if name in LIBRES else POING) for name in _NOMS]
 # Passe derrière la flamme : sa lame la traverserait. Éclaire : le lieu ne l'assombrit pas.
-DERRIERE, LUMINEUX = {"Faux"}, {"Sabre néon", "Galaxie", "Foudre", "Comète", "Fée"}
+DERRIERE, LUMINEUX = {"Faux"}, {"Sabre néon", "Galaxie", "Foudre", "Comète", "Fée", "Trident des enfers"}
 
 
 def spark(x, y, r, color=WHITE, flags="lc"):
@@ -2046,6 +2047,7 @@ GESTES = {
     "Trophée": [0.06, 1.8, 0, 1, 0, 13, 2.2, 0],
     "Chaton": [0.05, 1.8, 0, 1, 3, 8, 1.8, 0],
     "Fée": [0, 1, 0, 1, 0, 12, 2.3, 192],
+    "Trident des enfers": [0.04, 1.8, 0.14, 1.1, 0, 11, 2.2, 0],
 }
 
 # La teinte de chaque matière : le corps, les pointes et le pied, avec leur force.
@@ -2182,7 +2184,7 @@ NIVEAUX = {
     "lunettes": [0, 1, 1, 0, 1, 2, 3, 1, 2, 2, 2, 3, 4, 5, 1, 0, 1, 0, 1, 3, 2, 3, 1, 2, 3, 4, 5, 2, 1, 1, 2, 0, 1, 0, 2, 2, 2, 2, 1, 2, 3, 3, 2, 1, 4, 4, 5, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 2, 2, 2, 1, 1, 2, 2, 3, 2, 2, 2, 1, 1, 2, 2, 3],
     "tete": [0, 0, 3, 2, 1, 2, 1, 3, 1, 2, 1, 1, 1, 1, 2, 2, 3, 4, 4, 4, 5, 5, 0, 1, 2, 0, 1, 2, 1, 1, 2, 2, 1, 3, 4, 5, 3, 3, 3, 3, 1, 0, 2, 1, 1, 4, 3],
     "parure": [0, 1, 1, 1, 0, 0, 0, 1, 3, 2, 3, 3, 4, 5, 5, 0, 1, 2, 0, 1, 0, 0, 0, 2, 3, 3, 3, 4, 5, 1, 2, 1, 0, 2, 1, 2, 0, 1, 0, 2, 3, 1, 0, 2, 3, 4, 4, 3, 1, 2, 4, 5, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 3, 4],
-    "outil": [0, 1, 0, 1, 1, 1, 2, 2, 3, 1, 3, 3, 4, 4, 5, 5, 1, 1, 0, 0, 1, 1, 2, 1, 0, 2, 3, 4, 5, 1, 1, 1, 1, 2, 1, 1, 2, 4, 0, 1, 2, 0, 1, 2, 3, 4, 5],
+    "outil": [0, 1, 0, 1, 1, 1, 2, 2, 3, 1, 3, 3, 4, 4, 5, 5, 1, 1, 0, 0, 1, 1, 2, 1, 0, 2, 3, 4, 5, 1, 1, 1, 1, 2, 1, 1, 2, 4, 0, 1, 2, 0, 1, 2, 3, 4, 5, 4],
     "meches": [0, 0, 0, 0, 0],
     "matiere": [0, 1, 2, 2, 2, 3, 3, 4, 4, 5, 1, 1, 1, 0, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 2, 3, 4],
     "barbe": [0, 0, 1, 1, 1, 1, 2, 2, 3, 0, 1, 0, 0, 0, 1, 0, 1, 2, 2, 1, 3, 3, 4, 0, 1, 0, 0, 1, 2, 2, 1, 2, 2, 3, 3, 3, 5],
