@@ -124,12 +124,39 @@ canvas.bande { opacity: 0; }
 .lieux button, .pause { min-height: 40px; padding: 6px 16px; border: 0; border-radius: 99px; background: none; color: #dcdde2; font-size: 15px; font-weight: 500; cursor: pointer; }
 .lieux button:hover { background: var(--survol); color: #fff; }
 .lieux button[aria-pressed="true"] { background: var(--brume); color: #141518; }
-.essai { width: min(70%, 300px); }
 .rangs .btn { margin-top: 22px; }
 .fl { display: inline-block; }
 .fl > svg { display: block; width: 100%; overflow: visible; }
 .pause { min-height: 48px; background: var(--fenetre); }
 .pause:hover, .pause[aria-pressed="true"] { background: var(--survol); color: #fff; }
+
+/* La garde-robe : une grande flamme à habiller, et toutes les tenues dessous. */
+.cabine { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); margin-top: 40px; border-radius: 40px; overflow: hidden; background: var(--fenetre); }
+.podium { position: relative; height: clamp(380px, 42vw, 560px); background: radial-gradient(58% 30% at 50% 86%, #ff8a5c66, #ff8a5c00), radial-gradient(90% 90% at 50% 100%, #8a2a18, #8a2a1800), #2b1613; }
+.podium canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: grab; touch-action: pan-y; }
+.podium canvas:active { cursor: grabbing; }
+.podium .plat { position: absolute; left: 50%; bottom: 14%; width: min(56%, 320px); translate: -50% 0; }
+.tenue { display: flex; flex-direction: column; justify-content: center; padding: clamp(26px, 3.6vw, 52px); }
+.tenue h3 { font-size: clamp(30px, 3.4vw, 46px); font-weight: 900; line-height: 1.05; }
+/* La hauteur de cinq objets : le reste ne bouge pas quand la tenue change. */
+.tenue ul { list-style: none; min-height: 210px; margin: 20px 0 24px; padding: 0; }
+.tenue li { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 7px 0; }
+.tenue li b { color: var(--fort); font-weight: 500; }
+.tenue li span { flex: none; color: var(--rang); font-size: 15px; font-weight: 600; }
+.couleurs { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 26px; }
+.couleurs button { width: 44px; height: 44px; padding: 0; border: 5px solid var(--fenetre); border-radius: 50%; cursor: pointer; }
+.couleurs button[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--fort); }
+.tenue .btn { align-self: flex-start; }
+.tenues { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 8px; margin-top: 18px; }
+/* Trois vedettes en grand : cinquante et une tenues remplissent alors toutes les rangées. */
+.tenues button:nth-child(-n + 3) { grid-area: span 2 / span 2; justify-content: center; font-size: 18px; font-weight: 700; }
+.tenues button { display: flex; flex-direction: column; align-items: center; min-width: 0; padding: 4px 4px 12px; border: 0; border-radius: 22px; background: var(--fenetre); color: var(--texte); font-size: 14px; font-weight: 500; line-height: 1.2; cursor: pointer; }
+.tenues button:hover { background: var(--surface); }
+.tenues button[aria-pressed="true"] { background: var(--brume); color: #141518; }
+.tenues + .sub { margin-top: 30px; }
+.tenues canvas { width: 100%; aspect-ratio: 1; }
+.tenues i { width: 70%; margin: 15%; }
+.tenues svg { display: block; width: 100%; overflow: visible; }
 
 .orange { background: var(--orange); color: #141518; --fort: #141518; --focus: #141518; }
 
@@ -166,6 +193,22 @@ canvas.bande { opacity: 0; }
 .terminal pre code { font-size: 15px; line-height: 1.9; white-space: pre-wrap; }
 .linux ul { list-style: none; padding: 0; display: grid; gap: 24px; }
 .linux b { display: block; margin-bottom: 4px; color: var(--fort); font-size: 20px; font-weight: 700; }
+
+/* Sous le capot : le trajet de la voix, ce qui est fait maison, et les briques. */
+.trajet { list-style: none; counter-reset: etape; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 28px; margin-top: 44px; padding: clamp(26px, 3vw, 40px); border-radius: 40px; background: var(--orange); color: #141518; --fort: #141518; }
+.trajet li { counter-increment: etape; font-size: 16px; line-height: 1.45; }
+.trajet b { display: block; margin-bottom: 6px; font-size: 22px; font-weight: 900; line-height: 1.15; }
+.trajet b::before { content: counter(etape) ". "; }
+.capot { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 48px 72px; align-items: start; margin-top: 64px; }
+.capot h3 { font-size: 28px; font-weight: 900; }
+.maison { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 44px; margin-top: 26px; }
+.maison h4 { margin: 0 0 6px; color: var(--fort); font-size: 19px; font-weight: 700; line-height: 1.25; }
+.maison p { font-size: 16px; }
+.capot + .source { margin-top: 44px; }
+.briques { padding: 32px; border-radius: 28px; background: var(--fenetre); }
+.briques dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px 20px; margin: 22px 0 0; font-size: 16px; }
+.briques dt { color: var(--orange-texte); font: 15px/1.65 ui-monospace, "Cascadia Code", Consolas, monospace; }
+.briques dd { margin: 0; }
 
 /* Le message à envoyer. */
 .mot { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 36px 72px; align-items: center; }
@@ -280,7 +323,11 @@ footer .wrap { width: min(1560px, 100% - 48px); }
 }
 @media (max-width: 900px) {
   .rangs article, .mot, .linux, .dl-wrap { grid-template-columns: minmax(0, 1fr); }
-  .gestes, .jeux { grid-template-columns: minmax(0, 1fr); }
+  .gestes, .jeux, .cabine { grid-template-columns: minmax(0, 1fr); }
+  .podium { height: min(92vw, 460px); }
+  .tenues { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .capot { grid-template-columns: minmax(0, 1fr); }
+  .trajet { grid-template-columns: minmax(0, 1fr); gap: 18px; border-radius: 30px; }
   .rangs article { padding: 30px 26px; border-radius: 30px; }
   .rangs article:nth-child(even) > .vue { order: 0; }
   .feu { height: min(116vw, 620px); }
@@ -298,7 +345,11 @@ footer .wrap { width: min(1560px, 100% - 48px); }
   .perchoir { aspect-ratio: 5 / 2; }
   /* Sur téléphone, on cadre le lobby : le reste de la fenêtre serait illisible. */
   .ecran { aspect-ratio: 1; object-fit: cover; }
-  .feu { border-radius: 28px; }
+  .feu, .cabine { border-radius: 28px; }
+  /* Trois rangées à faire défiler du doigt, jusqu'au bord de l'écran. */
+  .tenues { grid-template: repeat(3, auto) / none; grid-auto-flow: column; grid-auto-columns: 104px; margin-inline: -20px; padding: 4px 20px 10px; overflow-x: auto; scroll-snap-type: x proximity; scroll-padding-left: 20px; }
+  .tenues button:nth-child(n) { grid-area: auto; scroll-snap-align: start; font-size: 14px; font-weight: 500; }
+  .couleurs { gap: 6px; }
   .pied { flex-direction: column; }
   .pied nav { grid-template-columns: 1fr 1fr; gap: 32px 24px; }
   /* Trois colonnes, et l'intitulé de chaque ligne au-dessus d'elles. */
@@ -317,7 +368,8 @@ footer .wrap { width: min(1560px, 100% - 48px); }
   .cles span { width: 100%; }
   .gestes li, .message, .terminal { padding: 24px; }
   .rangs .vue { min-height: 150px; }
-  .more .cards, .figures { grid-template-columns: minmax(0, 1fr); }
+  .more .cards, .figures, .maison { grid-template-columns: minmax(0, 1fr); }
+  .briques { padding: 26px 24px; }
   .more .cards { padding-inline: 24px; }
   .more summary { padding-left: 24px; }
   .tabs button { padding-inline: 13px; }

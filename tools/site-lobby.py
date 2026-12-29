@@ -21,7 +21,6 @@ LIEUX = {"salon": "nuit", "toit": "nuit", "plage": "coucher", "chalet": "nuit"}
 DEBUT = """// Fait par tools/site-lobby.py à partir de la version web : ne pas modifier ici.
 (() => {
 'use strict';
-const EN = { Toi: 'You', 'Te retourner': 'Turn around' };
 const tr = (s, ...v) => (typeof s === 'string' ? (document.documentElement.lang === 'en' && EN[s]) || s : s.reduce((a, b, i) => a + v[i - 1] + b));
 const FAUX = {}, $ = (id) => (id === 'spots' ? document.getElementById('places') : FAUX[id] ||= document.createElement(id === 'screen' ? 'canvas' : 'div'));
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -33,6 +32,17 @@ const lookOf = (qui) => qui, badgeColor = (nom) => BANDE.find((p) => p[1] === no
 """
 
 
+def anglais():
+    """Les noms des tenues, des objets et des raretés, traduits comme dans la version web."""
+    lang = dict(re.findall(r'^  \["([^"]+)", "([^"]+)"\],$', (WEB / "lang.js").read_text(), re.M))
+    garde_robe = json.loads((ASSETS / "accessoires.json").read_text())
+    familles = ["packs", *garde_robe["niveaux"]]
+    noms = [n[0] for f in familles for n in garde_robe.get(f, [])] + [r[0] for r in garde_robe["raretes"]]
+    noms += re.findall(r"\['([^']+)', (?:E_|'|\[)", (WEB / "skin.js").read_text())
+    traduits = {n: lang[n] for n in noms if n in lang and lang[n] != n}
+    return "const EN = " + json.dumps({"Toi": "You", "Te retourner": "Turn around", **traduits}, ensure_ascii=False, separators=(",", ":")) + ";\n"
+
+
 def icones(source):
     trouve = [re.search(rf"^  {n}: '[^']*',$", source, re.M).group(0) for n in ("micOff", "headsetOff", "moon")]
     return "const ICONS = {\n" + "\n".join(trouve) + "\n};\n"
@@ -42,7 +52,7 @@ def main():
     shutil.rmtree(SORTIE, ignore_errors=True)
     SORTIE.mkdir(parents=True)
     lire = lambda n: (WEB / n).read_text().replace("'use strict';\n", "")
-    code = DEBUT + icones(lire("app.js"))
+    code = DEBUT + anglais() + icones(lire("app.js"))
     code += "const WARDROBE = " + (ASSETS / "accessoires.json").read_text().strip() + ";\n"
     code += lire("skin.js") + lire("lobby.js") + lire("scene.js")
     # `lobby.js` se sert de constantes de `scene.js` seulement une fois lancé.
@@ -58,12 +68,9 @@ def main():
     (SORTIE / "lobby.js").write_text(code)
     for nom in ("feu.glsl", "flamme.glsl"):
         shutil.copy(ASSETS / nom, SORTIE / nom)
-    # L'essayage du site tire n'importe quel outil : la planche des premières images les
-    # a tous. Les boucles, seulement pour ceux que la bande tient.
-    (SORTIE / "outils").mkdir()
-    tenus = set(re.findall(r"'0,0,0,\d+,0,(\d+)'", (RACINE / "tools/site-lobby.js").read_text()))
-    for nom in ("repos", *sorted(tenus)):
-        shutil.copy(ASSETS / f"outils/{nom}.webp", SORTIE / f"outils/{nom}.webp")
+    # La planche des premières images sert au repos ; la boucle d'un outil ne se
+    # télécharge que quand une flamme le tient.
+    shutil.copytree(ASSETS / "outils", SORTIE / "outils", ignore=shutil.ignore_patterns("plan.json"))
     plans = json.loads((ASSETS / "lieux/places.json").read_text())
     (SORTIE / "places.json").write_text(json.dumps({n: plans[n] for n in LIEUX}, separators=(",", ":")))
     for lieu, heure in LIEUX.items():
