@@ -20,7 +20,7 @@
 <link rel="alternate icon" href="favicon.ico">
 <link rel="apple-touch-icon" href="img/icone-180.png">
 <link rel="preload" href="fonts/Rubik-Variable.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=11dff41d">
+<link rel="stylesheet" href="style.css?v=2aed3dae">
 </head>
 <body>
 
@@ -74,8 +74,8 @@
     </div>
   </div>
   <div class="scene" id="une">
-    <div class="perchoir"><picture><source media="(max-width: 700px)" srcset="img/bande-etroite.webp?v=f8eeaec7"><img class="bande" src="img/bande.webp?v=8ddb7dfb" width="1500" height="400" alt=""></picture><canvas class="bande" data-troupe="une" aria-hidden="true"></canvas></div>
-    <img class="ecran" src="img/lobby.webp?v=1914b619" data-en-src="img/en/lobby.webp?v=2b3814ea" width="1600" height="900" alt="Zogmate : les canaux à gauche, la bande autour du feu au milieu, le tchat à droite." data-en-alt="Zogmate: channels on the left, the crew around the fire in the middle, chat on the right." fetchpriority="high">
+    <div class="perchoir"><picture><source media="(max-width: 700px)" srcset="img/bande-etroite.webp?v=8554568d"><img class="bande" src="img/bande.webp?v=82bb8108" width="1500" height="400" alt=""></picture><canvas class="bande" data-troupe="une" aria-hidden="true"></canvas></div>
+    <img class="ecran" src="img/lobby.webp?v=58688cdd" data-en-src="img/en/lobby.webp?v=195cf8b4" width="1600" height="900" alt="Zogmate : les canaux à gauche, la bande autour du feu au milieu, le tchat à droite." data-en-alt="Zogmate: channels on the left, the crew around the fire in the middle, chat on the right." fetchpriority="high">
   </div>
 </section>
 
@@ -112,7 +112,7 @@
     <h2 data-en="Every channel is a place">Chaque canal est un lieu</h2>
     <p class="sub" data-en="This is the real lobby, with ten places to choose from. Click a flame to let it talk.">C'est le vrai lobby, avec dix lieux au choix. Clique sur une flamme pour lui donner la parole.</p>
   <div class="feu" id="feu">
-    <img class="affiche" loading="lazy" src="img/scene.webp?v=4b14e39b" srcset="img/scene-960.webp?v=40a69107 960w, img/scene.webp?v=4b14e39b 1920w" sizes="100vw" width="1920" height="1000" alt="Le lobby de Zogmate : un salon en bois la nuit, et sept flammes assises en cercle autour d'un feu de camp." data-en-alt="The Zogmate lobby: a wooden lounge at night, with seven flames sitting in a circle around a campfire.">
+    <img class="affiche" loading="lazy" src="img/scene.webp?v=4c4f28ed" srcset="img/scene-960.webp?v=1f7c73c2 960w, img/scene.webp?v=4c4f28ed 1920w" sizes="100vw" width="1920" height="1000" alt="Le lobby de Zogmate : un salon en bois la nuit, et sept flammes assises en cercle autour d'un feu de camp." data-en-alt="The Zogmate lobby: a wooden lounge at night, with seven flames sitting in a circle around a campfire.">
     <canvas id="scene" aria-hidden="true"></canvas>
     <div id="places"></div>
   </div>
@@ -132,16 +132,7 @@
   <div class="wrap">
     <h2 data-en="Nobody has the same face as you">Personne n'a la même tête que toi</h2>
     <p class="sub" data-en="You are a flame that talks with your voice. Dress it with nearly 400 items and styles, from the simple cap to the wings of fire, or put on one of the 51 full outfits. Everyone sees it.">Tu es une flamme qui parle avec ta voix. Habille-la avec près de 400 objets et styles, de la simple casquette aux ailes de feu, ou enfile l'une des 51 tenues complètes. Tout le monde la voit.</p>
-    <div class="cabine">
-      <div class="podium" id="podium"><div class="fl plat" aria-hidden="true"></div><canvas aria-hidden="true"></canvas></div>
-      <div class="tenue">
-        <h3 id="tenue-nom"></h3>
-        <ul id="tenue-objets"></ul>
-        <div class="couleurs" id="couleurs" role="group" aria-label="Couleur / Colour"></div>
-        <button class="btn" id="essai-hasard" type="button" data-en="Mix items at random">Mélanger au hasard</button>
-      </div>
-    </div>
-    <div class="tenues" id="tenues" role="group" aria-label="Tenues / Outfits"></div>
+    <div class="garde" id="garde" role="group" aria-label="Garde-robe / Wardrobe"></div>
     <p class="sub" data-en="The simplest items are yours from the start. You unlock the others with Sparks, earned by using Zogmate, inviting your friends and completing the season's challenges.">Les objets les plus simples sont à toi dès le départ. Les autres se débloquent avec les Sparks, que tu gagnes en utilisant Zogmate, en parrainant tes amis et en réussissant les défis de la saison.</p>
   </div>
 </section>
@@ -414,7 +405,7 @@ sudo ./deploy/install.sh</code></pre>
     <div class="cta avec-windows"><a class="btn gros" href="https://apps.microsoft.com/detail/9PPCV5705M6T" rel="noopener" data-en="Download for free">Télécharger gratuitement</a></div>
     <div class="cta sans-windows"><a class="btn gros webapp" href="https://app.zogmate.com/" data-en="Use in your browser">Utiliser dans le navigateur</a></div>
   </div>
-  <div class="assis" id="assis"><img class="bande" src="img/bande-pied.webp?v=a9cc077e" width="1500" height="500" alt="" loading="lazy"><canvas class="bande" data-troupe="pied" aria-hidden="true"></canvas></div>
+  <div class="assis" id="assis"><img class="bande" src="img/bande-pied.webp?v=7a031fb1" width="1500" height="375" alt="" loading="lazy"><canvas class="bande" data-troupe="pied" aria-hidden="true"></canvas></div>
 </section>
 
 <footer>
@@ -432,7 +423,7 @@ sudo ./deploy/install.sh</code></pre>
 </footer>
 
 <script src="site.js?v=8a210525"></script>
-<script src="lobby/lobby.js?v=7d8cce0b" defer></script>
+<script src="lobby/lobby.js?v=9853d8c4" defer></script>
 <script type="module" src="flammes.js?v=0ef7561e"></script>
 </body>
 </html>
