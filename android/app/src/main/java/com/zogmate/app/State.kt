@@ -144,4 +144,4 @@ fun addressIn(text: String): String {
 
 fun shownName(b: Bookmark) = b.name.ifBlank { b.address.substringBefore('#') }
 
-fun JsonElement?.said(): String = text()?.let { tr(it).replaceFirstChar { c -> c.uppercase() } } ?: ""
+fun JsonElement?.said(): String = text()?.let { com.zogmate.model.td(it).replaceFirstChar { c -> c.uppercase() } } ?: ""

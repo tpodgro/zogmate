@@ -243,7 +243,7 @@ class Reducer(private var s: Server, private val on: Watching) {
         }
     }
 
-    private fun said(o: JsonObject) = tr(o["message"].text() ?: "").replaceFirstChar { it.uppercase() }
+    private fun said(o: JsonObject) = td(o["message"].text() ?: "").replaceFirstChar { it.uppercase() }
 
     private fun person(id: Long?, change: (Person) -> Person) {
         val p = s.people[id ?: return] ?: return

@@ -102,7 +102,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val given = buildJsonObject(args)
         withContext(Dispatchers.IO) { engine.call(name, given) }
     } catch (e: CoreException) {
-        toast(tr(e.message ?: "").replaceFirstChar { it.uppercase() }, error = true)
+        toast(td(e.message ?: "").replaceFirstChar { it.uppercase() }, error = true)
         null
     }
 
@@ -356,7 +356,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         }
         val resuming = s.retry != null
         if (!resuming && !(lost && s.phase == Phase.Online)) {
-            val said = tr(reason).replaceFirstChar { it.uppercase() }
+            val said = td(reason).replaceFirstChar { it.uppercase() }
             if (reason.contains("mot de passe", ignoreCase = true)) {
                 leave("")
                 set { it.copy(ask = Ask.ServerKey(s.address, wrong = password != null)) }
@@ -692,7 +692,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             }
             val kind = if (marks == Marks()) "Chat" else "ChatMarked"
             runCatching { engine.call("send", JsonObject(mapOf(kind to msg))) }
-                .onFailure { e -> main.post { toast(tr(e.message ?: ""), error = true) } }
+                .onFailure { e -> main.post { toast(td(e.message ?: ""), error = true) } }
         }
     }
 

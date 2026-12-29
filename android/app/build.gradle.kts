@@ -11,7 +11,7 @@ plugins {
 val zogmateVersion: String = rootDir.resolve("../Cargo.toml").readLines()
     .first { it.startsWith("version = ") }.substringAfter('"').substringBefore('"')
 
-// La clé de signature n'est jamais dans le dépôt. Sans elle, l'APK sort non signé.
+// La clé de signature n'est jamais dans le dépôt.
 val signature = Properties().apply {
     val file = File(System.getenv("ZOGMATE_SIGNATURE") ?: rootDir.resolve("signature.properties").path)
     if (file.exists()) file.inputStream().use(::load)
@@ -20,6 +20,7 @@ val signature = Properties().apply {
 android {
     namespace = "com.zogmate"
     compileSdk = 36
+    ndkVersion = "28.2.13676358"
 
     defaultConfig {
         applicationId = "com.zogmate"
@@ -47,7 +48,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.findByName("release")
+            // Sans la clé, une signature d'essai : elle ne peut pas remplacer la vraie app.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         debug { applicationIdSuffix = ".essai" }
     }
@@ -64,8 +66,21 @@ android {
         buildConfig = true
     }
     androidResources { generateLocaleConfig = false }
-    packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
-    testOptions { unitTests { isIncludeAndroidResources = true } }
+    packaging {
+        resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        // L'APK se télécharge directement : deux fois plus léger avec le cœur compressé.
+        jniLibs.useLegacyPackaging = true
+    }
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.maxHeapSize = "2g"
+                // D'où viennent les Android de Robolectric, quand Maven Central ne répond pas.
+                System.getenv("ROBOLECTRIC_DEPOT")?.let { depot -> it.systemProperty("robolectric.dependency.repo.url", depot) }
+            }
+        }
+    }
     lint {
         warningsAsErrors = false
         abortOnError = true

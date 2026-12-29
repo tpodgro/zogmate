@@ -1,0 +1,112 @@
+package com.zogmate
+
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.rule.GrantPermissionRule
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import com.zogmate.app.Phase
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+/**
+ * L'app entière sur un vrai Android, avec un vrai serveur à côté (`android.yml`).
+ * Sans l'argument `serveur`, l'essai s'arrête au premier écran.
+ */
+@RunWith(AndroidJUnit4::class)
+class PhoneTest {
+    @get:Rule
+    val permissions: GrantPermissionRule = GrantPermissionRule.grant(
+        *listOfNotNull(
+            Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= 33 },
+        ).toTypedArray(),
+    )
+
+    private val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val store get() = App.app.store
+
+    private fun <T> onMain(act: () -> T): T {
+        var out: Result<T>? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { out = runCatching(act) }
+        return out!!.getOrThrow()
+    }
+
+    private fun until(what: String, seconds: Int = 30, test: () -> Boolean) {
+        val end = System.currentTimeMillis() + seconds * 1000
+        while (System.currentTimeMillis() < end) {
+            if (onMain(test)) return
+            Thread.sleep(200)
+        }
+        val s = store.now
+        throw AssertionError("$what : ${s.phase}, « ${s.ended} », ${s.failure}, ${s.ask}, ${s.toasts.map { it.text }}")
+    }
+
+    private fun picture(name: String) {
+        val dir = File(context.getExternalFilesDir(null), "ecrans").apply { mkdirs() }
+        device.waitForIdle(3000)
+        device.takeScreenshot(File(dir, "${Build.VERSION.SDK_INT}-$name.png"))
+    }
+
+    @Test
+    fun a_whole_evening() {
+        context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        until("démarrage", 60) { store.now.ready }
+        assertNotNull(device.wait(Until.findObject(By.pkg(context.packageName)), 20_000))
+        picture("1-bienvenue")
+        onMain { store.patch { put("nickname", "Testeur"); put("language", "fr") } }
+        assertNotNull("l'accueil", device.wait(Until.findObject(By.text("Rejoindre un serveur")), 20_000))
+        picture("2-accueil")
+        val server = InstrumentationRegistry.getArguments().getString("serveur") ?: return
+
+        onMain { store.connect(server) }
+        until("connexion", 60) { store.now.online && store.now.server?.described == true }
+        until("micro") { !store.now.noMic }
+        assertNotNull("le bouton du micro", device.wait(Until.findObject(By.desc("Couper le micro")), 20_000))
+        picture("3-serveur")
+
+        onMain { store.openChat(store.now.server!!.here); store.say(store.now.server!!.here, "Bonjour depuis Android **${Build.VERSION.RELEASE}**") }
+        until("message") { store.now.server!!.chats[store.now.server!!.here].orEmpty().any { it.message?.text?.contains("Bonjour") == true } }
+        assertNotNull("le message", device.wait(Until.findObject(By.textContains("Bonjour depuis Android")), 20_000))
+        picture("4-discussion")
+
+        // Un fichier part et revient.
+        val file = File(context.cacheDir, "envois/essai.txt").apply { parentFile!!.mkdirs(); writeText("coucou") }
+        onMain { store.sendFile(store.now.server!!.here, file.path, "") }
+        until("fichier") { store.now.server!!.chats[store.now.server!!.here].orEmpty().any { it.message?.file?.name == "essai.txt" } }
+        var back: String? = null
+        onMain { store.fetchFile(store.now.server!!.chats[store.now.server!!.here]!!.last { it.message?.file != null }.message!!.file!!) { back = it.readText() } }
+        until("retour du fichier") { back == "coucou" }
+
+        // Couper le micro depuis l'écran, puis partir ailleurs, écran éteint.
+        onMain { store.openChat(null) }
+        device.wait(Until.findObject(By.desc("Couper le micro")), 10_000).click()
+        until("micro coupé") { store.now.micCut }
+        onMain { store.cutMic(false) }
+        device.pressHome()
+        device.sleep()
+        Thread.sleep(20_000)
+        assertEquals(Phase.Online, onMain { store.now.phase })
+        val running = device.executeShellCommand("dumpsys activity services ${context.packageName}")
+        assertTrue(running, "isForeground=true" in running)
+        device.wakeUp()
+        device.executeShellCommand("wm dismiss-keyguard")
+        device.openNotification()
+        assertNotNull("la notification du vocal", device.wait(Until.findObject(By.textContains("Quitter")), 15_000) ?: device.findObject(By.pkg("com.android.systemui")))
+        picture("5-notification")
+        device.pressBack()
+
+        onMain { store.leave() }
+        until("départ") { store.now.phase == Phase.Off }
+    }
+}

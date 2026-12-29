@@ -402,7 +402,7 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
             SheetTitle(tr("Rôle de {}", p.nickname))
             val all = s.customRoles.map { it.id } + listOf(2, 1, 0)
             for (k in all.sortedByDescending { k -> s.customRoles.find { it.id == k }?.let { it.base.ordinal * 10 + 5 } ?: (k * 10) }) Item(
-                tr(s.roleStyle(k)?.name ?: ""), icon = Icon.Shield,
+                td(s.roleStyle(k)?.name ?: ""), icon = Icon.Shield,
                 after = { if (s.roleKey(p) == k) Glyph(Icon.Check, tint = pal.accentText) },
                 onClick = {
                     if (s.protocol >= 12) store.send("AssignRole") { put("client", p.id); put("role", k) }
@@ -419,7 +419,7 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
             Column(Modifier.padding(start = 14.dp)) {
                 Txt(p.nickname, Modifier.semantics { heading() }, Type.title, nameColor(s, p.identity, p.nickname), lines = 1)
                 val role = s.roleStyle(s.roleKey(p))
-                Txt("${tr(role?.name ?: "")} · #${tagOf(p.identity)}", style = Type.small, color = if (role != null && s.roleKey(p) > 0) readable(role.color, pal.light) else pal.dim)
+                Txt("${td(role?.name ?: "")} · #${tagOf(p.identity)}", style = Type.small, color = if (role != null && s.roleKey(p) > 0) readable(role.color, pal.light) else pal.dim)
                 s.presence[p.id]?.let { v ->
                     val since = v.connected + (System.currentTimeMillis() - v.at) / 1000
                     Dim(if (v.idle > 300) tr("Inactif depuis {}", span(v.idle)) else tr("Connecté depuis {}", span(since)))

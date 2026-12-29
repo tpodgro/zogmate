@@ -98,7 +98,7 @@ data class Server(
 
     /** Les canaux de ce parent, dans l'ordre d'affichage. */
     fun children(parent: Long?): List<Channel> =
-        channels.values.filter { (it.parent ?: 0) == (parent ?: 0) }
+        channels.values.filter { (it.parent ?: 0L) == (parent ?: 0L) }
             .sortedWith(compareBy({ it.position }, { it.id }))
 
     fun inside(channel: Long): List<Person> =
