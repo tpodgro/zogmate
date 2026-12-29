@@ -411,11 +411,13 @@ function faceLayers(slot, n, t, add, keep, put) {
 }
 
 // Les accessoires d'un instant. `when` : 'behind' (sous la flamme), 'under' (sous
-// le visage) ou 'over'. `turn` dit comment la tête les emporte : 'ball' (posé sur
-// le visage), 'rigid' (posé sur la tête) ou rien (au sol).
-function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, shock = 0, lean = 0, pose = POSES.calm } = {}, back = false) {
+// le visage) ou 'over'. `turn` dit comment la tête les emporte : voir `turnHead`.
+// `side` : 1, devant seulement ; -1, dans le dos seulement. `back` et `spin` : où en
+// est son demi-tour ; `solid`, si elle est en volume, où l'on voit passer les deux faces.
+const HAND = 134, HAND_Z = 70; // Où est sa main gauche : de côté, et vers l'avant.
+function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, shock = 0, lean = 0, pose = POSES.calm } = {}, back = false, spin = 0, solid = false) {
   const { skin } = form, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, on = clamp(t), out = [];
-  const one = oneEyed(form);
+  const one = oneEyed(form), facing = spin + (back ? Math.PI : 0);
   // Une écharpe et un chapeau vont à la taille de chacun.
   const wide = form.wide * (1 + pose.sag * 0.4), wave = (speed, more = 0) => Math.sin(t * speed + form.phase + more);
   for (const slot of ['matiere', 'barbe', 'parure', 'lunettes', 'tete', 'outil']) {
@@ -447,18 +449,21 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
       if (slot === 'lunettes' && one && layers.some((l) => l.flags.includes('v'))) { layers = layers.filter((l) => l.flags.includes('v')).map((l) => ({ ...l, flags: l.flags.replace('m', '') })); dx += 62; size = 1.14; about = [138, 246]; }
     }
     const c = Math.cos(angle) * size, s = Math.sin(angle) * size, hair = slot === 'barbe' && skin.poil && layers.find((l) => l.flags.includes('w'));
-    if (slot === 'outil' && when === (early || WARDROBE.images[skin.outil - 1][0].includes('b') ? 'behind' : 'over')) out.push(toolImage(skin.outil, t, ([a, b]) => {
+    // Une main et son outil passent d'un côté à l'autre avec le corps : de dos, derrière lui.
+    const orbits = slot === 'outil' && WARDROBE.gestes[skin.outil - 1][7] > 0, hand = (deep) => (deep * Math.cos(facing) - HAND * Math.sin(facing) < 0 ? 'behind' : 'over');
+    if (slot === 'outil' && when === (orbits ? (early ? 'behind' : 'over') : hand(WARDROBE.images[skin.outil - 1][0].includes('b') ? -HAND_Z : HAND_Z))) out.push(toolImage(skin.outil, t, orbits ? '' : 'tool', ([a, b]) => {
       a -= about[0]; b -= about[1];
       return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
     }));
     for (const l of layers) {
-      const has = (f) => l.flags.includes(f), time = early || (has('b') && !(back && has('k'))) ? 'behind' : has('u') || slot === 'matiere' ? 'under' : 'over';
-      if (time !== when || has(back ? 'f' : 'q')) continue;
+      const has = (f) => l.flags.includes(f), time = slot === 'outil' && !orbits ? hand(HAND_Z) : early || (has('b') && !(back && has('k'))) ? 'behind' : has('u') || slot === 'matiere' ? 'under' : 'over';
+      // Pendant un demi-tour, ce qui est devant glisse hors de vue pendant que le dos arrive.
+      if (time !== when || (has(back ? 'f' : 'q') && !(solid && spin && !has('b') && !has('k')))) continue;
       const fixed = has('s') && slot !== 'outil', broad = has('k') ? 1 + (wide - 1) * 0.4 : fixed || slot === 'tete' || slot === 'matiere' || slot === 'barbe' ? wide : 1; // Des ailes ne grandissent qu'un peu.
       // Une aile bat, une étoile flotte et scintille : voir `gen-accessoires.py`.
       const flap = has('a') ? 1 + on * (0.13 * Math.sin(t * 2.6 + form.phase) + 0.06 * level * Math.sin(t * 9)) : 1, hover = has('d') ? on * 6 * Math.sin(t * 1.7 + form.phase) : 0;
       // Une bulle monte et s'efface ; un disque tourne à plat, vu de biais.
-      const [first] = l.points, climb = has('r') ? (t * 0.32 + first[0] * 0.137 + first[1] * 0.071) % 1 : 0, rise = on * climb * 64, spin = t * 1.3;
+      const [first] = l.points, climb = has('r') ? (t * 0.32 + first[0] * 0.137 + first[1] * 0.071) % 1 : 0, rise = on * climb * 64, whirl = t * 1.3;
       const alpha = l.alpha * (has('c') ? 1 - on * 0.35 * (1 + Math.sin(t * 3.1 + first[0])) : 1) * (has('r') ? mixed(1, Math.sin(climb * Math.PI), on) : 1) * (has('n') ? 1 - 0.75 * shout : 1);
       const middle = slot === 'outil' ? about[0] : 200, squash = 1 - 1.375 * pose.sag, spark = has('e') ? flash(l.points, t) : 1, drop = has('j') ? 16 * shout : 0;
       if (spark < 0.02) continue;
@@ -473,10 +478,11 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
         if (slot === 'matiere') return [a, FLAME_BASE - (FLAME_BASE - b) * squash];
         if (has('h')) return [a + held[0], b + held[1]];
         a -= about[0]; b -= about[1];
-        if (has('t')) [a, b] = [a * Math.cos(spin) - b * Math.sin(spin), (a * Math.sin(spin) + b * Math.cos(spin)) * 0.5];
+        if (has('t')) [a, b] = [a * Math.cos(whirl) - b * Math.sin(whirl), (a * Math.sin(whirl) + b * Math.cos(whirl)) * 0.5];
         return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
       };
-      const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha, width: l.width, glow: has('l'), closed: !l.width || has('o'), turn: fixed ? (has('k') ? 'back' : '') : turn, points: points.map(put) });
+      const side = has('b') ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
+      const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), closed: !l.width || has('o'), side, turn: slot === 'outil' ? (orbits ? '' : 'tool') : fixed ? (has('k') ? 'back' : 'neck') : turn, points: points.map(put) });
       let points = alive(l, t, form.phase, level);
       if (has('e')) points = flashed(points, spark);
       add(points);
@@ -501,9 +507,9 @@ function toolSheet(name) {
   }
   return img;
 }
-function toolImage(n, t, put) {
+function toolImage(n, t, turn, put) {
   const [flags, [x, y, w, h], [, frames, rate]] = WARDROBE.images[n - 1], points = [[x, y], [x + w, y], [x + w, y + h], [x, y + h]].map(put);
-  return { image: n, frame: (Math.max(0, t) * rate) % frames, still: t <= 0, color: '#ffffff', alpha: 1, glow: flags.includes('l'), turn: '', points };
+  return { image: n, frame: (Math.max(0, t) * rate) % frames, still: t <= 0, color: '#ffffff', alpha: 1, glow: flags.includes('l'), turn, points };
 }
 // Une image posée sur un parallélogramme : trois de ses coins suffisent.
 const tinted = document.createElement('canvas');
@@ -560,13 +566,23 @@ function litAt(color, { sky, day, fx, fy, behind, warm, own }, [ax, ay], low) {
 // La couleur de la flamme là où se trouve cette pièce : une matière la fait varier.
 const partMiddle = (points) => points.reduce((a, b) => [a[0] + b[0] / points.length, a[1] + b[1] / points.length], [0, 0]);
 const flameInk = (color, matter) => (p) => matterAt(color, matter, partMiddle(p.points)[1]);
-// Peint des accessoires dans le repère de la flamme. `turned` place un point quand
-// la tête tourne.
+// Sa main gauche et ce qu'elle tient : à droite de face, à gauche de dos, et devant le
+// corps entre les deux.
+function handTurn(points, cos, sin) {
+  const x = 200 + HAND * cos - 7 * (1 - cos) + HAND_Z * sin, wide = Math.max(0.2, Math.abs(cos)) * (cos < 0 ? -1 : 1);
+  return points.map(([a, b]) => [x + (a - 200 - HAND) * wide, b]);
+}
+// Une flamme à plat se retourne comme une carte.
+function turnCard(back, spin) {
+  const cos = Math.cos(spin + (back ? Math.PI : 0)), thin = Math.max(0.05, Math.abs(cos));
+  return (points, how, side) => [how === 'tool' ? handTurn(points, cos, 0) : how ? points.map(([a, b]) => [200 + (a - 200) * thin * (how === 'rigid' && !side && back ? -1 : 1), b]) : points];
+}
+// Peint des accessoires dans le repère de la flamme. `turned` place une forme quand
+// la tête tourne : elle peut disparaître, ou se voir des deux côtés.
 function paintParts(g, parts, { color, light, now, form, mood }, open, turned = null) {
   const own = flameInk(color, form.skin.matiere);
   g.lineCap = g.lineJoin = 'round';
-  for (const p of parts) {
-    const points = turned ? p.points.map((q) => turned(q, p.turn)) : p.points;
+  for (const p of parts) for (const points of turned ? turned(p.points, p.turn, p.side) : [p.points]) {
     let ink = p.color === 'F' ? own(p) : p.color;
     if (light && !p.glow) ink = litAt(ink, light, partMiddle(points), now.pose.sag * 150);
     // Un outil a déjà son relief : le lieu le teinte à moitié.
@@ -1233,21 +1249,24 @@ function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, spin = 
   if (!shown) return;
   const { t = 0, shout = 0 } = now, u = size / 400 * (1 + 0.38 * shout), shake = (Math.sin(t * 53) + Math.sin(t * 31) * 0.6) * shout * 7 * u;
   g.save();
-  g.translate(x + shake, y); g.scale(u * Math.max(0.05, Math.cos(spin)), u); g.translate(-200, -FLAME_BASE); // Une flamme plate se retourne comme une carte.
+  g.translate(x + shake, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
+  const thin = Math.max(0.05, Math.cos(spin)), card = turnCard(back, spin);
   const open = clamp((now.life - 0.5) * 2.6), parts = (when) => {
     if (open <= 0.02) return;
     g.save(); g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
-    paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now, form, mood }, open); g.restore();
+    paintParts(g, skinParts(form, when, mood, gaze, now, back, spin), { color, light, now, form, mood }, open, card); g.restore();
   };
   parts('behind');
   g.globalAlpha = shown;
   g.fillStyle = bodyFill(g, color, form.skin.matiere);
-  const shape = new Path2D(flamePath(form, now));
+  // De dos, sa silhouette est le reflet de celle de face.
+  const shape = new Path2D(), across = back ? -thin : thin;
+  shape.addPath(new Path2D(flamePath(form, now)), new DOMMatrix([across, 0, 0, 1, 200 - 200 * across, 0]));
   g.fill(shape);
   if (light) { g.save(); g.clip(shape); paintRelief(g, light, 368 * now.pose.sag * 0.35); g.restore(); }
   parts('under');
   if (!back && open > 0.02) {
-    g.save(); g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
+    g.save(); g.translate(200, 270); g.scale(open * thin, open); g.translate(-200, -270);
     g.lineCap = g.lineJoin = 'round';
     for (const part of flameFace(form, mood, gaze, now)) {
       const { tint, width } = part, [ink, alpha] = tintOf(tint), path = new Path2D(facePath(part));
@@ -1349,7 +1368,7 @@ function namePlate(g, box, x, y, name, mood, talking, muzzled, eye, level, t, sh
 
 // --- La scène ---------------------------------------------------------------------------
 const lobby = {
-  people: new Map(), poked: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: 0, own: SCREEN_SIZE, against: 0, held: 0, full: 0, whole: false, facing: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
+  people: new Map(), poked: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: 0, own: SCREEN_SIZE, against: 0, held: 0, heads: [], full: 0, whole: false, facing: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
   // Un message écrit dans ce canal passe un instant au-dessus de la flamme.
   say(id, text) {
     const p = this.people.get(id), line = text.split('\n')[0], short = [...line].slice(0, 48).join('');
@@ -1674,7 +1693,7 @@ function hearCry(c, voice, dt) {
 }
 
 function lobbyPeople(dt) {
-  const mine = myChannel(), here = [...S.clients.values()].filter((c) => c.channel === mine).sort((a, b) => a.id - b.id), calm = still();
+  const mine = myChannel(), here = peopleIn(mine).sort((a, b) => a.id - b.id), calm = still();
   if (lobby.channel !== mine) { lobby.people.clear(); lobby.heard = 0; lobby.fire = 0.35; lobby.channel = mine; }
   const found = seatAll(here);
   for (const p of lobby.people.values()) p.gone = true;
@@ -1724,12 +1743,12 @@ function lobbySpot(u, x, y, w, h) {
 
 function drawLobby(stamp) {
   requestAnimationFrame(drawLobby);
-  if ($('app').hidden || !S.clients.has(S.me)) return;
+  if ($('app').hidden || !S.clients.has(S.me)) return perchAlerts(0, 0);
   tuckViewer();
   $('on-air').hidden = !(S.muted && onAir());
   stirBadges(stamp);
   const stage = $('stage'), canvas = $('scene');
-  if (!plans || !stage.offsetParent || !stage.clientWidth || !stage.clientHeight) return;
+  if (!plans || !stage.offsetParent || !stage.clientWidth || !stage.clientHeight) return perchAlerts(0, 0);
   const band = stage.classList.contains('band');
   // Personne ne parle : la bande respire, plus lentement.
   if (stamp - lobby.drawn < (lobby.busy ? 12 : 31)) return;
@@ -1739,8 +1758,37 @@ function drawLobby(stamp) {
   if (lobby.w !== w || lobby.h !== h || lobby.ratio !== ratio) { Object.assign(lobby, { w, h, ratio, stale: true, before: null }); canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); }
   const { here, sum } = lobbyPeople(dt), g = canvas.getContext('2d');
   g.setTransform(ratio, 0, 0, ratio, 0, 0);
+  lobby.heads = [];
   if (band) drawBand(g, here, w, h, t, dt); else drawScene(g, here, sum, w, h, ratio, t, dt);
   for (const [id, b] of lobby.spots) if (b.seen !== lobby.drawn) { b.remove(); lobby.spots.delete(id); }
+  perchAlerts(w, h);
+}
+
+// Un message privé ou un poke se montre au-dessus d'une flamme de la scène : celle
+// de qui me l'envoie s'il est là, sinon la mienne. Sans place pour elle, l'alerte
+// reste dans son coin. Mêmes règles que `perch.rs` dans l'application.
+const PERCH = { gap: 6, edge: 8, tail: 8 };
+function perchSpot(x, y, wide, tall, w, h, taken) {
+  const { gap, edge, tail } = PERCH;
+  if (wide > w - 2 * edge || tall + tail > h - 2 * edge) return null;
+  const left = clamp(x - wide / 2, edge, w - edge - wide);
+  let top = clamp(y - tail - tall, edge, h - edge - tail - tall);
+  for (let under; (under = taken.find((r) => left < r.left + r.wide + gap && r.left < left + wide + gap && top < r.top + r.tall + gap && r.top < top + tall + gap));) top = under.top - gap - tall;
+  return top < edge ? null : { left, top, wide, tall };
+}
+function perchAlerts(w, h) {
+  const notes = shownAlerts().filter((t) => t.dataset.alert === 'private' || t.dataset.alert === 'poke');
+  if (!notes.length) return;
+  const show = w && $('modal').hidden, box = show && $('stage').getBoundingClientRect(), taken = [], head = (id) => lobby.heads.find((p) => p.id === id);
+  for (const t of notes) {
+    const at = show && (head(+t.dataset.who.replace('d', '')) || head(S.me));
+    t.classList.toggle('perched', !!at);
+    const spot = at && perchSpot(at.x, at.y, t.offsetWidth, t.offsetHeight, w, h, taken);
+    if (!spot) { t.classList.remove('perched'); t.style.left = t.style.top = ''; continue; }
+    taken.push(spot);
+    t.style.left = Math.round(box.left + spot.left) + 'px'; t.style.top = Math.round(box.top + spot.top) + 'px';
+    t.style.setProperty('--tip', Math.round(clamp(at.x - spot.left, 26, spot.wide - 26)) + 'px');
+  }
 }
 
 // Taille de l'écran : celle que le canal donne à tous, sauf si j'ai choisi la
@@ -1753,11 +1801,12 @@ function screenGoal(now) {
 // Le dernier message de quelqu'un, un instant au-dessus de sa flamme.
 function paintBubble(g, p, x, y, size, w, now) {
   if (p.bubble && now - p.bubble.at > 4500) p.bubble = null;
-  if (!p.bubble) return;
+  if (!p.bubble) return false;
   g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle';
   const text = clipText(g, p.bubble.text, w - 48), half = g.measureText(text).width / 2 + 12, bx = clamp(x, half + 8, w - half - 8), by = Math.max(24, y - size * 1.05 - 20);
   pill(g, bx - half, by - 15, half * 2, 30, '#f4f4f6');
   g.fillStyle = '#141518'; g.fillText(text, bx - half + 12, by + 1);
+  return true;
 }
 
 function drawScene(g, here, sum, w, h, ratio, t, dt) {
@@ -1908,7 +1957,9 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   // Noms et bulles, jamais cachés par un voisin.
   for (const [id, p, x, y, size] of names) {
     namePlate(g, { x: 0, y: 0, w, h }, x, y + plateDrop(p.form, size, p.pose.sag), id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), eyeOf(id), p.smooth, t, clamp(p.life), !!S.aside?.has(id));
-    paintBubble(g, p, x, y, size, w, now);
+    // Ce qu'elle dit dans le canal reste lisible, juste sous les alertes.
+    const speaks = paintBubble(g, p, x, y, size, w, now);
+    if (!p.gone) lobby.heads.push({ id, x, y: y - size * 1.05 - (speaks ? 38 : 0) });
   }
   if (journey.old) paintJourney(g, now, voyage, w, h);
   lobby.busy = !calm && (sum > 0.02 || moving || lobby.fire > 0.3);
@@ -1936,6 +1987,7 @@ function drawCell(g, u, x, top, foot, step, tall, size, t, dt) {
   startleBend(g, x, foot, big, s, () => paintFlame(g, x, foot, big, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, lean: s.lean, shock: s.shock, shout: still() ? 0 : p.cry.now }, mood: p.mood, color: p.color, ...startleTurn(s) }));
   startlePaint(g, x, foot, big, s);
   lobbySpot(u, x - step / 2, top, step, tall);
+  lobby.heads.push({ id: u.id, x, y: foot - size * 1.05 });
   // Son nom vient après toutes les flammes : aucune ne doit le cacher.
   return () => namePlate(g, { x: x - step / 2, y: top, w: step, h: tall }, x, foot + plateDrop(p.form, size, p.pose.sag), u.id === S.me ? tr('Toi') : u.nickname, p.mood, S.talking.has(u.id), S.muzzled.has(u.id), eyeOf(u.id), p.smooth, t, 1, !!S.aside?.has(u.id));
 }
@@ -2149,7 +2201,7 @@ function shaken(x, size, { t = 0, shout = 0 }) {
 }
 function flameVolume(x, y, size, { form, now, gaze, back, spin = 0 }) {
   const [px, u] = shaken(x, size, now), { tips, roof, wide } = flameCurves(form, now).bones, tall = FLAME_BASE - roof, middle = roof + tall * 0.4917, side = form.mirror ? -1 : 1;
-  const yaw = spin + (back ? 0 : turned(gaze)[0]), sin = Math.sin(yaw), cos = Math.cos(yaw), put = (list, i, [a, b, c], w) => list.set([a * cos + c * sin, b, c * cos - a * sin, w], i * 4);
+  const facing = spin + (back ? Math.PI : 0), yaw = facing + turned(gaze)[0] * Math.max(0, Math.cos(facing)), sin = Math.sin(yaw), cos = Math.cos(yaw), put = (list, i, [a, b, c], w) => list.set([a * cos + c * sin, b, c * cos - a * sin, w], i * 4);
   const count = Math.min(5, tips.length), thick = [0.84, 0.84, 0.6, 0.45, 0.39, 0.35][count], floor = (middle - FLAME_BASE) / FLAME_BODY;
   const v = { tips: new Float32Array(20), bends: new Float32Array(20), roots: new Float32Array(20), count, body: [wide, tall * (count > 1 ? 0.44 : 0.5) / FLAME_BODY, 0.94 * wide], floor: floor + 0.02, x: px + (FLAME_X - 200) * u, y: y + (middle - FLAME_BASE) * u, unit: FLAME_BODY * u, around: [-1.2, floor - 0.05, 1.2, 1] };
   tips.slice(0, 5).forEach((m, i) => {
@@ -2162,25 +2214,47 @@ function flameVolume(x, y, size, { form, now, gaze, back, spin = 0 }) {
   });
   return v;
 }
-// Un point de la flamme quand la tête tourne : le visage et ses lunettes sont sur
-// une boule, un chapeau tourne d'un bloc, ce qui est au sol ne bouge pas.
+// Où va une forme quand la tête tourne : rien si elle est passée de l'autre côté, deux
+// fois si un motif est peint devant et derrière. `how` : 'ball', posé sur le visage ;
+// 'rigid', un chapeau ; 'neck', au cou ; 'back', dans le dos ; 'tool', dans sa main ;
+// rien, au sol. `side` : 1, devant seulement ; -1, dans le dos seulement ; 2, devant,
+// mais dessiné vu de dos.
 function turnHead(gaze, middle, back, spin = 0) {
-  const [yaw, pitch] = back ? [0, 0] : turned(gaze), R = 150, side = Math.cos(spin);
-  return ([a, b], how = 'ball') => {
-    if (!how) return [a, b];
-    // Ce qui est dans le dos s'efface de profil ; un chapeau est rond, il rétrécit à peine.
-    if (how === 'back') return [200 + (a - 200) * side, b];
-    const rigid = how === 'rigid', X = (a - 200) / R * (rigid ? 0.75 + 0.25 * side : 1), Y = (b - middle) / R, Z = rigid ? 0.35 : Math.sqrt(Math.max(0.05, 1 - X * X - Y * Y)), q = rigid ? yaw : yaw + spin;
-    let x = X * Math.cos(q) + Z * Math.sin(q), z = Z * Math.cos(q) - X * Math.sin(q);
-    if (back && !spin) { x = X; z = 0; }
-    // Passé de l'autre côté : il s'arrête au bord de la boule.
-    else if (z < 0 && spin) { x = Math.hypot(x, z) * Math.sign(x); z = 0; }
-    return [200 + x * R, middle + (Y * Math.cos(pitch) + z * Math.sin(pitch)) * R];
+  const facing = spin + (back ? Math.PI : 0), cos = Math.cos(facing), sin = Math.sin(facing), [yaw, pitch] = turned(gaze).map((v) => v * Math.max(0, cos)), R = 150;
+  // Un point du dessin, à la profondeur `deep`, tourné de `q`. Passé de l'autre côté, il
+  // s'arrête au bord par où il est sorti. Il faut en voir au moins `least`.
+  const around = (points, turn, deep, tilt = 0, least = 0) => {
+    const q = turn - TAU * Math.round(turn / TAU), c = Math.cos(q), s = Math.sin(q);
+    let seen = false;
+    const out = points.map(([a, b]) => {
+      const X = (a - 200) / R, Y = (b - middle) / R, Z = Math.sqrt(Math.max(0.05, deep(X, Y)));
+      let x = X * c + Z * s, z = Z * c - X * s;
+      if (z > least) seen = true;
+      if (z < 0) { x = Math.hypot(X, Z) * Math.sign(q + Math.atan2(X, Z)); z = 0; }
+      return [200 + x * R, middle + (Y * Math.cos(tilt) + z * Math.sin(tilt)) * R];
+    });
+    return seen ? [out] : [];
+  };
+  const ball = (X, Y) => 1 - X * X - Y * Y, hat = (X) => 0.3 - X * X, neck = (X) => 0.8 - X * X;
+  const nod = ([a, b]) => { const X = (a - 200) / R, Y = (b - middle) / R; return [200 + (X * Math.cos(yaw) + 0.35 * Math.sin(yaw)) * R, middle + (Y * Math.cos(pitch) + (0.35 * Math.cos(yaw) - X * Math.sin(yaw)) * Math.sin(pitch)) * R]; };
+  const flat = (points, wide, by = 0) => points.map(([a, b]) => [200 + (a - 200) * wide + by, b]);
+  return (points, how = 'ball', side = 1) => {
+    if (!how) return [points];
+    if (how === 'tool') return [handTurn(points, cos, sin)];
+    // Une cape ou des ailes gardent leur épaisseur de profil, du côté du dos.
+    if (how === 'back') return [flat(points, Math.max(0.34, Math.abs(cos)), -93 * sin)];
+    const from = side < 0 ? facing + Math.PI : facing;
+    if (how === 'neck') return !side || !spin ? [points] : around(points, from, neck);
+    // Un chapeau est rond : de profil, il est à peine plus étroit. De dos, c'est son reflet.
+    if (how === 'rigid') return (side === 2 ? [points.map(([a, b]) => [200 - (a - 200) * cos + 82 * sin, b])] : side ? (spin ? around(points, from, hat, 0, 0.15) : [points]) : [flat(points, (0.75 + 0.25 * Math.abs(cos)) * (cos < 0 ? -1 : 1))]).map((shape) => shape.map(nod));
+    if (side) return around(points, from + yaw, ball, pitch);
+    if (!spin) return back ? [points] : around(points, yaw, ball, pitch);
+    return [...around(points, facing + yaw, ball, pitch), ...around(points, facing + Math.PI, ball)];
   };
 }
 // Ce qui passe derrière une flamme en volume : cornes, oreilles, dos d'une couronne.
 function paintBehind(g, x, y, size, { form, now, mood, color, gaze = {}, back, spin, light }) {
-  const parts = skinParts(form, 'behind', mood, gaze, now, back), open = clamp((now.life - 0.5) * 2.6);
+  const parts = skinParts(form, 'behind', mood, gaze, now, back, spin, true), open = clamp((now.life - 0.5) * 2.6);
   if (!parts.length || open <= 0.02) return;
   const [px, u] = shaken(x, size, now), { roof } = flameCurves(form, now).bones;
   g.save();
@@ -2195,19 +2269,20 @@ function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back, spi
   g.translate(px, y); g.scale(u, u); g.translate(-200, -FLAME_BASE);
   if (curves.length > 1) { g.globalAlpha = clamp(now.life * 9); g.fillStyle = blend(color, '#ffe0a0', 0.35); g.fill(new Path2D(curvesPath(curves.slice(1)))); }
   if (open > 0.02) {
-    const on = turnHead(gaze, middle, back, spin), parts = (when) => paintParts(g, skinParts(form, when, mood, gaze, now, back), { color, light, now, form, mood }, open, on);
+    const on = turnHead(gaze, middle, back, spin), parts = (when) => paintParts(g, skinParts(form, when, mood, gaze, now, back, spin, true), { color, light, now, form, mood }, open, on);
     g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
     parts('under');
     g.lineCap = g.lineJoin = 'round';
-    for (const { tint, width, points } of back ? [] : flameFace(form, mood, gaze, now)) {
-      const [ink, alpha] = tintOf(tint), at = points.map((p) => on(p));
+    for (const { tint, width, points } of back && !spin ? [] : flameFace(form, mood, gaze, now)) {
+      const [ink, alpha] = tintOf(tint), [at] = on(points);
+      if (!at) continue;
       g.globalAlpha = open * alpha; g.beginPath(); at.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b)));
       if (width) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(); continue; }
       g.closePath(); g.fillStyle = ink; g.fill();
       if (tint !== 'ink' || at.length !== 28) continue;
       // Un œil est une bille : la lumière s'y reflète.
       const xs = at.map((p) => p[0]), ys = at.map((p) => p[1]), top = Math.min(...ys), h = Math.max(...ys) - top;
-      if (h < 14) continue;
+      if (h < 14 || Math.max(...xs) - Math.min(...xs) < h * 0.5) continue;
       g.fillStyle = '#8c93a6'; g.beginPath(); g.ellipse((Math.min(...xs) + Math.max(...xs)) / 2 - h * 0.2, top + h * 0.17, h * 0.14, h * 0.075, -0.4, 0, TAU); g.fill();
     }
     parts('over');
