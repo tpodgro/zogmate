@@ -1176,6 +1176,12 @@ pub static EN: &[(&str, &str)] = &[
     ("Chercher quelqu'un", "Search for someone"),
     ("Chercher un réglage", "Search settings"),
     ("Aucun réglage trouvé. Essaie un autre mot.", "No setting found. Try another word."),
+    ("Chercher un objet", "Search items"),
+    ("Toutes les raretés", "All rarities"),
+    (
+        "Aucun objet trouvé. Essaie un autre mot ou une autre rareté.",
+        "No item found. Try another word or another rarity.",
+    ),
     ("Choisir une touche", "Choose a key"),
     ("Choisir…", "Choose…"),
     ("Clé GIPHY", "GIPHY key"),
