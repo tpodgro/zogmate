@@ -1,9 +1,10 @@
 # Confidentialité
 
-Zogmate n'a ni compte à créer, ni télémétrie, ni publicité, et tes conversations ne
-passent par aucun serveur central.
+Zogmate n'a ni compte à créer, ni publicité, et tes conversations ne passent par aucun
+serveur central.
 L'application ne transmet aucune information à des systèmes en réseau, sauf
-pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
+pour compter tes Sparks et les serveurs allumés (voir plus bas), et faire ce que tu lui
+demandes :
 
 - **Se connecter à un serveur** : ton pseudo, ta clé publique d'identité,
   ton profil (image, texte, couleur et silhouette de ta flamme) et ce que tu y
@@ -22,6 +23,15 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   code du nom, dans la table de hachage distribuée publique Mainline. Les
   machines de ce réseau voient l'adresse IP qui dépose l'annonce, comme tout
   pair d'un réseau pair à pair, mais ne peuvent pas lire son contenu.
+- **Compte des serveurs allumés** (activé par défaut, pour qui héberge) : une minute
+  après son démarrage, puis toutes les cinq minutes, un serveur envoie au registre de
+  Zogmate un numéro tiré au hasard, refait à chaque démarrage, et s'il est sur un PC ou
+  sur un VPS. Jamais son nom, son code, son adresse de connexion ni qui s'y trouve. Le
+  registre voit l'adresse IP qui l'envoie. Il la garde en mémoire onze minutes au plus
+  après la dernière nouvelle, pour que personne ne fausse le compte, et ne l'écrit
+  nulle part. L'administrateur de Zogmate ne voit que des totaux. Pour couper : serveur
+  arrêté, « Compter ce serveur » dans ses réglages avancés, ou `count = false` dans la
+  configuration.
 - **Activité publique d'un serveur** (désactivée par défaut) : la personne qui
   héberge un serveur peut le montrer sur un site web. N'importe qui voit alors ses
   canaux et, pour chaque personne connectée, son pseudo, son rôle, sa couleur, son

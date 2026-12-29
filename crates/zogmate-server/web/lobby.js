@@ -62,12 +62,20 @@ const POSES = {
 };
 POSES.talking = POSES.calm;
 
+// L'onde qui monte de la base d'une flamme vers ses pointes : lente au repos, rapide
+// avec la voix.
+const flameWave = (A, { t = 0, level = 0, pose = POSES.calm, shout = 0 }, y, q) => clamp(t) * (pose.lively * (0.62 * Math.sin(t * 2.3 + y * 0.017 + q + A.phase) + 0.38 * Math.sin(t * 3.7 + y * 0.029 + q * 1.7)) + (level + shout * 0.45) * 1.25 * Math.sin(t * 9.4 + y * 0.024 + q * 1.3 + A.phase));
+// La demi-largeur du corps, à gauche puis à droite de x = 200. En volume, il n'ondule pas.
+function flameSides(A, now, solid) {
+  const sag = (now.pose || POSES.calm).sag, g = A.wide * (1 + sag * 0.4), y = 232 + sag * 120;
+  return solid ? [146 * g, 146 * g] : [200 - FLAME_X + 143 * g - 3 * flameWave(A, now, y, 0), FLAME_X - 200 + 143 * g + 3 * flameWave(A, now, y, 3)];
+}
+
 function flameCurves(A, { t = 0, level = 0, pose: P = POSES.calm, life = 1, lean = 0, shock: jolt = 0, shout = 0 } = {}) {
   // Un cri pousse la voix au-delà de son maximum, et hérisse les mèches.
   const l = level + shout * 0.45, shock = jolt + shout * (0.55 + 0.35 * Math.sin(t * 21));
   const n = A.locks.length, v = clamp(life), body = 1 - (1 - clamp(v / 0.62)) ** 2, on = clamp(t), wake = on * P.lively, out = [];
-  // L'onde qui monte de la base vers les pointes : lente au repos, rapide avec la voix.
-  const wave = (y, q) => wake * (0.62 * Math.sin(t * 2.3 + y * 0.017 + q + A.phase) + 0.38 * Math.sin(t * 3.7 + y * 0.029 + q * 1.7)) + on * l * 1.25 * Math.sin(t * 9.4 + y * 0.024 + q * 1.3 + A.phase);
+  const wave = (y, q) => flameWave(A, { t, level, pose: P, shout }, y, q);
   const y0 = mixed(352, 232 + P.sag * 120, body), roof = mixed(346, 128 + P.sag * 330, body), g = A.wide * mixed(0.42, 1, body) * (1 + P.sag * 0.4);
   const G = [FLAME_X - 143 * g + wave(y0, 0) * 3, y0 + 4 + wave(y0, 2) * 4], D = [FLAME_X + 143 * g + wave(y0, 3) * 3, y0 - 6 + wave(y0, 5) * 4];
   const high = (y, h) => roof - (128 - y) * h * body;

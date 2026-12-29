@@ -69,18 +69,32 @@ mod imp {
         (1..=24).contains(&n).then_some(0x6F + n)
     }
 
-    pub fn feed(ctx: &egui::Context) {
-        let (down, busy) = ctx.input(|i| {
-            let mut down: BTreeSet<u32> = i.keys_down.iter().filter_map(|k| code(*k)).collect();
-            // Le côté n'est pas connu : on dit « gauche ».
-            let m = i.modifiers;
-            for (on, vk) in [(m.shift, 0xA0), (m.ctrl, 0xA2), (m.alt, 0xA4)] {
-                if on {
-                    down.insert(vk);
-                }
+    /// Touches et boutons de souris tenus, avec les codes de Windows.
+    fn pressed(i: &egui::InputState) -> BTreeSet<u32> {
+        use egui::PointerButton::{Extra1, Extra2, Middle, Secondary};
+        let mut down: BTreeSet<u32> = i.keys_down.iter().filter_map(|k| code(*k)).collect();
+        // Le côté n'est pas connu : on dit « gauche ».
+        let m = i.modifiers;
+        // Une fenêtre qui n'est plus devant peut manquer le relâchement d'un bouton.
+        let mouse = |b| i.focused && i.pointer.button_down(b);
+        for (on, vk) in [
+            (m.shift, 0xA0),
+            (m.ctrl, 0xA2),
+            (m.alt, 0xA4),
+            (mouse(Secondary), 0x02),
+            (mouse(Middle), 0x04),
+            (mouse(Extra1), 0x05),
+            (mouse(Extra2), 0x06),
+        ] {
+            if on {
+                down.insert(vk);
             }
-            (down, !i.events.is_empty())
-        });
+        }
+        down
+    }
+
+    pub fn feed(ctx: &egui::Context) {
+        let (down, busy) = ctx.input(|i| (pressed(i), !i.events.is_empty()));
         if let Ok(mut d) = DOWN.lock() {
             *d = down;
         }
@@ -101,6 +115,40 @@ mod imp {
     pub fn idle() -> Duration {
         let last = LAST.lock().ok().and_then(|l| *l);
         last.map_or(Duration::MAX, |l| l.elapsed())
+    }
+
+    #[test]
+    fn mouse_buttons_are_keys() {
+        use egui::PointerButton::{Extra1, Extra2, Middle, Primary, Secondary};
+        let ctx = egui::Context::default();
+        let step = |button, pressed_now, focused| {
+            let event = egui::Event::PointerButton {
+                pos: egui::pos2(5.0, 5.0),
+                button,
+                pressed: pressed_now,
+                modifiers: egui::Modifiers::NONE,
+            };
+            ctx.begin_pass(egui::RawInput {
+                events: vec![event],
+                focused,
+                ..Default::default()
+            });
+            let down = ctx.input(pressed);
+            let _ = ctx.end_pass();
+            down.into_iter().collect::<Vec<_>>()
+        };
+        for (button, vk) in [
+            (Secondary, 0x02),
+            (Middle, 0x04),
+            (Extra1, 0x05),
+            (Extra2, 0x06),
+        ] {
+            assert_eq!(step(button, true, true), [vk]);
+            assert!(step(button, false, true).is_empty());
+        }
+        // Le clic gauche sert à cliquer.
+        assert!(step(Primary, true, true).is_empty());
+        assert!(step(Extra1, true, false).is_empty());
     }
 }
 

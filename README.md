@@ -409,7 +409,7 @@ complémentaires* puis *Exécuter quand même*.
   Réglages, « Overlay », « Intégration dans OBS ».
 - **Raccourcis clavier** (Réglages, « Raccourcis ») : couper le micro ou le son,
   partager l'écran, régler le volume, afficher ou réduire la fenêtre. Une à trois
-  touches ensemble, même en jeu sous Windows.
+  touches ensemble, boutons de souris compris, même en jeu sous Windows.
 - **Près de l'horloge** (Windows) : la croix ne ferme pas Zogmate, elle le range à
   côté de l'horloge, et ta voix ou ton serveur restent en marche. Un clic sur
   l'icône le rouvre, un clic droit permet de chercher une mise à jour ou de quitter.
@@ -1034,8 +1034,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   pas signé ; GitHub affiche l'empreinte SHA-256 de
   chaque fichier sur la page des versions.
 - Toute contribution extérieure est relue avant d'être fusionnée.
-- Aucune statistique d'usage. Pour compter tes Sparks, que tu peux refuser, l'application
-  envoie seulement ce que décrit [PRIVACY.md](PRIVACY.md).
+- Pas de statistiques sur ce que tu fais. L'application compte tes Sparks, et un serveur
+  hébergé se signale comme allumé, sans son nom. Les deux se coupent, et
+  [PRIVACY.md](PRIVACY.md) décrit tout ce qui est envoyé.
 
 ## Licence
 
