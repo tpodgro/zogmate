@@ -1,7 +1,7 @@
 //! La partie de chaque canal : qui y joue, qui la gère, et ce que chacun en voit.
 //! Les règles sont dans `games`.
 
-use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39, V42, V43};
+use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39, V42, V43, V44};
 use crate::games::holdem::{Holdem, Next};
 use crate::games::refuge::Refuge;
 use crate::games::robots::{self, Lodger, Neighbor};
@@ -171,6 +171,8 @@ pub(super) struct Game {
     vote: Option<Vote>,
     /// Quand la dernière proposition de chacun a été refusée.
     refused: BTreeMap<String, Instant>,
+    /// Les spectateurs assis, dans l'ordre d'arrivée. Aucun ne joue.
+    stands: Vec<ClientId>,
 }
 
 impl Game {
@@ -195,6 +197,7 @@ impl Game {
             rest: None,
             vote: None,
             refused: BTreeMap::new(),
+            stands: vec![],
         };
         game.sit(host);
         game
@@ -207,6 +210,17 @@ impl Game {
         if let Play::Poker(p) = &mut self.play {
             p.table.sit(0);
         }
+    }
+
+    /// Fait asseoir un spectateur, ou le lève. Dit si cela change quelque chose.
+    fn watch(&mut self, id: ClientId, on: bool) -> bool {
+        let before = self.stands.len();
+        if !on {
+            self.stands.retain(|c| *c != id);
+        } else if !self.stands.contains(&id) {
+            self.stands.push(id);
+        }
+        before != self.stands.len()
     }
 
     fn is_cash(&self) -> bool {
@@ -1065,6 +1079,7 @@ impl Server {
             }
             setup.sanitize();
             st.games.insert(channel, Game::new(setup, c));
+            Self::send_stands(st, channel);
             Self::send_table(st, channel);
             Self::send_games(st);
             return Ok(());
@@ -1073,6 +1088,15 @@ impl Server {
         let g = st.games.get_mut(&channel).ok_or(NO_GAME)?;
         let seat = g.playing(&me);
         let host = g.host == me;
+        if let Act::Watch(on) = act {
+            if on && seat.is_some() {
+                return Err("tu joues déjà".into());
+            }
+            if g.watch(id, on) {
+                Self::send_stands(st, channel);
+            }
+            return Ok(());
+        }
         g.touched = Instant::now();
         if g.rest.is_some() {
             // Un trait parti juste avant la pause reste sur la feuille, et une mise
@@ -1091,7 +1115,7 @@ impl Server {
             }
         }
         match act {
-            Act::Open(_) => {}
+            Act::Open(_) | Act::Watch(_) => {}
             Act::Pause(on) => g.ask_pause(on, c)?,
             Act::Ballot(yes) => {
                 seat.ok_or("tu ne joues pas")?;
@@ -1138,6 +1162,10 @@ impl Server {
                     return Err("attends la prochaine partie".into());
                 } else {
                     g.sit(c);
+                }
+                // Il quitte les spectateurs pour jouer.
+                if g.watch(id, false) {
+                    Self::send_stands(st, channel);
                 }
             }
             Act::Leave => g.leave(seat.ok_or("tu ne joues pas")?),
@@ -1483,6 +1511,19 @@ impl Server {
         Some(ServerMsg::Recess(g.recess(&c.info.identity)))
     }
 
+    /// Les spectateurs assis à la partie de ce canal.
+    fn stands_msg(st: &Inner, channel: ChannelId) -> ServerMsg {
+        let stands = st.games.get(&channel).map(|g| g.stands.clone());
+        ServerMsg::Stands(stands.unwrap_or_default())
+    }
+
+    fn send_stands(st: &Inner, channel: ChannelId) {
+        let msg = Self::stands_msg(st, channel);
+        for c in Self::players_in(st, channel).filter(|c| c.protocol >= V44) {
+            Self::send_to(c, &msg);
+        }
+    }
+
     /// Envoie la table à chacun de ce canal, comme il doit la voir.
     fn send_table(st: &Inner, channel: ChannelId) {
         for c in Self::players_in(st, channel) {
@@ -1612,6 +1653,9 @@ impl Server {
             return vec![];
         };
         let mut out = Vec::from_iter(Self::recess_msg(st, c));
+        if c.protocol >= V44 {
+            out.push(Self::stands_msg(st, c.info.channel));
+        }
         out.push(Self::table_msg(st, c));
         if let Some(g) = st.games.get(&c.info.channel)
             && let Play::Draw(s) = &g.play
@@ -1632,7 +1676,12 @@ impl Server {
     pub(super) fn moved_games(st: &mut Inner, id: ClientId, identity: &str) {
         let now = st.clients.get(&id).map(|c| c.info.channel);
         let mut changed = vec![];
+        let mut risen = vec![];
         for (channel, g) in &mut st.games {
+            // Un spectateur ne garde pas sa place en changeant de canal.
+            if now != Some(*channel) && g.watch(id, false) {
+                risen.push(*channel);
+            }
             let Some(i) = g.seat_of(identity) else {
                 continue;
             };
@@ -1656,6 +1705,9 @@ impl Server {
                 continue;
             }
             changed.push(*channel);
+        }
+        for channel in risen {
+            Self::send_stands(st, channel);
         }
         for channel in changed {
             Self::send_table(st, channel);

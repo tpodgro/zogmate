@@ -12,6 +12,8 @@ const G = {
   felt: null, hands: [], history: false,
   // La pause et son vote, leur arrivée, et l'état d'avant tant que la table n'a pas suivi.
   recess: null, recessAt: 0, recessOld: null,
+  // Les spectateurs assis, dans l'ordre d'arrivée.
+  stands: [],
 };
 // « Poker » reste tel quel : traduit, il deviendrait l'action de poker quelqu'un.
 const GAME_NAMES = { Draw: tr('Gribouille'), Poker: 'Poker', Refuge: tr('Qui a soufflé ?'), Wolves: tr('Loup-garou') };
@@ -181,7 +183,7 @@ function onTable(table, felt = null) {
   G.table = table; G.at = performance.now();
   // Une nouvelle partie part d'une carte vide.
   if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
-  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.recess = G.recessOld = null; G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
+  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.recess = G.recessOld = null; G.stands = []; G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
   const game = GAME_NAMES[kindOf(table)];
   let news = null;
@@ -277,6 +279,7 @@ function renderGame() {
   renderStrip();
   renderRecess();
   renderDrill();
+  if (stage !== 'Waiting') renderStands();
   if (stage === 'Waiting') renderWaiting();
   else if (stage === 'Draw') renderSketch();
   else if (stage === 'Poker') renderPoker();
@@ -513,6 +516,47 @@ function gameFace(i, size, asleep = false) {
   return a;
 }
 
+// --- Les spectateurs ---------------------------------------------------------------------------
+// Comme dans l'application (`gui/stands.rs`) : ceux du canal qui regardent sans jouer s'assoient dans
+// une tribune à part, dans la salle d'attente puis dans une bande sous le jeu (protocole 44).
+function onStands(all) { G.stands = all; renderStands(); }
+const onlookers = () => G.stands.map((id) => S.clients.get(id)).filter(Boolean);
+const maySit = () => S.protocol >= 44 && G.table.me === null && !G.stands.includes(S.me);
+const mayRise = () => S.protocol >= 44 && G.table.me === null && G.stands.includes(S.me);
+function standButton() {
+  const sit = maySit(), b = el('button', 'stand-act', sit ? tr("S'asseoir") : tr('Se lever'));
+  b.type = 'button'; b.title = sit ? tr("S'asseoir avec les spectateurs") : tr('Quitter les spectateurs');
+  b.onclick = () => act({ Watch: sit });
+  return b;
+}
+function renderStands() {
+  const n = G.nodes;
+  if (!G.table || !G.shown || !n) return;
+  const all = onlookers(), waiting = stageOf(G.table) === 'Waiting', shown = all.length > 0 || maySit();
+  const focused = n.stands && n.stands.contains(document.activeElement);
+  if (n.stands) { n.stands.remove(); n.stands = null; }
+  if (!shown || (waiting && !n.standsAt)) return;
+  const box = el('section', waiting ? 'game-stands' : 'game-band');
+  const face = (u, size) => { const a = avatar(u.nickname, size, u.identity, u); a.title = u.nickname; return a; };
+  const count = tr`Spectateurs (${all.length})`;
+  if (waiting) {
+    const head = el('div', 'stands-head'), bench = el('div', 'stands-bench');
+    head.append(el('h3', '', count));
+    if (mayRise()) head.append(standButton());
+    for (const u of all) { const one = el('div', 'stand'); one.append(face(u, 42), el('b', 'clip', u.nickname)); bench.append(one); }
+    if (maySit()) { const b = standButton(), label = b.textContent; b.className = 'stand free'; b.textContent = ''; b.append(icon('add', 20), el('b', 'clip', label)); bench.append(b); }
+    box.append(head, bench); n.standsAt.append(box);
+  } else {
+    const row = el('div', 'band-faces');
+    for (const u of all) row.append(face(u, 30));
+    box.append(icon('eye', 20), el('b', '', all.length ? count : tr("Personne n'est assis")), row);
+    if (maySit() || mayRise()) box.append(standButton());
+    $('game').append(box);
+  }
+  n.stands = box;
+  if (focused) { const b = box.querySelector('button'); if (b) b.focus(); }
+}
+
 // --- La salle d'attente -------------------------------------------------------------------------
 function renderWaiting() {
   const t = G.table, { body } = G.nodes, kind = kindOf(t), stake = stakeOf(t), cash = inCash(), host = hosting(), most = GAME_MOST[kind], least = GAME_LEAST[kind];
@@ -550,6 +594,7 @@ function renderWaiting() {
   else if (stake && (t.me === null || !t.seats[t.me].paid)) note(tr("Cette partie se joue avec des Sparks : la mise se dépose depuis l'application. Ici, tu peux la regarder."));
   else if (t.me === null) { const full = t.seats.length >= most; main(full ? tr('La table est pleine') : tr('Rejoindre la partie'), !full, () => act('Join')); }
   else if (!host) { const boss = t.seats.find((s) => s.identity === t.host); note(tr`${boss ? boss.name : ''} lancera la partie quand tout le monde sera prêt.`); }
+  G.nodes.standsAt = el('div', 'stands-at'); page.append(G.nodes.standsAt);
   if (host) {
     if (cash) main(tr('Commencer'), t.seats.filter((s) => s.here && s.paid).length >= 2, () => act('Start'));
     else if (!stake) main(tr('Commencer'), here.length >= least, () => act('Start'));
@@ -572,6 +617,7 @@ function renderWaiting() {
   if (kind === 'Refuge') page.append(refugeRules());
   if (kind === 'Wolves') page.append(wolvesRules());
   body.append(page);
+  renderStands();
   body.scrollTop = scroll;
   if (writing) { const area = body.querySelector(field); if (area) { area.focus(); area.setSelectionRange(...writing); } }
 }

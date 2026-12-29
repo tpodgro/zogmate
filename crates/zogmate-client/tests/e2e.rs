@@ -6266,6 +6266,60 @@ fn a_majority_pauses_a_game() {
     });
 }
 
+/// Qui regarde s'assoit avec les spectateurs. Il en sort s'il se lève, s'il joue ou
+/// s'il s'en va, et la tribune se vide avec la partie.
+#[test]
+fn onlookers_have_their_own_seats() {
+    let srv = server("tribune", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoé"));
+    let stands = |c: &Client, what: &str, want: &[u32]| {
+        wait(&c.s, what, |ev| match ev {
+            Event::Server(ServerMsg::Stands(all)) => (all == want).then_some(()),
+            _ => None,
+        })
+    };
+    play(&bob, Act::Watch(true));
+    assert!(refusal(&bob).contains("pas de partie"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    // Qui joue n'est pas spectateur.
+    play(&ana, Act::Watch(true));
+    assert!(refusal(&ana).contains("joues déjà"));
+    play(&bob, Act::Watch(true));
+    stands(&ana, "Bob assis", &[bob.me]);
+    play(&zoe, Act::Watch(true));
+    stands(&ana, "Zoé à côté", &[bob.me, zoe.me]);
+    // Qui arrive voit la tribune, avant la table.
+    let tom = join(&srv, "Tom");
+    stands(&tom, "tribune à l'arrivée", &[bob.me, zoe.me]);
+    table(&tom, "table à l'arrivée", |_| Some(()));
+    // Il se lève, se rassoit derrière, puis prend une place de joueur.
+    play(&bob, Act::Watch(false));
+    stands(&ana, "Bob levé", &[zoe.me]);
+    play(&bob, Act::Watch(true));
+    stands(&ana, "Bob revenu", &[zoe.me, bob.me]);
+    play(&bob, Act::Join);
+    stands(&ana, "Bob joue", &[zoe.me]);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    // On s'assoit aussi pendant la partie.
+    play(&ana, Act::Start);
+    table(&tom, "départ", |t| {
+        matches!(t.stage, Stage::Poker(_)).then_some(())
+    });
+    play(&tom, Act::Watch(true));
+    stands(&ana, "Tom pendant la partie", &[zoe.me, tom.me]);
+    zoe.s.send(Command::Disconnect);
+    stands(&ana, "Zoé partie", &[tom.me]);
+    // Une nouvelle partie part d'une tribune vide.
+    play(&ana, Act::Close);
+    wait(&tom.s, "partie fermée", |ev| match ev {
+        Event::Server(ServerMsg::Table(None)) => Some(()),
+        _ => None,
+    });
+    play(&ana, Act::Open(Setup::new(games::Kind::Draw)));
+    stands(&tom, "tribune vide", &[]);
+}
+
 /// Un joueur réagit devant tout son canal, sans pouvoir le noyer.
 #[test]
 fn players_cheer_without_flooding() {

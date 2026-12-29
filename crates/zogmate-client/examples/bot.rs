@@ -266,6 +266,12 @@ fn main() {
                     s.msg(ClientMsg::Game(Act::Open(Setup::new(kind))));
                 }
             }
+            // Il s'assoit avec les spectateurs.
+            Ok(Event::Server(ServerMsg::Table(Some(_)) | ServerMsg::Poker(..)))
+                if flag("--sit") =>
+            {
+                s.msg(ClientMsg::Game(Act::Watch(true)));
+            }
             Ok(Event::Server(ServerMsg::Poker(t, felt)))
                 if flag("--play") && felt.house.is_cash() =>
             {

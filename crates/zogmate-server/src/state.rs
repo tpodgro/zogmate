@@ -275,6 +275,8 @@ const V41: u32 = 41;
 const V42: u32 = 42;
 /// Protocole du « Loup-garou ».
 const V43: u32 = 43;
+/// Protocole des places de spectateurs.
+const V44: u32 = 44;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 

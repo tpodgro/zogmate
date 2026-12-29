@@ -23,7 +23,7 @@ use zogmate_proto::games::{
 };
 use zogmate_proto::refuge::{Place, RefugePhase, RefugeSetup, Voices};
 use zogmate_proto::wolves::WolfPhase;
-use zogmate_proto::{ClientMsg, ServerMsg};
+use zogmate_proto::{ClientId, ClientInfo, ClientMsg, ServerMsg};
 use zogmate_registre::pots::Fate;
 use zogmate_registre::signed::Action;
 
@@ -115,6 +115,8 @@ pub struct Play {
     /// Le serveur connaît le mode test (protocole 42), et ses choix sont ouverts.
     pub(super) knows_tests: bool,
     pub(super) drill: bool,
+    /// Les spectateurs assis, dans l'ordre d'arrivée.
+    pub(super) stands: Vec<ClientId>,
     /// Le canal que j'administre, si c'est le mien.
     manages: Option<zogmate_proto::ChannelId>,
 }
@@ -201,7 +203,7 @@ impl Play {
 pub struct Seats<'a> {
     pub all: &'a [Seat],
     pub me: Option<usize>,
-    view: &'a ServerView,
+    pub(super) view: &'a ServerView,
     /// Voix en ce moment, par identité.
     voices: HashMap<&'a str, f32>,
     /// Où les flammes viennent d'être peintes : les réactions s'y posent.
@@ -236,6 +238,14 @@ impl Seats<'_> {
         let form = look::form_of(&seat.name, self.view.face(&seat.identity));
         let color = look::badge_color(&seat.name, self.view.look(&seat.identity));
         Some((form, color, mood, voice.unwrap_or(0.0)))
+    }
+
+    /// Un spectateur : sa flamme, son humeur et sa voix.
+    pub fn onlooker(&self, ui: &egui::Ui, c: &ClientInfo, center: Pos2, r: f32) {
+        let voice = self.voices.get(c.identity.as_str()).copied();
+        let mood = lobby::mood_of(c, self.view.away(c, voice.is_some()), voice.is_some());
+        let face = self.view.face(&c.identity);
+        look::paint_flame(ui, center, r, &c.nickname, face, mood, voice.unwrap_or(0.0));
     }
 
     /// La même, endormie ou non.
@@ -468,6 +478,7 @@ impl App {
                 self.see_table(Some(table), *felt);
             }
             ServerMsg::Recess(now) => self.play.halt.hear(now),
+            ServerMsg::Stands(all) => self.play.stands = all,
             ServerMsg::Steps(steps) => self.play.night.follow(steps),
             ServerMsg::Inked { fresh, strokes } => {
                 if fresh {
@@ -562,6 +573,7 @@ impl App {
             (play.words, play.length) = (None, None);
             (play.rules, play.caving) = (false, false);
             play.halt = recess::Halt::default();
+            play.stands.clear();
             self.controls.forget_effects();
             self.drop_alerts(|(sound, _)| about_game(sound));
             return;
@@ -872,6 +884,9 @@ impl App {
             self.play.knows_tests = v.protocol >= 42;
             self.play.night.set_place(refuge::place_of(&table.setup));
             self.ui_strip(ui, &table, v);
+            if table.stage != Stage::Waiting {
+                self.ui_stands_band(ui, &table, &seats);
+            }
             let room = ui.available_rect_before_wrap();
             let paused = self.play.halt.on();
             match &table.stage {
@@ -1169,6 +1184,7 @@ impl App {
             form::note(ui, pitch(kind));
             self.ui_chairs(ui, t, seats, host);
             self.ui_ready(ui, t, seats, host);
+            self.ui_stands(ui, t, seats);
             if host {
                 match &t.setup {
                     Setup::Draw(d) => self.ui_draw_setup(ui, d.clone()),

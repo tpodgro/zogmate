@@ -164,6 +164,8 @@ mod sparks;
 mod stage;
 #[path = "gui/stand.rs"]
 mod stand;
+#[path = "gui/stands.rs"]
+mod stands;
 #[path = "gui/startle.rs"]
 mod startle;
 #[path = "gui/style_bar.rs"]
@@ -1779,7 +1781,8 @@ impl App {
             | ServerMsg::Said(_)
             | ServerMsg::Cheered { .. }
             | ServerMsg::Steps(_)
-            | ServerMsg::Recess(_) => self.hear_game(msg),
+            | ServerMsg::Recess(_)
+            | ServerMsg::Stands(_) => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
             // Traités par `handle_chat`.
             ServerMsg::MessageEdited { .. }

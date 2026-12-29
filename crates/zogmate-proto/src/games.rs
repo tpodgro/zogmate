@@ -414,6 +414,9 @@ pub enum Act {
     Test(Test),
     // ---- Protocole 43 ----
     Wolves(WolfAct),
+    // ---- Protocole 44 ----
+    /// Je m'assois avec les spectateurs, ou je me lève (`false`).
+    Watch(bool),
 }
 
 /// Le mode test : essayer un jeu tout seul, avec des robots. Réservé au gérant.
