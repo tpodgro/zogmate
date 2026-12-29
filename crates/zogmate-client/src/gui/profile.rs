@@ -339,6 +339,29 @@ impl App {
                     ui.add_space(3.0);
                     seniority::line(ui, since);
                 }
+                let wishes = if bot { vec![] } else { self.wishes(identity) };
+                if !wishes.is_empty() {
+                    ui.add_space(3.0);
+                    let label = if me {
+                        tr("Tes envies")
+                    } else {
+                        tr("Ses envies")
+                    };
+                    ui.label(RichText::new(label).color(p.dim).size(13.0));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+                        for (slot, n) in wishes {
+                            let name = tr(super::skin::item_name(slot, n));
+                            let give = !me && self.trial.is_none() && self.can_give();
+                            let label = icons::text_sized(icons::HEART, name, 13.0, None);
+                            let b = egui::Button::new(label).min_size(egui::vec2(0.0, 28.0));
+                            let r = tinted(ui, give, p.hover, b);
+                            if r.on_hover_text(tr("Lui offrir cet objet")).clicked() {
+                                actions.push(Action::GiveWish(identity.into(), (slot, n)));
+                            }
+                        }
+                    });
+                }
                 ui.add_space(3.0);
                 let fact = |ui: &mut egui::Ui, icon: &str, text: &str| {
                     let size = egui::vec2(ui.available_width(), 19.0);

@@ -138,6 +138,12 @@ pub(crate) enum Event {
         items: Vec<Item>,
         price: u32,
     },
+    /// Un objet entre dans la liste d'envies, ou en sort.
+    Wished {
+        id: String,
+        item: Item,
+        on: bool,
+    },
     /// Limites de dons changées pour tout le monde, puis l'envoi d'un seul compte.
     /// Rien : ce compte retrouve la limite de tout le monde.
     LimitsSet {
@@ -251,6 +257,7 @@ impl Event {
             | Event::CodeUsed { id, .. }
             | Event::Adjusted { id, .. }
             | Event::Given { id, .. }
+            | Event::Wished { id, .. }
             | Event::Taken { id, .. }
             | Event::TierCleared { id }
             | Event::SendLimitSet { id, .. }
@@ -363,6 +370,7 @@ impl Event {
             | Event::Together { ref id }
             | Event::Adjusted { ref id, .. }
             | Event::Given { ref id, .. }
+            | Event::Wished { ref id, .. }
             | Event::Taken { ref id, .. }
             | Event::SendLimitSet { ref id, .. }
             | Event::SendLimitChosen { ref id, .. }
@@ -424,6 +432,9 @@ struct Account {
     code: String,
     balance: u32,
     items: BTreeSet<Item>,
+    /// Liste d'envies, dans l'ordre où elle a été faite. Un objet reçu depuis y
+    /// reste, sans se voir.
+    wishes: Vec<Item>,
     firsts: BTreeSet<First>,
     tier: Option<Tier>,
     /// Sparks déjà reçus par des codes. Reste quand le palier est retiré : un
@@ -527,6 +538,15 @@ fn count(counted: &mut (u64, u32), day: u64, amount: u32) {
 }
 
 impl Account {
+    /// Les envies que je n'ai pas encore.
+    fn wishes(&self) -> Vec<Item> {
+        if self.tier == Some(Tier::Admin) {
+            return vec![];
+        }
+        let wishes = self.wishes.iter().copied();
+        wishes.filter(|i| !self.items.contains(i)).collect()
+    }
+
     /// Reçoit un objet de `from`, ou de l'administrateur si c'est vide.
     fn receive(&mut self, at: u64, item: Item, from: &str) {
         self.items.insert(item);
@@ -727,6 +747,10 @@ pub enum Refusal {
     PotClosed,
     /// Ce feedback n'existe pas, ou plus.
     UnknownFeedback,
+    /// Ma liste d'envies est pleine.
+    WishesFull,
+    /// La vitrine a changé : cet objet coûte plus que le prix affiché.
+    PriceChanged,
     /// Assez de feedbacks pour aujourd'hui.
     FeedbackEnough,
     /// Le disque a refusé l'écriture : rien n'a été compté.
@@ -827,6 +851,27 @@ pub struct Season {
     pub weekly: Vec<(Weekly, u32, u32, bool)>,
     /// Du premier palier au dernier.
     pub rewards: Vec<Reward>,
+    /// Ce qui vient ensuite. Rien : ce registre s'arrête au dernier palier.
+    #[serde(default)]
+    pub beyond: Option<Beyond>,
+}
+
+/// Après le dernier palier : `amount` Sparks toutes les `every` étoiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Beyond {
+    pub every: u32,
+    pub amount: u32,
+    /// Combien de fois c'est déjà reçu.
+    pub got: u8,
+}
+
+/// La vitrine du jour : des objets moins chers, les mêmes pour tout le monde.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shop {
+    /// Jour dont il s'agit, compté depuis 1970 (UTC).
+    pub day: u64,
+    /// Chaque objet, et son prix du jour.
+    pub items: Vec<(Item, u32)>,
 }
 
 /// Vide après l'effacement du compte.
@@ -876,6 +921,9 @@ pub struct State {
     /// Rien avant la première saison, ou si ce registre ne les connaît pas.
     #[serde(default)]
     pub season: Option<Season>,
+    /// Rien : ce registre ne connaît ni la vitrine, ni les envies.
+    #[serde(default)]
+    pub shop: Option<Shop>,
 }
 
 impl State {
@@ -1146,6 +1194,13 @@ impl Ledger {
                 }
                 self.totals.entry(day).or_default().spent += u64::from(*price);
             }
+            Event::Wished { id, item, on } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.wishes.retain(|i| i != item);
+                if *on {
+                    account.wishes.push(*item);
+                }
+            }
             Event::Taken { id, item } => {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.items.remove(item);
@@ -1306,6 +1361,7 @@ impl Ledger {
             all: account.is_some_and(|a| a.tier == Some(Tier::Admin)),
             items: account.map_or(vec![], |a| a.items.iter().copied().collect()),
             since: account.map(|a| a.opened / DAY),
+            wishes: account.map_or(vec![], Account::wishes),
         }
     }
 
@@ -1350,7 +1406,17 @@ impl Ledger {
             Action::First(first) => self.first(id, first),
             Action::Quest(quest) => self.quest(id, quest, now),
             Action::Sponsor(code) => self.sponsor(id, &code, now)?,
-            Action::Buy(item) => self.buy(id, item)?,
+            Action::Buy(item) => self.buy(id, item, now)?,
+            Action::Deal { item, price, to } => {
+                if self.price(item, now)? > price {
+                    return Err(Refusal::PriceChanged);
+                }
+                match to {
+                    Some(to) => self.gift(id, to, item, now)?,
+                    None => self.buy(id, item, now)?,
+                }
+            }
+            Action::Wish { item, on } => self.wish(id, item, on)?,
             Action::Pack(n) => self.buy_pack(id, n)?,
             Action::Redeem(code) => self.redeem(id, &code, now)?,
             Action::Send { to, amount } => self.send(id, to, amount, now)?,
@@ -1439,7 +1505,26 @@ impl Ledger {
             stake: table.and_then(|t| self.pots.view(id, &t).or_else(|| self.tables.view(id, &t))),
             feedbacks: Some(self.board.mine(id)),
             season: self.season(id, now),
+            shop: Some(self.shop(now)),
         })
+    }
+
+    /// La vitrine du jour, avec ses prix.
+    fn shop(&self, now: u64) -> Shop {
+        let day = now / DAY;
+        let priced = |item| Some((item, rules::shop_price(self.catalogue.price(item)?)));
+        let items = self.catalogue.shop(day).into_iter();
+        Shop {
+            day,
+            items: items.filter_map(priced).collect(),
+        }
+    }
+
+    /// Ce que coûte un objet à cette heure : moins s'il est dans la vitrine.
+    fn price(&self, item: Item, now: u64) -> Result<u32, Refusal> {
+        let full = self.catalogue.price(item).ok_or(Refusal::UnknownItem)?;
+        let shown = self.catalogue.shop(now / DAY).contains(&item);
+        Ok(if shown { rules::shop_price(full) } else { full })
     }
 
     /// Règle les pots dont le sort est connu. Si le disque refuse, ce sera pour
@@ -1687,6 +1772,21 @@ impl Ledger {
                 });
             }
         }
+        // Au-delà, des Sparks à chaque fois.
+        for tier in rules::TIERS as u8 + 1..=u8::MAX {
+            if stars < u32::from(tier) * rules::TIER_STARS {
+                break;
+            }
+            if !pass.is_some_and(|p| p.tiers.contains_key(&tier)) {
+                events.push(Event::Rewarded {
+                    id: id.to_string(),
+                    season,
+                    tier,
+                    item: None,
+                    amount: rules::BEYOND,
+                });
+            }
+        }
         events
     }
 
@@ -1728,6 +1828,11 @@ impl Ledger {
             stars: pass.map_or(0, |p| p.stars),
             weekly: rules::weeklies(week).into_iter().map(weekly).collect(),
             rewards: (1..).zip(rules::prizes(n)).map(reward).collect(),
+            beyond: Some(Beyond {
+                every: rules::TIER_STARS,
+                amount: rules::BEYOND,
+                got: pass.map_or(0, |p| p.tiers.range(rules::TIERS as u8 + 1..).count() as u8),
+            }),
         })
     }
 
@@ -1774,9 +1879,31 @@ impl Ledger {
         }])
     }
 
-    fn buy(&self, id: &str, item: Item) -> Result<Vec<Event>, Refusal> {
+    /// Un objet qui se vend, et que je n'ai pas. En retirer un marche toujours.
+    fn wish(&self, id: &str, item: Item, on: bool) -> Result<Vec<Event>, Refusal> {
         let account = &self.accounts[id];
-        let price = self.catalogue.price(item).ok_or(Refusal::UnknownItem)?;
+        if on == account.wishes.contains(&item) {
+            return Ok(vec![]);
+        }
+        if on {
+            let price = self.catalogue.price(item).ok_or(Refusal::UnknownItem)?;
+            if price == 0 || account.tier == Some(Tier::Admin) || account.items.contains(&item) {
+                return Err(Refusal::AlreadyOwned);
+            }
+            if account.wishes().len() >= rules::WISHES {
+                return Err(Refusal::WishesFull);
+            }
+        }
+        Ok(vec![Event::Wished {
+            id: id.to_string(),
+            item,
+            on,
+        }])
+    }
+
+    fn buy(&self, id: &str, item: Item, now: u64) -> Result<Vec<Event>, Refusal> {
+        let account = &self.accounts[id];
+        let price = self.price(item, now)?;
         if price == 0 || account.tier == Some(Tier::Admin) || account.items.contains(&item) {
             return Err(Refusal::AlreadyOwned);
         }
@@ -1848,7 +1975,7 @@ impl Ledger {
 
     fn gift(&self, id: &str, to: String, item: Item, now: u64) -> Result<Vec<Event>, Refusal> {
         let other = self.giftee(id, &to, now)?;
-        let price = self.catalogue.price(item).ok_or(Refusal::UnknownItem)?;
+        let price = self.price(item, now)?;
         if price == 0 || other.tier == Some(Tier::Admin) || other.items.contains(&item) {
             return Err(Refusal::TheyOwnIt);
         }
