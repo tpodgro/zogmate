@@ -12,6 +12,8 @@ const G = {
   felt: null, hands: [], history: false,
   // La pause et son vote, leur arrivée, et l'état d'avant tant que la table n'a pas suivi.
   recess: null, recessAt: 0, recessOld: null,
+  // Cette table est celle d'un autre canal, que je regarde sans y être ; et celle que j'ai demandé à voir.
+  far: false, asked: null,
 };
 // « Poker » reste tel quel : traduit, il deviendrait l'action de poker quelqu'un.
 const GAME_NAMES = { Draw: tr('Gribouille'), Poker: 'Poker', Refuge: tr('Qui a soufflé ?') };
@@ -38,9 +40,18 @@ const entriesOf = (t) => t.seats.reduce((n, s, i) => n + (s.paid ? Math.max(1, (
 // Les jetons d'une place, avec ceux qui arrivent.
 const stackOf = (t, i) => (stageOf(t) === 'Poker' ? t.stage.Poker.hands[i].chips : 0) + (G.felt ? G.felt.coming[i] || 0 : 0);
 const seatName = (i) => (G.table.seats[i] || {}).name || '';
-const hosting = () => !!G.table && G.table.host === S.identity;
+const hosting = () => !!G.table && !G.far && G.table.host === S.identity;
 const playable = () => !!G.briefs && S.afk.channel !== myChannel();
 const gameIn = (id) => (G.briefs || []).find((b) => b.channel === id);
+// Regarder d'ici la partie d'un autre canal (protocole 46) : comme un partage d'écran, il faut pouvoir y entrer.
+const mayWatchGame = (id) => S.protocol >= 46 && id !== myChannel() && !!gameIn(id) && mayWatch(id);
+function showGame() { G.shown = true; if (phone()) { showTree(false); setNav(true); } renderGame(); }
+function watchGame(id) {
+  if (G.far && G.table && G.table.channel === id) return showGame();
+  if (G.table && G.table.me !== null) return toast(tr("Quitte d'abord ta partie."), { error: true });
+  G.asked = id; send({ WatchGame: id });
+}
+function unwatchGame() { G.asked = null; send({ WatchGame: null }); hideGame(); }
 // Un nombre avec ses séparateurs.
 const amount = (n) => String(n).replace(/\B(?=(\d{3})+$)/g, '\u202f');
 
@@ -171,20 +182,30 @@ function onSaid(v) {
   else if (v.Guess) { const seat = G.table.seats[v.Guess.seat]; if (seat) noteGuess({ name: seat.name, identity: seat.identity, text: v.Guess.text, secret: v.Guess.secret }); }
 }
 // Inutile quand la partie est sous les yeux.
-function alertGame(kind, text) { if (!G.shown) alertOf(kind, '', text, { go: openGames }); }
+function alertGame(kind, text) { if (!G.shown && !G.far) alertOf(kind, '', text, { go: openGames }); }
 const hostName = (t) => (t.seats.find((s) => s.identity === t.host) || { name: '' }).name;
 function onTable(table, felt = null) {
-  const before = G.table, feltBefore = G.felt;
+  let before = G.table;
+  const feltBefore = G.felt, wasFar = G.far;
+  G.far = !!table && table.channel !== myChannel();
   G.felt = felt;
   G.table = table; G.at = performance.now();
   // Une nouvelle partie part d'une carte vide.
   if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
+  // La table d'un autre canal : rien ne continue de l'une à l'autre.
+  if (table && before && before.channel !== table.channel) { before = null; G.shown = false; }
   if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.recess = G.recessOld = null; G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
   const game = GAME_NAMES[kindOf(table)];
   let news = null;
   if (!before || before.id !== table.id) { G.said = []; sheet.clear(); forgetNight(); G.nodes = null; G.raise = { key: '', to: 0 }; G.hands = []; }
-  if (!before) { G.shown = seated; if (!seated) { beep('gamenew'); news = ['gamenew', now === 'Waiting' ? tr`${hostName(table)} propose une partie : ${game}` : tr`Partie en cours : ${game}`]; } }
+  if (!before) {
+    const asked = G.asked === table.channel; G.asked = null;
+    G.shown = seated || asked;
+    if (asked && phone()) { showTree(false); setNav(true); }
+    // Revenu de la partie d'un autre canal, le bandeau suffit.
+    if (!seated && !G.far && !wasFar) { beep('gamenew'); news = ['gamenew', now === 'Waiting' ? tr`${hostName(table)} propose une partie : ${game}` : tr`Partie en cours : ${game}`]; }
+  }
   if (seated && (!before || before.me === null || (then === 'Waiting' && now !== 'Waiting'))) { G.shown = true; if (phone() && !atHome()) setNav(true); }
   let call = ''; // ce qui m'appelle : une notification, ou le bruitage du jeu à sa place
   if (now === 'Draw') {
@@ -204,7 +225,7 @@ function onTable(table, felt = null) {
     if (call && v.phase === 'Over') news = ['gameover', tr`Partie terminée : ${game}`];
   } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) { call = 'gameover'; news = ['gameover', tr`Partie terminée : ${game}`]; }
   const cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt) : [];
-  if (call) gameCall(call, cues.length > 0);
+  if (call && (!G.far || G.shown)) gameCall(call, cues.length > 0);
   gameEffect(...cues);
   // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
   const turn = (now === 'Refuge' && seated && ['Roles', 'Meeting'].includes(table.stage.Refuge.phase)) || now === 'Poker' && table.stage.Poker.turn !== null && table.stage.Poker.turn === table.me;
@@ -219,7 +240,9 @@ function dropGames() { G.briefs = null; onTable(null); }
 
 // --- Proposer, revenir, quitter ------------------------------------------------------------------
 function openGames() {
-  if (G.table) { G.shown = true; if (phone()) { showTree(false); setNav(true); } renderGame(); return; }
+  // Le bouton parle de mon canal.
+  if (G.far) { unwatchGame(); if (gameIn(myChannel())) { G.asked = myChannel(); return; } }
+  else if (G.table) return showGame();
   modal((card, close) => {
     card.classList.add('game-choice');
     card.append(el('h2', '', tr('À quoi on joue ?')), el('p', 'muted', tr("La partie s'ouvre dans ton canal et tu la gères. Tu règles tout avant de commencer.")));
@@ -245,7 +268,7 @@ function askGame(question, what) {
 function renderGame() {
   const t = G.table, on = !!t && G.shown, box = $('game');
   $('btn-game').hidden = !playable();
-  $('btn-game').title = t ? tr('Voir la partie') : tr('Jouer à un jeu');
+  $('btn-game').title = t && !G.far ? tr('Voir la partie') : tr('Jouer à un jeu');
   $('app').classList.toggle('gaming', on);
   box.hidden = !on;
   renderCentre(); layCheers();
@@ -254,8 +277,8 @@ function renderGame() {
   if (t && !on) {
     const kind = kindOf(t), host = t.seats.find((s) => s.identity === t.host);
     banner.textContent = '';
-    const text = t.me === null && stageOf(t) === 'Waiting' ? tr`${host ? host.name : ''} propose une partie : ${GAME_NAMES[kind]}` : tr`Partie en cours : ${GAME_NAMES[kind]}`;
-    const b = el('button', '', t.me === null ? tr('Voir la partie') : tr('Revenir au jeu')); b.type = 'button'; b.onclick = openGames;
+    const text = G.far ? tr`Tu regardes ${GAME_NAMES[kind]} dans ${channelName(t.channel)}` : t.me === null && stageOf(t) === 'Waiting' ? tr`${host ? host.name : ''} propose une partie : ${GAME_NAMES[kind]}` : tr`Partie en cours : ${GAME_NAMES[kind]}`;
+    const b = el('button', '', t.me === null ? tr('Voir la partie') : tr('Revenir au jeu')); b.type = 'button'; b.onclick = showGame;
     banner.append(icon(GAME_ICONS[kind], 20), el('span', 'grow clip', text), b);
   }
   if (!on) { box.textContent = ''; G.nodes = null; return; }
@@ -282,7 +305,7 @@ function renderStrip() {
   const t = G.table, stage = stageOf(t), { strip } = G.nodes, kind = kindOf(t);
   strip.textContent = '';
   const names = el('div', 'game-names clip');
-  names.append(el('b', 'clip', GAME_NAMES[kind]), el('span', 'clip'));
+  names.append(el('b', 'clip', G.far ? `${GAME_NAMES[kind]} · ${channelName(t.channel)}` : GAME_NAMES[kind]), el('span', 'clip'));
   G.nodes.sub = names.lastChild;
   strip.append(icon(GAME_ICONS[kind], 24, 'accent'), names);
   const word = el('div', 'game-word');
@@ -310,12 +333,16 @@ function renderStrip() {
   if (t.me !== null) {
     tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' || (stage === 'Refuge' && t.stage.Refuge.phase === 'Over') ? act('Leave') : askGame(inCash() ? tr('Quitter la table ? Tu repars avec tes jetons, ce coup-ci est abandonné.') : stage === 'Poker' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
   }
-  if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(tr('Fermer la partie pour tout le monde ?'), 'Close'));
+  if (G.far) {
+    tool('join', tr('Entrer dans le canal'), () => joinGameChannel());
+    tool('close', tr('Arrêter de regarder'), unwatchGame);
+  } else if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(tr('Fermer la partie pour tout le monde ?'), 'Close'));
   if (kind === 'Poker') { tool('info', tr('Règles de la partie'), pokerRules); tool('recent', tr('Historique des mains'), () => { G.history = !G.history; renderHands(); }); }
   tool(gameVolume() > 0 ? 'volume' : 'volumeOff', tr('Son du jeu'), (e) => openMenu(e, (m) => m.node(gameVolumeRow())));
   tool('minimize', tr('Revoir le lobby, la partie continue'), hideGame);
   tickGame();
 }
+const joinGameChannel = () => { const c = S.channels.get(G.table.channel); if (c) joinChannel(c); };
 // Le son du jeu : l'icône le coupe ou le remet, le curseur règle son volume.
 function gameVolumeRow() {
   const row = el('div', 'slider'), mute = el('button', 'ghost sq'), vol = el('input'), shown = el('span', 'muted small');
@@ -460,7 +487,7 @@ function renderWaiting() {
     chairs.append(c);
   });
   if (t.seats.length < most) {
-    const free = el(t.me === null && !stake && !cash ? 'button' : 'div', 'game-chair free');
+    const free = el(t.me === null && !G.far && !stake && !cash ? 'button' : 'div', 'game-chair free');
     if (free.tagName === 'BUTTON') { free.type = 'button'; free.title = tr('Rejoindre la partie'); free.setAttribute('aria-label', free.title); free.onclick = () => act('Join'); }
     free.append(icon('add', 24)); chairs.append(free);
   }
@@ -468,7 +495,8 @@ function renderWaiting() {
   const main = (label, on, fn) => { const b = el('button', 'primary big', label); b.type = 'button'; b.disabled = !on; b.onclick = fn; page.append(b); };
   const note = (text) => page.append(el('p', 'muted', text));
   const here = t.seats.filter((s) => s.here), missing = here.filter((s) => !s.paid).length;
-  if (cash) note(tr("Le cashgame se joue avec des Sparks : les jetons se prennent depuis l'application. Ici, tu peux le regarder."));
+  if (G.far) { main(tr('Entrer dans le canal'), true, joinGameChannel); note(tr("Tu regardes d'un autre canal. Pour jouer, entre dans celui de la partie.")); }
+  else if (cash) note(tr("Le cashgame se joue avec des Sparks : les jetons se prennent depuis l'application. Ici, tu peux le regarder."));
   else if (stake && (t.me === null || !t.seats[t.me].paid)) note(tr("Cette partie se joue avec des Sparks : la mise se dépose depuis l'application. Ici, tu peux la regarder."));
   else if (t.me === null) { const full = t.seats.length >= most; main(full ? tr('La table est pleine') : tr('Rejoindre la partie'), !full, () => act('Join')); }
   else if (!host) { const boss = t.seats.find((s) => s.identity === t.host); note(tr`${boss ? boss.name : ''} lancera la partie quand tout le monde sera prêt.`); }

@@ -1334,7 +1334,7 @@ impl App {
             });
             top += part;
         }
-        let host = self.my_identity == t.host;
+        let host = self.hosts(t);
         let low = pos2(all.center().x, all.bottom() - 40.0);
         if host {
             let low = Rect::from_center_size(low, vec2(300.0, 48.0));

@@ -189,6 +189,8 @@ struct Client {
     whisper: Option<ClientId>,
     /// Canal ouvert que j'écoute en plus du mien.
     listening: Option<ChannelId>,
+    /// Canal dont je regarde la partie sans y être.
+    watching: Option<ChannelId>,
     /// Droits de son rôle, sans les réglages des canaux.
     rights: Rights,
     /// Force d'entrée de son rôle.
@@ -207,6 +209,20 @@ impl Client {
     /// Voit-il les messages de ce canal ?
     fn sees(&self, channel: ChannelId) -> bool {
         self.info.channel == channel || self.reading.contains(&channel)
+    }
+
+    /// Le canal dont il a la table de jeu sous les yeux.
+    fn table_channel(&self) -> ChannelId {
+        self.watching.unwrap_or(self.info.channel)
+    }
+
+    /// Son identité à cette table. Qui regarde d'ailleurs n'y est personne : ni
+    /// cartes, ni mots du gérant.
+    fn table_name(&self) -> &str {
+        if self.watching.is_some() {
+            return "";
+        }
+        &self.info.identity
     }
 
     /// Montre-t-il son écran à tout le serveur ?
@@ -1865,6 +1881,7 @@ impl Server {
                 unlocked: HashSet::new(),
                 whisper: None,
                 listening: None,
+                watching: None,
                 rights,
                 entry,
                 since: now_i,
@@ -5526,6 +5543,7 @@ impl Server {
 
     /// Retire les spectateurs qui n'ont plus accès au canal d'un partage.
     fn check_viewers_locked(st: &mut Inner) {
+        Self::check_watchers_locked(st);
         Self::narrow_shares_locked(st);
         let mut stale: Vec<(ClientId, ClientId)> = Vec::new();
         for c in st.clients.values() {

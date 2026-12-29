@@ -1534,6 +1534,7 @@ function renderTree() {
           b.onclick = (ev) => { ev.stopPropagation(); fn(ev); };
           row.append(b);
         };
+        if (mayWatchGame(c.id)) act('game', 'eye', tr('Regarder la partie sans entrer dans le canal'), () => watchGame(c.id));
         if (!text && !current && !lockedOut(c.id)) act('enter', 'join', tr('Entrer dans le canal'), () => joinChannel(c));
         act('more', 'more', tr('Autres actions'), (ev) => channelMenu(c, ev));
       }
@@ -1967,6 +1968,7 @@ function channelMenu(c, ev) {
       if (S.listening.get(S.me) === c.id) m.item(tr("Arrêter d'écouter"), () => send({ Listen: { channel: null } }), { icon: 'hearing' });
       else m.item(tr('Écouter ce canal'), () => send({ Listen: { channel: c.id } }), { icon: 'hearing' });
     }
+    if (mayWatchGame(c.id)) m.item(tr('Regarder la partie'), () => watchGame(c.id), { icon: 'eye' });
     if (current && playable()) m.item(gameIn(c.id) ? tr('Voir la partie') : tr('Jouer à un jeu'), openGames, { icon: 'gamepad' });
     m.sep();
     const fold = !foldedHere().has(channelPath(c));

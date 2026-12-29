@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 41;
+pub const PROTOCOL_VERSION: u32 = 46;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -37,7 +37,8 @@ pub const PROTOCOL_VERSION: u32 = 41;
 /// soufflé ? » ; la 36 les bots, et les chuchotements réglés canal par canal, ou vers quelqu'un
 /// qu'on ne voit pas ; la 37 qui déplace quelqu'un ou le rend muet ; la 38 la limite
 /// de pokes ; la 39 la pause des jeux ; la 40 les partages d'écran montrés à tout le serveur, ou
-/// seulement à son canal ; la 41 les bannissements d'un canal, et leur durée à la seconde près.
+/// seulement à son canal ; la 41 les bannissements d'un canal, et leur durée à la seconde près ;
+/// la 46 les parties regardées sans entrer dans leur canal.
 /// Le serveur n'envoie à un client que ce qu'il comprend, et un client
 /// refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
@@ -1426,6 +1427,10 @@ pub enum ClientMsg {
     ListChannelBans {
         channel: ChannelId,
     },
+    // ---- Protocole 46 ----
+    /// Regarde la partie de ce canal sans y entrer : `Table` et le reste viennent
+    /// alors de lui. `None` : revient à la partie de mon canal.
+    WatchGame(Option<ChannelId>),
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1707,7 +1712,8 @@ pub enum ServerMsg {
     // ---- Protocole 30 ----
     /// Parties en cours sur le serveur (liste complète).
     Games(Vec<games::Brief>),
-    /// La partie de mon canal, telle que je la vois (`None` : il n'y en a pas).
+    /// La partie de mon canal, ou celle que je regarde d'ailleurs, telle que je la
+    /// vois (`None` : il n'y en a pas).
     Table(Option<Box<games::Table>>),
     /// Coups de pinceau. `fresh` : la feuille repart de zéro avec ceux-là.
     Inked {

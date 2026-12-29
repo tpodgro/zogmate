@@ -430,6 +430,7 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
         } => server.search(id, &text, channel, before),
         ClientMsg::LoadOlder { channel, before } => server.load_older(id, channel, before),
         ClientMsg::Game(act) => server.game(id, act),
+        ClientMsg::WatchGame(channel) => server.watch_game(id, channel),
         ClientMsg::Cheer(emoji) => server.cheer(id, emoji),
         ClientMsg::ListBots => server.list_bots(id),
         ClientMsg::SaveBot {
