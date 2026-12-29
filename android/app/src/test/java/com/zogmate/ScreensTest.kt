@@ -602,6 +602,7 @@ class ScreensTest {
         images()
         picture("55-poker-mise")
         rule.onNodeWithText("Miser 50 Sparks").performScrollTo().performClick()
+        settle()
         org.junit.Assert.assertEquals(1, asked("\"stake\":{\"table\":\"poker\",\"amount\":50}"))
         says(felt(table("Poker", """{"stake":0,"seconds":30,"level":4}""", "\"Waiting\"", 3), 2))
         registry("\"open\"", wallet(5000))
