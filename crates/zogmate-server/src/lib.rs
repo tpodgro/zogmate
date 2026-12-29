@@ -39,22 +39,32 @@ pub struct Running {
     pub web_trusted_cert: bool,
 }
 
-/// Ouvre un port UDP choisi par le système jusqu'à en trouver un dont le
-/// numéro est aussi libre en TCP. Au bout de quelques essais, on garde le
-/// dernier : la voix passe avant le client web.
+/// Ouvre un port libre en UDP et en TCP. `open` ouvre l'UDP sur le port demandé (0 :
+/// au choix du système). Si son numéro est pris en TCP, c'est le TCP qui choisit :
+/// Windows réserve des centaines de ports TCP à la suite, et l'UDP les donne un à un.
+/// Au bout de quelques essais, on garde le premier : la voix passe avant le client web.
 fn open_on_both<T>(
-    mut open: impl FnMut() -> Result<(T, SocketAddr)>,
+    mut open: impl FnMut(u16) -> Result<(T, SocketAddr)>,
 ) -> Result<(T, SocketAddr, Option<std::net::TcpListener>)> {
+    let (first, addr) = open(0)?;
+    if let Ok(listener) = std::net::TcpListener::bind(addr) {
+        return Ok((first, addr, Some(listener)));
+    }
     // Les ports écartés restent ouverts, pour que le système en donne d'autres.
     let mut refused = Vec::new();
-    loop {
-        let (socket, addr) = open()?;
-        match std::net::TcpListener::bind(addr) {
-            Ok(listener) => return Ok((socket, addr, Some(listener))),
-            Err(_) if refused.len() < 15 => refused.push(socket),
-            Err(_) => return Ok((socket, addr, None)),
+    for _ in 0..15 {
+        let Ok(listener) = std::net::TcpListener::bind((addr.ip(), 0)) else {
+            break;
+        };
+        let port = listener.local_addr()?.port();
+        match open(port) {
+            Ok((socket, addr)) if addr.port() == port => {
+                return Ok((socket, addr, Some(listener)));
+            }
+            _ => refused.push(listener),
         }
     }
+    Ok((first, addr, None))
 }
 
 /// Démarre le serveur et renvoie immédiatement (les connexions sont traitées
@@ -72,7 +82,7 @@ fn start_on(
     let (cert, key) = tls::load_or_generate(data_dir)?;
     let fingerprint = zogmate_proto::fingerprint(&cert);
     let server = Arc::new(Server::new(cfg, data_dir)?);
-    let open = || -> Result<(quinn::Endpoint, SocketAddr)> {
+    let open = |port: u16| -> Result<(quinn::Endpoint, SocketAddr)> {
         let config = tls::server_config(cert.clone(), key.clone_key())?;
         if let Some(socket) = &socket {
             let endpoint = quinn::Endpoint::new_with_abstract_socket(
@@ -84,10 +94,11 @@ fn start_on(
             let addr = endpoint.local_addr()?;
             return Ok((endpoint, addr));
         }
-        let endpoint = quinn::Endpoint::server(config, cfg.bind).with_context(|| {
+        let bind = SocketAddr::new(cfg.bind.ip(), port);
+        let endpoint = quinn::Endpoint::server(config, bind).with_context(|| {
             format!(
                 "impossible d'écouter sur {} (un autre serveur Zogmate tourne déjà ?)",
-                cfg.bind
+                bind
             )
         })?;
         let addr = endpoint.local_addr()?;
@@ -99,7 +110,7 @@ fn start_on(
     let (endpoint, addr, mut web_listener) = if shared {
         open_on_both(open)?
     } else {
-        let (endpoint, addr) = open()?;
+        let (endpoint, addr) = open(cfg.bind.port())?;
         (endpoint, addr, None)
     };
     {
@@ -255,23 +266,27 @@ mod tests {
     fn a_port_taken_in_tcp_is_skipped() {
         let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let taken = (taken.local_addr().unwrap(), taken);
-        let mut tries = 0;
-        let (_, addr, listener) = open_on_both(|| {
-            tries += 1;
-            if tries == 1 {
-                return Ok((None, taken.0));
+        let mut asked = vec![];
+        let (_, addr, listener) = open_on_both(|port| {
+            asked.push(port);
+            // L'UDP donne d'abord un port pris en TCP, puis échoue une fois.
+            match asked.len() {
+                1 => return Ok((None, taken.0)),
+                2 => anyhow::bail!("pris en UDP"),
+                _ => {}
             }
-            let udp = std::net::UdpSocket::bind("127.0.0.1:0")?;
+            let udp = std::net::UdpSocket::bind(("127.0.0.1", port))?;
             let addr = udp.local_addr()?;
             Ok((Some(udp), addr))
         })
         .unwrap();
-        assert!(tries >= 2);
+        assert!(asked.len() >= 3 && asked[0] == 0);
+        assert_eq!(asked.last(), Some(&addr.port()));
         assert_ne!(addr, taken.0);
         assert_eq!(listener.unwrap().local_addr().unwrap(), addr);
 
         // Aucun port libre des deux côtés : la voix démarre quand même.
-        let (_, addr, listener) = open_on_both(|| Ok(((), taken.0))).unwrap();
+        let (_, addr, listener) = open_on_both(|_| Ok(((), taken.0))).unwrap();
         assert_eq!(addr, taken.0);
         assert!(listener.is_none());
     }
