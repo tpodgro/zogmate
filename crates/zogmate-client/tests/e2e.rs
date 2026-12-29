@@ -640,6 +640,25 @@ fn share_sound_and_several_streams() {
     assert_eq!(dave.controls.rx_packets.load(Ordering::Relaxed), 0);
     assert!(dave.controls.share_sound.lock().unwrap().is_empty());
 
+    // Son coupé, elle entend toujours le partage qu'elle regarde.
+    carol.controls.set_cut(false, true);
+    carol.msg(ClientMsg::SetState {
+        muted: true,
+        deafened: true,
+    });
+    wait(&carol, "son coupé", |ev| {
+        matches!(
+            ev,
+            Event::Server(ServerMsg::ClientState { deafened: true, .. })
+        )
+        .then_some(())
+    });
+    std::thread::sleep(Duration::from_millis(400));
+    let before = carol.controls.rx_packets.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(carol.controls.rx_packets.load(Ordering::Relaxed) > before + 10);
+    assert!((carol.controls.share_sound.lock().unwrap()).contains(&alice_id));
+
     // Carol ferme le partage d'Alice : le son s'arrête, l'image de Bob reste.
     carol.send(Command::Unwatch(alice_id));
     std::thread::sleep(Duration::from_millis(400));

@@ -68,9 +68,9 @@ function setGameVolume(volume) {
   setPref('gameSounds', volume > 0);
   if (volume > 0) setPref('gameVolume', volume);
 }
-// Seuls les coupent le son coupé et le volume du jeu : les réglages des notifications
+// Seul les coupe le volume du jeu : ni le son coupé ni les réglages des notifications
 // n'y peuvent rien.
-const effectsHeard = () => !!audio && gameVolume() > 0 && !S.deafened;
+const effectsHeard = () => !!audio && gameVolume() > 0;
 // Un jeu enregistré (`tools/gen-sons.py`) a tous ses sons dans un fichier. Il se charge
 // quand on arrive devant la partie. Le décodage peut le décaler de quelques millièmes :
 // un son bref part un peu avant sa place, dans le silence ; une boucle, un peu après.

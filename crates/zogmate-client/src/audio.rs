@@ -615,12 +615,10 @@ impl Controls {
     pub fn effects_muted(&self) -> bool {
         self.effects_volume() <= 0.0
     }
-    /// Entend-on les bruitages des jeux en ce moment ? Seuls les coupent le son coupé
-    /// et le volume du jeu : les réglages des notifications n'y peuvent rien.
+    /// Entend-on les bruitages des jeux en ce moment ? Seul les coupe le volume
+    /// du jeu : ni le son coupé ni les réglages des notifications n'y peuvent rien.
     pub fn effects_heard(&self) -> bool {
-        !self.effects_muted()
-            && !self.deafened.load(Ordering::Relaxed)
-            && !self.catching_up.load(Ordering::Relaxed)
+        !self.effects_muted() && !self.catching_up.load(Ordering::Relaxed)
     }
     /// Des bruitages de ce jeu, par leurs noms dans `styles.json` ou dans son
     /// enregistrement, l'un après l'autre.
@@ -1870,11 +1868,18 @@ struct Desk {
     voices: Limiter,
     shares: Limiter,
     out: Limiter,
+    /// Mon son était coupé à la trame d'avant.
+    deaf: bool,
 }
 
 impl Desk {
     /// Réunit les voix (mono, au centre) et les partages (stéréo) dans `shares`.
-    fn blend(&mut self, voices: &mut [f32], shares: &mut [f32]) {
+    /// `deaf`, mon son coupé, ne fait taire que les voix : les partages ont leur
+    /// propre volume.
+    fn blend(&mut self, voices: &mut [f32], shares: &mut [f32], deaf: bool) {
+        let open = |deaf: bool| if deaf { 0.0 } else { 1.0 };
+        dsp::ramp(voices, open(self.deaf), open(deaf));
+        self.deaf = deaf;
         self.voices.hold(voices, 0.9);
         self.shares.hold_stereo(shares, 0.35);
         for (v, sides) in voices.iter().zip(shares.chunks_mut(2)) {
@@ -2017,10 +2022,11 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
             controls.changed();
         }
 
-        let deaf =
-            controls.deafened.load(Ordering::Relaxed) || controls.held.load(Ordering::Relaxed);
-        let gain = if deaf { 0.0 } else { controls.volume() * duck };
-        desk.blend(&mut voices_bus, &mut mix);
+        // Devant le règlement, on n'entend rien du tout, pas même un partage.
+        let held = controls.held.load(Ordering::Relaxed);
+        let gain = if held { 0.0 } else { controls.volume() * duck };
+        let deaf = controls.deafened.load(Ordering::Relaxed);
+        desk.blend(&mut voices_bus, &mut mix, deaf);
         // Pendant que je parle, ce que j'entends baisse si je l'ai demandé.
         let low = match controls.treatment.duck_db.load(Ordering::Relaxed) {
             db if controls.transmitting.load(Ordering::Relaxed) => 10f32.powf(-(db as f32) / 20.0),
@@ -2272,12 +2278,29 @@ mod tests {
                     0.0
                 };
             }
-            desk.blend(&mut voice, &mut game);
+            desk.blend(&mut voice, &mut game, false);
             for ((sides, v), a) in game.chunks(2).zip(&voice).zip(&alone) {
                 assert!((v - a).abs() < 1e-4);
                 assert!(sides.iter().all(|s| s.abs() < 0.95));
             }
         }
+    }
+
+    /// Son coupé, les voix se taisent et le partage qu'on regarde reste.
+    #[test]
+    fn a_cut_sound_silences_the_voices_not_the_shares() {
+        let mut desk = Desk::default();
+        let mut hear = |voice: f32, share: f32, deaf: bool| {
+            let mut voices = [voice; FRAME_SAMPLES];
+            let mut mix = [share; FRAME_SAMPLES * 2];
+            desk.blend(&mut voices, &mut mix, deaf);
+            mix[FRAME_SAMPLES * 2 - 1]
+        };
+        assert!((hear(0.2, 0.1, false) - 0.3).abs() < 1e-3);
+        hear(0.2, 0.1, true);
+        assert_eq!(hear(0.2, 0.0, true), 0.0);
+        assert!((hear(0.2, 0.1, true) - 0.1).abs() < 1e-3);
+        assert!((hear(0.2, 0.1, false) - 0.3).abs() < 1e-3);
     }
 
     /// Couper le son coupe le micro, et le rendre remet le micro comme il était.
@@ -2438,10 +2461,9 @@ mod tests {
         c.live.store(true, Ordering::Relaxed);
         assert!(c.hushed());
         assert_eq!(play(), (1, full));
-        // Mon son coupé fait taire le jeu, même si les notifications restent.
-        c.set_quiet(false, false, false, false);
+        // Mon son coupé ne fait taire que les voix : le jeu a son volume.
         c.deafened.store(true, Ordering::Relaxed);
-        assert_eq!(play().0, 0);
+        assert_eq!(play(), (1, full));
         c.deafened.store(false, Ordering::Relaxed);
         c.set_effects(0.0);
         assert!(c.effects_muted());
@@ -2473,9 +2495,14 @@ mod tests {
         for n in 0..24 {
             assert!(hear() > 0.005, "silence au bout de {n} demi-secondes");
         }
+        // Son coupé, le fond reste ; le volume du jeu, lui, le coupe.
         c.deafened.store(true, Ordering::Relaxed);
         (0..8).for_each(|_| _ = hear());
+        assert!(hear() > 0.005);
+        c.set_effects(0.0);
+        (0..8).for_each(|_| _ = hear());
         assert!(hear() < 0.001);
+        c.set_effects(1.0);
         c.deafened.store(false, Ordering::Relaxed);
         c.set_beds(&[]);
         (0..8).for_each(|_| _ = hear());

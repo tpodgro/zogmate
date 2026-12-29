@@ -4586,9 +4586,10 @@ impl Server {
             };
             let viewers: Vec<ClientId> = share.viewers.keys().copied().collect();
             let packet = VoiceUp::relay(from, datagram);
+            // Son coupé, on n'entend plus les voix, mais toujours le partage
+            // qu'on regarde : il a son propre volume.
             for v in viewers {
                 if let Some(c) = st.clients.get(&v)
-                    && !c.info.deafened
                     && (c.hears_shares || matches!(c.link, Link::Quic(_)))
                 {
                     c.link.send_voice(&packet);
