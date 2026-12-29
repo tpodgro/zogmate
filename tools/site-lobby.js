@@ -8,18 +8,20 @@ const VIF = matchMedia('(prefers-reduced-motion: reduce)');
 const anglais = () => document.documentElement.lang === 'en';
 let arret = false, heure = LIEUX.salon, boucle = 0, vu = false, parti = false, parleur = 0, fin = 0;
 
-// Nom, couleur, silhouette et visage, tenue (dans l'ordre de `SLOTS`), réplique.
+// Une tenue : le nom d'un pack, ou ses objets dans l'ordre de `SLOTS`.
+const habit = (tenue) => { const pack = PACKS.find((p) => p.name === tenue); return pack ? pack.skin.join() : tenue; };
+// Nom, couleur, silhouette et visage, tenue, réplique.
 const BANDE = [
-  [1, 'Thomas', '#d98fa6', [2, 1], '0,0,0,0,11'],
-  [2, 'Samir', '#ff502b', [9, 6], '0,0,2', "Pardon, j'étais en muet.", 'Sorry, I was muted.'],
-  [3, 'Axel', '#6db3a4', [6, 2], '0,0,0,2', 'On est bien, ici.', 'Nice and warm here.'],
-  [4, 'Lucas', '#d98fa6', [5, 3], '0,0,0,0,0,4', 'On lance une partie ?', 'Shall we play?'],
-  [5, 'Léna', '#e8b04a', [8, 7], '0,0,0,3', 'Salut ! Assieds-toi.', 'Hi! Have a seat.'],
-  [6, 'Chloé', '#6db3a4', [1, 1], '0,0,5', "Je t'entends bien.", 'I can hear you fine.'],
-  [7, 'Clara', '#8fa3d9', [3, 4], '0,0,0,0,13', 'Me revoilà.', "I'm back."],
+  [1, 'Thomas', '#d98fa6', [2, 1], 'Céleste'],
+  [2, 'Samir', '#ff502b', [9, 6], 'Viking', "Pardon, j'étais en muet.", 'Sorry, I was muted.'],
+  [3, 'Axel', '#6db3a4', [6, 2], 'Gamer', 'On est bien, ici.', 'Nice and warm here.'],
+  [4, 'Lucas', '#d98fa6', [5, 3], 'Vampire', 'On lance une partie ?', 'Shall we play?'],
+  [5, 'Léna', '#e8b04a', [8, 7], 'Fée des fleurs', 'Salut ! Assieds-toi.', 'Hi! Have a seat.'],
+  [6, 'Chloé', '#6db3a4', [1, 1], 'Pop star', "Je t'entends bien.", 'I can hear you fine.'],
+  [7, 'Clara', '#8fa3d9', [3, 4], 'Sorcier', 'Me revoilà.', "I'm back."],
 ];
 // Sur un écran étroit, une personne de moins : les noms ne se touchent pas.
-for (const [id, nickname, , , skin] of BANDE) if (id !== 6 || CADRE.clientWidth > 600) S.clients.set(id, { id, nickname, identity: nickname, channel: 1, muted: id === 2, deafened: false, skin });
+for (const [id, nickname, , , skin] of BANDE) if (id !== 6 || CADRE.clientWidth > 600) S.clients.set(id, { id, nickname, identity: nickname, channel: 1, muted: id === 2, deafened: false, skin: habit(skin) });
 S.shapes = new Map(BANDE.map(([, nom, , [forme, visage]]) => [nom, joinShape(forme, visage)]));
 lobbyHour = () => heure;
 placeLabel = () => {};
@@ -89,22 +91,56 @@ fetch('lobby/places.json').then((r) => r.json()).then((p) => { plans = p; relanc
 
 // Les grandes flammes : la bande devant la fenêtre de l'accueil, et sur le bord du
 // pied de page. Même moteur que le lobby, sans décor. Une image attend dessous.
-// Qui, son socle (en part de la largeur et de la hauteur), sa taille, sa tenue.
+// Qui, sa couleur, ses tenues, son socle (en part de la largeur et de la hauteur), sa
+// taille. À l'accueil, sans barbe : elle pendrait sur la fenêtre.
 // La toile déborde de son cadre (`.bande` dans style.css) : aucun objet n'est coupé.
 const DEBORD = 1.24;
 const TROUPES = {
   une: { feu: [0.5, 1.6], gens: [
-    ['Braise', '#8fa3d9', [2, 3], '0,0,2', 0.1, 0.985, 0.185, [0.19, 0.985, 0.3]], ['Bord', '#e8b04a', [9, 7], '0,0,0,2', 0.797, 0.985, 0.115, [0.5, 0.985, 0.22]],
-    ['Bleu', '#6db3a4', [6, 2], '0,0,0,9,0,4', 0.907, 0.985, 0.165, [0.78, 0.985, 0.28]]] },
+    ['Braise', '#8fa3d9', [2, 1], ['Dragon', 'Vampire', 'Ange'], 0.035, 0.985, 0.105, [0.14, 0.985, 0.17]], ['Bord', '#e8b04a', [9, 7], ['Gamer', 'Cupidon', 'Sirène'], 0.175, 0.985, 0.105, [0.38, 0.985, 0.17]],
+    ['Bleu', '#d98fa6', [6, 1], ['Féerique', 'Fée des fleurs', 'Minou'], 0.825, 0.985, 0.105, [0.62, 0.985, 0.17]], ['Feu', '#6db3a4', [4, 2], ['Phénix', 'Céleste', 'Tempête'], 0.965, 0.985, 0.105, [0.86, 0.985, 0.17]]] },
   pied: { feu: [0.5, 0.9], gens: [
-    ['P1', '#8fa3d9', [2, 1], '0,0,0,10', 0.13, 0.965, 0.17], ['P2', '#e8b04a', [5, 3], '0,0,3', 0.29, 0.965, 0.21], ['P3', '#d98fa6', [4, 2], '0,0,0,0,13', 0.46, 0.965, 0.25],
-    ['P4', '#ff502b', [8, 7], '0,0,0,3', 0.64, 0.965, 0.27], ['P5', '#6db3a4', [3, 9], '0,0,0,0,0,8', 0.8, 0.965, 0.2], ['P6', '#d98fa6', [9, 4], '0,0,0,2', 0.925, 0.965, 0.15]] },
+    ['P1', '#8fa3d9', [2, 1], ['Cosmonaute'], 0.1, 0.965, 0.15], ['P2', '#e8b04a', [5, 2], ['Sirène'], 0.3, 0.965, 0.15], ['P3', '#ff502b', [4, 7], ['Royal'], 0.5, 0.965, 0.15],
+    ['P4', '#6db3a4', [8, 1], ['Vampire'], 0.7, 0.965, 0.15], ['P5', '#d98fa6', [3, 1], ['Kawaii'], 0.9, 0.965, 0.15]] },
 };
+// Une flamme prête à peindre : ses tenues, et ce qui bouge en elle.
+const figurant = (cle, color, [f, v], tenues) => ({ color, formes: tenues.map((t) => flameForm(cle, joinShape(f, v), habit(t))), porte: 0, tour: 0, voix: 0, gx: 0, gy: 0.1, clin: 1 + chance() * 4 });
+// Elle s'éteint, change de tenue, et se rallume. Rend sa vie, de 0 à 1.
+const MUE = 0.8;
+function muer(p, dt, changer) {
+  if (!p.tour) return 1;
+  const avant = p.tour;
+  p.tour = Math.max(0, p.tour - dt / MUE);
+  if (avant > 0.5 && p.tour <= 0.5) changer();
+  const k = Math.abs(p.tour - 0.5) * 2;
+  return p.tour ? k * k * (3 - 2 * k) : 1;
+}
+// Le regard glisse vers un point, et l'œil cligne.
+function regarder(p, dx, dy, dt, calme) {
+  p.gx = calme ? 0 : ease(p.gx, dx, 6, dt); p.gy = calme ? 0.1 : ease(p.gy, dy, 6, dt);
+  p.clin -= dt; if (p.clin < -0.14) p.clin = 2 + chance() * 4.5;
+}
+// Ce que `volumes`, `paintBehind` et `paintOver` attendent d'une flamme. `hx`, `hy` : vers le feu.
+function pose(p, x, y, size, t, { parle = false, spin = 0, vie = 1, hx = 0, hy = 1, calme = false } = {}) {
+  const f = { x, y, size, form: p.formes[p.porte], mood: parle ? 'talking' : 'calm', color: p.color, now: { t, level: p.voix, pose: POSES.calm, life: vie, lean: 0, shock: 0, shout: 0 }, light: { sky: [1.05, 0.98, 0.95], day: 0.62, fx: hx, fy: hy, behind: false, warm: 0.42, own: 0.24 + 0.25 * p.voix }, gaze: { x: p.gx, y: p.gy, aim: 0, blink: p.clin < 0 && !calme }, back: false, spin, shown: 1 };
+  f.volume = flameVolume(x, y, size, f);
+  return f;
+}
+function peindre(g, liste, ratio) {
+  const cases = stage3d.volumes(liste, ratio);
+  liste.forEach((f, i) => {
+    const v = f.volume, c = cases[i];
+    paintShadow(g, f.x, f.y, f.size * 0.42, f.size * 0.07, 0.4);
+    paintBehind(g, f.x, f.y, f.size, f);
+    g.drawImage(stage3d.canvas, c.x, c.y, c.w, c.h, v.x + v.around[0] * v.unit, v.y - v.around[3] * v.unit, c.w / ratio, c.h / ratio);
+    paintOver(g, f.x, f.y, f.size, f);
+  });
+}
 let souris = null, dernier = 0;
 addEventListener('pointermove', (ev) => { if (ev.pointerType === 'mouse') souris = [ev.clientX, ev.clientY]; }, { passive: true });
 const troupes = [...document.querySelectorAll('canvas[data-troupe]')].map((toile) => {
   const { feu, gens } = TROUPES[toile.dataset.troupe];
-  const t = { toile, feu, vue: false, pret: false, parleur: 0, fin: 0, gens: gens.map(([cle, color, [f, v], tenue, x, y, taille, etroit]) => ({ color, x, y, taille, large: [x, y, taille], etroit, form: flameForm(cle, joinShape(f, v), tenue), voix: 0, gx: 0, gy: 0.1, clin: 1 + chance() * 4 })) };
+  const t = { toile, feu, vue: false, pret: false, parleur: 0, fin: 0, mue: 0, tours: 0, gens: gens.map(([cle, color, forme, tenues, x, y, taille, etroit]) => Object.assign(figurant(cle, color, forme, tenues), { x, y, taille, large: [x, y, taille], etroit })) };
   new IntersectionObserver(([e]) => { t.vue = e.isIntersecting; animer(); }).observe(toile);
   new ResizeObserver(() => { t.vieux = true; animer(); }).observe(toile);
   return t;
@@ -116,29 +152,23 @@ function dessinerTroupe(o, ms, dt, calme) {
   if (toile.width !== W || toile.height !== H) { toile.width = W; toile.height = H; }
   g.setTransform(ratio, 0, 0, ratio, bx * ratio, by * ratio); g.clearRect(-bx, -by, w + 2 * bx, h + 2 * by);
   if (ms > o.fin) { o.parleur = Math.floor(chance() * o.gens.length); o.fin = ms + 2400 + chance() * 2200; }
+  // De temps en temps, l'une d'elles change de tenue.
+  if (!o.mue) o.mue = ms + 4200;
+  if (!calme && ms > o.mue) { const p = o.gens[o.tours++ % o.gens.length]; if (p.formes.length > 1) p.tour = 1; o.mue = ms + 3600; }
   // Sur un écran étroit, la rangée se resserre.
   for (const p of o.gens) [p.x, p.y, p.taille] = innerWidth <= 700 && p.etroit || p.large;
   const liste = o.gens.map((p, i) => {
-    const x = p.x * w, y = p.y * h, size = p.taille * w, parle = !calme && i === o.parleur && ms < o.fin - 700, mood = parle ? 'talking' : 'calm';
+    const x = p.x * w, y = p.y * h, size = p.taille * w, parle = !calme && i === o.parleur && ms < o.fin - 700;
     p.voix = calme ? 0 : ease(p.voix, parle ? voix(ms / 1000) : 0, 12, dt);
     // Elles suivent la souris du regard ; sinon, celle qui parle.
     const dit = o.gens[o.parleur], but = souris ? [souris[0] - r.left, souris[1] - r.top] : i === o.parleur ? [w / 2, h * 0.7] : [dit.x * w, dit.y * h - dit.taille * w * 0.4];
     const dx = but[0] - x, dy = but[1] - (y - size * 0.4), loin = Math.max(size * 0.8, Math.hypot(dx, dy));
-    p.gx = calme ? 0 : ease(p.gx, dx / loin, 6, dt); p.gy = calme ? 0.1 : ease(p.gy, dy / loin, 6, dt);
-    p.clin -= dt; if (p.clin < -0.14) p.clin = 2 + chance() * 4.5;
+    regarder(p, dx / loin, dy / loin, dt, calme);
+    const vie = muer(p, dt, () => { p.porte = (p.porte + 1) % p.formes.length; });
     const hx = feu[0] * w - x, hy = feu[1] * h - (y - size * 0.35), n = Math.hypot(hx, hy) || 1;
-    const f = { x, y, size, form: p.form, mood, color: p.color, now: { t: calme ? 0 : ms / 1000 + 1, level: p.voix, pose: POSES.calm, life: 1, lean: 0, shock: 0, shout: 0 }, light: { sky: [1.05, 0.98, 0.95], day: 0.62, fx: hx / n, fy: hy / n, behind: false, warm: 0.42, own: 0.24 + 0.25 * p.voix }, gaze: { x: p.gx, y: p.gy, aim: 0, blink: p.clin < 0 && !calme }, back: false, shown: 1 };
-    f.volume = flameVolume(x, y, size, f);
-    return f;
+    return pose(p, x, y, size, calme ? 0 : ms / 1000 + 1, { parle, vie, hx: hx / n, hy: hy / n, calme });
   });
-  const cases = stage3d.volumes(liste, ratio);
-  liste.forEach((f, i) => {
-    const v = f.volume, c = cases[i];
-    paintShadow(g, f.x, f.y, f.size * 0.42, f.size * 0.07, 0.4);
-    paintBehind(g, f.x, f.y, f.size, f);
-    g.drawImage(stage3d.canvas, c.x, c.y, c.w, c.h, v.x + v.around[0] * v.unit, v.y - v.around[3] * v.unit, c.w / ratio, c.h / ratio);
-    paintOver(g, f.x, f.y, f.size, f);
-  });
+  peindre(g, liste, ratio);
   if (!o.pret) { o.pret = true; toile.parentNode.classList.add('vivant'); }
 }
 let tour = 0;
@@ -161,17 +191,76 @@ pause.addEventListener('click', animer);
 // Les petites flammes de la page.
 for (const e of document.querySelectorAll('.fl[data-de]')) {
   const [, nom, couleur, [forme, visage], tenue] = BANDE.find((p) => p[1] === e.dataset.de);
-  e.innerHTML = flameSvg(nom, joinShape(forme, visage), couleur, 'calm', tenue);
+  e.innerHTML = flameSvg(nom, joinShape(forme, visage), couleur, 'calm', habit(tenue));
 }
-// L'essayage : une flamme au hasard, avec au plus trois objets.
-const essai = document.getElementById('essai'), quoi = document.getElementById('essai-quoi');
-function essayer(tenue, couleur, forme, visage) {
-  essai.innerHTML = flameSvg('essai', joinShape(forme, visage), couleur, 'calm', tenue.join());
+
+// La garde-robe : celle des réglages de Zogmate (`wardrobePage`), avec la carte et
+// les prix de l'application Windows.
+const atelier = document.getElementById('garde');
+Object.assign(S, { wardrobe: true });
+const mayWear = () => true, sendShape = () => {}, sendSkin = () => {};
+// Une flamme à deux yeux, sans rien : `porte` est validé, `essai` ne l'est pas encore.
+const garde = { vue: false, libre: true, rang: 0, porte: null, sous: null, essai: { shape: joinShape(9, 7), skin: [], color: FLAMES[1], sous: [] } };
+garde.porte = garde.essai;
+const store = { get: (quoi, sinon) => garde.essai[quoi] ?? sinon, set: (quoi, valeur) => { garde.essai = { ...garde.essai, [quoi]: valeur, ...(quoi === 'skin' && { sous: garde.sous }) }; } };
+// Les prix de `rules.rs` : un par rareté, et 30 % de moins pour un pack.
+const PRIX = [0, 100, 250, 600, 1200, 3000];
+function prix(b, famille, nom, rang) {
+  const pack = famille === 'Packs' && PACKS.find((p) => p.name === nom);
+  let cout = PRIX[rang] || 0;
+  if (pack) cout = Math.floor((SLOTS.reduce((n, slot, i) => n + (pack.skin[i] ? PRIX[WARDROBE.niveaux[slot][pack.skin[i] - 1]] || 0 : 0), 0) * 70 + 500) / 1000) * 10;
+  if (cout) b.append(el('em', '', cout));
 }
-const tirage = (n) => Math.floor(chance() * n);
-document.getElementById('essai-hasard').addEventListener('click', () => {
-  const tenue = Array(SLOTS.length).fill(0);
-  for (const famille of ['lunettes', 'tete', 'parure', 'outil', 'matiere'].sort(() => chance() - 0.5).slice(0, 3)) tenue[SLOTS.indexOf(famille)] = 1 + tirage(WARDROBE.niveaux[famille].length);
-  essayer(tenue, FLAMES[tirage(FLAMES.length)], 1 + tirage(HAIRS.length - 1), 1 + tirage(FACES.length));
-});
-essayer([0, 0, 7, 3, 4, 0, 0, 0], '#ff502b', 2, 3);
+function teintes() {
+  const g = el('div', 'teinte'), rang = el('div', 'flames'), { color } = garde.essai;
+  const teindre = (c) => { store.set('color', c); drawDesk(); };
+  for (const c of FLAMES) {
+    const b = el('button', c === color ? 'on' : '');
+    b.type = 'button'; b.style.background = c; b.setAttribute('aria-label', `${tr('Ma flamme')} ${c}`); b.setAttribute('aria-pressed', c === color);
+    b.onclick = () => teindre(c);
+    rang.append(b);
+  }
+  const own = el('label', 'own'), more = el('label', 'more', tr('Couleur personnalisée')), input = el('input');
+  own.hidden = FLAMES.includes(color); own.style.background = color;
+  input.type = 'color'; input.id = own.htmlFor = 'flame-color'; input.value = color; input.setAttribute('aria-label', tr('Couleur personnalisée'));
+  input.onchange = () => teindre(input.value);
+  more.append(input); rang.append(own, more);
+  g.append(el('h4', '', tr('Ma flamme')), el('p', '', tr('Sa couleur est aussi celle de ton pseudo.')), rang);
+  return g;
+}
+// Tout se redessine à chaque choix, comme dans l'application : le rayon garde sa place.
+function drawDesk() {
+  garde.sous = null;
+  const avant = atelier.querySelector('.stock'), [haut, gauche] = avant ? [avant.scrollTop, avant.firstElementChild?.nextElementSibling?.scrollLeft || 0] : [0, 0];
+  const tenu = atelier.contains(document.activeElement) ? [...atelier.querySelectorAll('button')].indexOf(document.activeElement) : -1;
+  atelier.replaceChildren();
+  wardrobePage(atelier, S.clients.get(S.me), tr('Toi'), garde.essai.color);
+  const [carte, cherche, onglets, stock] = atelier.children, cote = carte.querySelector('.side'), droite = el('div', 'droite');
+  const essai = ['shape', 'skin', 'color'].some((k) => String(garde.essai[k]) !== String(garde.porte[k]));
+  const annuler = deskButton(tr('Annuler'), '', () => { garde.essai = garde.porte; drawDesk(); }), valider = deskButton(tr('Valider'), '', () => { garde.porte = garde.essai; drawDesk(); }, 'primary');
+  annuler.disabled = valider.disabled = !essai;
+  cote.prepend(annuler, valider);
+  cote.before(el('strong', '', tr('Toi')), el('p', '', tr(essai ? "À l'essai : valide pour la porter" : 'Ta tenue du moment')));
+  stock.className = 'stock';
+  droite.append(teintes(), cherche, onglets, stock);
+  atelier.append(droite);
+  // Une autre famille s'ouvre en haut.
+  onglets.addEventListener('click', () => { stock.scrollTop = 0; });
+  stock.scrollTop = haut;
+  const rang = stock.querySelector('.shapes');
+  if (rang) rang.scrollLeft = gauche;
+  if (tenu >= 0) atelier.querySelectorAll('button')[tenu]?.focus({ preventScroll: true });
+}
+// Jusqu'au premier geste, elle passe d'une tenue à l'autre.
+const VEDETTES = ['Dragon', 'Licorne', 'Phénix', 'Cosmonaute', 'Sirène', 'Gamer', 'Céleste', 'Pirate', 'Fée des fleurs', 'Royal'];
+function defiler() {
+  if (!garde.libre || !garde.vue || document.hidden || (still() && garde.rang)) return;
+  garde.essai = garde.porte = { ...garde.porte, skin: wearingPack([], PACKS.find((p) => p.name === VEDETTES[garde.rang % VEDETTES.length])) };
+  garde.rang++; chosenAt = performance.now() / 1000;
+  drawDesk();
+}
+for (const geste of ['pointerdown', 'focusin', 'wheel']) atelier.addEventListener(geste, () => { garde.libre = false; }, { passive: true });
+new IntersectionObserver(([e]) => { garde.vue = e.isIntersecting; if (!garde.rang) defiler(); }).observe(atelier);
+setInterval(defiler, 3600);
+drawDesk();
+new MutationObserver(drawDesk).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });

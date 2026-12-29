@@ -20,7 +20,7 @@
 <link rel="alternate icon" href="favicon.ico">
 <link rel="apple-touch-icon" href="img/icone-180.png">
 <link rel="preload" href="fonts/Rubik-Variable.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="style.css?v=9d29fcbf">
+<link rel="stylesheet" href="style.css?v=2aed3dae">
 </head>
 <body>
 
@@ -39,7 +39,7 @@
       </div>
       <div class="menu">
         <button type="button" aria-expanded="false" aria-controls="m-aide" data-en="Help">Aide</button>
-        <div class="volet" id="m-aide"><div><p data-en="Learn">Comprendre</p><a href="#faq" data-en="Common questions">Questions fréquentes</a><a href="#origin" data-en="For the curious">Pour les curieux</a></div><div><p data-en="On GitHub">Sur GitHub</p><a href="https://github.com/tpodgro/zogmate" rel="noopener" data-en="Source code">Le code source</a><a href="https://github.com/tpodgro/zogmate/releases" rel="noopener" data-en="Releases">Les versions</a><a href="https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md" rel="noopener" data-en="Privacy">Confidentialité</a></div><i class="fl" data-de="Clara" aria-hidden="true"></i></div>
+        <div class="volet" id="m-aide"><div><p data-en="Learn">Comprendre</p><a href="#faq" data-en="Common questions">Questions fréquentes</a><a href="#origin" data-en="For the curious">Pour les curieux</a><a href="#technique" data-en="Under the hood">Sous le capot</a></div><div><p data-en="On GitHub">Sur GitHub</p><a href="https://github.com/tpodgro/zogmate" rel="noopener" data-en="Source code">Le code source</a><a href="https://github.com/tpodgro/zogmate/releases" rel="noopener" data-en="Releases">Les versions</a><a href="https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md" rel="noopener" data-en="Privacy">Confidentialité</a></div><i class="fl" data-de="Clara" aria-hidden="true"></i></div>
       </div>
     </nav>
     <div class="nav-actions">
@@ -74,8 +74,8 @@
     </div>
   </div>
   <div class="scene" id="une">
-    <div class="perchoir"><picture><source media="(max-width: 700px)" srcset="img/bande-etroite.webp?v=4097358e"><img class="bande" src="img/bande.webp?v=6eac31e2" width="1500" height="400" alt=""></picture><canvas class="bande" data-troupe="une" aria-hidden="true"></canvas></div>
-    <img class="ecran" src="img/lobby.webp?v=30ee126e" data-en-src="img/en/lobby.webp?v=1f7666af" width="1600" height="900" alt="Zogmate : les canaux à gauche, la bande autour du feu au milieu, le tchat à droite." data-en-alt="Zogmate: channels on the left, the crew around the fire in the middle, chat on the right." fetchpriority="high">
+    <div class="perchoir"><picture><source media="(max-width: 700px)" srcset="img/bande-etroite.webp?v=8554568d"><img class="bande" src="img/bande.webp?v=82bb8108" width="1500" height="400" alt=""></picture><canvas class="bande" data-troupe="une" aria-hidden="true"></canvas></div>
+    <img class="ecran" src="img/lobby.webp?v=58688cdd" data-en-src="img/en/lobby.webp?v=195cf8b4" width="1600" height="900" alt="Zogmate : les canaux à gauche, la bande autour du feu au milieu, le tchat à droite." data-en-alt="Zogmate: channels on the left, the crew around the fire in the middle, chat on the right." fetchpriority="high">
   </div>
 </section>
 
@@ -112,7 +112,7 @@
     <h2 data-en="Every channel is a place">Chaque canal est un lieu</h2>
     <p class="sub" data-en="This is the real lobby, with ten places to choose from. Click a flame to let it talk.">C'est le vrai lobby, avec dix lieux au choix. Clique sur une flamme pour lui donner la parole.</p>
   <div class="feu" id="feu">
-    <img class="affiche" loading="lazy" src="img/scene.webp?v=ce71814c" srcset="img/scene-960.webp?v=3b7ca02d 960w, img/scene.webp?v=ce71814c 1920w" sizes="100vw" width="1920" height="1000" alt="Le lobby de Zogmate : un salon en bois la nuit, et sept flammes assises en cercle autour d'un feu de camp." data-en-alt="The Zogmate lobby: a wooden lounge at night, with seven flames sitting in a circle around a campfire.">
+    <img class="affiche" loading="lazy" src="img/scene.webp?v=4c4f28ed" srcset="img/scene-960.webp?v=1f7c73c2 960w, img/scene.webp?v=4c4f28ed 1920w" sizes="100vw" width="1920" height="1000" alt="Le lobby de Zogmate : un salon en bois la nuit, et sept flammes assises en cercle autour d'un feu de camp." data-en-alt="The Zogmate lobby: a wooden lounge at night, with seven flames sitting in a circle around a campfire.">
     <canvas id="scene" aria-hidden="true"></canvas>
     <div id="places"></div>
   </div>
@@ -125,6 +125,15 @@
     </div>
     <button class="pause" id="pause" type="button" data-en="Pause">Pause</button>
   </div>
+  </div>
+</section>
+
+<section id="flamme" class="section alt">
+  <div class="wrap">
+    <h2 data-en="Nobody has the same face as you">Personne n'a la même tête que toi</h2>
+    <p class="sub" data-en="You are a flame that talks with your voice. Dress it with nearly 400 items and styles, from the simple cap to the wings of fire, or put on one of the 51 full outfits. Everyone sees it.">Tu es une flamme qui parle avec ta voix. Habille-la avec près de 400 objets et styles, de la simple casquette aux ailes de feu, ou enfile l'une des 51 tenues complètes. Tout le monde la voit.</p>
+    <div class="garde" id="garde" role="group" aria-label="Garde-robe / Wardrobe"></div>
+    <p class="sub" data-en="The simplest items are yours from the start. You unlock the others with Sparks, earned by using Zogmate, inviting your friends and completing the season's challenges.">Les objets les plus simples sont à toi dès le départ. Les autres se débloquent avec les Sparks, que tu gagnes en utilisant Zogmate, en parrainant tes amis et en réussissant les défis de la saison.</p>
   </div>
 </section>
 
@@ -174,13 +183,6 @@
         <p data-en="Share your screen with sound, at its own resolution and up to 60 frames per second. No subscription unlocks it: it is included. If several people share, flick from one to the next like TV channels, or watch up to four at once.">Partage ton écran avec le son, à sa propre résolution et jusqu'à 60 images par seconde. Aucun abonnement à prendre pour ça. Si vous êtes plusieurs à partager, zappe de l'un à l'autre comme à la télé, ou regardes-en jusqu'à quatre à la fois.</p>
         <p data-en="Someone just pulled off something great? One click opens the last 90 seconds: pick the start and the end, and your clip is ready to send in the chat.">Quelqu'un vient de réussir un truc énorme ? Un clic ouvre les 90 dernières secondes : choisis le début et la fin, et ton clip est prêt à envoyer dans le tchat.</p></div>
         <div class="vue"><img class="extrait" src="img/partage-extrait.webp?v=36bc4654" data-en-src="img/en/partage-extrait.webp?v=36a9da03" width="1000" height="928" alt="Un écran partagé dans le lobby de Zogmate, au-dessus des flammes de la bande." data-en-alt="A shared screen in the Zogmate lobby, above the crew's flames." loading="lazy"></div>
-      </article>
-      <article id="flamme">
-        <div><h3 data-en="Nobody has the same face as you">Personne n'a la même tête que toi</h3>
-        <p data-en="You are a flame that talks with your voice. Pick its colour, its eyes, its mouth and its outfit from over 350 items and styles, and everyone sees it.">Tu es une flamme qui parle avec ta voix. Choisis sa couleur, ses yeux, sa bouche et sa tenue parmi plus de 350 objets et styles, et tout le monde la voit.</p>
-        <p data-en="The simplest ones are yours from the start. You unlock the others with Sparks, earned by using Zogmate, inviting your friends and completing the season's challenges.">Les plus simples sont à toi dès le départ. Les autres se débloquent avec les Sparks, que tu gagnes en utilisant Zogmate, en parrainant tes amis et en réussissant les défis de la saison.</p>
-        <button class="btn neutre" id="essai-hasard" type="button" data-en="Try another outfit">Essayer une autre tenue</button></div>
-        <div class="vue"><div class="fl essai" id="essai" aria-hidden="true"></div></div>
       </article>
       <article>
         <div><h3 data-en="Your PC keeps its power for the game">Ton PC garde sa puissance pour le jeu</h3>
@@ -351,6 +353,50 @@ sudo ./deploy/install.sh</code></pre>
   </div>
 </section>
 
+<section id="technique" class="section">
+  <div class="wrap">
+    <h2 data-en="Under the hood">Sous le capot</h2>
+    <p class="sub" data-en="Nearly 150,000 lines of Rust, for the app and the server alike. Here is what happens to a word you say, then what was written for Zogmate and what comes from elsewhere.">Près de 150 000 lignes de Rust, pour l'application comme pour le serveur. Voici ce que devient un mot que tu dis, puis ce qui a été écrit pour Zogmate et ce qui vient d'ailleurs.</p>
+    <ol class="trajet">
+      <li><b data-en="Your mic">Ton micro</b><span data-en="Echo, background noise and keystrokes are removed.">L'écho, le bruit de fond et les touches du clavier sont retirés.</span></li>
+      <li><b data-en="Opus">Opus</b><span data-en="Your voice is compressed in 20-millisecond slices.">Ta voix est compressée par tranches de 20 millisecondes.</span></li>
+      <li><b data-en="QUIC">QUIC</b><span data-en="Each slice leaves encrypted, without waiting for the ones that get lost.">Chaque tranche part chiffrée, sans attendre celles qui se perdent.</span></li>
+      <li><b data-en="The server">Le serveur</b><span data-en="It relays packets without decoding them, hence its 13 MB of memory.">Il relaie les paquets sans les décoder, d'où ses 13 Mo de mémoire.</span></li>
+      <li><b data-en="Your friends">Tes potes</b><span data-en="A buffer puts everything back in order and adapts to the connection.">Un tampon remet tout dans l'ordre et s'adapte à la connexion.</span></li>
+    </ol>
+    <div class="capot">
+      <div>
+        <h3 data-en="Built from scratch">Fait maison</h3>
+        <div class="maison">
+          <div><h4 data-en="The 3D flames">Les flammes en 3D</h4><p data-en="No 3D model, no game engine. The graphics card computes each flame from a formula, with the same program in the app and in the browser.">Ni modèle 3D, ni moteur de jeu. La carte graphique calcule chaque flamme à partir d'une formule, avec le même programme dans l'application et dans le navigateur.</p></div>
+          <div><h4 data-en="The wardrobe">La garde-robe</h4><p data-en="Hats, glasses and beards are drawn by code, as curves. The tools are modelled by scripts, then rendered in 3D with Blender.">Chapeaux, lunettes et barbes sont dessinés par du code, en courbes. Les outils sont modélisés par des scripts, puis rendus en 3D avec Blender.</p></div>
+          <div><h4 data-en="The protocol">Le protocole</h4><p data-en="A single connection per person, with separate lanes for voice, chat, files and screen. A big file does not hold up the conversation.">Une seule connexion par personne : la voix, le tchat, les fichiers et l'écran y ont chacun leur voie. Un gros fichier ne bloque pas la conversation.</p></div>
+          <div><h4 data-en="Direct calls">Les appels directs</h4><p data-en="Both PCs send packets at the same moment so that their routers let them through. The conversation goes through no server.">Les deux PC s'envoient des paquets au même moment pour que leurs box les laissent passer. La conversation ne traverse aucun serveur.</p></div>
+          <div><h4 data-en="Server names">Les noms de serveur</h4><p data-en="Your server's address is stored, encrypted, in BitTorrent's public directory. No central server keeps the list.">L'adresse de ton serveur est rangée, chiffrée, dans l'annuaire public de BitTorrent. Aucun serveur central ne tient la liste.</p></div>
+          <div><h4 data-en="The games">Les jeux</h4><p data-en="The server runs the game and only sends each player their own cards. The sounds of Who Blew It? are computed, not recorded.">Le serveur mène la partie et n'envoie à chacun que ses propres cartes. Les sons de «&nbsp;Qui a soufflé&nbsp;?&nbsp;» sont calculés, pas enregistrés.</p></div>
+          <div><h4 data-en="The web version">La version web</h4><p data-en="JavaScript without a framework, sent by a small web server written for Zogmate that lives in the same program as your voice server.">Du JavaScript sans framework, envoyé par un petit serveur web écrit pour Zogmate et logé dans le même programme que ton serveur vocal.</p></div>
+          <div><h4 data-en="The player and clips">Le lecteur et les clips</h4><p data-en="Videos play and clips are trimmed inside the app. There is no codec to install.">Les vidéos se lisent et les clips se découpent dans l'application. Il n'y a aucun codec à installer.</p></div>
+        </div>
+      </div>
+      <div class="briques">
+        <h3 data-en="Open source parts">Les briques libres</h3>
+        <dl>
+          <dt>tokio</dt><dd data-en="The server's parallel tasks">Les tâches en parallèle du serveur</dd>
+          <dt>quinn</dt><dd data-en="QUIC transport">Le transport QUIC</dd>
+          <dt>rustls</dt><dd data-en="TLS 1.3 encryption">Le chiffrement TLS 1.3</dd>
+          <dt>opus</dt><dd data-en="Voice, at 48 kHz">La voix, à 48 kHz</dd>
+          <dt>nnnoiseless</dt><dd data-en="Background noise, with a small neural network">Le bruit de fond, par un petit réseau de neurones</dd>
+          <dt>aec3</dt><dd data-en="WebRTC's echo cancellation, rewritten in Rust">L'annulation d'écho de WebRTC, réécrite en Rust</dd>
+          <dt>openh264</dt><dd data-en="Screen sharing video">La vidéo du partage d'écran</dd>
+          <dt>egui</dt><dd data-en="The interface, drawn by the graphics card">L'interface, dessinée par la carte graphique</dd>
+          <dt>mainline</dt><dd data-en="The decentralised directory">L'annuaire décentralisé</dd>
+        </dl>
+      </div>
+    </div>
+    <p class="source" data-en="It is all on GitHub: <a href='https://github.com/tpodgro/zogmate' rel='noopener'>the source code</a> and <a href='https://github.com/tpodgro/zogmate#architecture' rel='noopener'>the architecture</a>.">Tout se lit sur GitHub : <a href="https://github.com/tpodgro/zogmate" rel="noopener">le code source</a> et <a href="https://github.com/tpodgro/zogmate#architecture" rel="noopener">l'architecture</a>.</p>
+  </div>
+</section>
+
 </main>
 
 <section class="fin">
@@ -359,7 +405,7 @@ sudo ./deploy/install.sh</code></pre>
     <div class="cta avec-windows"><a class="btn gros" href="https://apps.microsoft.com/detail/9PPCV5705M6T" rel="noopener" data-en="Download for free">Télécharger gratuitement</a></div>
     <div class="cta sans-windows"><a class="btn gros webapp" href="https://app.zogmate.com/" data-en="Use in your browser">Utiliser dans le navigateur</a></div>
   </div>
-  <div class="assis" id="assis"><img class="bande" src="img/bande-pied.webp?v=33a64b24" width="1500" height="500" alt="" loading="lazy"><canvas class="bande" data-troupe="pied" aria-hidden="true"></canvas></div>
+  <div class="assis" id="assis"><img class="bande" src="img/bande-pied.webp?v=7a031fb1" width="1500" height="375" alt="" loading="lazy"><canvas class="bande" data-troupe="pied" aria-hidden="true"></canvas></div>
 </section>
 
 <footer>
@@ -368,7 +414,7 @@ sudo ./deploy/install.sh</code></pre>
       <p class="licences" data-en="Free software under the AGPL-3.0 licence.">Logiciel libre sous licence AGPL-3.0.</p>
       <nav aria-label="Pied de page / Footer">
         <div><p data-en="Product">Produit</p><a href="https://apps.microsoft.com/detail/9PPCV5705M6T" rel="noopener">Microsoft Store</a><a href="https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe" data-en="Windows installer">Installeur Windows</a><a href="https://app.zogmate.com/" class="webapp" data-en="Web version">Version web</a><a href="#linux" data-en="Linux server">Serveur Linux</a></div>
-        <div><p data-en="Discover">Découvrir</p><a href="#features" data-en="The app">L'application</a><a href="#lobby" data-en="Places">Les lieux</a><a href="#jeux" data-en="Games">Les jeux</a><a href="#compare" data-en="Compare">Comparer</a><a href="#faq">Questions</a></div>
+        <div><p data-en="Discover">Découvrir</p><a href="#features" data-en="The app">L'application</a><a href="#lobby" data-en="Places">Les lieux</a><a href="#flamme" data-en="Your flame">Ta flamme</a><a href="#jeux" data-en="Games">Les jeux</a><a href="#compare" data-en="Compare">Comparer</a><a href="#faq">Questions</a></div>
         <div><p data-en="Project">Projet</p><a href="https://github.com/tpodgro/zogmate" rel="noopener">GitHub</a><a href="https://github.com/tpodgro/zogmate/releases" rel="noopener" data-en="Releases">Versions</a><a href="https://github.com/tpodgro/zogmate/issues" rel="noopener" data-en="Report a bug">Signaler un bug</a><a href="https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md" rel="noopener" data-en="Privacy">Confidentialité</a></div>
       </nav>
     </div>
@@ -377,7 +423,7 @@ sudo ./deploy/install.sh</code></pre>
 </footer>
 
 <script src="site.js?v=8a210525"></script>
-<script src="lobby/lobby.js?v=e8283bca" defer></script>
+<script src="lobby/lobby.js?v=e8a593a7" defer></script>
 <script type="module" src="flammes.js?v=0ef7561e"></script>
 </body>
 </html>
