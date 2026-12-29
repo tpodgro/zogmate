@@ -657,7 +657,15 @@ fn share_sound_and_several_streams() {
     let before = carol.controls.rx_packets.load(Ordering::Relaxed);
     std::thread::sleep(Duration::from_millis(600));
     assert!(carol.controls.rx_packets.load(Ordering::Relaxed) > before + 10);
-    assert!((carol.controls.share_sound.lock().unwrap()).contains(&alice_id));
+    // Recalculé à chaque trame : un trou d'un instant ne compte pas.
+    let start = Instant::now();
+    while !(carol.controls.share_sound.lock().unwrap()).contains(&alice_id) {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "le son du partage s'est tu"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 
     // Carol ferme le partage d'Alice : le son s'arrête, l'image de Bob reste.
     carol.send(Command::Unwatch(alice_id));
