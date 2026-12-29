@@ -50,7 +50,7 @@ impl Note {
             key,
             from,
             text: t.text.clone(),
-            go: t.go,
+            go: t.go.clone(),
             age: age.as_secs_f32(),
             left: t.life().saturating_sub(age).as_secs_f32(),
         })
@@ -93,7 +93,7 @@ impl App {
             key: (Sound::Poke, from.into()),
             from,
             text,
-            go: None,
+            go: Some(Go::Person(from)),
             age,
             left,
         }));
@@ -170,13 +170,11 @@ impl App {
                 ctx.request_repaint();
             }
             if r.clicked() {
-                clicked = Some((n.key, n.go));
+                clicked = n.go;
             }
         }
-        match clicked {
-            Some((_, Some(go))) => self.follow_alert(go),
-            Some((_, None)) => self.extras.drop_poke(),
-            None => {}
+        if let Some(go) = clicked {
+            self.follow_alert(go);
         }
     }
 

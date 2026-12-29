@@ -118,7 +118,7 @@ impl App {
                 } else {
                     tr("La reprise est refusée : la pause continue.")
                 };
-                self.toast(text, false);
+                self.toast_to(text, false, Go::Game);
                 return;
             }
             None => return,

@@ -1,6 +1,7 @@
 //! Revenir tout seul là où on était : après une coupure, un serveur qui
 //! redémarre, ou l'application qui vient de se mettre à jour.
 
+use super::alerts::Go;
 use super::form::Btn;
 use super::i18n::{te, tr};
 use super::stage::Sharing;
@@ -342,12 +343,12 @@ impl App {
             Some(channel) if channel != here => {
                 // Refusé, il faudra le mot de passe : la réponse le demandera.
                 self.enter_channel(channel, place.channel_password);
-                self.toast(tr("Tu es de retour."), false);
+                self.toast_to(tr("Tu es de retour."), false, Go::Chat);
             }
-            Some(_) => self.toast(tr("Tu es de retour."), false),
+            Some(_) => self.toast_to(tr("Tu es de retour."), false, Go::Chat),
             None => {
                 let text = tf!("De retour, mais « {} » n'existe plus.", place.channel_name);
-                self.toast(text, false);
+                self.toast_to(text, false, Go::Chat);
             }
         }
     }

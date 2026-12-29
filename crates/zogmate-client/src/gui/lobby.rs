@@ -494,26 +494,41 @@ struct Person {
     talking: bool,
     /// Lumière du lieu à sa place, d'une image à l'autre.
     tone: Option<[f32; 3]>,
-    bubble: Option<(String, Instant)>,
+    bubble: Option<Said>,
+    /// Là où sa flamme vient d'être peinte.
+    body: Option<Rect>,
+}
+
+/// Ce qu'on vient d'écrire, au-dessus de la flamme.
+struct Said {
+    text: String,
+    at: Instant,
+    /// Le numéro du message, pour y aller d'un clic.
+    id: u64,
 }
 
 impl Person {
-    /// Son dernier message, un instant au-dessus de la flamme. Vrai tant qu'il
-    /// se montre.
-    fn speech(&mut self, painter: &egui::Painter, area: Rect, foot: Pos2, size: f32) -> bool {
+    /// Son dernier message, un instant au-dessus de la flamme. Rend sa place tant
+    /// qu'il se montre, et son numéro.
+    fn speech(
+        &mut self,
+        painter: &egui::Painter,
+        area: Rect,
+        foot: Pos2,
+        size: f32,
+    ) -> Option<(Rect, u64)> {
         self.bubble
-            .take_if(|(_, at)| at.elapsed().as_secs_f32() > 4.5);
-        let Some((text, _)) = &self.bubble else {
-            return false;
-        };
-        let galley = painter.layout_no_wrap(text.clone(), egui::FontId::proportional(14.0), INK);
+            .take_if(|said| said.at.elapsed().as_secs_f32() > 4.5);
+        let said = self.bubble.as_ref()?;
+        let galley =
+            painter.layout_no_wrap(said.text.clone(), egui::FontId::proportional(14.0), INK);
         let half = galley.size().x / 2.0 + 12.0;
         let x = within(foot.x, half + 8.0, area);
         let y = (foot.y - size * 1.05 - 20.0).max(area.top() + 24.0);
         let spot = Rect::from_center_size(pos2(x, y), vec2(half * 2.0, 30.0));
         painter.rect_filled(spot, 15.0, Color32::from_rgb(0xf4, 0xf4, 0xf6));
         painter.galley(spot.center() - galley.size() / 2.0, galley, INK);
-        true
+        Some((spot, said.id))
     }
 }
 
@@ -662,16 +677,25 @@ fn chance(seed: u32) -> f32 {
 
 impl Lobby {
     /// Un message écrit dans ce canal passe un instant au-dessus de la flamme.
-    pub fn say(&mut self, who: ClientId, text: &str) {
+    pub fn say(&mut self, who: ClientId, text: &str, id: u64) {
         if let Some(p) = self.people.get_mut(&who) {
             let mut short: String = text.lines().next().unwrap_or("").chars().take(48).collect();
             if short.len() < text.trim_end().len() {
                 short.push('…');
             }
             if !short.trim().is_empty() {
-                p.bubble = Some((short, Instant::now()));
+                p.bubble = Some(Said {
+                    text: short,
+                    at: Instant::now(),
+                    id,
+                });
             }
         }
+    }
+
+    /// Là où cette flamme vient d'être peinte.
+    pub fn body_of(&self, who: ClientId) -> Option<Rect> {
+        self.people.get(&who)?.body
     }
 
     /// Un poke : la flamme s'anime, dans la scène comme dans les listes.
@@ -747,6 +771,7 @@ impl Lobby {
                 talking: false,
                 tone: None,
                 bubble: None,
+                body: None,
             });
             p.gone = false;
             if p.shape != shape || p.skin != skin {
@@ -1929,6 +1954,7 @@ impl App {
                 foot - vec2(0.0, size * 0.42),
                 vec2(size * 0.78, size * 0.95),
             );
+            p.body = Some(body);
             if !is_me && !p.gone {
                 tour::mark(&ctx, Spot::Someone, body);
             }
@@ -2077,8 +2103,25 @@ impl App {
                 t,
                 show,
             );
-            let speaks = p.speech(&painter, area, foot, size);
+            let said = p.speech(&painter, area, foot, size);
+            let speaks = said.is_some();
             moving |= speaks;
+            // Un clic mène au message, dans le tchat.
+            if let Some((spot, message)) = said.filter(|(_, message)| *message != 0) {
+                let tip = tr("Voir le message");
+                let r = ui
+                    .interact(spot, ui.id().with(("dit", id)), egui::Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+                // Sous la souris, elle ne part pas toute seule.
+                if let Some(said) = p.bubble.as_mut().filter(|_| r.hovered()) {
+                    said.at = (said.at + Duration::from_secs_f32(dt)).min(Instant::now());
+                }
+                if r.clicked() {
+                    p.bubble = None;
+                    actions.push(Action::GoTo(message));
+                }
+            }
             if !p.gone {
                 // Ce qu'elle dit dans le canal reste lisible, juste en dessous.
                 let up = size * 1.05 + if speaks { 38.0 } else { 0.0 };
