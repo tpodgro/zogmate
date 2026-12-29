@@ -950,6 +950,10 @@ impl Store {
             .filter_map(|p| p.proof.as_ref())
     }
 
+    pub fn proof(&self, identity: &str) -> Option<&Proof> {
+        self.proofs().find(|p| p.identity == identity)
+    }
+
     /// Enregistre une preuve (vide = oubliée). Renvoie faux si elle n'a pas changé.
     pub fn set_proof(&mut self, proof: Proof) -> bool {
         let old = self.saved_profile(&proof.identity);

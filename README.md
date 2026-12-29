@@ -233,14 +233,13 @@ complémentaires* puis *Exécuter quand même*.
   corvées pour nourrir le grand feu, un Souffleur caché parmi elles les éteint, et on se
   réunit pour voter. On n'entend que ceux qui sont près de soi, sauf réglage contraire.
   Le nombre de corvées et le temps entre deux souffles s'adaptent au nombre de joueurs.
-  Seul, on l'essaie en **mode test** : des robots prennent les places libres, et le
-  gérant déclenche ce qu'il veut voir (rôle, tempête, réunion, fin) avec l'outil du
-  bandeau.
+  Seul, on peut s'**entraîner avec des robots**, qui prennent les places libres : ces
+  parties ne rapportent ni Sparks ni étoiles.
   **Loup-garou** (5 à 18 joueurs) : la nuit, les Loups-garous choisissent une victime ; le
   jour, le village débat et vote. Le gérant choisit les rôles : Voyante, Sorcière, Chasseur,
   Cupidon, Petite fille, et un maire dont la voix compte double. Le jeu mène la partie, sans
-  meneur. La nuit, seuls les Loups-garous s'entendent entre eux. Le mode test y marche
-  aussi : on change de carte, on passe à la suite, on choisit la fin.
+  meneur. La nuit, seuls les Loups-garous s'entendent entre eux. On s'y entraîne
+  aussi avec des robots.
   On y joue aussi depuis un navigateur ; seuls les Sparks demandent l'application.
   Chaque jeu a son style (couleurs, titres, motif) et ses bruitages, décrits dans
   `assets/jeux/styles.json` et partagés par les deux clients. Ceux du refuge, avec ses

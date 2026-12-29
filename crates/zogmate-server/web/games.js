@@ -481,27 +481,29 @@ function tickRecess() {
 }
 
 // --- Le mode test ---------------------------------------------------------------------------------
-// Comme dans l'application (`gui/drill.rs`) : des robots tiennent les places libres, et le gérant
-// déclenche ce qu'il veut voir. Depuis le protocole 42.
+// Comme dans l'application (`gui/drill.rs`) : tout gérant peut s'entraîner avec des robots, et le compte
+// administrateur de Zogmate déclenche ce qu'il veut voir. Depuis le protocole 42.
 const CREW = 6, DRILLS = ['Refuge', 'Wolves'];
 const isRobot = (seat) => seat.identity.startsWith('robot:');
 const robotsIn = (t) => t.seats.filter(isRobot).length;
-const mayDrill = () => S.protocol >= 42 && hosting() && DRILLS.includes(kindOf(G.table)) && gameRuns(G.table) && robotsIn(G.table) > 0;
+const tester = () => !!S.proofs.get(S.identity)?.all;
+const mayDrill = () => S.protocol >= 42 && hosting() && tester() && DRILLS.includes(kindOf(G.table)) && gameRuns(G.table) && robotsIn(G.table) > 0;
 const tryOut = (what) => act({ Test: what });
 // Seul dans la salle d'attente : des robots complètent la table.
 function crewChoice(t, kind, page) {
   if (S.protocol < 42 || !DRILLS.includes(kind)) return;
   const now = robotsIn(t);
   if (!now && t.seats.length < GAME_LEAST[kind]) {
-    const b = el('button', 'big with-icon'); b.type = 'button'; b.append(icon('tool', 20), tr('Essayer seul, avec des robots')); b.onclick = () => tryOut({ Robots: CREW });
+    const b = el('button', 'link', tr("S'entraîner avec des robots")); b.type = 'button'; b.onclick = () => tryOut({ Robots: CREW });
     page.append(b);
     return;
   }
+  if (!now) return;
   const box = el('div', 'game-setup'), row = el('div', 'game-pills'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', tr('Robots'));
   for (const n of [...new Set([0, 3, CREW, 11, now])].sort((a, b) => a - b)) {
     const b = el('button', n === now ? 'on' : '', String(n)); b.type = 'button'; b.setAttribute('aria-pressed', n === now); b.onclick = () => tryOut({ Robots: n }); row.append(b);
   }
-  box.append(el('b', '', `${tr('Mode test')} · ${tr('Robots')}`), el('span', 'muted small', tr("Ils tiennent les places libres. Pendant la partie, l'outil en haut de l'écran déclenche ce que tu veux voir.")), row);
+  box.append(el('b', '', `${tr('Entraînement')} · ${tr('Robots')}`), el('span', 'muted small', tr("Ils tiennent les places libres. Une partie avec des robots ne rapporte ni Sparks ni étoiles.")), row);
   page.append(box);
 }
 // Ce que le gérant déclenche, sur le côté du jeu.
