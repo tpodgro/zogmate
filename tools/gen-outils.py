@@ -1373,12 +1373,987 @@ def comete(m, p):
     return 0, MAIN, 1.0, anime
 
 
+def petale(noeud, x, y, z, r, h, a, m, ouvre=0.3, large=0.62, nu=8, nv=8):
+    """Un pétale enroulé autour de l'axe vertical, le bord ourlé vers l'extérieur."""
+    v = []
+    for j in range(nv + 1):
+        t = j / nv
+        for i in range(nu + 1):
+            u = 2 * i / nu - 1
+            q = r * (0.22 + 0.78 * math.sin(min(1, t * 1.25) * math.pi / 2)) + ouvre * r * t ** 3
+            haut = h * (t * (1 - 0.2 * u * u) - ouvre * 0.4 * t ** 4)
+            b = a + u * large * (0.7 + 0.3 * math.sin(t * math.pi))
+            v.append((x + q * math.cos(b), y - haut, z + q * math.sin(b)))
+    n = nu + 1
+    f = [(j * n + i, j * n + i + 1, (j + 1) * n + i + 1, (j + 1) * n + i) for j in range(nv) for i in range(nu)]
+    o = maille(noeud, v, f, m)
+    e = o.modifiers.new("e", "SOLIDIFY")
+    e.thickness = max(0.012, r * 0.0007)
+    return o
+
+
+def rose3d(noeud, x, y, z, r, clair, sombre, vert="#3f9a4a"):
+    """Une rose épanouie, posée sur son calice en (x, y, z)."""
+    for rang, (n, q, h, ouvre) in enumerate(((3, 0.3, 1.18, 0.05), (4, 0.52, 1.14, 0.2), (5, 0.76, 1.04, 0.42), (6, 0.98, 0.86, 0.62))):
+        for i in range(n):
+            petale(noeud, x, y, z, r * q, r * h, i / n * TAU + rang * 0.7, mat(clair if rang > 1 else sombre, 0.5, coat=0.25), ouvre, 3.6 / n)
+    boule(noeud, x, y - r * 0.5, z, r * 0.24, mat(sombre, 0.5), r * 0.5)
+    boule(noeud, x, y + r * 0.02, z, r * 0.42, mat(vert, 0.55), r * 0.24)
+
+
+def feuille(noeud, x, y, z, long, m, turn=0, prof=3):
+    d = f"M 0 0 C {long * 0.3} {-long * 0.34} {long * 0.74} {-long * 0.3} {long} 0 C {long * 0.74} {long * 0.22} {long * 0.3} {long * 0.28} 0 0 Z"
+    return decoupe(noeud, move(path(d), turn, (0, 0), (x, y)), prof, m, z, 1.2)
+
+
+def bouquet(m, p):
+    vert, tige = mat("#4fa85a", 0.55), mat("#3b8a48", 0.6)
+    for i in range(9):
+        a = i / 9 * TAU
+        tube(m, [(318 + 30 * math.cos(a), 236, 24 * math.sin(a)), (318 + 6 * math.cos(a), 330, 6 * math.sin(a)), (318 - 16 * math.cos(a), 398, -14 * math.sin(a))], 3.4, tige)
+    fleurs = []
+    for i, (x, y, z, r, clair, sombre) in enumerate((
+            (318, 178, -20, 33, "#ff9cc6", "#e85a96"), (272, 196, -10, 31, "#fff1f4", "#ffc2d6"), (364, 196, -10, 31, "#c9a4ff", "#8d5be0"),
+            (290, 222, 26, 34, "#ff5c86", "#c81f52"), (346, 222, 26, 34, "#ffd9e6", "#ff94b8"))):
+        n = Noeud((x, y + 30, z), m)
+        rose3d(n, x, y, z, r, clair, sombre)
+        n.pose(avant=42, penche=(x - 318) * 0.35)
+        fleurs.append((n, x, i))
+    for i, (x, y, z, a) in enumerate(((262, 226, 18, 200), (374, 226, 18, -20), (300, 168, -34, 245), (340, 164, -34, 292), (316, 248, 46, 95))):
+        feuille(m, x, y, z, 40, vert, a)
+    for i, (x, y, z) in enumerate(((248, 178, 8), (392, 176, 8), (296, 148, -10), (346, 146, -10), (318, 196, 44), (262, 160, -24), (376, 156, -24))):
+        tube(m, [(318, 240, 0), ((x + 318) / 2, (y + 236) / 2, z * 0.7), (x, y, z)], 1.4, tige)
+        for j in range(5):
+            b = j / 5 * TAU
+            boule(m, x + 6 * math.cos(b), y + 6 * math.sin(b), z, 4.6, mat(WHITE, 0.5), n=12)
+        boule(m, x, y, z + 3, 3.6, mat("#ffd23f", 0.5), n=12)
+    # Le papier du bouquet, plissé, et son ruban.
+    n, v = 60, []
+    for r, y in ((66, 236), (44, 276), (17, 326), (15, 336), (30, 376)):
+        for i in range(n):
+            a = i / n * TAU
+            q = r * (1 + 0.07 * math.cos(a * 10))
+            v.append((318 + q * math.cos(a), y + (8 * math.cos(a * 5) if r == 66 else 0), q * 0.82 * math.sin(a)))
+    f = [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i) for j in range(4) for i in range(n)]
+    o = maille(m, v, f, mat("#ffe3ee", 0.6))
+    o.modifiers.new("e", "SOLIDIFY").thickness = 0.02
+    satin = mat("#ff4f8f", 0.25, coat=0.6)
+    tore(m, 318, 331, 0, 17, 5, satin, True)
+    noeud = Noeud((318, 330, 20), m)
+    for s in (-1, 1):
+        decoupe(noeud, path(f"M 318 330 C {318 + s * 16} 308 {318 + s * 38} 306 {318 + s * 38} 326 C {318 + s * 38} 344 {318 + s * 16} 346 318 330 Z"), 9, satin, 20, 3.5)
+        decoupe(noeud, path(f"M 318 330 L {318 + s * 22} 372 L {318 + s * 12} 366 L {318 + s * 4} 376 Z"), 4, satin, 17, 1.5)
+    boule(noeud, 318, 330, 24, 7, satin)
+    petales = []
+    for i in range(5):
+        q = Noeud((318, 200, 50), p)
+        o = decoupe(q, "M 318 190 C 328 192 330 204 318 210 C 306 204 308 192 318 190 Z", 2, mat(("#ff9cc6", "#ffd9e6", "#ff5c86")[i % 3], 0.5), 50, 0.8)
+        o.visible_shadow = False
+        petales.append((q, i / 5, (-64, 58, -30, 74, 20)[i]))
+    eclat = Eclats(p, [(250, 140, 13), (392, 150, 15), (322, 118, 12)], "#fff2f8", 80)
+
+    def anime(k):
+        m.tour = 30 * onde(k)
+        for n, x, i in fleurs:
+            n.pose(avant=42 + 3 * onde(k, 2, i / 5), penche=(x - 318) * 0.35 + 4 * onde(k, 1, i / 5), taille=1 + 0.03 * onde(k, 2, i / 5))
+        noeud.pose(penche=5 * onde(k, 2))
+        for q, d, x in petales:
+            f = (k + d) % 1
+            q.pose(dx=x * (0.5 + f * 0.7) + 10 * math.sin(TAU * (f * 1.0 + d)), dy=-40 + 190 * f, penche=300 * f, tour=360 * f, taille=math.sin(f * math.pi) ** 0.6)
+        eclat.anime(k)
+    return 10, (318, 344), 0.92, anime
+
+
+def miroir_main(m, p):
+    rose_, or_ = mat("#ff8fbd", 0.3, coat=0.8), metal("#ffc94a", 0.2)
+    tourne(m, [(0, 272), (9, 274), (13, 284), (9, 300), (12, 340), (9, 382), (13, 392), (9, 402), (0, 404)], 318, rose_)
+    for y in (286, 388):
+        tore(m, 318, y, 0, 12, 3.4, or_, True)
+    boule(m, 318, 410, 0, 9, or_)
+    decoupe(m, oval(318, 192, 74, 82), 22, rose_, 0, 9)
+    tourne_z_ovale = [(318 + 66 * math.cos(i / 40 * TAU), 192 + 74 * math.sin(i / 40 * TAU)) for i in range(40)]
+    for i, (x, y) in enumerate(tourne_z_ovale[::2]):
+        boule(m, x, y, 11, 4.4, mat("#fff3e6", 0.15, coat=1), n=16)
+    decoupe(m, oval(318, 192, 59, 67), 6, or_, 11, 2.5)
+    decoupe(m, oval(318, 192, 54, 62), 4, mat("#6fb4ea", 0.12, 0, 0.22, coat=0.25), 14, 1)
+    # Un reflet qui balaie la glace, coupé à ses bords.
+    reflets = []
+    for large, al in ((15, 0.75), (5, 0.6)):
+        o = maille(m, [(318, 192, 17)] * 26, [(i, i + 1, i + 14, i + 13) for i in range(12)], lum(WHITE, 1, al), False)
+        o.visible_shadow = False
+        reflets.append((o, large))
+    # La couronne du miroir : un cœur entre deux volutes.
+    for s in (-1, 1):
+        tube(m, [(318 + s * 8, 116, 4), (318 + s * 26, 100, 4), (318 + s * 42, 108, 4), (318 + s * 36, 122, 4), (318 + s * 28, 116, 4)], 4.4, or_, (1.2, 1.1, 0.9, 0.7, 0.5))
+    coeur = Noeud((318, 102, 8), m)
+    decoupe(coeur, heart(318, 104, 24), 14, mat("#e8266a", 0.08, 0, 0.18, coat=1), 8, 5)
+    boule(coeur, 310, 97, 15.5, 3.6, lum(WHITE), 2.6, 1.2, -30)
+    eclat = Eclats(p, [(252, 132, 16), (392, 170, 17), (264, 252, 12), (372, 104, 13)], WHITE, 80)
+
+    def anime(k):
+        m.tour = 26 * onde(k)
+        coeur.pose(taille=1 + 0.09 * max(0, onde(k, 2)))
+        c = -130 + 260 * min(1, k * 1.6)
+        for i, (o, large) in enumerate(reflets):
+            pts = []
+            for bord in (0, 1):
+                d = c + i * 20 + bord * large
+                # La bande x + y/2 = d, bornée par l'ovale.
+                a_, b_, e_ = 1 / 54 ** 2, 1 / 62 ** 2, 0.45
+                A, B, C = a_ * e_ * e_ + b_, -2 * a_ * d * e_, a_ * d * d - 0.96
+                disc = B * B - 4 * A * C
+                y0, y1 = ((-B - math.sqrt(disc)) / 2 / A, (-B + math.sqrt(disc)) / 2 / A) if disc > 0 else (0, 0)
+                bon = disc > 0
+                pts += [(318 + (d - e_ * (y0 + (y1 - y0) * j / 12)) if bon else 318 + max(-53, min(53, d)), 192 + (y0 + (y1 - y0) * j / 12) if bon else 192, 17) for j in range(13)]
+            for vert, (x, y, z) in zip(o.data.vertices, pts):
+                vert.co = vec(x - m.o[0], y - m.o[1], z)
+            o.data.update()
+        eclat.anime(k)
+    return 12, (318, 344), 0.94, anime
+
+
+def sac(m, p):
+    cuir, bord, or_ = mat("#ff6fa3", 0.32, coat=0.7), mat("#d93a78", 0.35, coat=0.5), metal("#ffcf52", 0.18)
+    corps = "M 262 318 C 262 306 270 300 282 300 L 372 300 C 384 300 392 306 392 318 L 402 390 C 404 406 396 414 382 414 L 272 414 C 258 414 250 406 252 390 Z"
+    decoupe(m, corps, 50, cuir, 0, 13)
+    # Le matelassé : des coutures en losange sur le devant.
+    for x in range(-3, 4):
+        for s in (-1, 1):
+            a, b = (327 + x * 24 - s * 24, 354), (327 + x * 24 + s * 24, 410)
+            pts = [(a[0] + (b[0] - a[0]) * j / 6, a[1] + (b[1] - a[1]) * j / 6) for j in range(7)]
+            pts = [(u, w, 25.4) for u, w in pts if 262 + (400 - w) * 0.1 < u < 392 - (400 - w) * 0.1 and w < 407]
+            if len(pts) > 1:
+                tube(m, pts, 1.5, bord)
+    decoupe(m, "M 258 306 C 262 296 270 293 282 293 L 372 293 C 384 293 392 296 396 306 L 398 334 C 380 364 350 368 327 368 C 304 368 274 364 256 334 Z", 58, bord, 0, 9)
+    decoupe(m, "M 264 306 C 268 300 274 298 284 298 L 370 298 C 380 298 386 300 390 306 L 392 332 C 376 358 348 362 327 362 C 306 362 278 358 262 332 Z", 63, cuir, 0, 7)
+    fermoir = Noeud((327, 356, 33), m)
+    decoupe(fermoir, heart(327, 358, 34), 11, or_, 33, 4)
+    decoupe(fermoir, heart(327, 357, 18), 6, mat("#fff0f6", 0.1, 0, 0.2, coat=1), 39, 2)
+    anses = []
+    for z in (-14, 14):
+        n = Noeud((327, 298, z), m)
+        tube(n, [(284, 298, z), (282, 262, z), (296, 232, z), (327, 224, z), (358, 232, z), (372, 262, z), (370, 298, z)], 5.6, bord)
+        for x in (284, 370):
+            tore(n, x, 298, z + (8 if z > 0 else -8), 8, 2.8, or_)
+        anses.append(n)
+    pompon = Noeud((392, 312, 26), m)
+    tube(pompon, [(392, 312, 26), (396, 324, 30), (398, 336, 32)], 1.6, or_)
+    o = boule(pompon, 399, 350, 34, 16, mat("#fff4fa", 0.9))
+    t = bpy.data.textures.new("b", "CLOUDS")
+    t.noise_scale = 0.05
+    d = o.modifiers.new("d", "DISPLACE")
+    d.texture, d.strength = t, 0.09
+    eclat = Eclats(p, [(268, 318, 13), (388, 396, 14), (262, 396, 11), (346, 344, 12)], WHITE, 90)
+
+    def anime(k):
+        m.tour = 28 * onde(k)
+        for i, n in enumerate(anses):
+            n.pose(avant=4 * onde(k, 2, i * 0.5))
+        fermoir.pose(taille=1 + 0.05 * onde(k, 2))
+        pompon.pose(penche=16 * onde(k, 2, 0.1), avant=8 * onde(k, 1))
+        eclat.anime(k)
+    return 0, (327, 232), 0.82, anime
+
+
+def rouge(m, p):
+    noir, or_ = mat("#2a2130", 0.18, coat=1), metal("#ffcf5a", 0.16)
+    tourne(m, [(0, 410), (29, 410), (31, 404), (31, 322), (0, 322)][::-1], 318, noir, n=48)
+    tore(m, 318, 396, 0, 31, 2.6, or_, True)
+    decoupe(m, heart(318, 362, 24), 7, or_, 30, 2)
+    tourne(m, [(0, 296), (25, 296), (26, 300), (26, 326), (0, 326)], 318, or_, n=48)
+    for y in (304, 312):
+        tore(m, 318, y, 0, 26, 1.5, metal("#c98a1a", 0.3), True)
+    baton = Noeud((318, 300, 0), m)
+    tourne(baton, [(0, 262), (22, 262), (23, 266), (23, 340), (0, 340)], 318, or_, n=48)
+    # Le bâton, taillé en biseau.
+    n, v = 40, []
+    rangs = [(20, 0), (20, 0.5), (19, 0.8), (16.5, 0.93), (11, 0.99), (0.4, 1)]
+    for r, t in rangs:
+        for i in range(n):
+            a = i / n * TAU
+            x, z = r * math.cos(a), r * math.sin(a)
+            haut = 172 + 0.95 * (x + 20) + 0.2 * (z + 20)
+            v.append((318 + x, 270 + (haut - 270) * t, z))
+    f = [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i) for j in range(len(rangs) - 1) for i in range(n)]
+    maille(baton, v, f, mat("#f01f5a", 0.16, coat=0.9))
+    boule(baton, 306, 226, 18.4, 2.8, lum("#ffd0de"), 22, 1.4)
+    coeurs = []
+    for i in range(4):
+        q = Noeud((318, 160, 40), p)
+        o = decoupe(q, heart(318, 160, 24), 7, mat(("#ff3f78", "#ff9cc0")[i % 2], 0.2, 0, 0.35, coat=0.8), 40, 3)
+        o.visible_shadow = False
+        coeurs.append((q, i / 4, (-52, 48, -26, 66)[i]))
+    eclat = Eclats(p, [(270, 200, 13), (372, 262, 14), (276, 300, 11)], WHITE, 80)
+
+    def anime(k):
+        m.tour = 40 * onde(k)
+        baton.pose(dy=26 - 26 * math.cos(TAU * k), tour=180 * (0.5 - 0.5 * math.cos(TAU * k)) * 0.25)
+        for q, d, x in coeurs:
+            f = (k + d) % 1
+            q.pose(dx=x + 9 * math.sin(TAU * f + d * 9), dy=50 - 96 * f, taille=math.sin(f * math.pi) ** 0.7 * (0.6 + 0.4 * d), penche=14 * math.sin(TAU * f))
+        eclat.anime(k)
+    return 12, (318, 366), 0.98, anime
+
+
+def eventail(m, p):
+    x, y, N = 318, 356, 13
+    bois, or_ = mat("#fff0dc", 0.35, coat=0.5), metal("#ffcf5a", 0.2)
+    lames = []
+    for i in range(N):
+        n = Noeud((x, y, 0), m)
+        z = (i - N / 2) * 1.1
+        decoupe(n, f"M {x - 4} {y + 14} C {x - 4} {y + 20} {x + 4} {y + 20} {x + 4} {y + 14} L {x + 5} {y - 96} L {x - 5} {y - 96} Z", 2.4, bois if 0 < i < N - 1 else or_, z, 0.9)
+        lames.append(n)
+    tourne_z(m, x, y, [(7, -10), (7, 11), (4, 13), (0, 13)], or_)
+    # La toile : deux plis par lame, du clair au foncé, et son liseré.
+    plis, rangs = (N - 1) * 2, ((86, 0), (118, 0.35), (150, 0.7), (176, 1))
+    f = [(j * (plis + 1) + i, j * (plis + 1) + i + 1, (j + 1) * (plis + 1) + i + 1, (j + 1) * (plis + 1) + i) for j in range(3) for i in range(plis)]
+    toiles = []
+    for c, bas, haut in (("#ff4f8f", 84, 120), ("#ff86b4", 120, 152), ("#ffc2da", 152, 172), ("#ffdf8a", 172, 178)):
+        o = maille(m, [(x, y, 0)] * (2 * (plis + 1)), [(i, i + 1, plis + 2 + i, plis + 1 + i) for i in range(plis)], mat(c, 0.5, coat=0.2), False)
+        o.modifiers.new("e", "SOLIDIFY").thickness = 0.012
+        toiles.append((o, bas, haut))
+    fleurs = []
+    for i, (part, r, s) in enumerate(((0.16, 140, 0.9), (0.33, 118, 0.7), (0.5, 146, 1.15), (0.68, 116, 0.7), (0.84, 140, 0.9))):
+        n = Noeud((x, y, 0), m)
+        c = Noeud((x, y - r, 12), n)
+        for j in range(5):
+            a = j / 5 * TAU
+            boule(c, x + 9 * math.cos(a), y - r + 9 * math.sin(a), 12, 7.4, mat("#fff6fa", 0.45), 7.4, 2, n=16)
+        boule(c, x, y - r, 14, 4.4, mat("#ffc02e", 0.4), n=12)
+        fleurs.append((n, c, part, s))
+    gland = Noeud((x, y + 14, 8), m)
+    tube(gland, [(x, y + 6, 10), (x + 3, y + 24, 10), (x, y + 38, 10)], 1.6, or_)
+    tourne(gland, [(0, y + 34), (5, y + 36), (4, y + 42), (8, y + 66), (0, y + 66)], x, mat("#ff4f8f", 0.5), 10, 16)
+    eclat = Eclats(p, [(226, 214, 13), (320, 158, 14), (416, 220, 13)], "#fff2f8", 60)
+
+    def anime(k):
+        # Il s'ouvre, s'évente, et se referme un peu.
+        ouvert = 66 + 10 * onde(k, 1, 0.7) + 3 * onde(k, 3)
+        m.tour, m.penche = 20 * onde(k, 2), 7 * onde(k, 1)
+        for i, n in enumerate(lames):
+            n.pose(penche=-ouvert + 2 * ouvert * i / (N - 1))
+        for o, bas, haut in toiles:
+            pts = []
+            for r in (bas, haut):
+                for i in range(plis + 1):
+                    a = math.radians(-ouvert + 2 * ouvert * i / plis)
+                    pts.append((x + r * math.sin(a), y - r * math.cos(a), 3 + (6.5 if i % 2 else 0) * r / 170 + (i - plis / 2) * 0.5))
+            for vert, q in zip(o.data.vertices, pts):
+                vert.co = vec(*(q[j] - m.o[j] for j in range(3)))
+            o.data.update()
+        for n, c, part, s in fleurs:
+            n.pose(penche=-ouvert + 2 * ouvert * part)
+            c.pose(penche=40 * onde(k), taille=s, large=0.8, dz=(part - 0.5) * 8)
+        gland.pose(penche=20 * onde(k, 2, 0.15))
+        eclat.anime(k)
+    return 10, (318, 352), 0.92, anime
+
+
+def barbapapa(m, p):
+    tourne(m, [(0, 262), (24, 262), (4, 404), (0, 406)], 318, mat("#fff6ea", 0.6))
+    for i in range(7):
+        y = 280 + i * 17
+        tube(m, [(318 + (24 - (y + j * 1.4 - 262) * 0.141 + 0.5) * math.cos(j / 12 * TAU), y + j * 1.4, (24 - (y + j * 1.4 - 262) * 0.141 + 0.5) * math.sin(j / 12 * TAU)) for j in range(13)], 2.6, mat("#ff8fbd", 0.5))
+    rnd = random.Random(8)
+    nuage = Noeud((318, 190, 0), m)
+    t = bpy.data.textures.new("b", "CLOUDS")
+    t.noise_scale, t.noise_depth = 0.16, 3
+    boucles = []
+    for i in range(24):
+        q = (i + 0.5) / 24
+        a, v = i * 2.4, 1 - 2 * q
+        r = 44 * math.sqrt(1 - v * v) * (1.12 if v < 0 else 0.86)
+        x, y, z = 318 + r * math.cos(a), 188 - 54 * v, r * math.sin(a)
+        n = Noeud((x, y, z), nuage)
+        c = ("#ff9fce", "#ffb6da", "#ffa8d8", "#e0b4ff", "#bfd4ff")[min(4, int(q * 3) + (i % 3))]
+        o = boule(n, x, y, z, rnd.uniform(25, 31), mat(c, 0.9, 0, 0.12))
+        d = o.modifiers.new("d", "DISPLACE")
+        d.texture, d.strength = t, 0.1
+        boucles.append((n, i / 24))
+    boule(nuage, 318, 190, 0, 46, mat("#ffa8d8", 0.9, 0, 0.12), 56)
+    pointe = Noeud((318, 130, 0), nuage)
+    tube(pointe, [(306, 140, 0), (322, 118, 4), (338, 108, 4), (342, 122, 4), (332, 126, 4)], 13, mat("#ffb6da", 0.9, 0, 0.12), (1.3, 1, 0.7, 0.45, 0.2))
+    for i in range(16):
+        a, v = rnd.uniform(0, TAU), rnd.uniform(-0.7, 0.8)
+        q = math.sqrt(1 - v * v)
+        n = Noeud((318, 190, 0), nuage)
+        decoupe(n, star(318, 190, 7, 0.5), 3, mat(rnd.choice(("#fff2a8", "#ffffff", "#8fe4ff")), 0.3, 0, 0.35), 70, 1)
+        n.pose(tour=math.degrees(a), avant=math.degrees(math.asin(v)) * 0.75)
+    eclat = Eclats(p, [(246, 146, 14), (392, 176, 15), (258, 236, 11), (376, 118, 12)], WHITE, 90)
+
+    def anime(k):
+        nuage.pose(tour=360 * k, haut=1 + 0.02 * onde(k, 2), large=1 - 0.012 * onde(k, 2))
+        m.tour = 0
+        for n, q in boucles:
+            n.pose(taille=1 + 0.05 * onde(k, 2, q))
+        pointe.pose(penche=9 * onde(k, 2))
+        eclat.anime(k)
+    return 12, (318, 346), 0.94, anime
+
+
+def bubbletea(m, p):
+    r_ = lambda y: 34 + (404 - y) * 0.115
+    verre = tourne(m, [(r_(268), 268), (r_(404), 404), (r_(404) - 6, 410), (0, 410)], 318, voile("#eaf6ff", 0.1, 0.6), n=56, arrondi=False)
+    verre.visible_shadow = False
+    ys = (292, 296, 330, 366, 400, 406)
+    prof = [(0, 292)] + [(r_(y) - 7 - (4 if y == 406 else 0), y) for y in ys] + [(0, 406)]
+    tourne(m, prof, 318, mat("#ffd9e4", 0.25, 0, 0.18, coat=0.7, color2="#d98ab8", axe=(-4.0, -3.0)), n=56, arrondi=False)
+    # Le nappage de sucre roux descend le long du verre.
+    for i in range(7):
+        a = i / 7 * TAU + 0.3
+        h = (44, 26, 58, 34, 50, 22, 40)[i]
+        tube(m, [(318 + (r_(y) - 7) * math.cos(a), y, (r_(y) - 7) * math.sin(a)) for y in (297, 294 + h * 0.4, 294 + h * 0.8, 294 + h)], 3.8, mat("#b0567e", 0.25, coat=0.6), (1.5, 0.9, 0.8, 1.1))
+    tore(m, 318, 268, 0, r_(268), 4.2, mat("#ff8fbd", 0.3, coat=0.7), True)
+    dome = tourne(m, [(9, 226)] + [(r_(268) * math.sin(a), 268 - 42 * math.cos(a)) for a in (j / 12 * math.pi / 2 for j in range(2, 13))], 318, voile("#f2faff", 0.1, 0.65), n=48, arrondi=False)
+    dome.visible_shadow = False
+    creme = Noeud((318, 290, 0), m)
+    for i, (y, r) in enumerate(((284, 34), (268, 25), (254, 14))):
+        tore(creme, 318, y, 0, r * 0.62, r * 0.46, mat("#fffaf2", 0.5), True)
+    paille = Noeud((326, 330, 0), m)
+    tube(paille, [(322, 330, -4), (346, 158, -10)], 7, mat("#7fd8e8", 0.25, coat=0.8))
+    for i in range(7):
+        t = 0.32 + i * 0.1
+        x, y, z = 322 + 24 * t, 330 - 172 * t, -4 - 6 * t
+        tore(paille, x, y, z, 6.6, 1.5, mat(WHITE, 0.3), True)
+    perles, rnd = [], random.Random(6)
+    for i in range(30):
+        a, q = i * 2.4, rnd.random() ** 0.5
+        y = 398 - 8.5 * (i // 9)
+        r = r_(y) - 9 if i % 3 else (r_(y) - 10) * q
+        x, z = 318 + r * math.cos(a), r * math.sin(a)
+        n = Noeud((x, y, z), m)
+        boule(n, x, y, z, 7.2, mat("#3a1822", 0.12, coat=1), n=18)
+        boule(n, x - 2, y - 3, z + 6.4, 1.6, lum("#ffd0dc"), n=10)
+        perles.append((n, i / 30, i % 5 == 0))
+    # Un petit visage sur le verre.
+    face = Noeud((318, 340, 42), m)
+    for s in (-1, 1):
+        boule(face, 318 + s * 15, 338, 41, 4.6, mat("#3a1822", 0.15, coat=1), 5.6, 3)
+        boule(face, 318 + s * 15 - 1.4, 335.6, 44, 1.7, lum(WHITE), n=10)
+        boule(face, 318 + s * 25, 347, 38, 5.4, mat("#ff6f9c", 0.5), 3.4, 2)
+    tube(face, [(311, 342, 43), (314.5, 347, 44), (318, 343, 44), (321.5, 347, 44), (325, 342, 43)], 1.5, mat("#3a1822", 0.2))
+    eclat = Eclats(p, [(262, 290, 13), (382, 246, 14), (376, 372, 11)], WHITE, 90)
+
+    def anime(k):
+        m.tour = 24 * onde(k)
+        creme.pose(taille=1 + 0.03 * onde(k, 2), tour=360 * k)
+        paille.pose(penche=3 * onde(k, 2), tour=20 * onde(k))
+        for n, q, monte in perles:
+            f = (k + q) % 1
+            n.pose(dy=-(46 if monte else 7) * math.sin(f * math.pi) ** 2, dx=3 * onde(k, 1, q))
+        face.pose(haut=0.75 if 0.46 < k < 0.52 else 1)
+        eclat.anime(k)
+    return 8, (318, 372), 0.94, anime
+
+
+def nounours(m, p):
+    poil, clair, sombre = mat("#c98a56", 0.85), mat("#f6dcb8", 0.85), mat("#8a5530", 0.85)
+    t = bpy.data.textures.new("b", "CLOUDS")
+    t.noise_scale = 0.045
+
+    def peluche(o):
+        d = o.modifiers.new("d", "DISPLACE")
+        d.texture, d.strength = t, 0.035
+        return o
+    peluche(boule(m, 322, 356, 0, 40, poil, 40, 34, n=48))
+    peluche(boule(m, 322, 360, 14, 28, clair, 29, 24, n=40))
+    tete = Noeud((322, 320, 0), m)
+    peluche(boule(tete, 322, 278, 4, 50, poil, 44, 42, n=48))
+    peluche(boule(tete, 322, 296, 34, 21, clair, 16, 16, n=32))
+    boule(tete, 322, 287, 50, 7.5, mat("#3a2118", 0.15, coat=1), 5.4, 5)
+    tube(tete, [(322, 292, 52), (322, 299, 52)], 1.5, mat("#3a2118"))
+    tube(tete, [(312, 299, 49), (317, 304, 51), (322, 299, 52), (327, 304, 51), (332, 299, 49)], 1.6, mat("#3a2118"))
+    yeux = []
+    for s in (-1, 1):
+        peluche(boule(tete, 322 + s * 38, 242, 0, 18, poil, 18, 11, n=32))
+        peluche(boule(tete, 322 + s * 38, 243, 7, 11, mat("#ffb6c8", 0.85), 11, 7))
+        n = Noeud((322 + s * 21, 273, 40), tete)
+        boule(n, 322 + s * 21, 273, 39, 6.4, mat("#1d1210", 0.08, coat=1), 7.6, 5)
+        boule(n, 322 + s * 21 - 2, 270, 43.6, 2.4, lum(WHITE), n=10)
+        yeux.append(n)
+        boule(tete, 322 + s * 33, 289, 33, 8, mat("#ff9cb4", 0.8), 5.4, 4)
+        peluche(boule(m, 322 + s * 26, 392, 18, 19, poil, 17, 22, n=32))
+        boule(m, 322 + s * 26, 392, 37.5, 11, clair, 10.5, 4)
+        for x, y, r in ((0, 3, 4.4), (-6, -4, 2.2), (0, -6.4, 2.2), (6, -4, 2.2)):
+            boule(m, 322 + s * 26 + x, 392 + y, 41, r, mat("#ff9cb4", 0.7), r * 0.85, 1.4, n=12)
+    bras = []
+    for s in (-1, 1):
+        n = Noeud((322 + s * 32, 334, 10), m)
+        peluche(boule(n, 322 + s * 42, 350, 18, 12.5, poil, 24, 13, s * -24, n=32))
+        bras.append((n, s))
+    satin = mat("#ff4f8f", 0.25, coat=0.7)
+    noeud = Noeud((322, 322, 38), m)
+    for s in (-1, 1):
+        decoupe(noeud, path(f"M 322 322 C {322 + s * 12} 306 {322 + s * 30} 304 {322 + s * 30} 320 C {322 + s * 30} 336 {322 + s * 12} 338 322 322 Z"), 9, satin, 38, 3.5)
+    boule(noeud, 322, 322, 43, 6, satin)
+    coeur = Noeud((322, 360, 46), m)
+    decoupe(coeur, heart(322, 362, 40), 16, mat("#ff2f62", 0.2, 0, 0.12, coat=0.9), 44, 7)
+    boule(coeur, 312, 353, 53, 4.6, lum("#ffe0ea"), 3, 1.4, -34)
+    vols = []
+    for i in range(3):
+        q = Noeud((322, 230, 30), p)
+        o = decoupe(q, heart(322, 230, 22), 6, mat("#ff5c8c", 0.2, 0, 0.35, coat=0.8), 30, 2.5)
+        o.visible_shadow = False
+        vols.append((q, i / 3, (-62, 66, 40)[i]))
+
+    def anime(k):
+        m.tour, m.penche = 16 * onde(k), 3 * onde(k)
+        tete.pose(penche=7 * onde(k, 1, 0.15), dy=2 * onde(k, 2), avant=3 * onde(k, 2))
+        for n, s in bras:
+            n.pose(penche=s * (6 + 9 * onde(k, 2)))
+        for n in yeux:
+            n.pose(haut=0.12 if 0.6 < k < 0.66 else 1)
+        noeud.pose(penche=4 * onde(k, 2))
+        coeur.pose(taille=1 + 0.09 * max(0, onde(k, 2)) + 0.05 * max(0, onde(k, 2, 0.8)))
+        for q, d, x in vols:
+            f = (k + d) % 1
+            q.pose(dx=x + 8 * math.sin(TAU * f), dy=30 - 78 * f, taille=math.sin(f * math.pi) ** 0.7, penche=16 * math.sin(TAU * f))
+    return 0, (296, 318), 0.86, anime
+
+
+def rose_eternelle(m, p):
+    or_ = metal("#ffc53a", 0.18)
+    tourne(m, [(0, 312), (56, 312), (60, 316), (60, 322), (52, 327), (20, 334), (9, 342), (8, 368), (12, 376), (34, 390), (38, 396), (36, 402), (0, 403)], 318, or_, n=56)
+    for i in range(16):
+        a = i / 16 * TAU
+        boule(m, 318 + 59.5 * math.cos(a), 319, 59.5 * math.sin(a), 3.2, mat("#ff3f78", 0.1, 0, 0.3, coat=1), n=12)
+    tourne(m, [(0, 309), (50, 309), (50, 313), (0, 313)], 318, mat("#5a2a4a", 0.6))
+    # La cloche de verre et son bouton.
+    cloche = tourne(m, [(5, 150)] + [(54 * math.sin(a), 206 - 56 * math.cos(a)) for a in (j / 14 * math.pi / 2 for j in range(2, 15))] + [(54, 310)], 318, voile("#dff2ff", 0.07, 0.62), n=60, arrondi=False)
+    cloche.visible_shadow = False
+    tourne(m, [(0, 134), (6, 136), (8, 142), (5, 148), (9, 152), (0, 153)], 318, or_)
+    for x, y, h in ((282, 232, 40), (350, 262, 22)):
+        o = tube(m, [(x, y - h, 38), (x - 2, y, 40), (x - 2, y + h, 40)], 2.6, lum(WHITE, 1, 0.7), (0.2, 1, 0.2))
+        o.visible_shadow = False
+    fleur = Noeud((318, 262, 0), m)
+    tube(fleur, [(318, 300, 0), (314, 272, 0), (319, 244, 0), (318, 224, 0)], 2.8, mat("#3f9a4a", 0.5, 0, 0.1))
+    feuille(fleur, 316, 276, 0, 25, mat("#4fb45c", 0.5, 0, 0.1), -28)
+    feuille(fleur, 316, 262, 2, 23, mat("#4fb45c", 0.5, 0, 0.1), 214)
+    tete = Noeud((318, 224, 0), fleur)
+    for rang, (n, q, h, ouvre) in enumerate(((3, 0.3, 1.18, 0.05), (4, 0.52, 1.14, 0.2), (5, 0.76, 1.04, 0.42), (6, 0.98, 0.86, 0.62))):
+        for i in range(n):
+            petale(tete, 318, 224, 0, 29 * q, 29 * h, i / n * TAU + rang * 0.7, mat("#ff2f5e" if rang > 1 else "#c4103c", 0.4, 0, 0.3, coat=0.4), ouvre, 3.6 / n)
+    boule(tete, 318, 226, 0, 12, mat("#3f9a4a", 0.5), 7)
+    boule(tete, 318, 210, 0, 7, mat("#c4103c", 0.5, 0, 0.3), 14)
+    lueur = halo(p, 318, 220, 80, "#ff5c94", 0.6, -70)
+    petales = []
+    for i in range(3):
+        q = Noeud((318, 236, 20), m)
+        decoupe(q, "M 318 228 C 327 230 329 240 318 246 C 307 240 309 230 318 228 Z", 2, mat("#ff4f78", 0.4, 0, 0.35), 20, 0.8)
+        petales.append((q, i / 3, (-24, 22, 4)[i]))
+    for i, (x, z) in enumerate(((290, 14), (342, 22), (312, 34), (356, -6), (280, -10))):
+        boule(m, x, 307, z, 7, mat("#ff4f78", 0.4, 0, 0.25), 2, 5, n=14)
+    lucioles = []
+    for i in range(12):
+        n = Noeud((318, 240, 0), m)
+        boule(n, 318, 240, 0, 2.2, lum("#ffe6a0", 1.4), n=10)
+        lucioles.append((n, i))
+    eclat = Eclats(p, [(258, 168, 15), (382, 188, 16), (264, 290, 11), (366, 134, 12)], "#ffe9f2", 90)
+
+    def anime(k):
+        m.tour = 24 * onde(k)
+        fleur.pose(dy=-6 + 4 * onde(k))
+        tete.pose(avant=30 + 4 * onde(k, 2), tour=14 * onde(k), taille=1 + 0.03 * onde(k, 2))
+        lueur.scale = (0.78 + 0.07 * onde(k, 2),) * 3
+        for q, d, x in petales:
+            f = (k + d) % 1
+            q.pose(dx=x * min(1, f * 1.6) + 6 * math.sin(TAU * f * 1.5), dy=2 + 66 * f, penche=200 * f, avant=70 * f, taille=min(1, f * 5, (1 - f) * 8))
+        for n, i in lucioles:
+            a, r = TAU * (k + i / 12), 28 + 14 * math.sin(i * 2.1)
+            n.pose(dx=r * math.cos(a), dz=r * math.sin(a), dy=-34 + (i * 37 % 90) + 7 * onde(k, 2, i / 12), taille=0.6 + 0.5 * onde(k, 3, i / 5))
+        eclat.anime(k)
+    return 0, (318, 356), 0.96, anime
+
+
+def popcorn(m, p):
+    # Une boîte évasée, rayée de rouge et de blanc.
+    n_, h0, h1 = 40, 266, 408
+    coin = lambda i: (math.copysign(abs(math.cos(i / n_ * TAU)) ** 0.42, math.cos(i / n_ * TAU)), math.copysign(abs(math.sin(i / n_ * TAU)) ** 0.42, math.sin(i / n_ * TAU)))
+    for c, garde in (("#e62f3c", 0), ("#fff6ea", 1)):
+        v, f = [], []
+        for i in range(n_):
+            if (i // 2 + 0) % 2 != garde:
+                continue
+            for q in (0, 1):
+                a, b = coin((i + q - 1 + 0.0)), None
+                for y, r in ((h0, 50), (h1, 36)):
+                    v.append((318 + r * a[0], y + (5 * math.cos((i + q) / n_ * TAU * 10) if y == h0 else 0), r * 0.82 * a[1]))
+            b = len(v) - 4
+            f.append((b, b + 2, b + 3, b + 1))
+        o = maille(m, v, f, mat(c, 0.4, coat=0.4), False)
+        o.modifiers.new("e", "SOLIDIFY").thickness = 0.03
+    v = [(318 + 36 * coin(i)[0], h1, 29.5 * coin(i)[1]) for i in range(n_)]
+    maille(m, v, [tuple(range(n_))], mat("#b01f2e"), False)
+    decoupe(m, oval(318, 338, 27, 21), 5, mat("#ffcf3a", 0.3, coat=0.6), 38, 2)
+    decoupe(m, star(318, 339, 17, 0.5), 5, mat("#e62f3c", 0.3, coat=0.6), 41, 1.5)
+    rnd = random.Random(9)
+
+    def grain(n, x, y, z, s):
+        for j in range(5):
+            a, b = rnd.uniform(0, TAU), rnd.uniform(-1, 1)
+            q = math.sqrt(1 - b * b)
+            boule(n, x + 6.6 * s * q * math.cos(a), y + 6.6 * s * b, z + 6.6 * s * q * math.sin(a), rnd.uniform(6, 8.4) * s, mat(rnd.choice(("#fff6dc", "#fff1c8", "#ffe9a6")), 0.65), n=14)
+        boule(n, x, y + 3 * s, z + 4 * s, 4.4 * s, mat("#e8a42e", 0.5), n=12)
+    boule(m, 318, 276, 0, 44, mat("#ffe9a6", 0.7), 26, 36)
+    tas = []
+    for i in range(46):
+        q = (i + 0.5) / 46
+        r, a = 49 * math.sqrt(q), i * 2.4
+        x, z = 318 + r * math.cos(a), 0.8 * r * math.sin(a)
+        y = 262 - 34 * (1 - q) + rnd.uniform(-3, 3)
+        n = Noeud((x, y, z), m)
+        grain(n, x, y, z, 1)
+        tas.append((n, rnd.random()))
+    sauts = []
+    for i in range(7):
+        n = Noeud((318, 240, 6), p)
+        grain(n, 318, 240, 6, 1)
+        sauts.append((n, i / 7, rnd.uniform(-62, 62), rnd.uniform(66, 116)))
+
+    def anime(k):
+        m.tour = 28 * onde(k)
+        for n, q in tas:
+            n.pose(dy=-3.4 * abs(onde(k, 2, q)), penche=9 * onde(k, 1, q))
+        for n, q, x, h in sauts:
+            f = (k + q) % 1
+            n.pose(dx=x * f, dy=10 - 4 * h * f * (1 - f) + 26 * f, penche=x * 5 * f, taille=min(1, f * 6, (1 - f) * 5))
+    return 8, (318, 376), 0.94, anime
+
+
+def hache(m, p):
+    bois, cuir, acier, or_ = mat("#b06e3a", 0.5, coat=0.3), mat("#5a2f1e", 0.6), metal("#aeb8c8", 0.24), metal("#ffc53a", 0.22)
+    tube(m, [(318, 128, 0), (316, 210, 0), (322, 310, 0), (314, 408, 0)], 9, bois, (1, 1, 1, 1.25))
+    boule(m, 314, 408, 0, 12, or_, 9)
+    for i in range(9):
+        y = 320 + i * 8
+        tore(m, 319.5 - i * 0.35, y, 0, 8.6, 3.9, cuir, True)
+    decoupe(m, "M 300 142 L 336 142 C 352 140 370 126 388 104 C 412 140 414 206 390 242 C 372 218 354 206 336 204 L 300 204 C 290 196 290 150 300 142 Z", 20, acier, 0, 3)
+    decoupe(m, "M 380 108 C 404 142 406 204 384 238 C 408 214 420 194 420 172 C 420 148 410 122 380 108 Z", 7, metal("#eef3fa", 0.12), 0, 3)
+    pave(m, 278, 156, 26, 34, 18, acier, 0, 4)
+    for x, y in ((318, 158), (318, 188)):
+        tourne_z(m, x, y, [(6, -13), (6, 13), (3, 15), (0, 15)], or_)
+    decoupe(m, "M 346 172 C 354 158 372 152 384 150 C 376 160 376 184 384 196 C 372 192 354 186 346 172 Z", 24, mat("#e0402a", 0.35, coat=0.5), 0, 2)
+    copeaux = []
+    rnd = random.Random(3)
+    for i in range(6):
+        n = Noeud((404, 176, 20), p)
+        tube(n, [(396, 176, 20), (400, 168, 22), (408, 170, 20), (408, 178, 18)], 2.6, mat("#f0c48a", 0.7), (0.4, 1, 1, 0.3))
+        copeaux.append((n, i / 6, rnd.uniform(10, 46), rnd.uniform(-60, 30)))
+    eclat = Eclats(p, [(418, 128, 17), (420, 220, 14), (292, 134, 11)], WHITE, 70)
+
+    def anime(k):
+        m.tour = 44 * onde(k)
+        for n, q, x, y in copeaux:
+            f = (k + q) % 1
+            n.pose(dx=x * f, dy=y * f + 80 * f * f, penche=400 * f, taille=math.sin(f * math.pi))
+        eclat.anime(k)
+    return 14, (318, 344), 0.98, anime
+
+
+def arc(m, p):
+    bois, or_ = mat("#8a4bd6", 0.3, coat=0.8), metal("#ffc53a", 0.18)
+    branches = []
+    for s in (-1, 1):
+        n = Noeud((340, 300 + s * 22, 0), m)
+        y = lambda v: 300 + s * v
+        tube(n, [(340, y(18), 0), (346, y(52), 0), (336, y(92), 0), (306, y(124), 0), (284, y(140), 0), (286, y(156), 0), (300, y(156), 0)], 8.4, bois, (1.2, 1.2, 1, 0.8, 0.6, 0.5, 0.35))
+        tore(n, 343, y(40), 0, 11.5, 3, or_, True)
+        decoupe(n, path(f"M 346 {y(56)} C 376 {y(66)} 372 {y(96)} 350 {y(110)} C 358 {y(92)} 354 {y(78)} 338 {y(72)} Z"), 6, or_, 0, 2.4)
+        boule(n, 301, y(156), 0, 5, mat("#6fe3ff", 0.1, 0, 0.6, coat=1), n=14)
+        branches.append((n, s))
+    tourne(m, [(0, 274), (11, 276), (13, 300), (11, 324), (0, 326)], 340, mat("#3a2350", 0.6))
+    boule(m, 352, 300, 0, 8, mat("#6fe3ff", 0.08, 0, 0.5, coat=1), 10, 10)
+    corde = tube(m, [(0, 0), (1, 1), (2, 2)], 1.7, lum("#e6fbff", 1.2))
+    corde.data.splines[0].order_u = 2
+    corde.visible_shadow = False
+    fleche = Noeud((340, 300, 14), m)
+    clair = lum("#8ff0ff", 1.2)
+    a_ = [tube(fleche, [(268, 300, 14), (400, 300, 14)], 3, clair), decoupe(fleche, "M 424 300 L 392 284 L 400 300 L 392 316 Z", 7, lum("#eaffff", 1.3), 14, 2)]
+    for s in (-1, 1):
+        a_.append(decoupe(fleche, path(f"M 270 300 L 256 {300 + s * 13} L 284 {300 + s * 13} L 298 300 Z"), 3, lum("#ff8fe0", 1.1), 14, 1))
+    a_.append(halo(fleche, 408, 300, 44, "#5ad8ff", 0.7, 4))
+    for o in a_:
+        o.visible_shadow = False
+    trainee = []
+    for i in range(8):
+        n = Noeud((400, 300, 20), p)
+        decoupe(n, star(400, 300, 10, 0.3, points=4), 2, lum("#c4f6ff", 1.2), 20, 0.6).visible_shadow = False
+        trainee.append((n, i))
+    eclat = Eclats(p, [(290, 158, 14), (296, 442, 12), (382, 232, 11)], "#e6fbff", 60)
+
+    def anime(k):
+        m.tour = 18 * onde(k)
+        # On bande, on tient, on lâche ; une flèche neuve apparaît. Au repos, l'arc est armé.
+        k = (k + 0.24) % 1
+        if k < 0.5:
+            tire = math.sin(min(1, k / 0.38) * math.pi / 2) ** 2
+        else:
+            f = (k - 0.5) / 0.5
+            tire = math.exp(-9 * f) * math.cos(26 * f) * (1 - f)
+        for n, s in branches:
+            n.pose(penche=s * 7 * tire)
+        coin = []
+        for s in (-1, 1):
+            a = math.radians(s * 7 * tire)
+            coin.append((340 - 40 * math.cos(a) - s * 134 * math.sin(a), 300 + s * 22 - 40 * math.sin(a) + s * 134 * math.cos(a), 0))
+        retube(corde, m, [coin[0], (300 - 50 * tire, 300, 4), coin[1]])
+        parti = max(0, k - 0.5) / 0.12
+        if parti <= 0:
+            fleche.pose(dx=32 - 46 * tire, taille=min(1, 0.01 + k / 0.12))
+        elif parti < 1:
+            fleche.pose(dx=-14 + 110 * parti, large=1 + 0.2 * parti, taille=max(0.01, 1 - parti ** 3))
+        else:
+            fleche.pose(taille=0.001)
+        for n, i in trainee:
+            f = (k - 0.52 - i * 0.012) / 0.3
+            f = f if 0 < f < 1 else 0
+            n.pose(dx=-40 + i * 15, dy=(10 if i % 2 else -10) * f * 1.6, taille=math.sin(f * math.pi) * 1.2, penche=120 * f)
+        eclat.anime(k)
+    return 0, (340, 304), 0.9, anime
+
+
+def loupe(m, p):
+    laiton, bois = metal("#ffc24a", 0.2), mat("#7a3f22", 0.35, coat=0.8)
+    tourne(m, [(0, 288), (10, 288), (12, 296), (13, 330), (10, 380), (13, 396), (9, 406), (0, 408)], 318, bois)
+    tourne(m, [(0, 262), (7, 262), (8, 280), (13, 286), (13, 294), (0, 294)], 318, laiton)
+    tore(m, 318, 392, 0, 12.6, 2.4, laiton, True)
+    tore(m, 318, 194, 0, 66, 8.5, laiton)
+    tore(m, 318, 194, 8, 66, 3, metal("#fff0b8", 0.12))
+    verre = tourne_z(m, 318, 194, [(62, -2), (60, 2), (46, 6), (24, 9), (0, 10)], mat("#a8dcf4", 0.04, 0, 0.1, 0.26, 1), 48)
+    verre.visible_shadow = False
+    reflets = []
+    for r, a0, a1, e in ((47, 200, 262, 4.6), (47, 274, 288, 4.2)):
+        n = Noeud((318, 194, 11), m)
+        o = tube(n, [(318 + r * math.cos(math.radians(a0 + (a1 - a0) * j / 6)), 194 + r * math.sin(math.radians(a0 + (a1 - a0) * j / 6)), 11) for j in range(7)], e, lum(WHITE, 1, 0.9), (0.5, 1, 1, 1, 1, 1, 0.5))
+        o.visible_shadow = False
+        reflets.append(n)
+    # Un indice : des traces de pas qui passent sous le verre.
+    pas_ = []
+    for i in range(4):
+        n = Noeud((318, 194, -12), m)
+        b = -46 + 31 * i
+        s = 10 if i % 2 else -10
+        for o in (boule(n, 318 + b, 194 + s, -12, 9, mat("#7cc8f4", 0.6, 0, 0.3), 6.4, 2), boule(n, 318 + b - 14, 194 + s, -12, 5, mat("#7cc8f4", 0.6, 0, 0.3), 5, 2)):
+            o.visible_shadow = False
+        n.pose(taille=0.001)
+        pas_.append((n, i))
+    eclat = Eclats(p, [(372, 142, 18), (256, 246, 13), (264, 138, 12)], WHITE, 60)
+
+    def anime(k):
+        m.tour = 34 * onde(k)
+        for n in reflets:
+            n.pose(penche=22 * onde(k))
+        for n, i in pas_:
+            f = (k * 1.0 - i * 0.12) % 1
+            n.pose(taille=max(0.001, min(1, f * 14, (0.72 - f) * 9)))
+        eclat.anime(k)
+    return 18, (318, 350), 0.98, anime
+
+
+def telephone(m, p):
+    coque = mat("#ff7fb0", 0.3, coat=0.8)
+    pave(m, 270, 226, 96, 178, 17, coque, 0, 7.5)
+    for s in (-1, 1):
+        tourne_z(m, 318 + s * 34, 226, [(17, -7), (17, 6), (0, 7)], coque)
+        tourne_z(m, 318 + s * 34, 226, [(9, 6), (9, 8.2), (0, 9)], mat("#ffd0e2", 0.4))
+    pave(m, 276, 234, 84, 162, 5, mat("#17131f", 0.08, coat=1), 8, 2.4)
+    ecran = pave(m, 280, 240, 76, 150, 2, mat("#6a4bff", 0.4, 0, 1.0, color2="#ff9ad8", axe=(-3.9, -2.4)), 10.5, 0.9)
+    pave(m, 306, 243, 24, 6, 2, mat("#17131f", 0.2), 12, 0.9)
+    # Une conversation : les bulles arrivent l'une après l'autre.
+    bulles = []
+    for i, (x, y, w, c) in enumerate(((284, 256, 46, WHITE), (308, 284, 44, "#ffe45c"), (284, 312, 36, WHITE), (300, 340, 52, "#ffe45c"))):
+        n = Noeud((x if i % 2 == 0 else x + w, y + 11, 12), m)
+        pave(n, x, y, w, 21, 3, lum(c), 13, 1.4)
+        for j in range(2):
+            pave(n, x + 6, y + 6 + j * 6, (w - 12) * (1 if j == 0 else 0.6), 2.6, 1.2, lum("#b088d8" if i % 2 == 0 else "#c98a1a"), 15.2, 0.5)
+        bulles.append((n, i))
+    touche = Noeud((318, 378, 12), m)
+    decoupe(touche, heart(318, 379, 19), 4, lum("#ff2f6e", 1.1), 13, 1.2)
+    vols = []
+    for i in range(5):
+        n = Noeud((318, 300, 30), p)
+        c = ("#ff3f78", "#ff9cc0", "#ffcf3a")[i % 3]
+        o = decoupe(n, heart(318, 300, 22) if i % 3 != 2 else star(318, 300, 15, 0.5), 8, mat(c, 0.2, 0, 0.4, coat=0.8), 30, 3)
+        o.visible_shadow = False
+        vols.append((n, i / 5, (58, 76, 64, 84, 70)[i]))
+    charme = Noeud((364, 396, 0), m)
+    tube(charme, [(364, 394, 0), (372, 404, 2), (374, 416, 2)], 1.5, metal("#ffc53a"))
+    boule(charme, 374, 424, 2, 8, mat("#6fe3ff", 0.1, 0, 0.2, coat=1))
+
+    def anime(k):
+        m.tour, m.penche = 22 * onde(k), 2 * onde(k, 2)
+        for n, i in bulles:
+            f = (k - i * 0.17 - 0.02) % 1
+            n.pose(taille=max(0.001, min(1.0, f * 14, (0.94 - i * 0.04 - f) * 12)) * (1 + 0.16 * math.sin(min(1, f * 8) * math.pi)))
+        touche.pose(taille=1 + 0.16 * max(0, onde(k, 3)))
+        charme.pose(penche=22 * onde(k, 2, 0.1))
+        for n, d, x in vols:
+            f = (k + d) % 1
+            n.pose(dx=x * (0.7 + 0.3 * f) + 8 * math.sin(TAU * f + d * 7), dy=70 - 160 * f, taille=math.sin(f * math.pi) ** 0.7 * 0.95, penche=18 * math.sin(TAU * f))
+    return 8, (318, 380), 0.98, anime
+
+
+def radio(m, p):
+    corps, gris, or_ = mat("#19b5b0", 0.3, coat=0.7), mat("#23262f", 0.45), metal("#c3cad9", 0.2)
+    pave(m, 226, 292, 188, 104, 46, corps, 0, 12)
+    pave(m, 234, 300, 172, 88, 48, mat("#ff5c9c", 0.35, coat=0.5), 0, 8)
+    membranes = []
+    for x in (264, 376):
+        tourne_z(m, x, 350, [(33, 22), (33, 28), (29, 31), (27, 29), (26, 26), (0, 26)], or_, 40)
+        n = Noeud((x, 350, 26), m)
+        tourne_z(n, x, 350, [(26, 25), (24, 29), (14, 24), (0, 24)], gris, 40)
+        boule(n, x, 350, 25, 9.5, metal("#ffd76a", 0.18), 9.5, 6)
+        membranes.append(n)
+    pave(m, 298, 330, 44, 34, 5, gris, 25, 2.4)
+    pave(m, 301, 333, 38, 28, 3, mat("#ffe9a8", 0.3, 0, 0.3), 27.5, 1.2)
+    bobines = []
+    for x in (310, 330):
+        n = Noeud((x, 347, 30), m)
+        for j in range(3):
+            pave(n, x - 6, 345.6, 12, 2.8, 2, gris, 30, 0.8, j * 60)
+        tore(n, x, 347, 29.5, 6.4, 1.3, gris)
+        bobines.append(n)
+    barres = []
+    for i in range(9):
+        n = Noeud((296 + i * 6, 322, 26), m)
+        pave(n, 293.8 + i * 6, 306, 4.4, 16, 2.4, lum(("#7dffb0", "#ffe45c", "#ff6a4a")[i // 3], 1.2), 26, 0.9)
+        barres.append((n, i))
+    for i, c in enumerate(("#ffe45c", "#6fe3ff", "#ffe45c", "#ff8fd0")):
+        pave(m, 300 + i * 11, 372, 8, 8, 6, mat(c, 0.3, coat=0.6), 25, 2)
+    for x in (246, 394):
+        pave(m, x - 6, 270, 12, 30, 12, gris, 0, 4)
+    tube(m, [(246, 272, 0), (246, 262, 0), (262, 260, 0), (320, 260, 0), (378, 260, 0), (394, 262, 0), (394, 272, 0)], 7, gris)
+    antenne = Noeud((400, 296, -16), m)
+    tube(antenne, [(400, 296, -16), (438, 204, -16)], 2.2, or_)
+    boule(antenne, 438, 203, -16, 4.6, mat("#ff5c9c", 0.2, coat=0.8), n=16)
+    notes = []
+    for i in range(4):
+        n = Noeud((320, 250, 40), p)
+        c = lum(("#ffe45c", "#6fe3ff", "#ff8fd0", "#7dffb0")[i])
+        os_ = [boule(n, 314, 262, 40, 7.6, c, 5.8, 3, -20), tube(n, [(321, 261, 40), (321, 234, 40)], 1.9, c)]
+        if i % 2:
+            os_ += [boule(n, 334, 258, 40, 7.6, c, 5.8, 3, -20), tube(n, [(341, 257, 40), (341, 230, 40)], 1.9, c), tube(n, [(321, 236, 40), (341, 232, 40)], 3.4, c)]
+        else:
+            os_ += [tube(n, [(321, 235, 40), (330, 240, 40), (331, 250, 40)], 2.6, c, (1.2, 1, 0.3))]
+        for o in os_:
+            o.visible_shadow = False
+        notes.append((n, i / 4, (-96, 84, -56, 110)[i]))
+
+    def anime(k):
+        b = max(0, math.sin(TAU * 4 * k)) ** 2
+        m.tour, m.penche = 18 * onde(k), 2.5 * onde(k, 2)
+        for i, n in enumerate(membranes):
+            n.pose(dz=4 + 4 * b, taille=1 + 0.06 * b)
+        for i, n in enumerate(bobines):
+            n.pose(penche=-120 * k * 2)
+        for n, i in barres:
+            n.pose(haut=0.42 + 0.58 * abs(math.sin(TAU * (2 * k + i * 0.17)) * math.cos(TAU * (k * (1 + i % 2) + i * 0.31))))
+        antenne.pose(penche=5 * onde(k, 4))
+        for n, d, x in notes:
+            f = (k + d) % 1
+            n.pose(dx=x * (0.75 + 0.35 * f) + 8 * math.sin(TAU * f * 2), dy=46 - 104 * f, taille=math.sin(f * math.pi) ** 0.6 * 1.1, penche=18 * math.sin(TAU * f))
+    return 0, (320, 262), 0.86, anime
+
+
+def trophee(m, p):
+    or_, vif = metal("#ffc02e", 0.16), metal("#ffe08a", 0.12)
+    coupe = [(54, 166), (58, 170), (56, 176), (54, 206), (46, 240), (30, 266), (12, 280), (8, 292), (8, 340), (14, 352), (34, 362), (34, 370), (0, 370)]
+    tourne(m, [(0, 236), (30, 226), (46, 196), (50, 172), (54, 166)] + coupe[1:], 318, or_, n=60)
+    tore(m, 318, 170, 0, 55, 4, vif, True)
+    tore(m, 318, 288, 0, 10, 4.6, vif, True)
+    tourne(m, [(0, 370), (42, 370), (44, 374), (44, 404), (40, 408), (0, 408)], 318, mat("#3a2a5a", 0.25, coat=0.9), n=48)
+    pave(m, 294, 379, 48, 18, 4, vif, 44, 1.8)
+    for s in (-1, 1):
+        x = lambda v: 318 + s * v
+        tube(m, [(x(52), 184, 0), (x(74), 176, 0), (x(92), 190, 0), (x(88), 222, 0), (x(62), 238, 0), (x(42), 246, 0)], 6.6, or_)
+    etoile = Noeud((318, 212, 52), m)
+    decoupe(etoile, star(318, 213, 29, 0.5), 13, mat("#ff4f6a", 0.12, 0, 0.12, coat=1), 50, 4)
+    decoupe(m, star(318, 213, 37, 0.52), 8, vif, 46, 2.5)
+    lueur = halo(p, 318, 170, 100, "#ffd75a", 0.4, -60)
+    rnd, confettis = random.Random(4), []
+    for i in range(22):
+        n = Noeud((318, 150, 0), p)
+        c = mat(("#ff4f8f", "#6fe3ff", "#ffe45c", "#8aff9c", "#b07bff")[i % 5], 0.35, 0, 0.25, coat=0.5)
+        if i % 3 == 0:
+            boule(n, 318, 150, 0, 4, c, 4, 1.6, n=12)
+        else:
+            pave(n, 313, 147, 10, 6, 1.6, c, 0, 0.7)
+        confettis.append((n, i / 22, rnd.uniform(-88, 88), rnd.uniform(50, 104), rnd.uniform(-40, 50)))
+    eclat = Eclats(p, [(262, 178, 17), (376, 206, 15), (300, 272, 12), (356, 160, 13)], WHITE, 90)
+
+    def anime(k):
+        m.tour = 32 * onde(k)
+        etoile.pose(taille=1 + 0.07 * onde(k, 2))
+        lueur.scale = (1 + 0.08 * onde(k, 2),) * 3
+        for n, q, x, h, z in confettis:
+            f = (k + q) % 1
+            n.pose(dx=x * f ** 0.7, dy=24 - 4 * h * f * (1 - f) + 60 * f * f, dz=z * f, penche=x * 6 * f, tour=720 * f, avant=360 * f, taille=min(1, f * 7, (1 - f) * 5))
+        eclat.anime(k)
+    return 4, (318, 326), 0.9, anime
+
+
+def chaton(m, p):
+    poil, blanc, rose_, raye = mat("#ffb765", 0.7), mat("#fff6ea", 0.7), mat("#ff8fa8", 0.5), mat("#e8893a", 0.7)
+    boule(m, 324, 362, 0, 38, poil, 40, 34, n=40)
+    boule(m, 322, 360, 14, 24, blanc, 31, 23, n=32)
+    for s in (-1, 1):
+        boule(m, 324 + s * 16, 390, 26, 13, blanc, 11, 14)
+        boule(m, 324 + s * 33, 386, 8, 15, poil, 17, 20)
+        for y in (350, 364):
+            tube(m, [(324 + s * 36, y, 13), (324 + s * 38.5, y + 2, 2), (324 + s * 36, y + 4, -12)], 3, raye, (0.5, 1, 0.4))
+    queue = tube(m, [(0, 0)] * 6, 10, poil, (1.1, 1, 1, 1, 1, 0.7))
+    bout = Noeud((400, 300, -10), m)
+    boule(bout, 400, 300, -10, 11, blanc, 13)
+    tete = Noeud((324, 326, 0), m)
+    boule(tete, 324, 286, 6, 50, poil, 42, 40, n=48)
+    boule(tete, 324, 303, 28, 27, blanc, 18, 21, n=32)
+    oreilles = []
+    for s in (-1, 1):
+        n = Noeud((324 + s * 30, 262, 4), tete)
+        x = lambda v: 324 + s * v
+        decoupe(n, path(f"M {x(12)} 254 C {x(18)} 232 {x(30)} 214 {x(42)} 206 C {x(50)} 222 {x(52)} 250 {x(46)} 272 Z"), 15, poil, 4, 5)
+        decoupe(n, path(f"M {x(22)} 252 C {x(26)} 238 {x(32)} 226 {x(39)} 219 C {x(44)} 232 {x(45)} 246 {x(41)} 260 Z"), 6, rose_, 12, 2)
+        oreilles.append((n, s))
+        for dy in (0, 7):
+            tube(tete, [(x(27), 300 + dy, 42), (x(46), 297 + dy * 1.6, 42), (x(66), 297 + dy * 2.2, 36)], 1.1, mat("#fffaf2", 0.4), (1, 1, 0.3))
+        boule(tete, x(33), 300, 33, 7.5, rose_, 4.6, 4)
+    for dx, h in ((-11, 14), (0, 19), (11, 14)):
+        tube(tete, [(324 + dx, 246, 16), (324 + dx * 0.9, 251, 25), (324 + dx * 0.8, 247 + h, 35.5)], 3.2, raye, (0.6, 1, 0.3))
+    yeux = []
+    for s in (-1, 1):
+        n = Noeud((324 + s * 20, 283, 38), tete)
+        x = 324 + s * 20
+        boule(n, x, 283, 36, 12.5, mat("#1d1a22", 0.1, coat=1), 14, 9)
+        boule(n, x, 284, 39, 10.4, mat("#38c98a", 0.1, 0, 0.25, coat=1), 11.8, 7.6)
+        boule(n, x, 284, 43, 5.6, mat("#14121a", 0.1, coat=1), 9, 5)
+        boule(n, x - 3.4, 278, 47, 3.4, lum(WHITE), n=12)
+        boule(n, x + 3.6, 289, 46.5, 1.7, lum(WHITE), n=10)
+        yeux.append(n)
+    decoupe(tete, "M 319 296 L 329 296 C 330 299 326 302 324 302 C 322 302 318 299 319 296 Z", 6, mat("#ff6f8c", 0.25, coat=0.8), 49, 1.6)
+    tube(tete, [(314, 303, 47), (319, 308, 49), (324, 303, 50), (329, 308, 49), (334, 303, 47)], 1.5, mat("#7a3f2a"))
+    tore(m, 324, 326, 4, 30, 4.4, mat("#ff4f8f", 0.3, coat=0.7), True)
+    grelot = Noeud((324, 328, 35), m)
+    boule(grelot, 324, 336, 36, 8.6, metal("#ffcf3a", 0.15))
+    pave(grelot, 319, 336, 10, 2.2, 3, mat("#7a4a08"), 43.6, 0.8)
+    patte = Noeud((298, 346, 22), m)
+    tube(patte, [(300, 346, 20), (286, 340, 30), (280, 324, 36)], 9.5, poil, (1.1, 1, 1))
+    boule(patte, 280, 320, 37, 11.5, blanc, 11.5, 9)
+    for dx, dy, r in ((0, 3, 4.2), (-5.5, -4, 2), (0, -6.4, 2), (5.5, -4, 2)):
+        boule(patte, 280 + dx, 320 + dy, 45.6, r, rose_, r * 0.85, 1.4, n=12)
+    vols = []
+    for i in range(3):
+        q = Noeud((324, 224, 30), p)
+        o = decoupe(q, heart(324, 224, 21), 6, mat("#ff5c8c", 0.2, 0, 0.35, coat=0.8), 30, 2.5)
+        o.visible_shadow = False
+        vols.append((q, i / 3, (-60, 62, 26)[i]))
+
+    def anime(k):
+        m.tour = -8 + 12 * onde(k)
+        w = onde(k, 2)
+        pts = [(346, 384, -14), (386, 396, -20), (410, 376, -16), (408, 346, -12), (404 + 12 * w, 322, -10), (398 + 24 * w, 298, -10)]
+        retube(queue, m, pts, (1.1, 1, 1, 1, 1, 1))
+        bout.pose(dx=-2 + 24 * w, dy=-6, penche=20 * w)
+        tete.pose(penche=8 * onde(k, 1, 0.1), dy=2 * onde(k, 2), avant=2 * onde(k, 2))
+        for n, s in oreilles:
+            n.pose(penche=s * 13 * max(0, math.sin(TAU * (4 * k + (0.3 if s > 0 else 0)))) * (1 if 0.2 < k < 0.45 else 0))
+        for n in yeux:
+            n.pose(haut=0.1 if 0.7 < k < 0.76 else 1)
+        patte.pose(penche=16 * onde(k, 3), dy=2 * onde(k, 3))
+        grelot.pose(penche=18 * onde(k, 3, 0.2))
+        for q, d, x in vols:
+            f = (k + d) % 1
+            q.pose(dx=x + 8 * math.sin(TAU * f), dy=26 - 72 * f, taille=math.sin(f * math.pi) ** 0.7, penche=16 * math.sin(TAU * f))
+    return 0, (296, 324), 0.86, anime
+
+
+def fee(m, p):
+    x, y = MAIN
+    peau, cheveux, robe = mat("#ffd9bc", 0.5, 0, 0.12), mat("#ff8fd0", 0.35, 0, 0.18, coat=0.5), mat("#8a5bff", 0.35, 0, 0.25, coat=0.6, color2="#ff9ae0", axe=(-0.2, 0.25))
+    corps = Noeud((x, y, 0), m)
+    fond = halo(p, x, y - 6, 100, "#b48bff", 0.62, -70)
+    halo(p, x, y - 6, 58, "#ffd0f4", 0.6, -60)
+    # Quatre ailes de libellule, nervurées de lumière.
+    ailes = []
+    for s in (-1, 1):
+        for bas in (0, 1):
+            n = Noeud((x + s * 5, y - 6 + bas * 6, -14), corps)
+            q = lambda v: x + s * v
+            d = f"M {q(4)} {y - 6} C {q(20)} {y - 62} {q(58)} {y - 84} {q(78)} {y - 66} C {q(86)} {y - 40} {q(48)} {y - 4} {q(4)} {y - 6} Z" if not bas else f"M {q(4)} {y} C {q(30)} {y - 4} {q(60)} {y + 12} {q(56)} {y + 36} C {q(40)} {y + 46} {q(12)} {y + 24} {q(4)} {y} Z"
+            o = decoupe(n, path(d), 1.6, lum("#bff0ff", 1, 0.55), -14, 0.6)
+            c = decoupe(n, move(path(d), 0, (q(34 if not bas else 28), y - 40 if not bas else y + 16), size=0.66), 1.2, lum("#ffe0fb", 1, 0.6), -12, 0.5)
+            t = tube(n, [(q(5), y - 6, -11), (q(34), y - 40, -11), (q(66), y - 62, -11)] if not bas else [(q(5), y, -11), (q(28), y + 14, -11), (q(46), y + 30, -11)], 1.2, lum(WHITE, 1.2), (1.2, 1, 0.3))
+            for one in (o, c, t):
+                one.visible_shadow = False
+            ailes.append((n, s, bas))
+    # Une robe en corolle.
+    n_, v = 48, []
+    for r, h in ((5, -6), (7, 2), (12, 12), (22, 26), (30, 36)):
+        for i in range(n_):
+            a = i / n_ * TAU
+            g = r * (1 + 0.16 * (r / 30) ** 2 * math.cos(a * 6))
+            v.append((x + g * math.cos(a), y + h + (7 * abs(math.cos(a * 3)) if r == 30 else 0), g * math.sin(a)))
+    f = [(j * n_ + i, j * n_ + (i + 1) % n_, (j + 1) * n_ + (i + 1) % n_, (j + 1) * n_ + i) for j in range(4) for i in range(n_)]
+    maille(corps, v, f, robe).modifiers.new("e", "SOLIDIFY").thickness = 0.015
+    tore(corps, x, y + 2, 0, 7.4, 2, metal("#ffd75a", 0.15), True)
+    jambes = Noeud((x, y + 26, 0), corps)
+    for s in (-1, 1):
+        tube(jambes, [(x + s * 6, y + 24, 0), (x + s * 7, y + 44, 0), (x + s * 5, y + 60, -4)], 3.6, peau, (1.1, 1, 0.8))
+        boule(jambes, x + s * 5, y + 61, -2, 4.4, mat("#ffd75a", 0.3), 5.6, 6)
+    boule(corps, x, y - 8, 0, 6.4, peau, 9, 5.5)
+    tete = Noeud((x, y - 14, 0), corps)
+    boule(tete, x, y - 31, 2, 19, peau, 18, 18, n=36)
+    boule(tete, x, y - 36, -4, 21.5, cheveux, 20, 19, n=36)
+    for s in (-1, 1):
+        boule(tete, x + s * 17, y - 26, 0, 6, cheveux, 15, 8, s * -10)
+        boule(tete, x + s * 13, y - 54, -4, 9.5, cheveux, 9.5, 9)
+        boule(tete, x + s * 7, y - 30, 18.6, 2.9, mat("#3a1a4a", 0.1, coat=1), 4, 2)
+        boule(tete, x + s * 7 - 1, y - 31.6, 20.4, 1.1, lum(WHITE), n=8)
+        boule(tete, x + s * 11.4, y - 24.6, 16, 3, mat("#ff8fa8", 0.6), 2, 1.4, n=12)
+    tube(tete, [(x - 3.4, y - 24.6, 19.6), (x, y - 22.4, 20), (x + 3.4, y - 24.6, 19.6)], 0.9, mat("#a0304a"))
+    for i in range(5):
+        a = -0.9 + i * 0.45
+        boule(tete, x + 19 * math.sin(a), y - 47 + 4 * abs(a), 11, 3.6, mat(("#ffffff", "#ffe45c")[i % 2], 0.3, 0, 0.3), n=12)
+    bras_ = Noeud((x + 6, y - 10, 2), corps)
+    tube(bras_, [(x + 5, y - 11, 2), (x + 16, y - 10, 8), (x + 25, y - 20, 12)], 2.8, peau)
+    tube(bras_, [(x + 24, y - 18, 12), (x + 38, y - 42, 14)], 1.5, metal("#ffd75a", 0.15))
+    pointe = Noeud((x + 39, y - 45, 14), bras_)
+    decoupe(pointe, star(x + 39, y - 45, 12, 0.48), 5, lum("#fff2a0", 1.3), 14, 1.6).visible_shadow = False
+    halo(pointe, x + 39, y - 45, 24, "#ffe45c", 0.8, 6)
+    tube(corps, [(x - 5, y - 11, 2), (x - 16, y - 4, 6), (x - 23, y - 12, 8)], 2.8, peau)
+    rnd, poudre = random.Random(12), []
+    for i in range(22):
+        n = Noeud((x, y, 10), p)
+        r = rnd.uniform(6, 11)
+        c = lum(rnd.choice(("#ffe9a8", "#ffffff", "#ffb0ec", "#b8f0ff")), 1.2)
+        o = decoupe(n, star(x, y, r, 0.3, points=4), 1.2, c, 10, 0.4) if i % 2 else boule(n, x, y, 10, r * 0.42, c, n=10)
+        o.visible_shadow = False
+        poudre.append((n, i / 22, rnd.uniform(-34, 34)))
+
+    def anime(k):
+        corps.pose(dy=5 * onde(k, 2), penche=8 * onde(k), tour=22 * onde(k, 1, 0.25))
+        for n, s, bas in ailes:
+            n.pose(tour=s * (8 + 40 * onde(k, 6, bas * 0.12)))
+        tete.pose(penche=5 * onde(k, 1, 0.2))
+        jambes.pose(penche=8 * onde(k, 2, 0.2), avant=6 * onde(k, 1))
+        bras_.pose(penche=16 * onde(k, 2))
+        pointe.pose(penche=90 * k * 0.8, taille=1 + 0.12 * onde(k, 3))
+        fond.scale = (1 + 0.07 * onde(k, 2),) * 3
+        for n, q, h in poudre:
+            f = (k + q) % 1
+            n.pose(dx=h * 1.5 - 14 * f, dy=16 + abs(h) * 0.3 + 66 * f, taille=math.sin(f * math.pi) * (0.7 + 0.5 * onde(k, 4, q)), penche=120 * f)
+    return 0, MAIN, 1.0, anime
+
+
 OUTILS = {
     "Guimauve": guimauve, "Micro": micro, "Tasse": tasse, "Manette": manette, "Marteau": marteau, "Clé à molette": cle, "Baguette": baguette,
     "Guitare": guitare, "Épée": epee, "Ballon": ballon, "Trident": trident, "Faux": faux, "Sabre néon": sabre, "Sceptre": sceptre,
     "Galaxie": galaxie, "Dragonnet": dragonnet, "Parapluie": parapluie, "Canne à pêche": canne, "Livre": livre, "Pizza": pizza, "Glace": glace,
     "Lanterne": lanterne, "Appareil photo": photo, "Pinceau": pinceau, "Drapeau": drapeau, "Bouclier": bouclier, "Potion": potion,
     "Foudre": foudre, "Comète": comete,
+    "Bouquet": bouquet, "Miroir": miroir_main, "Sac à main": sac, "Rouge à lèvres": rouge, "Éventail": eventail, "Barbe à papa": barbapapa,
+    "Bubble tea": bubbletea, "Nounours": nounours, "Rose éternelle": rose_eternelle, "Pop-corn": popcorn, "Hache": hache, "Arc": arc,
+    "Loupe": loupe, "Téléphone": telephone, "Radio": radio, "Trophée": trophee, "Chaton": chaton, "Fée": fee,
 }
 
 
