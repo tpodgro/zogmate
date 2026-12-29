@@ -51,8 +51,12 @@ function echoSound(dry, [wet, size], rate) {
   }
   return out;
 }
+// Un bruitage de ce jeu, ou celui du poker : ses objets lancés servent partout.
+// Les bruitages des objets lancés : les mêmes partout, calculés même si le jeu est enregistré.
+const TOSSED = ['lance', 'splash', 'choc', 'eau', 'boum', 'tendre'];
+const effectOf = (kind, name) => GAME_STYLES[kind].sons[name] || GAME_STYLES.Poker.sons[name];
 function renderEffect(kind, name, rate) {
-  const { sons, salle } = GAME_STYLES[kind], { force, couches } = sons[name], out = echoSound(renderSound(couches, rate), salle, rate);
+  const { salle } = GAME_STYLES[kind], { force, couches } = effectOf(kind, name), out = echoSound(renderSound(couches, rate), salle, rate);
   let peak = 1e-6;
   for (const v of out) peak = Math.max(peak, Math.abs(v));
   const gain = EFFECT_PEAK * force / peak;
@@ -83,7 +87,7 @@ function loadTape(kind) {
 // plus ou moins fort, de loin ou à peine.
 function playEffects(kind, names, level = 1) {
   if (!names.length || !effectsHeard()) return;
-  const recorded = !!GAME_STYLES[kind].enregistrement, tape = tapes[kind];
+  const recorded = !!GAME_STYLES[kind].enregistrement && !names.every((n) => TOSSED.includes(n)), tape = tapes[kind];
   if (recorded && !(tape && tape.data)) return loadTape(kind);
   let at = audio.currentTime;
   const loud = audio.createGain();
@@ -97,7 +101,7 @@ function playEffects(kind, names, level = 1) {
       at += then;
       continue;
     }
-    const { couches } = GAME_STYLES[kind].sons[name], key = `${kind} ${name}`;
+    const { couches } = effectOf(kind, name), key = `${kind} ${name}`;
     if (!effectBuffers[key]) {
       const data = renderEffect(kind, name, audio.sampleRate);
       effectBuffers[key] = audio.createBuffer(1, data.length, audio.sampleRate);

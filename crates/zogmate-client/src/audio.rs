@@ -633,8 +633,10 @@ impl Controls {
             return;
         }
         let style = crate::styles::of(kind);
-        let tape = self.tape(kind);
-        if style.is_recorded() && tape.is_none() {
+        // Les objets lancés ont les mêmes bruitages partout, hors enregistrement.
+        let tossed = names.iter().all(|n| crate::styles::TOSSED.contains(n));
+        let tape = self.tape(kind).filter(|_| !tossed);
+        if style.is_recorded() && !tossed && tape.is_none() {
             return self.prepare_effects(kind);
         }
         let key = (kind, names.to_vec());

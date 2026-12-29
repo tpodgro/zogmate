@@ -5923,7 +5923,15 @@ fn a_blower_is_chased() {
         assert_eq!(caller, (Some(0), None));
         play(c, Act::Refuge(RefugeAct::Vote(Some(blower as u8))));
     }
-    let end = table(&all[(blower + 1) % 4], "fin", |t| {
+    // Les derniers mots et le verdict durent presque dix secondes : on les attend l'un
+    // après l'autre, sans quoi une machine chargée dépasse le délai.
+    let witness = &all[(blower + 1) % 4];
+    table(witness, "verdict", |t| {
+        night(t)
+            .filter(|r| r.phase == RefugePhase::Verdict)
+            .map(drop)
+    });
+    let end = table(witness, "fin", |t| {
         night(t).filter(|r| r.phase == RefugePhase::Over).cloned()
     });
     assert_eq!(end.ending, Some(Ending::Chased));
@@ -6356,6 +6364,53 @@ fn players_cheer_without_flooding() {
     std::thread::sleep(Duration::from_millis(games::CHEER_EVERY));
     cheer(&bob, "🎉");
     assert_eq!(cheered(&zoe), (1, "🎉".to_string()));
+}
+
+/// Un joueur lance un objet sur un autre, et tout le canal le voit voler.
+#[test]
+fn players_throw_things_at_each_other() {
+    let srv = server("objets", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoé"));
+    let throw = |c: &Client, seat: u8, item: &str| {
+        let item = item.into();
+        c.s.msg(ClientMsg::Throw { seat, item });
+    };
+    let thrown = |c: &Client| {
+        wait(&c.s, "objet", |ev| match ev {
+            Event::Server(ServerMsg::Thrown { from, to, item }) => Some((from, to, item)),
+            _ => None,
+        })
+    };
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&zoe, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    // Qui regarde ne lance rien, et ne reçoit rien.
+    throw(&zoe, 0, "🍌");
+    assert!(refusal(&zoe).contains("joues pas"));
+    throw(&bob, 2, "🍌");
+    assert!(refusal(&bob).contains("plus là"));
+    throw(&bob, 1, "🍌");
+    assert!(refusal(&bob).contains("te viser"));
+    throw(&bob, 0, "🔪");
+    assert!(refusal(&bob).contains("invalide"));
+    // Un refus ne fait pas attendre.
+    throw(&bob, 0, "🍌");
+    for c in [&ana, &bob, &zoe] {
+        assert_eq!(thrown(c), (1, 0, "🍌".to_string()));
+    }
+    // Le délai est à chacun, et ne retient pas les réactions.
+    throw(&bob, 0, "🍅");
+    assert!(refusal(&bob).contains("trop vite"));
+    throw(&ana, 1, "🌹");
+    assert_eq!(thrown(&zoe), (0, 1, "🌹".to_string()));
+    bob.s.msg(ClientMsg::Cheer("😂".into()));
+    wait(&zoe.s, "réaction", |ev| {
+        matches!(ev, Event::Server(ServerMsg::Cheered { seat: 1, .. })).then_some(())
+    });
+    std::thread::sleep(Duration::from_millis(games::THROW_EVERY));
+    throw(&bob, 0, "🍅");
+    assert_eq!(thrown(&zoe), (1, 0, "🍅".to_string()));
 }
 
 /// La table de poker, avec ce qu'elle a en plus des autres jeux.

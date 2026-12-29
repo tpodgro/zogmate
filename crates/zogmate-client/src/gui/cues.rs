@@ -644,6 +644,7 @@ mod tests {
         }
         for kind in [Kind::Poker, Kind::Refuge, Kind::Wolves] {
             assert!(styles::of(kind).has("tic"));
+            assert!(styles::of(kind).render("lance").is_some());
         }
         for name in ["chrono", "presse", "urgence"] {
             assert!(styles::of(Kind::Poker).render(name).is_some(), "{name}");

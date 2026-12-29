@@ -150,6 +150,8 @@ struct Client {
     chat_tokens: f32,
     /// Sa dernière réaction dans une partie.
     cheered: Option<Instant>,
+    /// Le dernier objet qu'il a lancé sur un joueur.
+    threw: Option<Instant>,
     chat_last: Instant,
     /// Anti-flood général (voir [`Server::allow_action`]).
     act_tokens: f32,
@@ -277,6 +279,8 @@ const V42: u32 = 42;
 const V43: u32 = 43;
 /// Protocole des places de spectateurs.
 const V44: u32 = 44;
+/// Protocole des objets lancés sur un joueur.
+const V45: u32 = 45;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -1848,6 +1852,7 @@ impl Server {
                 origin,
                 chat_tokens: CHAT_BURST,
                 cheered: None,
+                threw: None,
                 chat_last: now_i,
                 act_tokens: ACTION_BURST,
                 act_last: now_i,

@@ -1203,6 +1203,7 @@ function onControl(m) {
     case 'Inked': onInked(v); break;
     case 'Said': onSaid(v); break;
     case 'Cheered': onCheered(v); break;
+    case 'Thrown': onThrown(v); break;
     case 'Steps': onSteps(v); break;
     case 'Recess': onRecess(v); break;
     case 'Stands': onStands(v); break;

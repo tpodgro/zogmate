@@ -249,7 +249,9 @@ complémentaires* puis *Exécuter quand même*.
   les coupent le volume du jeu, dans son bandeau, et le son coupé : les réglages des
   notifications n'y changent rien.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa
-  flamme : une réaction toutes les deux secondes, parmi douze.
+  flamme : une réaction toutes les deux secondes, parmi douze. Il peut aussi **lancer un
+  objet** sur un autre joueur (peau de banane, tomate, seau d'eau, bombe, rose…), depuis le
+  même bouton ou, au poker, d'un clic sur sa flamme : un objet toutes les trois secondes.
   Une partie se met en **pause** : le gérant le décide seul, un autre joueur le propose et
   les joueurs présents votent (plus de la moitié des voix, en 30 secondes). La reprise
   marche pareil. Tout s'arrête pendant ce temps, et le jeu est caché.

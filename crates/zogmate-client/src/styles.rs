@@ -145,6 +145,9 @@ struct Effect {
     layers: Vec<Layer>,
 }
 
+/// Les bruitages des objets lancés, rangés avec ceux du poker.
+pub const TOSSED: [&str; 6] = ["lance", "splash", "choc", "eau", "boum", "tendre"];
+
 /// Le bruitage le plus fort reste sous les voix.
 const PEAK: f32 = 0.26;
 
@@ -192,10 +195,16 @@ impl Style {
         hex(self.night(dark).map_or(&self.pattern.color, |n| &n.pattern))
     }
 
+    /// Un bruitage de ce jeu, ou celui du poker : ses objets lancés servent partout.
+    fn effect(&self, name: &str) -> Option<&Effect> {
+        let shared = || all().get("Poker")?.sounds.get(name);
+        self.sounds.get(name).or_else(shared)
+    }
+
     /// Quand un bruitage laisse la place au suivant, en échantillons.
     fn turn(&self, name: &str) -> usize {
         let ends = |e: &Effect| e.layers.iter().map(|l| l.3 + l.4).max();
-        let ms = self.sounds.get(name).and_then(ends).unwrap_or(0) as f32;
+        let ms = self.effect(name).and_then(ends).unwrap_or(0) as f32;
         ((ms * 0.6).min(420.0) / 1000.0 * SAMPLE_RATE as f32) as usize
     }
 
@@ -222,7 +231,7 @@ impl Style {
 
     /// Calcule un bruitage (mono, 48 kHz).
     pub fn render(&self, name: &str) -> Option<Arc<[f32]>> {
-        let effect = self.sounds.get(name)?;
+        let effect = self.effect(name)?;
         let mut out = compose(&effect.layers);
         let [wet, size] = self.room;
         echo(&mut out, wet, size);

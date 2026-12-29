@@ -8,7 +8,7 @@ use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{
     App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, pace,
-    poker, profile, recess, refuge, sketch, sparks, village, wolves,
+    poker, profile, recess, refuge, sketch, sparks, tosses, village, wolves,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -108,6 +108,7 @@ pub struct Play {
     /// La partie et la mise pour lesquelles mon solde a été redemandé.
     checked: Option<(String, u32)>,
     pub(super) cheers: cheers::Cheers,
+    pub(super) tosses: tosses::Tosses,
     /// La pause, et le vote qui la demande.
     pub(super) halt: recess::Halt,
     /// Le serveur connaît la pause (protocole 39).
@@ -529,6 +530,17 @@ impl App {
                     self.play.cheers.hear(&seat.identity, emoji);
                 }
             }
+            ServerMsg::Thrown { from, to, item } => {
+                let who = |i: u8| {
+                    let seats = self.play.table.as_ref().map(|t| &t.seats);
+                    let seat = seats.and_then(|s| s.get(usize::from(i)));
+                    seat.map(|s| s.identity.clone())
+                };
+                if let (Some(from), Some(to)) = (who(from), who(to)) {
+                    self.play.tosses.hear(from, to, item);
+                    self.effects(&["lance"]);
+                }
+            }
             _ => {}
         }
     }
@@ -906,7 +918,19 @@ impl App {
                     self.ui_wolves(&mut ui.new_child(inside), &table, w, &seats);
                 }
             }
-            self.play.cheers.show(ui, room, &seats);
+            let kind = table.setup.kind();
+            let on_felt = matches!(table.stage, Stage::Poker(_)) && !paused;
+            if on_felt
+                && tosses::allowed(v, &table)
+                && let Some((seat, item)) = self.play.tosses.aim(ui, &table, &seats)
+            {
+                self.throw(seat, item);
+            }
+            let (lines, landed) = self.play.tosses.show(ui, room, &seats);
+            for sound in landed {
+                self.controls.play_effects(kind, &[sound]);
+            }
+            self.play.cheers.show(ui, room, &seats, lines);
             if kind_of_poker(&table) {
                 self.ui_poker_windows(ui.ctx(), &table);
             }
@@ -1015,8 +1039,23 @@ impl App {
         }
         if t.me.is_some() && cheers::allowed(v) && cheers::fair(t) {
             tools += 1.0;
-            if let Some(emoji) = self.play.cheers.button(&mut row) {
+            let (mut thrown, mut open) = (None, false);
+            let tosses = &mut self.play.tosses;
+            let emoji = self.play.cheers.button(&mut row, |ui| {
+                open = true;
+                if tosses::allowed(v, t) {
+                    thrown = tosses.menu(ui, t);
+                }
+                thrown.is_some()
+            });
+            if !open {
+                self.play.tosses.drop_held();
+            }
+            if let Some(emoji) = emoji {
                 self.send(ClientMsg::Cheer(emoji.into()));
+            }
+            if let Some((seat, item)) = thrown {
+                self.throw(seat, item);
             }
         }
         if kind == Kind::Poker {
@@ -1093,6 +1132,15 @@ impl App {
             let center = pos2((from + end) / 2.0, y - 4.0);
             sketch::word(ui, center, end - from - 10.0, &d.word, p.strong);
         }
+    }
+
+    /// Lance un objet sur le joueur de cette place.
+    fn throw(&mut self, seat: usize, item: &str) {
+        self.play.tosses.sent();
+        self.send(ClientMsg::Throw {
+            seat: seat as u8,
+            item: item.into(),
+        });
     }
 
     fn view_manages(&self, channel: zogmate_proto::ChannelId) -> bool {

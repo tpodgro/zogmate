@@ -60,6 +60,13 @@ pub const CHEER_EVERY: u64 = 2000;
 /// Millisecondes pendant lesquelles une réaction reste affichée.
 pub const CHEER_SHOWN: u64 = 3000;
 
+/// Ce qu'un joueur peut lancer sur un autre. La liste est fermée, comme `CHEERS`.
+pub const THROWS: [&str; 12] = [
+    "🍌", "🍅", "🥚", "🥧", "💩", "🐟", "🧦", "🪣", "💣", "🌹", "💋", "🍺",
+];
+/// Millisecondes entre deux objets lancés par une même personne.
+pub const THROW_EVERY: u64 = 3000;
+
 /// Taille de la feuille, en points.
 pub const SHEET: (u16, u16) = (1200, 900);
 /// Couleurs du pinceau, 0xRRGGBB. La première est celle de la feuille.
