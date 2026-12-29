@@ -5225,7 +5225,9 @@ function loudness(pcm) {
 }
 
 function onVoice(data) {
-  if (S.held || S.deafened || !audioReady || !CAN_HEAR || data.length < 8) return;
+  if (S.held || !audioReady || !CAN_HEAR || data.length < 8) return;
+  // Son coupé : plus de voix, mais toujours le partage qu'on regarde, qui a son volume.
+  if (S.deafened && !(data[7] & FLAG_SHARE)) return;
   const dv = new DataView(data.buffer, data.byteOffset);
   const sender = dv.getUint32(1, true);
   const flags = data[7];

@@ -245,9 +245,9 @@ complémentaires* puis *Exécuter quand même*.
   Chaque jeu a son style (couleurs, titres, motif) et ses bruitages, décrits dans
   `assets/jeux/styles.json` et partagés par les deux clients. Ceux du refuge, avec ses
   ambiances, sont calculés d'avance par `tools/gen-sons.py` ; ses cartes et les objets de
-  ses mini-jeux, par `tools/gen-refuge.py` et `tools/gen-corvees.py` (avec Blender). Seuls
-  les coupent le volume du jeu, dans son bandeau, et le son coupé : les réglages des
-  notifications n'y changent rien.
+  ses mini-jeux, par `tools/gen-refuge.py` et `tools/gen-corvees.py` (avec Blender). Seul
+  les coupe le volume du jeu, dans son bandeau : ni le son coupé, qui ne fait taire que
+  les voix, ni les réglages des notifications n'y changent rien.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa
   flamme : une réaction toutes les deux secondes, parmi douze. Il peut aussi **lancer un
   objet** sur un autre joueur (peau de banane, tomate, seau d'eau, bombe, rose…), depuis le
