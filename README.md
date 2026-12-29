@@ -331,9 +331,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Appels directs** : double-clique sur un ami pour l'appeler sans passer par un
   serveur, d'une machine à l'autre, chiffré de bout en bout. Tu peux inviter
   d'autres amis dans l'appel (voix, tchat, fichiers, écran).
-- **Amis sans compte** : chaque ordinateur a un tag unique, du type
-  `TOMAZKI#EUW99`. Ajoute tes amis, vois quand ils se connectent et sur quel
-  serveur tu les as vus pour la dernière fois. Avec son **code ami**, du type
+- **Amis sans compte** : chaque ordinateur a un tag court. Sur un même serveur, on
+  t'ajoute avec ton pseudo et ce tag : `TOMAZKI#EUW99`. Vois quand tes amis se
+  connectent et sur quel serveur tu les as vus pour la dernière fois. Avec son **code ami**, du type
   `TOMAZKI#EUW99K7QF2`, tu ajoutes quelqu'un que tu n'as jamais croisé sur un
   serveur, puis tu l'appelles.
 - **Ancienneté** : le profil dit depuis quand tu es là (« Membre depuis 2 ans ») et

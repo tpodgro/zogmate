@@ -135,7 +135,7 @@ pub fn line(ui: &mut egui::Ui, day: u64) {
     let first = member(since, now);
     let on = written(since);
     let second = match badge {
-        Some(b) => tf!("{} · depuis le {}", word(&b.nom), on),
+        Some(b) => format!("{} · {on}", word(&b.nom)),
         None => on,
     };
     let size = egui::vec2(ui.available_width(), 40.0);
