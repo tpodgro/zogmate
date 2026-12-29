@@ -6328,6 +6328,117 @@ fn onlookers_have_their_own_seats() {
     stands(&tom, "tribune vide", &[]);
 }
 
+/// Regarder une partie sans entrer dans son canal : on la voit comme un spectateur,
+/// sans pouvoir y toucher, et seulement si on pourrait y entrer.
+#[test]
+fn a_game_is_watched_from_another_channel() {
+    let srv = server("de-loin", |_| {});
+    let (mut ana, mut bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    let zoe = join(&srv, "Zoé");
+    become_admin(&srv, &ana);
+    ana.s.msg(ClientMsg::CreateChannel {
+        name: "Arcade".into(),
+        parent: None,
+        password: None,
+        permanent: false,
+    });
+    let arcade = hear(&zoe, "canal", |m| match m {
+        ServerMsg::ChannelCreated(c) if c.name == "Arcade" => Some(c.id),
+        _ => None,
+    });
+    let watch = |c: &Client, to: Option<u32>| c.s.msg(ClientMsg::WatchGame(to));
+    let nothing = |c: &Client, what: &str| {
+        hear(c, what, |m| {
+            matches!(m, ServerMsg::Table(None)).then_some(())
+        })
+    };
+    // Rien à y voir encore.
+    watch(&zoe, Some(arcade));
+    assert!(refusal(&zoe).contains("accès"));
+
+    move_to(&mut ana, arcade);
+    move_to(&mut bob, arcade);
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&ana, Act::Start);
+    let poker = |t: &Table| match &t.stage {
+        Stage::Poker(p) => Some(p.clone()),
+        _ => None,
+    };
+    table(&ana, "départ", |t| poker(t).map(|_| ()));
+
+    // Zoé reste dans son canal et voit la table, sans les cartes.
+    watch(&zoe, Some(arcade));
+    let turn = table(&zoe, "vue de loin", |t| {
+        let p = poker(t)?;
+        assert_eq!((t.channel, t.me), (arcade, None));
+        assert!(p.hands.iter().all(|h| h.cards == [games::HIDDEN; 2]));
+        p.turn
+    });
+    play(&zoe, Act::Leave);
+    assert!(refusal(&zoe).contains("autre canal"));
+    // La suite lui arrive aussi.
+    play([&ana, &bob][usize::from(turn)], Act::Play(Move::Fold));
+    table(&zoe, "coup fini", |t| poker(t)?.over.then_some(()));
+
+    // Elle arrête, puis revient ; la partie fermée la rend à son canal.
+    watch(&zoe, None);
+    nothing(&zoe, "plus rien à voir");
+    watch(&zoe, Some(arcade));
+    table(&zoe, "revue", |t| (t.channel == arcade).then_some(()));
+    play(&ana, Act::Close);
+    nothing(&zoe, "partie fermée");
+
+    // Un dessin en cours arrive avec ses traits, et le mot reste caché.
+    play(&ana, Act::Open(Setup::new(games::Kind::Draw)));
+    let sketch = |t: &Table, n| t.setup.kind() == games::Kind::Draw && t.seats.len() == n;
+    table(&bob, "table", |t| sketch(t, 1).then_some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux", |t| sketch(t, 2).then_some(()));
+    play(&ana, Act::Start);
+    let artist = table(&ana, "choix", |t| drawing(t).map(|d| d.artist));
+    let artist = [&ana, &bob][usize::from(artist)];
+    play(artist, Act::Pick(0));
+    table(artist, "dessin", |t| {
+        (drawing(t)?.phase == DrawPhase::Drawing).then_some(())
+    });
+    let stroke = Ink::Fill { ink: 3, at: (5, 5) };
+    play(artist, Act::Ink(vec![stroke.clone()]));
+    let other = if artist.me == ana.me { &bob } else { &ana };
+    let inked = |c: &Client| {
+        hear(c, "trait", |m| match m {
+            ServerMsg::Inked { strokes, .. } if !strokes.is_empty() => Some(strokes),
+            _ => None,
+        })
+    };
+    inked(other);
+    watch(&zoe, Some(arcade));
+    table(&zoe, "dessin de loin", |t| {
+        assert!(drawing(t)?.word.contains('_'));
+        Some(())
+    });
+    assert_eq!(inked(&zoe), [stroke]);
+
+    // Rendu privé, le canal se referme aussi sur sa partie.
+    ana.s.msg(ClientMsg::HideChannel {
+        channel: arcade,
+        hidden: true,
+    });
+    nothing(&zoe, "partie devenue privée");
+    watch(&zoe, Some(arcade));
+    assert!(refusal(&zoe).contains("accès"));
+
+    // Un joueur ne quitte pas sa table des yeux.
+    play(&zoe, Act::Open(Setup::new(games::Kind::Draw)));
+    table(&zoe, "table chez elle", |t| {
+        (t.channel == zoe.channel).then_some(())
+    });
+    watch(&ana, Some(zoe.channel));
+    assert!(refusal(&ana).contains("quitte d'abord"));
+}
+
 /// Un joueur réagit devant tout son canal, sans pouvoir le noyer.
 #[test]
 fn players_cheer_without_flooding() {

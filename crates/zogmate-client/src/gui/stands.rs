@@ -50,7 +50,12 @@ fn fitting(all: usize, room: f32, step: f32) -> usize {
 impl App {
     fn my_stand(&self, t: &Table, seats: &Seats) -> Mine {
         let v = seats.view;
-        mine(v.protocol >= 44, t.me.is_some(), &self.play.stands, v.me)
+        mine(
+            v.protocol >= 44 && !self.play.far,
+            t.me.is_some(),
+            &self.play.stands,
+            v.me,
+        )
     }
 
     fn onlookers<'a>(&self, seats: &Seats<'a>) -> Vec<&'a ClientInfo> {

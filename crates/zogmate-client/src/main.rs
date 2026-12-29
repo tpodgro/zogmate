@@ -4483,6 +4483,7 @@ impl App {
             Action::OpenLink(link) => self.open_link(link),
             Action::CopyLink(id) => self.copy_link(id),
             Action::Games => self.open_games(),
+            Action::WatchGame(ch) => self.watch_game(ch),
             Action::Fold(ch, fold) => self.fold(&[ch], fold),
             Action::FoldAll(fold) => {
                 let all: Vec<ChannelId> = self
@@ -5452,6 +5453,8 @@ enum Action {
     CopyLink(u64),
     /// Propose un jeu dans mon canal, ou montre celui qui s'y joue.
     Games,
+    /// Regarde la partie d'un autre canal, sans y entrer.
+    WatchGame(ChannelId),
     CreateSub(ChannelId),
     /// Replie un canal, ou le déplie.
     Fold(ChannelId, bool),

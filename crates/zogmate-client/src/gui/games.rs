@@ -23,7 +23,7 @@ use zogmate_proto::games::{
 };
 use zogmate_proto::refuge::{Place, RefugePhase, RefugeSetup, Voices};
 use zogmate_proto::wolves::WolfPhase;
-use zogmate_proto::{ClientId, ClientInfo, ClientMsg, ServerMsg};
+use zogmate_proto::{ChannelId, ClientId, ClientInfo, ClientMsg, ServerMsg};
 use zogmate_registre::pots::Fate;
 use zogmate_registre::signed::Action;
 
@@ -119,7 +119,13 @@ pub struct Play {
     /// Les spectateurs assis, dans l'ordre d'arrivée.
     pub(super) stands: Vec<ClientId>,
     /// Le canal que j'administre, si c'est le mien.
-    manages: Option<zogmate_proto::ChannelId>,
+    manages: Option<ChannelId>,
+    /// Cette table est celle d'un autre canal : je la regarde sans y être.
+    pub(super) far: bool,
+    /// Le canal dont j'ai demandé à voir la partie.
+    asked: Option<ChannelId>,
+    /// Entrer dans le canal de la partie, une fois la table peinte.
+    enter: bool,
 }
 
 impl Play {
@@ -387,8 +393,17 @@ fn art(p: &egui::Painter, rect: Rect, kind: Kind, place: Place) {
 
 impl ServerView {
     /// La partie ouverte dans ce canal.
-    pub fn game_in(&self, channel: zogmate_proto::ChannelId) -> Option<&Brief> {
+    pub fn game_in(&self, channel: ChannelId) -> Option<&Brief> {
         self.briefs.as_ref()?.iter().find(|b| b.channel == channel)
+    }
+
+    /// Puis-je regarder d'ici la partie de cet autre canal ? Comme un partage
+    /// d'écran : il faut pouvoir y entrer.
+    pub fn may_watch_game(&self, channel: ChannelId) -> bool {
+        self.protocol >= 46
+            && self.my_channel() != channel
+            && self.game_in(channel).is_some()
+            && self.may_visit(channel)
     }
 }
 
@@ -423,9 +438,43 @@ impl App {
         v.briefs.is_some() && v.afk.1 != Some(mine) && !self.in_call()
     }
 
+    /// Est-ce moi qui gère cette partie ? Jamais depuis un autre canal.
+    pub(super) fn hosts(&self, t: &Table) -> bool {
+        !self.play.far && self.my_identity == t.host
+    }
+
+    /// Regarde la partie d'un autre canal sans y entrer.
+    pub(super) fn watch_game(&mut self, channel: ChannelId) {
+        let there = self.play.table.as_ref().map(|t| t.channel);
+        if self.play.far && there == Some(channel) {
+            self.play.shown = true;
+            return;
+        }
+        if self.play.table.as_ref().is_some_and(|t| t.me.is_some()) {
+            self.toast(tr("Quitte d'abord ta partie."), true);
+            return;
+        }
+        self.play.asked = Some(channel);
+        self.send(ClientMsg::WatchGame(Some(channel)));
+    }
+
+    /// Arrête de regarder la partie d'un autre canal.
+    pub(super) fn unwatch_game(&mut self) {
+        self.play.shown = false;
+        self.play.asked = None;
+        self.send(ClientMsg::WatchGame(None));
+    }
+
     /// Le bouton des jeux : la partie du canal, ou de quoi en proposer une.
     pub(super) fn open_games(&mut self) {
-        if self.play.table.is_some() {
+        if self.play.far {
+            // Le bouton parle de mon canal.
+            self.unwatch_game();
+            let mine = self.view.as_ref().map(ServerView::my_channel);
+            let v = self.view.as_ref();
+            self.play.asked = mine.filter(|ch| v.is_some_and(|v| v.game_in(*ch).is_some()));
+            self.play.choosing = self.play.asked.is_none();
+        } else if self.play.table.is_some() {
             self.play.shown = true;
         } else {
             self.play.choosing = true;
@@ -510,7 +559,7 @@ impl App {
                         let mine = me == Some(seat);
                         self.news(Sound::GameFound, if mine { "trouve_moi" } else { "trouve" });
                         let name = who(seat).map_or(String::new(), |s| s.name);
-                        if !self.game_on_screen() {
+                        if !self.game_on_screen() && !self.play.far {
                             let text = tf!("{} a trouvé le mot", name);
                             self.alert(Alert::new(Sound::GameFound, 0u64, text).to(Go::Game));
                         }
@@ -577,8 +626,18 @@ impl App {
 
     fn see_table(&mut self, table: Option<Box<Table>>, felt: Felt) {
         let then = std::mem::replace(&mut self.play.felt, felt);
+        let mine = self.view.as_ref().map(ServerView::my_channel);
         let play = &mut self.play;
-        let before = play.table.take();
+        let mut before = play.table.take();
+        let far = table.as_ref().is_some_and(|t| Some(t.channel) != mine);
+        let was_far = std::mem::replace(&mut play.far, far);
+        let there = table.as_ref().map(|t| t.channel);
+        if before.as_ref().is_some_and(|b| Some(b.channel) != there) {
+            // La table d'un autre canal : rien ne continue de l'une à l'autre.
+            before = None;
+            play.shown = false;
+            self.controls.forget_effects();
+        }
         play.at = Some(Instant::now());
         let Some(table) = table else {
             play.shown = false;
@@ -605,8 +664,10 @@ impl App {
             play.village = wolves::Village::default();
         }
         if before.is_none() {
-            play.shown = seated;
-            if !seated {
+            let asked = play.asked.take();
+            play.shown = seated || asked == Some(table.channel);
+            // Revenu de la partie d'un autre canal, le bandeau suffit.
+            if !seated && !far && !was_far {
                 self.controls.play(Sound::GameNew);
                 let text = match table.stage {
                     Stage::Waiting => {
@@ -734,7 +795,9 @@ impl App {
         };
         let waiting = table.stage == Stage::Waiting && !seated;
         self.play.table = Some(table);
-        if let Some(sound) = call {
+        if let Some(sound) = call
+            && (!far || self.at_table())
+        {
             self.call(sound, !cues.is_empty());
         }
         self.effects(&cues);
@@ -746,6 +809,7 @@ impl App {
             _ => false,
         });
         if let Some((sound, text)) = news
+            && !far
             && !self.game_on_screen()
         {
             self.alert(Alert::new(sound, 0u64, text).to(Go::Game));
@@ -768,7 +832,15 @@ impl App {
         let kind = t.setup.kind();
         let host = t.seats.iter().find(|s| s.identity == t.host);
         let host = host.map_or(String::new(), |s| s.name.clone());
+        let v = self.view.as_ref().filter(|_| self.play.far);
         let text = match (t.me.is_some(), &t.stage) {
+            _ if let Some(v) = v => {
+                tf!(
+                    "Tu regardes {} dans {}",
+                    name(kind),
+                    v.channel_name(t.channel)
+                )
+            }
             (false, Stage::Waiting) => tf!("{} propose une partie : {}", host, name(kind)),
             _ => tf!("Partie en cours : {}", name(kind)),
         };
@@ -860,7 +932,8 @@ impl App {
         *ui.visuals_mut() = ui.ctx().style().visuals.clone();
         ground(ui, table.setup.kind(), &table.stage);
         let mine = table.channel;
-        let boss = self.view.as_ref().is_some_and(|v| v.manages(mine));
+        let far = self.play.far;
+        let boss = !far && self.view.as_ref().is_some_and(|v| v.manages(mine));
         self.play.manages = boss.then_some(mine);
         let view = self.view.take();
         if let Some(v) = &view {
@@ -944,6 +1017,9 @@ impl App {
         }
         self.view = view;
         self.play.table = Some(table);
+        if std::mem::take(&mut self.play.enter) {
+            self.apply(super::Action::Join(mine));
+        }
     }
 
     /// Bandeau du jeu : où on en est, le temps, et comment en sortir.
@@ -965,7 +1041,7 @@ impl App {
             24.0,
             p.accent,
         );
-        let host = self.my_identity == t.host;
+        let host = self.hosts(t);
         let mine = self.view_manages(t.channel);
         let left = egui::Align2::LEFT_CENTER;
         let mut tools = 2.0;
@@ -988,6 +1064,17 @@ impl App {
         egui::Popup::menu(&r)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| self.ui_loudness(ui));
+        if self.play.far {
+            tools += 2.0;
+            let tip = tr("Arrêter de regarder");
+            if icons::button_with(&mut row, icons::CLOSE, tip, 40.0, None, false).clicked() {
+                self.unwatch_game();
+            }
+            let tip = tr("Entrer dans le canal");
+            if icons::button_with(&mut row, icons::JOIN, tip, 40.0, None, false).clicked() {
+                self.play.enter = true;
+            }
+        }
         if host || mine {
             tools += 1.0;
             let r = icons::button_with(
@@ -1113,10 +1200,14 @@ impl App {
             None => end - x - 8.0,
         };
         let clip = painter.with_clip_rect(rect.with_max_x(x + room));
+        let title = match self.play.far {
+            true => format!("{} · {}", name(kind), v.channel_name(t.channel)),
+            false => name(kind).to_string(),
+        };
         clip.text(
             pos2(x, y - 9.0),
             left,
-            name(kind),
+            title,
             theme::title_font(17.0),
             p.strong,
         );
@@ -1143,7 +1234,7 @@ impl App {
         });
     }
 
-    fn view_manages(&self, channel: zogmate_proto::ChannelId) -> bool {
+    fn view_manages(&self, channel: ChannelId) -> bool {
         self.play.manages == Some(channel)
     }
 
@@ -1212,7 +1303,7 @@ impl App {
     // -- La salle d'attente -------------------------------------------------
 
     fn ui_waiting(&mut self, ui: &mut egui::Ui, t: &Table, seats: &Seats) {
-        let host = self.my_identity == t.host;
+        let host = self.hosts(t);
         let kind = t.setup.kind();
         // Le motif du jeu s'arrête aux bords de la colonne : rien ne gêne la lecture.
         let room = ui.available_rect_before_wrap();
@@ -1277,7 +1368,7 @@ impl App {
                     let inside = egui::StrokeKind::Inside;
                     ui.painter().rect_stroke(rect, 16.0, line, inside);
                     icons::paint(ui.painter(), icons::ADD, rect.center(), 24.0, p.dim);
-                    let joins = t.me.is_none();
+                    let joins = t.me.is_none() && !self.play.far;
                     let sense = if joins {
                         egui::Sense::click()
                     } else {
@@ -1343,6 +1434,16 @@ impl App {
         let stake = t.setup.stake();
         let paid = seats.me.is_some_and(|i| t.seats[i].paid);
         ui.add_space(4.0);
+        if self.play.far {
+            if Btn::main(tr("Entrer dans le canal")).big().wide().show(ui) {
+                self.play.enter = true;
+            }
+            form::note(
+                ui,
+                tr("Tu regardes d'un autre canal. Pour jouer, entre dans celui de la partie."),
+            );
+            return;
+        }
         if seats.me.is_none() {
             let full = t.seats.len() >= t.setup.seats();
             let label = if full {
@@ -1679,7 +1780,7 @@ impl App {
     fn ui_over(&mut self, ui: &mut egui::Ui, t: &Table, order: &[u8], seats: &Seats) {
         let all = ui.available_rect_before_wrap();
         let p = ui.painter().clone();
-        let host = self.my_identity == t.host;
+        let host = self.hosts(t);
         let kind = t.setup.kind();
         let order: Vec<usize> = order.iter().map(|i| usize::from(*i)).collect();
         let Some(first) = order.first() else { return };

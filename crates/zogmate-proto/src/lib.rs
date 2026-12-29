@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 45;
+pub const PROTOCOL_VERSION: u32 = 46;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -41,7 +41,8 @@ pub const PROTOCOL_VERSION: u32 = 45;
 /// la 42 le mode test des jeux, avec des robots, et les cartes de « Qui a soufflé ? » ;
 /// la 43 le jeu « Loup-garou » ;
 /// la 44 les places des spectateurs d'un jeu ;
-/// la 45 les objets qu'on lance sur un joueur.
+/// la 45 les objets qu'on lance sur un joueur ;
+/// la 46 les parties regardées sans entrer dans leur canal.
 /// Le serveur n'envoie à un client que ce qu'il comprend, et un client
 /// refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
@@ -1437,6 +1438,10 @@ pub enum ClientMsg {
         seat: u8,
         item: String,
     },
+    // ---- Protocole 46 ----
+    /// Regarde la partie de ce canal sans y entrer : `Table` et le reste viennent
+    /// alors de lui. `None` : revient à la partie de mon canal.
+    WatchGame(Option<ChannelId>),
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1718,7 +1723,8 @@ pub enum ServerMsg {
     // ---- Protocole 30 ----
     /// Parties en cours sur le serveur (liste complète).
     Games(Vec<games::Brief>),
-    /// La partie de mon canal, telle que je la vois (`None` : il n'y en a pas).
+    /// La partie de mon canal, ou celle que je regarde d'ailleurs, telle que je la
+    /// vois (`None` : il n'y en a pas).
     Table(Option<Box<games::Table>>),
     /// Coups de pinceau. `fresh` : la feuille repart de zéro avec ceux-là.
     Inked {

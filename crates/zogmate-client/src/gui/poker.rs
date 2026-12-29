@@ -102,7 +102,10 @@ impl App {
         // La relance prend sa propre ligne quand tout ne tient pas sur une seule.
         let narrow = all.width() < 780.0;
         // Un cashgame se rejoint en cours de route.
-        let joins = me.is_none() && self.play.felt.house.is_cash() && seats.all.len() < MAX_POKER;
+        let joins = me.is_none()
+            && !self.play.far
+            && self.play.felt.house.is_cash()
+            && seats.all.len() < MAX_POKER;
         let tall = parlor::is_tall(all.size());
         let foot = match me {
             Some(_) if narrow => 128.0,

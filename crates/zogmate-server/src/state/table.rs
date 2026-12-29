@@ -1063,6 +1063,7 @@ const NO_GAME: &str = "il n'y a pas de partie dans ce canal";
 const NOT_HOST: &str = "seul celui qui gère la partie peut faire ça";
 const STARTED: &str = "la partie a déjà commencé";
 const PAUSED: &str = "la partie est en pause";
+const AWAY: &str = "tu regardes la partie d'un autre canal : arrête d'abord de la regarder";
 
 impl Server {
     /// Quelqu'un agit dans la partie de son canal.
@@ -1070,6 +1071,10 @@ impl Server {
         let mut st = self.lock();
         let st = &mut *st;
         let c = st.clients.get(&id).ok_or("client inconnu")?;
+        // Sa table est celle d'ailleurs : rien de ce qu'il y touche ne vise son canal.
+        if c.watching.is_some() {
+            return Err(AWAY.into());
+        }
         let channel = c.info.channel;
         let me = c.info.identity.clone();
         if let Act::Open(mut setup) = act {
@@ -1259,6 +1264,7 @@ impl Server {
                     g.set_pause(false, String::new(), false);
                 } else {
                     st.games.remove(&channel);
+                    Self::check_watchers_locked(st);
                 }
             }
             Act::Ticket { body, signature } => {
@@ -1522,13 +1528,73 @@ impl Server {
         }
     }
 
+    /// Ceux qui ont cette table sous les yeux : le canal, et qui la regarde
+    /// d'ailleurs.
     fn players_in(st: &Inner, channel: ChannelId) -> impl Iterator<Item = &Client> {
-        let inside = move |c: &&Client| c.info.channel == channel && c.protocol >= V30;
+        let inside = move |c: &&Client| c.table_channel() == channel && c.protocol >= V30;
         st.clients.values().filter(inside)
     }
 
+    /// Regarde la partie d'un autre canal sans y entrer, ou revient à celle du sien
+    /// (`None`). Il faut le même accès que pour regarder un partage d'écran.
+    pub fn watch_game(&self, id: ClientId, channel: Option<ChannelId>) -> Res {
+        let mut st = self.lock();
+        let c = st.clients.get(&id).ok_or("client inconnu")?;
+        // Le mien se regarde déjà.
+        let channel = channel.filter(|ch| *ch != c.info.channel);
+        if channel == c.watching {
+            return Ok(());
+        }
+        if let Some(channel) = channel {
+            if !Self::may_watch_game(&st, c, channel) {
+                return Err("tu n'as pas accès à cette partie".into());
+            }
+            let seated = |g: &Game| g.playing(&c.info.identity).is_some();
+            if st.games.get(&channel).is_some_and(seated) {
+                return Err("tu joues dans cette partie : reviens dans son canal".into());
+            }
+            if (st.games.get(&c.info.channel)).is_some_and(seated) {
+                return Err("quitte d'abord ta partie".into());
+            }
+        }
+        if let Some(c) = st.clients.get_mut(&id) {
+            c.watching = channel;
+        }
+        Self::send_game(&st, id);
+        Ok(())
+    }
+
+    fn may_watch_game(st: &Inner, c: &Client, channel: ChannelId) -> bool {
+        st.games.contains_key(&channel)
+            && st.rights_in(c, channel) & rights::WATCH != 0
+            && Self::may_visit(st, c, channel)
+    }
+
+    /// Ramène à la table de leur canal ceux dont la partie regardée est finie ou ne
+    /// leur est plus ouverte.
+    pub(super) fn check_watchers_locked(st: &mut Inner) {
+        let stale = |c: &&Client| (c.watching).is_some_and(|ch| !Self::may_watch_game(st, c, ch));
+        let stale: Vec<ClientId> = (st.clients.values().filter(stale))
+            .map(|c| c.info.id)
+            .collect();
+        for id in stale {
+            if let Some(c) = st.clients.get_mut(&id) {
+                c.watching = None;
+            }
+            Self::send_game(st, id);
+        }
+    }
+
+    fn send_game(st: &Inner, id: ClientId) {
+        if let Some(c) = st.clients.get(&id) {
+            for m in Self::show_game(st, id) {
+                Self::send_to(c, &m);
+            }
+        }
+    }
+
     fn table_msg(st: &Inner, c: &Client) -> ServerMsg {
-        let channel = c.info.channel;
+        let channel = c.table_channel();
         let known = |g: &&Game| match &g.setup {
             Setup::Refuge(r) if r.place != Place::Refuge => c.protocol >= V42,
             setup => c.protocol >= since(setup.kind()),
@@ -1536,7 +1602,7 @@ impl Server {
         let Some(g) = st.games.get(&channel).filter(known) else {
             return ServerMsg::Table(None);
         };
-        let me = &c.info.identity;
+        let me = c.table_name();
         let mut view = Box::new(g.view(channel, me));
         if g.rest.is_some() && c.protocol < V39 {
             // Une version d'avant la pause verrait le temps filer.
@@ -1554,9 +1620,9 @@ impl Server {
     fn recess_msg(st: &Inner, c: &Client) -> Option<ServerMsg> {
         let g = st
             .games
-            .get(&c.info.channel)
+            .get(&c.table_channel())
             .filter(|_| c.protocol >= V39)?;
-        Some(ServerMsg::Recess(g.recess(&c.info.identity)))
+        Some(ServerMsg::Recess(g.recess(c.table_name())))
     }
 
     /// Les spectateurs assis à la partie de ce canal.
@@ -1652,7 +1718,7 @@ impl Server {
                 if c.protocol < V35 || c.tx.capacity() < super::CLIENT_QUEUE / 2 {
                     continue;
                 }
-                if let Some(steps) = r.steps(g.playing(&c.info.identity)) {
+                if let Some(steps) = r.steps(g.playing(c.table_name())) {
                     let _ = c.tx.try_send(ServerMsg::Steps(steps));
                 }
             }
@@ -1695,17 +1761,18 @@ impl Server {
         }
     }
 
-    /// La partie du canal où quelqu'un vient d'arriver.
+    /// La partie que quelqu'un a sous les yeux : celle du canal où il vient
+    /// d'arriver, ou celle qu'il regarde d'ailleurs.
     pub(super) fn show_game(st: &Inner, id: ClientId) -> Vec<ServerMsg> {
         let Some(c) = st.clients.get(&id).filter(|c| c.protocol >= V30) else {
             return vec![];
         };
         let mut out = Vec::from_iter(Self::recess_msg(st, c));
         if c.protocol >= V44 {
-            out.push(Self::stands_msg(st, c.info.channel));
+            out.push(Self::stands_msg(st, c.table_channel()));
         }
         out.push(Self::table_msg(st, c));
-        if let Some(g) = st.games.get(&c.info.channel)
+        if let Some(g) = st.games.get(&c.table_channel())
             && let Play::Draw(s) = &g.play
         {
             // Par morceaux : une feuille pleine ne tient pas dans une trame.
@@ -1722,7 +1789,16 @@ impl Server {
 
     /// Quelqu'un arrive dans un canal, en change ou s'en va.
     pub(super) fn moved_games(st: &mut Inner, id: ClientId, identity: &str) {
+        // Arrivé là où il regardait, ou à une place qu'on lui gardait : sa table est
+        // celle de son canal.
         let now = st.clients.get(&id).map(|c| c.info.channel);
+        let kept = now.and_then(|ch| st.games.get(&ch));
+        let kept = kept.is_some_and(|g| g.playing(identity).is_some());
+        if let Some(c) = st.clients.get_mut(&id)
+            && (kept || c.watching == now)
+        {
+            c.watching = None;
+        }
         let mut changed = vec![];
         let mut risen = vec![];
         for (channel, g) in &mut st.games {
@@ -1832,6 +1908,9 @@ impl Server {
                 g.touched = now;
                 changed.push(*channel);
             }
+        }
+        if before != st.games.len() {
+            Self::check_watchers_locked(st);
         }
         for channel in &changed {
             Self::send_table(st, *channel);
