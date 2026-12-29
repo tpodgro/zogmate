@@ -792,7 +792,14 @@ impl App {
             }
         });
         if let Some(kind) = chosen {
-            self.act(Act::Open(Setup::new(kind)));
+            let mut setup = Setup::new(kind);
+            // Un serveur plus ancien prendrait « Auto » pour le minimum.
+            if let Setup::Refuge(r) = &mut setup
+                && self.view.as_ref().is_some_and(|v| v.protocol < 42)
+            {
+                (r.chores, r.breath) = (9, 60);
+            }
+            self.act(Act::Open(setup));
         }
         self.play.choosing = open && chosen.is_none() && self.view.is_some();
     }
