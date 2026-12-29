@@ -1967,5 +1967,7 @@ fn a_wish_list_is_short_and_forgets_what_is_owned() {
     let mut l = Ledger::open(&dir.journal(), Catalogue::builtin()).unwrap();
     assert_eq!(l.unlocked("a").wishes, kept);
     l.act("a", Action::Erase, MONDAY).unwrap();
+    // Windows refuse de lire un journal que le registre tient encore.
+    drop(l);
     assert!(std::fs::read_to_string(dir.journal()).unwrap().is_empty());
 }
