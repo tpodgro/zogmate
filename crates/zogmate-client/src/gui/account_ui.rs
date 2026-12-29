@@ -6,13 +6,15 @@ use super::alerts::Go;
 use super::finder;
 use super::form::{self, Btn};
 use super::i18n::tr;
+use super::settings::Settings;
 use super::theme::{bold, pal};
 use eframe::egui::{self, RichText};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use zogmate_client::account::{self, Bundle};
-use zogmate_client::net;
+use zogmate_client::{net, update};
 
 /// Durée de validité d'un code d'appairage.
 const OFFER_TIME: Duration = Duration::from_secs(10 * 60);
@@ -20,6 +22,43 @@ const OFFER_TIME: Duration = Duration::from_secs(10 * 60);
 const SYNC_EVERY: Duration = Duration::from_secs(3 * 60);
 /// Attente après une modification avant de la publier (on les regroupe).
 const SYNC_DEBOUNCE: Duration = Duration::from_secs(20);
+
+/// `zogmate --exporter-compte <fichier>`, lancé par le désinstalleur.
+pub const EXPORT_ARG: &str = "--exporter-compte";
+/// Le mot de passe du fichier : une ligne de commande, elle, se lit depuis les
+/// autres programmes.
+const EXPORT_PASSWORD: &str = "ZOGMATE_MOT_DE_PASSE";
+
+/// Entre deux rappels de sauvegarder mon compte.
+const REMIND_EVERY: u64 = 30 * 24 * 3600;
+
+/// Écrit le compte de cet appareil dans ce fichier. Faux si ça n'a pas marché.
+pub fn export_to(path: PathBuf) -> bool {
+    let Ok(password) = std::env::var(EXPORT_PASSWORD) else {
+        return false;
+    };
+    let settings = Settings::load();
+    Bundle::from_device(
+        &net::config_dir(),
+        settings.shared_toml(),
+        settings.account_updated,
+    )
+    .and_then(|b| account::export_file(&path, &password, &b))
+    .is_ok()
+}
+
+/// Désinstaller la version du Microsoft Store efface le compte, et Windows ne
+/// laisse rien afficher à ce moment-là : il faut le dire avant. Ailleurs, le
+/// désinstalleur s'en charge.
+fn wiped_by_windows(s: &Settings) -> bool {
+    !s.backed_up && update::kind() == update::Kind::Store
+}
+
+/// Faut-il le rappeler ? Pas à qui n'a encore rien à perdre.
+fn remind(s: &Settings, now: u64) -> bool {
+    let something = !s.friends.is_empty() || s.servers.iter().any(|b| !b.hosted);
+    something && now.saturating_sub(s.backup_told) >= REMIND_EVERY
+}
 
 #[derive(Clone, PartialEq)]
 enum OfferState {
@@ -67,6 +106,8 @@ pub struct AccountUi {
     sync: Arc<Mutex<SyncShared>>,
     last_shared: String,
     checked: Option<Instant>,
+    /// Le rappel de sauvegarde a été examiné depuis le lancement.
+    reminded: bool,
 }
 
 fn now() -> u64 {
@@ -206,6 +247,25 @@ impl App {
         }
         drop(s);
         self.account.last_shared = shared;
+    }
+
+    /// Une fois par lancement, fenêtre sous les yeux : rappelle de sauvegarder
+    /// un compte que la désinstallation effacerait.
+    pub(super) fn backup_tick(&mut self, ctx: &egui::Context) {
+        let busy = self.welcome.is_some() || self.calibrate.is_some();
+        if self.account.reminded || busy || !ctx.input(|i| i.focused) {
+            return;
+        }
+        self.account.reminded = true;
+        if wiped_by_windows(&self.settings) && remind(&self.settings, now()) {
+            self.settings.backup_told = now();
+            self.settings.save();
+            self.toast_to(
+                tr("Désinstaller Zogmate effacerait ton compte. Clique pour le sauvegarder."),
+                false,
+                Go::Settings(super::prefs::DEVICES),
+            );
+        }
     }
 
     fn start_offer(&mut self) {
@@ -457,6 +517,15 @@ impl App {
             "Une sauvegarde de ton compte dans un fichier protégé par un mot de passe : pour un \
              appareil sans accès à l'annuaire, ou pour ne jamais perdre ton identité.",
         )));
+        if wiped_by_windows(&self.settings) {
+            ui.label(
+                RichText::new(tr(
+                    "Si tu désinstalles Zogmate, Windows efface ton compte sans prévenir. \
+                     Exporte-le avant.",
+                ))
+                .color(p.red),
+            );
+        }
         ui.horizontal(|ui| {
             ui.label(tr("Mot de passe"));
             ui.add(
@@ -547,5 +616,26 @@ impl App {
                  jour à son prochain lancement, si un autre a été allumé dans les deux heures.",
             )));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reminds_only_who_has_something_to_lose() {
+        let day = 24 * 3600;
+        let mut s = Settings::default();
+        assert!(!remind(&s, 100 * day));
+        s.servers = toml::from_str::<Settings>("[[servers]]\naddress = \"Copains#0123456789\"")
+            .unwrap()
+            .servers;
+        assert!(remind(&s, 100 * day));
+        s.backup_told = 100 * day;
+        assert!(!remind(&s, 129 * day));
+        assert!(remind(&s, 130 * day));
+        // Une horloge qui recule ne le répète pas.
+        assert!(!remind(&s, 99 * day));
     }
 }

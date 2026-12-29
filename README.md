@@ -564,6 +564,10 @@ code peut le lire, et il est retiré dès qu'il a servi. Sans accès à
 l'annuaire, exporte un **fichier de compte** protégé par un mot de passe et
 importe-le sur l'autre appareil.
 
+Avant de désinstaller, pense à cet export. Le désinstalleur le propose, et garde
+ton compte sur le PC sauf si tu demandes de l'effacer. Avec la version du
+Microsoft Store, Windows efface le compte sans rien demander : exporte-le avant.
+
 Les appareils appairés gardent ensuite en commun le pseudo, les favoris, les
 amis, le thème et les préférences (chiffrés avec la clé du compte). Restent
 propres à chaque appareil : micro et haut-parleurs, touche pour parler,

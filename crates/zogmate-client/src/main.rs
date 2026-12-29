@@ -248,6 +248,14 @@ fn app_icon() -> Option<egui::IconData> {
 const WINDOW_TITLE: &str = "Zogmate";
 
 fn main() -> eframe::Result {
+    // Demandé par le désinstalleur : écrire le compte dans un fichier, sans
+    // fenêtre.
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == account_ui::EXPORT_ARG) {
+        let done = args.next().is_some_and(|p| account_ui::export_to(p.into()));
+        std::process::exit(i32::from(!done));
+    }
+
     // Lien d'invitation (zogmate://hôte:port) ou lien vers un message.
     let invite = std::env::args()
         .nth(1)
@@ -2931,6 +2939,7 @@ impl eframe::App for App {
         }
         self.chat_tick();
         self.account_tick(ctx);
+        self.backup_tick(ctx);
         self.update_tick(ctx);
         self.ui_resume_banner(ctx);
         self.load_icons(ctx);

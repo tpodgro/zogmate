@@ -288,6 +288,8 @@ pub static EN: &[(&str, &str)] = &[
     ("8 caractères au moins", "At least 8 characters"),
     ("Compte exporté. Garde ce fichier et son mot de passe en lieu sûr.", "Account exported. Keep this file and its password somewhere safe."),
     ("Compte Zogmate", "Zogmate account"),
+    ("Désinstaller Zogmate effacerait ton compte. Clique pour le sauvegarder.", "Uninstalling Zogmate would erase your account. Click to back it up."),
+    ("Si tu désinstalles Zogmate, Windows efface ton compte sans prévenir. Exporte-le avant.", "If you uninstall Zogmate, Windows erases your account without warning. Export it first."),
     ("Synchronisation", "Sync"),
     ("Garder mes appareils synchronisés", "Keep my devices in sync"),
     ("Favoris, amis et préférences suivent d'un appareil à l'autre. Les réglages propres à chaque appareil (micro, haut-parleurs, touche pour parler) restent séparés.", "Favorites, friends and preferences follow you from one device to another. Settings specific to each device (microphone, speakers, push-to-talk key) stay separate."),
