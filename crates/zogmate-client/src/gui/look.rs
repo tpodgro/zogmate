@@ -597,47 +597,39 @@ impl Sieve {
     }
 }
 
-/// Les raretés à montrer : toutes, ou une seule. Un clic sur celle qui est choisie
-/// les remontre toutes.
-fn rarities(ui: &mut egui::Ui, now: &mut Option<u8>) {
-    let p = pal();
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-        let levels = (0..).map_while(|n| slots::rarity(n).map(|(name, ink)| (Some(n), name, ink)));
-        for (level, name, ink) in std::iter::once((None, "Toutes", "")).chain(levels) {
-            let on = *now == level;
-            let name = tr(name);
-            let text = if on { p.strong } else { p.text };
-            let font = egui::FontId::proportional(14.0);
-            let text = (ui.painter()).layout_no_wrap(name.into(), font, text);
-            // Un point de la couleur de cette rareté, devant son nom.
-            let dot = Color32::from_hex(ink).ok();
-            let lead = if dot.is_some() { 16.0 } else { 0.0 };
-            let size = egui::vec2(text.size().x + lead + 26.0, 32.0);
-            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
-            let fill = if on || r.hovered() { p.hover } else { p.raised };
-            ui.painter().rect_filled(rect, 16.0, fill);
-            if on || r.has_focus() {
-                let line = if on { p.strong } else { p.accent };
-                let line = egui::Stroke::new(2.0_f32, line);
-                (ui.painter()).rect_stroke(rect, 16.0, line, egui::StrokeKind::Inside);
-            }
-            if let Some(dot) = dot {
-                let at = rect.left_center() + egui::vec2(18.0, 0.0);
-                ui.painter().circle_filled(at, 5.0, dot);
-            }
-            let at = egui::pos2(
-                rect.left() + 13.0 + lead,
-                rect.center().y - text.size().y / 2.0,
-            );
-            ui.painter().galley(at, text, p.text);
-            r.widget_info(|| {
-                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, name)
+/// Largeur du menu des raretés.
+const RARITIES: f32 = 172.0;
+
+/// Le menu des raretés : toutes, ou une seule. Il ne ressemble pas aux familles, juste
+/// en dessous : on ne les confond pas. `on` : la page ouverte a des raretés.
+fn rarities(ui: &mut egui::Ui, now: &mut Option<u8>, on: bool) {
+    let p = theme::pal();
+    let all = tr("Toutes les raretés");
+    // Le nom d'une rareté a sa couleur, comme sous les objets.
+    let named = |level: Option<u8>| {
+        let rare = level.and_then(slots::rarity);
+        let (name, ink) = rare.map_or((all, p.text), |(name, ink)| {
+            let ink = Color32::from_hex(ink).unwrap_or(p.text);
+            let ink = theme::mix(ink, p.strong, if p.dark { 0.15 } else { 0.4 });
+            (tr(name), ink)
+        });
+        RichText::new(name).size(14.0).color(ink)
+    };
+    let shown = now.filter(|_| on);
+    ui.add_enabled_ui(on, |ui| {
+        let menu = egui::ComboBox::from_id_salt("atelier-rarete")
+            .width(RARITIES)
+            .height(320.0)
+            .selected_text(named(shown))
+            .show_ui(ui, |ui| {
+                let levels = (0..).take_while(|n| slots::rarity(*n).is_some());
+                for level in std::iter::once(None).chain(levels.map(Some)) {
+                    ui.selectable_value(now, level, named(level));
+                }
             });
-            if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                *now = level.filter(|_| !on);
-            }
-        }
+        let said = shown.and_then(slots::rarity).map_or(all, |(n, _)| tr(n));
+        (menu.response)
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, on, said));
     });
 }
 
@@ -1298,17 +1290,30 @@ impl App {
         let mut page = ui.data(|d| d.get_temp(id)).unwrap_or(0_usize);
         let sought = &mut self.profile.sought;
         let hint = tr("Chercher un objet");
-        let field = emoji::search_field(ui, &mut sought.query, hint);
-        field.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, hint));
-        // Échap vide d'abord la recherche ; les réglages se ferment au suivant.
-        if field.lost_focus()
-            && !sought.query.is_empty()
-            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-        {
-            sought.query.clear();
-        }
+        // Les packs et les mèches n'ont pas de rareté.
+        let ranks = |page: usize, words: &[String]| {
+            !words.is_empty() || matches!(PAGES.get(page), Some((Page::Slot(_), _)))
+        };
+        let mut words = Vec::new();
+        ui.horizontal_top(|ui| {
+            let room = ui.available_width() - RARITIES - ui.spacing().item_spacing.x;
+            let field = ui.scope(|ui| {
+                ui.set_max_width(room.max(120.0));
+                emoji::search_field(ui, &mut sought.query, hint)
+            });
+            let field = field.inner;
+            field.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, hint));
+            // Échap vide d'abord la recherche ; les réglages se ferment au suivant.
+            if field.lost_focus()
+                && !sought.query.is_empty()
+                && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+            {
+                sought.query.clear();
+            }
+            words = finder::wanted(&sought.query);
+            rarities(ui, &mut sought.rarity, ranks(page, &words));
+        });
         ui.add_space(4.0);
-        let mut words = finder::wanted(&sought.query);
         ui.horizontal_wrapped(|ui| {
             for (i, (_, name)) in PAGES.iter().enumerate() {
                 let label = tr(name);
@@ -1328,13 +1333,8 @@ impl App {
         });
         ui.add_space(4.0);
         let page = page.min(PAGES.len() - 1);
-        // Les packs et les mèches n'ont pas de rareté.
         let searching = !words.is_empty();
-        let ranked = searching || matches!(PAGES[page].0, Page::Slot(_));
-        if ranked {
-            rarities(ui, &mut sought.rarity);
-            ui.add_space(6.0);
-        }
+        let ranked = ranks(page, &words);
         let sieve = Sieve {
             words,
             rarity: sought.rarity.filter(|_| ranked),

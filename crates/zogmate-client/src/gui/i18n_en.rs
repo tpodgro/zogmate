@@ -1177,7 +1177,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Chercher un réglage", "Search settings"),
     ("Aucun réglage trouvé. Essaie un autre mot.", "No setting found. Try another word."),
     ("Chercher un objet", "Search items"),
-    ("Toutes", "All"),
+    ("Toutes les raretés", "All rarities"),
     (
         "Aucun objet trouvé. Essaie un autre mot ou une autre rareté.",
         "No item found. Try another word or another rarity.",

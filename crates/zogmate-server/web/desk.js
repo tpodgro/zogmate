@@ -988,11 +988,11 @@ function wardrobePage(g, me, nick, color) {
     if (String(skin) !== String(cut)) side.append(deskButton(tr('Tout enlever'), '', () => choose(choice, cut)));
   }
   top.append(big, side); g.append(top);
-  const pages = WARDROBE_PAGES.filter(([id]) => id === 'meches' || S.wardrobe), tabs = el('div', 'atelier-tabs'), ranks = el('div', 'atelier-tabs ranks'), stock = el('div');
+  const pages = WARDROBE_PAGES.filter(([id]) => id === 'meches' || S.wardrobe), tabs = el('div', 'atelier-tabs'), finds = el('div', 'atelier-finds'), ranks = el('select'), stock = el('div');
   if (!pages.some(([id]) => id === wardrobeAt)) wardrobeAt = pages[0][0];
   // Chercher ne redessine que les objets : le champ garde le curseur.
-  const search = searchBox(g, tr('Chercher un objet'), () => { wardrobeQuery = search.value; fill(); });
-  search.value = wardrobeQuery; search.parentElement.classList.add('atelier-search');
+  const search = searchBox(finds, tr('Chercher un objet'), () => { wardrobeQuery = search.value; fill(); });
+  search.value = wardrobeQuery;
   // Échap vide d'abord la recherche ; la fenêtre se ferme au suivant.
   search.onkeydown = (e) => { if (e.key === 'Escape' && search.value) { e.preventDefault(); e.stopPropagation(); search.value = wardrobeQuery = ''; fill(); } };
   for (const [id, name] of pages) {
@@ -1001,19 +1001,20 @@ function wardrobePage(g, me, nick, color) {
     b.onclick = () => { wardrobeAt = id; search.value = wardrobeQuery = ''; fill(); };
     tabs.append(b);
   }
-  ranks.setAttribute('role', 'group'); ranks.setAttribute('aria-label', tr('Rareté'));
+  // Un menu, pour ne pas confondre les raretés avec les familles.
+  ranks.setAttribute('aria-label', tr('Rareté'));
   // Ici, on ne voit que ce qu'on peut porter : pas de rareté sans objet à montrer.
   const levels = new Set(SLOTS.filter((slot) => slot !== 'meches' && slot !== 'coupe').flatMap((slot) => WARDROBE.niveaux[slot].filter((_, i) => offered(slot, i + 1))));
   if (!levels.has(wardrobeRarity)) wardrobeRarity = null;
-  [['Toutes'], ...WARDROBE.raretes].forEach(([name, ink], i) => {
-    const level = i ? i - 1 : null; if (i && !levels.has(level)) return;
-    const b = el('button', '', tr(name)); b.type = 'button'; b.dataset.level = String(level);
-    if (ink) { const dot = el('i'); dot.style.background = ink; b.prepend(dot); }
-    // Un clic sur celle qui est choisie les remontre toutes.
-    b.onclick = () => { wardrobeRarity = wardrobeRarity === level ? null : level; fill(); };
-    ranks.append(b);
+  ranks.append(new Option(tr('Toutes les raretés'), ''));
+  ranks.options[0].style.setProperty('--rare', 'var(--strong)');
+  WARDROBE.raretes.forEach(([name, ink], level) => {
+    if (!levels.has(level)) return;
+    const option = new Option(tr(name), level); option.style.setProperty('--rare', ink); ranks.append(option);
   });
-  g.append(tabs, ranks, stock);
+  ranks.onchange = () => { wardrobeRarity = ranks.value === '' ? null : +ranks.value; fill(); };
+  if (levels.size > 1) finds.append(ranks);
+  g.append(finds, tabs, stock);
   let list, wanted = [], rarity = null, family = '', titled = false;
   // Un objet se trouve par son nom, sa famille ou sa rareté.
   const kept = (name, level) => (rarity === null || rarity === level) && allWithin(wanted, searchWords([name, family, WARDROBE.raretes[level]?.[0] || ''].map((text) => text && tr(text)).join(' ')));
@@ -1063,11 +1064,10 @@ function wardrobePage(g, me, nick, color) {
   function fill() {
     wanted = wantedWords(wardrobeQuery);
     // Les packs et les mèches n'ont pas de rareté.
-    ranks.hidden = levels.size < 2 || (!wanted.length && ['packs', 'meches'].includes(wardrobeAt));
-    rarity = ranks.hidden ? null : wardrobeRarity;
-    const mark = (b, on) => { b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); };
-    for (const b of tabs.children) mark(b, !wanted.length && b.dataset.page === wardrobeAt);
-    for (const b of ranks.children) mark(b, b.dataset.level === String(rarity));
+    ranks.disabled = !wanted.length && ['packs', 'meches'].includes(wardrobeAt);
+    rarity = ranks.disabled ? null : wardrobeRarity;
+    ranks.value = rarity ?? ''; ranks.style.setProperty('--rare', WARDROBE.raretes[rarity]?.[1] || 'var(--strong)');
+    for (const b of tabs.children) { const on = !wanted.length && b.dataset.page === wardrobeAt; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     stock.replaceChildren();
     for (const [id, name] of pages) if (wanted.length || id === wardrobeAt) { family = name; titled = false; page(id); }
     if (!stock.querySelector('.shapes > button')) deskNote(stock, tr('Aucun objet trouvé. Essaie un autre mot ou une autre rareté.'));

@@ -1122,7 +1122,7 @@ const EN = new Map([
   ["Chercher un réglage", "Search settings"],
   ["Aucun réglage trouvé. Essaie un autre mot.", "No setting found. Try another word."],
   ["Chercher un objet", "Search items"],
-  ["Toutes", "All"],
+  ["Toutes les raretés", "All rarities"],
   ["Rareté", "Rarity"],
   ["Aucun objet trouvé. Essaie un autre mot ou une autre rareté.", "No item found. Try another word or another rarity."],
   ["Personne à ajouter parmi les connectés et tes amis.", "Nobody to add among online people and your friends."],
