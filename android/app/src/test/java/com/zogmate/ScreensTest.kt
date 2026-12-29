@@ -842,4 +842,25 @@ class ScreensTest {
         assertEquals(listOf(201L), engine.sent("KeepPrivate").last().jsonObject["forget"]!!.jsonArray.map { it.jsonPrimitive.long })
         assertEquals(emptyList<Any>(), engine.sent("DeleteMessage"))
     }
+
+    @Test
+    fun clip() {
+        show()
+        rule.runOnIdle { store.party(); store.look(5) }
+        settle()
+        rule.onNodeWithContentDescription("Garder un clip").performClick()
+        settle()
+        picture("128-clip")
+        rule.onNodeWithText("30 s gardées").assertExists()
+        tap("Garder ce moment")
+        settle()
+        val asked = engine.asked.toList().last { it.first == "clip_save" }.second.jsonObject
+        assertEquals("44.5" to "74.5", asked["from"].text() to asked["to"].text())
+        picture("129-clip-pret")
+        rule.onNodeWithText("Ton clip est prêt").assertExists()
+        tap("Envoyer dans Salon")
+        settle()
+        assertEquals(1, engine.asked.toList().count { it.first == "send_file" })
+        assertEquals("clip_close", engine.asked.toList().last { it.first.startsWith("clip") }.first)
+    }
 }

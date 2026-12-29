@@ -210,6 +210,20 @@ fn two_phones_meet_write_and_hear_each_other() {
     // Max voit ce qu'il montre.
     let mine = max.picture(0, false, 0, &mut image);
     assert!(mine.is_some_and(|(size, _)| size[0] >= 160));
+    // Un clip : tout ce qui est passé, puis le moment choisi.
+    std::thread::sleep(Duration::from_millis(1500));
+    let film = std::env::temp_dir().join(format!("zogmate-clip-{}.mp4", std::process::id()));
+    let whole = lea
+        .call("clip_open", json!({ "client": max_id, "path": film }))
+        .unwrap();
+    assert!(whole.as_f64().unwrap() > 1.0, "{whole}");
+    assert_eq!(&std::fs::read(&film).unwrap()[4..8], b"ftyp");
+    let part = json!({ "from": 0.2, "to": 1.0, "path": film });
+    lea.call("clip_save", part.clone()).unwrap();
+    assert_eq!(&std::fs::read(&film).unwrap()[4..8], b"ftyp");
+    lea.call("clip_close", json!({})).unwrap();
+    assert!(lea.call("clip_save", part).is_err());
+    let _ = std::fs::remove_file(film);
     lea.call("unwatch", json!({ "client": max_id })).unwrap();
     max.call("stop_share", json!({})).unwrap();
     max_sees.wait("partage fini", |e| {

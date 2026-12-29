@@ -113,17 +113,27 @@ object Jukebox {
         at = ms
     }
 
+    private var part: LongRange? = null
+
+    /** Ne lit plus que ce passage, en boucle. */
+    fun within(range: LongRange) {
+        part = range
+        player?.run { seekTo(range.first); play() }
+    }
+
     fun show(view: TextureView) { player?.setVideoTextureView(view) }
 
     fun tick() {
         val p = player ?: return
         at = p.currentPosition
         length = p.duration.coerceAtLeast(0)
+        part?.let { if (at >= it.last || ended) { p.seekTo(it.first); p.play() } }
     }
 
     fun stop() {
         player?.release()
         player = null
+        part = null
         id = null
         playing = false
         ended = false
@@ -134,10 +144,10 @@ object Jukebox {
     }
 }
 
-private fun clock(ms: Long): String = (ms / 1000).let { "${it / 60}:${"%02d".format(it % 60)}" }
+fun minutes(ms: Long): String = (ms / 1000).let { "${it / 60}:${"%02d".format(it % 60)}" }
 
 @Composable
-private fun Ticking() {
+fun Ticking() {
     LaunchedEffect(Jukebox.playing) {
         while (Jukebox.playing) {
             Jukebox.tick()
@@ -180,7 +190,7 @@ fun SoundBox(state: State, f: FileInfo) {
                     when {
                         moving != null -> "${moving.done * 100 / moving.total.coerceAtLeast(1)} %"
                         mine && Jukebox.broken -> tr("Ce téléphone ne sait pas lire ce fichier.")
-                        mine && Jukebox.length > 0 -> "${clock(Jukebox.at)} / ${clock(Jukebox.length)}"
+                        mine && Jukebox.length > 0 -> "${minutes(Jukebox.at)} / ${minutes(Jukebox.length)}"
                         else -> size(f.size)
                     },
                     style = Type.tiny,
@@ -266,7 +276,7 @@ private fun Cinema(f: FileInfo, file: File, close: () -> Unit) {
                 ) {
                     RoundButton(if (Jukebox.playing) Icon.Pause else Icon.Play, if (Jukebox.playing) tr("Mettre en pause") else tr("Lire"), Jukebox::toggle, tint = Color.White)
                     Seeker(Modifier.weight(1f))
-                    Txt("${clock(Jukebox.at)} / ${clock(Jukebox.length)}", Modifier.padding(end = 12.dp), Type.tiny, Color.White)
+                    Txt("${minutes(Jukebox.at)} / ${minutes(Jukebox.length)}", Modifier.padding(end = 12.dp), Type.tiny, Color.White)
                 }
             }
         }

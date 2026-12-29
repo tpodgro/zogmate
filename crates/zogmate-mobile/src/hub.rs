@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use zogmate_client::account::{self, Bundle};
 use zogmate_client::announcer::Announcer;
 use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
+use zogmate_client::clip::Cut;
 use zogmate_client::courier::{self, Courier, Desk};
 use zogmate_client::giphy;
 use zogmate_client::net;
@@ -46,6 +47,8 @@ pub struct Hub {
     purse: Purse,
     /// Numéro de la connexion en cours : ce que dit encore la précédente est à jeter.
     link: AtomicU64,
+    /// Les derniers instants d'un partage, où l'on choisit un clip.
+    cut: Mutex<Option<Cut>>,
     /// Dernier état des voix annoncé.
     voices: Mutex<Value>,
 }
@@ -277,6 +280,7 @@ impl Hub {
             session: Mutex::default(),
             courier: Mutex::default(),
             link: AtomicU64::new(0),
+            cut: Mutex::default(),
             voices: Mutex::default(),
         });
         let me = Arc::downgrade(&hub);
@@ -505,6 +509,28 @@ impl Hub {
                         .collect();
                     self.controls.set_beds(&beds);
                 }
+            }
+            // Tout ce qu'on peut reprendre d'un partage, dans une vidéo à parcourir.
+            // Son direct se tait pendant qu'on choisit.
+            "clip_open" => {
+                let client = read(args["client"].clone())?;
+                let cut = self.controls.clips.cut(client)?;
+                cut.save(field(&args, "path")?.as_ref())?;
+                let long = cut.seconds();
+                self.controls.clips.hush(Some(client));
+                *lock(&self.cut) = Some(cut);
+                return Ok(json!(long));
+            }
+            "clip_save" => {
+                let (from, to) = (args["from"].as_f64(), args["to"].as_f64());
+                let part = (lock(&self.cut).as_ref())
+                    .context("ce partage est terminé")?
+                    .trim(from.unwrap_or(0.0), to.unwrap_or(f64::MAX));
+                part.save(field(&args, "path")?.as_ref())?;
+            }
+            "clip_close" => {
+                self.controls.clips.hush(None);
+                *lock(&self.cut) = None;
             }
             // Rien : il n'y a pas de clé pour chercher.
             "gifs" => {

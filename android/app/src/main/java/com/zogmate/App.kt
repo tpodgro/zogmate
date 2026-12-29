@@ -29,6 +29,8 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Là où le cœur range ce qui ne dure pas.
+        runCatching { android.system.Os.setenv("TMPDIR", cacheDir.path, true) }
         app = this
         Local.open(this)
         sound = Sound(this)

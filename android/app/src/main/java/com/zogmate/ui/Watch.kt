@@ -179,6 +179,7 @@ fun WatchScreen(state: State, voices: Voices, s: Server, p: Person) {
     var wide by rememberSaveable { mutableStateOf(false) }
     var volume by remember { mutableStateOf(false) }
     var public by remember { mutableStateOf(false) }
+    var clip by remember { mutableStateOf(false) }
     var hideCamera by rememberSaveable(p.id) { mutableStateOf(false) }
     var face by remember(p.id) { mutableStateOf(false) }
     var image by remember(p.id) { mutableStateOf("") }
@@ -271,11 +272,13 @@ fun WatchScreen(state: State, voices: Voices, s: Server, p: Person) {
                         { store.cutSound() }, size = 56.dp,
                         back = if (state.soundCut) pal.redSolid else Color(0x99303038), tint = if (state.soundCut) pal.red else Color.White,
                     )
+                    RoundButton(Icon.Movie, tr("Garder un clip"), { clip = true }, size = 56.dp, back = Color(0x99303038), tint = Color.White)
                     RoundButton(Icon.Volume, tr("Volume du partage"), { volume = true }, size = 56.dp, back = Color(0x99303038), tint = Color.White)
                 }
             }
         }
     }
+    if (clip) ClipMaker(state, s, p) { clip = false }
     if (volume) Sheet({ volume = false }) {
         SheetTitle(tr("Volume du partage"), if (around.isEmpty()) tr("Le son de ce que montre {}. Sa voix se règle à part.", p.nickname) else tr("Le son de ce qu'on te montre. Les voix se règlent à part."))
         for (o in listOf(p) + around) {

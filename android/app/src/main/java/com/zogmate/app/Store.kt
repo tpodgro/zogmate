@@ -1110,6 +1110,21 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         }
     }
 
+    // --- Clips --------------------------------------------------------------------------------
+
+    /** Écrit dans une vidéo tout ce qu'on peut reprendre de ce partage. Rend sa durée, en secondes. */
+    suspend fun clipOpen(sharer: Long, path: String): Double? =
+        (ask("clip_open") { put("client", sharer); put("path", path) } as? JsonPrimitive)?.content?.toDoubleOrNull()
+
+    suspend fun clipSave(from: Double, to: Double, path: String): Boolean {
+        ask("clip_save") { put("from", from); put("to", to); put("path", path) } ?: return false
+        patch { put("clip_seconds", (to - from).toInt().coerceAtLeast(1)) }
+        purse.did("clip")
+        return true
+    }
+
+    fun clipClose() = tell("clip_close")
+
     // --- Messages privés gardés ---------------------------------------------------------------
 
     private fun drop(ids: Set<Long>) {

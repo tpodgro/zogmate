@@ -82,6 +82,7 @@ data class Account(
     /** Mon partage : gardé pour mon canal, emportant ses voix, et la mienne même micro coupé. */
     @SerialName("share_to_channel") val shareToChannel: Boolean = false,
     @SerialName("share_voices") val shareVoices: Boolean = true,
+    @SerialName("clip_seconds") val clipSeconds: Int = 30,
     @SerialName("giphy_key") val giphyKey: String? = null,
     @SerialName("stream_voice") val streamVoice: Boolean = true,
     @SerialName("poke_limit") val pokeLimit: Int? = null,
