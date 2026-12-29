@@ -1,5 +1,9 @@
 package com.zogmate.scene
 
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import com.zogmate.flame.P
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
@@ -148,4 +152,24 @@ class Startle(val style: Int = 0, val a: Double = 0.0) {
             return if (a >= 1) null else Startle(style, a.coerceAtLeast(0.0)).move()
         }
     }
+}
+
+private val BOLT = listOf(P(0.22, -2.4), P(-0.06, -1.95), P(0.16, -1.85), P(-0.12, -1.4), P(0.1, -1.3), P(0.0, -0.82))
+
+/** La foudre, pendant qu'elle tombe. */
+fun drawBolt(c: Canvas, fill: Paint, x: Float, y: Float, size: Double, force: Double) {
+    val path = Path()
+    for ((i, p) in BOLT.withIndex()) {
+        val px = (x + p.x * size).toFloat()
+        val py = (y + p.y * size).toFloat()
+        if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+    }
+    fill.style = Paint.Style.STROKE
+    for ((wide, color, part) in listOf(Triple(0.13, 0xffffd166, 0.35), Triple(0.05, 0xfffff6d6, 1.0))) {
+        fill.color = color.toInt()
+        fill.alpha = (255 * force * part).toInt()
+        fill.strokeWidth = (wide * size).toFloat()
+        c.drawPath(path, fill)
+    }
+    fill.style = Paint.Style.FILL
 }

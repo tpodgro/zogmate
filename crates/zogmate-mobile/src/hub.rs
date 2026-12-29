@@ -2,6 +2,7 @@
 
 use crate::account::Account;
 use crate::calls::{self, Lounge};
+use crate::purse::{self, Purse};
 use crate::text;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
@@ -11,7 +12,8 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use zogmate_client::account::{self, Bundle};
-use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
+use zogmate_client::announcer::Announcer;
+use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::courier::{self, Courier, Desk};
 use zogmate_client::net;
 use zogmate_client::screen::{ShareOptions, Source};
@@ -40,6 +42,7 @@ pub struct Hub {
     session: Mutex<Option<Session>>,
     courier: Mutex<Option<Courier>>,
     lounge: Lounge,
+    purse: Purse,
     /// Numéro de la connexion en cours : ce que dit encore la précédente est à jeter.
     link: AtomicU64,
     /// Dernier état des voix annoncé.
@@ -263,6 +266,7 @@ impl Hub {
         let hub = Arc::new(Self {
             account: Mutex::new(Account::load(&home)),
             lounge: Lounge::new(home.clone(), tell),
+            purse: Purse::new(home.clone(), host.clone()),
             home,
             host,
             controls,
@@ -497,6 +501,18 @@ impl Hub {
                         .filter_map(|(n, v)| Some((effect(kind, n)?, v.as_f64()? as f32)))
                         .collect();
                     self.controls.set_beds(&beds);
+                }
+            }
+            "sparks_catalogue" => return Ok(purse::catalogue()),
+            "sparks" => self.purse.ask(read(args)?)?,
+            "sparks_follow" => self.purse.follow(args["on"].as_bool() == Some(true)),
+            "sparks_check" => return Ok(json!(purse::check(read(args)?))),
+            "try_voice" => {
+                let english = args["english"].as_bool() == Some(true);
+                let volume = args["volume"].as_f64().unwrap_or(1.0) as f32;
+                let voice = Announcer::load(&field(&args, "voice")?, english);
+                if let Some(phrase) = voice.and_then(|v| v.phrase(Sound::Join)) {
+                    audio::play_standalone(None, phrase, volume);
                 }
             }
             "friend_reply" => {

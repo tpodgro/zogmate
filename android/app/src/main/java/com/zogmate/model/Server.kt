@@ -64,6 +64,11 @@ data class Server(
     val looks: Map<String, Look> = emptyMap(),
     val shapes: Map<String, Int> = emptyMap(),
     val skins: Map<String, List<Int>> = emptyMap(),
+    /** Les tenues telles qu'elles ont été envoyées, et ce que chacun prouve avoir débloqué. */
+    val sent: Map<String, List<Int>> = emptyMap(),
+    val proofs: Map<String, Proven> = emptyMap(),
+    /** Qui regarde chaque partage. */
+    val viewers: Map<Long, List<Long>> = emptyMap(),
     /** Le serveur a fini de se décrire : je peux me présenter. */
     val described: Boolean = false,
     val chats: Map<String, List<Line>> = emptyMap(),

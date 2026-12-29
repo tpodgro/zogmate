@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -49,6 +50,9 @@ import com.zogmate.app.Account
 import com.zogmate.app.Local
 import com.zogmate.app.QUIET
 import com.zogmate.app.State
+import com.zogmate.app.balance
+import com.zogmate.app.veiled
+import com.zogmate.game.amount
 import com.zogmate.core.json
 import com.zogmate.flame.Closet
 import com.zogmate.flame.FACE_NAMES
@@ -67,7 +71,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 
-private enum class Page { Look, Voice, Alerts, App, Devices, About }
+private enum class Page { Look, Sparks, Feedback, Voice, Alerts, App, Devices, About }
 
 @Composable
 fun myColor(a: Account) = flameColor(a.nickname, a.look.takeIf { a.lookSet })
@@ -78,7 +82,9 @@ fun MePage(state: State) {
     BackHandler(page != null) { page = null }
     when (page) {
         null -> Menu(state) { page = it }
-        Page.Look -> SubPage(tr("Ta flamme"), { page = null }) { Appearance(state) }
+        Page.Look -> WardrobePage(state, "couleur") { page = null }
+        Page.Sparks -> SubPage("Sparks", { page = null }) { SparksPage(state) }
+        Page.Feedback -> SubPage(tr("Donner ton avis"), { page = null }) { FeedbackPage(state) }
         Page.Voice -> SubPage(tr("Voix"), { page = null }) { VoiceSettings(state) }
         Page.Alerts -> SubPage(tr("Sons et notifications"), { page = null }) { AlertSettings(state) }
         Page.App -> SubPage(tr("Application"), { page = null }) { AppSettings(state) }
@@ -101,17 +107,27 @@ private fun Menu(state: State, go: (Page) -> Unit) {
             }
             Txt(a.nickname, Modifier.padding(top = 6.dp).semantics { heading() }, Type.title, readable(myColor(a), pal.light))
             Dim("#${state.me.tag}")
+            Row(
+                Modifier.padding(top = 10.dp).clip(Pill).background(pal.panel).clickable(onClickLabel = tr("Voir tes Sparks")) { go(Page.Sparks) }.heightIn(min = 44.dp).padding(horizontal = 16.dp),
+                Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+            ) {
+                Coin(24.dp)
+                Txt(state.balance?.takeIf { !state.veiled }?.let { tr("{} Sparks", amount(it.toLong())) } ?: "Sparks", style = Type.label, color = pal.strong)
+            }
         }
         Section(tr("Profil")) {
             Item(tr("Pseudo"), sub = a.nickname, icon = Icon.Person, onClick = { naming = true })
             Item(tr("À propos de toi"), sub = a.about.ifEmpty { tr("Quelques mots que les autres verront") }, icon = Icon.Info, onClick = { telling = true })
             Item(tr("Ta flamme"), sub = tr("Couleur, silhouette, visage et tenue"), icon = Icon.Palette, onClick = { go(Page.Look) })
+            Item("Sparks", sub = tr("Ta saison, tes défis et ce qui en rapporte"), icon = Icon.Diamond, onClick = { go(Page.Sparks) })
         }
+        Seniority(state)
         Section(tr("Réglages")) {
             Item(tr("Voix"), sub = tr("Micro, bruit de fond, volume"), icon = Icon.Mic, onClick = { go(Page.Voice) })
             Item(tr("Sons et notifications"), icon = Icon.Volume, onClick = { go(Page.Alerts) })
             Item(tr("Application"), sub = tr("Thème, langue, batterie"), icon = Icon.Settings, onClick = { go(Page.App) })
             Item(tr("Mes appareils"), sub = tr("Le même compte sur ton PC et ton téléphone"), icon = Icon.Devices, onClick = { go(Page.Devices) })
+            Item(tr("Donner ton avis"), sub = tr("Une idée, un problème : dis-le au créateur de Zogmate"), icon = Icon.Megaphone, onClick = { go(Page.Feedback) })
             Item(tr("À propos"), sub = "Zogmate ${state.me.version}", icon = Icon.Verified, onClick = { go(Page.About) })
         }
         if (hands.battery != null) Section(tr("Pour ne rien rater")) {
@@ -136,101 +152,6 @@ private fun SubPage(title: String, back: () -> Unit, content: @Composable Column
         Txt(title, Modifier.padding(start = 4.dp).semantics { heading() }, Type.head, pal.strong)
     }
     Column(Modifier.weight(1f).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 6.dp), content = content)
-}
-
-// --- Apparence -----------------------------------------------------------------------------------------
-
-private val COLORS = listOf(
-    0xff502b, 0xff8a3d, 0xe8b04a, 0xd6d34a, 0x8bc75a, 0x3ecf7a, 0x6db3a4, 0x45b8d6, 0x5a8dee, 0x8fa3d9, 0x9a7bea, 0xc86bd8,
-    0xd98fa6, 0xf0607f, 0xb5835a, 0xb9bcc7,
-)
-
-@Composable
-private fun slotName(slot: String) = when (slot) {
-    "yeux" -> tr("Yeux")
-    "bouche" -> tr("Bouche")
-    "lunettes" -> tr("Lunettes")
-    "tete" -> tr("Tête")
-    "parure" -> tr("Parure")
-    "outil" -> tr("Objet")
-    "meches" -> tr("Mèches")
-    "matiere" -> tr("Matière")
-    "barbe" -> tr("Barbe")
-    else -> tr("Coupe")
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun Appearance(state: State) {
-    val store = LocalStore.current
-    val a = state.account
-    val key = state.me.identity.ifEmpty { a.nickname }
-    val color = myColor(a)
-    val shape = a.shape and 15
-    val face = a.shape shr 4
-    val closet = Closet.wardrobe
-    var slot by rememberSaveable { mutableStateOf("yeux") }
-    Box(Modifier.fillMaxWidth().clip(Big).background(pal.panel).padding(12.dp), Alignment.Center) {
-        FlameView(key, color, 170.dp, shape = a.shape, skin = a.skin)
-    }
-    Spacer(Modifier.height(14.dp))
-    Section(tr("Couleur")) {
-        FlowRow(Modifier.padding(8.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-            COLORS.forEach { c ->
-                val on = a.lookSet && (a.look.badge ?: a.look.name) == c
-                Box(
-                    Modifier.size(48.dp).clip(Pill).background(if (on) pal.on else Color.Transparent).selectable(on) { store.look(Look(name = c, badge = c, mark = a.look.mark)) }
-                        .semantics { contentDescription = "#%06x".format(c) }.padding(4.dp).clip(Pill).background(pal.panel).padding(3.dp).clip(Pill)
-                        .background(Color(0xff000000 or c.toLong())),
-                )
-            }
-        }
-    }
-    Section(tr("Silhouette")) {
-        Shelf((0..SHAPE_NAMES.size).toList(), shape, { if (it == 0) tr("Au hasard") else tr(SHAPE_NAMES[it - 1]) }, { store.shape(it or (face shl 4)) }) {
-            FlameView(key, color, 72.dp, shape = it or (face shl 4))
-        }
-    }
-    Section(tr("Visage")) {
-        Shelf((0..FACE_NAMES.size).toList(), face, { if (it == 0) tr("Au hasard") else tr(FACE_NAMES[it - 1]) }, { store.shape(shape or (it shl 4)) }) {
-            FlameView(key, color, 72.dp, shape = shape or (it shl 4))
-        }
-    }
-    if (closet != null) Section(tr("Tenue")) {
-        LazyRow(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(SLOTS.size, { SLOTS[it] }) { i ->
-                val on = SLOTS[i] == slot
-                Box(Modifier.clip(Pill).background(if (on) pal.on else pal.raised).selectable(on) { slot = SLOTS[i] }.padding(horizontal = 16.dp, vertical = 11.dp)) {
-                    Txt(slotName(SLOTS[i]), style = Type.tinyBold, color = if (on) pal.onInk else pal.text)
-                }
-            }
-        }
-        val at = SLOTS.indexOf(slot)
-        val worn = a.skin.getOrNull(at) ?: 0
-        // Les objets gratuits, et ceux déjà portés depuis le PC.
-        val all = remember(slot, worn, closet) { listOf(0) + (1..closet.count(slot)).filter { closet.level(slot, it) == 0 || it == worn } }
-        fun with(n: Int) = (a.skin + List((at + 1 - a.skin.size).coerceAtLeast(0)) { 0 }).toMutableList().also { it[at] = n }
-        Shelf(all, worn, { if (it == 0) tr("Rien") else "" }, { store.skin(with(it)) }) { FlameView(key, color, 84.dp, shape = a.shape, skin = with(it)) }
-        Dim(tr("Les objets gagnés avec des Sparks se choisissent sur ton PC et se portent ici aussi."), Modifier.padding(10.dp))
-    }
-}
-
-@Composable
-private fun <T> Shelf(all: List<T>, chosen: T, name: (T) -> String, pick: (T) -> Unit, draw: @Composable (T) -> Unit) {
-    LazyRow(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(all.size) { i ->
-            val v = all[i]
-            val on = v == chosen
-            Column(
-                Modifier.clip(Round).background(if (on) pal.hover else pal.field).selectable(on) { pick(v) }.padding(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                draw(v)
-                val n = name(v)
-                if (n.isNotEmpty()) Txt(n, Modifier.padding(top = 4.dp), Type.tinyBold, if (on) pal.strong else pal.dim, lines = 1)
-            }
-        }
-    }
 }
 
 // --- Voix --------------------------------------------------------------------------------------------------
@@ -288,6 +209,8 @@ private fun AlertSettings(state: State) {
     val store = LocalStore.current
     val a = state.account
     val prefs by Local.prefs.collectAsState()
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) VoicesSheet(state) { choosing = false }
     Section(tr("Notifications")) {
         val kinds = listOf(
             "private" to tr("Messages privés"), "mention" to tr("Quand on te tague"), "message" to tr("Messages de ton canal"),
@@ -304,6 +227,7 @@ private fun AlertSettings(state: State) {
         var volume by remember(a.soundVolume) { mutableFloatStateOf(a.soundVolume) }
         if (a.sounds) Gauge(tr("Volume des sons"), volume, 0f..1.5f, "${(volume * 100).toInt()} %", done = { store.patch { put("sound_volume", volume) } }) { volume = it }
         if (a.sounds) Toggle(tr("Une voix lit les annonces"), a.soundVoice, tr("« Untel a rejoint le canal » au lieu d'un son."), Icon.Megaphone) { store.patch { put("sound_voice", it) } }
+        if (a.sounds && a.soundVoice) Item(tr("La voix des annonces"), sub = voiceChosen(state), icon = Icon.Whisper, onClick = { choosing = true })
         Toggle(tr("Silence quand ton son est coupé"), a.quietDeaf, icon = Icon.HeadsetOff) { store.patch { put("quiet_deaf", it) } }
     }
     Section(tr("Pokes")) {

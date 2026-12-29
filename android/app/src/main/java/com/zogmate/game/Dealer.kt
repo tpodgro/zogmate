@@ -300,6 +300,7 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
             if (!turn && table.stage != Stage.Waiting) store.quietGame()
         } else alert(news.first, news.second)
         tellRecess(table)
+        store.purse.tick()
         if (ticking?.isActive != true) ticking = store.scope.launch {
             while (play.table != null) {
                 tick()

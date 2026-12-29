@@ -530,13 +530,13 @@ fun Parlor(state: State, p: Play, t: Table, v: PokerView) {
                 if (throws) detectTapGestures { o -> aim = t.targets().find { i -> spots.all[i]?.let { hypot(it.x - o.x, it.y - o.y) < it.r } == true } }
             },
         ) { inDp { c, w, h -> painter.paint(this, c, w, h, state, p, t, v, hall, tall, clock.value, calm, levels.value, ground, light, cards, chips, foot, spots) } }
-        if (me != null) Moves(p, t, v, me, maxWidth < 780.dp)
+        if (me != null) Moves(state, p, t, v, me, maxWidth < 780.dp)
     }
     aim?.let { ReactSheet(state, p, t, it) { aim = null } }
 }
 
 @Composable
-private fun BoxScope.Moves(p: Play, t: Table, v: PokerView, me: Int, narrow: Boolean) {
+private fun BoxScope.Moves(state: State, p: Play, t: Table, v: PokerView, me: Int, narrow: Boolean) {
     val games = LocalStore.current.games
     val h = v.hands[me]
     val felt = p.felt
@@ -549,7 +549,7 @@ private fun BoxScope.Moves(p: Play, t: Table, v: PokerView, me: Int, narrow: Boo
             felt?.leaving == true -> note(tr("Tu quittes la table à la fin du coup."))
             h.status == Status.Out -> when {
                 p.coming(me) > 0 -> note(tr("Tu joues au prochain coup."))
-                p.cash || (felt?.rebuy == "Open" && t.stake > 0) -> BuyIn(p, t)
+                p.cash || (felt?.rebuy == "Open" && t.stake > 0) -> BuyIn(state, p, t)
                 felt?.rebuy == "Open" -> Button(tr("Se recaver"), { games.act("Rebuy") }, main = true)
                 else -> note(tr("Tu es éliminé. Tu peux regarder la suite."))
             }

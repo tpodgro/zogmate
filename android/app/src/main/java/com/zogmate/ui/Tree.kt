@@ -454,9 +454,7 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
     val mine = p.id == s.me
     var page by remember { mutableStateOf("") }
     when (page) {
-        "poke" -> return Prompt(tr("Poker {}", p.nickname), "", tr("Envoyer"), 200, close, tr("Son application sonne et vibre, avec ton message si tu en mets un."), empty = true, hint = tr("Message (facultatif)")) { text ->
-            store.send("Poke") { put("client", p.id); put("message", text); put("voice", state.account.pokeVoice) }
-        }
+        "poke" -> return PokeSheet(state, s, p, close)
         "kick" -> return Prompt(tr("Expulser {} ?", p.nickname), "", tr("Expulser"), 200, close, tr("Cette personne pourra revenir."), empty = true, hint = tr("Raison (facultatif)")) { why ->
             store.send("Kick") { put("client", p.id); put("reason", why) }
         }
@@ -495,6 +493,7 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
                 }
             }
         }
+        (if (mine) state.sparks.owned else s.proofs[p.identity]?.owned)?.since?.let { SeniorityLine(it, Modifier.padding(start = 8.dp, top = 10.dp)) }
         s.profiles[p.identity]?.about?.takeIf { it.isNotBlank() }?.let { Txt(it, Modifier.padding(horizontal = 8.dp, vertical = 12.dp), Type.body) }
         Spacer(Modifier.padding(top = 6.dp))
         if (mine) {

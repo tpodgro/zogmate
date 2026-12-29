@@ -5,6 +5,7 @@ import com.zogmate.model.Friend
 import com.zogmate.model.FriendAsk
 import com.zogmate.model.Invite
 import com.zogmate.model.Look
+import com.zogmate.model.Receipt
 import com.zogmate.model.Server
 import com.zogmate.model.text
 import com.zogmate.model.tr
@@ -77,6 +78,19 @@ data class Account(
     val shape: Int = 0,
     val skin: List<Int> = emptyList(),
     @SerialName("skin_set") val skinSet: Boolean = false,
+    @SerialName("poke_style") val pokeStyle: Int = 0,
+    @SerialName("share_hides_sparks") val shareHidesSparks: Boolean = false,
+    @SerialName("sparks_off") val sparksOff: Boolean = false,
+    @SerialName("sparks_erased") val sparksErased: Boolean = false,
+    @SerialName("sparks_receipt") val sparksReceipt: Receipt? = null,
+    @SerialName("sparks_gift_seen") val giftSeen: Int = 0,
+    @SerialName("sparks_present_seen") val presentSeen: Int = 0,
+    @SerialName("sparks_feedback_seen") val feedbackSeen: Long = 0,
+    /** Le numéro d'une saison, et le dernier palier annoncé. */
+    @SerialName("sparks_season_seen") val seasonSeen: List<Int> = listOf(0, 0),
+    @SerialName("sparks_medal_seen") val medalSeen: Int = 0,
+    @SerialName("sparks_hidden") val sparksHidden: List<String> = emptyList(),
+    @SerialName("backed_up") val backedUp: Boolean = false,
 )
 
 data class Me(val tag: String = "", val code: String = "", val identity: String = "", val version: String = "")
@@ -99,7 +113,8 @@ data class Voices(
 
 data class Transfer(val id: String, val name: String, val done: Long, val total: Long, val upload: Boolean)
 
-data class Toast(val id: Long, val text: String, val error: Boolean, val action: Pair<String, () -> Unit>? = null)
+/** `gains` : des Sparks reçus, et pourquoi. */
+data class Toast(val id: Long, val text: String, val error: Boolean, val action: Pair<String, () -> Unit>? = null, val gains: List<Pair<Int, String>> = emptyList())
 
 /** Un ami qui m'appelle. */
 data class Caller(val identity: String, val name: String)
@@ -159,6 +174,7 @@ data class State(
     val toasts: List<Toast> = emptyList(),
     val ask: Ask? = null,
     val downloaded: Map<String, String> = emptyMap(),
+    val sparks: Sparks = Sparks(),
 ) {
     /** Je suis dans un appel entre amis, pas sur un serveur. */
     val inCall get() = phase != Phase.Off && isCall(address)

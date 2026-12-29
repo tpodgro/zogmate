@@ -12,6 +12,7 @@ mod account;
 mod bridge;
 mod calls;
 mod hub;
+mod purse;
 mod text;
 
 pub use hub::{Host, Hub};

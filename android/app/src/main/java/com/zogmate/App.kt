@@ -44,7 +44,7 @@ class App : Application() {
                 store.failed(e.message ?: e.toString())
             }
         }
-        store.scope.launch { runCatching { Closet.load(this@App) } }
+        store.scope.launch { runCatching { com.zogmate.app.Medals.load(this@App); Closet.load(this@App) } }
         watchNetwork()
     }
 

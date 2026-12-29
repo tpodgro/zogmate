@@ -229,18 +229,25 @@ fun Gauge(title: String, value: Float, range: ClosedFloatingPointRange<Float>, s
             Dim(shown)
         }
         if (sub.isNotEmpty()) Dim(sub)
-        Slider(
-            value, change, Modifier.semantics { contentDescription = title }, valueRange = range, onValueChangeFinished = done,
-            colors = SliderDefaults.colors(thumbColor = pal.on, activeTrackColor = pal.on, inactiveTrackColor = pal.off),
-            thumb = { Box(Modifier.size(24.dp).clip(Pill).background(pal.on)) },
-            track = { s ->
-                val k = (s.value - range.start) / (range.endInclusive - range.start)
-                Box(Modifier.fillMaxWidth().height(8.dp).clip(Pill).background(pal.off)) {
-                    Box(Modifier.fillMaxWidth(k.coerceIn(0f, 1f)).height(8.dp).background(pal.on))
-                }
-            },
-        )
+        Slide(title, value, range, done = done, change = change)
     }
+}
+
+/** Le curseur seul. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun Slide(title: String, value: Float, range: ClosedFloatingPointRange<Float>, modifier: Modifier = Modifier, enabled: Boolean = true, done: () -> Unit = {}, change: (Float) -> Unit) {
+    Slider(
+        value, change, modifier.semantics { contentDescription = title }, enabled = enabled, valueRange = range, onValueChangeFinished = done,
+        colors = SliderDefaults.colors(thumbColor = pal.on, activeTrackColor = pal.on, inactiveTrackColor = pal.off),
+        thumb = { Box(Modifier.size(24.dp).clip(Pill).background(pal.on)) },
+        track = { s ->
+            val k = (s.value - range.start) / (range.endInclusive - range.start)
+            Box(Modifier.fillMaxWidth().height(8.dp).clip(Pill).background(pal.off)) {
+                Box(Modifier.fillMaxWidth(k.coerceIn(0f, 1f)).height(8.dp).background(pal.on))
+            }
+        },
+    )
 }
 
 /** Choisir une chose parmi quelques-unes. */

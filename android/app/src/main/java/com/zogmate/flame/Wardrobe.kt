@@ -43,6 +43,23 @@ class Wardrobe(text: String) {
     fun level(slot: String, n: Int): Int =
         ((all["niveaux"] as JsonObject)[slot] as? JsonArray)?.getOrNull(n - 1)?.jsonPrimitive?.int ?: 0
 
+    /** Le nom et la couleur de chaque rareté, de la plus commune à la plus rare. */
+    val rarities = pairs("raretes")
+
+    /** Les couleurs proposées pour une barbe. */
+    val beards = pairs("poils")
+    private fun pairs(name: String) = list(name).map { r -> r.jsonArray.let { it[0].jsonPrimitive.content to rgb(it[1].jsonPrimitive.content) } }
+
+    /** Un visage d'avant, en éléments séparés : yeux, bouche et parure. */
+    fun faceParts(face: Int): List<Int> = list("visages").getOrNull(face - 1)?.jsonArray?.map { it.jsonPrimitive.int } ?: listOf(1, 1, 0)
+
+    /** Les objets d'une famille qui se choisissent, du plus commun au plus rare. */
+    fun offered(slot: String): List<Int> {
+        val gone = ((all["retires"] as? JsonObject)?.get(slot) as? JsonArray).orEmpty().map { it.jsonPrimitive.int }
+        val most = all.getValue("niveau_max").jsonPrimitive.int
+        return (1..levels(slot)).filter { it !in gone && level(slot, it) <= most }.sortedBy { level(slot, it) }
+    }
+
     fun layers(slot: String, n: Int): List<Layer> = synchronized(cut) {
         cut.getOrPut("$slot$n") {
             list(slot)[n - 1].jsonArray.last().jsonArray.map { e ->

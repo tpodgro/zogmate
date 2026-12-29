@@ -14,6 +14,9 @@ sealed interface Effect {
     data class Play(val sound: String) : Effect
     data class Toast(val text: String, val error: Boolean = false) : Effect
 
+    /** Des preuves à vérifier : le serveur les transmet sans les lire. */
+    data class Proofs(val all: List<Proof>) : Effect
+
     /** De quoi faire une notification. `chat` : ce qu'elle ouvre. */
     data class Alert(
         val kind: String,
@@ -183,11 +186,9 @@ class Reducer(private var s: Server, private val on: Watching) {
             "Profiles" -> s = s.copy(profiles = s.profiles + v.list<Profile>().associateBy { it.identity })
             "Looks" -> s = s.copy(looks = s.looks + v.list<Look>().associateBy { it.identity })
             "Shapes" -> s = s.copy(shapes = s.shapes + v.pairs().associate { (id, n) -> (id.text() ?: "") to n.count() })
-            "Skins" -> s = s.copy(
-                skins = s.skins + v.pairs().associate { (id, n) ->
-                    (id.text() ?: "") to n.jsonArray.map { it.count() }
-                },
-            )
+            "Skins" -> s = s.wear(v.pairs().associate { (id, n) -> (id.text() ?: "") to n.jsonArray.map { it.count() } })
+            "Receipts" -> effects.add(Effect.Proofs(v.list()))
+            "Viewers" -> s = s.copy(viewers = s.viewers + ((o["sharer"].long() ?: return) to (o["viewers"] as? JsonArray).orEmpty().mapNotNull { it.long() }))
             "Described" -> {
                 val first = !s.described
                 s = s.copy(described = true)

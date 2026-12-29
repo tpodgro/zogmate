@@ -314,7 +314,8 @@ private fun Toasts(state: State, modifier: Modifier) {
                 .clickable { store.dismiss(t.id) }.semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Txt(t.text, Modifier.weight(1f), Type.small, if (t.error) pal.red else pal.strong)
+            if (t.gains.isNotEmpty()) GainLines(t.gains, Modifier.weight(1f))
+            else Txt(t.text, Modifier.weight(1f), Type.small, if (t.error) pal.red else pal.strong)
             t.action?.let { (name, act) -> Button(name, { act(); store.dismiss(t.id) }) }
         }
     }

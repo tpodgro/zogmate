@@ -111,8 +111,11 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     val games = com.zogmate.game.Dealer(this) { change -> set(change) }
     fun tellCore(name: String, args: JsonObjectBuilder.() -> Unit) = tell(name, args)
-    fun alertGame(alert: Effect.Alert) = act(alert)
+    fun tellCore(name: String, args: JsonElement) = tell(name, args)
+    fun alertGame(alert: Effect) = act(alert)
     fun quietGame() = shell.quiet("jeu")
+
+    val purse = Purse(this) { change -> set(change) }
 
     /** Les flammes de mon canal autour du feu. */
     val lobby = com.zogmate.scene.Lobby()
@@ -140,7 +143,9 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         null
     }
 
-    private suspend fun quietly(name: String, args: JsonObjectBuilder.() -> Unit = {}): JsonElement? {
+    private suspend fun quietly(name: String, given: JsonObject) = withContext(Dispatchers.IO) { runCatching { engine.call(name, given) }.getOrNull() }
+
+    suspend fun quietly(name: String, args: JsonObjectBuilder.() -> Unit = {}): JsonElement? {
         val given = buildJsonObject(args)
         return withContext(Dispatchers.IO) { runCatching { engine.call(name, given) }.getOrNull() }
     }
@@ -162,6 +167,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         Lang.choose(account.language)
         tuneAll()
         postman()
+        purse.start()
         scope.launch {
             state.map { it.phase != Phase.Off }.distinctUntilChanged().collect { openLounge() }
         }
@@ -240,6 +246,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             "friend_delivered" -> delivered(e["identity"].text() ?: return)
             "friend_found" -> found(e)
             "friend_letter" -> letter(e)
+            "sparks" -> purse.hears(e)
+            "sparks_changed" -> purse.changed()
         }
     }
 
@@ -312,6 +320,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         }
         adopt(doc)
         patch { put("sync_devices", true) }
+        purse.changedHands()
         return true
     }
 
@@ -323,10 +332,13 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     fun withdraw(code: String) = tell("withdraw") { put("code", code) }
     suspend fun export(path: String, password: String): Boolean =
-        ask("export") { put("path", path); put("password", password) } != null
+        (ask("export") { put("path", path); put("password", password) } != null).also { if (it) patch { put("backed_up", true) } }
 
     /** Donne au moteur tous les réglages de la voix. */
-    private fun tuneAll() {
+    /** Une voix à débloquer ne parle que si elle est à moi. */
+    private fun hasVoice(id: String) = Shop.speakers.find { it.id == id }?.number?.let { purse.owns(Shop.voiceFamily, it) } != false
+
+    fun tuneAll() {
         val a = now.account
         tell("tune") {
             put("mode", a.mode); put("vad_db", a.vadDb); put("gate", a.gate); put("mic_gain", a.micGain)
@@ -338,7 +350,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             put("sound_volume", if (a.sounds) a.soundVolume else 0f)
             put("notices", json.encodeToJsonElement(a.notices))
             put("spoken", buildJsonObject {
-                put("on", a.soundVoice); put("voice", a.soundSpeaker); put("english", Lang.english)
+                put("on", a.soundVoice); put("voice", a.soundSpeaker.takeIf(::hasVoice) ?: ""); put("english", Lang.english)
             })
             put("quiet_deaf", a.quietDeaf)
         }
@@ -501,7 +513,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val o = msg as? JsonObject ?: return
         (o["Poked"] as? JsonObject)?.let { p ->
             val who = p["client"].long() ?: return
-            if (who != s.me || now.account.acceptPokes) lobby.poke(who, p["style"].long()?.toInt() ?: 0)
+            if (who != s.me || now.account.acceptPokes) lobby.poke(who, s.pokeStyle(p["from"].long() ?: 0, p["style"].long()?.toInt() ?: 0))
         }
         (o["Chat"] as? JsonObject)?.let { c ->
             val from = c["from"].long() ?: return
@@ -610,7 +622,17 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             is Effect.Friendship -> befriend(e.person)
             is Effect.Found -> foundMessage(e.message)
             is Effect.Rejected -> Unit
-            Effect.Described -> presentMyself()
+            Effect.Described -> {
+                presentMyself()
+                purse.prove()
+            }
+            is Effect.Proofs -> scope.launch {
+                for (p in e.all) {
+                    val said = quietly("sparks_check", json.encodeToJsonElement(p).jsonObject)
+                    val owned = (said as? JsonObject)?.let { json.decodeFromJsonElement<Owned>(it) }
+                    server { it.prove(p.identity, owned?.let { o -> Proven(p.body, o) }) }
+                }
+            }
         }
     }
 
@@ -636,12 +658,26 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         if (s.protocol >= 25 && a.skinSet && s.skins[me].orEmpty() != a.skin) sendRaw("SetSkin", json.encodeToJsonElement(a.skin))
     }
 
-    fun toast(text: String, error: Boolean = false, action: Pair<String, () -> Unit>? = null) {
+    fun toast(text: String, error: Boolean = false, action: Pair<String, () -> Unit>? = null, long: Boolean = false) {
         if (text.isBlank()) return
         val t = Toast(++toasts, text, error, action)
         set { s -> s.copy(toasts = (s.toasts.filter { it.text != text } + t).takeLast(3)) }
         scope.launch {
-            delay(if (error || action != null) 6000 else 3500)
+            delay(if (long) 8000 else if (error || action != null) 6000 else 3500)
+            dismiss(t.id)
+        }
+    }
+
+    /** Annonce des gains. Ceux qui arrivent ensemble tiennent dans une seule bulle. */
+    fun gains(new: List<Pair<Int, String>>) {
+        if (new.isEmpty()) return
+        val before = now.toasts.find { it.gains.isNotEmpty() }?.gains.orEmpty()
+        // Une demi-heure après l'autre : une seule ligne.
+        val all = (before + new).groupBy { it.second }.map { (why, of) -> of.sumOf { it.first } to why }
+        val t = Toast(++toasts, "", false, gains = all)
+        set { s -> s.copy(toasts = (s.toasts.filter { it.gains.isEmpty() } + t).takeLast(3)) }
+        scope.launch {
+            delay(6500)
             dismiss(t.id)
         }
     }
@@ -885,7 +921,17 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     fun pin(id: Long, on: Boolean) = send("PinMessage") { put("id", id); put("pinned", on) }
     fun vote(id: Long, choices: List<Int>) = send("Vote") { put("id", id); put("choices", json.encodeToJsonElement(choices)) }
 
+    /** Fait sursauter quelqu'un, avec l'animation choisie si le serveur sait la transmettre. */
+    fun poke(p: Person, text: String, style: Int) {
+        val s = now.server ?: return
+        if (s.protocol >= 32) send("PokeWith") { put("client", p.id); put("message", text); put("voice", now.account.pokeVoice); put("style", style) }
+        else send("Poke") { put("client", p.id); put("message", text); put("voice", now.account.pokeVoice) }
+        if (style != now.account.pokeStyle) patch { put("poke_style", style) }
+        purse.did("poke")
+    }
+
     fun react(id: Long, emoji: String) {
+        purse.did("react")
         send("React") { put("id", id); put("emoji", emoji) }
         used(emoji)
     }
@@ -1005,16 +1051,29 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     fun look(look: Look) {
         patch { keep("look", look); put("look_set", true) }
+        purse.did("dress")
         presentMyself()
     }
 
     fun shape(shape: Int) {
         patch { put("shape", shape) }
+        purse.did("dress")
         if (shape == 0 && now.server?.described == true) sendRaw("SetShape", JsonPrimitive(0)) else presentMyself()
     }
 
     fun skin(skin: List<Int>) {
+        if (skin != now.account.skin) purse.did("dress")
         patch { keep("skin", skin); put("skin_set", true) }
+        presentMyself()
+    }
+
+    /** Silhouette et tenue ensemble : un seul changement, un seul envoi. */
+    fun wear(shape: Int, skin: List<Int>) {
+        val a = now.account
+        if (shape == a.shape && skin == a.skin) return
+        purse.did("dress")
+        patch { put("shape", shape); keep("skin", skin); put("skin_set", true) }
+        if (shape == 0 && now.server?.described == true) sendRaw("SetShape", JsonPrimitive(0))
         presentMyself()
     }
 
