@@ -227,6 +227,10 @@ pub struct Unlocked {
     /// Tout est débloqué, objets à venir compris.
     pub all: bool,
     pub items: Vec<Item>,
+    /// Jour d'ouverture du compte, depuis 1970 (UTC). L'heure ne regarde personne.
+    /// Rien : pas de compte, ou un registre d'avant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
 }
 
 /// `Unlocked`, signé par le registre.

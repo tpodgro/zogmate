@@ -278,14 +278,15 @@ function setIcon(button, name, size = 18) {
 }
 
 // --- Tag, couleurs et initiales (identiques à l'application) ------------------
-function tagOf(identity) {
+function codeOf(identity) {
   const A = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
   let bits = 0n;
-  for (const c of identity.slice(0, 8)) bits = (bits << 4n) | BigInt(parseInt(c, 16) || 0);
+  for (const c of identity.slice(0, 13)) bits = (bits << 4n) | BigInt(parseInt(c, 16) || 0);
   let out = '';
-  for (let i = 0; i < 5; i++) out += A[Number((bits >> BigInt(27 - i * 5)) & 31n)];
+  for (let i = 0; i < 10; i++) out += A[Number((bits >> BigInt(47 - i * 5)) & 31n)];
   return out;
 }
+const tagOf = (identity) => codeOf(identity).slice(0, 5);
 const utf8 = new TextEncoder();
 function hashName(name) { let h = 0; for (const b of utf8.encode(name)) h = (Math.imul(h, 31) + b) >>> 0; return h; }
 const avatarColor = (name) => FLAMES[hashName(name) % FLAMES.length];
@@ -2417,15 +2418,29 @@ function confirmLeave() {
   });
 }
 
+// Qui répond à « Pseudo#TAG », ou à un code ami de dix caractères, qui se passe du
+// pseudo. Mêmes règles que `by_tag` de l'application : sans le « (2) » d'un pseudo
+// déjà pris, et jamais de choix entre deux personnes.
+function byTag(text) {
+  const cut = text.lastIndexOf('#'), name = cut < 0 ? '' : text.slice(0, cut).trim().toLowerCase();
+  const tag = text.slice(cut + 1).replace(/[\s-]/g, '').toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/U/g, 'V');
+  const others = [...S.clients.values()].filter((c) => c.id !== S.me);
+  if (tag.length === 10) return { name, tag, found: others.filter((c) => codeOf(c.identity) === tag) };
+  const named = (c) => { const shown = c.nickname.toLowerCase(); return shown === name || shown.replace(/ \(\d+\)$/, '') === name; };
+  return { name, tag, found: others.filter((c) => tagOf(c.identity) === tag && named(c)) };
+}
 function addFriendDialog() {
   dialog(tr('Ajouter un ami'), (card, ok) => {
-    card.append(el('div', 'muted', tr('Saisis son tag (par exemple Pseudo#AB12C). Ton ami doit être connecté à ce serveur : la demande passe par lui.')));
+    card.append(el('div', 'muted', tr('Saisis son pseudo et son tag (par exemple Pseudo#AB12C), ou son code ami. Ton ami doit être connecté à ce serveur : la demande passe par lui.')));
     const input = el('input'); input.placeholder = tr('Pseudo#TAG'); input.maxLength = 48;
     card.append(input);
     ok(tr('Envoyer la demande'), () => {
-      const tag = input.value.split('#').pop().trim().toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/U/g, 'V');
-      const u = [...S.clients.values()].find((c) => c.id !== S.me && tagOf(c.identity) === tag);
-      if (!u) { toast(tr("Personne avec ce tag n'est connecté à ce serveur."), { error: true }); return false; }
+      const refuse = (why) => { toast(why, { error: true }); return false; };
+      const { name, tag, found } = byTag(input.value);
+      if (tag.length < 10 && !name) return refuse(tr('Il manque son pseudo : écris Pseudo#TAG.'));
+      if (!found.length) return refuse(tr("Personne n'a ce pseudo et ce tag sur ce serveur. Vérifie son pseudo du moment, ou demande-lui son code ami."));
+      if (found.length > 1) return refuse(tr('Deux personnes ont ce pseudo et ce tag. Demande-lui son code ami, plus long.'));
+      const u = found[0];
       if (S.friends[u.identity]) { toast(tr`${u.nickname} est déjà dans tes amis.`); return; }
       askFriend(u);
     });
@@ -5942,6 +5957,55 @@ function duration(secs) {
   if (secs < 86400) return tr`${Math.floor(secs / 3600)} h ${String(Math.floor((secs % 3600) / 60)).padStart(2, '0')}`;
   return tr`${Math.floor(secs / 86400)} j ${Math.floor((secs % 86400) / 3600)} h`;
 }
+// L'ancienneté : mêmes règles que `seniority.rs` de l'application. Le jour
+// d'ouverture du compte (compté depuis 1970, UTC) est signé par le registre.
+const DAY_MS = 86400000;
+const sinceOf = (identity) => { const day = S.proofs.get(identity)?.since; return Number.isInteger(day) && day >= 0 && day < 1e6 ? day : null; };
+// Autant de mois plus tard, au plus tard le dernier jour du mois.
+function monthsLater(day, months) {
+  const d = new Date(day * DAY_MS), y = d.getUTCFullYear(), m = d.getUTCMonth() + months;
+  return Math.min(Date.UTC(y, m, d.getUTCDate()), Date.UTC(y, m + 1, 0)) / DAY_MS;
+}
+const badgeDay = (since, b) => (b.mois ? monthsLater(since, b.mois) : since + 7);
+const badgesEarned = (since, now) => BADGES.filter((b) => badgeDay(since, b) <= now).length;
+const writtenDay = (day) => new Date(day * DAY_MS).toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+function memberSince(since, now) {
+  const a = new Date(since * DAY_MS), b = new Date(now * DAY_MS), days = now - since;
+  let months = (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + b.getUTCMonth() - a.getUTCMonth();
+  if (months > 0 && monthsLater(since, months) > now) months--;
+  if (days < 1) return tr("Membre depuis aujourd'hui");
+  if (months < 1) return days === 1 ? tr('Membre depuis 1 jour') : tr`Membre depuis ${days} jours`;
+  if (months < 12) return months === 1 ? tr('Membre depuis 1 mois') : tr`Membre depuis ${months} mois`;
+  const years = Math.floor(months / 12);
+  return years === 1 ? tr('Membre depuis 1 an') : tr`Membre depuis ${years} ans`;
+}
+const badgeWait = (n) => (!n ? tr('Une semaine') : n === 1 ? tr('1 mois') : n < 12 ? tr`${n} mois` : n === 12 ? tr('1 an') : tr`${n / 12} ans`);
+// Rien à la place du badge : il n'est pas encore débloqué.
+function medal(badge, size) {
+  const s = el('span', 'medal' + (badge ? '' : ' locked')), n = badge ? badge.carres : 2, dark = badge ? badge.sombre : 'var(--medal)', light = badge ? badge.clair : 'var(--panel)';
+  const side = 50 * Math.SQRT1_2;
+  const points = Array.from({ length: n }, (_, i) => `<rect x="${-side}" y="${-side}" width="${2 * side}" height="${2 * side}" transform="rotate(${90 * i / n})" fill="${dark}"/>`).join('');
+  s.innerHTML = `<svg viewBox="-50 -50 100 100" width="${size}" height="${size}" aria-hidden="true">${points}<circle r="34" fill="${light}"/><circle r="29" fill="${dark}"/><path transform="translate(-21.5 21.5) scale(.0448)" fill="${badge ? '#fff' : 'currentColor'}" d="${ICONS.fire}"/></svg>`;
+  return s;
+}
+function seniorityLine(since) {
+  const now = Math.floor(Date.now() / DAY_MS), badge = BADGES[badgesEarned(since, now) - 1], on = writtenDay(since);
+  const line = el('div', 'seniority'), text = el('div', 'grow');
+  text.append(el('div', 'strong clip', memberSince(since, now)), el('div', 'muted small clip', badge ? `${tr(badge.nom)} · ${on}` : on));
+  line.append(medal(badge, 36), text);
+  return line;
+}
+// Mes badges, et le prochain.
+function seniorityBox(since) {
+  const box = el('div', 'seniority-box'), row = el('div', 'medals'), got = badgesEarned(since, Math.floor(Date.now() / DAY_MS)), next = BADGES[got];
+  BADGES.forEach((b, i) => {
+    const m = medal(i < got ? b : null, 32);
+    m.title = `${tr(b.nom)} · ${badgeWait(b.mois)}`; m.setAttribute('role', 'img'); m.setAttribute('aria-label', m.title);
+    row.append(m);
+  });
+  box.append(seniorityLine(since), row, el('div', 'muted small', next ? tr`Prochain badge : ${tr(next.nom)}, le ${writtenDay(badgeDay(since, next))}` : tr('Tu as tous les badges.')));
+  return box;
+}
 // Ce que sait faire un bot. Une ligne « !commande Pseudo : ce qu'elle fait »
 // devient un bouton, qui écrit la commande dans le tchat.
 function botAbout(body, about) {
@@ -5993,6 +6057,8 @@ function profileView(identity, fallback) {
   const bot = S.botIds.has(identity);
   if (bot) botAbout(body, about || '');
   else if (about) { const p = el('div', 'profile-about'); linkify(p, about); body.append(p); }
+  const since = bot ? null : sinceOf(identity);
+  if (since != null) body.append(seniorityLine(since));
   const channel = twitchOf(identity);
   if (channel && u && onTwitch(u)) {
     const b = el('button', 'twitch-watch with-icon'); b.append(icon('live', 16), tr('Regarder son stream Twitch'));
@@ -6009,8 +6075,8 @@ function profileView(identity, fallback) {
   if (!bot) fact('volume', channelName(u.channel));
   const s = !bot && S.presence.get(u.id);
   if (s) {
-    const since = s.connected + Math.floor((Date.now() - s.at) / 1000);
-    fact('power', since < 60 ? tr('Vient de se connecter') : tr`Connecté depuis ${duration(since)}`);
+    const online = s.connected + Math.floor((Date.now() - s.at) / 1000);
+    fact('power', online < 60 ? tr('Vient de se connecter') : tr`Connecté depuis ${duration(online)}`);
     fact('recent', s.idle < 60 ? tr('Actif en ce moment') : tr`Inactif depuis ${duration(s.idle)}`);
   }
   if (u.sharing) fact('screen', tr('Partage son écran'));

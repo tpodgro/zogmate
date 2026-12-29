@@ -1069,3 +1069,84 @@ fn friend_ask(ui: &mut egui::Ui, name: &str, identity: &str) -> Option<bool> {
         });
     answer
 }
+
+/// Pourquoi un tag court ne désigne personne.
+#[derive(Debug, PartialEq, Eq)]
+pub enum NotFound {
+    /// Le tag seul : trop court pour être sûr de la personne.
+    NameMissing,
+    Nobody,
+    Several,
+}
+
+/// Un pseudo sans le « (2) » que le serveur ajoute quand il est déjà pris.
+fn own_name(nickname: &str) -> &str {
+    let cut = nickname.strip_suffix(')').and_then(|n| n.rsplit_once(" ("));
+    match cut {
+        Some((name, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => name,
+        _ => nickname,
+    }
+}
+
+/// La personne désignée par `Pseudo#TAG`. Il faut les deux, et qu'une seule
+/// personne réponde : on ne choisit pas à la place de qui demande.
+pub fn by_tag<'a>(
+    input: &str,
+    people: impl Iterator<Item = &'a ClientInfo>,
+) -> Result<ClientId, NotFound> {
+    let (name, tag) = input.trim().rsplit_once('#').unwrap_or(("", input));
+    let (name, tag) = (
+        name.trim().to_lowercase(),
+        zogmate_proto::normalize_tag(tag),
+    );
+    if name.is_empty() {
+        return Err(NotFound::NameMissing);
+    }
+    let named = |c: &ClientInfo| {
+        let shown = c.nickname.to_lowercase();
+        shown == name || own_name(&shown) == name
+    };
+    let mut found = people.filter(|c| zogmate_proto::tag_of(&c.identity) == tag && named(c));
+    match (found.next(), found.next()) {
+        (Some(one), None) => Ok(one.id),
+        (Some(_), Some(_)) => Err(NotFound::Several),
+        (None, _) => Err(NotFound::Nobody),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn person(id: ClientId, nickname: &str, identity: &str) -> ClientInfo {
+        ClientInfo {
+            id,
+            nickname: nickname.into(),
+            channel: 1,
+            muted: false,
+            deafened: false,
+            role: Default::default(),
+            sharing: false,
+            identity: identity.into(),
+        }
+    }
+
+    #[test]
+    fn a_short_tag_needs_the_name() {
+        let (lea, bob) = ("a3f09c1b77e2", "b3f09c1b77e2");
+        let tag = zogmate_proto::tag_of(lea);
+        let mut all = vec![person(1, "Léa", lea), person(2, "Bob", bob)];
+        let ask = |all: &[ClientInfo], text: String| by_tag(&text, all.iter());
+        assert_eq!(ask(&all, format!(" léa#{} ", tag.to_lowercase())), Ok(1));
+        for alone in [tag.clone(), format!("#{tag}")] {
+            assert_eq!(ask(&all, alone), Err(NotFound::NameMissing));
+        }
+        // Le bon tag avec un autre pseudo, ou l'inverse : personne.
+        assert_eq!(ask(&all, format!("Bob#{tag}")), Err(NotFound::Nobody));
+        all[0].nickname = "Léa (2)".into();
+        assert_eq!(ask(&all, format!("Léa#{tag}")), Ok(1));
+        // Quelqu'un d'autre a le même tag, et a copié le pseudo.
+        all.push(person(3, "Léa", "a3f09c1b0000"));
+        assert_eq!(ask(&all, format!("Léa#{tag}")), Err(NotFound::Several));
+    }
+}

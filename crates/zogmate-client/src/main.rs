@@ -140,6 +140,8 @@ mod resume;
 mod rules;
 #[path = "gui/season.rs"]
 mod season;
+#[path = "gui/seniority.rs"]
+mod seniority;
 #[path = "gui/server_ui.rs"]
 mod server_ui;
 #[path = "gui/settings.rs"]
@@ -5134,41 +5136,28 @@ impl App {
                             }
                             keep = false;
                         } else {
-                            let wanted = input.trim().to_string();
-                            let (name, tag) = match wanted.rsplit_once('#') {
-                                Some((n, t)) => {
-                                    (n.trim().to_lowercase(), zogmate_proto::normalize_tag(t))
-                                }
-                                None => (String::new(), zogmate_proto::normalize_tag(&wanted)),
-                            };
-                            let found = self.view.as_ref().and_then(|v| {
-                                v.clients
-                                    .values()
-                                    .find(|c| {
-                                        c.id != v.me
-                                            && zogmate_proto::tag_of(&c.identity) == tag
-                                            && (name.is_empty()
-                                                || c.nickname.to_lowercase() == name)
-                                    })
-                                    .or_else(|| {
-                                        v.clients.values().find(|c| {
-                                            c.id != v.me
-                                                && zogmate_proto::tag_of(&c.identity) == tag
-                                        })
-                                    })
-                                    .map(|c| c.id)
-                            });
-                            match found {
-                                Some(id) => {
+                            let people = self
+                                .view
+                                .iter()
+                                .flat_map(|v| v.clients.values().filter(|c| c.id != v.me));
+                            let refusal = match extras::by_tag(input, people) {
+                                Ok(id) => {
                                     pending_action = Some(Action::AddFriend(id));
                                     keep = false;
+                                    None
                                 }
-                                None => self.toast(
-                                    tr("Ce tag court ne marche que sur le même serveur. \
-                                         Demande-lui son code ami, plus long : il fonctionne \
-                                         partout."),
-                                    true,
-                                ),
+                                Err(extras::NotFound::NameMissing) => {
+                                    Some(tr("Il manque son pseudo : écris Pseudo#TAG."))
+                                }
+                                Err(extras::NotFound::Several) => Some(tr(
+                                    "Deux personnes ont ce pseudo et ce tag. Demande-lui son code ami, plus long.",
+                                )),
+                                Err(extras::NotFound::Nobody) => Some(tr(
+                                    "Personne n'a ce pseudo et ce tag sur ce serveur. Vérifie son pseudo du moment, ou demande-lui son code ami, plus long : il fonctionne partout.",
+                                )),
+                            };
+                            if let Some(text) = refusal {
+                                self.toast(text, true);
                             }
                         }
                     }

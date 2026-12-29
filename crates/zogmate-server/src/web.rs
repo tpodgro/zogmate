@@ -86,6 +86,8 @@ const SKIN_JS: &str = include_str!("../web/skin.js");
 const WARDROBE_JS: &str = concat!(
     "const WARDROBE = ",
     include_str!("../../../assets/accessoires.json"),
+    ";\nconst BADGES = ",
+    include_str!("../../../assets/badges.json"),
     ";\nconst SPARKS_KEY = `",
     include_str!("../../../assets/sparks-cle-publique.txt"),
     "`.trim();"
