@@ -98,7 +98,14 @@ impl Link {
         self.beat.store(now(), Ordering::Relaxed);
     }
 
+    /// Le flux est perdu, on le sait déjà.
+    #[cfg(any(target_os = "android", feature = "relay"))]
+    pub fn lose(&self) {
+        self.broken.store(true, Ordering::Relaxed);
+    }
+
     /// Note une erreur du flux, sauf si elle ne l'empêche pas de continuer.
+    #[cfg(not(any(target_os = "android", feature = "relay")))]
     pub fn error(&self, what: &str, e: &cpal::Error) {
         use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
         if matches!(e.kind(), DeviceChanged | RealtimeDenied | Xrun) {

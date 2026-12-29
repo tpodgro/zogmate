@@ -11,6 +11,8 @@
 //! Les rappels cpal (temps réel) ne font que copier dans / hors d'anneaux sans
 //! verrou : tout le travail coûteux se fait dans deux threads dédiés.
 
+pub use crate::device::device_names;
+use crate::device::{self, Cons, OutputNeeds, OutputQueue};
 use crate::dsp::{self, Limiter, Resampler};
 use crate::jitter::{JitterBuffer, Next};
 use crate::link::{Link, discard, tend};
@@ -18,15 +20,10 @@ use crate::opus::{Decoder, Encoder};
 use crate::sounds::{Notice, Sound};
 use crate::styles::Tape;
 use crate::voice::{Chain, Heard, Lead, Opener, Treatment};
-use anyhow::{Context, Result, anyhow};
-use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample};
-use ringbuf::HeapRb;
-use ringbuf::traits::{Consumer, Observer, Producer, Split};
+use anyhow::Result;
+use ringbuf::traits::Consumer;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{
-    AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering,
-};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zogmate_proto::games::Kind;
@@ -38,9 +35,6 @@ use zogmate_proto::{
 /// Clé d'un flux audio reçu : l'émetteur, et s'il s'agit du son de son
 /// partage d'écran (vrai) ou de sa voix (faux).
 type Speakers = Arc<Mutex<HashMap<(ClientId, bool), Speaker>>>;
-
-type Prod = <HeapRb<f32> as Split>::Prod;
-type Cons = <HeapRb<f32> as Split>::Cons;
 
 /// Ce qui remplace le micro ou la sortie d'un thread, déposé par celui qui
 /// surveille l'appareil.
@@ -1091,70 +1085,6 @@ impl Speaker {
     }
 }
 
-/// Noms des périphériques d'entrée et de sortie (pour les réglages).
-pub fn device_names() -> (Vec<String>, Vec<String>) {
-    let host = cpal::default_host();
-    let name = |d: cpal::Device| d.description().map(|d| d.name().to_string()).ok();
-    let inputs = host
-        .input_devices()
-        .map(|it| it.filter_map(name).collect())
-        .unwrap_or_default();
-    let outputs = host
-        .output_devices()
-        .map(|it| it.filter_map(name).collect())
-        .unwrap_or_default();
-    (inputs, outputs)
-}
-
-fn find_device(input: bool, wanted: &Option<String>) -> Result<cpal::Device> {
-    let host = cpal::default_host();
-    match wanted {
-        None => if input {
-            host.default_input_device()
-        } else {
-            host.default_output_device()
-        }
-        .ok_or_else(|| {
-            anyhow!(
-                "aucun périphérique {} par défaut",
-                if input { "d'entrée" } else { "de sortie" }
-            )
-        }),
-        Some(w) => {
-            let devices = if input {
-                host.input_devices()?
-            } else {
-                host.output_devices()?
-            };
-            let (names, mut devices): (Vec<_>, Vec<_>) = devices
-                .filter_map(|d| Some((d.description().ok()?.name().to_string(), d)))
-                .unzip();
-            pick(&names, w)
-                .map(|i| devices.swap_remove(i))
-                .ok_or_else(|| anyhow!("périphérique « {w} » introuvable"))
-        }
-    }
-}
-
-/// L'appareil demandé : son nom exact, sinon un nom qui le contient, sinon le
-/// même rebranché sur une autre prise, que Windows numérote (« 2- Casque »).
-fn pick(names: &[String], wanted: &str) -> Option<usize> {
-    let plain = |name: &str| {
-        let part = |p: &str| {
-            let rest = p.trim_start_matches(|c: char| c.is_ascii_digit());
-            let cut = rest.strip_prefix("- ").filter(|_| rest.len() < p.len());
-            cut.unwrap_or(p).to_string()
-        };
-        name.split('(').map(part).collect::<Vec<_>>().join("(")
-    };
-    let wanted = wanted.to_lowercase();
-    let names: Vec<_> = names.iter().map(|n| n.to_lowercase()).collect();
-    let same = plain(&wanted);
-    (names.iter().position(|n| *n == wanted))
-        .or_else(|| names.iter().position(|n| n.contains(&wanted)))
-        .or_else(|| names.iter().position(|n| plain(n) == same))
-}
-
 /// Lance l'audio d'une session. Un appareil absent ou débranché ne l'arrête
 /// pas : il est repris dès qu'il revient. `tell` apprend ce qui manque.
 pub fn start(
@@ -1257,13 +1187,12 @@ pub fn start(
 }
 
 // ---------------------------------------------------------------------------
-// Périphériques cpal
+// Micro et sortie
 // ---------------------------------------------------------------------------
 
 /// Ouvre le micro et le met en marche.
-fn open_mic(device: &Option<String>) -> Result<(cpal::Stream, Source, Arc<Link>)> {
-    let (stream, cons, rate, link) = open_input(&find_device(true, device)?)?;
-    stream.play().context("démarrage du micro")?;
+fn open_mic(device: &Option<String>) -> Result<(device::Stream, Source, Arc<Link>)> {
+    let (stream, cons, rate, link) = device::open_input(device)?;
     let source = Source::Mic {
         cons,
         resampler: Resampler::new(rate, SAMPLE_RATE),
@@ -1273,9 +1202,8 @@ fn open_mic(device: &Option<String>) -> Result<(cpal::Stream, Source, Arc<Link>)
 }
 
 /// Ouvre la sortie de la session et la met en marche.
-fn open_sink(device: &Option<String>) -> Result<(cpal::Stream, Sink, Arc<Link>)> {
-    let (stream, prod, rate, needs) = open_output(&find_device(false, device)?)?;
-    stream.play().context("démarrage de la sortie")?;
+fn open_sink(device: &Option<String>) -> Result<(device::Stream, Sink, Arc<Link>)> {
+    let (stream, prod, rate, needs) = device::open_output(device)?;
     let link = needs.link.clone();
     let sink = Sink::Device {
         prod,
@@ -1288,57 +1216,6 @@ fn open_sink(device: &Option<String>) -> Result<(cpal::Stream, Sink, Arc<Link>)>
         scratch: Default::default(),
     };
     Ok((stream, sink, link))
-}
-
-fn open_input(device: &cpal::Device) -> Result<(cpal::Stream, Cons, u32, Arc<Link>)> {
-    let supported = device
-        .default_input_config()
-        .context("configuration du micro")?;
-    let format = supported.sample_format();
-    let config: cpal::StreamConfig = supported.into();
-    let rate = config.sample_rate;
-    // 500 ms de marge à la fréquence du périphérique.
-    let (prod, cons) = HeapRb::<f32>::new(rate as usize / 2).split();
-    let link = Arc::new(Link::mic());
-    let stream = match format {
-        SampleFormat::F32 => build_input::<f32>(device, config, prod, link.clone()),
-        SampleFormat::I16 => build_input::<i16>(device, config, prod, link.clone()),
-        SampleFormat::I32 => build_input::<i32>(device, config, prod, link.clone()),
-        SampleFormat::U16 => build_input::<u16>(device, config, prod, link.clone()),
-        SampleFormat::U8 => build_input::<u8>(device, config, prod, link.clone()),
-        other => Err(anyhow!("format d'échantillon non géré : {other}")),
-    }?;
-    Ok((stream, cons, rate, link))
-}
-
-fn build_input<T>(
-    device: &cpal::Device,
-    config: cpal::StreamConfig,
-    mut prod: Prod,
-    link: Arc<Link>,
-) -> Result<cpal::Stream>
-where
-    T: SizedSample,
-    f32: FromSample<T>,
-{
-    let channels = config.channels as usize;
-    let watch = link.clone();
-    let stream = device.build_input_stream(
-        config,
-        move |data: &[T], _: &cpal::InputCallbackInfo| {
-            let mut sound = false;
-            // Mixage en mono, sans allocation.
-            for frame in data.chunks(channels) {
-                let sum: f32 = frame.iter().map(|s| f32::from_sample_(*s)).sum();
-                sound |= sum != 0.0;
-                let _ = prod.try_push(sum / channels as f32);
-            }
-            link.captured(sound);
-        },
-        move |e| watch.error("erreur micro", &e),
-        None,
-    )?;
-    Ok(stream)
 }
 
 /// Volume des bruitages des jeux quand leur curseur est au bout : celui des
@@ -1354,10 +1231,7 @@ pub fn play_standalone(device: Option<String>, data: Arc<[f32]>, volume: f32) {
 /// Le même, qui ne rend la main qu'à la fin.
 fn standalone(device: &Option<String>, data: &[f32], volume: f32) {
     let run = || -> Result<()> {
-        use cpal::traits::StreamTrait;
-        let device = find_device(false, device)?;
-        let (stream, mut prod, rate, needs) = open_output(&device)?;
-        stream.play()?;
+        let (_stream, mut prod, rate, needs) = device::open_output(device)?;
         if data.is_empty() {
             return Ok(());
         }
@@ -1381,125 +1255,6 @@ fn standalone(device: &Option<String>, data: &[f32], volume: f32) {
     if let Err(e) = run() {
         tracing::debug!("son hors connexion : {e:#}");
     }
-}
-
-/// Ce que la carte son réclame, mesuré pendant la lecture.
-#[derive(Default)]
-struct OutputNeeds {
-    link: Arc<Link>,
-    /// Plus gros bloc demandé d'un coup, en échantillons.
-    block: AtomicUsize,
-    /// Fois où il n'y avait plus rien à lui donner.
-    underruns: AtomicU32,
-}
-
-/// File d'attente vers la carte son, en stéréo entrelacée. La gauche et la
-/// droite n'y entrent et n'en sortent qu'ensemble.
-struct OutputQueue(Prod);
-
-impl OutputQueue {
-    /// Instants (gauche et droite) en attente.
-    fn waiting(&self) -> usize {
-        self.0.occupied_len() / 2
-    }
-
-    fn vacant(&self) -> usize {
-        self.0.vacant_len() / 2
-    }
-
-    /// Ajoute un son de `channels` canaux entrelacés (1 ou 2). Faux si la place a
-    /// manqué : la fin est perdue.
-    fn push(&mut self, samples: &[f32], channels: usize) -> bool {
-        for s in samples.chunks_exact(channels) {
-            if self.vacant() == 0 {
-                return false;
-            }
-            self.0.push_slice(&[s[0], s[channels - 1]]);
-        }
-        true
-    }
-}
-
-type Output = (cpal::Stream, OutputQueue, u32, Arc<OutputNeeds>);
-
-fn open_output(device: &cpal::Device) -> Result<Output> {
-    let supported = device
-        .default_output_config()
-        .context("configuration de la sortie")?;
-    let format = supported.sample_format();
-    let config: cpal::StreamConfig = supported.into();
-    let rate = config.sample_rate;
-    let (prod, cons) = HeapRb::<f32>::new(rate as usize).split();
-    let needs = Arc::new(OutputNeeds::default());
-    let stream = match format {
-        SampleFormat::F32 => build_output::<f32>(device, config, cons, needs.clone()),
-        SampleFormat::I16 => build_output::<i16>(device, config, cons, needs.clone()),
-        SampleFormat::I32 => build_output::<i32>(device, config, cons, needs.clone()),
-        SampleFormat::U16 => build_output::<u16>(device, config, cons, needs.clone()),
-        SampleFormat::U8 => build_output::<u8>(device, config, cons, needs.clone()),
-        other => Err(anyhow!("format d'échantillon non géré : {other}")),
-    }?;
-    Ok((stream, OutputQueue(prod), rate, needs))
-}
-
-/// Ce que joue le haut-parleur `i` d'une carte son qui en a `channels` : ceux de
-/// gauche la gauche, ceux de droite la droite, le centre et le caisson les deux.
-fn side(sides: [f32; 2], i: usize, channels: usize) -> f32 {
-    if channels == 1 || i == 2 && channels != 4 || i == 3 && channels > 4 {
-        (sides[0] + sides[1]) / 2.0
-    } else {
-        sides[i % 2]
-    }
-}
-
-fn build_output<T>(
-    device: &cpal::Device,
-    config: cpal::StreamConfig,
-    mut cons: Cons,
-    needs: Arc<OutputNeeds>,
-) -> Result<cpal::Stream>
-where
-    T: SizedSample + FromSample<f32>,
-{
-    let channels = config.channels as usize;
-    // 5 ms pour s'éteindre ou revenir quand les données manquent, au lieu d'un
-    // saut brutal qui claque.
-    let fade = 200.0 / config.sample_rate as f32;
-    let (mut last, mut gain) = ([0f32; 2], 0f32);
-    let mut dry = true;
-    let watch = needs.link.clone();
-    let stream = device.build_output_stream(
-        config,
-        move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-            needs.link.beat();
-            needs
-                .block
-                .fetch_max(data.len() / channels, Ordering::Relaxed);
-            for frame in data.chunks_mut(channels) {
-                let mut sides = [0f32; 2];
-                match cons.occupied_len() >= 2 && cons.pop_slice(&mut sides) == 2 {
-                    true => {
-                        last = sides;
-                        gain = (gain + fade).min(1.0);
-                        dry = false;
-                    }
-                    false => {
-                        gain = (gain - fade).max(0.0);
-                        if !dry {
-                            dry = true;
-                            needs.underruns.fetch_add(1, Ordering::Relaxed);
-                        }
-                    }
-                }
-                for (i, out) in frame.iter_mut().enumerate() {
-                    *out = T::from_sample_(side(last, i, channels) * gain);
-                }
-            }
-        },
-        move |e| watch.error("erreur haut-parleurs", &e),
-        None,
-    )?;
-    Ok(stream)
 }
 
 // ---------------------------------------------------------------------------
@@ -1599,7 +1354,7 @@ pub(crate) fn rms_db(frame: &[f32]) -> f32 {
 
 /// Le micro, hors de toute connexion (calibrage).
 pub(crate) struct Microphone {
-    _stream: cpal::Stream,
+    _stream: device::Stream,
     source: Source,
     link: Arc<Link>,
 }
@@ -2062,7 +1817,7 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
 /// Sortie audio indépendante (lecteur vidéo) : flux, file d'échantillons
 /// mono et fréquence de la carte son.
 pub struct PlayerOutput {
-    _stream: cpal::Stream,
+    _stream: device::Stream,
     prod: OutputQueue,
     pub rate: u32,
     device: Option<String>,
@@ -2073,8 +1828,7 @@ pub struct PlayerOutput {
 
 impl PlayerOutput {
     pub fn open(device: &Option<String>) -> Result<Self> {
-        let (stream, prod, rate, needs) = open_output(&find_device(false, device)?)?;
-        stream.play()?;
+        let (stream, prod, rate, needs) = device::open_output(device)?;
         Ok(Self {
             _stream: stream,
             prod,
@@ -2150,18 +1904,6 @@ mod tests {
             .filter(|w| (w[1] - w[0]).abs() > 0.03)
             .count();
         (controls.lost_frames.load(Ordering::Relaxed), jumps)
-    }
-
-    #[test]
-    fn a_headset_is_found_again_on_another_port() {
-        let names = |n: &[&str]| n.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-        let two = names(&["Casque (HyperX 2)", "Casque (HyperX)"]);
-        assert_eq!(pick(&two, "Casque (HyperX)"), Some(1));
-        assert_eq!(pick(&two, "hyperx 2"), Some(0));
-        let moved = names(&["Écran (NVIDIA)", "Casque (2- HyperX)"]);
-        assert_eq!(pick(&moved, "Casque (HyperX)"), Some(1));
-        assert_eq!(pick(&moved, "Casque (3- HyperX)"), Some(1));
-        assert_eq!(pick(&moved, "Casque (Autre)"), None);
     }
 
     #[test]
