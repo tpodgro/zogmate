@@ -41,6 +41,32 @@ pub fn name(role: Role) -> &'static str {
     }
 }
 
+/// Comment la partie a fini : le titre, pourquoi, et la couleur.
+pub fn ending(why: WolfEnding) -> (&'static str, &'static str, Color32) {
+    match why {
+        WolfEnding::Village => (
+            tr("Le village gagne !"),
+            tr("Plus aucun Loup-garou ne rôde."),
+            GOLD,
+        ),
+        WolfEnding::Wolves => (
+            tr("Les Loups-garous gagnent !"),
+            tr("Le village ne peut plus leur résister."),
+            PALE,
+        ),
+        WolfEnding::Lovers => (
+            tr("Les amoureux gagnent !"),
+            tr("Seuls au monde, et de camps opposés."),
+            GOLD,
+        ),
+        WolfEnding::Nobody => (
+            tr("Personne ne gagne"),
+            tr("Il ne reste plus personne au village."),
+            PALE,
+        ),
+    }
+}
+
 fn you_are(role: Role) -> &'static str {
     match role {
         Role::Villager => tr("Tu es Villageois"),
@@ -595,15 +621,14 @@ impl App {
         let mut y = all.top() + 13.0;
         for line in title {
             // Un long titre rapetisse avant d'être coupé.
-            let wide = p
-                .layout_no_wrap(line.clone(), theme::title_font(size), ink)
-                .size()
-                .x;
+            let whole = emoji::layout(ui, line, theme::title_font(size), ink, f32::INFINITY);
+            let wide = whole.galley.size().x;
             let fits = (size * room / wide.max(1.0)).clamp(15.0, size);
             let laid = emoji::fit(ui, line, &theme::title_font(fits), ink, room);
             let from = pos2(all.center().x - laid.galley.size().x / 2.0, y);
             let shade = p.layout_no_wrap(line.clone(), theme::title_font(fits), Color32::BLACK);
-            if shade.size().x <= room {
+            // L'ombre d'un émoji serait un carré.
+            if shade.size().x <= room && emoji::find(line).is_empty() {
                 p.galley_with_override_text_color(
                     from + vec2(0.0, 1.5),
                     shade,
@@ -699,7 +724,21 @@ impl App {
         if !pack.is_empty() {
             let at = pos2(all.center().x, all.bottom() - 88.0);
             let text = tf!("Ta meute : {}", pack.join(", "));
-            note(&p, at, all, &text, PLATE, Color32::WHITE);
+            let laid = emoji::fit(
+                ui,
+                &text,
+                &theme::bold_font(14.5),
+                Color32::WHITE,
+                (all.width() - 60.0).min(620.0),
+            );
+            let size = laid.galley.size();
+            p.rect_filled(
+                Rect::from_center_size(at, size + vec2(26.0, 12.0)),
+                14.0,
+                PLATE,
+            );
+            p.galley(at - size / 2.0, laid.galley.clone(), Color32::WHITE);
+            laid.paint(ui, at - size / 2.0);
         }
         if v.may {
             let deed = Deed {
@@ -938,28 +977,7 @@ impl App {
         seats: &Seats,
     ) {
         let Some(ending) = v.ending else { return };
-        let (title, why, ink) = match ending {
-            WolfEnding::Village => (
-                tr("Le village gagne !"),
-                tr("Plus aucun Loup-garou ne rôde."),
-                GOLD,
-            ),
-            WolfEnding::Wolves => (
-                tr("Les Loups-garous gagnent !"),
-                tr("Le village ne peut plus leur résister."),
-                PALE,
-            ),
-            WolfEnding::Lovers => (
-                tr("Les amoureux gagnent !"),
-                tr("Seuls au monde, et de camps opposés."),
-                GOLD,
-            ),
-            WolfEnding::Nobody => (
-                tr("Personne ne gagne"),
-                tr("Il ne reste plus personne au village."),
-                PALE,
-            ),
-        };
+        let (title, why, ink) = self::ending(ending);
         let top = self.ui_village_head(ui, all, &[title.to_string()], why, ink);
         let area = Rect::from_min_max(
             pos2(all.left() + 14.0, top + 8.0),

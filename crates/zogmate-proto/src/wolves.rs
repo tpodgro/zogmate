@@ -243,6 +243,16 @@ pub struct WolvesView {
     pub winners: Vec<u8>,
 }
 
+/// Ce que le gérant déclenche en mode test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WolfTest {
+    /// Il prend cette carte. Qui l'avait reçoit la sienne.
+    Role(Role),
+    /// Ce moment se termine tout de suite.
+    Skip,
+    End(WolfEnding),
+}
+
 /// Un joueur automatique : ce qu'il fait de cette vue, s'il doit agir. Il ne sait
 /// rien de plus que quelqu'un assis à sa place. `dice(n)` rend un nombre sous `n`.
 pub fn robot(

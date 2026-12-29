@@ -4,7 +4,7 @@
 use super::{below, shuffle};
 use std::time::{Duration, Instant};
 use zogmate_proto::wolves::{
-    Fate, GLIMPSE, Glimpse, Role, WolfAct, WolfEnding, WolfPhase, WolvesSetup, WolvesView,
+    Fate, GLIMPSE, Glimpse, Role, WolfAct, WolfEnding, WolfPhase, WolfTest, WolvesSetup, WolvesView,
 };
 
 /// Une fois que tout le monde a fait son choix.
@@ -622,6 +622,59 @@ impl Wolves {
         true
     }
 
+    // -- Mode test --------------------------------------------------------------------
+
+    /// Le gérant, à cette place, déclenche ce qu'il veut voir.
+    pub fn test(&mut self, i: usize, what: WolfTest, now: Instant) {
+        if self.over() {
+            return;
+        }
+        match what {
+            WolfTest::Role(role) => {
+                self.trade(i, role);
+                // Ce qu'on savait avec l'autre carte ne compte plus.
+                self.seen.clear();
+                self.glimpsed.clear();
+                (self.shown, self.glimpse, self.caught) = (None, None, false);
+                for s in &mut self.souls {
+                    s.mark = None;
+                }
+                self.calm = None;
+                // Un rôle appelé dans le vide a maintenant quelqu'un, ou l'inverse.
+                if matches!(self.phase, WolfPhase::Seer | WolfPhase::Witch) {
+                    self.enter(self.phase, now);
+                }
+            }
+            WolfTest::Skip => self.next(now),
+            WolfTest::End(why) => {
+                if why == WolfEnding::Lovers && self.torn().is_none() {
+                    let wolf = self.is(i, Role::Wolf);
+                    let other = (0..self.souls.len()).find(|o| self.is(*o, Role::Wolf) != wolf);
+                    self.lovers = other.map(|o| (i, o));
+                }
+                self.end(why);
+            }
+        }
+    }
+
+    /// Échange les cartes. Si personne n'a ce rôle, un Villageois rend la sienne, pour
+    /// qu'il reste autant de Loups-garous.
+    fn trade(&mut self, i: usize, role: Role) {
+        if self.is(i, role) {
+            return;
+        }
+        let find = |role: Role, alive: bool| {
+            let mut all = self.souls.iter();
+            all.position(|s: &Soul| s.role == role && (s.alive || !alive))
+        };
+        let other = find(role, true).or_else(|| find(role, false));
+        let other = other.or_else(|| find(Role::Villager, true));
+        if let Some(o) = other {
+            self.souls[o].role = self.souls[i].role;
+        }
+        self.souls[i].role = role;
+    }
+
     // -- Ce que chacun entend et voit --------------------------------------------------
 
     /// `listener` entend-il `speaker` ? `None` : quelqu'un du canal qui ne joue pas.
@@ -1132,5 +1185,48 @@ mod tests {
             endings.insert(format!("{:?}", v.game.ending));
         }
         assert!(endings.len() >= 2, "{endings:?}");
+    }
+
+    #[test]
+    fn the_host_trades_cards_without_changing_the_pack() {
+        let now = Instant::now();
+        let mut g = Wolves::new(WolvesSetup::default(), 8, now);
+        let wolves = |g: &Wolves| g.souls.iter().filter(|s| s.role == Role::Wolf).count();
+        let all = [
+            Role::Wolf,
+            Role::Girl,
+            Role::Seer,
+            Role::Witch,
+            Role::Villager,
+            Role::Cupid,
+            Role::Hunter,
+        ];
+        for role in all {
+            g.test(0, WolfTest::Role(role), now);
+            assert_eq!((g.souls[0].role, wolves(&g)), (role, 2));
+        }
+        g.test(0, WolfTest::Skip, now);
+        assert_eq!(g.phase, WolfPhase::Cupid);
+        g.test(0, WolfTest::End(WolfEnding::Lovers), now);
+        assert!(g.over() && g.view(Some(0)).winners.contains(&0));
+    }
+
+    #[test]
+    fn robots_finish_a_game_alone() {
+        use crate::games::robots::Neighbor;
+        let mut now = Instant::now();
+        let mut g = Wolves::new(WolvesSetup::default(), 8, now);
+        let mut crew: Vec<Neighbor> = (0..8).map(|_| Neighbor::default()).collect();
+        for _ in 0..20_000 {
+            for (i, robot) in crew.iter_mut().enumerate() {
+                robot.play(&mut g, i, 8, now);
+            }
+            g.tick(now, &[true; 8]);
+            if g.over() {
+                return;
+            }
+            now += Duration::from_millis(500);
+        }
+        panic!("la partie ne finit pas : {:?}", g.phase);
     }
 }

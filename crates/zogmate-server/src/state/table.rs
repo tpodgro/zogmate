@@ -4,7 +4,7 @@
 use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39, V43};
 use crate::games::holdem::{Holdem, Next};
 use crate::games::refuge::Refuge;
-use crate::games::robots::{self, Lodger};
+use crate::games::robots::{self, Lodger, Neighbor};
 use crate::games::sketch::{self, Answer, Sketch};
 use crate::games::wolves::Wolves;
 use crate::store::random_hex;
@@ -160,6 +160,7 @@ pub(super) struct Game {
     chairs: Vec<Chair>,
     /// Les robots de cette partie, à côté de leur place.
     lodgers: Vec<(usize, Lodger)>,
+    neighbors: Vec<(usize, Neighbor)>,
     play: Play,
     /// Fin de ce qui se passe, et sa durée.
     until: Option<(Instant, Duration)>,
@@ -186,6 +187,7 @@ impl Game {
             host: host.info.identity.clone(),
             chairs: vec![],
             lodgers: vec![],
+            neighbors: vec![],
             play: Play::Waiting,
             until: None,
             hints: 0,
@@ -304,6 +306,8 @@ impl Game {
                 let village = Wolves::new(w.clone(), self.chairs.len(), Instant::now());
                 self.until = village.until;
                 self.play = Play::Wolves(Box::new(village));
+                let robots = self.chairs.iter().enumerate().filter(|(_, c)| c.robot);
+                self.neighbors = robots.map(|(i, _)| (i, Neighbor::default())).collect();
             }
         }
         Ok(())
@@ -371,7 +375,7 @@ impl Game {
                 }
             }
             // Rien ne se force dans une partie entre personnes.
-            Test::Refuge(_) if !self.tested() => {
+            Test::Refuge(_) | Test::Wolves(_) if !self.tested() => {
                 return Err("le mode test demande au moins un robot".into());
             }
             Test::Refuge(what) => {
@@ -382,6 +386,14 @@ impl Game {
                 };
                 r.test(seat.ok_or("tu ne joues pas")?, what, &robots, now);
                 self.until = r.until;
+            }
+            Test::Wolves(what) => {
+                let now = self.now();
+                let Play::Wolves(w) = &mut self.play else {
+                    return Ok(());
+                };
+                w.test(seat.ok_or("tu ne joues pas")?, what, now);
+                self.until = w.until;
             }
         }
         Ok(())
@@ -401,6 +413,15 @@ impl Game {
                     }
                 }
                 self.until = r.until;
+            }
+            Play::Wolves(w) => {
+                let seats = self.chairs.len();
+                for (i, robot) in &mut self.neighbors {
+                    if self.chairs[*i].here() && !w.over() {
+                        changed |= robot.play(w, *i, seats, now);
+                    }
+                }
+                self.until = w.until;
             }
             Play::Waiting | Play::Draw(_) | Play::Poker(_) | Play::Over(_) => {}
         }
@@ -1189,6 +1210,7 @@ impl Server {
                 }
                 g.chairs.retain(Chair::here);
                 g.lodgers.clear();
+                g.neighbors.clear();
                 for c in &mut g.chairs {
                     (c.score, c.paid, c.entries) = (0, false, 0);
                 }

@@ -7,7 +7,7 @@
 //! doit pas savoir : le mot à trouver, les cartes des autres.
 
 use crate::refuge::{MAX_FLAMES, MIN_FLAMES, RefugeAct, RefugeSetup, RefugeTest, RefugeView};
-use crate::wolves::{MAX_VILLAGE, MIN_VILLAGE, WolfAct, WolvesSetup, WolvesView};
+use crate::wolves::{MAX_VILLAGE, MIN_VILLAGE, WolfAct, WolfTest, WolvesSetup, WolvesView};
 use crate::{ChannelId, clean_text};
 use serde::{Deserialize, Serialize};
 
@@ -207,7 +207,7 @@ impl Setup {
 
     /// Des robots savent-ils y jouer ?
     pub fn robots(&self) -> bool {
-        matches!(self, Self::Refuge(_))
+        matches!(self, Self::Refuge(_) | Self::Wolves(_))
     }
 
     /// Joueurs qu'il faut pour commencer.
@@ -425,6 +425,8 @@ pub enum Test {
     Freeze(bool),
     /// Ce qui se déclenche dans « Qui a soufflé ? », s'il y a des robots.
     Refuge(RefugeTest),
+    // ---- Protocole 43 ----
+    Wolves(WolfTest),
 }
 
 /// Début de l'identité d'un robot. Aucune personne n'en a une pareille : la sienne

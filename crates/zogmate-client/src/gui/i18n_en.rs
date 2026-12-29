@@ -2819,6 +2819,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Tu as voté. On attend les autres.", "You voted. Waiting for the others."),
     ("Essayer seul, avec des robots", "Try it alone, with robots"),
     ("Mode test", "Test mode"),
+    ("Changer de carte", "Change card"),
+    ("La partie", "The game"),
     ("Robots", "Robots"),
     ("Ils tiennent les places libres. Pendant la partie, l'outil en haut de l'écran déclenche ce que tu veux voir.", "They fill the empty seats. During the game, the tool at the top of the screen triggers whatever you want to see."),
     ("Devenir une flamme", "Become a flame"),

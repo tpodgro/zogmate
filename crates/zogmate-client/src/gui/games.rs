@@ -863,7 +863,11 @@ impl App {
                     let inside = egui::UiBuilder::new().id_salt("refuge").max_rect(room);
                     self.ui_refuge(&mut ui.new_child(inside), &table, r, &seats);
                 }
-                Stage::Wolves(w) => self.ui_wolves(ui, &table, w, &seats),
+                Stage::Wolves(w) => {
+                    let room = self.ui_drill(ui, room, &table, &seats);
+                    let inside = egui::UiBuilder::new().id_salt("village").max_rect(room);
+                    self.ui_wolves(&mut ui.new_child(inside), &table, w, &seats);
+                }
             }
             self.play.cheers.show(ui, room, &seats);
             if kind_of_poker(&table) {

@@ -6,10 +6,11 @@ use super::form::{self, Btn};
 use super::games::{Seats, pills};
 use super::i18n::tr;
 use super::theme::{self, pal};
-use super::{icons, refuge};
+use super::{icons, refuge, wolves};
 use eframe::egui::{self, Rect, vec2};
 use zogmate_proto::games::{Act, Stage, Table, Test};
 use zogmate_proto::refuge::{Ending, RefugePhase, RefugeTest, RefugeView, Trick};
+use zogmate_proto::wolves::{Role, WolfEnding, WolfPhase, WolfTest, WolvesView};
 
 /// Les robots proposés d'un clic : assez pour une vraie partie.
 const CREW: u8 = 6;
@@ -65,16 +66,17 @@ impl App {
     }
 
     fn may_drill(&self, t: &Table) -> bool {
-        let runs = matches!(&t.stage, Stage::Refuge(r) if r.phase != RefugePhase::Over);
+        let runs = match &t.stage {
+            Stage::Refuge(r) => r.phase != RefugePhase::Over,
+            Stage::Wolves(w) => w.phase != WolfPhase::Over,
+            _ => false,
+        };
         runs && self.play.knows_tests && self.my_identity == t.host && robots(t) > 0
     }
 
     /// Ce que le gérant déclenche, à côté du jeu. Rend la place qui reste au jeu :
     /// rien n'en est caché.
     pub(super) fn ui_drill(&self, ui: &mut egui::Ui, room: Rect, t: &Table, seats: &Seats) -> Rect {
-        let Stage::Refuge(v) = &t.stage else {
-            return room;
-        };
         if !self.play.drill || !self.may_drill(t) {
             return room;
         }
@@ -89,7 +91,11 @@ impl App {
         let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("mode-test").max_rect(inside));
         let chosen = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
-            .show(&mut ui, |ui| choices(ui, t, v, seats))
+            .show(&mut ui, |ui| match &t.stage {
+                Stage::Refuge(v) => refuge_choices(ui, t, v, seats),
+                Stage::Wolves(v) => wolves_choices(ui, t, v, seats),
+                _ => None,
+            })
             .inner;
         if let Some(what) = chosen {
             self.act(Act::Test(what));
@@ -98,22 +104,66 @@ impl App {
     }
 }
 
-fn choices(ui: &mut egui::Ui, t: &Table, v: &RefugeView, seats: &Seats) -> Option<Test> {
+/// Une ligne de boutons. Rend celui qu'on a pressé.
+fn line(ui: &mut egui::Ui, title: &str, list: &[(&str, bool, Test)]) -> Option<Test> {
     let mut out = None;
-    let mut line = |ui: &mut egui::Ui, title: &str, list: &[(&str, bool, Test)]| {
-        ui.add_space(4.0);
-        ui.label(theme::bold(title, 13.5).color(pal().dim));
-        ui.add_space(2.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            for (label, on, what) in list {
-                if Btn::plain(label).small().enabled(*on).show(ui) {
-                    out = Some(what.clone());
-                }
+    ui.add_space(4.0);
+    ui.label(theme::bold(title, 13.5).color(pal().dim));
+    ui.add_space(2.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for (label, on, what) in list {
+            if Btn::plain(label).small().enabled(*on).show(ui) {
+                out = Some(what.clone());
             }
-        });
-        ui.add_space(4.0);
+        }
+    });
+    ui.add_space(4.0);
+    out
+}
+
+/// Arrêter les robots, ou les relancer.
+fn freeze(ui: &mut egui::Ui, t: &Table) -> Option<Test> {
+    let still = t.seats.iter().any(|s| s.robot() && !s.here);
+    let label = if still {
+        tr("Relancer les robots")
+    } else {
+        tr("Arrêter les robots")
     };
+    line(ui, tr("Robots"), &[(label, true, Test::Freeze(!still))])
+}
+
+fn wolves_choices(ui: &mut egui::Ui, t: &Table, v: &WolvesView, seats: &Seats) -> Option<Test> {
+    let mut out = None;
+    let does = Test::Wolves;
+    if seats.me.is_some() {
+        let cards = [
+            Role::Villager,
+            Role::Wolf,
+            Role::Seer,
+            Role::Witch,
+            Role::Hunter,
+            Role::Cupid,
+            Role::Girl,
+        ];
+        let cards = cards.map(|r| (wolves::name(r), v.role != Some(r), does(WolfTest::Role(r))));
+        out = out.or(line(ui, tr("Changer de carte"), &cards));
+    }
+    let skip = [(tr("Passer à la suite"), true, does(WolfTest::Skip))];
+    out = out.or(line(ui, tr("La partie"), &skip));
+    out = out.or(freeze(ui, t));
+    let ends = [
+        WolfEnding::Village,
+        WolfEnding::Wolves,
+        WolfEnding::Lovers,
+        WolfEnding::Nobody,
+    ];
+    let ends = ends.map(|e| (wolves::ending(e).0, true, does(WolfTest::End(e))));
+    out.or(line(ui, tr("Voir une fin"), &ends))
+}
+
+fn refuge_choices(ui: &mut egui::Ui, t: &Table, v: &RefugeView, seats: &Seats) -> Option<Test> {
+    let mut out = None;
     let does = Test::Refuge;
     let night = v.phase == RefugePhase::Night;
     if let Some(me) = seats.me.map(|m| m as u8) {
@@ -129,7 +179,7 @@ fn choices(ui: &mut egui::Ui, t: &Table, v: &RefugeView, seats: &Seats) -> Optio
         } else {
             tr("M'éteindre")
         };
-        line(
+        out = out.or(line(
             ui,
             tr("Toi"),
             &[
@@ -137,10 +187,10 @@ fn choices(ui: &mut egui::Ui, t: &Table, v: &RefugeView, seats: &Seats) -> Optio
                 (life, night, does(RefugeTest::Out(!gone))),
                 (tr("Souffle prêt"), blower, does(RefugeTest::Ready)),
             ],
-        );
+        ));
     }
     let calm = night && v.trouble.is_none();
-    line(
+    out = out.or(line(
         ui,
         tr("Pendant la nuit"),
         &[
@@ -149,14 +199,8 @@ fn choices(ui: &mut egui::Ui, t: &Table, v: &RefugeView, seats: &Seats) -> Optio
             (tr("Réunion"), night, does(RefugeTest::Meet)),
             (tr("Passer à la suite"), !night, does(RefugeTest::Skip)),
         ],
-    );
-    let still = t.seats.iter().any(|s| s.robot() && !s.here);
-    let label = if still {
-        tr("Relancer les robots")
-    } else {
-        tr("Arrêter les robots")
-    };
-    line(ui, tr("Robots"), &[(label, true, Test::Freeze(!still))]);
+    ));
+    out = out.or(freeze(ui, t));
     let ends = [
         Ending::Chores,
         Ending::Chased,
@@ -164,6 +208,5 @@ fn choices(ui: &mut egui::Ui, t: &Table, v: &RefugeView, seats: &Seats) -> Optio
         Ending::Storm,
     ];
     let ends = ends.map(|e| (refuge::ending(e), true, does(RefugeTest::End(e))));
-    line(ui, tr("Voir une fin"), &ends);
-    out
+    out.or(line(ui, tr("Voir une fin"), &ends))
 }

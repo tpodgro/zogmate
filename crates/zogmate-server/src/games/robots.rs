@@ -5,10 +5,12 @@
 use super::below;
 use super::chart::{Point, chart, far, pack, unpack};
 use super::refuge::Refuge;
+use super::wolves::Wolves;
 use std::time::{Duration, Instant};
 use zogmate_proto::refuge::{
     BREATH, GIRTH, NOTICE, REACH, RefugeAct, RefugePhase, RefugeView, SPEED, Steps, Trick,
 };
+use zogmate_proto::wolves::{WolfPhase, robot};
 
 /// Leurs noms, assez pour remplir une table.
 pub const NAMES: [&str; 11] = [
@@ -31,6 +33,44 @@ const GAIT: f32 = SPEED * 0.8;
 /// Une attente au hasard, en secondes.
 fn soon(from: usize, to: usize) -> Duration {
     Duration::from_millis((from * 1000 + below((to - from) * 1000 + 1)) as u64)
+}
+
+/// Un robot du village, dans « Loup-garou ».
+#[derive(Default)]
+pub struct Neighbor {
+    /// Ce qu'il va faire, et quand : le moment de la partie, puis son heure.
+    plan: Option<(WolfPhase, u8, Instant)>,
+}
+
+impl Neighbor {
+    /// Joue un instant à cette place. Vrai si la table a changé.
+    pub fn play(&mut self, game: &mut Wolves, i: usize, seats: usize, now: Instant) -> bool {
+        let v = game.view(Some(i));
+        if !v.may {
+            self.plan = None;
+            return false;
+        }
+        let at = match self.plan {
+            Some((phase, day, at)) if (phase, day) == (v.phase, v.day) => at,
+            _ => {
+                let wait = match v.phase {
+                    WolfPhase::Roles => soon(1, 4),
+                    // Le temps de parler un peu.
+                    WolfPhase::Debate => soon(20, 45),
+                    WolfPhase::Election | WolfPhase::Vote => soon(3, 10),
+                    _ => soon(3, 7),
+                };
+                now + wait
+            }
+        };
+        self.plan = Some((v.phase, v.day, at));
+        if now < at {
+            return false;
+        }
+        // Un Loup-garou peut encore changer d'avis, un peu plus tard.
+        self.plan = Some((v.phase, v.day, now + soon(1, 3)));
+        robot(&v, i as u8, seats, below).is_some_and(|act| game.act(i, act, now))
+    }
 }
 
 /// Un robot qui passe la nuit au refuge.

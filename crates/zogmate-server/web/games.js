@@ -443,14 +443,14 @@ function tickRecess() {
 // --- Le mode test ---------------------------------------------------------------------------------
 // Comme dans l'application (`gui/drill.rs`) : des robots tiennent les places libres, et le gérant
 // déclenche ce qu'il veut voir. Depuis le protocole 42.
-const CREW = 6;
+const CREW = 6, DRILLS = ['Refuge', 'Wolves'];
 const isRobot = (seat) => seat.identity.startsWith('robot:');
 const robotsIn = (t) => t.seats.filter(isRobot).length;
-const mayDrill = () => S.protocol >= 42 && hosting() && kindOf(G.table) === 'Refuge' && gameRuns(G.table) && robotsIn(G.table) > 0;
+const mayDrill = () => S.protocol >= 42 && hosting() && DRILLS.includes(kindOf(G.table)) && gameRuns(G.table) && robotsIn(G.table) > 0;
 const tryOut = (what) => act({ Test: what });
 // Seul dans la salle d'attente : des robots complètent la table.
 function crewChoice(t, kind, page) {
-  if (S.protocol < 42 || kind !== 'Refuge') return;
+  if (S.protocol < 42 || !DRILLS.includes(kind)) return;
   const now = robotsIn(t);
   if (!now && t.seats.length < GAME_LEAST[kind]) {
     const b = el('button', 'big with-icon'); b.type = 'button'; b.append(icon('tool', 20), tr('Essayer seul, avec des robots')); b.onclick = () => tryOut({ Robots: CREW });
@@ -468,8 +468,8 @@ function crewChoice(t, kind, page) {
 function renderDrill() {
   const n = G.nodes, t = G.table;
   if (!G.drill || !mayDrill() || paused()) { if (n.drill) { n.drill.remove(); n.drill = null; } return; }
-  const v = t.stage.Refuge, me = t.me, night = v.phase === 'Night', calm = night && !v.trouble, still = t.seats.some((s) => isRobot(s) && !s.here), blower = blows(v, me), out = gone(v, me);
-  const key = JSON.stringify([v.phase, v.trouble, me, blower, out, still]);
+  const kind = kindOf(t), v = t.stage[kind], me = t.me, still = t.seats.some((s) => isRobot(s) && !s.here);
+  const key = JSON.stringify(kind === 'Wolves' ? [me, v.role, still] : [v.phase, v.trouble, me, blows(v, me), gone(v, me), still]);
   // Les boutons ne se refont que s'ils changent : un clic en cours arrive toujours.
   if (n.drill && n.drill.dataset.key === key) return;
   const box = el('div', 'game-drill'); box.dataset.key = key;
@@ -478,11 +478,19 @@ function renderDrill() {
     for (const [label, on, what] of list) { const b = el('button', '', label); b.type = 'button'; b.disabled = !on; b.onclick = () => tryOut(what); row.append(b); }
     box.append(el('b', '', title), row);
   };
-  const does = (what) => ({ Refuge: what });
-  if (me !== null) line(tr('Toi'), [[blower ? tr('Devenir une flamme') : tr('Devenir Souffleur'), true, does({ Blower: !blower })], [out ? tr('Me rallumer') : tr("M'éteindre"), night, does({ Out: !out })], [tr('Souffle prêt'), blower, does('Ready')]]);
-  line(tr('Pendant la nuit'), [[tr('Bourrasque'), calm, does({ Trick: 'Gust' })], [tr('Tempête'), calm, does({ Trick: 'Storm' })], [tr('Réunion'), night, does('Meet')], [tr('Passer à la suite'), !night, does('Skip')]]);
-  line(tr('Robots'), [[still ? tr('Relancer les robots') : tr('Arrêter les robots'), true, { Freeze: !still }]]);
-  line(tr('Voir une fin'), [['Chores', tr('Corvées finies')], ['Chased', tr('Souffleurs chassés')], ['Outnumbered', tr('Flammes trop peu nombreuses')], ['Storm', tr('Feu éteint par la tempête')]].map(([end, label]) => [label, true, does({ End: end })]));
+  const does = (what) => ({ [kind]: what }), rest = () => line(tr('Robots'), [[still ? tr('Relancer les robots') : tr('Arrêter les robots'), true, { Freeze: !still }]]);
+  if (kind === 'Wolves') {
+    if (me !== null) line(tr('Changer de carte'), WOLF_ROLES.map((r) => [WOLF_NAMES[r], v.role !== r, does({ Role: r })]));
+    line(tr('La partie'), [[tr('Passer à la suite'), true, does('Skip')]]);
+    rest();
+    line(tr('Voir une fin'), [['Village', tr('Le village gagne !')], ['Wolves', tr('Les Loups-garous gagnent !')], ['Lovers', tr('Les amoureux gagnent !')], ['Nobody', tr('Personne ne gagne')]].map(([end, label]) => [label, true, does({ End: end })]));
+  } else {
+    const night = v.phase === 'Night', calm = night && !v.trouble, blower = blows(v, me), out = gone(v, me);
+    if (me !== null) line(tr('Toi'), [[blower ? tr('Devenir une flamme') : tr('Devenir Souffleur'), true, does({ Blower: !blower })], [out ? tr('Me rallumer') : tr("M'éteindre"), night, does({ Out: !out })], [tr('Souffle prêt'), blower, does('Ready')]]);
+    line(tr('Pendant la nuit'), [[tr('Bourrasque'), calm, does({ Trick: 'Gust' })], [tr('Tempête'), calm, does({ Trick: 'Storm' })], [tr('Réunion'), night, does('Meet')], [tr('Passer à la suite'), !night, does('Skip')]]);
+    rest();
+    line(tr('Voir une fin'), [['Chores', tr('Corvées finies')], ['Chased', tr('Souffleurs chassés')], ['Outnumbered', tr('Flammes trop peu nombreuses')], ['Storm', tr('Feu éteint par la tempête')]].map(([end, label]) => [label, true, does({ End: end })]));
+  }
   if (n.drill) n.drill.replaceWith(box); else $('game').append(box);
   n.drill = box;
 }

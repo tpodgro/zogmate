@@ -533,14 +533,24 @@ impl<'a> Btn<'a> {
                 (Color32::TRANSPARENT, soft, p.red)
             }
         };
-        let text = ui
-            .painter()
-            .layout_no_wrap(self.label.to_string(), font, ink);
         let lead = if self.icon.is_empty() {
             0.0
         } else {
             size + 11.0
         };
+        // Un pseudo dans le bouton peut être long, ou contenir des émojis.
+        let room = if self.wide {
+            (ui.available_width() - lead - 16.0).max(24.0)
+        } else {
+            f32::INFINITY
+        };
+        let faded = if self.enabled && ui.is_enabled() {
+            ink
+        } else {
+            ink.gamma_multiply(0.42)
+        };
+        let laid = emoji::fit(ui, self.label, &font, faded, room);
+        let text = laid.galley.clone();
         let pad = if small { 16.0 } else { 22.0 };
         let mut width = text.size().x + lead + 2.0 * pad;
         if self.wide {
@@ -598,7 +608,10 @@ impl<'a> Btn<'a> {
             icons::paint(ui.painter(), icon, at, size + 4.0, ink);
         }
         let at = egui::pos2(left + lead, rect.center().y - text.size().y / 2.0);
-        ui.painter().galley_with_override_text_color(at, text, ink);
+        ui.painter().galley(at, text, ink);
+        if !copied {
+            laid.paint(ui, at);
+        }
         word.scale(ui, rect.center(), grown);
         motion::press(ui, &r, painted, 0.04);
         if on {

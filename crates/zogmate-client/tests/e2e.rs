@@ -5971,6 +5971,34 @@ fn the_host_tries_a_night_alone() {
     night("la fin", &|r| r.ending == Some(Ending::Chores));
 }
 
+/// Le mode test au village : on change de carte, et on choisit la fin.
+#[test]
+fn the_host_tries_the_village_alone() {
+    use zogmate_proto::games::Test;
+    use zogmate_proto::wolves::{Role, WolfEnding, WolfPhase, WolfTest, WolvesView};
+    let srv = server("mode-test-village", |_| {});
+    let ana = join(&srv, "Ana");
+    let test = |what| play(&ana, Act::Test(Test::Wolves(what)));
+    let village = |what: &str, want: &dyn Fn(&WolvesView) -> bool| {
+        table(&ana, what, |t| match &t.stage {
+            Stage::Wolves(w) if want(w) => Some(()),
+            _ => None,
+        })
+    };
+    play(&ana, Act::Open(Setup::new(games::Kind::Wolves)));
+    play(&ana, Act::Test(Test::Robots(6)));
+    table(&ana, "des robots", |t| (t.seats.len() == 7).then_some(()));
+    play(&ana, Act::Start);
+    village("les cartes", &|w| w.phase == WolfPhase::Roles);
+    test(WolfTest::Role(Role::Wolf));
+    village("Loup-garou", &|w| w.role == Some(Role::Wolf));
+    test(WolfTest::Skip);
+    village("Cupidon", &|w| w.phase == WolfPhase::Cupid);
+    village("un robot a joué", &|w| w.phase == WolfPhase::Lovers);
+    test(WolfTest::End(WolfEnding::Wolves));
+    village("la fin", &|w| w.ending == Some(WolfEnding::Wolves));
+}
+
 /// Un dessin à deviner, du salon au mot trouvé. Le mot ne va qu'à qui le sait.
 #[test]
 fn a_drawing_is_guessed() {
@@ -7418,11 +7446,13 @@ fn channel_bans_last_as_long_as_chosen() {
     enter(&carol);
     assert_eq!(arrives(&carol), room);
 
-    // Du serveur, pour deux secondes.
+    // Du serveur, pour huit secondes : sur une machine chargée, revenir en prend
+    // déjà plus de deux.
+    let start = Instant::now();
     alice.s.msg(ClientMsg::BanFor {
         client: carol.me,
         reason: String::new(),
-        seconds: Some(2),
+        seconds: Some(8),
     });
     wait(&carol.s, "bannissement", |ev| {
         matches!(ev, Event::Disconnected { .. }).then_some(())
@@ -7435,7 +7465,8 @@ fn channel_bans_last_as_long_as_chosen() {
     });
     assert!(why.contains("banni de ce serveur"), "{why}");
     drop(refused);
-    std::thread::sleep(Duration::from_millis(2200));
+    // La fin s'arrondit à la seconde.
+    std::thread::sleep(Duration::from_secs(10).saturating_sub(start.elapsed()));
     let carol = join(&srv, "Carol");
     // Celui-ci se lève tel qu'il a été donné.
     alice.s.msg(ClientMsg::BanFor {
