@@ -2,10 +2,12 @@
 //!
 //! * `POST /sparks/v1` : une demande signée, rend l'état du compte et son reçu.
 //! * `GET /sparks/flux` : WebSocket, prévient quand le compte change (voir `follow`).
+//! * `POST /sparks/serveurs` : un serveur allumé se signale (voir `census`).
 //! * `GET /sparks/cle` : clé publique du registre.
 //! * `POST /admin` : gestion des codes, avec la clé d'administration et depuis
 //!   cette machine seulement (voir `zogmate-registre code`).
 
+use crate::census::{Census, News};
 use crate::follow::{self, Followers};
 use crate::ledger::{Ledger, Refusal, State};
 use crate::rules::{Item, SendLimits, Status, Tier};
@@ -140,6 +142,7 @@ struct Limits {
 struct Inner {
     ledger: Ledger,
     limits: Limits,
+    census: Census,
 }
 
 pub struct Service {
@@ -161,6 +164,7 @@ impl Service {
             inner: Mutex::new(Inner {
                 ledger,
                 limits: Limits::default(),
+                census: Census::default(),
             }),
             seal,
             admin_key,
@@ -230,7 +234,7 @@ impl Service {
         };
         let id = checked.identity;
         let mut inner = self.lock();
-        let Inner { ledger, limits } = &mut *inner;
+        let Inner { ledger, limits, .. } = &mut *inner;
         if checked.action == Action::Open && !ledger.is_open(&id) {
             if limits.day != now / crate::rules::DAY {
                 limits.day = now / crate::rules::DAY;
@@ -282,6 +286,18 @@ impl Service {
         }
     }
 
+    /// Un serveur dit qu'il est allumé.
+    fn count(&self, data: &[u8], from: IpAddr, now: u64) -> Reply {
+        let news = serde_json::from_slice::<News>(data).ok();
+        let Some(news) = news.filter(|n| crate::unhex(&n.id).is_some_and(|b| b.len() == 16)) else {
+            return refuse(400, "bad_request");
+        };
+        if !self.lock().census.note(news, from, now) {
+            return refuse(429, "too_many");
+        }
+        (200, json!({}))
+    }
+
     fn admin(&self, key: Option<&str>, data: &[u8], now: u64) -> Reply {
         // Comparer les empreintes : la durée ne dit rien de la clé.
         let digest = |k: &str| <sha2::Sha256 as sha2::Digest>::digest(k);
@@ -291,7 +307,7 @@ impl Service {
         let Ok(order) = serde_json::from_slice::<Admin>(data) else {
             return refuse(400, "bad_request");
         };
-        let ledger = &mut self.lock().ledger;
+        let Inner { ledger, census, .. } = &mut *self.lock();
         let done = match order {
             Admin::Make {
                 tier,
@@ -303,7 +319,11 @@ impl Service {
                 .map(|code| json!({ "code": code })),
             Admin::List => Ok(json!(ledger.codes())),
             Admin::Revoke(id) => ledger.revoke_code(&id, now).map(|()| json!({})),
-            Admin::Overview => Ok(json!(ledger.overview(now))),
+            Admin::Overview => {
+                let mut all = json!(ledger.overview(now));
+                all["servers"] = json!(census.count(now));
+                Ok(all)
+            }
             Admin::Prices => Ok(json!(ledger.prices())),
             Admin::Redeemers(id) => ledger.redeemers(&id).map(|who| json!(who)),
             Admin::Find(asked) => Ok(json!(ledger.find(&asked))),
@@ -337,6 +357,7 @@ impl Service {
     fn handle(&self, r: Incoming, peer: IpAddr) -> Response {
         let reply = match (r.method.as_str(), r.path.as_str()) {
             ("POST", "/sparks/v1") => self.ask(&r.body, r.visitor(peer), crate::now()),
+            ("POST", "/sparks/serveurs") => self.count(&r.body, r.visitor(peer), crate::now()),
             ("GET", "/sparks/cle") => (200, json!({ "key": crate::hex(&self.seal.public()) })),
             ("POST", "/admin") if peer.is_loopback() && r.header("x-forwarded-for").is_none() => {
                 self.admin(r.header("x-registre-key"), &r.body, crate::now())

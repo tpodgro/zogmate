@@ -1030,8 +1030,9 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   pas signé ; GitHub affiche l'empreinte SHA-256 de
   chaque fichier sur la page des versions.
 - Toute contribution extérieure est relue avant d'être fusionnée.
-- Aucune statistique d'usage. Pour compter tes Sparks, que tu peux refuser, l'application
-  envoie seulement ce que décrit [PRIVACY.md](PRIVACY.md).
+- Pas de statistiques sur ce que tu fais. L'application compte tes Sparks, et un serveur
+  hébergé se signale comme allumé, sans son nom. Les deux se coupent, et
+  [PRIVACY.md](PRIVACY.md) décrit tout ce qui est envoyé.
 
 ## Licence
 

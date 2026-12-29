@@ -50,6 +50,11 @@ twitch_lookup = true
 # connectent avec le nom du serveur (Nom#CODE) au lieu d'une adresse IP.
 announce = true
 
+# Compte ce serveur parmi les serveurs Zogmate allumés. Toutes les cinq minutes, il
+# envoie au projet un numéro au hasard, refait à chaque démarrage, et « pc » ou
+# « vps ». Jamais son nom, son code ni qui s'y trouve. false : rien n'est envoyé.
+count = true
+
 web = true
 web_port = 0                  # 0 = même numéro que le port UDP
 # Certificat reconnu (Let's Encrypt) pour éviter l'avertissement du navigateur :

@@ -1803,6 +1803,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Réglages avancés", "Advanced settings"),
     ("Se connecter par le nom du serveur", "Connect by server name"),
     ("Son adresse est déposée chiffrée dans un annuaire : seul quelqu'un qui connaît le nom peut la retrouver.", "Its address is stored encrypted in a directory: only someone who knows the name can find it."),
+    ("Compter ce serveur", "Count this server"),
+    ("Zogmate sait ainsi combien de serveurs sont allumés. Ni le nom, ni le code, ni les membres ne sont envoyés.", "This lets Zogmate know how many servers are running. The name, the code and the members are never sent."),
     ("Créer un autre serveur", "Create another server"),
     ("Fais venir ta bande", "Bring your crew in"),
     ("Autres façons d'entrer", "Other ways in"),

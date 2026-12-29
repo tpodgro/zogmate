@@ -16,6 +16,7 @@ const ORIGIN: &str = "https://admin.exemple.org";
 const SAME: &str = "Origin: https://admin.exemple.org\r\n";
 
 struct Site {
+    registre: std::net::SocketAddr,
     dir: PathBuf,
     at: SocketAddr,
     access: Access,
@@ -68,6 +69,7 @@ fn site(registre_key: &str) -> Site {
         panel.clone().handle(r, peer)
     }));
     Site {
+        registre,
         dir,
         at,
         access,
@@ -256,4 +258,29 @@ fn a_wrong_registry_key_is_explained() {
     assert_eq!(status, 502);
     assert!(answer.contains("registre_key"));
     let _ = &s.runtime;
+}
+
+#[test]
+fn running_servers_are_counted() {
+    let s = site("bonne");
+    let tell = |body: &str| {
+        let mut stream = std::net::TcpStream::connect(s.registre).unwrap();
+        write!(
+            stream,
+            "POST /sparks/serveurs HTTP/1.1\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer[9..12].parse::<u16>().unwrap()
+    };
+    let [a, b] = ["ab", "cd"].map(|n| n.repeat(16));
+    assert_eq!(tell(&format!(r#"{{"id":"{a}","place":"pc"}}"#)), 200);
+    assert_eq!(tell(&format!(r#"{{"id":"{a}","place":"pc"}}"#)), 200);
+    assert_eq!(tell(&format!(r#"{{"id":"{b}","place":"vps"}}"#)), 200);
+    assert_eq!(tell(r#"{"id":"trop court","place":"vps"}"#), 400);
+    let (status, answer) = s.order(&s.enter(), r#""overview""#);
+    assert_eq!(status, 200);
+    assert!(answer.contains(r#""servers":{"pc":1,"vps":1}"#), "{answer}");
 }
