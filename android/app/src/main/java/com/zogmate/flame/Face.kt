@@ -449,6 +449,12 @@ fun Form.colorAt(color: Int, y: Double): Int {
 
 enum class Depth { Behind, Under, Over }
 
+/**
+ * Ce qu'un point d'une barbe suit du visage : tout au milieu, rien au bord du corps, qui se
+ * resserre vers le bas. `x` : 1 au plus large du corps.
+ */
+private fun beardLoose(x: Double, y: Double) = 1 - min(1.0, x * x / max(0.45, 1 - clamp((y - 236) / 132).pow(2)))
+
 /** Les accessoires d'un instant, vus de face. */
 fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: P = P(0.0, 0.0), blink: Boolean = false): List<Stroke> {
     val closet = form.closet ?: return emptyList()
@@ -461,6 +467,10 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
     val out = mutableListOf<Stroke>()
     val wide = form.wide * (1 + pose.sag * 0.4)
     fun wave(speed: Double) = sin(t * speed + form.phase)
+    // Une barbe suit les bords du corps, et une cravate passe devant celle qui la cacherait.
+    val beard = form.wears("barbe")
+    val above = beard > 0 && closet.layers("barbe", beard).any { 'i' in it.flags }
+    val sides = flameSides(form, Now(t, now.level, pose, now.shout))
     for (slot in listOf("matiere", "barbe", "parure", "lunettes", "tete", "outil")) {
         val n = form.wears(slot)
         if (n == 0) continue
@@ -531,7 +541,7 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
             val has = { f: Char -> f in l.flags }
             val time = when {
                 slot == "outil" && !orbits -> Depth.Over
-                early || has('b') -> Depth.Behind
+                early || (has('b') && !(above && has('i'))) -> Depth.Behind
                 has('u') || slot == "matiere" -> Depth.Under
                 else -> Depth.Over
             }
@@ -539,7 +549,7 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
             val fixed = has('s') && slot != "outil"
             val broad = when {
                 has('k') -> 1 + (wide - 1) * 0.4 // Des ailes ne grandissent qu'un peu.
-                fixed || slot == "tete" || slot == "matiere" || slot == "barbe" -> wide
+                fixed || slot == "tete" || slot == "matiere" -> wide
                 else -> 1.0
             }
             val flap = if (has('a')) 1 + on * (0.13 * wave(2.6) + 0.06 * level * sin(t * 9)) else 1.0
@@ -556,14 +566,19 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
             val squash = 1 - 1.375 * pose.sag
             val drop = if (has('j')) 16 * shout else 0.0
             fun put(p: P): P {
-                var a = middle + (p.x - middle) * broad * flap
+                var a = middle + (p.x - middle) * (if (slot != "barbe") broad * flap else (if (p.x < 200) sides.first else sides.second) / 143)
                 var b = p.y + hover - rise
                 // Des yeux dessinés sur des lunettes regardent, clignent et dorment.
                 if (has('y')) b = 248 + (b - 248) * (if (blink) 0.12 else 1 - 0.92 * clamp((pose.sag - 0.04) / 0.09))
                 if (has('p')) { a += gaze.x * 8; b += gaze.y * 6 }
                 if (fixed) return P(a, b + drop)
                 // Une barbe pend du menton : le bas se balance, et ne quitte pas le sol.
-                if (slot == "barbe") return P(a + dx + on * max(0.0, b - 300) * 0.05 * wave(1.7) * (1 + level), b + dy * clamp((380 - b) / 60))
+                // Son milieu suit le visage ; ses bords restent sur ceux du corps.
+                if (slot == "barbe") {
+                    val near = beardLoose((p.x - 200) / 143, p.y)
+                    val low = pose.sag * 150
+                    return P(a + dx * near + on * max(0.0, b - 300) * 0.05 * wave(1.7) * (1 + level), b + (low + (dy - low) * near) * clamp((380 - b) / 60))
+                }
                 if (slot == "matiere") return P(a, BASE - (BASE - b) * squash)
                 if (has('h')) return P(a + held.x, b + held.y)
                 if (has('t')) {

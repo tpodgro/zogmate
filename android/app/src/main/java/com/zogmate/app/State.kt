@@ -67,6 +67,7 @@ data class Account(
     @SerialName("alert_choices") val alertChoices: Map<String, Boolean> = emptyMap(),
     @SerialName("accept_pokes") val acceptPokes: Boolean = true,
     @SerialName("poke_voice") val pokeVoice: Int = 1,
+    @SerialName("poke_speech") val pokeSpeech: Boolean = true,
     @SerialName("user_volumes") val userVolumes: Map<String, Float> = emptyMap(),
     val blocked: Map<String, Blocked> = emptyMap(),
     @SerialName("accepted_rules") val acceptedRules: Map<String, String> = emptyMap(),

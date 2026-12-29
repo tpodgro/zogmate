@@ -100,7 +100,7 @@ private fun ColumnScope.General(s: Server, c: Channel, now: ChannelDraft, close:
     var gone by remember { mutableStateOf(false) }
     Labeled(tr("Nom"), now.name, 40) { change(now.copy(name = it)) }
     Labeled(tr("Sujet"), now.topic, 200, hint = tr("Une phrase, affichée quand on touche le canal")) { change(now.copy(topic = it)) }
-    Labeled(tr("Description"), now.about, 2000, 8, tr("Affichée au-dessus de ce qu'on peut y faire.")) { change(now.copy(about = it)) }
+    Labeled(tr("Description"), now.about, 10_000, 8, tr("Affichée au-dessus de ce qu'on peut y faire.")) { change(now.copy(about = it)) }
     Section("") {
         if (!now.textOnly) Number(tr("Nombre de places"), now.limit, 0L..9999, none = tr("illimité")) { change(now.copy(limit = it)) }
         if (c.permanent && s.may(Right.CHANNELS)) Toggle(

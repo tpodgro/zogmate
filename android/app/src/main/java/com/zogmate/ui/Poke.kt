@@ -1,5 +1,6 @@
 package com.zogmate.ui
 
+import androidx.compose.foundation.lazy.itemsIndexed
 import android.graphics.Paint
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
@@ -99,6 +100,11 @@ private fun PokedFlame(key: String, color: Int, shape: Int, skin: List<Int>, sty
     }
 }
 
+@Composable
+private fun Chip(name: String, on: Boolean, pick: () -> Unit) = Box(
+    Modifier.clip(Pill).background(if (on) pal.on else pal.raised).selectable(on, role = Role.RadioButton, onClick = pick).heightIn(min = 44.dp).padding(horizontal = 14.dp), Alignment.Center,
+) { Txt(name, style = Type.small, color = if (on) pal.onInk else pal.strong) }
+
 /** Poker quelqu'un : un mot si on veut, et une animation, qui se voit avant de partir. */
 @Composable
 fun PokeSheet(state: State, s: Server, p: Person, close: () -> Unit) {
@@ -111,10 +117,20 @@ fun PokeSheet(state: State, s: Server, p: Person, close: () -> Unit) {
     val goods = Goods.Item(family, style)
     val price = Shop.cost(goods, state.sparks.owned)
     val balance = state.balance
-    fun go() { store.poke(p, text.trim(), style); close() }
+    var voice by rememberSaveable { mutableIntStateOf(state.account.pokeVoice.coerceIn(0, 4)) }
+    fun go() { store.poke(p, text.trim(), style, voice); close() }
     Sheet(close) {
         SheetTitle(tr("Poker {}", p.nickname), tr("Son application sonne et vibre, avec ton message si tu en mets un."))
         Field(text, { text = it }, limit = 200, hint = tr("Message (facultatif)"), done = if (owned) ::go else null)
+        if (text.isNotBlank()) {
+            Dim(tr("Lu à voix haute"), Modifier.padding(start = 8.dp, top = 10.dp, bottom = 6.dp), Type.tinyBold)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                itemsIndexed(listOf(tr("Sans voix"), tr("Voix féminine"), tr("Voix masculine"), tr("Voix grave"), tr("Voix aiguë"))) { i, name ->
+                    // Une voix choisie s'écoute aussitôt.
+                    Chip(name, i == voice) { voice = i; store.shell.speak(text.trim(), i, state.account.soundVolume) }
+                }
+            }
+        }
         if (s.protocol >= 32) {
             PokedFlame(
                 p.identity.ifEmpty { p.nickname }, s.colorOf(p.identity, p.nickname), s.shapes[p.identity] ?: 0, s.skins[p.identity].orEmpty(), style, start,

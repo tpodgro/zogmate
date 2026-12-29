@@ -64,9 +64,9 @@ class ScreensTest {
         Local.set { it.copy(toured = true, micChecked = true) }
     }
 
-    private fun show(theme: String = "sombre", account: String = ACCOUNT) {
+    private fun show(theme: String = "sombre", account: String = ACCOUNT, shell: com.zogmate.app.Shell = object : com.zogmate.app.Shell {}) {
         engine = FakeEngine(account)
-        store = store(engine)
+        store = store(engine, shell)
         store.started()
         rule.setContent { Root(store, Hands(ways = Ways(Way.Speaker, Way.entries), battery = {}), theme) }
     }
@@ -961,5 +961,53 @@ class ScreensTest {
         settle()
         settle()
         picture("138-rapport")
+    }
+
+    @Test
+    fun spoken_pokes() {
+        val heard = mutableListOf<Pair<String, Int>>()
+        show(shell = object : com.zogmate.app.Shell {
+            override fun speak(text: String, voice: Int, volume: Float, after: Long) { heard += text to voice }
+        })
+        rule.runOnIdle { store.party() }
+        settle()
+        rule.onAllNodesWithText("Léa").onFirst().performClick()
+        settle()
+        rule.onNodeWithText("Poker").performScrollTo().performClick()
+        settle()
+        rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).onLast().performTextInput("Tu viens ?")
+        settle()
+        tap("Voix masculine")
+        settle()
+        picture("139-poke-voix")
+        assertEquals("Tu viens ?" to 2, heard.last())
+        tap("Envoyer")
+        settle()
+        org.junit.Assert.assertTrue("\"voice\":2" in engine.sent("PokeWith").single().toString())
+        val lea = store.now.server!!.people.values.first { it.nickname == "Léa" }
+        fun poked() = rule.runOnIdle { store.says("""{"Poke":{"from":${lea.id},"message":"Coucou","voice":3}}""") }
+        poked()
+        assertEquals("Coucou" to 3, heard.last())
+        rule.runOnIdle { store.block(lea, com.zogmate.app.Blocked(pokes = true)) }
+        settle()
+        heard.clear()
+        poked()
+        assertEquals(0, heard.size)
+    }
+
+    @Test
+    fun the_scene_comes_back_from_the_settings() {
+        show()
+        rule.runOnIdle { store.party() }
+        settle()
+        tap("Toi")
+        rule.onNodeWithText("Application").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("Masquer la scène").performScrollTo().performClick()
+        settle()
+        assertEquals(true, store.now.account.sceneHidden)
+        rule.onNodeWithText("Clé GIPHY").performScrollTo().performClick()
+        settle()
+        picture("140-application")
     }
 }

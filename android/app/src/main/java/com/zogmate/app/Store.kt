@@ -1,5 +1,8 @@
 package com.zogmate.app
 
+import com.zogmate.model.notice
+import com.zogmate.model.BY_VOICE
+import com.zogmate.model.BY_SOUND
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -56,6 +59,9 @@ interface Shell {
     fun left() {}
     fun alert(effect: Effect.Alert) {}
     fun read(chat: String) {}
+
+    /** Lit un petit mot à voix haute, avec une des voix d'un poke, après `after` ms. */
+    fun speak(text: String, voice: Int, volume: Float, after: Long = 0) {}
 
     /** Ce sujet n'a plus à s'annoncer. */
     fun quiet(about: String) {}
@@ -518,7 +524,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val a = now.account
         val watching = Watching(
             chat = now.chat.takeIf { shell.visible }, friends = a.friends.mapTo(HashSet()) { it.identity },
-            pokes = a.acceptPokes,
+            pokes = a.acceptPokes, unwanted = a.blocked.filterValues { it.pokes }.keys,
         )
         if (games.hears(msg)) return
         if (msg is JsonObject && "KeepPrivate" in msg) return heardKept(msg["KeepPrivate"]!!.jsonObject)
@@ -537,8 +543,10 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val o = msg as? JsonObject ?: return
         (o["Poked"] as? JsonObject)?.let { p ->
             val who = p["client"].long() ?: return
-            if (who != s.me || now.account.acceptPokes) lobby.poke(who, s.pokeStyle(p["from"].long() ?: 0, p["style"].long()?.toInt() ?: 0))
+            val by = s.people[p["from"].long()]?.identity
+            if (who != s.me || (now.account.acceptPokes && now.account.blocked[by]?.pokes != true)) lobby.poke(who, s.pokeStyle(p["from"].long() ?: 0, p["style"].long()?.toInt() ?: 0))
         }
+        (o["Poke"] as? JsonObject)?.let { p -> readPoke(p, s) }
         (o["Chat"] as? JsonObject)?.let { c ->
             val from = c["from"].long() ?: return
             val where = (c["target"] as? JsonObject)?.get("Channel").long()
@@ -548,6 +556,15 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
                 lobby.say(from, plain)
             }
         }
+    }
+
+    /** Qui poke peut demander qu'on lise son mot : après le son, jamais en silence. */
+    private fun readPoke(p: JsonObject, s: Server) {
+        val a = now.account
+        val who = s.people[p["from"].long()] ?: return
+        if (!a.acceptPokes || !a.pokeSpeech || !a.sounds || (a.quietDeaf && now.soundCut) || a.blocked[who.identity]?.pokes == true) return
+        val wait = when (a.notice("poke")) { BY_VOICE -> 1600L; BY_SOUND -> 900L; else -> 0L }
+        shell.speak(p["message"].text().orEmpty(), p["voice"].long()?.toInt() ?: 0, a.soundVolume, wait)
     }
 
     fun setPlace(place: Int, all: Boolean) {
@@ -992,6 +1009,20 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         openChat(key)
     }
 
+    /** Écrire à un ami, même absent : une discussion ouverte ou gardée reprendra à son retour. */
+    fun writeTo(f: Friend) {
+        val s = now.server.takeIf { !now.inCall }
+        s?.people?.values?.find { it.identity == f.identity }?.let { return openDm(it) }
+        if (s != null) {
+            if (s.dms.none { it.identity == f.identity }) {
+                book.close(f.identity, false)
+                server { book.restore(it, f.identity) }
+            }
+            now.server?.dms?.find { it.identity == f.identity }?.let { return openChat(it.key) }
+        }
+        toast(tr("Pour écrire à {}, retrouvez-vous sur un même serveur.", f.name.ifEmpty { tr("Ami") }), long = true)
+    }
+
     /** Je reviens devant l'app : ce qui est affiché est lu. */
     fun looked() {
         val key = now.chat ?: return
@@ -1040,11 +1071,11 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     fun vote(id: Long, choices: List<Int>) = send("Vote") { put("id", id); put("choices", json.encodeToJsonElement(choices)) }
 
     /** Fait sursauter quelqu'un, avec l'animation choisie si le serveur sait la transmettre. */
-    fun poke(p: Person, text: String, style: Int) {
+    fun poke(p: Person, text: String, style: Int, voice: Int = now.account.pokeVoice) {
         val s = now.server ?: return
-        if (s.protocol >= 32) send("PokeWith") { put("client", p.id); put("message", text); put("voice", now.account.pokeVoice); put("style", style) }
-        else send("Poke") { put("client", p.id); put("message", text); put("voice", now.account.pokeVoice) }
-        if (style != now.account.pokeStyle) patch { put("poke_style", style) }
+        if (s.protocol >= 32) send("PokeWith") { put("client", p.id); put("message", text); put("voice", voice); put("style", style) }
+        else send("Poke") { put("client", p.id); put("message", text); put("voice", voice) }
+        if (style != now.account.pokeStyle || voice != now.account.pokeVoice) patch { put("poke_style", style); put("poke_voice", voice) }
         purse.did("poke")
     }
 

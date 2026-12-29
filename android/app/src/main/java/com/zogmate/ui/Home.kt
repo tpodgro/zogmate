@@ -344,6 +344,7 @@ fun FriendsPage(state: State) {
         Sheet({ about = null }) {
             SheetTitle(f.name)
             if (f.callable) Item(tr("Appeler"), sub = tr("Directement, sans serveur"), icon = Icon.Call, onClick = { about = null; hands.call(f.identity) })
+            if (state.online && !state.inCall) Item(tr("Écrire"), icon = Icon.Mail, onClick = { about = null; store.writeTo(f) })
             if (f.lastServer.isNotEmpty()) Item(
                 tr("Rejoindre {}", f.lastServerName.ifEmpty { f.lastServer }), sub = tr("Le dernier serveur où tu l'as vu"), icon = Icon.Join,
                 onClick = { about = null; hands.join(f.lastServer) },

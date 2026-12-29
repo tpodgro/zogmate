@@ -436,8 +436,8 @@ private fun BoxScope.Vote(p: Play, b: Ballot, t: Table) {
 
 // --- Les spectateurs --------------------------------------------------------------------------------------
 
-private fun Server.maySit(p: Play, t: Table) = protocol >= 44 && !p.far && t.me == null && me !in p.stands
-private fun Server.mayRise(p: Play, t: Table) = protocol >= 44 && !p.far && t.me == null && me in p.stands
+private fun Server.maySit(p: Play, t: Table) = protocol >= (if (p.far) 47 else 44) && t.me == null && me !in p.stands
+private fun Server.mayRise(p: Play, t: Table) = protocol >= (if (p.far) 47 else 44) && t.me == null && me in p.stands
 
 @Composable
 private fun StandBand(state: State, p: Play, t: Table) {

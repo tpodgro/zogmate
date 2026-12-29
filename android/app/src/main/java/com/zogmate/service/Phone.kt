@@ -1,5 +1,7 @@
 package com.zogmate.service
 
+import com.zogmate.model.Lang
+import com.zogmate.audio.Reader
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -48,6 +50,7 @@ class Phone(private val app: App) : Shell {
     private val notes = NotificationManagerCompat.from(app)
     private var shown = 0
     private val ringer = Ringer(app)
+    private val reader = Reader(app)
     override val visible get() = shown > 0
 
     init {
@@ -195,6 +198,8 @@ class Phone(private val app: App) : Shell {
         if (Build.VERSION.SDK_INT >= 33 && !app.granted(Manifest.permission.POST_NOTIFICATIONS)) return
         runCatching { notes.notify(id, note) }
     }
+
+    override fun speak(text: String, voice: Int, volume: Float, after: Long) = reader.read(text, voice, Lang.english, volume, after)
 
     private fun idOf(key: String) = 100 + (key.hashCode() and 0xffffff)
 

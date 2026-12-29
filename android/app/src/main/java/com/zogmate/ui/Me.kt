@@ -316,6 +316,7 @@ private fun AlertSettings(state: State) {
             store.patch { put("accept_pokes", on) }
             if (state.online) store.send("SetPrefs") { put("accept_pokes", on) }
         }
+        if (a.acceptPokes) Toggle(tr("Lire à voix haute le message d'un poke"), a.pokeSpeech, tr("Quand la personne qui te poke l'a demandé"), Icon.Volume) { store.patch { put("poke_speech", it) } }
         if (a.acceptPokes) Column(Modifier.padding(start = 6.dp, end = 6.dp, bottom = 6.dp)) { Pills(
             tr("Pokes par minute, au plus"), if (state.server?.pokeLimit == 0) tr("De la même personne. Ce serveur n'a pas de limite.") else tr("De la même personne"),
             listOf(null, 1, 3, 5, 10, 0).map { it to if (it == null) tr("Celle du serveur") else if (it == 0) tr("Sans limite") else "$it" }, a.pokeLimit,
@@ -384,6 +385,30 @@ private fun AppSettings(state: State) {
         Toggle(tr("Garder l'écran allumé en vocal"), prefs.awake, icon = Icon.Glow) { on -> Local.set { it.copy(awake = on) } }
         Toggle(tr("Afficher les images dans les discussions"), state.account.showImages, tr("Sinon, touche-les pour les télécharger."), Icon.Image) { store.patch { put("auto_download_images", it) } }
         Toggle(tr("Prévenir des nouvelles versions"), state.account.checkUpdates, icon = Icon.Update) { store.patch { put("check_updates", it) } }
+    }
+    Section(tr("Lobby")) {
+        Toggle(tr("Masquer la scène"), state.account.sceneHidden, tr("Seulement chez toi"), Icon.Eye) { store.patch { put("scene_hidden", it) } }
+        Toggle(tr("Réduire les animations"), state.account.calm, icon = Icon.Moon) { store.patch { put("calm", it) } }
+        state.server?.takeIf { state.online && it.myChannel != 0L }?.let { s ->
+            var scene by remember { mutableStateOf(false) }
+            Item(tr("Lieu et lumière"), icon = Icon.Glow, onClick = { scene = true }, after = { Glyph(Icon.Next) })
+            if (scene) SceneSheet(state, s) { scene = false }
+        }
+    }
+    Section(tr("GIF")) {
+        var key by remember { mutableStateOf<String?>(null) }
+        val own = !state.account.giphyKey.isNullOrEmpty()
+        Item(tr("Clé GIPHY"), sub = if (own) tr("Ta clé est utilisée") else tr("Pour chercher des GIF avec ta propre clé"), icon = Icon.Key, onClick = { key = state.account.giphyKey.orEmpty() })
+        key?.let { k ->
+            Sheet({ key = null }) {
+                SheetTitle(tr("Clé GIPHY"), tr("Gratuite sur developers.giphy.com. Vide, Zogmate utilise la sienne."))
+                Field(k, { key = it.trim() }, icon = Icon.Key, limit = 100)
+                Actions {
+                    Button(tr("Créer une clé"), { hands.link("https://developers.giphy.com") }, icon = Icon.Open)
+                    Button(tr("Enregistrer"), { store.patch { put("giphy_key", k) }; key = null }, main = true, enabled = k.isEmpty() || k.length >= 16)
+                }
+            }
+        }
     }
     if (state.online) Section("") { Item(tr("Revoir la visite"), sub = tr("Une minute, cinq étapes."), icon = Icon.Eye, onClick = Tour::start) }
     Section(tr("Appels entre amis")) {

@@ -44,6 +44,8 @@ data class Watching(
     val chat: String? = null,
     val friends: Set<String> = emptySet(),
     val pokes: Boolean = true,
+    /** Ceux dont je ne veux plus de pokes. */
+    val unwanted: Set<String> = emptySet(),
     /** Le retour d'une coupure : rien n'est à annoncer. */
     val now: Long = System.currentTimeMillis(),
 )
@@ -547,7 +549,7 @@ class Reducer(private var s: Server, private val on: Watching) {
 
     private fun poke(o: JsonObject) {
         val p = s.people[o["from"].long()] ?: return
-        if (!on.pokes) return
+        if (!on.pokes || p.identity in on.unwanted) return
         val words = o["message"].text().orEmpty()
         play("poke")
         val text = if (words.isEmpty()) tr("{} t'a poké !", p.nickname) else tr("{} t'a poké : {}", p.nickname, words)

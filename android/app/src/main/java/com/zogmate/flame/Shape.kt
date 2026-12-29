@@ -186,6 +186,19 @@ private class Tip(
     val s: Double, val h: Double, val tall: Double, val f: Double, val q: Double,
 )
 
+/** L'onde qui monte de la base vers les pointes : lente au repos, rapide avec la voix. */
+private fun swell(form: Form, now: Now, y: Double, q: Double) = clamp(now.t) * (
+    now.pose.lively * (0.62 * sin(now.t * 2.3 + y * 0.017 + q + form.phase) + 0.38 * sin(now.t * 3.7 + y * 0.029 + q * 1.7)) +
+        (now.level + now.shout * 0.45) * 1.25 * sin(now.t * 9.4 + y * 0.024 + q * 1.3 + form.phase)
+    )
+
+/** La demi-largeur du corps, à gauche puis à droite de x = 200. */
+internal fun flameSides(form: Form, now: Now): Pair<Double, Double> {
+    val g = form.wide * (1 + now.pose.sag * 0.4)
+    val y = 232 + now.pose.sag * 120
+    return 200 - MIDDLE + 143 * g - 3 * swell(form, now, y, 0.0) to MIDDLE - 200 + 143 * g + 3 * swell(form, now, y, 3.0)
+}
+
 /** Le corps, puis les flammèches qui s'en détachent quand on parle fort. */
 fun flameCurves(form: Form, now: Now): List<Curve> {
     val t = now.t
@@ -197,10 +210,7 @@ fun flameCurves(form: Form, now: Now): List<Curve> {
     val body = 1 - (1 - clamp(v / 0.62)).pow(2)
     val lean = now.lean
     val wake = on * pose.lively
-    // L'onde qui monte de la base vers les pointes : lente au repos, rapide avec la voix.
-    fun wave(y: Double, q: Double) =
-        wake * (0.62 * sin(t * 2.3 + y * 0.017 + q + form.phase) + 0.38 * sin(t * 3.7 + y * 0.029 + q * 1.7)) +
-            on * l * 1.25 * sin(t * 9.4 + y * 0.024 + q * 1.3 + form.phase)
+    fun wave(y: Double, q: Double) = swell(form, now, y, q)
     val y0 = mixed(352.0, 232 + pose.sag * 120, body)
     val roof = mixed(346.0, 128 + pose.sag * 330, body)
     val g = form.wide * mixed(0.42, 1.0, body) * (1 + pose.sag * 0.4)
