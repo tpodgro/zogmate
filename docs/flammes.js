@@ -78,8 +78,9 @@ function dessiner(f, t, dt) {
 }
 
 document.querySelectorAll('.fl[data-qui]').forEach(naitre);
+// L'accueil seul a le spectre et le bouton de pause.
 const spectre = document.getElementById('spectre');
-semer(spectre);
+if (spectre) semer(spectre);
 
 // Le logo : sa flamme ondule doucement, et s'anime comme une voix au survol.
 // À l'arrêt, elle reprend le tracé validé, celui du fichier.
@@ -102,7 +103,7 @@ const oeil = new IntersectionObserver(l => l.forEach(e => {
 }));
 flammes.forEach(f => oeil.observe(f.el));
 logos.forEach(l => oeil.observe(l.el));
-oeil.observe(spectre);
+if (spectre) oeil.observe(spectre);
 
 let avant = 0, boucle = 0;
 function image(ms) {
@@ -110,7 +111,7 @@ function image(ms) {
   avant = t;
   flammes.forEach(f => { if (f.vue) dessiner(f, t, dt); });
   logos.forEach(l => { if (l.vue) onduler(l, t, dt); });
-  if (spectre._vu) souffler(spectre, t, voix(t, .5), false);
+  if (spectre?._vu) souffler(spectre, t, voix(t, .5), false);
   boucle = requestAnimationFrame(image);
 }
 const pause = document.getElementById('pause');
@@ -119,10 +120,9 @@ function regler() {
   if (calme.matches || arret) {
     flammes.forEach(f => { f.niveau = 0; dessiner(f, 0, 0); });
     logos.forEach(l => l.trait.setAttribute('d', l.fixe));
-    spectre._q = null;
-    souffler(spectre, 1.3, .8, false);
+    if (spectre) { spectre._q = null; souffler(spectre, 1.3, .8, false); }
   } else boucle = requestAnimationFrame(image);
 }
-pause.addEventListener('click', () => { arret = !arret; regler(); });
+pause?.addEventListener('click', () => { arret = !arret; regler(); });
 calme.addEventListener('change', regler);
 regler();

@@ -900,25 +900,24 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 
 ## État et limites connues
 
-- Les versions Windows sont compilées depuis Linux ; la capture d'un écran ou
-  d'une application, la capture du son (WASAPI) et la touche globale n'ont pas
-  encore été essayées sur une vraie machine. Certaines applications dessinées
-  par la carte graphique (jeux en plein écran) peuvent donner une image noire
-  en partage d'application : partage alors l'écran.
+- Zogmate est un projet jeune : la première version publique date du 21 décembre
+  2026. Une petite communauté s'en sert, surtout sous Windows, pour parler et
+  partager son écran. Il reste des bugs : dis-les dans Réglages, « Feedback », ou
+  dans les [tickets](https://github.com/tpodgro/zogmate/issues).
+- Un jeu en plein écran exclusif peut donner une image noire quand on ne partage que
+  sa fenêtre : partage alors l'écran, ou passe le jeu en plein écran fenêtré.
 - Le son d'un partage est capté sous Windows 10 (version 2004) ou plus récent,
   et diffusé en stéréo (en mono pour une version plus ancienne que la 0.22). Sous
   Linux le partage se fait sans le son.
-- Mes appareils : essayé sur un annuaire de test local. Avec le même compte
-  sur deux appareils allumés en même temps, l'appel direct d'un ami arrive
-  sur celui qui s'est annoncé en dernier.
-- L'ouverture automatique du port n'a pas pu être essayée sur une vraie box
-  (seules les parties calculables sont testées automatiquement).
-- Noms de serveur et appels directs : essayés sur un annuaire de test local
-  (deux applications sur une même machine), pas encore sur l'annuaire public
-  réel ni entre deux box. Un nom ou un ami peut mettre quelques secondes à
+- Mes appareils : avec le même compte sur deux appareils allumés en même temps,
+  l'appel direct d'un ami arrive sur celui qui s'est annoncé en dernier.
+- L'ouverture automatique du port dépend de ta box : il lui faut UPnP ou NAT-PMP, et
+  une adresse IP qui ne soit pas partagée entre plusieurs abonnés. Nous n'avons pas la
+  liste des box qui marchent. Sinon, redirige le port à la main ou prends un VPS.
+- Noms de serveur et appels directs : un nom ou un ami peut mettre quelques secondes à
   être trouvé, et jusqu'à une minute juste après le démarrage.
-- Appels directs : le perçage des box a été essayé avec des box simulées sous
-  Linux. Il échoue sans IPv6 quand une des deux connexions change de port à chaque
+- Appels directs entre deux box fermées : surtout essayés avec des box simulées. Ils
+  échouent sans IPv6 quand une des deux connexions change de port à chaque
   destinataire (4G/5G, certaines entreprises) et que l'autre n'a pas pu ouvrir
   le sien, ou quand un réseau interdit l'UDP : l'application le dit, et il
   reste à se retrouver sur un serveur. Quelqu'un qu'un participant invite sans
