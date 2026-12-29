@@ -3,6 +3,19 @@
 
 use zogmate_proto::PLACES;
 
+/// Une image d'`assets`. Sans la fonction `decors`, rien : le téléphone a déjà les siennes
+/// et ne donne pas de page web.
+#[cfg(feature = "decors")]
+macro_rules! picture {
+    ($($part:expr),*) => { include_bytes!(concat!("../../../assets/", $($part),*)) };
+}
+#[cfg(not(feature = "decors"))]
+macro_rules! picture {
+    ($($part:expr),*) => {
+        &[]
+    };
+}
+
 /// Images d'un lieu à une heure : le décor, les coussins et les ombres de ceux
 /// qui y sont assis, ce qu'on voit au loin derrière le décor, et la lumière que
 /// le feu ajoute.
@@ -37,7 +50,7 @@ macro_rules! files {
         ]
     };
     (@file $place:literal, $hour:literal, $layer:literal) => {
-        include_bytes!(concat!("../../../assets/lieux/", $place, "-", $hour, $layer, ".webp"))
+        picture!("lieux/", $place, "-", $hour, $layer, ".webp")
     };
 }
 
@@ -53,7 +66,7 @@ pub fn layer(place: usize, hour: usize, layer: usize) -> Option<&'static [u8]> {
 
 macro_rules! minis {
     ($($place:literal),*) => {
-        [$(include_bytes!(concat!("../../../assets/lieux/", $place, "-mini.webp"))),*]
+        [$(picture!("lieux/", $place, "-mini.webp")),*]
     };
 }
 
@@ -64,7 +77,7 @@ static MINIS: [&[u8]; PLACES as usize] = minis!(
 
 macro_rules! fronts {
     ($($place:literal),*) => {
-        [$(include_bytes!(concat!("../../../assets/lieux/", $place, "-devant.webp"))),*]
+        [$(picture!("lieux/", $place, "-devant.webp")),*]
     };
 }
 
@@ -120,51 +133,51 @@ pub fn game(name: &str) -> Option<&'static [u8]> {
     Some(match name {
         "styles.json" => game!("styles.json"),
         "salle.json" => game!("salle.json"),
-        "salle-large.webp" => game!("salle-large.webp"),
-        "salle-large-feu.webp" => game!("salle-large-feu.webp"),
-        "salle-haut.webp" => game!("salle-haut.webp"),
-        "salle-haut-feu.webp" => game!("salle-haut-feu.webp"),
-        "salle-mini.webp" => game!("salle-mini.webp"),
-        "cartes.webp" => game!("cartes.webp"),
-        "jetons.webp" => game!("jetons.webp"),
+        "salle-large.webp" => picture!("jeux/salle-large.webp"),
+        "salle-large-feu.webp" => picture!("jeux/salle-large-feu.webp"),
+        "salle-haut.webp" => picture!("jeux/salle-haut.webp"),
+        "salle-haut-feu.webp" => picture!("jeux/salle-haut-feu.webp"),
+        "salle-mini.webp" => picture!("jeux/salle-mini.webp"),
+        "cartes.webp" => picture!("jeux/cartes.webp"),
+        "jetons.webp" => picture!("jeux/jetons.webp"),
         "atelier.json" => game!("atelier.json"),
-        "atelier.webp" => game!("atelier.webp"),
-        "atelier-feu.webp" => game!("atelier-feu.webp"),
+        "atelier.webp" => picture!("jeux/atelier.webp"),
+        "atelier-feu.webp" => picture!("jeux/atelier-feu.webp"),
         "podium.json" => game!("podium.json"),
-        "podium.webp" => game!("podium.webp"),
-        "podium-feu.webp" => game!("podium-feu.webp"),
+        "podium.webp" => picture!("jeux/podium.webp"),
+        "podium-feu.webp" => picture!("jeux/podium-feu.webp"),
         "refuge.json" => game!("refuge.json"),
-        "refuge.webp" => game!("refuge.webp"),
-        "refuge-mini.webp" => game!("refuge-mini.webp"),
+        "refuge.webp" => picture!("jeux/refuge.webp"),
+        "refuge-mini.webp" => picture!("jeux/refuge-mini.webp"),
         "phare.json" => game!("phare.json"),
-        "phare.webp" => game!("phare.webp"),
-        "phare-mini.webp" => game!("phare-mini.webp"),
+        "phare.webp" => picture!("jeux/phare.webp"),
+        "phare-mini.webp" => picture!("jeux/phare-mini.webp"),
         "gare.json" => game!("gare.json"),
-        "gare.webp" => game!("gare.webp"),
-        "gare-mini.webp" => game!("gare-mini.webp"),
+        "gare.webp" => picture!("jeux/gare.webp"),
+        "gare-mini.webp" => picture!("jeux/gare-mini.webp"),
         "corvees.json" => game!("corvees.json"),
-        "corvees.webp" => game!("corvees.webp"),
-        "corvee-etabli.webp" => game!("corvee-etabli.webp"),
-        "corvee-pierre.webp" => game!("corvee-pierre.webp"),
-        "corvee-nappe.webp" => game!("corvee-nappe.webp"),
-        "corvee-metal.webp" => game!("corvee-metal.webp"),
-        "corvee-bureau.webp" => game!("corvee-bureau.webp"),
-        "corvee-nuit.webp" => game!("corvee-nuit.webp"),
-        "corvee-jardin.webp" => game!("corvee-jardin.webp"),
+        "corvees.webp" => picture!("jeux/corvees.webp"),
+        "corvee-etabli.webp" => picture!("jeux/corvee-etabli.webp"),
+        "corvee-pierre.webp" => picture!("jeux/corvee-pierre.webp"),
+        "corvee-nappe.webp" => picture!("jeux/corvee-nappe.webp"),
+        "corvee-metal.webp" => picture!("jeux/corvee-metal.webp"),
+        "corvee-bureau.webp" => picture!("jeux/corvee-bureau.webp"),
+        "corvee-nuit.webp" => picture!("jeux/corvee-nuit.webp"),
+        "corvee-jardin.webp" => picture!("jeux/corvee-jardin.webp"),
         "refuge-sons.json" => game!("refuge-sons.json"),
         "refuge.mp3" => game!("refuge.mp3"),
-        "village-nuit.webp" => game!("village-nuit.webp"),
-        "village-jour.webp" => game!("village-jour.webp"),
-        "village-mini.webp" => game!("village-mini.webp"),
-        "village-roles.webp" => game!("village-roles.webp"),
-        "village-lueurs.webp" => game!("village-lueurs.webp"),
-        "village-ciel.webp" => game!("village-ciel.webp"),
-        "village-lune.webp" => game!("village-lune.webp"),
-        "village-nuages.webp" => game!("village-nuages.webp"),
-        "village-halo.webp" => game!("village-halo.webp"),
-        "village-devant.webp" => game!("village-devant.webp"),
-        "village-tetes.webp" => game!("village-tetes.webp"),
-        "village-tombe.webp" => game!("village-tombe.webp"),
+        "village-nuit.webp" => picture!("jeux/village-nuit.webp"),
+        "village-jour.webp" => picture!("jeux/village-jour.webp"),
+        "village-mini.webp" => picture!("jeux/village-mini.webp"),
+        "village-roles.webp" => picture!("jeux/village-roles.webp"),
+        "village-lueurs.webp" => picture!("jeux/village-lueurs.webp"),
+        "village-ciel.webp" => picture!("jeux/village-ciel.webp"),
+        "village-lune.webp" => picture!("jeux/village-lune.webp"),
+        "village-nuages.webp" => picture!("jeux/village-nuages.webp"),
+        "village-halo.webp" => picture!("jeux/village-halo.webp"),
+        "village-devant.webp" => picture!("jeux/village-devant.webp"),
+        "village-tetes.webp" => picture!("jeux/village-tetes.webp"),
+        "village-tombe.webp" => picture!("jeux/village-tombe.webp"),
         "village.json" => game!("village.json"),
         _ => return None,
     })
@@ -173,7 +186,7 @@ pub fn game(name: &str) -> Option<&'static [u8]> {
 macro_rules! tools {
     ($name:ident, $($file:literal),*) => {
         match $name {
-            $($file => Some(include_bytes!(concat!("../../../assets/outils/", $file)))),*,
+            $($file => Some(picture!("outils/", $file))),*,
             _ => None,
         }
     };

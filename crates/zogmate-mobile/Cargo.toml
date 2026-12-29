@@ -12,8 +12,8 @@ name = "zogmate_mobile"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-zogmate-client = { path = "../zogmate-client", features = ["relay"] }
-zogmate-server = { path = "../zogmate-server" }
+zogmate-client = { path = "../zogmate-client", default-features = false, features = ["relay"] }
+zogmate-server = { path = "../zogmate-server", default-features = false }
 zogmate-registre = { path = "../zogmate-registre" }
 zogmate-proto.workspace = true
 anyhow.workspace = true

@@ -15,6 +15,8 @@ name = "zogmate"
 path = "src/main.rs"
 
 [features]
+default = ["decors"]
+decors = ["zogmate-server/decors"]
 # Le son passe par l'application qui nous porte, même sur un ordinateur : pour essayer
 # le cœur mobile sans téléphone.
 relay = []
@@ -42,7 +44,7 @@ fast_image_resize = "5"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
 futures-util = "0.3.34"
 getrandom = "0.4.4"
-zogmate-server = { path = "../zogmate-server" }
+zogmate-server = { path = "../zogmate-server", default-features = false }
 zogmate-registre = { path = "../zogmate-registre" }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 openh264 = "0.9.10"
