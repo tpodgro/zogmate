@@ -950,6 +950,12 @@ impl Light {
         });
         Color32::from_rgb(out[0], out[1], out[2])
     }
+
+    /// Couleur d'une barbe. Elle est au pied, là où l'ombre du corps ferait gris un
+    /// poil blanc : elle garde l'essentiel de la couleur choisie.
+    fn on_hair(&self, color: Color32, at: Pos2, low: f32) -> Color32 {
+        mix(self.on(color, at, low), color, 0.85)
+    }
 }
 
 /// Remplit un contour dont la couleur change d'un point à l'autre. Les grands
@@ -1312,7 +1318,12 @@ impl Flame<'_> {
             let own = || skin::body_color(self.color, self.form.skin, middle.y);
             let mut color = p.color.unwrap_or_else(own);
             if let Some(light) = self.light.as_ref().filter(|_| !p.glow) {
-                color = light.on(color, middle, self.now.pose.sag * 150.0);
+                let low = self.now.pose.sag * 150.0;
+                color = if p.hair {
+                    light.on_hair(color, middle, low)
+                } else {
+                    light.on(color, middle, low)
+                };
                 if p.image.is_some() {
                     // Un outil a déjà son relief : le lieu le teinte à moitié.
                     color = mix(color, Color32::WHITE, 0.5);
@@ -2174,6 +2185,28 @@ mod tests {
             fill_lit(&mut lit, &points, color, 0.4, 46.0);
             assert!((area(&flat) - area(&lit)).abs() < area(&flat) * 0.001);
             assert!(lit.vertices.len() < 3500, "{}", lit.vertices.len());
+        }
+    }
+
+    /// Au pied d'une flamme, dans l'ombre, une barbe blanche reste blanche et une noire
+    /// reste noire.
+    #[test]
+    fn a_beard_keeps_its_color_in_the_shade() {
+        for (day, warm) in [(0.0, 0.0), (0.0, 0.7), (1.0, 0.0)] {
+            let light = Light {
+                sky: [1.0; 3],
+                day,
+                fire: vec2(0.6, 0.8),
+                behind: false,
+                warm,
+                own: 0.0,
+            };
+            for at in [pos2(110.0, 330.0), pos2(200.0, 340.0), pos2(290.0, 330.0)] {
+                let white = light.on_hair(Color32::from_rgb(0xf4, 0xf1, 0xea), at, 0.0);
+                assert!(white.r().min(white.g()).min(white.b()) > 200, "{white:?}");
+                let black = light.on_hair(Color32::from_rgb(0x1f, 0x1b, 0x1e), at, 0.0);
+                assert!(black.r().max(black.g()).max(black.b()) < 80, "{black:?}");
+            }
         }
     }
 

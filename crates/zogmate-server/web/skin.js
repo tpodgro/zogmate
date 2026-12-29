@@ -148,7 +148,7 @@ const lightness = (color) => { const [r, g, b] = channels(color); return (0.299 
 function hairInk(color, base, chosen) {
   const own = lightness(chosen);
   let by = lightness(color) - lightness(base);
-  if (own < 0.22) by = Math.abs(by); else if (own > 0.8) by = -0.5 * Math.abs(by);
+  if (own < 0.22) by = Math.abs(by); else if (own > 0.8) by = Math.min(by, -0.5 * by) * 0.5;
   return by < 0 ? blend(chosen, '#000000', -by * 1.4) : blend(chosen, '#ffffff', by);
 }
 // Ce qu'un œil ou une bouche dessinés à part ajoutent au visage. `put` place un point.
@@ -233,7 +233,7 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
         return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
       };
       const side = has('b') ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
-      const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), closed: !l.width || has('o'), side, turn: slot === 'outil' ? (orbits ? '' : 'tool') : fixed ? (has('k') ? 'back' : 'neck') : turn, points: points.map(put) });
+      const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), hair: slot === 'barbe' && has('w'), closed: !l.width || has('o'), side, turn: slot === 'outil' ? (orbits ? '' : 'tool') : fixed ? (has('k') ? 'back' : 'neck') : turn, points: points.map(put) });
       let points = alive(l, t, form.phase, level);
       if (has('e')) points = flashed(points, spark);
       add(points);
@@ -335,7 +335,11 @@ function paintParts(g, parts, { color, light, now, form, mood }, open, turned = 
   g.lineCap = g.lineJoin = 'round';
   for (const p of parts) for (const points of turned ? turned(p.points, p.turn, p.side) : [p.points]) {
     let ink = p.color === 'F' ? own(p) : p.color;
-    if (light && !p.glow) ink = litAt(ink, light, partMiddle(points), now.pose.sag * 150);
+    if (light && !p.glow) {
+      const lit = litAt(ink, light, partMiddle(points), now.pose.sag * 150);
+      // Une barbe est au pied, dans l'ombre : elle garde l'essentiel de sa couleur.
+      ink = p.hair ? blend(lit, ink, 0.85) : lit;
+    }
     // Un outil a déjà son relief : le lieu le teinte à moitié.
     if (p.image) { paintImage(g, { ...p, points }, blend(ink, '#ffffff', 0.5), open); continue; }
     g.globalAlpha = open * p.alpha; g.beginPath();
