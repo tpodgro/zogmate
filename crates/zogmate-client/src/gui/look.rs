@@ -452,6 +452,26 @@ struct Model<'a> {
     coin: egui::TextureHandle,
 }
 
+/// La plus petite largeur d'une case de l'atelier : « écaille de tortue » y tient sur une ligne.
+const CASE: f32 = 102.0;
+/// Ce que prend une deuxième ligne de nom.
+pub(super) const SECOND_LINE: f32 = 15.0;
+
+/// Le nom d'un objet sous son image, centré : sur deux lignes s'il est long.
+/// À peindre depuis le milieu de sa case.
+pub(super) fn caption(
+    ui: &egui::Ui,
+    name: &str,
+    ink: egui::Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let font = egui::FontId::proportional(12.5);
+    let mut job = egui::text::LayoutJob::simple(name.into(), font, ink, width);
+    job.wrap.max_rows = 2;
+    job.halign = egui::Align::Center;
+    ui.painter().layout_job(job)
+}
+
 /// Un numéro, son nom, sa rareté si c'est un objet, et son prix s'il reste à
 /// débloquer. « Rien » n'a pas de rareté connue, mais garde la hauteur de ses voisins.
 type Choice = (u8, &'static str, Option<u8>, Option<Cost>);
@@ -467,15 +487,27 @@ fn pick_flame(
 ) -> Option<u8> {
     let p = theme::pal();
     let mut picked = None;
+    let choices: Vec<Choice> = choices.collect();
     // Une rangée vide prendrait quand même sa place.
-    let mut choices = choices.peekable();
-    choices.peek()?;
+    if choices.is_empty() {
+        return None;
+    }
+    // Les cases se partagent toute la largeur.
+    let gap = ui.spacing().item_spacing.x;
+    let room = ui.available_width() + gap;
+    let across = (room / (CASE + gap)).floor().max(1.0);
+    let wide = (room / across - gap).floor();
+    let label = |ui: &egui::Ui, name, ink| caption(ui, tr(name), ink, wide - 6.0);
+    // Un seul nom sur deux lignes, et toutes les cases grandissent : elles restent
+    // alignées.
+    let long = (choices.iter()).any(|(_, name, ..)| label(ui, name, p.text).rows.len() > 1);
+    let more = if long { SECOND_LINE } else { 0.0 };
     ui.horizontal_wrapped(|ui| {
         for (n, name, level, price) in choices {
             let rare = level.and_then(slots::rarity);
             // La rareté prend une ligne de plus.
             let foot = if level.is_some() { 16.0 } else { 0.0 };
-            let size = egui::vec2(88.0, 104.0 + foot);
+            let size = egui::vec2(wide, 104.0 + foot + more);
             let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
             if !ui.is_rect_visible(rect) {
                 continue;
@@ -499,15 +531,14 @@ fn pick_flame(
             } else {
                 (Mood::Calm, on.then_some(0.0))
             };
-            let at = rect.center() - egui::vec2(0.0, 6.0 + foot / 2.0);
+            let at = rect.center() - egui::vec2(0.0, 6.0 + (foot + more) / 2.0);
             paint_moving(ui, (at, 28.0), me.nick, face, mood, voice);
             let ink = if on { p.strong } else { p.text };
-            let font = egui::FontId::proportional(12.5);
+            let text = label(ui, name, ink);
             let name = tr(name);
-            let mut job = egui::text::LayoutJob::simple_singleline(name.into(), font, ink);
-            job.wrap = egui::text::TextWrapping::truncate_at_width(82.0);
-            let text = ui.painter().layout_job(job);
-            let at = rect.center_bottom() - egui::vec2(text.size().x / 2.0, 21.0 + foot);
+            // Un nom court se tient au milieu des deux lignes.
+            let spare = (more + 15.0 - text.size().y) / 2.0;
+            let at = rect.center_bottom() - egui::vec2(0.0, 21.0 + foot + more - spare);
             ui.painter().galley(at, text, ink);
             let corner = rect.right_top() + egui::vec2(-5.0, 5.0);
             match price {
@@ -1672,6 +1703,28 @@ mod tests {
             color: None,
             outfit: (1, skin),
         }
+    }
+
+    /// Aucun nom de l'atelier n'est coupé, dans aucune langue.
+    #[test]
+    fn every_name_is_shown_whole() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let items = (0..slots::SLOTS.len())
+            .flat_map(|slot| (1..=slots::count(slot)).map(move |n| skin::item_name(slot, n)));
+        let packs = slots::packs().iter().map(|(name, _)| name.as_str());
+        let shapes = (1..=zogmate_proto::SHAPES).map(flame::shape_name);
+        let names: Vec<_> = items.chain(packs).chain(shapes).collect();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for name in &names {
+                    for said in [*name, super::super::i18n::english_for_tests(name)] {
+                        let text = caption(ui, said, egui::Color32::WHITE, CASE - 6.0);
+                        assert!(!text.elided, "{said}");
+                    }
+                }
+            });
+        });
     }
 
     /// Une flamme au repos est une image, et celle de l'overlay n'est pas celle de
