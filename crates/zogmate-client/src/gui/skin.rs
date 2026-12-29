@@ -607,12 +607,13 @@ fn lightness(c: Color32) -> f32 {
 
 /// Un poil teint : plus sombre ou plus clair que la couleur choisie, comme il
 /// l'était à côté de `base`, la première couche. Une couleur presque noire ne peut
-/// que s'éclaircir, une presque blanche que s'assombrir.
+/// que s'éclaircir, une presque blanche que s'assombrir, et très peu là où le poil
+/// d'origine est clair.
 fn hair_ink(color: Color32, base: Color32, chosen: Color32) -> Color32 {
     let own = lightness(chosen);
     let by = match lightness(color) - lightness(base) {
         by if own < 0.22 => by.abs(),
-        by if own > 0.8 => -0.5 * by.abs(),
+        by if own > 0.8 => by.min(-0.5 * by) * 0.5,
         by => by,
     };
     if by < 0.0 {
@@ -652,6 +653,8 @@ pub struct Piece {
     pub closed: bool,
     /// Une lumière : le lieu ne l'assombrit pas.
     pub glow: bool,
+    /// Du poil : le lieu le nuance à peine, sa couleur se reconnaît.
+    pub hair: bool,
     pub hold: Hold,
     /// Une image à poser sur ces quatre coins, à partir du haut à gauche.
     pub image: Option<Frame>,
@@ -815,6 +818,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     width: 0.0,
                     closed: true,
                     glow: flags.contains('l'),
+                    hair: false,
                     hold: Hold::Still,
                     image: Some(Frame {
                         tool: w.skin.get(slot),
@@ -940,6 +944,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     alpha,
                     width: l.width,
                     glow: l.has('l'),
+                    hair: slot == slots::BEARD && l.has('w'),
                     closed: l.width == 0.0 || l.has('o'),
                     hold: match fixed {
                         true if l.has('k') => Hold::Back,
