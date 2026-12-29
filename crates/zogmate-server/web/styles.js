@@ -103,6 +103,8 @@ const LAST_SECONDS = 5;
 // Au poker, le timer part plus tôt : dix secondes avant la fin, ou à la moitié du temps
 // quand il est court.
 const TIMER_SECONDS = 10;
+// Son battement double tout à la fin.
+const URGENT_SECONDS = 2;
 // Ce qu'on entend en passant d'une vue à l'autre, dans l'ordre.
 function heardBetween(before, then, now, felt) {
   const was = stageOf(before), is = stageOf(now), { me } = now, out = [], brought = (f) => (f ? f.brought : 0);
@@ -187,5 +189,5 @@ function timerSound(t, before, secs) {
   const from = Math.min(TIMER_SECONDS, Math.floor(t.total / 2000));
   if (secs > from) return null;
   if (before > from) return 'chrono';
-  return secs <= LAST_SECONDS ? 'presse' : secs % 2 ? 'tic' : 'tac';
+  return secs <= URGENT_SECONDS ? 'urgence' : secs <= LAST_SECONDS ? 'presse' : 'tic';
 }

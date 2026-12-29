@@ -12,6 +12,8 @@ const LAST: u32 = 5;
 /// Au poker, le timer part plus tôt : dix secondes avant la fin, ou à la moitié du
 /// temps quand il est court.
 const TIMER: u32 = 10;
+/// Son battement double tout à la fin.
+const URGENT: u32 = 2;
 
 /// Une table, avec ce que le poker y ajoute.
 pub type Seen<'a> = (&'a Table, &'a Felt);
@@ -208,8 +210,8 @@ pub fn timer(t: &Table, before: u32, secs: u32) -> Option<&'static str> {
     match secs {
         _ if secs > from => None,
         _ if before > from => Some("chrono"),
+        _ if secs <= URGENT => Some("urgence"),
         _ if secs <= LAST => Some("presse"),
-        _ if secs.is_multiple_of(2) => Some("tac"),
         _ => Some("tic"),
     }
 }
@@ -438,13 +440,13 @@ mod tests {
             [
                 (10, "chrono"),
                 (9, "tic"),
-                (8, "tac"),
+                (8, "tic"),
                 (7, "tic"),
-                (6, "tac"),
+                (6, "tic"),
                 (5, "presse")
             ]
         );
-        assert_eq!(all.last(), Some(&(1, "presse")));
+        assert_eq!(all.last(), Some(&(1, "urgence")));
         // Un tour court : à la moitié. Un absent, dont le tour file : rien.
         assert_eq!(heard(Some(1), 10)[0], (5, "chrono"));
         assert!(heard(Some(1), 1).is_empty());
@@ -489,7 +491,7 @@ mod tests {
         for kind in [Kind::Poker, Kind::Refuge] {
             assert!(styles::of(kind).render("tic").is_some());
         }
-        for name in ["chrono", "tac", "presse"] {
+        for name in ["chrono", "presse", "urgence"] {
             assert!(styles::of(Kind::Poker).render(name).is_some(), "{name}");
         }
     }
