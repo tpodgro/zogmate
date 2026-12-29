@@ -112,7 +112,8 @@ macro_rules! game {
 
 /// Ce que montre la table de poker : la salle, en large pour une fenêtre et en
 /// haut pour un téléphone, ce que son feu éclaire, les cartes et les jetons.
-/// Les décors de Gribouille : l'atelier et le podium. Et la carte du refuge.
+/// Les décors de Gribouille : l'atelier et le podium. La carte du refuge, puis le
+/// village des Loups-garous et ses rôles.
 /// `styles.json` : le style de chaque jeu, ses couleurs, sa police, son motif et
 /// ses bruitages.
 pub fn game(name: &str) -> Option<&'static [u8]> {
@@ -135,6 +136,10 @@ pub fn game(name: &str) -> Option<&'static [u8]> {
         "refuge.json" => game!("refuge.json"),
         "refuge.webp" => game!("refuge.webp"),
         "refuge-mini.webp" => game!("refuge-mini.webp"),
+        "village-nuit.webp" => game!("village-nuit.webp"),
+        "village-jour.webp" => game!("village-jour.webp"),
+        "village-mini.webp" => game!("village-mini.webp"),
+        "village-roles.webp" => game!("village-roles.webp"),
         _ => return None,
     })
 }

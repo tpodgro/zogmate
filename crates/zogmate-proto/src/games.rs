@@ -1,11 +1,13 @@
 //! Les jeux d'un canal : un dessin à deviner (« Gribouille »), un poker, et une
 //! veillée où des Souffleurs se cachent parmi les flammes (« Qui a soufflé ? »,
-//! dans [`crate::refuge`]).
+//! dans [`crate::refuge`]), et un village à défendre des Loups-garous
+//! (« Loup-garou », dans [`crate::wolves`]).
 //!
 //! Le serveur tient la partie. Chacun reçoit sa vue de la table, sans ce qu'il ne
 //! doit pas savoir : le mot à trouver, les cartes des autres.
 
 use crate::refuge::{MAX_FLAMES, MIN_FLAMES, RefugeAct, RefugeSetup, RefugeView};
+use crate::wolves::{MAX_VILLAGE, MIN_VILLAGE, WolfAct, WolvesSetup, WolvesView};
 use crate::{ChannelId, clean_text};
 use serde::{Deserialize, Serialize};
 
@@ -79,6 +81,8 @@ pub enum Kind {
     Poker,
     // ---- Protocole 35 ----
     Refuge,
+    // ---- Protocole 43 ----
+    Wolves,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -162,6 +166,8 @@ pub enum Setup {
     Poker(PokerSetup),
     // ---- Protocole 35 ----
     Refuge(RefugeSetup),
+    // ---- Protocole 43 ----
+    Wolves(WolvesSetup),
 }
 
 impl Setup {
@@ -170,6 +176,7 @@ impl Setup {
             Kind::Draw => Self::Draw(DrawSetup::default()),
             Kind::Poker => Self::Poker(PokerSetup::default()),
             Kind::Refuge => Self::Refuge(RefugeSetup::default()),
+            Kind::Wolves => Self::Wolves(WolvesSetup::default()),
         }
     }
 
@@ -178,12 +185,13 @@ impl Setup {
             Self::Draw(_) => Kind::Draw,
             Self::Poker(_) => Kind::Poker,
             Self::Refuge(_) => Kind::Refuge,
+            Self::Wolves(_) => Kind::Wolves,
         }
     }
 
     pub fn stake(&self) -> u32 {
         match self {
-            Self::Draw(_) | Self::Refuge(_) => 0,
+            Self::Draw(_) | Self::Refuge(_) | Self::Wolves(_) => 0,
             Self::Poker(p) => p.stake,
         }
     }
@@ -193,6 +201,7 @@ impl Setup {
             Self::Draw(_) => MAX_ARTISTS,
             Self::Poker(_) => MAX_POKER,
             Self::Refuge(_) => MAX_FLAMES,
+            Self::Wolves(_) => MAX_VILLAGE,
         }
     }
 
@@ -201,6 +210,7 @@ impl Setup {
         match self {
             Self::Draw(_) | Self::Poker(_) => 2,
             Self::Refuge(_) => MIN_FLAMES,
+            Self::Wolves(_) => MIN_VILLAGE,
         }
     }
 
@@ -226,6 +236,7 @@ impl Setup {
                 p.level = p.level.clamp(1, 20);
             }
             Self::Refuge(r) => r.sanitize(),
+            Self::Wolves(w) => w.sanitize(),
         }
     }
 }
@@ -394,6 +405,8 @@ pub enum Act {
     Pause(bool),
     /// Ma voix dans ce vote.
     Ballot(bool),
+    // ---- Protocole 43 ----
+    Wolves(WolfAct),
 }
 
 /// Une partie en cours sur le serveur, telle que tout le monde la voit.
@@ -447,6 +460,9 @@ pub enum Stage {
     // ---- Protocole 35 ----
     /// La veillée au refuge, sa fin comprise.
     Refuge(Box<RefugeView>),
+    // ---- Protocole 43 ----
+    /// Le village et ses Loups-garous, leur fin comprise.
+    Wolves(Box<WolvesView>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

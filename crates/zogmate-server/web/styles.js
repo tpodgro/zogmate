@@ -118,6 +118,7 @@ function heardBetween(before, then, now, felt) {
     pokerCues(before.stage.Poker, now.stage.Poker, me, out);
   } else if (is === 'Poker') { out.push('distribue'); if (me !== null && now.stage.Poker.turn === me) out.push('a_toi'); }
   else if (is === 'Refuge') nightCues(was === 'Refuge' ? before.stage.Refuge : null, now.stage.Refuge, me, out);
+  else if (is === 'Wolves') wolfCues(was === 'Wolves' ? before.stage.Wolves : null, now.stage.Wolves, me, out);
   return out;
 }
 function nightCues(before, now, me, out) {
@@ -175,5 +176,6 @@ function pokerCues(before, now, me, out) {
 function hurries(t) {
   const stage = stageOf(t);
   if (stage === 'Refuge') { const v = t.stage.Refuge; return v.phase === 'Meeting' && t.me !== null && !v.gone.includes(t.me) && !v.voted.includes(t.me); }
+  if (stage === 'Wolves') { const v = t.stage.Wolves; return v.may && !['Roles', 'Debate'].includes(v.phase); }
   return stage === 'Draw' ? t.stage.Draw.phase === 'Drawing' : stage === 'Poker' && t.me !== null && t.stage.Poker.turn === t.me;
 }
