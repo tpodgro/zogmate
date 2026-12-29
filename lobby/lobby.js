@@ -1541,10 +1541,10 @@ function namePlate(g, box, x, y, name, mood, talking, muzzled, eye, level, t, sh
 // --- La scène ---------------------------------------------------------------------------
 const lobby = {
   people: new Map(), poked: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: 0, own: SCREEN_SIZE, against: 0, held: 0, heads: [], full: 0, whole: false, facing: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
-  // Un message écrit dans ce canal passe un instant au-dessus de la flamme.
-  say(id, text) {
+  // Un message écrit dans ce canal passe un instant au-dessus de la flamme. `go` : où mène un clic.
+  say(id, text, go) {
     const p = this.people.get(id), line = text.split('\n')[0], short = [...line].slice(0, 48).join('');
-    if (p && short.trim()) p.bubble = { text: short.length < text.trimEnd().length ? short + '…' : short, at: performance.now() };
+    if (p && short.trim()) p.bubble = { text: short.length < text.trimEnd().length ? short + '…' : short, at: performance.now(), go };
   },
   // Un poke : la flamme s'anime, dans la scène comme dans les listes.
   poke(id, style = 0) {
@@ -1913,6 +1913,19 @@ function lobbySpot(u, x, y, w, h) {
   return b;
 }
 
+// Ce qu'on vient d'écrire au-dessus d'une flamme : un clic y mène dans le tchat.
+function saidSpot(id, said, x, y, w, h) {
+  const key = 's' + id;
+  let b = lobby.spots.get(key);
+  if (!b) { b = el('button', 'spot said'); b.type = 'button'; $('spots').append(b); lobby.spots.set(key, b); }
+  b.onclick = (ev) => { ev.stopPropagation(); said.at = -Infinity; said.go(); };
+  if (b.dataset.said !== said.text) { b.dataset.said = said.text; b.title = tr('Voir le message'); b.setAttribute('aria-label', `${tr('Voir le message')} : ${said.text}`); }
+  const css = `left:${Math.round(x)}px;top:${Math.round(y)}px;width:${Math.round(w)}px;height:${Math.round(h)}px`;
+  if (b.dataset.css !== css) { b.dataset.css = css; b.style.cssText = css; }
+  b.seen = lobby.drawn;
+  return b;
+}
+
 function drawLobby(stamp) {
   requestAnimationFrame(drawLobby);
   if ($('app').hidden || !S.clients.has(S.me)) return perchAlerts(0, 0);
@@ -1975,11 +1988,13 @@ function screenGoal(now) {
 }
 
 // Le dernier message de quelqu'un, un instant au-dessus de sa flamme.
-function paintBubble(g, p, x, y, size, w, now) {
+function paintBubble(g, id, p, x, y, size, w, now, dt) {
   if (p.bubble && now - p.bubble.at > 4500) p.bubble = null;
   if (!p.bubble) return false;
   g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle';
   const text = clipText(g, p.bubble.text, w - 48), half = g.measureText(text).width / 2 + 12, bx = clamp(x, half + 8, w - half - 8), by = Math.max(24, y - size * 1.05 - 20);
+  // Sous la souris, elle ne part pas toute seule.
+  if (p.bubble.go && saidSpot(id, p.bubble, bx - half, by - 15, half * 2, 30).matches(':hover, :focus-visible')) p.bubble.at += dt * 1000;
   pill(g, bx - half, by - 15, half * 2, 30, '#f4f4f6');
   g.fillStyle = '#141518'; g.fillText(text, bx - half + 12, by + 1);
   return true;
@@ -2134,7 +2149,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   for (const [id, p, x, y, size] of names) {
     namePlate(g, { x: 0, y: 0, w, h }, x, y + plateDrop(p.form, size, p.pose.sag), id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), eyeOf(id), p.smooth, t, clamp(p.life), !!S.aside?.has(id));
     // Ce qu'elle dit dans le canal reste lisible, juste sous les alertes.
-    const speaks = paintBubble(g, p, x, y, size, w, now);
+    const speaks = paintBubble(g, id, p, x, y, size, w, now, dt);
     if (!p.gone) lobby.heads.push({ id, x, y: y - size * 1.05 - (speaks ? 38 : 0) });
   }
   if (journey.old) paintJourney(g, now, voyage, w, h);
