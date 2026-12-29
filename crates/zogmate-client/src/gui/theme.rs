@@ -173,7 +173,9 @@ pub fn in_game() -> bool {
 /// Le thème d'un jeu, d'après son style et le thème de l'application : Gribouille est
 /// clair ou sombre comme elle.
 fn game(kind: Kind) -> &'static Theme {
-    static GAMES: [[OnceLock<Theme>; 2]; 3] = [const { [const { OnceLock::new() }; 2] }; 3];
+    // Le dernier jeu de la liste donne leur nombre.
+    const COUNT: usize = Kind::Wolves as usize + 1;
+    static GAMES: [[OnceLock<Theme>; 2]; COUNT] = [const { [const { OnceLock::new() }; 2] }; COUNT];
     let app = THEMES[CURRENT.load(Ordering::Relaxed) % THEMES.len()].dark;
     GAMES[kind as usize][usize::from(app)].get_or_init(|| {
         let style = styles::of(kind);
@@ -561,6 +563,8 @@ mod tests {
             {
                 let _night = dress(&ctx, Kind::Refuge);
                 assert!(pal().dark && pal().title == "title");
+                let _village = dress(&ctx, Kind::Wolves);
+                assert_eq!(pal().chat, rgb(0x101230));
             }
             assert_eq!(pal().title, "atelier");
         }

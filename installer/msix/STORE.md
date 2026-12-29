@@ -125,7 +125,7 @@ nouvelle note, réponds comme ci-dessus.
 > Per channel, server-wide or private. Paste images, drop files, play videos in place, color emoji and GIF search.
 >
 > GAMES
-> Start a game in your channel: Scribble, where one draws and the others guess, Who Blew It?, where a traitor hides among you, or Texas hold'em poker, free or with Sparks at stake. Sparks are points you earn in the app: they can't be bought or turned into money.
+> Start a game in your channel: Scribble, where one draws and the others guess, Who Blew It?, where a traitor hides among you, Werewolf, where the village hunts its wolves, or Texas hold'em poker, free or with Sparks at stake. Sparks are points you earn in the app: they can't be bought or turned into money.
 >
 > FRIENDS AND DIRECT CALLS
 > Add a friend with a friend code, then call them without any server, machine to machine, end-to-end encrypted.
@@ -161,7 +161,7 @@ nouvelle note, réponds comme ci-dessus.
 - Direct end-to-end encrypted calls between friends
 - Chat with files, images, videos, color emoji and GIFs
 - No account: pair your devices with a one-time code
-- Three games to play in a channel: Scribble, Who Blew It? and poker
+- Four games to play in a channel: Scribble, Who Blew It?, Werewolf and poker
 - Roles, permissions and moderation tools
 - Friends can join from a web browser, even on a phone
 - Free and open source, no ads
@@ -204,7 +204,7 @@ open source, team chat
 > Par canal, global ou privé. Colle des images, dépose des fichiers, lis les vidéos sur place, émojis en couleur et recherche de GIF.
 >
 > JEUX
-> Lance une partie dans ton canal : Gribouille, où l'un dessine et les autres devinent, Qui a soufflé ?, où un traître se cache parmi vous, ou un poker Texas hold'em, gratuit ou en misant des Sparks. Les Sparks sont des points gagnés dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
+> Lance une partie dans ton canal : Gribouille, où l'un dessine et les autres devinent, Qui a soufflé ?, où un traître se cache parmi vous, Loup-garou, où le village cherche ses loups, ou un poker Texas hold'em, gratuit ou en misant des Sparks. Les Sparks sont des points gagnés dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 >
 > AMIS ET APPELS DIRECTS
 > Ajoute un ami avec son code ami, puis appelle-le sans serveur, d'une machine à l'autre, chiffré de bout en bout.
@@ -240,7 +240,7 @@ open source, team chat
 - Appels directs chiffrés de bout en bout entre amis
 - Tchat avec fichiers, images, vidéos, émojis en couleur et GIF
 - Sans compte : appaire tes appareils avec un code à usage unique
-- Trois jeux à lancer dans un canal : Gribouille, Qui a soufflé ? et le poker
+- Quatre jeux à lancer dans un canal : Gribouille, Qui a soufflé ?, Loup-garou et le poker
 - Rôles, permissions et outils de modération
 - Tes amis peuvent venir depuis un navigateur, même sur téléphone
 - Libre et gratuit, sans publicité

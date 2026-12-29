@@ -1938,7 +1938,7 @@ fn ui_summary(ui: &mut egui::Ui, t: &Table, house: House) {
             tags.push(tf!("{} s pour voter", s.talk));
         }
         Setup::Wolves(s) => {
-            tags.push(wolves::cast_text(s, t.seats.len()));
+            form::note(ui, &wolves::cast_text(s, t.seats.len()));
             if s.mayor {
                 tags.push(tr("Avec un maire").to_string());
             }

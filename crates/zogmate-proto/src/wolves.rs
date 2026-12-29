@@ -280,8 +280,8 @@ pub fn robot(
         }
         WolfPhase::Seer => among(&|i| i != me && role(i).is_none()).map(WolfAct::See),
         WolfPhase::Wolves if wolf => {
-            // Il suit la meute si elle a déjà choisi.
-            let led = v.marks.iter().find(|m| m.0 != me).map(|m| m.1);
+            // Le premier de la meute mène, les autres le suivent : ils finissent d'accord.
+            let led = v.marks.iter().min_by_key(|m| m.0).map(|m| m.1);
             let to = led.or_else(|| among(&|i| other(i) && role(i) != Some(Role::Wolf)))?;
             (!v.marks.contains(&(me, to))).then_some(WolfAct::Mark(to))
         }
