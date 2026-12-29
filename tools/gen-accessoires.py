@@ -2201,10 +2201,69 @@ SAISONS = {
 }
 
 
+# Le bord du corps au repos, large de 143 de chaque côté : `flameCurves` et `grow`.
+CORPS = [(56, 236), (56, 312.6), (113, 368), (199, 368)]
+
+
+def bord(y):
+    """La demi-largeur du corps à cette hauteur."""
+    if y <= 236:
+        return 143
+    lo, hi = 0, 1
+    for _ in range(30):
+        t = (lo + hi) / 2
+        lo, hi = (t, hi) if sum(w * p[1] for w, p in zip(((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3), CORPS)) < y else (lo, t)
+    return 199 - sum(w * p[0] for w, p in zip(((1 - lo) ** 3, 3 * lo * (1 - lo) ** 2, 3 * lo * lo * (1 - lo), lo ** 3), CORPS))
+
+
+def etendue(layers, cote):
+    """Jusqu'où va une barbe de ce côté (-1 ou 1), à chaque hauteur."""
+    loin = {}
+    for flags, _, _, width, d, *_ in layers:
+        for d in (d, miroir(d)) if "m" in flags else (d,):
+            p = lisse(d, 10)
+            p = list(zip(p[0::6], p[1::6]))
+            for (x, y), (z, w) in zip(p, p[1:] + ([] if width else p[:1])):
+                n = max(1, math.ceil(abs(w - y)))
+                for k in range(n + 1):
+                    b = round(y + (w - y) * k / n)
+                    loin[b] = max(loin.get(b, 0), (x + (z - x) * k / n - 200) * cote + width / 2)
+    return loin
+
+
+# Celles-là vont jusqu'aux tempes sans suivre le bord du corps.
+LOIN_DU_BORD = {"Barbe postiche", "Moustache en pointes"}
+
+
+def epouse(nom, layers):
+    """Une barbe qui va jusqu'aux tempes suit le bord du corps : à ras en haut, un peu
+    plus épaisse ensuite. `skin.js` et `skin.rs` l'élargissent avec lui."""
+    loin = {c: etendue(layers, c) for c in (-1, 1)}
+    if nom in LOIN_DU_BORD or max((v for y, v in loin[-1].items() if y < 280), default=0) < 118:
+        return layers
+    peau, haut = nom == "Barbe de 3 jours", min(loin[-1])
+    doux = lambda v: max(0, min(1, v)) ** 2 * (3 - 2 * max(0, min(1, v)))
+
+    def large(x, y):
+        # Tout en haut, la pointe d'une joue : on suit ce qui est juste dessous.
+        h, own = min(max(y, haut + 2), 370), loin[-1 if x < 200 else 1]
+        r = own.get(round(h), 0)
+        if r < 60:
+            return x
+        k = (bord(h) + (-1 if peau else 3 * doux((h - 250) / 35))) / r
+        if h > 275 and not peau:
+            k = max(1, k)
+        return 200 + (x - 200) * (1 + (k - 1) * (1 - doux((y - 310) / 50)))
+    return [[flags, color, alpha, width, [v for x, y in zip(d[0::2], d[1::2]) for v in (large(x, y), y)], *vie]
+            for flags, color, alpha, width, d, *vie in ([f, c, a, w, lisse(d) if max(abs(x - 200) for x in d[0::2]) > 100 and len(d) < 80 else d, *v] for f, c, a, w, d, *v in layers)]
+
+
 def tidy(slot, items):
     out = []
     for name, layers in items:
         done = []
+        if slot == "barbe":
+            layers = epouse(name, layers)
         # Cette barbe cacherait-elle le haut d'une cravate ?
         longue = (slot == "barbe" or (slot, name) == ("parure", "Barbe")) and any(y > 375 and 150 < x < 250 for one in layers for x, y in zip(one[4][0::2], one[4][1::2]))
         for flags, color, alpha, width, d, *vie in layers:
