@@ -2,59 +2,36 @@
 if (/\.github\.io$/.test(location.hostname))
   location.replace('https://zogmate.com/' + location.search + location.hash);
 
-// Langue : français par défaut, anglais selon le navigateur ou le choix mémorisé.
+// Langue : une adresse par langue, faites par tools/site-pages.py. On suit un
+// choix déjà fait ; à un navigateur dans une autre langue, on propose seulement.
 (function () {
-  var root = document.documentElement;
-  var nodes = document.querySelectorAll('[data-en]');
-  nodes.forEach(function (n) { n.dataset.fr = n.innerHTML; });
-  var alts = document.querySelectorAll('[data-en-alt]');
-  alts.forEach(function (n) { n.dataset.frAlt = n.alt; });
-  // Les captures existent aussi en anglais.
-  var vues = document.querySelectorAll('img[data-en-src]');
-  vues.forEach(function (n) { n.dataset.frSrc = n.getAttribute('src'); });
-  var titles = {
-    fr: document.title,
-    en: 'Zogmate: free voice chat for friends, no account, no limits'
-  };
-  var current = 'fr';
-
-  function montrer(img, d) {
-    var src = current === 'en' ? d.dataset.enSrc : d.dataset.frSrc;
-    if (img.getAttribute('src') !== src) img.src = src;
+  var root = document.documentElement, ici = root.lang, lien = document.getElementById('lang'), autre = lien.hreflang;
+  function garder(langue) { try { localStorage.setItem('lang', langue); } catch (e) {} }
+  var saved = null;
+  try { saved = localStorage.getItem('lang'); } catch (e) {}
+  var demande = new URLSearchParams(location.search).get('lang');
+  // Un lien direct vers la version anglaise reste en anglais.
+  if ((demande || (ici === 'fr' && saved)) === autre) { garder(autre); location.replace(lien.href + location.hash); return; }
+  lien.addEventListener('click', function () { garder(autre); });
+  if (!saved && ici === 'fr' && (navigator.language || 'fr').toLowerCase().indexOf('fr') !== 0) {
+    var offre = document.createElement('p'), oui = document.createElement('a'), non = document.createElement('button');
+    offre.className = 'offre'; offre.lang = 'en';
+    oui.className = 'btn small'; oui.href = lien.href; oui.textContent = 'Read this page in English';
+    non.type = 'button'; non.textContent = 'Close';
+    oui.addEventListener('click', function () { garder('en'); });
+    non.addEventListener('click', function () { garder('fr'); offre.remove(); });
+    offre.append(oui, non);
+    document.body.append(offre);
   }
 
   function caption() {
     var tab = document.querySelector('.tabs .on');
-    if (!tab) return;
-    var text = current === 'en' ? tab.dataset.capEn : tab.dataset.capFr;
+    var text = ici === 'en' ? tab.dataset.capEn : tab.dataset.capFr;
     document.getElementById('cap').textContent = text;
     var vue = document.getElementById('shot');
     vue.alt = text;
-    montrer(vue, tab);
+    vue.src = ici === 'en' ? tab.dataset.enSrc : tab.dataset.frSrc;
   }
-
-  function apply(lang) {
-    current = lang;
-    root.lang = lang;
-    nodes.forEach(function (n) { n.innerHTML = lang === 'en' ? n.dataset.en : n.dataset.fr; });
-    alts.forEach(function (n) { n.alt = lang === 'en' ? n.dataset.enAlt : n.dataset.frAlt; });
-    vues.forEach(function (n) { montrer(n, n); });
-    document.title = titles[lang];
-    document.getElementById('lang').textContent = lang === 'en' ? 'FR' : 'EN';
-    caption();
-  }
-
-  var saved = null;
-  try { saved = localStorage.getItem('lang'); } catch (e) {}
-  var wanted = new URLSearchParams(location.search).get('lang') || saved ||
-    ((navigator.language || 'fr').toLowerCase().indexOf('fr') === 0 ? 'fr' : 'en');
-  apply(wanted === 'en' ? 'en' : 'fr');
-
-  function choisir(next) {
-    apply(next);
-    try { localStorage.setItem('lang', next); } catch (e) {}
-  }
-  document.getElementById('lang').addEventListener('click', function () { choisir(current === 'en' ? 'fr' : 'en'); });
 
   // Captures : un onglet par écran.
   document.querySelectorAll('.tabs button').forEach(function (b) {
@@ -72,7 +49,7 @@ if (/\.github\.io$/.test(location.hostname))
 (function () {
   var served = location.protocol.indexOf('http') === 0 && !/\.github\.io$/.test(location.hostname);
   if (!served) return;
-  document.querySelectorAll('a.webapp').forEach(function (a) { a.href = 'app/'; });
+  document.querySelectorAll('a.webapp').forEach(function (a) { a.href = '/app/'; });
 })();
 
 // Le partage du système s'il existe, sinon le presse-papiers. Rend « copie » ou « partage ».
@@ -91,6 +68,7 @@ function dire(fr, en) { return document.documentElement.lang === 'en' ? en : fr;
   if (tactile) racine.classList.add('phone');
   if (tactile || !/Windows/.test(agent)) racine.classList.add('ailleurs');
   var send = document.getElementById('send');
+  if (!send) return;
   send.addEventListener('click', function () {
     envoyer('', location.origin + location.pathname).then(function (r) {
       if (r === 'copie') send.textContent = dire('Lien copié', 'Link copied');
@@ -151,7 +129,7 @@ document.querySelectorAll('[data-copie]').forEach(function (bouton) {
     ouvrir(); feuille(false);
   });
   // « Tout le reste » est replié : le lien l'ouvre.
-  function deplier() { if (location.hash === '#reste') document.getElementById('reste').open = true; }
+  function deplier() { var reste = document.getElementById('reste'); if (reste && location.hash === '#reste') document.getElementById('reste').open = true; }
   addEventListener('hashchange', deplier); deplier();
   // Le menu flotte sur la nuit, puis prend un fond dès qu'on descend.
   function fond() { racine.classList.toggle('descendu', scrollY > 24); }
