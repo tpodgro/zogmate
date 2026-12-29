@@ -69,6 +69,10 @@ vec4 flame() {
   // Le feu, de face ou en liseré derrière.
   float side = clamp((dot(n, normalize(u_fire)) + 0.35) / 1.35, 0.0, 1.0);
   col += (base * 0.8 + 0.07) * vec3(1.0, 0.46, 0.16) * side * side * warm * 1.9;
+  // Le lieu ne garde qu'un tiers de sa teinte : à même clarté, le reste revient à la
+  // couleur choisie. Un blanc reste blanc, même au coin du feu.
+  const vec3 eye = vec3(0.2126, 0.7152, 0.0722);
+  col = mix(base * dot(col, eye) / max(dot(base, eye), 1e-3), col, 0.33);
   // Un vernis : reflet net de la fenêtre, et bord qui accroche la lumière.
   vec3 view = vec3(0.0, 0.0, 1.0), half_ = normalize(key + view);
   float fres = pow(1.0 - clamp(n.z, 0.0, 1.0), 3.0);
@@ -78,5 +82,7 @@ vec4 flame() {
   float most = max(col.r, max(col.g, col.b)), soft = most < 0.7 ? most : 0.7 + 0.3 * (1.0 - exp(-(most - 0.7) / 0.3));
   col *= soft / max(most, 1e-3);
   col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+  // L'ombre non plus ne l'éloigne pas trop de cette couleur.
+  col = mix(col, paint, 0.25);
   return vec4(col, 1.0) * cover * u_power.w;
 }
