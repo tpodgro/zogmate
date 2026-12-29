@@ -133,6 +133,8 @@ pub struct Sparks {
     sponsor: String,
     gift: String,
     send: Draft,
+    /// La fenêtre qui offre un objet, quand elle est ouverte.
+    pub(super) giving: Option<super::giving::Giving>,
     pub(super) feedback: super::feedback::Draft,
     /// Voix achetée à l'instant, à choisir tout de suite.
     bought_voice: Option<&'static str>,
@@ -172,7 +174,7 @@ pub enum Cost {
 }
 
 impl Trying {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Item(slot, item) => super::skin::item_name(slot, item),
             Self::Pack(n) => {
@@ -199,6 +201,7 @@ fn refusal(code: &str) -> &'static str {
         "too_late_for_sponsor" => {
             tr("Le code d'un parrain se donne dans la semaine qui suit ton arrivée.")
         }
+        "they_own_it" => tr("Cette personne l'a déjà."),
         "no_account" => tr("Cette personne n'a pas activé ses Sparks."),
         "too_soon" => tr("Tu pourras envoyer des Sparks une semaine après ton arrivée."),
         "sent_enough" => tr("Tu as atteint ta limite d'envoi pour aujourd'hui."),
@@ -255,14 +258,14 @@ pub enum Deed {
 
 /// Les objets offerts après `seen`, encore à moi. Sur un nouvel appareil, les plus
 /// vieux sont passés sous silence.
-fn unseen(presents: &[Present], seen: u32, now: u64, owned: &Unlocked) -> Vec<Item> {
+fn unseen(presents: &[Present], seen: u32, now: u64, owned: &Unlocked) -> Vec<Present> {
     // Moins de cadeaux qu'avant : le compte a été effacé, puis rouvert.
     let last = presents.last().map_or(0, |p| p.n);
     let seen = if last < seen { 0 } else { seen };
     let recent = now.saturating_sub(7 * rules::DAY);
     let new = presents.iter().filter(|p| p.n > seen && p.at >= recent);
-    new.map(|p| p.item)
-        .filter(|(family, n)| has(Some(owned), *family, *n))
+    new.filter(|p| has(Some(owned), p.item.0, p.item.1))
+        .cloned()
         .collect()
 }
 
@@ -785,6 +788,8 @@ impl App {
                 | Action::Redeem(_)
                 | Action::Sponsor(_)
                 | Action::Send { .. }
+                | Action::Gift { .. }
+                | Action::GiftPack { .. }
                 | Action::SendLimit(_)
                 | Action::PlayLimit(_)
                 | Action::Stake { .. }
@@ -819,7 +824,12 @@ impl App {
                 } else if let (Action::Quest(quest), "network") = (&action, code.as_str()) {
                     self.sparks.state = None;
                     self.sparks.quests.retain(|(q, _)| q != quest);
-                } else if matches!(action, Action::Send { .. }) && code == "network" {
+                } else if code == "network"
+                    && matches!(
+                        action,
+                        Action::Send { .. } | Action::Gift { .. } | Action::GiftPack { .. }
+                    )
+                {
                     // Le don est peut-être parti : le solde le dira.
                     let text = tr("Pas de réponse. Vérifie ton solde avant de recommencer.");
                     self.sparks.message = Some((text.into(), true));
@@ -882,6 +892,11 @@ impl App {
                 self.sparks.message = Some((text, false));
                 self.sparks.send.amount.clear();
             }
+            Action::Gift { to, .. } | Action::GiftPack { to, .. } => {
+                let text = tf!("Ton cadeau est chez {}.", self.name_of(to));
+                self.sparks.message = Some((text, false));
+                self.sparks.giving = None;
+            }
             Action::SendLimit(_) => self.sparks.send.limit = None,
             Action::PlayLimit(_) => self.sparks.send.play = None,
             Action::Buy((voices::FAMILY, n)) => {
@@ -933,6 +948,7 @@ impl App {
         self.sparks.asked.clear();
         self.sparks.erasing = false;
         self.sparks.send = Draft::default();
+        self.sparks.giving = None;
     }
 
     /// Le nom de quelqu'un, d'après mes amis puis le serveur où je suis.
@@ -969,7 +985,7 @@ impl App {
     }
 
     /// Les objets offerts que je n'ai pas encore vus.
-    fn new_presents(&mut self, presents: &[Present], owned: &Unlocked) -> Vec<Item> {
+    fn new_presents(&mut self, presents: &[Present], owned: &Unlocked) -> Vec<Present> {
         let last = presents.last().map_or(0, |p| p.n);
         let seen = self.settings.sparks_present_seen;
         if last == seen {
@@ -982,18 +998,27 @@ impl App {
 
     /// Annonce des objets offerts, dans une seule bulle. Elle mène là où ils se
     /// choisissent : je ne les porte pas d'office.
-    fn announce_presents(&mut self, items: &[Item]) {
-        let Some((family, _)) = items.last() else {
+    fn announce_presents(&mut self, presents: &[Present]) {
+        let Some(last) = presents.last() else {
             return;
         };
-        let text = if items.len() > 3 {
-            tf!(
-                "On t'a offert {} objets. À toi de les essayer !",
-                items.len()
-            )
+        let family = &last.item.0;
+        // Un nom seulement s'ils viennent tous de la même personne.
+        let same = !last.from.is_empty() && presents.iter().all(|p| p.from == last.from);
+        let from = same.then(|| self.name_of(&last.from));
+        let text = if presents.len() > 3 {
+            let n = presents.len();
+            match from {
+                Some(who) => tf!("{} t'a offert {} objets. À toi de les essayer !", who, n),
+                None => tf!("On t'a offert {} objets. À toi de les essayer !", n),
+            }
         } else {
-            let names: Vec<_> = items.iter().map(|i| present_name(*i)).collect();
-            tf!("On t'a offert : {}.", names.join(", "))
+            let names: Vec<_> = presents.iter().map(|p| present_name(p.item)).collect();
+            let names = names.join(", ");
+            match from {
+                Some(who) => tf!("{} t'a offert : {}.", who, names),
+                None => tf!("On t'a offert : {}.", names),
+            }
         };
         let mut alert = Alert::new(Sound::Gift, 0u64, text);
         // Une animation se choisit au moment de poker quelqu'un.
@@ -1217,7 +1242,10 @@ impl App {
             if narrow && trying.is_some() {
                 ui.horizontal_wrapped(&mut buttons);
             }
-            self.ui_sparks_message(ui);
+            // La fenêtre du cadeau montre le sien.
+            if self.sparks.giving.is_none() {
+                self.ui_sparks_message(ui);
+            }
         });
         if let (true, Some((trying, _))) = (buy, trying) {
             match trying {
@@ -1469,7 +1497,7 @@ impl App {
     }
 
     /// À qui je peux donner : mes amis, puis les autres personnes du serveur.
-    fn sparks_friends(&self) -> Vec<(String, String)> {
+    pub(super) fn sparks_friends(&self) -> Vec<(String, String)> {
         let friends = self.settings.friends.iter();
         let friends = friends.map(|f| (f.identity.clone(), f.name.clone()));
         let view = self.view.iter().filter(|_| self.trial.is_none());
@@ -1805,7 +1833,17 @@ mod tests {
     #[test]
     fn a_present_is_told_once_and_only_if_kept() {
         let now = 30 * rules::DAY;
-        let present = |n, at, item| Present { n, at, item };
+        let from = String::new();
+        let present = |n, at, item| Present {
+            n,
+            at,
+            item,
+            from: from.clone(),
+        };
+        let unseen = |all: &[Present], seen, now, owned: &Unlocked| -> Vec<Item> {
+            let new = unseen(all, seen, now, owned);
+            new.iter().map(|p| p.item).collect()
+        };
         let all = [
             present(1, now - 8 * rules::DAY, (1, 2)),
             present(2, now, (3, 1)),

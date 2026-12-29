@@ -364,7 +364,7 @@ const BIG: f32 = 100.0;
 const CHOSEN: &str = "atelier-choix";
 
 /// Ma flamme telle que l'atelier la montre : silhouette et visage, puis tenue.
-type Outfit = (u8, Vec<u8>);
+pub(super) type Outfit = (u8, Vec<u8>);
 
 /// Tout ce qui se choisit dans l'atelier : la couleur de ma flamme, et le reste.
 #[derive(Clone, PartialEq, Debug)]
@@ -698,6 +698,23 @@ pub fn wearing_pack(skin: &[u8], pack: u8) -> Vec<u8> {
         }
     }
     slots::with_beard_color(worn, slots::beard_color(skin))
+}
+
+/// La silhouette et la tenue de `face`, avec cet objet ou ce pack.
+pub(super) fn trying_on(face: Face, what: Trying) -> Outfit {
+    let now = (face.shape, face.skin.to_vec());
+    match what {
+        Trying::Pack(n) => (now.0, wearing_pack(&now.1, n)),
+        Trying::Item(slot, n) => {
+            let facial = matches!(slot, slots::EYES | slots::MOUTH | slots::TRIM);
+            let (shape, skin) = if facial {
+                separated(Form::new(face.key, face.shape).face(), &now)
+            } else {
+                now
+            };
+            (shape, wearing(&skin, slot, n))
+        }
+    }
 }
 
 /// Une tenue au hasard : toujours un visage, pas toujours un accessoire.
@@ -1140,16 +1157,19 @@ impl App {
             });
         });
         if whole {
+            self.profile.pointed = None;
             self.try_on(ui, Part::Whole, now);
         } else if keep {
             self.wear_fitting();
         } else if cancel {
             self.profile.fitting = None;
+            self.profile.pointed = None;
             self.sparks.message = None;
         } else if empty {
             self.put_down();
         }
         self.ui_buy(ui);
+        self.ui_give(ui);
     }
 
     /// Mon apparence a changé : elle part une fois le choix posé.
@@ -1198,6 +1218,7 @@ impl App {
 
     /// Un clic dans le vide : enlève ce que j'essaie en ce moment.
     fn put_down(&mut self) {
+        self.profile.pointed = None;
         if let Some(fitting) = self.profile.fitting.take() {
             self.profile.fitting = fitting.put_down(&self.worn());
             self.sparks.message = None;
@@ -1512,6 +1533,18 @@ impl App {
                 ui,
                 tr("Ce serveur est trop ancien pour montrer ta tenue aux autres."),
             );
+        }
+        match part {
+            Part::Slot(slot) => {
+                let n = item_in(&now.1, slot);
+                self.profile.pointed = (n != 0).then_some(Trying::Item(slot, n));
+            }
+            Part::Pack => {
+                let packs = (1..).take(slots::packs().len());
+                let mut packs = packs.filter(|n| wearing_pack(&now.1, *n) == now.1);
+                self.profile.pointed = packs.next().map(Trying::Pack);
+            }
+            _ => {}
         }
         // Sans clic, rien n'a changé.
         if now != before {

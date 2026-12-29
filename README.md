@@ -349,7 +349,9 @@ complémentaires* puis *Exécuter quand même*.
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
 - **Sparks** : des points gagnés en parlant avec tes amis et en les parrainant, qui
   débloquent des objets pour ta flamme, ou que tu envoies à un ami depuis
-  Réglages, Sparks. Chaque **saison** dure treize semaines : les défis du jour et de la
+  Réglages, Sparks. Un objet ou un pack s'**offre** aussi, que tu l'aies ou non : clique
+  dessus dans Réglages, Mon profil, puis « Offrir ». C'est un achat de plus, avec tes
+  Sparks ; ce que tu as déjà reste à toi. Chaque **saison** dure treize semaines : les défis du jour et de la
   semaine y donnent des étoiles, et douze paliers donnent des Sparks et des objets, dont
   deux qu'on ne trouve que là. C'est gratuit, et les récompenses arrivent toutes seules.
   On peut aussi miser des Sparks au poker : celui

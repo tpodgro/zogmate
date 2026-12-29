@@ -131,6 +131,13 @@ pub(crate) enum Event {
         to: String,
         amount: u32,
     },
+    /// Objets achetés par une personne pour une autre, en une fois.
+    Gifted {
+        from: String,
+        to: String,
+        items: Vec<Item>,
+        price: u32,
+    },
     /// Limites de dons changées pour tout le monde, puis l'envoi d'un seul compte.
     /// Rien : ce compte retrouve la limite de tout le monde.
     LimitsSet {
@@ -235,7 +242,7 @@ impl Event {
     /// connaissent en l'appliquant.
     fn whom(&self) -> [&str; 2] {
         match self {
-            Event::Sent { from, to, .. } => [from, to],
+            Event::Sent { from, to, .. } | Event::Gifted { from, to, .. } => [from, to],
             Event::Opened { id, .. }
             | Event::Earned { id, .. }
             | Event::Bought { id, .. }
@@ -289,6 +296,22 @@ impl Event {
                 let (from, to) = (keep(from), keep(to));
                 let known = !(from.is_empty() && to.is_empty());
                 known.then_some(Event::Sent { from, to, amount })
+            }
+            Event::Gifted {
+                from,
+                to,
+                items,
+                price,
+            } => {
+                let keep = |id: String| if id == gone { String::new() } else { id };
+                let (from, to) = (keep(from), keep(to));
+                let known = !(from.is_empty() && to.is_empty());
+                known.then_some(Event::Gifted {
+                    from,
+                    to,
+                    items,
+                    price,
+                })
             }
             // Le pot des autres joueurs garde le même montant.
             Event::Staked { id, table, amount } if id == gone => {
@@ -504,6 +527,19 @@ fn count(counted: &mut (u64, u32), day: u64, amount: u32) {
 }
 
 impl Account {
+    /// Reçoit un objet de `from`, ou de l'administrateur si c'est vide.
+    fn receive(&mut self, at: u64, item: Item, from: &str) {
+        self.items.insert(item);
+        let n = self.presents.last().map_or(1, |p| p.n + 1);
+        // Repris puis offert de nouveau : un seul cadeau.
+        self.presents.retain(|p| p.item != item);
+        let from = from.to_string();
+        self.presents.push(Present { n, at, item, from });
+        if self.presents.len() > RECEIVED {
+            self.presents.remove(0);
+        }
+    }
+
     /// Ma saison, vide si c'en est une nouvelle.
     fn pass(&mut self, season: u32) -> &mut Pass {
         if self.pass.season != season {
@@ -676,6 +712,8 @@ pub enum Refusal {
     TierReached,
     AlreadySponsored,
     TooLateForSponsor,
+    /// La personne à qui j'offre un objet, ou un pack, l'a déjà.
+    TheyOwnIt,
     /// La personne à qui je donne n'a pas de compte.
     NoAccount,
     /// Mon compte est trop récent pour donner.
@@ -706,13 +744,16 @@ pub struct Received {
     pub amount: u32,
 }
 
-/// Un objet offert par l'administrateur.
+/// Un objet offert par quelqu'un, ou par l'administrateur.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Present {
     /// Numéro du cadeau, à partir de 1 : l'application annonce les nouveaux.
     pub n: u32,
     pub at: u64,
     pub item: Item,
+    /// Identité. Vide si c'est l'administrateur, ou un compte effacé depuis.
+    #[serde(default)]
+    pub from: String,
 }
 
 /// Dons, et objets offerts, gardés en mémoire pour chaque personne.
@@ -729,6 +770,9 @@ pub struct Sending {
     /// registre ne me laisse pas la choisir.
     #[serde(default)]
     pub limit: Option<(u32, u32)>,
+    /// Ce registre sait aussi offrir un objet.
+    #[serde(default)]
+    pub gifts: bool,
 }
 
 /// Ma limite de jeu.
@@ -813,7 +857,7 @@ pub struct State {
     /// Derniers dons reçus, du plus ancien au plus récent.
     #[serde(default)]
     pub received: Vec<Received>,
-    /// Derniers objets offerts par l'administrateur, dans le même ordre.
+    /// Derniers objets offerts, dans le même ordre.
     #[serde(default)]
     pub presents: Vec<Present>,
     /// Rien : ce registre est d'avant les dons.
@@ -1083,14 +1127,24 @@ impl Ledger {
             }
             Event::Given { id, item } => {
                 let account = self.accounts.entry(id.clone()).or_default();
-                account.items.insert(*item);
-                let n = account.presents.last().map_or(1, |p| p.n + 1);
-                // Repris puis offert de nouveau : un seul cadeau.
-                account.presents.retain(|p| p.item != *item);
-                account.presents.push(Present { n, at, item: *item });
-                if account.presents.len() > RECEIVED {
-                    account.presents.remove(0);
+                account.receive(at, *item, "");
+            }
+            Event::Gifted {
+                from,
+                to,
+                items,
+                price,
+            } => {
+                // Un nom vide : ce compte a été effacé depuis.
+                if let Some(account) = self.accounts.get_mut(from) {
+                    account.balance = account.balance.saturating_sub(*price);
                 }
+                if let Some(account) = self.accounts.get_mut(to) {
+                    for item in items {
+                        account.receive(at, *item, from);
+                    }
+                }
+                self.totals.entry(day).or_default().spent += u64::from(*price);
             }
             Event::Taken { id, item } => {
                 let account = self.accounts.entry(id.clone()).or_default();
@@ -1299,6 +1353,8 @@ impl Ledger {
             Action::Pack(n) => self.buy_pack(id, n)?,
             Action::Redeem(code) => self.redeem(id, &code, now)?,
             Action::Send { to, amount } => self.send(id, to, amount, now)?,
+            Action::Gift { to, item } => self.gift(id, to, item, now)?,
+            Action::GiftPack { to, pack } => self.gift_pack(id, to, pack, now)?,
             Action::SendLimit(limit) => self.choose_limit(id, limit)?,
             Action::PlayLimit(limit) => self.choose_play_limit(id, limit)?,
             Action::Stake { table, amount } => self.stake(id, &table, amount, now)?,
@@ -1370,6 +1426,7 @@ impl Ledger {
                 from: rules::send_from(account.opened),
                 left: left(self.send_limit(account), account.sent, day),
                 limit: Some((self.send_limit(account), most(account))),
+                gifts: true,
             }),
             play: Some(Play {
                 limit: account.play.on(day),
@@ -1732,19 +1789,25 @@ impl Ledger {
         }])
     }
 
+    /// Les objets payants d'un pack que ce compte n'a pas, avec leur prix.
+    fn missing(&self, account: &Account, n: u8) -> Result<BTreeMap<Item, u32>, Refusal> {
+        let pack = self.catalogue.pack(n).ok_or(Refusal::UnknownItem)?;
+        let mut missing = BTreeMap::new();
+        for item in pack {
+            let price = self.catalogue.price(*item).ok_or(Refusal::UnknownItem)?;
+            if price > 0 && account.tier != Some(Tier::Admin) && !account.items.contains(item) {
+                missing.insert(*item, price);
+            }
+        }
+        Ok(missing)
+    }
+
     /// Les objets d'un pack que ce compte n'a pas, tous ou aucun. Dans le
     /// journal, ce sont des achats normaux, qui se partagent le prix du pack.
     fn buy_pack(&self, id: &str, n: u8) -> Result<Vec<Event>, Refusal> {
         let account = &self.accounts[id];
-        let pack = self.catalogue.pack(n).ok_or(Refusal::UnknownItem)?;
-        let mut missing = std::collections::BTreeMap::new();
-        for item in pack {
-            let price = self.catalogue.price(*item).ok_or(Refusal::UnknownItem)?;
-            if price > 0 && !account.items.contains(item) {
-                missing.insert(*item, price);
-            }
-        }
-        if missing.is_empty() || account.tier == Some(Tier::Admin) {
+        let missing = self.missing(account, n)?;
+        if missing.is_empty() {
             return Err(Refusal::AlreadyOwned);
         }
         let mut full: u32 = missing.values().sum();
@@ -1763,6 +1826,60 @@ impl Ledger {
             }
         };
         Ok(missing.into_iter().map(share).collect())
+    }
+
+    /// À qui j'offre un objet. Offrir attend comme un don, contre les comptes
+    /// ouverts à la chaîne. La limite d'envoi par jour ne compte pas : un objet ne
+    /// redevient pas des Sparks. Seul un envoi coupé depuis le panneau l'arrête.
+    fn giftee(&self, id: &str, to: &str, now: u64) -> Result<&Account, Refusal> {
+        if to == id {
+            return Err(Refusal::BadRequest);
+        }
+        let account = &self.accounts[id];
+        if now < rules::send_from(account.opened) {
+            return Err(Refusal::TooSoon);
+        }
+        if account.send_limit == Some(0) {
+            return Err(Refusal::SentEnough);
+        }
+        self.accounts.get(to).ok_or(Refusal::NoAccount)
+    }
+
+    fn gift(&self, id: &str, to: String, item: Item, now: u64) -> Result<Vec<Event>, Refusal> {
+        let other = self.giftee(id, &to, now)?;
+        let price = self.catalogue.price(item).ok_or(Refusal::UnknownItem)?;
+        if price == 0 || other.tier == Some(Tier::Admin) || other.items.contains(&item) {
+            return Err(Refusal::TheyOwnIt);
+        }
+        self.wrap(id, to, vec![item], price)
+    }
+
+    fn gift_pack(&self, id: &str, to: String, n: u8, now: u64) -> Result<Vec<Event>, Refusal> {
+        let missing = self.missing(self.giftee(id, &to, now)?, n)?;
+        if missing.is_empty() {
+            return Err(Refusal::TheyOwnIt);
+        }
+        let price = rules::pack_price(missing.values().sum());
+        self.wrap(id, to, missing.into_keys().collect(), price)
+    }
+
+    fn wrap(
+        &self,
+        id: &str,
+        to: String,
+        items: Vec<Item>,
+        price: u32,
+    ) -> Result<Vec<Event>, Refusal> {
+        if self.accounts[id].balance < price {
+            return Err(Refusal::NotEnough);
+        }
+        let from = id.to_string();
+        Ok(vec![Event::Gifted {
+            from,
+            to,
+            items,
+            price,
+        }])
     }
 
     fn redeem(&self, id: &str, code: &str, now: u64) -> Result<Vec<Event>, Refusal> {
