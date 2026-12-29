@@ -597,6 +597,7 @@ body[data-theme="clair"] { --i0: #c62828; --i1: #b85c00; --i2: #8a6d00; --i3: #1
 .toast.go { cursor: pointer; }
 .toast.go .ic { color: var(--accent-text); }
 /* Au-dessus d'une flamme du lobby : `perchAlerts` lui donne sa place. */
+#toasts .waits { display: none; }
 #toasts .perched { position: fixed; width: max-content; max-width: min(300px, calc(100vw - 16px)); box-shadow: 0 8px 24px #0006; }
 .perched::after { content: ""; position: absolute; left: var(--tip); bottom: -8px; border: solid #0000; border-width: 8px 8px 0; border-top-color: var(--float); translate: -50% 0; }
 .toast.perched .ic { color: var(--accent-text); }

@@ -1131,6 +1131,26 @@ mod tests {
         }
     }
 
+    /// Le temps d'une animation de poke, sa bulle attend sans rien perdre du sien.
+    #[test]
+    fn a_waiting_poke_keeps_all_its_time() {
+        let waited = Duration::from_millis(1300);
+        let mut extras = Extras {
+            poke: Some(PokeBanner {
+                who: Some(2),
+                from: "Léa".into(),
+                message: String::new(),
+                at: Instant::now().checked_sub(waited).unwrap(),
+            }),
+            ..Default::default()
+        };
+        let (_, _, age, _) = extras.poke_note().unwrap();
+        assert!(age >= 1.3);
+        extras.hold_poke(Duration::from_secs_f32(age));
+        let (_, _, age, left) = extras.poke_note().unwrap();
+        assert!(age < 0.5 && left > POKE_LIFE.as_secs_f32() - 0.5);
+    }
+
     #[test]
     fn a_short_tag_needs_the_name() {
         let (lea, bob) = ("a3f09c1b77e2", "b3f09c1b77e2");
