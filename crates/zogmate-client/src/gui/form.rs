@@ -942,6 +942,28 @@ pub fn fold(ui: &mut egui::Ui, id: &str, label: &str, content: impl FnOnce(&mut 
     }
 }
 
+/// Des étapes numérotées, à suivre dans l'ordre.
+pub fn steps(ui: &mut egui::Ui, steps: &[impl AsRef<str>]) {
+    for (n, text) in steps.iter().enumerate() {
+        ui.horizontal_top(|ui| {
+            let size = egui::Vec2::splat(28.0);
+            let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            ui.painter().circle_filled(at.center(), 13.0, pal().raised);
+            ui.painter().text(
+                at.center(),
+                egui::Align2::CENTER_CENTER,
+                n + 1,
+                theme::bold_font(14.0),
+                pal().strong,
+            );
+            ui.vertical(|ui| {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(text.as_ref()).wrap());
+            });
+        });
+    }
+}
+
 /// Texte d'explication, discret.
 pub fn note(ui: &mut egui::Ui, text: &str) {
     ui.add(egui::Label::new(RichText::new(text).color(pal().dim).size(13.5)).wrap());

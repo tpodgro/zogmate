@@ -6,15 +6,17 @@ use super::form::{self, Btn};
 use super::i18n::{te, tr};
 use super::settings::Settings;
 use super::theme::{self, bold, pal};
-use super::{App, device_combo, icons, pace};
+use super::{App, consent, device_combo, icons, pace};
 use eframe::egui::{self, RichText};
 use std::sync::atomic::Ordering;
+use zogmate_client::access::{Access, What};
 use zogmate_client::audio::{self, Controls, TransmitMode};
 use zogmate_client::mic::{Calibration, TARGET_DB};
 use zogmate_client::voice::Gate;
 
 pub(super) struct Calibrate {
-    take: Calibration,
+    /// Fermé tant qu'on n'a pas prévenu que Windows va le demander.
+    take: Option<Calibration>,
     inputs: Vec<String>,
     /// Réglages d'avant, pour « Annuler ».
     before: Mine,
@@ -194,18 +196,27 @@ impl App {
             Some(c) => (c.inputs, c.before),
             None => (audio::device_names().0, Mine::of(&self.settings)),
         };
-        let take = Calibration::open(
-            self.settings.input_device.clone(),
-            self.settings.output_device.clone(),
-            self.controls.clone(),
-            move || ctx.request_repaint(),
-        );
+        // Ouvrir le micro fait poser sa question à Windows : on l'explique avant.
+        let wait = simple && !self.consent.told && self.mic_held_back();
+        let take = (!wait).then(|| {
+            Calibration::open(
+                self.settings.input_device.clone(),
+                self.settings.output_device.clone(),
+                self.controls.clone(),
+                move || ctx.request_repaint(),
+            )
+        });
         self.calibrate = Some(Calibrate {
             take,
             inputs,
             before,
             simple,
         });
+    }
+
+    /// Règle-t-on le micro, et avec le test simple ?
+    pub(super) fn calibrating(&self) -> Option<bool> {
+        self.calibrate.as_ref().map(|c| c.simple)
     }
 
     /// Propose le réglage à qui ne l'a jamais fait.
@@ -220,8 +231,27 @@ impl App {
     /// ce qu'il mesure, sans parler de décibels.
     pub(super) fn ui_mic_test(&mut self, ui: &mut egui::Ui) -> Option<Out> {
         let c = self.calibrate.as_mut()?;
-        let now = c.take.reading();
-        let error = c.take.error();
+        let state = self.consent.mic;
+        let Some(take) =
+            (c.take.as_ref()).filter(|_| !matches!(state, Access::Ask | Access::Refused))
+        else {
+            return match consent::mic_page(ui, state, c.take.is_some())? {
+                consent::Out::Open => {
+                    self.open_consent(What::Mic);
+                    None
+                }
+                consent::Out::Retry => {
+                    self.consent.told = true;
+                    Some(Out::Reopen)
+                }
+                consent::Out::Without => {
+                    self.consent.explained();
+                    Some(Out::Cancel)
+                }
+            };
+        };
+        let now = take.reading();
+        let error = take.error();
         let s = &mut self.settings;
         let p = pal();
         let mut out = None;
@@ -347,10 +377,12 @@ impl App {
 
     /// Le réglage à la main, dans la page « Voix et micro ».
     pub(super) fn ui_mic_desk(&mut self, ui: &mut egui::Ui) {
-        let Some(c) = &mut self.calibrate else { return };
-        let now = c.take.reading();
-        let error = c.take.error();
-        let (live, playing) = (c.take.live(), c.take.playing());
+        let Some(take) = self.calibrate.as_ref().and_then(|c| c.take.as_ref()) else {
+            return;
+        };
+        let now = take.reading();
+        let error = take.error().filter(|_| self.consent.mic != Access::Refused);
+        let (live, playing) = (take.live(), take.playing());
         let mut out = None;
         let s = &mut self.settings;
         let p = pal();
@@ -474,13 +506,23 @@ impl App {
                 self.settings_tab = super::prefs::VOICE;
                 self.settings_open = true;
             }
-            Out::Live(on) => c.take.set_live(on),
+            Out::Live(on) => {
+                if let Some(take) = &mut c.take {
+                    take.set_live(on);
+                }
+            }
             Out::Play => {
                 let ctx = ctx.clone();
                 let output = self.settings.output_device.clone();
-                c.take.play(output, move || ctx.request_repaint());
+                if let Some(take) = &mut c.take {
+                    take.play(output, move || ctx.request_repaint());
+                }
             }
-            Out::Hush => c.take.hush(),
+            Out::Hush => {
+                if let Some(take) = &mut c.take {
+                    take.hush();
+                }
+            }
             Out::Keep => {
                 self.settings.mic_checked = true;
                 self.settings.save();

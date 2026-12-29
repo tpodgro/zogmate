@@ -150,6 +150,7 @@ pub fn tend<K: Send + 'static>(
     let mut told = false;
     // Réouvertures de suite d'un micro qui ne donne que des zéros.
     let mut blanks = 0;
+    let mut grants = crate::access::mic_grants();
     // Au démarrage, on prévient sans attendre.
     let mut down: Option<Instant> = None;
     while running() {
@@ -158,7 +159,12 @@ pub fn tend<K: Send + 'static>(
                 if told || down.is_some() {
                     tracing::info!("appareil audio rouvert");
                 }
-                let blank = || blanks < BLANK_TRIES && link.blank(BLANK * 2u32.pow(blanks));
+                // Windows vient de rendre le micro : on repart de zéro.
+                let granted = || crate::access::mic_grants() != grants;
+                let blank = || {
+                    let more = blanks < BLANK_TRIES || granted();
+                    more && link.blank(BLANK * 2u32.pow(if granted() { 0 } else { blanks }))
+                };
                 while running() && !link.lost() && !blank() {
                     std::thread::sleep(STEP);
                 }
@@ -168,7 +174,9 @@ pub fn tend<K: Send + 'static>(
                 gone();
                 if !link.lost() {
                     tracing::warn!("le micro ne donne que des zéros : on le rouvre");
-                    blanks += 1;
+                    let now = crate::access::mic_grants();
+                    blanks = if now == grants { blanks + 1 } else { 0 };
+                    grants = now;
                     // Fermé pour de bon avant d'être rouvert, comme en quittant
                     // le serveur. Il répond encore : rien ne bloquera ici.
                     drop(stream);
@@ -305,6 +313,14 @@ mod tests {
     fn a_headset_muted_by_hand_keeps_its_stream() {
         let tries = BLANK_TRIES + 1;
         assert_eq!(openings(99, Duration::from_millis(3000)), (tries, true));
+        // Sauf si Windows rend le micro à Zogmate : ce flux-là était fait de
+        // zéros parce qu'il était refusé.
+        std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(2000));
+            crate::access::mic_granted();
+        });
+        let (opened, alone) = openings(99, Duration::from_millis(3000));
+        assert!(opened > tries && alone, "{opened}");
     }
 
     /// Un micro coupé après avoir marché reste ouvert.

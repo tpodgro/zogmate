@@ -6,6 +6,7 @@ use super::theme::{self, pal};
 use super::{App, alerts, calibrate, finder, icons, profile, sparks, update_ui};
 use eframe::egui::{self, Color32, RichText};
 use std::sync::atomic::Ordering;
+use zogmate_client::access::Access;
 use zogmate_client::announcer::Announcer;
 use zogmate_client::audio::{self, TransmitMode};
 use zogmate_client::sounds::{Notice, Sound};
@@ -15,6 +16,8 @@ use zogmate_server::voices;
 pub const LOOK: usize = 0;
 pub const NOTICES: usize = 1;
 pub const VOICE: usize = 2;
+/// Le groupe des droits donnés par Windows, page [`VOICE`].
+pub const CONSENT: &str = "Autorisations de Windows";
 pub const SCREEN: usize = 3;
 pub const CHAT: usize = 4;
 pub const DEVICES: usize = 5;
@@ -762,6 +765,10 @@ impl App {
     }
 
     fn voice_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+        if self.consent.mic == Access::Refused {
+            self.ui_consent_rows(ui);
+            ui.add_space(12.0);
+        }
         ui.label(theme::title(tr("Mon micro")));
         ui.add_space(4.0);
         let tuning = self.calibrate.is_some();
@@ -914,6 +921,9 @@ impl App {
                 changed.any |= form::pick(ui, label, hint, &mut s.bitrate, &rates);
             });
         });
+        if self.consent.mic != Access::Refused {
+            self.ui_consent_rows(ui);
+        }
         if calibrate {
             self.open_calibration(false);
         }

@@ -20,6 +20,9 @@ pub struct CameraInfo {
     pub name: String,
 }
 
+/// Début du message quand Windows refuse la webcam à Zogmate.
+pub const REFUSED: &str = "Windows bloque la webcam";
+
 /// Webcam d'essai, quand la mire de test est demandée.
 const TEST: u64 = 1;
 
@@ -308,7 +311,7 @@ mod platform {
     //! Media Foundation, chargée au besoin : les éditions « N » de Windows ne
     //! l'ont pas, et Zogmate doit s'y lancer quand même.
 
-    use super::{CameraInfo, Frame, directshow, format_rank, id_from, nv12_to_bgra};
+    use super::{CameraInfo, Frame, REFUSED, directshow, format_rank, id_from, nv12_to_bgra};
     use anyhow::{Context, Result, anyhow, bail};
     use std::ffi::c_void;
     use windows::Win32::Media::MediaFoundation::*;
@@ -495,8 +498,7 @@ mod platform {
     fn explain(e: windows::core::Error) -> anyhow::Error {
         match e.code().0 as u32 {
             0x8007_0005 => anyhow!(
-                "Windows bloque la webcam. Autorise-la dans Paramètres, Confidentialité et \
-                 sécurité, Appareil photo"
+                "{REFUSED}. Autorise-la dans Paramètres, Confidentialité et sécurité, Appareil photo"
             ),
             0xC00D_3704 | 0xC00D_3E85 | 0x8007_0020 | 0x8007_001F => {
                 anyhow!("la webcam est déjà utilisée par une autre application")

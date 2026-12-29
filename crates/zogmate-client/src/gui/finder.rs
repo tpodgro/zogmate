@@ -5,7 +5,7 @@
 use super::form::Section;
 use super::i18n::tr;
 use super::prefs::{CHAT, CONTACTS, DEVELOPER, DEVICES, KEYS, LOOK, NOTICES, OVERLAY};
-use super::prefs::{PROFILE, SCREEN, SPARKS, UPDATES, VOICE};
+use super::prefs::{CONSENT, PROFILE, SCREEN, SPARKS, UPDATES, VOICE};
 use super::theme;
 use eframe::egui::{self, Id};
 use zogmate_proto::games::plain;
@@ -64,6 +64,7 @@ pub const SPOTS: &[Spot] = &[
     at(VOICE, "Micro", "entrée périphérique casque input device headset microphone"),
     at(VOICE, "On t'entend bien ?", "régler tester mon micro calibrer seuil sensibilité test threshold sensitivity calibrate"),
     at(VOICE, "Mon micro s'ouvre", "activation vocale touche appuyer pour parler ptt push to talk voice"),
+    at(VOICE, CONSENT, "permission accès refusé bloqué micro webcam caméra pare-feu privacy access denied blocked camera firewall"),
     at(VOICE, "Volume de mon micro", "gain amplifier fort boost loud"),
     at(VOICE, "Traitement", "son de ma voix filtre naturel processing filter natural"),
     at(VOICE, "Voix plus claire", "aigus clarté clarity"),

@@ -11,6 +11,7 @@ use super::{App, Page};
 use eframe::egui::{self, RichText};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use zogmate_client::access::{Access, What};
 
 impl App {
     /// Le serveur hébergé affiché dans l'onglet « Héberger ».
@@ -491,7 +492,13 @@ impl App {
         }
         ui.label(theme::title(tr("Joignable")));
         ui.add_space(4.0);
+        let firewall = self.consent.guests == Access::Refused;
         let (done, why) = match &reach {
+            _ if firewall => (
+                Done::Failed,
+                tr("Le pare-feu de Windows bloque ton serveur : tes amis ne peuvent pas entrer.")
+                    .into(),
+            ),
             None => (
                 Done::Now,
                 tr("On demande à ta box d'ouvrir le port.").to_string(),
@@ -530,7 +537,11 @@ impl App {
         if shut {
             form::ending(ui, |ui| {
                 if Btn::plain(tr("Me montrer comment faire")).show(ui) {
-                    *ask = Some(Ask::Help(run.port));
+                    *ask = Some(if firewall {
+                        Ask::Firewall
+                    } else {
+                        Ask::Help(run.port)
+                    });
                 }
             });
         }
@@ -633,6 +644,7 @@ impl App {
             }
             Ask::Copied(text) => self.toast(text, false),
             Ask::Help(port) => self.port_help = Some(port),
+            Ask::Firewall => self.consent.card = Some(What::Guests),
             Ask::Delete => self.host_delete = true,
             Ask::Erase => self.delete_hosting(sel),
             Ask::Join | Ask::Customize => {
@@ -669,6 +681,8 @@ enum Ask {
     Customize,
     /// Comment ouvrir ce port sur la box.
     Help(u16),
+    /// Comment ouvrir le pare-feu de Windows.
+    Firewall,
 }
 
 /// L'invitation, et le bouton qui la copie. Renvoie vrai quand on le demande.
