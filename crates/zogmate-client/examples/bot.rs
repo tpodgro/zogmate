@@ -11,7 +11,9 @@ use zogmate_proto::card::{CardBody, Meeting, Poll};
 use zogmate_proto::games::{
     Act, CHEER_EVERY, CHEERS, DrawPhase, Felt, Ink, Kind, Move, Setup, Stage, Table,
 };
-use zogmate_proto::refuge::{BREATH, NOTICE, RefugeAct, RefugePhase, RefugeView, SPEED, Steps};
+use zogmate_proto::refuge::{
+    BREATH, NOTICE, Place, RefugeAct, RefugePhase, RefugeView, SPEED, Steps,
+};
 use zogmate_proto::{ChatTarget, ClientMsg, ServerMsg};
 use zogmate_registre::http::Answer;
 use zogmate_registre::signed::{Action, Request};
@@ -282,6 +284,9 @@ fn main() {
                 night = match (night.take(), &t.stage) {
                     (before, Stage::Refuge(v)) => {
                         let mut n = before.unwrap_or_default();
+                        if let Setup::Refuge(r) = &t.setup {
+                            n.place = r.place;
+                        }
                         n.look(&s, v, t.me);
                         Some(n)
                     }
@@ -488,6 +493,7 @@ fn play(s: &Session, t: &Table, seats: usize, bold: bool) {
 struct Night {
     me: u8,
     view: Option<RefugeView>,
+    place: Place,
     /// Quand je pourrai souffler.
     ready: Option<Instant>,
     voted: bool,
@@ -538,7 +544,7 @@ impl Night {
         let blower = v.blowers.contains(&self.me);
         let alive = !v.gone.contains(&self.me);
         let ready = self.ready.is_some_and(|r| Instant::now() >= r);
-        let c = chart();
+        let c = chart(self.place);
         if alive
             && !blower
             && let Some((i, _)) =

@@ -2,8 +2,6 @@
 // pièce où l'on est, et les pas de ceux qu'on voit. Comme `gui/murmur.rs`.
 'use strict';
 
-const HUMS = { Observatoire: 'observatoire', Cuisine: 'cuisine', Serre: 'serre', Atelier: 'atelier', Chaufferie: 'chaufferie' };
-const FLOORS = { Serre: 'terre', Chaufferie: 'pierre', 'Réserve': 'pierre', 'Bûcher': 'pierre' };
 const MY_STEPS = 0.55, THEIR_STEPS = 0.4, STEP_EARS = 8;
 const fades = (d, near, away) => clamp(1 - (d - near) / (away - near));
 const roomOf = ([x, y]) => plan().pieces.find((r) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h);
@@ -15,7 +13,7 @@ function nightBeds(v, at, ghost) {
   // Le feu grandit avec les corvées.
   const near = at ? fades(apart(at, plan().feu), 2, 13) : 0.5, out = { feu: near * near * (0.65 + 0.35 * v.done / Math.max(1, v.total)) };
   if (at) for (const r of plan().pieces) {
-    if (HUMS[r.nom]) out[HUMS[r.nom]] = fades(Math.hypot(Math.max(r.x - at[0], at[0] - r.x - r.w, 0), Math.max(r.y - at[1], at[1] - r.y - r.h, 0)), 0, 4) ** 2;
+    if (r.fond) out[r.fond] = Math.max(out[r.fond] || 0, fades(Math.hypot(Math.max(r.x - at[0], at[0] - r.x - r.w, 0), Math.max(r.y - at[1], at[1] - r.y - r.h, 0)), 0, 4) ** 2);
   }
   if (v.trouble === 'Storm') out.tempete_fond = 1;
   else if (v.trouble === 'Gust') Object.assign(out, { bourrasque_fond: 1, nuit: 0.4 });
@@ -38,7 +36,7 @@ function stepSounds(v, secs) {
     const n = landings(secs, i), level = i === me ? MY_STEPS : THEIR_STEPS * fades(apart(night.at, at), 1, STEP_EARS);
     if (nightSteps.get(i) === n) continue;
     nightSteps.set(i, n);
-    if (level > 0.02) playEffects('Refuge', [`pas_${FLOORS[(roomOf(at) || {}).nom] || 'bois'}${((n + i) % 4) + 1}`], level);
+    if (level > 0.02) playEffects('Refuge', [`pas_${(roomOf(at) || {}).pas || 'bois'}${((n + i) % 4) + 1}`], level);
   }
 }
 // Mon souffle revient, et les dernières secondes de la tempête s'entendent.

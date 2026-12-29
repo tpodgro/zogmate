@@ -352,6 +352,36 @@ def _():
     return room(mix(3.8, *parts, (1.4, 0.22, low), (0, 0.10, sweep(2.6, 1900, 180, 0.2, 2))), 0.4, 1.6, 2000)
 
 
+# Les mini-jeux des corvées.
+shot("grelot5", 0.44)(lambda: room(mix(1.0, (0, 1, struck(1.0, NOTE(88), GLASS, 0.3)), (0.004, 0.25, struck(1.0, NOTE(88) * 2.003, GLASS, 0.16))), 0.25, 0.6))
+
+@shot("marteau", 0.5)
+def _():
+    return room(mix(0.4, (0, 1, struck(0.3, 190, WOOD, 0.04)), (0, 0.55, struck(0.35, 2350, GLASS, 0.05)), (0, 0.3, hiss(0.03, 1200, 6000) * swell(int(0.03 * RATE), 0.02, 3))), 0.18, 0.3)
+
+@shot("prend", 0.26)
+def _():
+    return room(mix(0.12, (0, 1, tone(0.08, 330, 620, 0.03))), 0.1, 0.2)
+
+@shot("pose", 0.34)
+def _():
+    return room(mix(0.2, (0, 1, struck(0.16, 240, WOOD, 0.03)), (0, 0.4, tone(0.08, 300, 150, 0.025))), 0.14, 0.25)
+
+@shot("carte", 0.28)
+def _():
+    paper = hiss(0.09, 1500, 7000) * swell(int(0.09 * RATE), 0.3, 3)
+    return room(mix(0.16, (0, 0.8, paper), (0.055, 0.6, struck(0.08, 700, WOOD, 0.01))), 0.1, 0.2)
+
+@shot("etincelle", 0.34)
+def _():
+    crack = hiss(0.12, 2500, 9000) * np.clip(hiss(0.12, 40, 200), 0, 1) * swell(int(0.12 * RATE), 0.05, 2)
+    return room(mix(0.35, (0, 0.7, crack), (0.04, 1, struck(0.3, NOTE(83), GLASS, 0.07))), 0.15, 0.3)
+
+@shot("bip", 0.26)
+def _():
+    return room(mix(0.14, (0, 1, tone(0.09, 990, 990, 0.04)), (0, 0.4, struck(0.05, 900, WOOD, 0.008))), 0.1, 0.2)
+
+
 # --- Les fonds, qui tournent en boucle --------------------------------------------------------
 BEDS = {}
 

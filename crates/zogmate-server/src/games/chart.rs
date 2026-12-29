@@ -1,10 +1,10 @@
-//! La carte du refuge : où l'on marche, ce que les murs cachent, où sont les
-//! corvées et les cheminées. `tools/gen-refuge.py` l'écrit avec son image. Le
+//! Les cartes de « Qui a soufflé ? » : où l'on marche, ce que les murs cachent, où sont les
+//! corvées et les cheminées. `tools/gen-refuge.py` les écrit avec leur image. Le
 //! serveur y vérifie les pas de chacun, l'application y trace la lumière.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::OnceLock;
-use zogmate_proto::refuge::{GIRTH, Spot};
+use zogmate_proto::refuge::{GIRTH, Place, Spot};
 
 pub type Point = (f32, f32);
 
@@ -16,9 +16,14 @@ pub struct Room {
     pub y: f32,
     pub w: f32,
     pub h: f32,
+    /// Le bruit des pas, et ce qu'on y entend.
+    #[serde(rename = "pas")]
+    pub floor: String,
+    #[serde(rename = "fond")]
+    pub hum: Option<String>,
 }
 
-/// Le geste d'une corvée.
+/// Le mini-jeu d'une corvée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
 pub enum Gesture {
     /// Toucher au bon moment.
@@ -30,15 +35,60 @@ pub enum Gesture {
     /// Passer partout.
     #[serde(rename = "Frotter")]
     Scrub,
-    /// Amener des curseurs sur leur repère.
+    /// Tenir des aiguilles dans le vert.
     #[serde(rename = "Regler")]
     Tune,
     /// Remplir sans déborder.
     #[serde(rename = "Remplir")]
     Fill,
-    /// Toucher dans l'ordre.
-    #[serde(rename = "Trier")]
+    /// Mettre chaque chose dans sa caisse.
+    #[serde(rename = "Ranger")]
     Sort,
+    /// Relier des étoiles, comme sur le modèle.
+    #[serde(rename = "Relier")]
+    Link,
+    /// Recouvrir une onde.
+    #[serde(rename = "Onde")]
+    Wave,
+    /// Relier des fils.
+    #[serde(rename = "Brancher")]
+    Wire,
+    /// Amener l'eau à la sortie.
+    #[serde(rename = "Tuyaux")]
+    Pipe,
+    /// Attraper ce qui vole.
+    #[serde(rename = "Attraper")]
+    Catch,
+    /// Tourner un cadran jusqu'à trois nombres.
+    #[serde(rename = "Crocheter")]
+    Crack,
+    /// Équilibrer une balance.
+    #[serde(rename = "Peser")]
+    Weigh,
+    /// Remettre des morceaux en ordre.
+    #[serde(rename = "Assembler")]
+    Mend,
+    /// Retrouver les paires.
+    #[serde(rename = "Paires")]
+    Pairs,
+    /// Mettre une horloge à l'heure.
+    #[serde(rename = "Horloge")]
+    Clock,
+    /// Suivre une ligne.
+    #[serde(rename = "Suivre")]
+    Trace,
+    /// Tourner une manivelle à la bonne vitesse.
+    #[serde(rename = "Mouliner")]
+    Crank,
+    /// Retaper des signes.
+    #[serde(rename = "Composer")]
+    Code,
+    /// Garder une cible au milieu.
+    #[serde(rename = "Pointer")]
+    Track,
+    /// Tout allumer, quand chaque lanterne change ses voisines.
+    #[serde(rename = "Allumer")]
+    Light,
 }
 
 #[derive(serde::Deserialize)]
@@ -49,6 +99,9 @@ pub struct Chore {
     pub name: String,
     pub x: f32,
     pub y: f32,
+    /// Ce qu'on y voit, quand le même geste sert à plusieurs corvées.
+    #[serde(default, rename = "decor")]
+    pub look: String,
 }
 
 #[derive(serde::Deserialize)]
@@ -82,11 +135,11 @@ pub struct Chart {
     pub fire: Point,
 }
 
-pub fn chart() -> &'static Chart {
-    static CHART: OnceLock<Chart> = OnceLock::new();
-    CHART.get_or_init(|| {
-        let plan = crate::scenes::game("refuge.json").expect("carte du refuge");
-        serde_json::from_slice(plan).expect("carte du refuge")
+pub fn chart(place: Place) -> &'static Chart {
+    static CHARTS: [OnceLock<Chart>; 3] = [const { OnceLock::new() }; 3];
+    CHARTS[place as usize].get_or_init(|| {
+        let plan = crate::scenes::game(&format!("{}.json", place.file())).expect("une carte");
+        serde_json::from_slice(plan).expect("une carte")
     })
 }
 
@@ -308,38 +361,50 @@ mod tests {
 
     #[test]
     fn everything_can_be_reached() {
-        let c = chart();
-        assert_eq!(c.cells.len(), c.size.1);
-        assert!(c.cells.iter().all(|r| r.len() == c.size.0));
-        let all = reached(c);
-        let spots = (c.chores.iter().map(|s| (s.x, s.y)))
-            .chain(c.flues.iter().map(|s| (s.x, s.y)))
-            .chain(c.shutters)
-            .chain([c.lantern, c.bell]);
-        for spot in spots {
-            let near = |p: &&Point| far(**p, spot) < REACH * 0.7 && c.sees(**p, spot, 9.0);
-            assert!(all.iter().any(|p| near(&p)), "{spot:?}");
-        }
-        for room in &c.rooms {
-            let inside = |p: &&Point| c.room(**p).is_some_and(|r| r.name == room.name);
-            assert!(all.iter().any(|p| inside(&p)), "{}", room.name);
-        }
-        for of in 1..=MAX_FLAMES {
-            assert!((0..of).all(|n| c.stands(c.ring(n, of), GIRTH)), "{of}");
+        for place in Place::ALL {
+            let c = chart(place);
+            assert_eq!(c.cells.len(), c.size.1);
+            assert!(c.cells.iter().all(|r| r.len() == c.size.0));
+            let all = reached(c);
+            let spots = (c.chores.iter().map(|s| (s.x, s.y)))
+                .chain(c.flues.iter().map(|s| (s.x, s.y)))
+                .chain(c.shutters)
+                .chain([c.lantern, c.bell]);
+            for spot in spots {
+                let near = |p: &&Point| far(**p, spot) < REACH * 0.7 && c.sees(**p, spot, 9.0);
+                assert!(all.iter().any(|p| near(&p)), "{place:?} {spot:?}");
+            }
+            for room in &c.rooms {
+                let inside = |p: &&Point| c.room(**p).is_some_and(|r| r.name == room.name);
+                assert!(all.iter().any(|p| inside(&p)), "{}", room.name);
+            }
+            for of in 1..=MAX_FLAMES {
+                assert!((0..of).all(|n| c.stands(c.ring(n, of), GIRTH)), "{of}");
+            }
+            for net in 0..3 {
+                assert_eq!(c.flues.iter().filter(|f| f.net == net).count(), 3);
+            }
         }
     }
 
+    /// Une corvée ne ressemble pas à la suivante : sur une carte, aucun mini-jeu ne
+    /// revient sous le même habit.
     #[test]
-    fn flues_come_by_three() {
-        let c = chart();
-        for net in 0..3 {
-            assert_eq!(c.flues.iter().filter(|f| f.net == net).count(), 3);
+    fn chores_do_not_repeat() {
+        for place in Place::ALL {
+            let mut seen = std::collections::HashSet::new();
+            for c in &chart(place).chores {
+                assert!(seen.insert((c.gesture, &c.look)), "{place:?} {}", c.name);
+                assert_ne!(c.gesture, Gesture::Light);
+            }
         }
+        // Les versions d'avant les cartes ne connaissent que ces dix-huit places.
+        assert_eq!(chart(Place::Refuge).chores.len(), 18);
     }
 
     #[test]
     fn walls_stop_eyes_and_feet() {
-        let c = chart();
+        let c = chart(Place::Refuge);
         let hall = c.ring(0, 12);
         // Du dortoir à la grande salle, le mur cache tout, sauf par le couloir.
         assert!(!c.sees(hall, (20.0, 8.0), 50.0));

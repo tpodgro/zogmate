@@ -21,7 +21,7 @@ use zogmate_proto::games::{
     self, Act, Brief, DrawPhase, DrawSetup, Felt, House, Kind, MAX_STAKE, MAX_WORDS, Move,
     PokerSetup, Rebuy, Said, Seat, Setup, Stage, Status, Table,
 };
-use zogmate_proto::refuge::{RefugePhase, RefugeSetup, Voices};
+use zogmate_proto::refuge::{Place, RefugePhase, RefugeSetup, Voices};
 use zogmate_proto::{ClientMsg, ServerMsg};
 use zogmate_registre::pots::Fate;
 use zogmate_registre::signed::Action;
@@ -304,17 +304,17 @@ fn pitch(kind: Kind) -> &'static str {
         Kind::Poker => {
             tr("Texas hold'em, en tournoi ou en cashgame. Gratuit, ou en misant des Sparks.")
         }
-        Kind::Refuge => tr(
-            "Une nuit au refuge. Un Souffleur se cache parmi les flammes et les éteint : démasquez-le.",
-        ),
+        Kind::Refuge => {
+            tr("Un Souffleur se cache parmi les flammes et les éteint, une à une : démasquez-le.")
+        }
     }
 }
 
 /// Le dessin de chaque jeu, sur sa carte et en haut de sa salle d'attente.
-fn art(p: &egui::Painter, rect: Rect, kind: Kind) {
+fn art(p: &egui::Painter, rect: Rect, kind: Kind, place: Place) {
     match kind {
         Kind::Poker => poker::art(p, rect),
-        Kind::Refuge => refuge::art(p, rect),
+        Kind::Refuge => refuge::art(p, rect, place),
         Kind::Draw => {
             let p = &p.with_clip_rect(rect.intersect(p.clip_rect()));
             let dark = pal().dark;
@@ -820,6 +820,7 @@ impl App {
             }));
             self.play.knows_pause = v.protocol >= 39;
             self.play.knows_tests = v.protocol >= 42;
+            self.play.night.set_place(refuge::place_of(&table.setup));
             self.ui_strip(ui, &table, v);
             let room = ui.available_rect_before_wrap();
             let paused = self.play.halt.on();
@@ -1104,7 +1105,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = 10.0;
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 150.0), egui::Sense::hover());
-            art(ui.painter(), rect, kind);
+            art(ui.painter(), rect, kind, refuge::place_of(&t.setup));
             form::note(ui, pitch(kind));
             self.ui_chairs(ui, t, seats, host);
             self.ui_ready(ui, t, seats, host);
@@ -1118,7 +1119,7 @@ impl App {
                 ui_summary(ui, t, self.play.felt.house);
             }
             if kind == Kind::Refuge {
-                refuge::ui_rules(ui);
+                refuge::ui_rules(ui, refuge::place_of(&t.setup));
             }
             ui.add_space(16.0);
         });
@@ -1502,6 +1503,11 @@ impl App {
     fn ui_refuge_setup(&mut self, ui: &mut egui::Ui, s: RefugeSetup, t: &Table) {
         let mut new = s.clone();
         form::group(ui, tr("Réglages"), |ui| {
+            // Un serveur d'avant les cartes ne connaît que le refuge.
+            if self.play.knows_tests {
+                let places = Place::ALL.map(|p| (p, refuge::place_name(p).to_string()));
+                pills(ui, tr("Carte"), "", &mut new.place, &places);
+            }
             let voices = [
                 (Voices::Near, tr("De près")),
                 (Voices::Meetings, tr("Aux réunions")),
@@ -1825,7 +1831,7 @@ fn choice_card(ui: &mut egui::Ui, kind: Kind, width: f32) -> bool {
     let fill = if r.has_focus() { p.raised } else { p.panel };
     blaze::body(ui, &r, (rect, 22.0), (fill, p.raised));
     let top = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(width - 16.0, 140.0));
-    art(ui.painter(), top, kind);
+    art(ui.painter(), top, kind, Place::default());
     let at = pos2(rect.left() + 18.0, top.bottom() + 24.0);
     let left = egui::Align2::LEFT_CENTER;
     ui.painter()
@@ -1918,6 +1924,7 @@ fn ui_summary(ui: &mut egui::Ui, t: &Table, house: House) {
                 Voices::Meetings => tr("Voix aux réunions"),
                 Voices::Always => tr("Voix toujours ouvertes"),
             };
+            tags.push(refuge::place_name(s.place).to_string());
             tags.push(voices.to_string());
             let blowers = s.blowers_for(t.seats.len().max(4));
             tags.push(tf!("Souffleurs : {}", blowers));

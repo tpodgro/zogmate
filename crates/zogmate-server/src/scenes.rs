@@ -112,7 +112,8 @@ macro_rules! game {
 
 /// Ce que montre la table de poker : la salle, en large pour une fenêtre et en
 /// haut pour un téléphone, ce que son feu éclaire, les cartes et les jetons.
-/// Les décors de Gribouille : l'atelier et le podium. Et la carte du refuge.
+/// Les décors de Gribouille : l'atelier et le podium. Les cartes de « Qui a
+/// soufflé ? », et les objets de ses corvées.
 /// `styles.json` : le style de chaque jeu, ses couleurs, sa police, son motif et
 /// ses bruitages.
 pub fn game(name: &str) -> Option<&'static [u8]> {
@@ -135,6 +136,21 @@ pub fn game(name: &str) -> Option<&'static [u8]> {
         "refuge.json" => game!("refuge.json"),
         "refuge.webp" => game!("refuge.webp"),
         "refuge-mini.webp" => game!("refuge-mini.webp"),
+        "phare.json" => game!("phare.json"),
+        "phare.webp" => game!("phare.webp"),
+        "phare-mini.webp" => game!("phare-mini.webp"),
+        "gare.json" => game!("gare.json"),
+        "gare.webp" => game!("gare.webp"),
+        "gare-mini.webp" => game!("gare-mini.webp"),
+        "corvees.json" => game!("corvees.json"),
+        "corvees.webp" => game!("corvees.webp"),
+        "corvee-etabli.webp" => game!("corvee-etabli.webp"),
+        "corvee-pierre.webp" => game!("corvee-pierre.webp"),
+        "corvee-nappe.webp" => game!("corvee-nappe.webp"),
+        "corvee-metal.webp" => game!("corvee-metal.webp"),
+        "corvee-bureau.webp" => game!("corvee-bureau.webp"),
+        "corvee-nuit.webp" => game!("corvee-nuit.webp"),
+        "corvee-jardin.webp" => game!("corvee-jardin.webp"),
         "refuge-sons.json" => game!("refuge-sons.json"),
         "refuge.mp3" => game!("refuge.mp3"),
         _ => return None,

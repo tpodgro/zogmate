@@ -19,7 +19,7 @@ const GAME_ICONS = { Draw: 'brush', Poker: 'cards', Refuge: 'moon' };
 const GAME_PITCH = {
   Draw: tr('Chacun dessine un mot à son tour. Les autres le devinent, le plus vite possible.'),
   Poker: tr("Texas hold'em, en tournoi ou en cashgame. Gratuit, ou en misant des Sparks."),
-  Refuge: tr('Une nuit au refuge. Un Souffleur se cache parmi les flammes et les éteint : démasquez-le.'),
+  Refuge: tr('Un Souffleur se cache parmi les flammes et les éteint, une à une : démasquez-le.'),
 };
 const GAME_STARTS = {
   Draw: { rounds: 3, seconds: 80, english: LANG === 'en', words: [], only_mine: false },
@@ -494,7 +494,9 @@ function renderWaiting() {
   body.textContent = '';
   const page = el('div', 'game-page');
   if (kind === 'Refuge') warmRefuge(); else { if (kind === 'Poker') warmParlor(); else warmDecor('atelier'); warmDecor('podium'); }
-  page.append(gameArt(kind), el('p', 'muted', GAME_PITCH[kind]), el('h3', '', tr`Joueurs (${t.seats.length} sur ${most})`));
+  const art = gameArt(kind);
+  if (kind === 'Refuge') art.style.backgroundImage = `url(jeux/${nightHere()}-mini.webp)`;
+  page.append(art, el('p', 'muted', GAME_PITCH[kind]), el('h3', '', tr`Joueurs (${t.seats.length} sur ${most})`));
   const chairs = el('div', 'game-chairs');
   t.seats.forEach((seat, i) => {
     const c = el('div', 'game-chair'); c.dataset.seat = i;
@@ -534,7 +536,7 @@ function renderWaiting() {
     const all = kind === 'Draw'
       ? [tr`${s.rounds} manches`, tr`${turnLabel(s.seconds)} par dessin`, s.english ? tr('Mots en anglais') : tr('Mots en français'), t.custom ? tr`${t.custom} mots ajoutés` : '']
       : cash ? [tr('Cashgame'), tr`Blindes ${G.felt.house.cash} / ${G.felt.house.cash * 2}`, tr`${s.seconds} s pour jouer`]
-      : kind === 'Refuge' ? [{ Near: tr('Voix de près'), Meetings: tr('Voix aux réunions'), Always: tr('Voix toujours ouvertes') }[s.voices], tr`Souffleurs : ${blowersFor(s, Math.max(4, t.seats.length))}`, tr`${choresEach(s)} corvées chacun`, tr`${s.talk} s pour voter`]
+      : kind === 'Refuge' ? [PLACE_NAMES[nightPlace(s)], { Near: tr('Voix de près'), Meetings: tr('Voix aux réunions'), Always: tr('Voix toujours ouvertes') }[s.voices], tr`Souffleurs : ${blowersFor(s, Math.max(4, t.seats.length))}`, tr`${choresEach(s)} corvées chacun`, tr`${s.talk} s pour voter`]
       : [G.felt && G.felt.house.rebuy ? tr`Recave jusqu'au niveau ${G.felt.house.rebuy}` : '', stake ? tr`Mise : ${stake} Sparks` : tr('Gratuit'), tr`${s.seconds} s pour jouer`, tr`Blindes toutes les ${s.level} min`];
     for (const text of all) if (text) tags.append(el('span', '', text));
     page.append(tags);
@@ -580,8 +582,10 @@ function gameSetup(t, kind) {
     box.append(fold);
   } else if (kind === 'Refuge') {
     const plain = (list) => list.map((n) => [n, String(n)]);
+    // Un serveur d'avant les cartes ne connaît que le refuge.
+    if (S.protocol >= 42) pills(tr('Carte'), '', '', NIGHT_PLACES.map((name) => [name, PLACE_NAMES[name]]), nightPlace(s), (name) => change({ blowers: (s.blowers & 15) | NIGHT_PLACES.indexOf(name) << 4 }));
     pills(tr('Voix'), VOICE_HINTS[s.voices], 'voices', [['Near', tr('De près')], ['Meetings', tr('Aux réunions')], ['Always', tr('Toujours')]]);
-    pills(tr('Souffleurs'), tr("Jamais plus d'un pour trois flammes"), 'blowers', [[0, tr`Auto (${blowersFor({ blowers: 0 }, Math.max(4, t.seats.length))})`], ...plain([1, 2, 3])]);
+    pills(tr('Souffleurs'), tr("Jamais plus d'un pour trois flammes"), 'blowers', [[0, tr`Auto (${blowersFor({ blowers: 0 }, Math.max(4, t.seats.length))})`], ...plain([1, 2, 3])], s.blowers & 15, (n) => change({ blowers: (s.blowers & ~15) | n }));
     pills(tr('Corvées par flamme'), tr('Plus il y en a, plus la partie dure'), 'chores', [[0, tr`Auto (${choresEach({})})`], ...plain([5, 8])]);
     pills(tr('Temps pour voter'), '', 'talk', secs([45, 90, 150]));
     pills(tr('Entre deux souffles'), '', 'breath', [[0, tr`Auto (${breathFor({}, Math.max(4, t.seats.length))} s)`], ...secs([25, 40, 90])]);

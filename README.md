@@ -227,7 +227,9 @@ complémentaires* puis *Exécuter quand même*.
   Ou en cashgame : un jeton vaut un Spark, les blindes ne montent pas, chacun arrive et
   repart quand il veut avec ses jetons. Les règles de la partie et l'historique des
   mains restent à portée de clic, et le gagnant montre sa main s'il le veut.
-  **Qui a soufflé ?** : une nuit dans un refuge (4 à 12 joueurs). Les flammes font leurs
+  **Qui a soufflé ?** : une nuit dans un refuge, un phare ou une gare (4 à 12 joueurs, le
+  gérant choisit la carte). Chaque corvée est un mini-jeu ; il y en a vingt, plus un pour
+  rallumer les lanternes. Les flammes font leurs
   corvées pour nourrir le grand feu, un Souffleur caché parmi elles les éteint, et on se
   réunit pour voter. On n'entend que ceux qui sont près de soi, sauf réglage contraire.
   Le nombre de corvées et le temps entre deux souffles s'adaptent au nombre de joueurs.
@@ -237,7 +239,8 @@ complémentaires* puis *Exécuter quand même*.
   On y joue aussi depuis un navigateur ; seuls les Sparks demandent l'application.
   Chaque jeu a son style (couleurs, titres, motif) et ses bruitages, décrits dans
   `assets/jeux/styles.json` et partagés par les deux clients. Ceux du refuge, avec ses
-  ambiances, sont calculés d'avance par `tools/gen-sons.py`. Seuls
+  ambiances, sont calculés d'avance par `tools/gen-sons.py` ; ses cartes et les objets de
+  ses mini-jeux, par `tools/gen-refuge.py` et `tools/gen-corvees.py` (avec Blender). Seuls
   les coupent le volume du jeu, dans son bandeau, et le son coupé : les réglages des
   notifications n'y changent rien.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa

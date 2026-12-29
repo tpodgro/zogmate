@@ -968,6 +968,43 @@ mod tests {
         assert!(missing.is_empty(), "sans traduction : {missing:#?}");
     }
 
+    /// Les scripts de la page partagent leurs noms : le même deux fois, et le second
+    /// fichier ne se charge pas.
+    #[test]
+    fn scripts_do_not_clash() {
+        let mut seen = std::collections::HashMap::new();
+        for (file, source) in [
+            ("lang", LANG_JS),
+            ("app", APP_JS),
+            ("check", CHECK_JS),
+            ("clip", CLIP_JS),
+            ("desk", DESK_JS),
+            ("lobby", LOBBY_JS),
+            ("tour", TOUR_JS),
+            ("keep", KEEP_JS),
+            ("motion", MOTION_JS),
+            ("games", GAMES_JS),
+            ("poker", POKER_JS),
+            ("cheers", CHEERS_JS),
+            ("chores", CHORES_JS),
+            ("refuge", REFUGE_JS),
+            ("murmur", MURMUR_JS),
+        ] {
+            for line in source.lines() {
+                let line = line.strip_prefix("async ").unwrap_or(line);
+                let named = ["const ", "let ", "function ", "class "];
+                let Some(rest) = named.iter().find_map(|k| line.strip_prefix(k)) else {
+                    continue;
+                };
+                let end = rest.find(|c: char| !c.is_alphanumeric() && !"_$".contains(c));
+                let name = &rest[..end.unwrap_or(rest.len())];
+                if let Some(other) = seen.insert(name, file).filter(|_| !name.is_empty()) {
+                    panic!("« {name} » est dans {other}.js et dans {file}.js");
+                }
+            }
+        }
+    }
+
     /// La clé d'un texte : chaque `${…}` y devient `{}`.
     fn key_of(text: &str, quote: char) -> Option<String> {
         let mut key = String::new();
