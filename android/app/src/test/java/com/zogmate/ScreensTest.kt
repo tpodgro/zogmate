@@ -2,6 +2,7 @@ package com.zogmate
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.ImageDecoder
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -41,11 +42,24 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 
 private const val ACCOUNT = """{"nickname":"Thomas","language":"fr","servers":[{"address":"Les-Copains#K7QF2M9XTB","name":"Les Copains","favorite":true},
 {"address":"Guilde#A1B2C3D4E5","name":"La Guilde"},{"address":"82.64.10.20","name":""}],"friends":[{"identity":"aa11","name":"Camille","rendezvous":"k","last_server":"x","last_server_name":"La Guilde","last_seen":1766990000},
 {"identity":"bb22","name":"Yanis","pending":true}],"asks":[{"identity":"cc33","name":"Manon","rendezvous":"r"}]}"""
+
+/**
+ * Prépare le décodeur d'images de Robolectric sur le fil de l'essai. Réveillé par plusieurs
+ * fils à la fois, il fait parfois tomber toute la machine Java (robolectric#12044).
+ */
+private fun wakePictures() {
+    val dot = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+    dot.copyPixelsToBuffer(ByteBuffer.allocateDirect(4))
+    val png = ByteArrayOutputStream().also { dot.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(png)))
+}
 
 /** Chaque écran s'affiche plein sans planter. Les images vont dans `build/ecrans`. */
 @RunWith(RobolectricTestRunner::class)
@@ -57,6 +71,7 @@ class ScreensTest {
 
     @Before
     fun dress() = runBlocking {
+        wakePictures()
         Local.open(ApplicationProvider.getApplicationContext())
         Closet.load(ApplicationProvider.getApplicationContext())
         com.zogmate.app.Medals.load(ApplicationProvider.getApplicationContext())
