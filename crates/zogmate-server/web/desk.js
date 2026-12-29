@@ -1143,9 +1143,9 @@ const PREF_PAGES = {
     if (s.mode === 'vad') deskPick(g, tr('Activation vocale'), GATES.find(([v]) => v === (s.gate || 'hybrid'))[2], GATES, s.gate || 'hybrid', redraw('gate'));
     if (s.mode === 'vad' && s.gate !== 'voice') deskSlide(g, tr('Seuil de déclenchement'), tr('Plus bas : une voix douce suffit. Plus haut : les bruits ne passent pas'), s.threshold, [-70, -10], tr(' dB'), (v) => { setPref('threshold', v); renderButtons(); });
     if (s.mode === 'ptt' && !phone()) {
-      const ptt = el('input'); ptt.readOnly = true; ptt.value = showCombo(s.pttKey); ptt.setAttribute('aria-label', tr('Touche pour parler'));
+      const ptt = el('input'); ptt.picksKey = true; ptt.readOnly = true; ptt.value = showCombo(s.pttKey); ptt.setAttribute('aria-label', tr('Touche pour parler'));
       ptt.onkeydown = (e) => { if (e.key === 'Tab' || e.key === 'Escape') return; e.preventDefault(); e.stopPropagation(); setPref('pttKey', keyName(e)); ptt.value = showCombo(s.pttKey); renderButtons(); };
-      deskRow(g, tr('Touche pour parler'), tr('Clique, puis appuie sur la touche. La page doit être au premier plan'), ptt);
+      deskRow(g, tr('Touche pour parler'), tr('Clique, puis appuie sur la touche ou le bouton de souris. La page doit être au premier plan'), ptt);
     }
     if (!ANDROID) micPick(g);
     deskSlide(g, tr('Volume de mon micro'), tr('0 : tel que ton appareil le donne'), s.micGain || 0, [-15, 30], tr(' dB'), (v) => { setPref('micGain', v); applyMicGain(); }, 0.5);
