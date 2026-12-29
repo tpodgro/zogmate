@@ -104,6 +104,7 @@ const STYLES_JS: &str = concat!(
 const GAMES_JS: &str = include_str!("../web/games.js");
 const POKER_JS: &str = include_str!("../web/poker.js");
 const CHEERS_JS: &str = include_str!("../web/cheers.js");
+const TOSSES_JS: &str = include_str!("../web/tosses.js");
 const CHORES_JS: &str = include_str!("../web/chores.js");
 const REFUGE_JS: &str = include_str!("../web/refuge.js");
 const DECOR_JS: &str = include_str!("../web/decor.js");
@@ -153,6 +154,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "games.js" => (JS, FRESH, GAMES_JS.as_bytes()),
         "poker.js" => (JS, FRESH, POKER_JS.as_bytes()),
         "cheers.js" => (JS, FRESH, CHEERS_JS.as_bytes()),
+        "tosses.js" => (JS, FRESH, TOSSES_JS.as_bytes()),
         "chores.js" => (JS, FRESH, CHORES_JS.as_bytes()),
         "refuge.js" => (JS, FRESH, REFUGE_JS.as_bytes()),
         "decor.js" => (JS, FRESH, DECOR_JS.as_bytes()),
@@ -937,7 +939,7 @@ mod tests {
         let mut missing = Vec::new();
         for source in [
             APP_JS, CHECK_JS, CLIP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS, MOTION_JS, GAMES_JS,
-            POKER_JS, CHEERS_JS, CHORES_JS, REFUGE_JS,
+            POKER_JS, CHEERS_JS, TOSSES_JS, CHORES_JS, REFUGE_JS,
         ] {
             let mut rest = source;
             while let Some(at) = rest.find("tr") {

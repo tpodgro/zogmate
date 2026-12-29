@@ -431,6 +431,7 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
         ClientMsg::LoadOlder { channel, before } => server.load_older(id, channel, before),
         ClientMsg::Game(act) => server.game(id, act),
         ClientMsg::Cheer(emoji) => server.cheer(id, emoji),
+        ClientMsg::Throw { seat, item } => server.throw(id, seat, item),
         ClientMsg::ListBots => server.list_bots(id),
         ClientMsg::SaveBot {
             identity,

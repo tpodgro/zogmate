@@ -10,7 +10,8 @@ use zogmate_client::screen::{CameraOptions, CameraPlace, CameraSize, ShareOption
 use zogmate_client::session::{Command, ConnectParams, Event, Session};
 use zogmate_proto::card::{CardBody, Meeting, Poll};
 use zogmate_proto::games::{
-    Act, CHEER_EVERY, CHEERS, DrawPhase, Felt, Ink, Kind, Move, Setup, Stage, Table,
+    Act, CHEER_EVERY, CHEERS, DrawPhase, Felt, Ink, Kind, Move, Setup, Stage, THROW_EVERY, THROWS,
+    Table,
 };
 use zogmate_proto::refuge::{BREATH, NOTICE, RefugeAct, RefugePhase, RefugeView, SPEED, Steps};
 use zogmate_proto::{ChatTarget, ClientMsg, ServerMsg};
@@ -197,6 +198,18 @@ fn main() {
                         for e in CHEERS.iter().cycle().skip(your_id as usize * 5) {
                             let _ = to.send(Command::Send(ClientMsg::Cheer((*e).into())));
                             std::thread::sleep(Duration::from_millis(CHEER_EVERY));
+                        }
+                    });
+                }
+                // `--throw` : lance sans arrêt des objets sur les autres joueurs.
+                if flag("--throw") {
+                    let to = s.sender();
+                    std::thread::spawn(move || {
+                        for (n, item) in THROWS.iter().cycle().enumerate() {
+                            let seat = (n % 3) as u8;
+                            let item = (*item).into();
+                            let _ = to.send(Command::Send(ClientMsg::Throw { seat, item }));
+                            std::thread::sleep(Duration::from_millis(THROW_EVERY));
                         }
                     });
                 }

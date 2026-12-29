@@ -150,6 +150,8 @@ struct Client {
     chat_tokens: f32,
     /// Sa dernière réaction dans une partie.
     cheered: Option<Instant>,
+    /// Le dernier objet qu'il a lancé sur un joueur.
+    threw: Option<Instant>,
     chat_last: Instant,
     /// Anti-flood général (voir [`Server::allow_action`]).
     act_tokens: f32,
@@ -271,6 +273,8 @@ const POKE_WINDOW: Duration = Duration::from_secs(60);
 const V40: u32 = 40;
 /// Protocole des bannissements d'un canal.
 const V41: u32 = 41;
+/// Protocole des objets lancés sur un joueur.
+const V45: u32 = 45;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -1842,6 +1846,7 @@ impl Server {
                 origin,
                 chat_tokens: CHAT_BURST,
                 cheered: None,
+                threw: None,
                 chat_last: now_i,
                 act_tokens: ACTION_BURST,
                 act_last: now_i,

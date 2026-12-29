@@ -433,6 +433,7 @@ mod tests {
         }
         for kind in [Kind::Poker, Kind::Refuge] {
             assert!(styles::of(kind).render("tic").is_some());
+            assert!(styles::of(kind).render("lance").is_some());
         }
     }
 }

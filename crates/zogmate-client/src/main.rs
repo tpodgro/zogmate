@@ -162,6 +162,8 @@ mod thanks;
 mod theme;
 #[path = "gui/tools.rs"]
 mod tools;
+#[path = "gui/tosses.rs"]
+mod tosses;
 #[path = "gui/tour.rs"]
 mod tour;
 #[path = "gui/tray.rs"]
@@ -1749,6 +1751,7 @@ impl App {
             | ServerMsg::Inked { .. }
             | ServerMsg::Said(_)
             | ServerMsg::Cheered { .. }
+            | ServerMsg::Thrown { .. }
             | ServerMsg::Steps(_)
             | ServerMsg::Recess(_) => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}

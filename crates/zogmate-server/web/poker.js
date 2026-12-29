@@ -149,7 +149,7 @@ function seatFlames(chairs, view, t, ratio) {
   for (const c of chairs) {
     const seat = G.table.seats[c.seat], u = seat && personHere(seat.identity); if (!seat) continue;
     const cheer = c.cheer !== undefined && !!u && !c.asleep, mood = !u || c.asleep ? 'away' : cheer ? 'talking' : moodOf(u), level = still() || !u ? 0 : cheer ? c.cheer : S.levels.get(u.id) || 0, size = c.r * FLAME_SIZE, seed = (hashName(seat.identity) % 997) / 997;
-    const x = c.flame[0], y = c.flame[1] + c.r * FOOT, my = y - size * 0.4, dir = ([a, b]) => { const n = Math.hypot(a - x, b - my) || 1; return [(a - x) / n, (b - my) / n]; };
+    const [jx, jy] = tossJolt(seat.identity), x = c.flame[0] + jx * c.r, y = c.flame[1] + c.r * (FOOT + jy), my = y - size * 0.4, dir = ([a, b]) => { const n = Math.hypot(a - x, b - my) || 1; return [(a - x) / n, (b - my) / n]; };
     const [gx, gy] = dir(c.looks), [fx, fy] = dir(fire), voice = mood === 'talking' ? 0.16 + 0.84 * level : 0;
     c.paint = {
       x, y, size, mood, form: flameForm(seat.identity, shapeOf(seat.identity), skinFor(seat.identity)), color: badgeColor(seat.name, lookOf(seat.identity)),
@@ -314,7 +314,7 @@ function renderPoker() {
   const t = G.table, v = t.stage.Poker, { body } = G.nodes, me = t.me !== null && v.hands[t.me] ? t.me : null;
   // Mes boutons restent en place tant que c'est le même tour : la glissière aussi.
   let room = body.querySelector('.pk-room');
-  if (!room) { body.textContent = ''; room = el('canvas', 'pk-room'); room.setAttribute('role', 'img'); body.append(room, el('div', 'pk-moves')); }
+  if (!room) { body.textContent = ''; room = el('canvas', 'pk-room'); room.setAttribute('role', 'img'); body.append(room, el('div', 'pk-moves')); aimTosses(room); }
   // Ce que dit la table, pour qui ne la voit pas.
   const said = [me === null ? [] : v.hands[me].cards, v.board].filter((c) => c.length).map((c) => c.map(cardName).join(', '));
   room.setAttribute('aria-label', [GAME_NAMES.Poker, ...said, `${tr('Pot')} ${amount(v.pot)}`].join('. '));

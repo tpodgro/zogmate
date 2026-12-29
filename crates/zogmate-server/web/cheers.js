@@ -33,6 +33,7 @@ function cheerButton() {
     const grid = el('div', 'cheer-grid');
     for (const e of CHEERS) { const one = el('button', '', e); one.type = 'button'; one.onclick = () => { closeMenu(); cheer(e); }; grid.append(one); }
     menu.append(grid);
+    if (mayThrow(G.table)) tossMenu(menu);
   });
   return b;
 }

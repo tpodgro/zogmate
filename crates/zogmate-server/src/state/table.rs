@@ -1,7 +1,7 @@
 //! La partie de chaque canal : qui y joue, qui la gère, et ce que chacun en voit.
 //! Les règles sont dans `games`.
 
-use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39};
+use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39, V45};
 use crate::games::holdem::{Holdem, Next};
 use crate::games::refuge::Refuge;
 use crate::games::sketch::{self, Answer, Sketch};
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use zogmate_proto::games::{
     Act, BALLOT, Ballot, Brief, CHEER_EVERY, CHEERS, CHIPS, DrawPhase, DrawView, Felt, HIDDEN,
     Hand, House, Ink, Kind, MAX_GUESS, Move, Paused, PokerSetup, PokerView, Rebuy, Recess, Said,
-    Seat, Setup, Stage, Status, Table,
+    Seat, Setup, Stage, Status, THROW_EVERY, THROWS, Table,
 };
 use zogmate_proto::refuge::RefugeAct;
 use zogmate_proto::{ClientId, ServerMsg, clean_message, rights, sparks};
@@ -27,6 +27,7 @@ const HAND_WON: Duration = Duration::from_millis(4500);
 const SHOWDOWN: Duration = Duration::from_millis(7000);
 /// Le délai entre deux réactions, moins ce que le réseau peut resserrer.
 const CHEER_PACE: Duration = Duration::from_millis(CHEER_EVERY - 200);
+const THROW_PACE: Duration = Duration::from_millis(THROW_EVERY - 200);
 /// Des cartes montrées par le gagnant restent au moins ce temps.
 const REVEALED: Duration = Duration::from_millis(4000);
 /// Il ne reste qu'un joueur : le temps laissé aux autres pour se recaver, puis
@@ -1243,19 +1244,8 @@ impl Server {
             return Err("réaction invalide".into());
         }
         let mut st = self.lock();
+        let (channel, seat) = Self::reacting(&st, id)?;
         let c = st.clients.get(&id).ok_or("client inconnu")?;
-        let channel = c.info.channel;
-        if st.rights_in(c, channel) & rights::REACT == 0 {
-            return Err("ton rôle ne permet pas de réagir ici".into());
-        }
-        let g = st.games.get(&channel).ok_or(NO_GAME)?;
-        let seat = (g.seat_of(&c.info.identity).filter(|i| !g.chairs[*i].left))
-            .ok_or("tu ne joues pas")?;
-        if let Play::Refuge(r) = &g.play
-            && !r.may_cheer(seat)
-        {
-            return Err("on ne réagit pas pendant la nuit".into());
-        }
         if c.cheered.is_some_and(|at| at.elapsed() < CHEER_PACE) {
             return Err("tu réagis trop vite".into());
         }
@@ -1270,6 +1260,58 @@ impl Server {
             Self::send_to(c, &msg);
         }
         Ok(())
+    }
+
+    /// Un joueur lance un objet sur un autre, avec le même droit et aux mêmes
+    /// moments qu'une réaction, et son propre délai.
+    pub fn throw(&self, id: ClientId, target: u8, item: String) -> Res {
+        if !THROWS.contains(&item.as_str()) {
+            return Err("objet invalide".into());
+        }
+        let mut st = self.lock();
+        let (channel, seat) = Self::reacting(&st, id)?;
+        let to = usize::from(target);
+        if to == seat {
+            return Err("tu ne peux pas te viser".into());
+        }
+        let g = st.games.get(&channel).ok_or(NO_GAME)?;
+        let there = g.chairs.get(to).is_some_and(|c| !c.left);
+        // Dans le refuge, un éteint ne joue plus : on le laisse tranquille.
+        if !there || matches!(&g.play, Play::Refuge(r) if !r.may_cheer(to)) {
+            return Err("ce joueur n'est plus là".into());
+        }
+        let c = st.clients.get_mut(&id).ok_or("client inconnu")?;
+        if c.threw.is_some_and(|at| at.elapsed() < THROW_PACE) {
+            return Err("tu lances trop vite".into());
+        }
+        c.threw = Some(Instant::now());
+        let msg = ServerMsg::Thrown {
+            from: seat as u8,
+            to: target,
+            item,
+        };
+        for c in Self::players_in(&st, channel).filter(|c| c.protocol >= V45) {
+            Self::send_to(c, &msg);
+        }
+        Ok(())
+    }
+
+    /// Le canal et la place de quelqu'un qui a le droit de réagir en ce moment.
+    fn reacting(st: &Inner, id: ClientId) -> Result<(ChannelId, usize), String> {
+        let c = st.clients.get(&id).ok_or("client inconnu")?;
+        let channel = c.info.channel;
+        if st.rights_in(c, channel) & rights::REACT == 0 {
+            return Err("ton rôle ne permet pas de réagir ici".into());
+        }
+        let g = st.games.get(&channel).ok_or(NO_GAME)?;
+        let seat = (g.seat_of(&c.info.identity).filter(|i| !g.chairs[*i].left))
+            .ok_or("tu ne joues pas")?;
+        if let Play::Refuge(r) = &g.play
+            && !r.may_cheer(seat)
+        {
+            return Err("on ne réagit pas pendant la nuit".into());
+        }
+        Ok((channel, seat))
     }
 
     fn players_in(st: &Inner, channel: ChannelId) -> impl Iterator<Item = &Client> {
