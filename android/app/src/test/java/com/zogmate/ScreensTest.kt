@@ -113,9 +113,10 @@ class ScreensTest {
     fun devices() {
         show()
         tap("Toi")
-        rule.onAllNodesWithText("Mes appareils").onLast().performClick()
+        rule.onAllNodesWithText("Mes appareils").onLast().performScrollTo().performClick()
+        settle()
         picture("17-appareils")
-        rule.onNodeWithText("Exporter mon compte").performClick()
+        rule.onNodeWithText("Exporter mon compte").performScrollTo().performClick()
         picture("18-export")
     }
 
@@ -269,10 +270,16 @@ class ScreensTest {
         rule.runOnIdle { store.party() }
         rule.onNodeWithContentDescription("Menu du serveur").performClick()
         rule.onNodeWithText("Réglages du serveur").performClick()
-        rule.runOnIdle { store.says("""{"Settings":{"name":"Les Copains","motd":"Soirée jeux","rules":"","password":null,"max_clients":0,"max_file_mb":100,"icon":"abc"}}""") }
+        rule.runOnIdle { store.says("""{"Settings":{"name":"Les Copains","motd":"Soirée jeux","rules":"","password":null,"max_clients":0,"max_file_mb":100,"icon":"abc","roles":[{"name":"Membre","color":10856368,"protection":0},{"name":"Modérateur","color":7189412,"protection":50},{"name":"Administrateur","color":15904843,"protection":100}]}}""") }
         picture("22-reglages")
-        rule.onNodeWithText("Enregistrer").performScrollTo().performClick()
-        rule.waitForIdle()
+        // Un seul réglage change : les autres repartent tels quels.
+        tap("Accueil")
+        settle()
+        rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).onFirst().performTextInput("Grande ")
+        settle()
+        picture("22-reglages-accueil")
+        tap("Enregistrer")
+        settle()
         val sent = engine.sent("UpdateSettings").single().toString()
         org.junit.Assert.assertTrue(sent, "\"icon\":\"abc\"" in sent && "\"max_file_mb\":100" in sent && "\"password\":null" in sent)
     }
@@ -774,6 +781,7 @@ class ScreensTest {
         picture("123-partager")
         tap("Mon canal")
         rule.runOnIdle { store.show(com.zogmate.app.Show.Front) }
+        settle()
         assertEquals("Channel", engine.asked.toList().last { it.first == "share" }.second.jsonObject["reach"]!!.jsonArray[0].text())
         rule.runOnIdle { store.says("""{"Viewers":{"sharer":1,"viewers":[2]}}""") }
         settle()
