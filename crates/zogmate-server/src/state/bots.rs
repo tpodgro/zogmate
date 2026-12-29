@@ -10,6 +10,9 @@ use zogmate_proto::bots::{BotInfo, MAX_BOTS};
 const ADMIN_ONLY: &str = "seul un administrateur peut gérer les bots";
 /// Une autre connexion a pris la place de celle-ci.
 pub const ELSEWHERE: &str = "ce bot s'est connecté ailleurs";
+/// Personne ne l'expulse, pas même un administrateur : lui seul peut le supprimer.
+pub(super) const KEPT: &str =
+    "un bot ne s'expulse pas : un administrateur peut le supprimer dans les réglages du serveur";
 const NO_BOT: &str = "ce bot n'existe plus";
 
 fn hash(token: &str) -> String {
@@ -222,6 +225,32 @@ impl Server {
 
     pub fn is_bot(&self, id: ClientId) -> bool {
         self.lock().clients.get(&id).is_some_and(|c| c.bot)
+    }
+
+    /// Un message de ce canal s'adresse peut-être à des bots, qui n'y sont pas
+    /// toujours. Ils ne reçoivent que lui, et peuvent dès lors y répondre.
+    pub(super) fn call_bots_locked(st: &mut Inner, channel: ChannelId, msg: &ChatMessage) {
+        let command = msg.text.starts_with(zogmate_proto::bots::COMMAND_PREFIX);
+        let called = |c: &Client| {
+            let name = c.info.nickname.as_str();
+            c.bot
+                && c.info.id != msg.from
+                && (command || !zogmate_proto::find_mentions(&msg.text, &[name]).is_empty())
+        };
+        let called: Vec<ClientId> = st
+            .clients
+            .values()
+            .filter(|c| called(c))
+            .map(|c| c.info.id)
+            .collect();
+        for id in called {
+            if let Some(c) = st.clients.get_mut(&id) {
+                c.called_in.insert(channel);
+            }
+            if let Some(c) = st.clients.get(&id).filter(|c| !c.sees(channel)) {
+                Self::send_chat(st, c, msg);
+            }
+        }
     }
 
     /// Ouvre à un bot le tchat de tous les canaux où il peut entrer sans mot de

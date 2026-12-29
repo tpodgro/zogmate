@@ -1902,7 +1902,8 @@ impl App {
                         let known = bans
                             .iter()
                             .any(|b| b.identity.as_ref() == Some(&p.identity));
-                        !known && v.my().is_none_or(|me| me.identity != p.identity)
+                        let bot = v.bot_ids.contains(&p.identity);
+                        !known && !bot && v.my().is_none_or(|me| me.identity != p.identity)
                     });
                     if let Some(p) = person_menu(ui, tr("Bannir…"), &free) {
                         out.ban = Some(p);

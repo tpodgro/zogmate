@@ -3030,4 +3030,7 @@ pub static EN_DYN: &[(&str, &str)] = &[
     ("un bot porte déjà ce nom", "a bot already has this name"),
     ("pas plus de {} bots par serveur", "no more than {} bots per server"),
     ("un bot ne se bannit pas : un administrateur peut le supprimer", "a bot can't be banned: an administrator can delete it"),
+    ("un bot ne s'expulse pas : un administrateur peut le supprimer dans les réglages du serveur", "a bot can't be kicked: an administrator can delete it in the server settings"),
+    ("un bot ne s'exclut pas d'un canal", "a bot can't be excluded from a channel"),
+    ("un bot ne se déplace pas : il répond dans tous les canaux", "a bot can't be moved: it answers in every channel"),
 ];

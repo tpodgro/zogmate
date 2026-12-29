@@ -32,6 +32,14 @@ S'il a fuité, « Nouveau jeton » rend l'ancien inutilisable.
   base suffit pour répondre dans le tchat. Évite « administrateur ».
 - **Canaux privés** : il n'en voit ni le nom, ni les occupants, tant qu'il n'y est
   pas invité. Un canal à mot de passe reste fermé, sauf si le bot y est invité.
+- **Répondre partout** : dès qu'on lui parle dans un canal, avec `!` ou `@SonNom`, il
+  reçoit ce message et peut y écrire jusqu'à sa déconnexion, même si le canal est
+  privé, verrouillé ou à mot de passe. Il ne reçoit rien d'autre de ce canal, et
+  `place.channel` peut donc être absent de sa liste de canaux. Avant la 0.32.6, il
+  ne recevait rien de ces canaux.
+- **Expulsion** : personne ne l'expulse, ne l'exclut ni ne le déplace. Un
+  administrateur l'arrête dans les réglages du serveur, page Bots : « Supprimer » ou
+  « Nouveau jeton ».
 - **Messages** : au départ, il ne reçoit que ses messages privés, ceux qui le
   taguent (`@SonNom`) et ceux qui commencent par `!`. « Lire tous les messages » lui
   donne le reste, dans les canaux où il peut entrer et dans Global.
