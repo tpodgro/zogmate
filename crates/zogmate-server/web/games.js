@@ -24,7 +24,7 @@ const GAME_PITCH = {
 const GAME_STARTS = {
   Draw: { rounds: 3, seconds: 80, english: LANG === 'en', words: [], only_mine: false },
   Poker: { stake: 0, seconds: 30, level: 4 },
-  Refuge: { blowers: 0, chores: 5, talk: 90, breath: 25, voices: 'Near', reveal: true },
+  Refuge: { blowers: 0, chores: 0, talk: 90, breath: 0, voices: 'Near', reveal: true },
 };
 const GAME_LEAST = { Draw: 2, Poker: 2, Refuge: 4 }, GAME_MOST = { Draw: 12, Poker: 8, Refuge: 12 };
 const act = (what) => send({ Game: what });
@@ -269,6 +269,7 @@ function renderGame() {
   }
   renderStrip();
   renderRecess();
+  renderDrill();
   if (stage === 'Waiting') renderWaiting();
   else if (stage === 'Draw') renderSketch();
   else if (stage === 'Poker') renderPoker();
@@ -310,6 +311,7 @@ function renderStrip() {
   if (t.me !== null) {
     tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' || (stage === 'Refuge' && t.stage.Refuge.phase === 'Over') ? act('Leave') : askGame(inCash() ? tr('Quitter la table ? Tu repars avec tes jetons, ce coup-ci est abandonné.') : stage === 'Poker' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
   }
+  if (mayDrill()) { tool('tool', tr('Mode test'), () => { G.drill = !G.drill; renderGame(); }); strip.lastChild.setAttribute('aria-pressed', !!G.drill); }
   if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(tr('Fermer la partie pour tout le monde ?'), 'Close'));
   if (kind === 'Poker') { tool('info', tr('Règles de la partie'), pokerRules); tool('recent', tr('Historique des mains'), () => { G.history = !G.history; renderHands(); }); }
   tool(gameVolume() > 0 ? 'volume' : 'volumeOff', tr('Son du jeu'), (e) => openMenu(e, (m) => m.node(gameVolumeRow())));
@@ -429,6 +431,53 @@ function tickRecess() {
   if (n.ballot && r && r.ballot) { const b = r.ballot; n.ballot.querySelector('.count').textContent = `${tr`${b.yes} pour, ${b.no} contre, sur ${b.voters} joueurs`} · ${Math.ceil(Math.max(0, b.left - age) / 1000)} s`; }
 }
 
+// --- Le mode test ---------------------------------------------------------------------------------
+// Comme dans l'application (`gui/drill.rs`) : des robots tiennent les places libres, et le gérant
+// déclenche ce qu'il veut voir. Depuis le protocole 42.
+const CREW = 6;
+const isRobot = (seat) => seat.identity.startsWith('robot:');
+const robotsIn = (t) => t.seats.filter(isRobot).length;
+const mayDrill = () => S.protocol >= 42 && hosting() && kindOf(G.table) === 'Refuge' && gameRuns(G.table) && robotsIn(G.table) > 0;
+const tryOut = (what) => act({ Test: what });
+// Seul dans la salle d'attente : des robots complètent la table.
+function crewChoice(t, kind, page) {
+  if (S.protocol < 42 || kind !== 'Refuge') return;
+  const now = robotsIn(t);
+  if (!now && t.seats.length < GAME_LEAST[kind]) {
+    const b = el('button', 'big with-icon'); b.type = 'button'; b.append(icon('tool', 20), tr('Essayer seul, avec des robots')); b.onclick = () => tryOut({ Robots: CREW });
+    page.append(b);
+    return;
+  }
+  const box = el('div', 'game-setup'), row = el('div', 'game-pills'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', tr('Robots'));
+  for (const n of [...new Set([0, 3, CREW, 11, now])].sort((a, b) => a - b)) {
+    const b = el('button', n === now ? 'on' : '', String(n)); b.type = 'button'; b.setAttribute('aria-pressed', n === now); b.onclick = () => tryOut({ Robots: n }); row.append(b);
+  }
+  box.append(el('b', '', `${tr('Mode test')} · ${tr('Robots')}`), el('span', 'muted small', tr("Ils tiennent les places libres. Pendant la partie, l'outil en haut de l'écran déclenche ce que tu veux voir.")), row);
+  page.append(box);
+}
+// Ce que le gérant déclenche, sur le côté du jeu.
+function renderDrill() {
+  const n = G.nodes, t = G.table;
+  if (!G.drill || !mayDrill() || paused()) { if (n.drill) { n.drill.remove(); n.drill = null; } return; }
+  const v = t.stage.Refuge, me = t.me, night = v.phase === 'Night', calm = night && !v.trouble, still = t.seats.some((s) => isRobot(s) && !s.here), blower = blows(v, me), out = gone(v, me);
+  const key = JSON.stringify([v.phase, v.trouble, me, blower, out, still]);
+  // Les boutons ne se refont que s'ils changent : un clic en cours arrive toujours.
+  if (n.drill && n.drill.dataset.key === key) return;
+  const box = el('div', 'game-drill'); box.dataset.key = key;
+  const line = (title, list) => {
+    const row = el('div', 'row wrap');
+    for (const [label, on, what] of list) { const b = el('button', '', label); b.type = 'button'; b.disabled = !on; b.onclick = () => tryOut(what); row.append(b); }
+    box.append(el('b', '', title), row);
+  };
+  const does = (what) => ({ Refuge: what });
+  if (me !== null) line(tr('Toi'), [[blower ? tr('Devenir une flamme') : tr('Devenir Souffleur'), true, does({ Blower: !blower })], [out ? tr('Me rallumer') : tr("M'éteindre"), night, does({ Out: !out })], [tr('Souffle prêt'), blower, does('Ready')]]);
+  line(tr('Pendant la nuit'), [[tr('Bourrasque'), calm, does({ Trick: 'Gust' })], [tr('Tempête'), calm, does({ Trick: 'Storm' })], [tr('Réunion'), night, does('Meet')], [tr('Passer à la suite'), !night, does('Skip')]]);
+  line(tr('Robots'), [[still ? tr('Relancer les robots') : tr('Arrêter les robots'), true, { Freeze: !still }]]);
+  line(tr('Voir une fin'), [['Chores', tr('Corvées finies')], ['Chased', tr('Souffleurs chassés')], ['Outnumbered', tr('Flammes trop peu nombreuses')], ['Storm', tr('Feu éteint par la tempête')]].map(([end, label]) => [label, true, does({ End: end })]));
+  if (n.drill) n.drill.replaceWith(box); else $('game').append(box);
+  n.drill = box;
+}
+
 // La flamme d'un joueur, avec son humeur et sa voix s'il est là.
 function gameFace(i, size, asleep = false) {
   const seat = G.table.seats[i], u = personHere(seat.identity);
@@ -478,13 +527,14 @@ function renderWaiting() {
     if (here.length < least && least > 2) note(tr`Il faut être au moins ${least}. Tout le canal voit ta partie et peut la rejoindre.`);
     else if (here.length < least) note(tr('Il faut être au moins deux. Tout le canal voit ta partie et peut la rejoindre.'));
     else if (stake && missing) note(tr('On commence quand chacun a déposé sa mise.'));
+    crewChoice(t, kind, page);
     page.append(gameSetup(t, kind));
   } else {
     const s = setupOf(t), tags = el('div', 'game-tags');
     const all = kind === 'Draw'
       ? [tr`${s.rounds} manches`, tr`${turnLabel(s.seconds)} par dessin`, s.english ? tr('Mots en anglais') : tr('Mots en français'), t.custom ? tr`${t.custom} mots ajoutés` : '']
       : cash ? [tr('Cashgame'), tr`Blindes ${G.felt.house.cash} / ${G.felt.house.cash * 2}`, tr`${s.seconds} s pour jouer`]
-      : kind === 'Refuge' ? [{ Near: tr('Voix de près'), Meetings: tr('Voix aux réunions'), Always: tr('Voix toujours ouvertes') }[s.voices], tr`Souffleurs : ${blowersFor(s, Math.max(4, t.seats.length))}`, tr`${s.chores} corvées chacun`, tr`${s.talk} s pour voter`]
+      : kind === 'Refuge' ? [{ Near: tr('Voix de près'), Meetings: tr('Voix aux réunions'), Always: tr('Voix toujours ouvertes') }[s.voices], tr`Souffleurs : ${blowersFor(s, Math.max(4, t.seats.length))}`, tr`${choresEach(s)} corvées chacun`, tr`${s.talk} s pour voter`]
       : [G.felt && G.felt.house.rebuy ? tr`Recave jusqu'au niveau ${G.felt.house.rebuy}` : '', stake ? tr`Mise : ${stake} Sparks` : tr('Gratuit'), tr`${s.seconds} s pour jouer`, tr`Blindes toutes les ${s.level} min`];
     for (const text of all) if (text) tags.append(el('span', '', text));
     page.append(tags);
@@ -532,9 +582,9 @@ function gameSetup(t, kind) {
     const plain = (list) => list.map((n) => [n, String(n)]);
     pills(tr('Voix'), VOICE_HINTS[s.voices], 'voices', [['Near', tr('De près')], ['Meetings', tr('Aux réunions')], ['Always', tr('Toujours')]]);
     pills(tr('Souffleurs'), tr("Jamais plus d'un pour trois flammes"), 'blowers', [[0, tr`Auto (${blowersFor({ blowers: 0 }, Math.max(4, t.seats.length))})`], ...plain([1, 2, 3])]);
-    pills(tr('Corvées par flamme'), '', 'chores', plain([3, 5, 7]));
+    pills(tr('Corvées par flamme'), tr('Plus il y en a, plus la partie dure'), 'chores', [[0, tr`Auto (${choresEach({})})`], ...plain([5, 8])]);
     pills(tr('Temps pour voter'), '', 'talk', secs([45, 90, 150]));
-    pills(tr('Entre deux souffles'), '', 'breath', secs([15, 25, 40]));
+    pills(tr('Entre deux souffles'), '', 'breath', [[0, tr`Auto (${breathFor({}, Math.max(4, t.seats.length))} s)`], ...secs([25, 40, 90])]);
     pills(tr('Révéler les rôles'), tr('Après un vote, dit si la personne chassée soufflait'), 'reveal', [[true, tr('Oui')], [false, tr('Non')]]);
   } else {
     pills(tr('Temps pour jouer'), '', 'seconds', secs([15, 30, 60]));

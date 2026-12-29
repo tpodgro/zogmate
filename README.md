@@ -230,9 +230,14 @@ complémentaires* puis *Exécuter quand même*.
   **Qui a soufflé ?** : une nuit dans un refuge (4 à 12 joueurs). Les flammes font leurs
   corvées pour nourrir le grand feu, un Souffleur caché parmi elles les éteint, et on se
   réunit pour voter. On n'entend que ceux qui sont près de soi, sauf réglage contraire.
+  Le nombre de corvées et le temps entre deux souffles s'adaptent au nombre de joueurs.
+  Seul, on l'essaie en **mode test** : des robots prennent les places libres, et le
+  gérant déclenche ce qu'il veut voir (rôle, tempête, réunion, fin) avec l'outil du
+  bandeau.
   On y joue aussi depuis un navigateur ; seuls les Sparks demandent l'application.
   Chaque jeu a son style (couleurs, titres, motif) et ses bruitages, décrits dans
-  `assets/jeux/styles.json` et partagés par les deux clients. Seuls
+  `assets/jeux/styles.json` et partagés par les deux clients. Ceux du refuge, avec ses
+  ambiances, sont calculés d'avance par `tools/gen-sons.py`. Seuls
   les coupent le volume du jeu, dans son bandeau, et le son coupé : les réglages des
   notifications n'y changent rien.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa

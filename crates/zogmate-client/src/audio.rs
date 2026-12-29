@@ -16,6 +16,7 @@ use crate::jitter::{JitterBuffer, Next};
 use crate::link::{Link, discard, tend};
 use crate::opus::{Decoder, Encoder};
 use crate::sounds::{Notice, Sound};
+use crate::styles::Tape;
 use crate::voice::{Chain, Heard, Lead, Opener, Treatment};
 use anyhow::{Context, Result, anyhow};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -190,6 +191,18 @@ type Wake = Arc<dyn Fn() + Send + Sync>;
 /// Des bruitages déjà calculés, par jeu et par enchaînement.
 type Effects = HashMap<(Kind, Vec<&'static str>), Arc<[f32]>>;
 
+/// L'enregistrement du jeu en cours. Sans `Tape` : il se décode.
+type Reel = Option<(Kind, Option<Arc<Tape>>)>;
+
+/// Un fond qui tourne en boucle.
+struct Bed {
+    name: &'static str,
+    pos: usize,
+    /// Sa force en ce moment, et celle vers laquelle il va.
+    level: f32,
+    goal: f32,
+}
+
 /// Un son en cours, où il en est, et son volume s'il a le sien. Sinon, il suit celui
 /// des notifications. Vrai si c'est une phrase : elles se disent l'une après l'autre.
 type Playing = (Arc<[f32]>, usize, Option<f32>, bool);
@@ -282,6 +295,8 @@ pub struct Controls {
     /// Volume des bruitages des jeux, à part de celui des sons. À zéro, coupés.
     effects_volume_bits: AtomicU32,
     effects: Mutex<Effects>,
+    reel: Arc<Mutex<Reel>>,
+    beds: Mutex<Vec<Bed>>,
     /// Voix qui dit les notifications, s'il y en a une.
     sfx_voice: Mutex<Option<crate::announcer::Announcer>>,
     /// Voix, son ou rien, pour chaque notification, dans l'ordre des phrases.
@@ -369,6 +384,8 @@ impl Controls {
             sfx_bank: crate::sounds::SoundBank::default(),
             effects_volume_bits: AtomicU32::new(1.0_f32.to_bits()),
             effects: Mutex::default(),
+            reel: Arc::default(),
+            beds: Mutex::default(),
             sfx_voice: Mutex::new(None),
             sfx_ways: Mutex::new([Notice::default(); Sound::PLACES]),
             sfx_volume_bits: AtomicU32::new(1f32.to_bits()),
@@ -552,7 +569,7 @@ impl Controls {
         }
         if let Ok(mut q) = self.sfx.lock()
             && (!spoken || takes_turn(&mut q, |p| p.3.then(|| Arc::ptr_eq(&p.0, &data))))
-            && q.len() < 8
+            && q.len() < 24
         {
             q.push((data, 0, own, spoken));
         }
@@ -605,28 +622,127 @@ impl Controls {
             && !self.deafened.load(Ordering::Relaxed)
             && !self.catching_up.load(Ordering::Relaxed)
     }
-    /// Des bruitages de ce jeu, par leurs noms dans `styles.json`, l'un après l'autre.
+    /// Des bruitages de ce jeu, par leurs noms dans `styles.json` ou dans son
+    /// enregistrement, l'un après l'autre.
     pub fn play_effects(&self, kind: Kind, names: &[&'static str]) {
+        self.play_effects_at(kind, names, 1.0);
+    }
+    /// Les mêmes, plus ou moins fort : de loin, ou à peine.
+    pub fn play_effects_at(&self, kind: Kind, names: &[&'static str], level: f32) {
         if names.is_empty() || !self.effects_heard() {
             return;
+        }
+        let style = crate::styles::of(kind);
+        let tape = self.tape(kind);
+        if style.is_recorded() && tape.is_none() {
+            return self.prepare_effects(kind);
         }
         let key = (kind, names.to_vec());
         let data = self.effects.lock().ok().map(|mut all| {
             // Les enchaînements varient peu, mais une soirée est longue.
-            if all.len() > 40 {
+            if all.len() > 80 {
                 all.clear();
             }
-            let made = || crate::styles::of(kind).chain(names).into();
+            let made = || match &tape {
+                Some(t) => t.chain(names).into(),
+                None => style.chain(names).into(),
+            };
             all.entry(key).or_insert_with(made).clone()
         });
         if let Some(data) = data {
-            self.play_at(data, Some(EFFECTS_FULL * self.effects_volume()), false);
+            let volume = EFFECTS_FULL * self.effects_volume() * level;
+            self.play_at(data, Some(volume), false);
         }
+    }
+    fn tape(&self, kind: Kind) -> Option<Arc<Tape>> {
+        let reel = self.reel.lock().ok()?;
+        let (of, tape) = reel.as_ref()?;
+        tape.clone().filter(|_| *of == kind)
+    }
+    /// Décode l'enregistrement de ce jeu, s'il en a un, sans faire attendre l'écran.
+    pub fn prepare_effects(&self, kind: Kind) {
+        let Ok(mut reel) = self.reel.lock() else {
+            return;
+        };
+        let known = reel.as_ref().is_some_and(|(of, _)| *of == kind);
+        if known || !crate::styles::of(kind).is_recorded() {
+            return;
+        }
+        *reel = Some((kind, None));
+        let reel = self.reel.clone();
+        std::thread::spawn(move || {
+            let tape = Tape::load(kind).map(Arc::new);
+            if tape.is_none() {
+                tracing::warn!("sons illisibles : {kind:?}");
+            }
+            // La partie a pu finir entre-temps.
+            if let Ok(mut r) = reel.lock()
+                && r.as_ref().is_some_and(|(of, _)| *of == kind)
+            {
+                *r = Some((kind, tape));
+            }
+        });
+    }
+    /// Les fonds qu'on entend maintenant, et leur force. Les autres s'effacent.
+    pub fn set_beds(&self, wanted: &[(&'static str, f32)]) {
+        let Ok(mut beds) = self.beds.lock() else {
+            return;
+        };
+        for b in beds.iter_mut() {
+            let goal = wanted.iter().find(|(name, _)| *name == b.name);
+            b.goal = goal.map_or(0.0, |(_, level)| *level);
+        }
+        for (name, goal) in wanted {
+            if *goal > 0.0 && !beds.iter().any(|b| b.name == *name) {
+                beds.push(Bed {
+                    name,
+                    pos: 0,
+                    level: 0.0,
+                    goal: *goal,
+                });
+            }
+        }
+    }
+    fn mix_beds(&self, mix: &mut [f32]) {
+        let Ok(mut beds) = self.beds.lock() else {
+            return;
+        };
+        if beds.is_empty() {
+            return;
+        }
+        let tape = (self.reel.lock().ok()).and_then(|r| r.as_ref()?.1.clone());
+        let Some(tape) = tape else { return };
+        let full = match self.effects_heard() {
+            true => EFFECTS_FULL * self.effects_volume(),
+            false => 0.0,
+        };
+        let count = mix.len() / 2;
+        // Un tiers de seconde pour apparaître ou s'effacer.
+        let k = 1.0 - (-(count as f32) / (SAMPLE_RATE as f32 / 3.0)).exp();
+        for b in beds.iter_mut() {
+            let Some(data) = tape.bed(b.name) else {
+                continue;
+            };
+            let step = (b.goal * full - b.level) * k / count.max(1) as f32;
+            for sides in mix.chunks_mut(2) {
+                b.level += step;
+                let s = data[b.pos % data.len()] * b.level;
+                b.pos = (b.pos + 1) % data.len();
+                sides.iter_mut().for_each(|m| *m += s);
+            }
+        }
+        beds.retain(|b| b.goal > 0.0 || b.level > 1e-4);
     }
     /// Plus de partie : ses bruitages rendent leur mémoire.
     pub fn forget_effects(&self) {
         if let Ok(mut all) = self.effects.lock() {
             *all = HashMap::new();
+        }
+        if let Ok(mut beds) = self.beds.lock() {
+            beds.clear();
+        }
+        if let Ok(mut reel) = self.reel.lock() {
+            *reel = None;
         }
     }
     /// Joue un son alors que la sortie du serveur est fermée ou va l'être.
@@ -720,6 +836,7 @@ impl Controls {
 
     /// Ajoute les sons en cours à une trame de sortie (stéréo).
     fn mix_sfx(&self, mix: &mut [f32]) {
+        self.mix_beds(mix);
         let vol = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
         let Ok(mut q) = self.sfx.lock() else { return };
         let mut talking = false;
@@ -2327,6 +2444,52 @@ mod tests {
         c.set_effects(0.0);
         assert!(c.effects_muted());
         assert_eq!(play().0, 0);
+    }
+
+    /// Un fond monte, tourne sans s'arrêter, puis s'efface quand on n'en veut plus.
+    #[test]
+    fn beds_rise_loop_and_fade() {
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        c.mix_sounds(true);
+        c.prepare_effects(Kind::Refuge);
+        while c.tape(Kind::Refuge).is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // La force moyenne de cette demi-seconde.
+        let hear = || {
+            let mut power = 0.0;
+            for _ in 0..50 {
+                let mut out = vec![0.0; 960];
+                c.mix_sfx(&mut out);
+                power += out.iter().map(|v| v * v).sum::<f32>() / 48_000.0;
+            }
+            power.sqrt()
+        };
+        assert_eq!(hear(), 0.0);
+        c.set_beds(&[("feu", 1.0)]);
+        hear();
+        for n in 0..24 {
+            assert!(hear() > 0.005, "silence au bout de {n} demi-secondes");
+        }
+        c.deafened.store(true, Ordering::Relaxed);
+        (0..8).for_each(|_| _ = hear());
+        assert!(hear() < 0.001);
+        c.deafened.store(false, Ordering::Relaxed);
+        c.set_beds(&[]);
+        (0..8).for_each(|_| _ = hear());
+        assert!(c.beds.lock().unwrap().is_empty());
+        // De loin, un bruitage est plus faible.
+        let peak = |level| {
+            c.play_effects_at(Kind::Refuge, &["pas_bois1"], level);
+            let mut out = vec![0.0; 19_200];
+            c.mix_sfx(&mut out);
+            c.sfx.lock().unwrap().clear();
+            out.iter().fold(0.0_f32, |m, v| m.max(v.abs()))
+        };
+        let near = peak(1.0);
+        assert!(near > 0.05 && (peak(0.5) - near / 2.0).abs() < 1e-4);
+        c.forget_effects();
+        assert!(c.tape(Kind::Refuge).is_none());
     }
 
     #[test]

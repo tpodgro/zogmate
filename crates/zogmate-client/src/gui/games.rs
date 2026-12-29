@@ -109,6 +109,9 @@ pub struct Play {
     pub(super) halt: recess::Halt,
     /// Le serveur connaît la pause (protocole 39).
     pub(super) knows_pause: bool,
+    /// Le serveur connaît le mode test (protocole 42), et ses choix sont ouverts.
+    pub(super) knows_tests: bool,
+    pub(super) drill: bool,
     /// Le canal que j'administre, si c'est le mien.
     manages: Option<zogmate_proto::ChannelId>,
 }
@@ -222,7 +225,11 @@ impl Seats<'_> {
         let seat = self.all.get(i)?;
         let voice = self.voices.get(seat.identity.as_str()).copied();
         let who = (self.view.clients.values()).find(|c| c.identity == seat.identity);
-        let mood = who.map_or(Mood::Away, |c| lobby::mood_of(c, asleep, voice.is_some()));
+        let mood = match who {
+            Some(c) => lobby::mood_of(c, asleep, voice.is_some()),
+            None if seat.robot() && !asleep => Mood::Calm,
+            None => Mood::Away,
+        };
         let form = look::form_of(&seat.name, self.view.face(&seat.identity));
         let color = look::badge_color(&seat.name, self.view.look(&seat.identity));
         Some((form, color, mood, voice.unwrap_or(0.0)))
@@ -235,6 +242,7 @@ impl Seats<'_> {
         let who = (self.view.clients.values()).find(|c| c.identity == seat.identity);
         let mood = match who {
             Some(c) => lobby::mood_of(c, asleep, voice.is_some()),
+            None if seat.robot() && !asleep => Mood::Calm,
             None => Mood::Away,
         };
         let face = self.view.face(&seat.identity);
@@ -503,7 +511,7 @@ impl App {
     }
 
     /// Voit-on la partie en ce moment ? On n'entend ses bruitages que devant elle.
-    fn at_table(&self) -> bool {
+    pub(super) fn at_table(&self) -> bool {
         self.game_shown() && self.lobby_open()
     }
 
@@ -804,6 +812,7 @@ impl App {
                 ..(*table).clone()
             }));
             self.play.knows_pause = v.protocol >= 39;
+            self.play.knows_tests = v.protocol >= 42;
             self.ui_strip(ui, &table, v);
             let room = ui.available_rect_before_wrap();
             let paused = self.play.halt.on();
@@ -813,7 +822,11 @@ impl App {
                 Stage::Draw(d) => self.ui_sketch(ui, d, &seats),
                 Stage::Poker(p) => self.ui_poker(ui, p, &seats, &table),
                 Stage::Over(order) => self.ui_over(ui, &table, order, &seats),
-                Stage::Refuge(r) => self.ui_refuge(ui, &table, r, &seats),
+                Stage::Refuge(r) => {
+                    let room = self.ui_drill(ui, room, &table, &seats);
+                    let inside = egui::UiBuilder::new().id_salt("refuge").max_rect(room);
+                    self.ui_refuge(&mut ui.new_child(inside), &table, r, &seats);
+                }
             }
             self.play.cheers.show(ui, room, &seats);
             if kind_of_poker(&table) {
@@ -913,6 +926,9 @@ impl App {
             }
         }
         if self.ui_pause_button(&mut row, t) {
+            tools += 1.0;
+        }
+        if self.ui_drill_button(&mut row, t) {
             tools += 1.0;
         }
         if t.me.is_some() && cheers::allowed(v) && cheers::fair(t) {
@@ -1297,6 +1313,7 @@ impl App {
         } else if stake > 0 && missing > 0 {
             form::note(ui, tr("On commence quand chacun a déposé sa mise."));
         }
+        self.ui_crew(ui, t);
     }
 
     fn ui_draw_setup(&mut self, ui: &mut egui::Ui, d: DrawSetup) {
@@ -1493,11 +1510,20 @@ impl App {
             });
             let hint = tr("Jamais plus d'un pour trois flammes");
             pills(ui, tr("Souffleurs"), hint, &mut new.blowers, &blowers);
-            let chores = [3u8, 5, 7].map(|n| (n, n.to_string()));
-            pills(ui, tr("Corvées par flamme"), "", &mut new.chores, &chores);
+            // Ce que donne « Auto » pour cette table.
+            let auto = RefugeSetup::default();
+            let chores = [0u8, 5, 8].map(|n| match n {
+                0 => (n, tf!("Auto ({})", auto.chores_each())),
+                n => (n, n.to_string()),
+            });
+            let hint = tr("Plus il y en a, plus la partie dure");
+            pills(ui, tr("Corvées par flamme"), hint, &mut new.chores, &chores);
             let talk = [45u16, 90, 150].map(|n| (n, format!("{n} s")));
             pills(ui, tr("Temps pour voter"), "", &mut new.talk, &talk);
-            let breath = [15u8, 25, 40].map(|n| (n, format!("{n} s")));
+            let breath = [0u8, 25, 40, 90].map(|n| match n {
+                0 => (n, tf!("Auto ({} s)", auto.breath_for(t.seats.len().max(4)))),
+                n => (n, format!("{n} s")),
+            });
             pills(ui, tr("Entre deux souffles"), "", &mut new.breath, &breath);
             let hint = tr("Après un vote, dit si la personne chassée soufflait");
             form::toggle(ui, &mut new.reveal, tr("Révéler les rôles"), hint);
@@ -1805,7 +1831,7 @@ fn choice_card(ui: &mut egui::Ui, kind: Kind, width: f32) -> bool {
 }
 
 /// Un réglage à choisir en pastilles, sous son nom.
-fn pills<T: PartialEq + Clone>(
+pub(super) fn pills<T: PartialEq + Clone>(
     ui: &mut egui::Ui,
     label: &str,
     hint: &str,
@@ -1888,7 +1914,7 @@ fn ui_summary(ui: &mut egui::Ui, t: &Table, house: House) {
             tags.push(voices.to_string());
             let blowers = s.blowers_for(t.seats.len().max(4));
             tags.push(tf!("Souffleurs : {}", blowers));
-            tags.push(tf!("{} corvées chacun", s.chores));
+            tags.push(tf!("{} corvées chacun", s.chores_each()));
             tags.push(tf!("{} s pour voter", s.talk));
         }
     }

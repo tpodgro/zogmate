@@ -312,7 +312,7 @@ pub fn under(
     let radius = radius.min(long.min(deep) / 2.0);
 
     // Le feu suit la souris, avec un peu de retard.
-    let (id, dt) = (r.id.with("foyer"), ui.input(|i| i.stable_dt.min(0.05)));
+    let (id, dt) = (r.id.with("foyer"), pace::dt(ui.ctx(), 0.05));
     let known: Option<(f32, f32)> = ui.data(|d| d.get_temp(id));
     let t = known.map_or(0.0, |(_, t)| t);
     let mouse = ui.ctx().pointer_hover_pos().filter(|_| on);

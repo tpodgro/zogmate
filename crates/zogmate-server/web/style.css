@@ -1123,6 +1123,10 @@ body[data-theme="zogmate"] .sk-sheet { background: #d1d1d1; } body[data-theme="z
 .rf-vote > b { max-width: 100%; margin-top: 7px; font-size: 14px; line-height: 1.3; } .rf-vote > span { display: flex; justify-content: center; height: 20px; font-size: 12.5px; line-height: 18px; } .rf-caller { position: absolute; right: 10px; top: 10px; color: var(--gold); }
 .rf-choose { display: flex; gap: 10px; width: min(470px, 100%); } .rf-choose button { flex: 1 1 0; min-width: 0; min-height: 48px; font-size: 15px; background: #4a3b36; color: #fff; } .rf-choose button.primary { flex-grow: 1.6; background: var(--accent); color: var(--on-accent); font-weight: 700; } .rf-choose button:disabled { opacity: .5; }
 .rf-rules { gap: 8px; } .game-page .rf-rules { padding: 14px 16px; } .game-setup.rf-rules summary { list-style-position: outside; }
+/* Le mode test : ce que le gérant déclenche, à côté du jeu sans rien en cacher. */
+.game-drill { position: absolute; z-index: 4; right: 0; top: 58px; bottom: 0; width: 232px; overflow: auto; box-sizing: border-box; padding: 6px 12px 12px; border-left: 2px solid var(--edge); background: var(--panel); } #game:has(> .game-drill) .game-body { margin-right: 232px; }
+.game-drill > b { display: block; margin: 9px 0 6px; font-size: 13.5px; } .game-drill .row { display: flex; flex-wrap: wrap; gap: 6px; } .game-drill button { padding: 5px 11px; font-size: 13.5px; }
+@media (max-width: 760px) { .game-drill { left: 0; top: auto; width: auto; height: 34%; border: 0; border-top: 2px solid var(--edge); } #game:has(> .game-drill) .game-body { margin: 0; flex: 0 1 auto; height: calc(66% - 38px); } }
 @media (min-width: 761px) { .rf-alert { left: 268px; right: 66px; top: 12px; width: auto; translate: none; } }
 @media (max-width: 760px) { .rf-deed kbd { left: 2px; } .rf-list { width: 152px; } .rf-list > b { display: none; } .rf-list > b.short { display: block; } .rf-list ul { display: none; } .rf-alert { top: 66px; } .rf-deed { min-width: 70px; } .rf-deed > i { width: 60px; height: 60px; } .rf-deed .ic { scale: .85; } }
 

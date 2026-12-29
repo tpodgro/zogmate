@@ -2,6 +2,7 @@
 //! corvées et les cheminées. `tools/gen-refuge.py` l'écrit avec son image. Le
 //! serveur y vérifie les pas de chacun, l'application y trace la lumière.
 
+use std::collections::{HashMap, VecDeque};
 use std::sync::OnceLock;
 use zogmate_proto::refuge::{GIRTH, Spot};
 
@@ -236,6 +237,41 @@ impl Chart {
     pub fn room(&self, (x, y): Point) -> Option<&Room> {
         let inside = |r: &&Room| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
         self.rooms.iter().find(inside)
+    }
+
+    /// Le chemin le plus court pour une flamme, de case en case. Vide s'il n'y en a
+    /// pas.
+    pub fn way(&self, from: Point, to: Point) -> Vec<Point> {
+        let cell = |p: Point| (p.0.floor() as i32, p.1.floor() as i32);
+        let mid = |k: (i32, i32)| (k.0 as f32 + 0.5, k.1 as f32 + 0.5);
+        let (start, end) = (cell(from), cell(to));
+        let mut came = HashMap::from([(start, start)]);
+        let mut todo = VecDeque::from([start]);
+        while let Some(at) = todo.pop_front() {
+            if at == end {
+                break;
+            }
+            for (x, y) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let next = (at.0 + x, at.1 + y);
+                if self.stands(mid(next), GIRTH) && !came.contains_key(&next) {
+                    came.insert(next, at);
+                    todo.push_back(next);
+                }
+            }
+        }
+        if !came.contains_key(&end) {
+            return vec![];
+        }
+        let mut out = vec![];
+        let mut at = end;
+        while let Some(before) = came.get(&at).filter(|b| **b != at) {
+            out.push(mid(at));
+            at = *before;
+        }
+        // D'abord le milieu de sa case : de là, aucun coin ne dépasse.
+        out.push(mid(start));
+        out.reverse();
+        out
     }
 
     /// Les places autour du grand feu.

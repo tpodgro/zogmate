@@ -44,6 +44,8 @@ mod cues;
 mod decor;
 #[path = "gui/dial.rs"]
 mod dial;
+#[path = "gui/drill.rs"]
+mod drill;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]
@@ -92,6 +94,8 @@ mod memory;
 mod mentions;
 #[path = "gui/motion.rs"]
 mod motion;
+#[path = "gui/murmur.rs"]
+mod murmur;
 #[path = "gui/overlay.rs"]
 mod overlay;
 #[path = "gui/pace.rs"]
@@ -2884,6 +2888,7 @@ impl eframe::App for App {
         self.look_tick(ctx);
         self.sparks_tick(ctx);
         self.voice_tick();
+        self.murmur(ctx.input(|i| i.time));
         theme::follow_system(ctx, &self.settings.theme);
 
         self.keys_tick(ctx);

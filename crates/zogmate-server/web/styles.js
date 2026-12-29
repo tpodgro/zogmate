@@ -67,22 +67,65 @@ function setGameVolume(volume) {
 // Seuls les coupent le son coupé et le volume du jeu : les réglages des notifications
 // n'y peuvent rien.
 const effectsHeard = () => !!audio && gameVolume() > 0 && !S.deafened;
-// Des bruitages l'un après l'autre, chacun un peu avant la fin du précédent.
-function playEffects(kind, names) {
-  if (!effectsHeard()) return;
+// Un jeu enregistré (`tools/gen-sons.py`) a tous ses sons dans un fichier. Il se charge
+// quand on arrive devant la partie. Le décodage peut le décaler de quelques millièmes :
+// un son bref part un peu avant sa place, dans le silence ; une boucle, un peu après.
+const tapes = {}, TAPE_EARLY = 0.02, TAPE_INSIDE = 0.1;
+function loadTape(kind) {
+  const name = GAME_STYLES[kind].enregistrement;
+  if (!audio || !name || tapes[kind]) return;
+  tapes[kind] = {};
+  fetch(`jeux/${name}.mp3`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))).then((b) => audio.decodeAudioData(b))
+    .then((data) => { tapes[kind] = { data, ...GAME_TAPES[name] }; })
+    .catch((e) => { log('sons :', e); setTimeout(() => { delete tapes[kind]; }, 5000); });
+}
+// Des bruitages l'un après l'autre, chacun un peu avant la fin du précédent. `level` :
+// plus ou moins fort, de loin ou à peine.
+function playEffects(kind, names, level = 1) {
+  if (!names.length || !effectsHeard()) return;
+  const recorded = !!GAME_STYLES[kind].enregistrement, tape = tapes[kind];
+  if (recorded && !(tape && tape.data)) return loadTape(kind);
   let at = audio.currentTime;
   const loud = audio.createGain();
-  loud.gain.value = gameVolume() / 100; loud.connect(exit);
+  loud.gain.value = gameVolume() / 100 * level; loud.connect(exit);
   for (const name of names) {
+    const src = audio.createBufferSource();
+    src.connect(loud);
+    if (recorded) {
+      const [from, long, then] = tape.brefs[name];
+      src.buffer = tape.data; src.start(at, from - TAPE_EARLY, long + TAPE_EARLY + 0.03);
+      at += then;
+      continue;
+    }
     const { couches } = GAME_STYLES[kind].sons[name], key = `${kind} ${name}`;
     if (!effectBuffers[key]) {
       const data = renderEffect(kind, name, audio.sampleRate);
       effectBuffers[key] = audio.createBuffer(1, data.length, audio.sampleRate);
       effectBuffers[key].copyToChannel(data, 0);
     }
-    const src = audio.createBufferSource();
-    src.buffer = effectBuffers[key]; src.connect(loud); src.start(at);
+    src.buffer = effectBuffers[key]; src.start(at);
     at += Math.min(0.6 * Math.max(...couches.map((l) => l[3] + l[4])), 420) / 1000;
+  }
+}
+// Les fonds qu'on entend maintenant, et leur force. Les autres s'effacent, puis s'arrêtent.
+const beds = new Map();
+function setBeds(kind, wanted) {
+  const tape = tapes[kind];
+  if (!audio || !tape || !tape.data) return;
+  const full = effectsHeard() ? gameVolume() / 100 : 0;
+  for (const [name, level] of Object.entries(wanted)) {
+    if (level <= 0 || !full || beds.has(name)) continue;
+    const src = audio.createBufferSource(), gain = audio.createGain(), [from, long] = tape.fonds[name];
+    src.buffer = tape.data; src.loop = true; src.loopStart = from + TAPE_INSIDE; src.loopEnd = from + TAPE_INSIDE + long;
+    gain.gain.value = 0; src.connect(gain).connect(exit); src.start(0, src.loopStart);
+    beds.set(name, { src, gain, goal: 0, quiet: 0 });
+  }
+  for (const [name, b] of beds) {
+    const goal = (wanted[name] || 0) * full;
+    if (Math.abs(goal - b.goal) > 0.004 || (goal === 0) !== (b.goal === 0)) { b.goal = goal; b.gain.gain.setTargetAtTime(goal, audio.currentTime, 0.33); }
+    if (goal > 0) b.quiet = 0;
+    else if (!b.quiet) b.quiet = audio.currentTime;
+    else if (audio.currentTime - b.quiet > 2.5) { b.src.stop(); beds.delete(name); }
   }
 }
 // Un bruitage du jeu, si on a la partie sous les yeux.
@@ -125,16 +168,22 @@ function nightCues(before, now, me, out) {
   if (!before || before.phase !== now.phase) {
     if (now.phase === 'Roles' && me !== null) out.push(mine(now.blowers) ? 'souffleur' : 'flamme');
     else if (now.phase === 'Meeting') out.push(now.found !== null ? 'cendres' : 'cloche');
-    else if (now.phase === 'Verdict') out.push('verdict');
+    else if (now.phase === 'Verdict') {
+      // Un roulement, puis ce qu'on apprend.
+      out.push('verdict');
+      if (now.chased === null) out.push('personne'); else if (now.was_blower !== null) out.push(now.was_blower ? 'demasque' : 'innocent');
+    }
     else if (now.phase === 'Over') out.push(me !== null && ['Chores', 'Chased'].includes(now.ending) !== mine(now.blowers) ? 'victoire' : 'fin');
   } else if (now.phase === 'Night') {
     if (mine(now.gone) && !mine(before.gone)) { out.push('eteinte'); return; }
     // Mon délai repart : je viens de souffler quelqu'un.
-    if (now.breath > before.breath + 1000) out.push('souffle');
-    const done = (v) => v.chores.filter((c) => c[1]).length;
-    if (done(now) > done(before)) out.push('corvee');
-    if (now.trouble && !before.trouble) out.push('tempete');
+    if (mine(before.blowers) && now.breath > before.breath + 1000) out.push('souffle');
+    if (now.flue !== before.flue) out.push('conduit');
+    // Une corvée finie s'entend déjà dans sa carte (`chores.js`).
+    if (now.trouble && !before.trouble) out.push(now.trouble === 'Storm' ? 'tempete' : 'bourrasque');
     if (!now.trouble && before.trouble) out.push('rallume');
+    const held = (v) => v.held.filter(Boolean).length;
+    if (now.trouble === 'Storm' && before.trouble === 'Storm' && held(now) !== held(before)) out.push(held(now) > held(before) ? 'volet' : 'lache');
   } else if (now.phase === 'Meeting' && now.voted.length > before.voted.length) out.push('vote');
 }
 function drawCues(before, now, me, out) {

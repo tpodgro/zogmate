@@ -5,6 +5,8 @@
 const NIGHT_SPEED = 4.4, GIRTH = 0.3, SIGHT = 7, KEEN_SIGHT = 8.5, DIM_SIGHT = 2.6, HAND_REACH = 1.5, BREATH = 1.7, NOTICE = 2.6;
 const NIGHT_INK = '#140c13', NIGHT_PLATE = 'rgb(21 14 18 / .9)', DANGER = '#ff5a52', FLUE_INKS = ['#7cc4ff', '#f08fc0', '#7ed069'];
 const night = { leap: null, at: [0, 0], sent: null, sentAt: 0, heading: [0, 1], moving: false, others: new Map(), ashes: [], sight: 0, map: false, doing: false, choice: undefined, keys: new Set(), goal: null, running: false, last: 0 };
+// Corvées écrites dans la liste.
+const LISTED = 6;
 const refugeOn = () => !!G.table && G.shown && stageOf(G.table) === 'Refuge';
 const nightView = () => G.table.stage.Refuge;
 const gone = (v, i) => i !== null && v.gone.includes(i);
@@ -107,7 +109,9 @@ function refugeRules() {
   ]) fold.append(el('p', '', text));
   return fold;
 }
-const blowersFor = (s, players) => clamp(s.blowers || (players >= 11 ? 3 : players >= 7 ? 2 : 1), 1, Math.max(1, Math.floor((players - 1) / 3)));
+const blowersFor = (s, players) => clamp(s.blowers || (players >= 8 ? 2 : 1), 1, Math.max(1, Math.floor((players - 1) / 3)));
+const choresEach = (s) => s.chores || 12;
+const breathFor = (s, players) => s.breath || (players <= 6 ? 75 : players <= 8 ? 60 : 50);
 
 // --- L'écran : une toile pour les flammes et la carte, et ce qui s'écrit autour ---------------------
 function renderRefuge() {
@@ -176,22 +180,25 @@ function renderNight(t, v, n) {
     n.list.textContent = '';
     const bar = el('div', 'rf-bar'), full = el('i'), list = el('ul');
     full.style.width = `${Math.max(3, v.done / Math.max(1, v.total) * 100)}%`; bar.append(full);
-    for (const [c, done] of v.chores) { const chore = plan().corvees[c], li = el('li', done ? 'done' : ''); li.append(el('span', 'grow clip', `${tr(chore.nom)} · ${roomAt(xy(chore))}`)); if (done) li.append(icon('check', 15)); list.append(li); }
+    // Ce qui reste à faire d'abord ; le reste se compte.
+    const todo = [...v.chores].sort((a, b) => a[1] - b[1]), more = todo.slice(LISTED).filter((c) => !c[1]).length;
+    for (const [c, done] of todo.slice(0, LISTED)) { const chore = plan().corvees[c], li = el('li', done ? 'done' : ''); li.append(el('span', 'grow clip', `${tr(chore.nom)} · ${roomAt(xy(chore))}`)); if (done) li.append(icon('check', 15)); list.append(li); }
+    if (more) list.append(el('li', '', tr`et ${more} autres`));
     n.list.append(bar, el('b', 'short', tr`Tes corvées : ${left}`), el('b', blower ? 'danger' : '', blower ? tr('Fais semblant, sans te faire voir :') : tr('Tes corvées :')), list);
     n.list.classList.toggle('blower', blower);
   });
 }
 function toggleMap() {
   if (!refugeOn() || !G.nodes.chart) return;
-  night.map = !night.map; G.nodes.chart.hidden = !night.map;
+  night.map = !night.map; G.nodes.chart.hidden = !night.map; gameEffect('plan');
   if (night.map) closeChore();
 }
-function closeChore() { night.doing = false; if (G.nodes && G.nodes.card) { G.nodes.card.remove(); G.nodes.card = null; } }
+function closeChore() { night.doing = false; night.pours = false; if (G.nodes && G.nodes.card) { G.nodes.card.remove(); G.nodes.card = null; if (G.nodes.phase === 'Night') gameEffect('ferme'); } }
 function openChore(which) {
   closeChore();
   if (night.map) toggleMap();
   const chore = which === 'lantern' ? { nom: 'Rallumer les lanternes', geste: 'Trier' } : plan().corvees[which];
-  night.doing = which;
+  night.doing = which; gameEffect('ouvre');
   G.nodes.card = choreCard(tr(chore.nom), chore.geste, () => { closeChore(); deed(which === 'lantern' ? 'Relight' : { Chore: which }); }, closeChore);
   G.nodes.body.append(G.nodes.card);
 }
@@ -221,7 +228,7 @@ addEventListener('keydown', (e) => {
   if (night.doing !== false && (key === 'escape' || key === ' ')) { e.preventDefault(); if (key === ' ') G.nodes.card.tap(); else closeChore(); return; }
   if (key === 'm') return toggleMap();
   const b = [...G.nodes.deeds.children].find((b) => b.dataset.key === key);
-  if (b && !b.disabled) { e.preventDefault(); b.click(); }
+  if (b) { e.preventDefault(); if (b.disabled) gameEffect('desole'); else b.click(); }
 });
 addEventListener('keyup', (e) => { night.keys.delete(e.key.toLowerCase()); });
 addEventListener('pointerdown', () => { night.pressed = true; }, true);
@@ -419,7 +426,7 @@ function renderMeeting(t, v, n) {
     t.seats.forEach((seat, i) => {
       const dead = gone(v, i) && v.chased !== i, card = el(may && !dead ? 'button' : 'div', 'rf-vote' + (dead ? ' out' : '') + (night.choice === i || v.chased === i ? ' on' : '')), foot = el('span', '');
       card.dataset.seat = i;
-      if (card.tagName === 'BUTTON') { card.type = 'button'; card.setAttribute('aria-pressed', night.choice === i); card.onclick = () => { night.choice = i; renderRefuge(); }; }
+      if (card.tagName === 'BUTTON') { card.type = 'button'; card.setAttribute('aria-pressed', night.choice === i); card.onclick = () => { night.choice = i; gameEffect('choix'); renderRefuge(); }; }
       if (verdict) for (const [from, to] of v.ballots) { if (to === i) { const a = gameFace(from, 20); a.title = name(from); foot.append(a); } }
       if (!verdict) { foot.textContent = dead ? tr('Éteint') : v.voted.includes(i) ? tr('A voté') : ''; foot.className = dead ? '' : 'green'; }
       card.append(face(i, dead), el('b', 'clip' + (blows(v, i) ? ' danger' : ''), seat.name), foot);

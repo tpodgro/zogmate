@@ -2,7 +2,7 @@
 //! Mêmes règles et mêmes proportions que `chores.js`.
 
 use super::i18n::tr;
-use super::{icons, look, motion, theme};
+use super::{icons, look, motion, pace, theme};
 use eframe::egui::{self, Color32, Id, Pos2, Rect, Sense, Stroke, pos2, vec2};
 use std::f32::consts::TAU;
 use zogmate_server::games::chart::{Gesture, chart};
@@ -56,7 +56,18 @@ pub struct Doing {
     seed: u32,
     missed: Option<f64>,
     done: Option<f64>,
+    /// Les bruitages de cette image, et si l'on verse quelque chose.
+    pub said: Vec<&'static str>,
+    pub pours: bool,
+    /// Ce qui bouge en ce moment, pour n'en faire entendre que les changements.
+    ticks: [i32; 3],
+    rubbed: f32,
 }
+
+/// Une corvée réussie monte la gamme.
+const NOTES: [&str; 6] = ["note1", "note2", "note3", "note4", "note5", "note6"];
+const CHIMES: [&str; 4] = ["grelot1", "grelot2", "grelot3", "grelot4"];
+const RUBS: [&str; 3] = ["frotte1", "frotte2", "frotte3"];
 
 /// Où une corvée se remplit sans déborder.
 const LEVEL: (f32, f32) = (0.70, 0.92);
@@ -76,6 +87,10 @@ impl Doing {
             seed: (now * 1000.0) as u32 ^ 0x5bd1_e995,
             missed: None,
             done: None,
+            said: vec![],
+            pours: false,
+            ticks: [-1; 3],
+            rubbed: 0.0,
         };
         doing.game = match gesture {
             Gesture::Aim => Game::Aim {
@@ -160,6 +175,8 @@ impl Doing {
         };
         if finished {
             self.done = Some(t);
+            self.pours = false;
+            self.said.push("corvee");
         }
         if let Some(at) = self.missed.filter(|at| t - at < 0.35) {
             let k = 1.0 - ((t - at) / 0.35) as f32;
@@ -187,6 +204,10 @@ impl Doing {
         let at = |x: f32, y: f32| area.min + vec2(x, y) * area.size();
         let mut fresh = None;
         let mut missed = false;
+        let mut heard = vec![];
+        let mut pours = false;
+        let ticks = &mut self.ticks;
+        let rubbed = &mut self.rubbed;
         let out = match &mut self.game {
             Game::Aim { hits, zone } => {
                 let bar = Rect::from_center_size(at(0.5, 0.5), vec2(area.width() * 0.86, 44.0));
@@ -211,6 +232,7 @@ impl Doing {
                 }
                 if r.is_pointer_button_down_on() && ui.input(|i| i.pointer.any_pressed()) || key {
                     if (low - 0.02..=low + ZONE + 0.02).contains(&k) {
+                        heard.push(NOTES[usize::from(*hits) * 2]);
                         *hits += 1;
                         fresh = Some(());
                     } else {
@@ -229,6 +251,12 @@ impl Doing {
                 let step = (t - *from) / SHOW;
                 let shown = ((0.0..4.0).contains(&step) && step.fract() < 0.72)
                     .then(|| order[step as usize]);
+                // Chaque clochette sonne une fois, même deux fois de suite la même.
+                let now = shown.map_or(-1, |_| step as i32);
+                if let Some(n) = shown.filter(|_| ticks[0] != now) {
+                    heard.push(CHIMES[n]);
+                }
+                ticks[0] = now;
                 let mine = t >= *from + 4.0 * SHOW;
                 for (n, tint) in TINTS.iter().enumerate().take(4) {
                     let c = at(0.16 + 0.227 * n as f32, 0.48);
@@ -255,6 +283,7 @@ impl Doing {
                     p.rect_filled(rim, 4.5, body);
                     if mine && r.clicked() {
                         *lit = Some((n, t));
+                        heard.push(CHIMES[n]);
                         if order[*said] == n {
                             *said += 1;
                         } else {
@@ -287,6 +316,10 @@ impl Doing {
                     {
                         let _ = b;
                         *dirt -= (moved * 0.007).min(0.2);
+                        *rubbed += moved;
+                        if *dirt <= 0.02 {
+                            heard.push("choix");
+                        }
                     }
                     let k = dirt.max(0.0);
                     if k <= 0.02 {
@@ -299,6 +332,11 @@ impl Doing {
                         p.circle_filled(c + far, (9.0 + (i * 7 % 5) as f32) * k.sqrt(), ash);
                     }
                     p.circle_filled(c, 15.0 * k.sqrt(), ash);
+                }
+                if *rubbed > 110.0 {
+                    *rubbed = 0.0;
+                    ticks[0] = (ticks[0] + 1) % 3;
+                    heard.push(RUBS[ticks[0] as usize]);
                 }
                 if let Some(b) = brush {
                     let ink = if on {
@@ -326,6 +364,12 @@ impl Doing {
                         held = true;
                     }
                     let right = (now[n] - goal[n]).abs() < 0.035;
+                    // Un cran tous les trentièmes, et un autre bruit à la bonne place.
+                    let tick = if right { 100 } else { (now[n] * 30.0) as i32 };
+                    let last = std::mem::replace(&mut ticks[n], tick);
+                    if last >= 0 && last != tick {
+                        heard.push(if right { "cale" } else { "cran" });
+                    }
                     good &= right;
                     p.rect_filled(rail, 5.0, look::rgb(0x3a2833));
                     let x = |k: f32| rail.left() + k * rail.width();
@@ -343,7 +387,7 @@ impl Doing {
                 good && !held
             }
             Game::Fill { full } => {
-                let dt = ui.input(|i| i.stable_dt).min(0.05);
+                let dt = pace::dt(ui.ctx(), 0.05);
                 let mut good = 0;
                 for (n, k) in full.iter_mut().enumerate() {
                     let c = at(0.2 + 0.3 * n as f32, 0.5);
@@ -352,6 +396,11 @@ impl Doing {
                     let level = |k: f32| pot.bottom() - 6.0 - k * (pot.height() - 12.0);
                     let right = (LEVEL.0..=LEVEL.1).contains(k);
                     let down = r.is_pointer_button_down_on();
+                    let was = std::mem::replace(&mut ticks[n], i32::from(down));
+                    pours |= down;
+                    if was == 1 && !down && right {
+                        heard.push("plein");
+                    }
                     if down {
                         *k += dt * 0.55;
                         if *k > 1.0 {
@@ -409,7 +458,10 @@ impl Doing {
                     }
                 }
                 match picked {
-                    Some(n) if n == *next => *next += 1,
+                    Some(n) if n == *next => {
+                        heard.push(NOTES[n]);
+                        *next += 1;
+                    }
                     Some(_) => {
                         *next = 0;
                         missed = true;
@@ -427,7 +479,10 @@ impl Doing {
         }
         if missed {
             self.missed = Some(t);
+            heard.push("rate");
         }
+        self.said.append(&mut heard);
+        self.pours = pours;
         out
     }
 }

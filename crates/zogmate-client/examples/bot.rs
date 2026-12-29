@@ -1,7 +1,6 @@
 //! Client automatique pour les démonstrations et les tests manuels :
 //! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3] [--play] [--bold] [--stake] [--cheer] [--host draw|poker|refuge [--seats N]]`
 
-use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
@@ -553,7 +552,7 @@ impl Night {
             if c.sees(self.at, at, BREATH) {
                 act(s, RefugeAct::Blow(*i));
             }
-            self.path = way(self.at, at);
+            self.path = c.way(self.at, at);
         }
         if let Some((until, chore)) = self.busy {
             if Instant::now() < until {
@@ -573,7 +572,7 @@ impl Night {
                 self.busy = Some((Instant::now() + Duration::from_secs(3), next));
                 return;
             }
-            self.path = way(self.at, (to.x, to.y));
+            self.path = c.way(self.at, (to.x, to.y));
         }
         let mut left = SPEED * 0.9 * dt;
         while left > 0.0
@@ -599,36 +598,4 @@ impl Night {
 
 fn act(s: &Session, a: RefugeAct) {
     s.msg(ClientMsg::Game(Act::Refuge(a)));
-}
-
-/// Le chemin le plus court, de case en case.
-fn way(from: Point, to: Point) -> Vec<Point> {
-    let c = chart();
-    let cell = |p: Point| (p.0.floor() as i32, p.1.floor() as i32);
-    let mid = |k: (i32, i32)| (k.0 as f32 + 0.5, k.1 as f32 + 0.5);
-    let (start, end) = (cell(from), cell(to));
-    let mut came = HashMap::from([(start, start)]);
-    let mut todo = VecDeque::from([start]);
-    while let Some(at) = todo.pop_front() {
-        if at == end {
-            break;
-        }
-        for (x, y) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-            let next = (at.0 + x, at.1 + y);
-            if c.stands(mid(next), 0.3) && !came.contains_key(&next) {
-                came.insert(next, at);
-                todo.push_back(next);
-            }
-        }
-    }
-    let mut out = vec![];
-    let mut at = end;
-    while let Some(before) = came.get(&at).filter(|b| **b != at) {
-        out.push(mid(at));
-        at = *before;
-    }
-    // D'abord le milieu de sa case : de là, aucun coin ne dépasse.
-    out.push(mid(start));
-    out.reverse();
-    out
 }

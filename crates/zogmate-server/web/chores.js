@@ -20,8 +20,8 @@ const CHORE_STARTS = {
   Retenir: (t) => ({ order: [0, 0, 0, 0].map(() => Math.floor(Math.random() * 4)), said: 0, from: t + 0.5, lit: null }),
   Frotter: () => ({ spots: [...Array(8).keys()].map((n) => ({ x: (0.14 + 0.24 * (n % 4) + 0.1 * (Math.random() - 0.5)) * BOARD_W, y: (0.25 + 0.5 * (n >> 2) + 0.2 * (Math.random() - 0.5)) * BOARD_H, dirt: 1 })) }),
   // Au départ, chaque curseur est loin de son repère.
-  Regler: () => { const goal = [0, 0, 0].map(() => 0.1 + 0.8 * Math.random()); return { goal, now: goal.map((g) => (g > 0.5 ? g - 0.4 : g + 0.4)), held: -1 }; },
-  Remplir: () => ({ full: [0, 0, 0] }),
+  Regler: () => { const goal = [0, 0, 0].map(() => 0.1 + 0.8 * Math.random()); return { goal, now: goal.map((g) => (g > 0.5 ? g - 0.4 : g + 0.4)), held: -1, ticks: [] }; },
+  Remplir: () => ({ full: [0, 0, 0], held: [] }),
   Trier: () => ({ places: shuffled(6), next: 0 }),
 };
 const box = (g, x, y, w, h, r, fill) => { g.fillStyle = fill; g.beginPath(); g.roundRect(x, y, w, h, r); g.fill(); };
@@ -41,13 +41,17 @@ const CHORE_PLAYS = {
     disc(g, x(k), mid, 27, faint('#ff502b', 0.35)); disc(g, x(k), mid, 18, '#ff502b'); disc(g, x(k), mid, 9, GOLD);
     for (let n = 0; n < 3; n++) disc(g, BOARD_W * (0.42 + 0.08 * n), BOARD_H * 0.82, 9, n < s.hits ? CHORE_GREEN : BOARD_INK);
     if (!p.pressed) return '';
-    if (k >= low - 0.02 && k <= low + ZONE + 0.02) { s.zone = Math.random(); return ++s.hits >= 3 ? 'done' : ''; }
+    if (k >= low - 0.02 && k <= low + ZONE + 0.02) { s.zone = Math.random(); gameEffect(`note${1 + 2 * s.hits}`); return ++s.hits >= 3 ? 'done' : ''; }
     s.hits = Math.max(0, s.hits - 1);
     return 'missed';
   },
   Retenir(g, s, p, t) {
     const step = (t - s.from) / SHOW, shown = step >= 0 && step < 4 && step % 1 < 0.72 ? s.order[Math.floor(step)] : -1, mine = t >= s.from + 4 * SHOW;
     let out = '';
+    // Chaque clochette sonne une fois, même deux fois de suite la même.
+    const now = shown < 0 ? -1 : Math.floor(step);
+    if (now >= 0 && now !== s.tick) gameEffect(`grelot${shown + 1}`);
+    s.tick = now;
     for (let n = 0; n < 4; n++) {
       const x = BOARD_W * (0.16 + 0.227 * n), y = BOARD_H * 0.48, over = within(p, x, y, 78, 120);
       const glows = shown === n || (s.lit && s.lit[0] === n && t - s.lit[1] < 0.25) || (mine && over && p.down), body = glows ? CHORE_TINTS[n] : faint(CHORE_TINTS[n], 0.38);
@@ -55,7 +59,7 @@ const CHORE_PLAYS = {
       // Une clochette, d'un seul tenant : ses formes ne se voient pas l'une sous l'autre.
       g.fillStyle = body; g.beginPath(); g.arc(x, y - 6, 29, Math.PI, 0); g.lineTo(x + 29, y + 18); g.lineTo(x + 36, y + 19); g.lineTo(x + 36, y + 27); g.lineTo(x + 9, y + 27); g.arc(x, y + 27, 9, 0, Math.PI); g.lineTo(x - 36, y + 27); g.lineTo(x - 36, y + 19); g.lineTo(x - 29, y + 18); g.closePath(); g.fill();
       if (mine && over && p.pressed) {
-        s.lit = [n, t];
+        s.lit = [n, t]; gameEffect(`grelot${n + 1}`);
         if (s.order[s.said] === n) { s.said++; if (s.said >= 4) out = 'done'; } else { s.said = 0; s.from = t + 0.6; out = 'missed'; }
       }
     }
@@ -64,12 +68,13 @@ const CHORE_PLAYS = {
   },
   Frotter(g, s, p) {
     s.spots.forEach((one, n) => {
-      if (p.down && Math.hypot(p.x - one.x, p.y - one.y) < 42) one.dirt -= Math.min(0.2, p.moved * 0.007);
+      if (p.down && one.dirt > 0 && Math.hypot(p.x - one.x, p.y - one.y) < 42) { one.dirt -= Math.min(0.2, p.moved * 0.007); s.rubbed = (s.rubbed || 0) + p.moved; if (one.dirt <= 0.02) gameEffect('choix'); }
       if (one.dirt <= 0.02) return;
       const root = Math.sqrt(one.dirt), ash = faint('#8f8490', 0.35 + 0.65 * one.dirt);
       for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + n; disc(g, one.x + Math.cos(a) * 17, one.y + Math.sin(a) * 12, (9 + i * 7 % 5) * root, ash); }
       disc(g, one.x, one.y, 15 * root, ash);
     });
+    if (s.rubbed > 110) { s.rubbed = 0; s.tick = ((s.tick || 0) + 1) % 3; gameEffect(`frotte${s.tick + 1}`); }
     if (p.x >= 0) { g.strokeStyle = p.down ? GOLD : 'rgb(255 255 255 / .47)'; g.lineWidth = 3; g.beginPath(); g.arc(p.x, p.y, 24, 0, Math.PI * 2); g.stroke(); }
     return s.spots.every((one) => one.dirt <= 0.02) ? 'done' : '';
   },
@@ -82,6 +87,10 @@ const CHORE_PLAYS = {
     for (let n = 0; n < 3; n++) {
       const right = Math.abs(s.now[n] - s.goal[n]) < 0.035;
       good += right;
+      // Un cran tous les trentièmes, et un autre bruit à la bonne place.
+      const tick = right ? 100 : Math.floor(s.now[n] * 30);
+      if (s.ticks[n] !== undefined && s.ticks[n] !== tick) gameEffect(right ? 'cale' : 'cran');
+      s.ticks[n] = tick;
       box(g, left, y(n) - 5, wide, 10, 5, BOARD_INK);
       frame(g, left + s.goal[n] * wide - 13, y(n) - 21, 26, 42, 9, right ? CHORE_GREEN : GOLD);
       disc(g, left + s.now[n] * wide, y(n), 15, CHORE_TINTS[n]); disc(g, left + s.now[n] * wide, y(n), 6, '#fff');
@@ -90,9 +99,12 @@ const CHORE_PLAYS = {
   },
   Remplir(g, s, p, t, dt) {
     let good = 0, out = '';
+    night.pours = false;
     s.full.forEach((_, n) => {
       const x = BOARD_W * (0.2 + 0.3 * n), y = BOARD_H / 2, low = y + 79, level = (k) => low - k * 158, down = p.down && within(p, x, y, 86, 170);
-      if (down) s.full[n] += Math.min(dt, 0.05) * 0.55;
+      if (down) { s.full[n] += Math.min(dt, 0.05) * 0.55; night.pours = true; }
+      if (s.held[n] && !down && s.full[n] >= FULL_LOW && s.full[n] <= FULL_HIGH) gameEffect('plein');
+      s.held[n] = down;
       if (s.full[n] > (down ? 1 : FULL_HIGH)) { s.full[n] = 0; out = 'missed'; }
       const right = !down && s.full[n] >= FULL_LOW;
       good += right;
@@ -111,7 +123,7 @@ const CHORE_PLAYS = {
       box(g, x - 26, y - 48, 52, 12, 5, '#f6e6cc');
       g.font = '800 32px Rubik, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.fillText(n + 1, x, y + 5);
       if (!over || done || !p.pressed || out) return;
-      if (n === s.next) { s.next++; if (s.next >= 6) out = 'done'; } else { s.next = 0; out = 'missed'; }
+      if (n === s.next) { s.next++; gameEffect(`note${s.next}`); if (s.next >= 6) out = 'done'; } else { s.next = 0; out = 'missed'; }
     });
     return out;
   },
@@ -143,8 +155,8 @@ function choreCard(title, gesture, finish, close) {
     g.setTransform(scale, 0, 0, scale, 0, 0); g.clearRect(0, 0, BOARD_W, BOARD_H);
     const said = CHORE_PLAYS[gesture](g, state, done ? { x: -1, y: -1, moved: 0 } : p, t, dt);
     p.pressed = false; p.moved = 0;
-    if (said === 'missed' && !done) missed = t;
-    if (said === 'done' && !done) done = t;
+    if (said === 'missed' && !done) { missed = t; gameEffect('rate'); }
+    if (said === 'done' && !done) { done = t; night.pours = false; gameEffect('corvee'); }
     if (missed > 0 && t - missed < 0.35) frame(g, 3, 3, BOARD_W - 6, BOARD_H - 6, 15, faint('#ff5a52', 1 - (t - missed) / 0.35));
     if (done) {
       const k = clamp((t - done) / 0.3), size = still() ? 1 : k < 1 ? 1 + 0.3 * Math.sin(k * Math.PI) - (1 - k) ** 2 : 1;

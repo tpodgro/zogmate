@@ -135,6 +135,8 @@ pub fn game(name: &str) -> Option<&'static [u8]> {
         "refuge.json" => game!("refuge.json"),
         "refuge.webp" => game!("refuge.webp"),
         "refuge-mini.webp" => game!("refuge-mini.webp"),
+        "refuge-sons.json" => game!("refuge-sons.json"),
+        "refuge.mp3" => game!("refuge.mp3"),
         _ => return None,
     })
 }
