@@ -1498,12 +1498,13 @@ _NOMS = [
     "Pizza", "Glace", "Lanterne", "Appareil photo", "Pinceau", "Drapeau", "Bouclier", "Potion", "Foudre", "Comète",
     "Bouquet", "Miroir", "Sac à main", "Rouge à lèvres", "Éventail", "Barbe à papa", "Bubble tea", "Nounours", "Rose éternelle", "Pop-corn",
     "Hache", "Arc", "Loupe", "Téléphone", "Radio", "Trophée", "Chaton", "Fée",
+    "Trident des enfers",
 ]
 # Ceux-là volent tout seuls ou cachent la main ; les autres sont tenus.
 LIBRES = {"Galaxie", "Dragonnet", "Bouclier", "Comète", "Nounours", "Chaton", "Fée"}
 OUTILS = [(name, [] if name in LIBRES else POING) for name in _NOMS]
 # Passe derrière la flamme : sa lame la traverserait. Éclaire : le lieu ne l'assombrit pas.
-DERRIERE, LUMINEUX = {"Faux"}, {"Sabre néon", "Galaxie", "Foudre", "Comète", "Fée"}
+DERRIERE, LUMINEUX = {"Faux"}, {"Sabre néon", "Galaxie", "Foudre", "Comète", "Fée", "Trident des enfers"}
 
 
 def spark(x, y, r, color=WHITE, flags="lc"):
@@ -2046,6 +2047,7 @@ GESTES = {
     "Trophée": [0.06, 1.8, 0, 1, 0, 13, 2.2, 0],
     "Chaton": [0.05, 1.8, 0, 1, 3, 8, 1.8, 0],
     "Fée": [0, 1, 0, 1, 0, 12, 2.3, 192],
+    "Trident des enfers": [0.04, 1.8, 0.14, 1.1, 0, 11, 2.2, 0],
 }
 
 # La teinte de chaque matière : le corps, les pointes et le pied, avec leur force.
@@ -2182,7 +2184,7 @@ NIVEAUX = {
     "lunettes": [0, 1, 1, 0, 1, 2, 3, 1, 2, 2, 2, 3, 4, 5, 1, 0, 1, 0, 1, 3, 2, 3, 1, 2, 3, 4, 5, 2, 1, 1, 2, 0, 1, 0, 2, 2, 2, 2, 1, 2, 3, 3, 2, 1, 4, 4, 5, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 2, 2, 2, 1, 1, 2, 2, 3, 2, 2, 2, 1, 1, 2, 2, 3],
     "tete": [0, 0, 3, 2, 1, 2, 1, 3, 1, 2, 1, 1, 1, 1, 2, 2, 3, 4, 4, 4, 5, 5, 0, 1, 2, 0, 1, 2, 1, 1, 2, 2, 1, 3, 4, 5, 3, 3, 3, 3, 1, 0, 2, 1, 1, 4, 3],
     "parure": [0, 1, 1, 1, 0, 0, 0, 1, 3, 2, 3, 3, 4, 5, 5, 0, 1, 2, 0, 1, 0, 0, 0, 2, 3, 3, 3, 4, 5, 1, 2, 1, 0, 2, 1, 2, 0, 1, 0, 2, 3, 1, 0, 2, 3, 4, 4, 3, 1, 2, 4, 5, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 3, 4],
-    "outil": [0, 1, 0, 1, 1, 1, 2, 2, 3, 1, 3, 3, 4, 4, 5, 5, 1, 1, 0, 0, 1, 1, 2, 1, 0, 2, 3, 4, 5, 1, 1, 1, 1, 2, 1, 1, 2, 4, 0, 1, 2, 0, 1, 2, 3, 4, 5],
+    "outil": [0, 1, 0, 1, 1, 1, 2, 2, 3, 1, 3, 3, 4, 4, 5, 5, 1, 1, 0, 0, 1, 1, 2, 1, 0, 2, 3, 4, 5, 1, 1, 1, 1, 2, 1, 1, 2, 4, 0, 1, 2, 0, 1, 2, 3, 4, 5, 4],
     "meches": [0, 0, 0, 0, 0],
     "matiere": [0, 1, 2, 2, 2, 3, 3, 4, 4, 5, 1, 1, 1, 0, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 2, 3, 4],
     "barbe": [0, 0, 1, 1, 1, 1, 2, 2, 3, 0, 1, 0, 0, 0, 1, 0, 1, 2, 2, 1, 3, 3, 4, 0, 1, 0, 0, 1, 2, 2, 1, 2, 2, 3, 3, 3, 5],
@@ -2199,10 +2201,69 @@ SAISONS = {
 }
 
 
+# Le bord du corps au repos, large de 143 de chaque côté : `flameCurves` et `grow`.
+CORPS = [(56, 236), (56, 312.6), (113, 368), (199, 368)]
+
+
+def bord(y):
+    """La demi-largeur du corps à cette hauteur."""
+    if y <= 236:
+        return 143
+    lo, hi = 0, 1
+    for _ in range(30):
+        t = (lo + hi) / 2
+        lo, hi = (t, hi) if sum(w * p[1] for w, p in zip(((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3), CORPS)) < y else (lo, t)
+    return 199 - sum(w * p[0] for w, p in zip(((1 - lo) ** 3, 3 * lo * (1 - lo) ** 2, 3 * lo * lo * (1 - lo), lo ** 3), CORPS))
+
+
+def etendue(layers, cote):
+    """Jusqu'où va une barbe de ce côté (-1 ou 1), à chaque hauteur."""
+    loin = {}
+    for flags, _, _, width, d, *_ in layers:
+        for d in (d, miroir(d)) if "m" in flags else (d,):
+            p = lisse(d, 10)
+            p = list(zip(p[0::6], p[1::6]))
+            for (x, y), (z, w) in zip(p, p[1:] + ([] if width else p[:1])):
+                n = max(1, math.ceil(abs(w - y)))
+                for k in range(n + 1):
+                    b = round(y + (w - y) * k / n)
+                    loin[b] = max(loin.get(b, 0), (x + (z - x) * k / n - 200) * cote + width / 2)
+    return loin
+
+
+# Celles-là vont jusqu'aux tempes sans suivre le bord du corps.
+LOIN_DU_BORD = {"Barbe postiche", "Moustache en pointes"}
+
+
+def epouse(nom, layers):
+    """Une barbe qui va jusqu'aux tempes suit le bord du corps : à ras en haut, un peu
+    plus épaisse ensuite. `skin.js` et `skin.rs` l'élargissent avec lui."""
+    loin = {c: etendue(layers, c) for c in (-1, 1)}
+    if nom in LOIN_DU_BORD or max((v for y, v in loin[-1].items() if y < 280), default=0) < 118:
+        return layers
+    peau, haut = nom == "Barbe de 3 jours", min(loin[-1])
+    doux = lambda v: max(0, min(1, v)) ** 2 * (3 - 2 * max(0, min(1, v)))
+
+    def large(x, y):
+        # Tout en haut, la pointe d'une joue : on suit ce qui est juste dessous.
+        h, own = min(max(y, haut + 2), 370), loin[-1 if x < 200 else 1]
+        r = own.get(round(h), 0)
+        if r < 60:
+            return x
+        k = (bord(h) + (-1 if peau else 3 * doux((h - 250) / 35))) / r
+        if h > 275 and not peau:
+            k = max(1, k)
+        return 200 + (x - 200) * (1 + (k - 1) * (1 - doux((y - 310) / 50)))
+    return [[flags, color, alpha, width, [v for x, y in zip(d[0::2], d[1::2]) for v in (large(x, y), y)], *vie]
+            for flags, color, alpha, width, d, *vie in ([f, c, a, w, lisse(d) if max(abs(x - 200) for x in d[0::2]) > 100 and len(d) < 80 else d, *v] for f, c, a, w, d, *v in layers)]
+
+
 def tidy(slot, items):
     out = []
     for name, layers in items:
         done = []
+        if slot == "barbe":
+            layers = epouse(name, layers)
         # Cette barbe cacherait-elle le haut d'une cravate ?
         longue = (slot == "barbe" or (slot, name) == ("parure", "Barbe")) and any(y > 375 and 150 < x < 250 for one in layers for x, y in zip(one[4][0::2], one[4][1::2]))
         for flags, color, alpha, width, d, *vie in layers:

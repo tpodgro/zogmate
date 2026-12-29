@@ -2345,6 +2345,68 @@ def fee(m, p):
     return 0, MAIN, 1.0, anime
 
 
+def trident_enfers(m, p):
+    rouge, lame = metal("#d8142c", 0.24), mat("#c40a20", 0.2, 0.45, 0.1, coat=0.9)
+    noir, or_ = metal("#4a1420", 0.32), metal("#ffb23a", 0.2)
+    # Le manche, de fer noirci, où monte une veine de lave.
+    tourne(m, [(0, 212), (7.5, 213), (7.5, 392), (0, 394)], 320, noir)
+    veine = [tube(m, [(320, 300)] * 34, 2.3, lum("#ff7a1f", 1.3)) for _ in range(2)]
+    losange(m, 320, [(0, 386), (10, 398), (0, 424)], 10, rouge)
+    for y in (246, 300, 384):
+        tore(m, 320, y, 0, 8.5, 3.2, or_, True)
+
+    def pointe(x, y, q):
+        """Une pointe à barbes, comme la queue d'un diable, et sa rainure incandescente."""
+        d = f"M 0 0 C 8 26 20 50 34 74 C 24 71 17 70 10 72 L 9 90 L -9 90 L -10 72 C -17 70 -24 71 -34 74 C -20 50 -8 26 0 0 Z"
+        decoupe(m, move(path(d), 0, (0, 0), (x, y), q), 13 * q, lame, 0, 4)
+        losange(m, x, [(0, y + 14 * q), (5.5 * q, y + 54 * q), (0, y + 70 * q)], 26 * q, lum("#ffa53a", 1.1))
+
+    # Trois dents à barbes, et deux cornes sous la garde.
+    for s in (-1, 1):
+        tube(m, [(320, 230), (320 + s * 34, 232), (320 + s * 64, 212), (320 + s * 62, 176), (320 + s * 50, 144)], 9.5, rouge, (1.1, 1.1, 1.05, 0.95, 0.75))
+        pointe(320 + s * 50, 84, 0.84)
+        tube(m, [(320 + s * 10, 236), (320 + s * 30, 262), (320 + s * 52, 264), (320 + s * 62, 244)], 7, noir, (1.2, 1, 0.65, 0.12))
+        decoupe(m, f"M {320 + s * 62} 196 L {320 + s * 84} 178 L {320 + s * 66} 216 Z", 8, rouge, 0, 2)
+    tourne(m, [(8, 130), (9.5, 226), (0, 226)], 320, rouge)
+    pointe(320, 50, 1)
+    boule(m, 320, 228, 0, 19, noir, 19, 14)
+    oeil = Noeud((320, 228, 0), m)
+    for s in (-1, 1):
+        tore(m, 320, 228, s * 12, 15.5, 3.4, or_)
+        boule(oeil, 320, 228, s * 12, 14, lum("#ff9a24", 1.25), 14, 9)
+        boule(oeil, 320, 228, s * 20, 3, mat("#2a0508", 0.3), 10, 3)
+    # Le feu brûle derrière les dents, qui s'y découpent ; il reste face à nous.
+    feux = []
+    for x, y, h, z in ((-54, 186, 98, -110), (54, 186, 98, -110), (0, 176, 128, -130), (-26, 224, 78, -90), (26, 224, 78, -90), (-61, 214, 36, 14), (63, 212, 33, 14)):
+        n = Noeud((320 + x, y, z), p)
+        feux.append((n, x, Feu(n, 320 + x, y, h, z, ("#ff6a1a", "#ffa52e", "#ffe27a"))))
+    lueur = halo(p, 320, 152, 112, "#ff3a1a", 0.42, -60)
+    braises = []
+    rnd = random.Random(6)
+    for i in range(12):
+        n = Noeud((320, 190, 30), p)
+        o = boule(n, 320, 190, 30, rnd.uniform(1.8, 3.8), lum(rnd.choice(("#ffd24a", "#ff8a2a", "#ff5a2a"))), n=12)
+        o.visible_shadow = False
+        braises.append((n, i / 12, rnd.uniform(-74, 74)))
+
+    def anime(k):
+        m.tour = 28 * onde(k)
+        cos = math.cos(math.radians(m.tour))
+        for i, (n, x, feu) in enumerate(feux):
+            n.pose(dx=x * (cos - 1), taille=1 + 0.09 * onde(k, 2, i * 0.37))
+            feu.anime((k + i * 0.29) % 1)
+        for q, o in enumerate(veine):
+            tours = [j / 33 for j in range(34)]
+            retube(o, m, [(320 + 8 * math.cos(TAU * (3 * u + q / 2 + k)), 382 - 132 * u, 8 * math.sin(TAU * (3 * u + q / 2 + k))) for u in tours])
+            o.data.bevel_depth = 0.023 * (1 + 0.3 * onde(k, 2, q / 2))
+        oeil.pose(taille=1 + 0.07 * onde(k, 3))
+        lueur.scale = (1.12 + 0.08 * onde(k, 3),) * 3
+        for n, q, x in braises:
+            f = (k + q) % 1
+            n.pose(dx=x * (0.7 + 0.3 * f) + 6 * math.sin(f * TAU * 2), dy=30 - 170 * f, taille=math.sin(f * math.pi) ** 0.6)
+    return 10, (320, 340), 0.94, anime
+
+
 OUTILS = {
     "Guimauve": guimauve, "Micro": micro, "Tasse": tasse, "Manette": manette, "Marteau": marteau, "Clé à molette": cle, "Baguette": baguette,
     "Guitare": guitare, "Épée": epee, "Ballon": ballon, "Trident": trident, "Faux": faux, "Sabre néon": sabre, "Sceptre": sceptre,
@@ -2354,6 +2416,7 @@ OUTILS = {
     "Bouquet": bouquet, "Miroir": miroir_main, "Sac à main": sac, "Rouge à lèvres": rouge, "Éventail": eventail, "Barbe à papa": barbapapa,
     "Bubble tea": bubbletea, "Nounours": nounours, "Rose éternelle": rose_eternelle, "Pop-corn": popcorn, "Hache": hache, "Arc": arc,
     "Loupe": loupe, "Téléphone": telephone, "Radio": radio, "Trophée": trophee, "Chaton": chaton, "Fée": fee,
+    "Trident des enfers": trident_enfers,
 }
 
 

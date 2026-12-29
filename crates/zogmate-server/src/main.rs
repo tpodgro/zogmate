@@ -4,7 +4,7 @@ use anyhow::Result;
 use clap::Parser;
 use std::path::PathBuf;
 use tracing_subscriber::EnvFilter;
-use zogmate_server::{backup, config, host};
+use zogmate_server::{backup, census, config, host};
 
 #[derive(Parser, Debug)]
 #[command(name = "zogmate-server", version, about = "Serveur vocal Zogmate")]
@@ -181,6 +181,12 @@ async fn run(args: Args) -> Result<()> {
             "    À donner à la place de l'adresse IP : il suit le serveur si son adresse change."
         );
     }
+    if cfg.count {
+        println!();
+        println!("  Compte des serveurs : ce serveur se signale au projet Zogmate, sans son nom.");
+        println!("    Pour l'éviter : count = false dans la configuration (voir PRIVACY.md).");
+    }
+    census::start(&cfg, census::Place::of_program());
     if let Some(key) = running.server.privilege_key() {
         println!();
         println!("  CLÉ ADMINISTRATEUR (usage unique) : {key}");

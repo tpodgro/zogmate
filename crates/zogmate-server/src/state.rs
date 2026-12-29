@@ -5556,6 +5556,7 @@ impl Server {
     /// Retire les spectateurs qui n'ont plus accès au canal d'un partage.
     fn check_viewers_locked(st: &mut Inner) {
         Self::check_watchers_locked(st);
+        Self::refresh_stands(st);
         Self::narrow_shares_locked(st);
         let mut stale: Vec<(ClientId, ClientId)> = Vec::new();
         for c in st.clients.values() {

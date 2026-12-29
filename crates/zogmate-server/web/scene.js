@@ -148,6 +148,7 @@ function flameVolume(x, y, size, { form, now, gaze, back, spin = 0 }) {
 }
 // Où va une forme quand la tête tourne : rien si elle est passée de l'autre côté, deux
 // fois si un motif est peint devant et derrière. `how` : 'ball', posé sur le visage ;
+// 'beard', une barbe : son milieu suit le regard, ses bords restent sur ceux du corps ;
 // 'rigid', un chapeau ; 'neck', au cou ; 'back', dans le dos ; 'tool', dans sa main ;
 // rien, au sol. `side` : 1, devant seulement ; -1, dans le dos seulement ; 2, devant,
 // mais dessiné vu de dos ; 3, sous le menton : la flamme le cache, pas le tour.
@@ -155,11 +156,11 @@ function turnHead(gaze, middle, back, spin = 0) {
   const facing = spin + (back ? Math.PI : 0), cos = Math.cos(facing), sin = Math.sin(facing), [yaw, pitch] = turned(gaze).map((v) => v * Math.max(0, cos)), R = 150;
   // Un point du dessin, à la profondeur `deep`, tourné de `q`. Passé de l'autre côté, il
   // s'arrête au bord par où il est sorti. Il faut en voir au moins `least`.
-  const around = (points, turn, deep, tilt = 0, least = 0) => {
-    const q = turn - TAU * Math.round(turn / TAU), c = Math.cos(q), s = Math.sin(q);
+  const around = (points, turn, deep, tilt = 0, least = 0, look = 0) => {
     let seen = false;
-    const out = points.map(([a, b]) => {
+    const out = points.map(([a, b, near = 1]) => {
       const X = (a - 200) / R, Y = (b - middle) / R, Z = Math.sqrt(Math.max(0.05, deep(X, Y)));
+      const own = turn + look * near, q = own - TAU * Math.round(own / TAU), c = Math.cos(q), s = Math.sin(q);
       let x = X * c + Z * s, z = Z * c - X * s;
       if (z > least) seen = true;
       if (z < 0) { x = Math.hypot(X, Z) * Math.sign(q + Math.atan2(X, Z)); z = 0; }
@@ -182,6 +183,7 @@ function turnHead(gaze, middle, back, spin = 0) {
     if (how === 'neck') return !side || !spin ? [points] : around(points, from, neck);
     // Un chapeau est rond : de profil, il est à peine plus étroit. De dos, c'est son reflet.
     if (how === 'rigid') return (side === 2 ? [points.map(([a, b]) => [200 - (a - 200) * cos + 82 * sin, b])] : side ? (spin ? around(points, from, hat, 0, 0.15) : [points]) : [flat(points, (0.75 + 0.25 * Math.abs(cos)) * (cos < 0 ? -1 : 1))]).map((shape) => shape.map(nod));
+    if (how === 'beard') return around(points, from, ball, pitch, 0, yaw);
     if (side) return around(points, from + yaw, ball, pitch);
     if (!spin) return back ? [points] : around(points, yaw, ball, pitch);
     return [...around(points, facing + yaw, ball, pitch), ...around(points, facing + Math.PI, ball)];

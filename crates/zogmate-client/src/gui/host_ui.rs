@@ -437,6 +437,15 @@ impl App {
                              qui connaît le nom peut la retrouver.",
                         ),
                     );
+                    changed |= form::toggle(
+                        ui,
+                        &mut cfg.count,
+                        tr("Compter ce serveur"),
+                        tr(
+                            "Zogmate sait ainsi combien de serveurs sont allumés. Ni le nom, ni \
+                             le code, ni les membres ne sont envoyés.",
+                        ),
+                    );
                 });
             });
         });

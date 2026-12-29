@@ -1611,13 +1611,21 @@ impl App {
                     ui,
                     tr("Affichée dans le panneau « i », à droite de la discussion."),
                 );
-                emoji::area(
-                    ui,
-                    "description",
-                    &mut now.about,
-                    zogmate_proto::MAX_CHANNEL_ABOUT,
-                    5,
-                );
+                // Une longue description défile dans son cadre : les réglages
+                // du dessous restent à portée.
+                egui::ScrollArea::vertical()
+                    .id_salt("description-canal")
+                    .max_height(260.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        emoji::area(
+                            ui,
+                            "description",
+                            &mut now.about,
+                            zogmate_proto::MAX_CHANNEL_ABOUT,
+                            5,
+                        )
+                    });
                 form::group(ui, "", |ui| {
                     if !now.text_only {
                         let own = now.limit.to_string();
