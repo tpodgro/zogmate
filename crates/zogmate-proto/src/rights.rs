@@ -155,7 +155,9 @@ pub struct Access {
     pub admins: Vec<Person>,
     /// Entrent toujours, malgré le verrou, le mot de passe et le nombre de places.
     pub guests: Vec<Person>,
-    /// N'entrent jamais.
+    /// Bannis du canal en ce moment, même invités. Le serveur la remplit : on
+    /// bannit par `ClientMsg::BanFromChannel`. Une application d'avant le
+    /// protocole 41 y ajoute qui elle exclut, et qui sort alors une fois.
     pub banned: Vec<Person>,
     pub rules: Vec<RoleRule>,
 }

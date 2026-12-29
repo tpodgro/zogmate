@@ -483,7 +483,10 @@ impl Server {
             | ClientMsg::SetScreenSize { channel, .. }
             | ClientMsg::HideChannel { channel, .. }
             | ClientMsg::SetChannelGuard { channel, .. }
-            | ClientMsg::SetChannelWhispers { channel, .. } => ch(channel),
+            | ClientMsg::SetChannelWhispers { channel, .. }
+            | ClientMsg::BanFromChannel { channel, .. }
+            | ClientMsg::UnbanFromChannel { channel, .. }
+            | ClientMsg::ListChannelBans { channel } => ch(channel),
             ClientMsg::SetChannelRule(r) => ch(&mut r.channel),
             ClientMsg::SetChannelSilence(s) => ch(&mut s.channel),
             ClientMsg::SetChannelAccess(a) => ch(&mut a.channel),
@@ -508,6 +511,7 @@ impl Server {
             }
             ClientMsg::Kick { client, .. }
             | ClientMsg::Ban { client, .. }
+            | ClientMsg::BanFor { client, .. }
             | ClientMsg::SetRole { client, .. }
             | ClientMsg::AssignRole { client, .. }
             | ClientMsg::Muzzle { client, .. }

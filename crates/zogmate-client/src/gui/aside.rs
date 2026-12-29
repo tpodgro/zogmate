@@ -32,7 +32,7 @@ pub(super) struct Aside {
     session: Session,
     view: ServerView,
     password: String,
-    channel_password: Option<(ChannelId, String)>,
+    channel_passwords: HashMap<ChannelId, String>,
     rules_due: Option<(String, String)>,
     keep: super::keep::Book,
     play: super::games::Play,
@@ -130,7 +130,7 @@ impl App {
             session,
             view,
             password: self.form_password.clone(),
-            channel_password: self.channel_password.take(),
+            channel_passwords: std::mem::take(&mut self.channel_passwords),
             rules_due: self.rules_due.take(),
             keep: std::mem::take(&mut self.keep),
             play: self.play.put_aside(),
@@ -168,7 +168,7 @@ impl App {
         }
         self.form_server = v.address.clone();
         self.form_password = a.password;
-        self.channel_password = a.channel_password;
+        self.channel_passwords = a.channel_passwords;
         self.rules_due = a.rules_due;
         self.keep = a.keep;
         self.play.take_back(a.play);
