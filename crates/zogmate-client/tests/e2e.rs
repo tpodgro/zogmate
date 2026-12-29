@@ -5845,7 +5845,15 @@ fn a_blower_is_chased() {
         assert_eq!(caller, (Some(0), None));
         play(c, Act::Refuge(RefugeAct::Vote(Some(blower as u8))));
     }
-    let end = table(&all[(blower + 1) % 4], "fin", |t| {
+    // Les derniers mots et le verdict durent presque dix secondes : on les attend l'un
+    // après l'autre, sans quoi une machine chargée dépasse le délai.
+    let witness = &all[(blower + 1) % 4];
+    table(witness, "verdict", |t| {
+        night(t)
+            .filter(|r| r.phase == RefugePhase::Verdict)
+            .map(drop)
+    });
+    let end = table(witness, "fin", |t| {
         night(t).filter(|r| r.phase == RefugePhase::Over).cloned()
     });
     assert_eq!(end.ending, Some(Ending::Chased));
