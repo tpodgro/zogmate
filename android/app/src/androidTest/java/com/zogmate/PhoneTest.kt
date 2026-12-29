@@ -105,6 +105,8 @@ class PhoneTest {
 
         // Couper le micro depuis l'écran, puis partir ailleurs, écran éteint.
         onMain { store.openChat(null) }
+        assertTrue("la discussion se ferme", device.wait(Until.gone(By.textContains("Bonjour depuis Android")), 10_000))
+        device.waitForIdle(3000)
         press("Couper le micro")
         until("micro coupé") { store.now.micCut }
         onMain { store.cutMic(false) }
