@@ -95,7 +95,8 @@ impl Doing {
         Hand {
             at,
             down,
-            pressed: down && pressed || space,
+            // Un clic bref peut commencer et finir dans la même image.
+            pressed: pressed && (down || r.contains_pointer()) || space,
             moved,
         }
     }
