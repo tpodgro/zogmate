@@ -1,6 +1,7 @@
 //! Mises à jour : bandeau « nouvelle version disponible », téléchargement et
 //! lancement de l'installeur, réglage pour couper la vérification.
 
+use super::alerts::Go;
 use super::form;
 use super::i18n::{te, tr};
 use super::theme::{bold, pal};
@@ -257,7 +258,11 @@ impl App {
         // Ailleurs, un bandeau dit déjà où on en est.
         if u.checking {
             u.asked = true;
-            self.toast(tr("Recherche de mises à jour…").to_string(), false);
+            self.toast_to(
+                tr("Recherche de mises à jour…").to_string(),
+                false,
+                Go::Settings(super::prefs::UPDATES),
+            );
         }
     }
 
@@ -431,7 +436,7 @@ impl App {
             }
         }
         if let Some((text, error)) = answer {
-            self.toast(text, error);
+            self.toast_to(text, error, Go::Settings(super::prefs::UPDATES));
         }
     }
 

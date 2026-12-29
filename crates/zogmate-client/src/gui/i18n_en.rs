@@ -2683,6 +2683,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Être trois en vocal", "Be three in voice chat"),
     ("Changer l'apparence de ta flamme", "Change how your flame looks"),
     ("Un nouveau défi : mets Zogmate à jour", "A new challenge: update Zogmate"),
+    ("Voir le message", "See the message"),
     ("Masquer les gains reçus", "Hide what you received"),
     ("Revoir les gains masqués ({})", "Show hidden ones ({})"),
     ("Premier vocal", "First voice chat"),

@@ -837,7 +837,7 @@ impl App {
                 } else if clicked || opening {
                     self.sparks.message = Some((refusal(&code).into(), true));
                 } else if matches!(action, Action::Rebuy { .. }) {
-                    self.toast(refusal(&code), true);
+                    self.toast_to(refusal(&code), true, Go::Sparks);
                 }
                 return;
             }
@@ -863,7 +863,7 @@ impl App {
             let hello = tr(
                 "Tu gagnes des Sparks en parlant avec tes amis. Ce que Zogmate envoie pour les compter est écrit dans Réglages, Sparks.",
             );
-            self.toast(hello, false);
+            self.toast_to(hello, false, Go::Sparks);
         }
         if clicked || opening {
             self.sparks.message = None;
@@ -1056,7 +1056,7 @@ impl App {
             Some(at) => self.toasts.remove(at),
             None => super::Toast {
                 text: String::new(),
-                go: None,
+                go: Some(Go::Sparks),
                 alert: None,
                 swipe: Default::default(),
                 out: None,

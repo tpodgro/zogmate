@@ -1,8 +1,11 @@
 //! Alertes à l'écran : chaque évènement a sa bulle, en bas à droite, qui mène à
 //! ce qu'elle annonce. On choisit lesquelles dans Réglages, « Sons et alertes ».
 
+use super::profile::Card;
 use super::settings::Settings;
 use super::{Action, App, ChatTab, Page, Toast, icons};
+use eframe::egui;
+use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 use zogmate_client::sounds::Sound;
@@ -12,7 +15,7 @@ use zogmate_proto::ClientId;
 const MOST: usize = 5;
 
 /// Où mène une bulle quand on clique dessus.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Go {
     /// Un message, dans sa conversation.
     Talk(ChatTab, u64),
@@ -20,10 +23,38 @@ pub(super) enum Go {
     Screen(ClientId),
     /// Un direct sur Twitch.
     Twitch(ClientId),
+    /// La carte de quelqu'un, connecté à ce serveur.
+    Person(ClientId),
+    /// Mes amis et leurs demandes, à l'accueil.
+    Friends,
+    /// La page Sparks : gains, saison et défis.
+    Sparks,
     /// La partie du canal.
     Game,
     /// La page où se choisit un objet de cette famille.
     Item(u8),
+    /// Le tchat de mon canal.
+    Chat,
+    /// Une page des réglages.
+    Settings(usize),
+    /// Le dossier d'un fichier enregistré. Le fichier, lui, ne s'ouvre pas tout seul.
+    File(PathBuf),
+    /// Le dossier des clips.
+    Clips,
+}
+
+impl Go {
+    /// Mène quelque part sur ce serveur : plus rien à voir une fois parti.
+    pub(super) fn is_here(&self) -> bool {
+        match self {
+            Go::Talk(..) | Go::Screen(_) | Go::Twitch(_) | Go::Person(_) | Go::Game | Go::Chat => {
+                true
+            }
+            Go::Friends | Go::Sparks | Go::Item(_) | Go::Settings(_) | Go::File(_) | Go::Clips => {
+                false
+            }
+        }
+    }
 }
 
 /// Ce qui distingue une alerte d'une autre : l'évènement, et qui ou quoi. Une
@@ -188,7 +219,7 @@ impl App {
 
     /// Clic sur une bulle.
     pub(super) fn follow_alert(&mut self, go: Go) {
-        self.toasts.retain(|t| t.go != Some(go));
+        self.toasts.retain(|t| t.go.as_ref() != Some(&go));
         self.settings_open = false;
         match go {
             // Un message sans numéro ne se retrouve pas : on ouvre sa conversation.
@@ -196,12 +227,54 @@ impl App {
             Go::Talk(_, id) => self.go_to(id),
             Go::Screen(who) => self.apply(Action::Watch(who)),
             Go::Twitch(who) => self.apply(Action::WatchTwitch(who)),
+            Go::Person(who) => self.meet(who),
+            Go::Friends => {
+                self.page = Page::Home;
+                self.devices = None;
+                self.desk = None;
+                self.room = None;
+            }
+            Go::Sparks => self.apply(Action::OpenSparks),
             Go::Game => {
                 self.page = Page::Server;
                 self.open_games();
             }
             Go::Item(family) => self.open_item(family),
+            Go::Chat => {
+                if let Some(mine) = self.view.as_ref().map(|v| v.my_channel()) {
+                    self.read_channel(mine);
+                }
+            }
+            Go::Settings(page) => {
+                self.settings_open = true;
+                self.settings_tab = page;
+            }
+            Go::File(path) => {
+                let folder = path.parent().unwrap_or(&path);
+                if let Err(e) = open::that(folder) {
+                    self.toast(tf!("Impossible d'ouvrir le dossier : {}", e), true);
+                }
+            }
+            Go::Clips => self.open_clips(),
         }
+    }
+
+    /// Ouvre la carte de quelqu'un, au-dessus de sa flamme si on la voit.
+    fn meet(&mut self, who: ClientId) {
+        self.extras.drop_poke_of(who);
+        let known = self.view.as_ref().and_then(|v| v.clients.get(&who));
+        let Some((identity, name)) = known.map(|c| (c.identity.clone(), c.nickname.clone())) else {
+            return;
+        };
+        self.page = Page::Server;
+        let corner = self.ctx.screen_rect().right_bottom() - egui::vec2(330.0, 60.0);
+        let flame = self.lobby.body_of(who).filter(|_| self.lobby_open());
+        self.close_card();
+        self.show_card(Card {
+            identity,
+            name,
+            anchor: flame.unwrap_or(egui::Rect::from_min_size(corner, egui::Vec2::ZERO)),
+        });
     }
 
     /// La partie est-elle sous mes yeux ?
@@ -261,5 +334,25 @@ mod tests {
         make_room(&mut all, (Sound::Private, 4));
         let kept: Vec<_> = all.iter().filter_map(|t| t.alert).map(|k| k.1).collect();
         assert_eq!(kept, [3, 5, 6, 7]);
+    }
+
+    #[test]
+    fn leaving_a_server_keeps_what_leads_elsewhere() {
+        for go in [
+            Go::Person(1),
+            Go::Talk(ChatTab::Server, 1),
+            Go::Game,
+            Go::Chat,
+        ] {
+            assert!(go.is_here(), "{go:?}");
+        }
+        for go in [
+            Go::Sparks,
+            Go::Friends,
+            Go::File("a/b.txt".into()),
+            Go::Clips,
+        ] {
+            assert!(!go.is_here(), "{go:?}");
+        }
     }
 }

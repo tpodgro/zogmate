@@ -1,6 +1,7 @@
 //! Un droit refusé à Windows, souvent par réflexe, se rattrape ici : on dit ce
 //! que ça empêche, on ouvre le bon réglage, et tout repart dès qu'il est rendu.
 
+use super::alerts::Go;
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{bold, pal};
@@ -278,10 +279,18 @@ impl App {
                 if let Some(simple) = self.calibrating() {
                     self.open_calibration(simple);
                 } else if before == Access::Refused {
-                    self.toast(tr("Ton micro marche : on t'entend."), false);
+                    self.toast_to(
+                        tr("Ton micro marche : on t'entend."),
+                        false,
+                        Go::Settings(super::prefs::VOICE),
+                    );
                 }
             }
-            What::Camera => self.toast(tr("Ta webcam est autorisée."), false),
+            What::Camera => self.toast_to(
+                tr("Ta webcam est autorisée."),
+                false,
+                Go::Settings(super::prefs::VOICE),
+            ),
             What::Guests => self.toast(tr("Windows laisse entrer tes amis."), false),
         }
     }

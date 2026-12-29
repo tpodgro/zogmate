@@ -365,7 +365,8 @@ function toast(text, opts = {}) {
   for (const old of [...$('toasts').children]) if (old.textContent === text) old.remove();
   const t = el('div', 'toast' + (opts.error ? ' error' : opts.go ? ' go' : ''));
   swipeAway(t);
-  if (opts.go) t.onclick = () => { t.remove(); opts.go(); };
+  // Un clic mène à ce qu'elle annonce ; sinon, il la ferme.
+  t.onclick = () => { if (opts.go) opts.go(t); t.remove(); };
   t.append(icon(opts.icon || (opts.error ? 'info' : 'check'), 17), el('span', '', text));
   if (opts.detail) t.title = opts.detail; // le message technique, pour qui en a besoin
   $('toasts').append(t);
@@ -436,6 +437,15 @@ function dropAlerts(stale) { for (const t of shownAlerts()) if (stale(t.dataset)
 const dropAlert = (kind, who) => dropAlerts((d) => d.alert === kind && d.who === String(who));
 // Une alerte qui mène à un partage d'écran, s'il est encore là.
 const toShare = (id) => ({ go: () => { const u = S.clients.get(id); if (u && u.sharing && maySee(u)) watch(u.id); } });
+// Une alerte qui mène à quelqu'un : sa carte, au-dessus de sa flamme si on la voit.
+const toPerson = (id) => ({ go: (t) => {
+  const u = S.clients.get(id), spot = lobby.spots.get(id);
+  if (!u) return;
+  closeCard(); showCard(u.identity, u.nickname, spot && spot.offsetParent ? spot : t);
+} });
+const toFriends = { go: () => { if (phone()) openPeople('friends'); else { S.peopleTab = 'friends'; openPanel('members'); } } };
+// Le tchat de mon canal, et une page de mes réglages.
+const toHere = { go: () => selectTab(here()) }, toSettings = (page) => ({ go: () => openSettings(page) });
 // Une alerte qui mène à un message, tant qu'on ne l'a pas lu.
 const toMessage = (tab, id) => ({ tab, message: id, go: () => (id ? goTo(id) : selectTab(tab)) });
 
@@ -875,7 +885,7 @@ function reachesChanged(v) {
   // Un partage dont je ne vois pas l'auteur n'a que cette liste pour dire qu'il est fini.
   for (const id of [...S.wall]) if (!S.clients.has(id) && !unseenShare(id)) unwatch(id);
   if (share && (showsAll(S.me) !== was(S.me) || showsHere(S.me) !== before.narrow.includes(S.me)) && (showsAll(S.me) || showsHere(S.me))) {
-    if (share.all && showsHere(S.me)) toast(tr("Ce canal est fermé : ton partage ne se voit plus que d'ici."));
+    if (share.all && showsHere(S.me)) toast(tr("Ce canal est fermé : ton partage ne se voit plus que d'ici."), toHere);
     share.all = showsAll(S.me);
   }
   renderTree(); renderRemote(); applyVolumes();
@@ -967,7 +977,7 @@ function onControl(m) {
       if (before !== S.muzzled.has(S.me)) {
         beep(before ? 'micfreed' : 'micblocked');
         dropAlert(before ? 'micblocked' : 'micfreed', '');
-        alertOf(before ? 'micfreed' : 'micblocked', '', before ? tr('Un modérateur a débloqué ton micro.') : tr('Un modérateur a bloqué ton micro.'));
+        alertOf(before ? 'micfreed' : 'micblocked', '', before ? tr('Un modérateur a débloqué ton micro.') : tr('Un modérateur a bloqué ton micro.'), toHere);
       }
       renderTree(); renderVoiceStatus(); break;
     }
@@ -977,7 +987,7 @@ function onControl(m) {
     case 'ChannelRules': S.channelRules = new Map(v.map((r) => [r.channel, r])); renderTree(); renderInfo(); renderVoiceStatus(); break;
     case 'ChannelSilences': S.silences = new Map(v.map((x) => [x.channel, x])); renderNext(); renderTree(); renderInfo(); renderTabs(); refreshTools(); break;
     case 'Viewers': S.viewers.set(v.sharer, v.viewers); if (v.sharer === S.me) shareWatched(); renderAudience(); renderTree(); break;
-    case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(tr("Tu n'as plus accès au canal de ce partage.")); } break;
+    case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(tr("Tu n'as plus accès au canal de ce partage."), toHere); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'IdleKick': S.idleKick = v; break;
     case 'PokeLimit': {
@@ -1018,7 +1028,7 @@ function onControl(m) {
     case 'ChannelDeleted': S.channels.delete(v.id); S.activity.delete(v.id); forgetChannel(v.id); renderTree(); renderTabs(); break;
     case 'ClientJoined': {
       arrived(v.id);
-      if (v.channel === myChannel() && !isBot(v)) { beep('join'); alertOf('join', v.id, tr`${v.nickname} a rejoint le canal`); }
+      if (v.channel === myChannel() && !isBot(v)) { beep('join'); alertOf('join', v.id, tr`${v.nickname} a rejoint le canal`, toPerson(v.id)); }
       if (S.friends[v.identity]) noteFriend(v);
       resumeDm(v.id, v.identity);
       S.clients.set(v.id, v);
@@ -1071,13 +1081,13 @@ function onControl(m) {
       else if (v.channel === mine) {
         beep('join');
         const text = by === null ? tr`${c.nickname} a rejoint le canal` : by ? tr`${c.nickname} a été déplacé ici par ${by}` : tr`${c.nickname} a été déplacé ici`;
-        alertOf('join', c.id, text); sys(here(), text);
+        alertOf('join', c.id, text, toPerson(c.id)); sys(here(), text);
       }
       else if (old === mine) {
         beep('leave');
         const to = S.channels.get(v.channel)?.name || '';
         const text = by === null ? tr`${c.nickname} a quitté le canal` : by ? tr`${c.nickname} a été déplacé vers « ${to} » par ${by}` : tr`${c.nickname} a été déplacé vers « ${to} »`;
-        alertOf('leave', c.id, text); sys(here(), text);
+        alertOf('leave', c.id, text, toPerson(c.id)); sys(here(), text);
       }
       if (S.wall.includes(v.id) && !maySee(S.clients.get(v.id))) unwatch(v.id);
       renderAll(); renderVoiceStatus(); if (v.id === S.me) renderChat(); break;
@@ -1086,7 +1096,7 @@ function onControl(m) {
       if (v.client !== S.me) { S.movedBy = v; break; }
       const from = S.channels.get(v.from)?.name, to = S.channels.get(myChannel())?.name || '';
       const text = from ? tr`${v.by} t'a déplacé de « ${from} » vers « ${to} »` : tr`${v.by} t'a déplacé vers « ${to} »`;
-      sys(here(), text); toast(text); break;
+      sys(here(), text); toast(text, toHere); break;
     }
     case 'MuzzledBy': {
       const name = S.clients.get(v.client)?.nickname || '?';
@@ -1123,7 +1133,7 @@ function onControl(m) {
       if (v.id === S.me && share && share.live && old && old.sharing && !v.sharing) { stopShare(); beep('shareend'); toast(tr('Ton partage d\'écran a été arrêté par le serveur.'), { error: true }); }
       if (old && old.sharing && !v.sharing) {
         dropAlert('share', v.id);
-        if (v.channel === myChannel() && v.id !== S.me) { beep('shareend'); alertOf('shareend', v.id, tr`${v.nickname} ne partage plus son écran`); }
+        if (v.channel === myChannel() && v.id !== S.me) { beep('shareend'); alertOf('shareend', v.id, tr`${v.nickname} ne partage plus son écran`, toPerson(v.id)); }
         unwatch(v.id);
       }
       if (old && !old.sharing && v.sharing && v.channel === myChannel() && v.id !== S.me) {
@@ -1181,7 +1191,7 @@ function onControl(m) {
       S.unlocked.delete(v.channel);
       forgetChannel(v.channel);
       renderTree(); renderTabs();
-      if (name) toast(tr`« ${name} » n'est plus accessible en lecture.`);
+      if (name) toast(tr`« ${name} » n'est plus accessible en lecture.`, toHere);
       break;
     }
     case 'Found': {
@@ -1255,7 +1265,7 @@ function onControl(m) {
       if (S.protocol < 32) lobby.poke(S.me); // Un serveur plus ancien n'envoie pas `Poked`.
       if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), { voice: 1600, sound: 900, off: 0 }[noticeWay('poke')]);
       const text = tr`${c.nickname} t'a poké` + (v.message ? ` : ${v.message}` : ' !');
-      alertOf('poke', c.id, text, { long: true });
+      alertOf('poke', c.id, text, { long: true, ...toPerson(c.id) });
       sys(here(), text);
       if (!still()) { document.body.classList.remove('wizz'); void document.body.offsetWidth; document.body.classList.add('wizz'); }
       if (document.hidden) document.title = tr`${c.nickname} t'a poké`;
@@ -1274,7 +1284,7 @@ function onControl(m) {
       if (S.friendRequests.includes(c.id)) break;
       S.friendRequests.push(c.id);
       beep('request');
-      alertOf('request', c.id, tr`${c.nickname}#${tagOf(c.identity)} veut t'ajouter en ami : réponds dans l'onglet « Amis ».`);
+      alertOf('request', c.id, tr`${c.nickname}#${tagOf(c.identity)} veut t'ajouter en ami : réponds dans l'onglet « Amis ».`, toFriends);
       renderPeople();
       break;
     }
@@ -1282,8 +1292,8 @@ function onControl(m) {
       const c = S.clients.get(v.from);
       // On ignore les réponses à des demandes qu'on n'a pas envoyées.
       if (!c || !S.sentRequests.delete(v.from)) break;
-      if (v.accept) { beep('accepted'); noteFriend(c, true); alertOf('accepted', c.id, tr`${c.nickname} a accepté ta demande d'ami.`); }
-      else toast(tr`${c.nickname} a refusé ta demande d'ami.`);
+      if (v.accept) { beep('accepted'); noteFriend(c, true); alertOf('accepted', c.id, tr`${c.nickname} a accepté ta demande d'ami.`, toPerson(c.id)); }
+      else toast(tr`${c.nickname} a refusé ta demande d'ami.`, toPerson(c.id));
       renderAll();
       break;
     }
@@ -1305,13 +1315,13 @@ function askFriend(u) {
   if (S.sentRequests.has(u.id)) return;
   S.sentRequests.add(u.id);
   send({ FriendRequest: { client: u.id } });
-  toast(tr`Demande d'ami envoyée à ${u.nickname}.`);
+  toast(tr`Demande d'ami envoyée à ${u.nickname}.`, toPerson(u.id));
 }
 function answerFriend(id, accept) {
   const c = S.clients.get(id);
   S.friendRequests = S.friendRequests.filter((r) => r !== id);
   send({ FriendAnswer: { client: id, accept } });
-  if (accept && c) { noteFriend(c, true); toast(tr`${c.nickname} fait maintenant partie de tes amis.`); }
+  if (accept && c) { noteFriend(c, true); toast(tr`${c.nickname} fait maintenant partie de tes amis.`, toPerson(c.id)); }
   renderAll();
 }
 
@@ -2445,7 +2455,7 @@ function addFriendDialog() {
       if (!found.length) return refuse(tr("Personne n'a ce pseudo et ce tag sur ce serveur. Vérifie son pseudo du moment, ou demande-lui son code ami."));
       if (found.length > 1) return refuse(tr('Deux personnes ont ce pseudo et ce tag. Demande-lui son code ami, plus long.'));
       const u = found[0];
-      if (S.friends[u.identity]) { toast(tr`${u.nickname} est déjà dans tes amis.`); return; }
+      if (S.friends[u.identity]) { toast(tr`${u.nickname} est déjà dans tes amis.`, toPerson(u.id)); return; }
       askFriend(u);
     });
     return input;
@@ -2876,7 +2886,7 @@ function onChat(msg, live) {
   }
   if (key[0] === 'd') ensureDm(key);
   if (!live) return;
-  if (key === here() && !veiled(msg.id)) lobby.say(msg.from, plainText(msg.text));
+  if (key === here() && !veiled(msg.id)) lobby.say(msg.from, plainText(msg.text), toMessage(key, msg.id).go);
   const mine = msg.from === S.me;
   // Au téléphone, l'accueil cache la discussion : rien n'y est encore lu.
   const away = key !== S.tab || chatHidden();
@@ -3197,7 +3207,7 @@ function findMessage(id) {
 }
 function goTo(id) {
   const found = findMessage(id);
-  if (found) { S.highlight = id; if (S.tab !== found.key) selectTab(found.key); setNav(false); showHighlight(); return; }
+  if (found) { S.highlight = id; if (S.tab !== found.key || chatHidden()) selectTab(found.key); setNav(false); showHighlight(); return; }
   S.goto = id;
   send({ FindMessage: { id } });
 }
@@ -4911,7 +4921,7 @@ addEventListener('paste', (e) => {
   if (e.target === input && text.length + input.value.length - (input.selectionEnd - input.selectionStart) > MAX_TEXT) {
     e.preventDefault();
     uploadFile(new File([text], 'message.txt', { type: 'text/plain' }));
-    toast(tr('Texte long : envoyé comme fichier « message.txt ».'));
+    toast(tr('Texte long : envoyé comme fichier « message.txt ».'), toHere);
   } else if (e.target instanceof HTMLTextAreaElement && e.target.maxLength > 0 && isCode(text)) {
     // Du code collé devient un bloc de code, sauf si on est déjà dans un bloc.
     const area = e.target, before = area.value.slice(0, area.selectionStart), after = area.value.slice(area.selectionEnd);
@@ -5062,7 +5072,7 @@ function stepVolume(step) {
   applyVolumes();
   for (const t of document.querySelectorAll('.toast.volume')) t.remove();
   if ($('set-volume')) $('set-volume').value = S.settings.volume;
-  toast(tr`Volume général : ${S.settings.volume} %`);
+  toast(tr`Volume général : ${S.settings.volume} %`, toSettings('voice'));
   $('toasts').lastElementChild.classList.add('volume');
 }
 // Une touche ne sert qu'à une chose : elle quitte son ancien usage.
@@ -5097,7 +5107,7 @@ const sameCombo = (a, b) => comboParts(a).sort().join() === comboParts(b).sort()
 function heldByOther(combo, identity) {
   const other = combo && Object.entries(S.whisperKeys).find(([id, k]) => id !== identity && sameCombo(k.key, combo));
   if (!other) return false;
-  toast(tr`${showCombo(combo)} sert déjà à chuchoter à ${other[1].name} : choisis une autre touche, ou retire d'abord celle-ci.`, { error: true });
+  toast(tr`${showCombo(combo)} sert déjà à chuchoter à ${other[1].name} : choisis une autre touche, ou retire d'abord celle-ci.`, { error: true, ...toSettings('keys') });
   return true;
 }
 // Les personnes et leur raccourci, puis la réponse : -1 si personne n'est au bout.
@@ -5140,7 +5150,7 @@ function whisperKeyDialog(u) {
       if (usesTalkKey(input.combo)) { toast(tr('Cette touche sert déjà à parler : choisis-en une autre.'), { error: true }); return false; }
       if (heldByOther(input.combo, u.identity)) return false;
       saveWhisperKey(u.identity, input.combo, u.nickname);
-      if (input.combo) toast(tr`Maintiens ${input.value} pour chuchoter à ${u.nickname}.`);
+      if (input.combo) toast(tr`Maintiens ${input.value} pour chuchoter à ${u.nickname}.`, toPerson(u.id));
     });
     return input;
   });
@@ -5480,7 +5490,7 @@ async function chooseRoute() {
     // Les noms ne sont donnés qu'une fois le micro autorisé.
     if (!list.length && !mic && await startMic()) list = await listRoutes();
     if (list.length < 2) return toast(tr("Ce navigateur ne laisse pas choisir la sortie du son. Utilise les réglages de son du téléphone."), { long: true });
-    const go = (r) => setRoute(r).then(() => toast(tr`Son sur : ${r.kind === 'other' ? r.label : ROUTES[r.kind][1].toLowerCase()}.`), () => toast(tr('Le téléphone a refusé ce changement de sortie.'), { error: true }));
+    const go = (r) => setRoute(r).then(() => toast(tr`Son sur : ${r.kind === 'other' ? r.label : ROUTES[r.kind][1].toLowerCase()}.`, toSettings('voice')), () => toast(tr('Le téléphone a refusé ce changement de sortie.'), { error: true }));
     const pair = list.length === 2 && list.find((r) => r.kind === 'speaker') && list.find((r) => r.kind !== 'speaker');
     // Deux sorties : un appui passe de l'une à l'autre.
     if (pair) return go(route.kind === 'speaker' ? pair : list.find((r) => r.kind === 'speaker'));
@@ -5748,7 +5758,7 @@ async function openCalibration() {
       stopMic();
       if (S.ws && !(await startMic())) { S.muted = true; pushState(); }
       renderButtons();
-      toast(keep ? tr('Ton micro est réglé.') : tr('Le réglage du micro reste dans Réglages, « Voix et micro ».'));
+      toast(keep ? tr('Ton micro est réglé.') : tr('Le réglage du micro reste dans Réglages, « Voix et micro ».'), toSettings('voice'));
     };
     button(foot, tr('Annuler'), () => finish(false)); button(foot, tr('Terminer'), () => finish(true), 'primary');
     card.append(el('h2', '', tr('Régler ton micro')), el('div', 'muted', tr("Parle comme avec tes amis, aussi longtemps que tu veux. Personne ne t'entend pendant ce temps.")), hear, el('b', '', tr("Mon micro s'ouvre")), pick, scale, hint, volume, good, tip, foot);

@@ -425,7 +425,9 @@ complémentaires* puis *Exécuter quand même*.
   qu'elle annonce, et on choisit lesquelles au même endroit (aussi : arrivées, partages
   d'écran, messages des canaux). Elles s'affichent sur le bureau, en bas à droite de
   l'écran, que Zogmate soit devant ou réduit (sous Linux : seulement réduit ou en
-  arrière-plan). Pour en enlever une, fais-la glisser hors de l'écran ; ce que tu as manqué revient quand tu rouvres Zogmate.
+  arrière-plan). Les autres messages du coin mènent aussi à leur élément (gains et défis,
+  fichier enregistré, amis, réglages), et un message écrit au-dessus d'une flamme du lobby
+  s'ouvre dans le tchat. Pour en enlever une, fais-la glisser hors de l'écran ; ce que tu as manqué revient quand tu rouvres Zogmate.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour

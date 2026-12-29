@@ -856,7 +856,7 @@ function openSettings(tab) {
       const { twitch, ...profile } = d.now, channel = twitchChannel(twitch);
       if (twitch.trim() && !channel) { toast(tr("Ce n'est pas le nom d'une chaîne Twitch."), { error: true }); return; }
       if (twitch !== d.was.twitch) { store.set('twitch', channel); sendTwitch(); }
-      S.profile = { ...S.profile, set: true, ...profile, about: profile.about.trim() }; store.set('profile', S.profile); sendProfile(); d.was = mine(); d.now = mine(); toast(tr('Profil enregistré.'));
+      S.profile = { ...S.profile, set: true, ...profile, about: profile.about.trim() }; store.set('profile', S.profile); sendProfile(); d.was = mine(); d.now = mine(); toast(tr('Profil enregistré.'), toSettings('profile'));
     },
     page: (box, t) => PREF_PAGES[t](box, d),
   };

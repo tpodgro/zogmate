@@ -11,7 +11,7 @@
 //! `zogmate_server::direct` ouvre le passage à travers les box.
 
 use super::App;
-use super::alerts::Alert;
+use super::alerts::{Alert, Go};
 use super::dial::{self, Crossing, Dial};
 use super::i18n::tr;
 use super::icons;
@@ -452,7 +452,7 @@ impl App {
         if self.waiting_alone() && self.calls.dials.is_empty() {
             self.leave_server();
         }
-        self.toast(tf!("{} a refusé l'appel.", dial.name), false);
+        self.toast_to(tf!("{} a refusé l'appel.", dial.name), false, Go::Friends);
     }
 
     /// Porte à un ami la fin d'un appel : raccroché, ou refusé.
@@ -489,7 +489,7 @@ impl App {
             let Some(e) = error else {
                 self.calls.dials[i].rung = Some(Instant::now());
                 let name = self.calls.dials[i].name.clone();
-                self.toast(tf!("Ça sonne chez {}…", name), false);
+                self.toast_to(tf!("Ça sonne chez {}…", name), false, Go::Friends);
                 continue;
             };
             tracing::info!("appel non abouti : {e}");
@@ -525,7 +525,7 @@ impl App {
                     self.stop_ringing(&dial.identity);
                 }
             } else if dial.rung.is_some_and(|t| t.elapsed() > RING_TIME) {
-                self.toast(tf!("{} ne répond pas.", dial.name), false);
+                self.toast_to(tf!("{} ne répond pas.", dial.name), false, Go::Friends);
             } else {
                 self.calls.dials.push(dial);
             }
@@ -538,13 +538,12 @@ impl App {
             }
         }
         for name in slow {
-            self.toast(
+            self.toast_to(
                 tf!(
                     "Une box bloque l'appel avec {}. Zogmate ouvre un passage, cela peut prendre 45 secondes…",
                     name
                 ),
-                false,
-            );
+                false, Go::Friends);
         }
     }
 
@@ -555,7 +554,7 @@ impl App {
         };
         self.controls.play(Sound::Missed);
         let text = tf!("Appel manqué de {}.", inc.name);
-        self.alert(Alert::new(Sound::Missed, 0u64, text));
+        self.alert(Alert::new(Sound::Missed, 0u64, text).to(Go::Friends));
     }
 
     /// Un ami appelle.
@@ -744,7 +743,11 @@ impl App {
             }
             if accepted {
                 self.controls.play(Sound::Accepted);
-                self.toast(tf!("{} a accepté ta demande d'ami.", name), false);
+                self.toast_to(
+                    tf!("{} a accepté ta demande d'ami.", name),
+                    false,
+                    Go::Friends,
+                );
             }
             return;
         }
@@ -770,7 +773,7 @@ impl App {
         }
         self.controls.play(Sound::Request);
         let text = tf!("{} veut t'ajouter en ami.", name);
-        self.alert(Alert::new(Sound::Request, 0u64, text));
+        self.alert(Alert::new(Sound::Request, 0u64, text).to(Go::Friends));
         self.settings.asks.push(super::settings::FriendAsk {
             identity,
             name,
@@ -799,9 +802,10 @@ impl App {
             self.settings.save();
             return;
         }
-        self.toast(
+        self.toast_to(
             tf!("{} fait maintenant partie de tes amis.", ask.name),
             false,
+            Go::Friends,
         );
         self.calls.tried.remove(&ask.identity);
         self.settings.friends.push(super::settings::Friend {
@@ -841,7 +845,7 @@ impl App {
                 self.toast(text, false);
             }
             None => {
-                self.toast(in_waiting(&code.name), false);
+                self.toast_to(in_waiting(&code.name), false, Go::Friends);
                 self.settings.asks.retain(|a| a.identity != code.identity);
                 self.settings.friends.push(super::settings::Friend {
                     identity: code.identity,
@@ -879,12 +883,13 @@ impl App {
             self.toast(text, false);
         } else {
             let invite = super::settings::Invite { code, name };
-            self.toast(
+            self.toast_to(
                 tf!(
                     "On cherche {}. Ta demande part dès que son application est ouverte.",
                     invite.label()
                 ),
                 false,
+                Go::Friends,
             );
             if !self.settings.invites.iter().any(|i| i.code == invite.code) {
                 self.settings.invites.push(invite);
@@ -957,7 +962,7 @@ impl App {
                     if let Some(name) = friend.map(|f| f.name.clone())
                         && self.calls.fresh.remove(&identity)
                     {
-                        self.toast(tf!("Demande d'ami envoyée à {}.", name), false);
+                        self.toast_to(tf!("Demande d'ami envoyée à {}.", name), false, Go::Friends);
                     }
                 }
                 courier::Event::Got(l) => {
@@ -1016,7 +1021,11 @@ impl App {
                 let (name, waiting) = (f.name.clone(), f.waiting);
                 self.settings.save();
                 if waiting {
-                    self.toast(tf!("Ta demande d'ami est arrivée chez {}.", name), false);
+                    self.toast_to(
+                        tf!("Ta demande d'ami est arrivée chez {}.", name),
+                        false,
+                        Go::Friends,
+                    );
                 }
             }
         }
@@ -1160,13 +1169,14 @@ impl App {
                 self.settings.save();
             }
             self.await_friends();
-            self.toast(
+            self.toast_to(
                 tf!(
                     "Tu pourras appeler {} dès que son application aura répondu à ta demande \
                      d'ami.",
                     friend.name
                 ),
                 false,
+                Go::Friends,
             );
             return;
         }
@@ -1191,12 +1201,16 @@ impl App {
             return;
         }
         if self.calls.dials.iter().any(|d| d.identity == identity) {
-            self.toast(tf!("Appel de {}…", friend.name), false);
+            self.toast_to(tf!("Appel de {}…", friend.name), false, Go::Friends);
             return;
         }
         let Some(local) = self.calls.local_address() else {
             let (_, status) = self.calls.status();
-            self.toast(tf!("Appels directs indisponibles. {}", status), true);
+            self.toast_to(
+                tf!("Appels directs indisponibles. {}", status),
+                true,
+                Go::Settings(super::prefs::CONTACTS),
+            );
             return;
         };
         if self.in_call() {
@@ -1213,7 +1227,11 @@ impl App {
                     identity: friend.identity.clone(),
                 });
             }
-            self.toast(tf!("Invitation envoyée à {}…", friend.name), false);
+            self.toast_to(
+                tf!("Invitation envoyée à {}…", friend.name),
+                false,
+                Go::Friends,
+            );
             self.ring_friend(ctx, identity, foreign.then_some(address));
             return;
         }
@@ -1221,7 +1239,7 @@ impl App {
         self.form_server = local;
         self.form_password.clear();
         self.connect(ctx);
-        self.toast(tf!("Appel de {}…", friend.name), false);
+        self.toast_to(tf!("Appel de {}…", friend.name), false, Go::Friends);
         self.ring_friend(ctx, identity, None);
     }
 
