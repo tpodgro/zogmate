@@ -394,6 +394,9 @@ pub enum Act {
     Pause(bool),
     /// Ma voix dans ce vote.
     Ballot(bool),
+    // ---- Protocole 44 ----
+    /// Je m'assois avec les spectateurs, ou je me lève (`false`).
+    Watch(bool),
 }
 
 /// Une partie en cours sur le serveur, telle que tout le monde la voit.
