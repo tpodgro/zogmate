@@ -36,6 +36,8 @@ mod cheers;
 mod chores;
 #[path = "gui/clips.rs"]
 mod clips;
+#[path = "gui/consent.rs"]
+mod consent;
 #[path = "gui/copy.rs"]
 mod copy;
 #[path = "gui/cues.rs"]
@@ -869,6 +871,8 @@ struct App {
     wordmark: Option<(bool, egui::TextureHandle)>,
     /// L'aide pour ouvrir ce port sur la box est à l'écran.
     port_help: Option<u16>,
+    /// Ce que Windows permet à Zogmate.
+    consent: consent::Consent,
     presence: home::Presence,
     trial: Option<trial::Trial>,
     /// La visite guidée en cours.
@@ -1048,6 +1052,7 @@ impl App {
             desk_tab: 0,
             wordmark: None,
             port_help: None,
+            consent: Default::default(),
             presence: Default::default(),
             trial: None,
             tour: None,
@@ -1305,7 +1310,9 @@ impl App {
             Event::Server(msg) => self.handle_server(msg),
             Event::AudioError(e) => {
                 tracing::warn!("audio indisponible : {e}");
-                self.toast(tf!("Audio indisponible : {}", e), true)
+                if !self.mic_held_back() {
+                    self.toast(tf!("Audio indisponible : {}", e), true)
+                }
             }
             Event::Transfer {
                 id,
@@ -1420,6 +1427,9 @@ impl App {
                 self.stage.unshare();
                 if let Some(e) = error {
                     tracing::warn!("partage arrêté : {e}");
+                    if e.contains(zogmate_client::camera::REFUSED) {
+                        self.consent.card = Some(zogmate_client::access::What::Camera);
+                    }
                     let e = te(&e);
                     self.controls.play(Sound::ShareStop);
                     self.toast(tf!("Partage d'écran arrêté : {}", e), true);
@@ -1452,6 +1462,9 @@ impl App {
                 tracing::warn!("webcam du partage : {e}");
                 if let Some(s) = &mut self.stage.sharing {
                     s.camera = None;
+                }
+                if e.contains(zogmate_client::camera::REFUSED) {
+                    self.consent.card = Some(zogmate_client::access::What::Camera);
                 }
                 self.toast(tf!("Le partage continue sans la webcam : {}", te(&e)), true);
             }
@@ -2917,6 +2930,7 @@ impl eframe::App for App {
         }
         self.trial_tick(ctx);
         self.host_tick(ctx);
+        self.consent_tick(ctx);
         self.calls_tick(ctx);
         self.extras_tick(ctx);
         self.timer_tick(ctx);
@@ -2975,6 +2989,7 @@ impl eframe::App for App {
         self.ui_call_banner(ctx);
         self.ui_calibration(ctx);
         self.ui_port_help(ctx);
+        self.ui_consent(ctx);
         self.ui_tour(ctx);
         self.ui_thanks(ctx);
         self.close_tick(ctx);
@@ -3340,6 +3355,7 @@ impl App {
                 egui::Frame::new().inner_margin(pad).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     self.ui_trial_banner(ui);
+                    self.ui_consent_banner(ui);
                     self.ui_game_banner(ui);
                     self.ui_share_offers(ui);
                     self.ui_share_preview(ui);
@@ -4638,6 +4654,7 @@ impl App {
             Action::ToggleMute => {
                 self.controls.toggle_muted();
                 self.sync_state();
+                self.mic_wanted();
             }
             Action::ToggleDeaf => {
                 self.controls.toggle_deafened();

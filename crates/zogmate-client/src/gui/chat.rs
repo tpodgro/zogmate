@@ -2111,7 +2111,11 @@ impl App {
         if let Some(path) = send_gif {
             self.send_files(vec![path]);
         }
-        if fix_access && let Some(i) = self.view.as_ref().and_then(|v| self.hosted_at(&v.address)) {
+        if fix_access && access == super::welcome::Access::Firewall {
+            self.consent.card = Some(zogmate_client::access::What::Guests);
+        } else if fix_access
+            && let Some(i) = self.view.as_ref().and_then(|v| self.hosted_at(&v.address))
+        {
             self.show_hosting(i);
         }
         if invite {

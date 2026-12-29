@@ -12,6 +12,7 @@ use eframe::egui::{self, RichText};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use zogmate_client::access::{self, Access as Granted, What};
 use zogmate_client::net;
 
 /// Où l'on télécharge Zogmate.
@@ -204,6 +205,8 @@ pub(super) enum Access {
     Shared,
     /// Le port n'a pas été ouvert sur la box.
     Closed,
+    /// Le pare-feu de Windows refuse ceux qui viennent.
+    Firewall,
 }
 
 impl Access {
@@ -217,6 +220,11 @@ impl Access {
         }
     }
 
+    /// Un refus du pare-feu passe avant ce que fait la box : rien n'entre.
+    fn through(self, blocked: bool) -> Self {
+        if blocked { Self::Firewall } else { self }
+    }
+
     /// Ce qu'il faut savoir avant d'envoyer l'invitation.
     pub fn warning(self) -> Option<&'static str> {
         match self {
@@ -226,6 +234,9 @@ impl Access {
             )),
             Self::Closed => Some(tr(
                 "Ta box n'a pas ouvert l'accès à ton serveur : tes amis risquent de ne pas pouvoir entrer.",
+            )),
+            Self::Firewall => Some(tr(
+                "Le pare-feu de Windows bloque ton serveur : tes amis ne peuvent pas entrer.",
             )),
         }
     }
@@ -584,6 +595,14 @@ impl App {
                 form::group(ui, "", |ui| host_options(ui, cfg));
             },
         );
+        if access::asks() {
+            form::note(
+                ui,
+                tr(
+                    "Si Windows demande d'autoriser Zogmate sur le réseau, clique sur « Autoriser ». Sinon, tes amis ne pourront pas entrer.",
+                ),
+            );
+        }
         let ok = !self.hostings[i].cfg.name.trim().is_empty();
         let mut light = enter && ok;
         form::ending(ui, |ui| {
@@ -624,9 +643,10 @@ impl App {
         let access = run.as_ref().map_or(Access::Unknown, |run| {
             let reach = run.reach.lock().ok();
             let reach = reach.and_then(|r| r.as_ref().map(Access::of));
-            reach.unwrap_or(Access::Unknown)
+            let firewall = self.consent.guests == Granted::Refused;
+            reach.unwrap_or(Access::Unknown).through(firewall)
         });
-        let refused = matches!(access, Access::Shared | Access::Closed);
+        let refused = access.warning().is_some();
         let size = if refused { 110.0 } else { 150.0 };
         let fire = match (&state, access) {
             (HostState::Failed(_), _) => 0.0,
@@ -664,7 +684,12 @@ impl App {
             }
             return false;
         }
-        let (title, hint) = if refused {
+        let (title, hint) = if access == Access::Firewall {
+            (
+                tr("Presque prêt"),
+                tr("Ton serveur marche, mais seulement sur ce PC."),
+            )
+        } else if refused {
             (
                 tr("Presque prêt"),
                 tr("Ton serveur marche, mais seulement chez toi."),
@@ -684,6 +709,7 @@ impl App {
             Access::Unknown => (Done::Now, tr("On demande à ta box d'ouvrir le port.")),
             Access::Shared => (Done::Failed, Access::Shared.warning().unwrap_or_default()),
             Access::Closed => (Done::Failed, shut.as_str()),
+            Access::Firewall => (Done::Failed, access.warning().unwrap_or_default()),
         };
         let ready = run.as_ref().is_some_and(|run| run_address(run).is_some());
         let done = |on: bool| if on { Done::Yes } else { Done::Now };
@@ -707,7 +733,9 @@ impl App {
                 enter = Btn::main(tr("Entrer dans le lobby")).enabled(up).show(ui);
             }
         });
-        if help {
+        if help && access == Access::Firewall {
+            self.consent.card = Some(What::Guests);
+        } else if help {
             self.port_help = Some(port);
         }
         ui.ctx().request_repaint_after(Duration::from_millis(300));
@@ -738,24 +766,7 @@ impl App {
                     tf!("Sinon, cherche « redirection de port » ou « NAT ». Ajoute une ligne : protocole UDP et TCP, port {}, vers {}.", port, ip),
                     tr("Si ta box dit que ton adresse est partagée, demande une « IP fixe » à ton opérateur.").to_string(),
                 ];
-                for (n, text) in steps.iter().enumerate() {
-                    ui.horizontal_top(|ui| {
-                        let size = egui::Vec2::splat(28.0);
-                        let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                        ui.painter().circle_filled(at.center(), 13.0, pal().raised);
-                        ui.painter().text(
-                            at.center(),
-                            egui::Align2::CENTER_CENTER,
-                            n + 1,
-                            theme::bold_font(14.0),
-                            pal().strong,
-                        );
-                        ui.vertical(|ui| {
-                            ui.add_space(4.0);
-                            ui.add(egui::Label::new(text.as_str()).wrap());
-                        });
-                    });
-                }
+                form::steps(ui, &steps);
                 form::ending(ui, |ui| {
                     close = Btn::main(tr("C'est noté")).show(ui);
                     copy = Btn::quiet(tr("Copier le numéro du port")).show(ui);
@@ -827,6 +838,7 @@ impl App {
             .ok()
             .and_then(|r| r.as_ref().map(Access::of))
             .unwrap_or(Access::Unknown)
+            .through(self.consent.guests == Granted::Refused)
     }
 
     /// Copie l'invitation, et dit quoi en faire.
@@ -836,7 +848,7 @@ impl App {
         };
         ctx.copy_text(text);
         // Quelqu'un est déjà venu : la porte est ouverte, quoi qu'en dise la box.
-        if self.guests() == 0 && matches!(self.access(), Access::Shared | Access::Closed) {
+        if self.guests() == 0 && self.access().warning().is_some() {
             self.toast(
                 tr("Invitation copiée, mais tes amis risquent de ne pas pouvoir entrer depuis Internet."),
                 true,
