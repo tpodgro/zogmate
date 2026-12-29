@@ -667,6 +667,28 @@ fn share_sound_and_several_streams() {
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(carol.controls.rx_packets.load(Ordering::Relaxed), before);
     assert!(carol.screens.lock().unwrap()[&bob_id].version > bob_version);
+
+    // Bob ajoute le son en cours de route : Carol l'entend, sans fin de partage.
+    bob.send(Command::ChangeShare(ShareOptions {
+        source: Source::Pattern,
+        audio: true,
+        max_height: 0,
+        fps: 20,
+        ..Default::default()
+    }));
+    wait(&bob, "son ajouté", |ev| match ev {
+        Event::ShareChanged(Source::Pattern) => Some(()),
+        Event::ShareStopped { error, .. } => panic!("partage coupé : {error:?}"),
+        _ => None,
+    });
+    let start = Instant::now();
+    while !(carol.controls.share_sound.lock().unwrap()).contains(&bob_id) {
+        assert!(
+            start.elapsed() < Duration::from_secs(8),
+            "toujours sans son"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]

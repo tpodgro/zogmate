@@ -145,7 +145,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Partage d'écran** : en vidéo H.264, avec le son en stéréo. Choisis un écran ou
   une seule application, avec un aperçu de chacun. Le son suit ce choix : tout le
   son du PC pour un écran, celui de l'application ou de tout le PC pour une
-  application (Windows). Tu es prévenu si aucun son n'est capté. Ceux qui
+  application (Windows). Tu es prévenu si aucun son n'est capté, ou si tu partages
+  sans le son, qui s'ajoute alors d'un clic. Ceux qui
   regardent d'un autre canal entendent aussi les voix du tien, sauf si tu le
   coupes, et les personnes de ton canal en sont prévenues. Le crayon sur ton aperçu change d'écran ou de fenêtre sans couper le partage.
 - **Zapper d'un stream à l'autre** : dès que deux personnes partagent, elles
