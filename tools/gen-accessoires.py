@@ -206,6 +206,39 @@ def arm(color, width=9, y=232):
     return line(color, width, f"M 90 {y} L 63 {y-8}", "m")
 
 
+def lisse(d, n=3):
+    """Les mêmes courbes, coupées en `n` : un grand arrondi reste rond une fois tracé."""
+    d = path(d) if isinstance(d, str) else d
+    out = list(d[:2])
+    for i in range(2, len(d), 6):
+        a, (b, c, e) = tuple(out[-2:]), zip(d[i:i + 6:2], d[i + 1:i + 6:2])
+        for k in range(n, 0, -1):
+            m = lambda u, v: (u[0] + (v[0] - u[0]) / k, u[1] + (v[1] - u[1]) / k)
+            ab, bc, ce = m(a, b), m(b, c), m(c, e)
+            abc, bce = m(ab, bc), m(bc, ce)
+            a = m(abc, bce)
+            out += [*ab, *abc, *a]
+            b, c = bce, ce
+    return out
+
+
+def couture(d, color, n, flags="", width=2.6):
+    """Une piqûre : `n` points réguliers le long de la courbe."""
+    d = lisse(d, 12)
+    p = list(zip(d[0::6], d[1::6]))
+    long = [0]
+    for a, b in zip(p, p[1:]):
+        long.append(long[-1] + math.dist(a, b))
+
+    def ici(v):
+        i = next(i for i in range(1, len(long)) if long[i] >= v - 1e-6)
+        k = (v - long[i - 1]) / (long[i] - long[i - 1])
+        return tuple(p[i - 1][q] + (p[i][q] - p[i - 1][q]) * k for q in (0, 1))
+    pas = long[-1] / (n - 0.4)
+    points = [(ici(i * pas), ici(i * pas + pas * 0.6)) for i in range(n)]
+    return [line(color, width, f"M {a[0]:.1f} {a[1]:.1f} L {b[0]:.1f} {b[1]:.1f}", flags) for a, b in points]
+
+
 def verres(forme, sombre, couleur, clair, metal=False):
     """Une monture à verres transparents : `forme` est le verre de gauche."""
     w = 8 if metal else 13
@@ -218,7 +251,7 @@ def verres(forme, sombre, couleur, clair, metal=False):
         pont += [line(couleur, 5, "M 178 214 Q 200 208 222 214"), fill("#fff6ea", oval(190, 256, 4, 8, 14), "m", 0.85)]
     return [
         fill("#eaf6ff", forme, "mv", 0.2), line(sombre, w, f"M {bord} {y} L 60 {y - 9}", "m"), line(clair, w * 0.34, f"M {bord - 3} {y - 2.5} L 63 {y - 10}", "m"), *pont,
-        line(sombre, w, forme, "mvo"), line(couleur, w * 0.66, move(forme, 0, (0, 0), (-0.6, -0.8)), "mvo"),
+        line(sombre, w, lisse(forme), "mvo"), line(couleur, w * 0.66, move(lisse(forme), 0, (0, 0), (-0.6, -0.8)), "mvo"),
         line(clair, w * 0.24, [v - (1.6 if metal else 2.6) for v in forme[:len(forme) // 2 // 6 * 6 + 2]], "mv"),
         *vit((138, 246), fill(WHITE, "M 112 222 L 128 218 L 106 262 C 103 248 104 232 112 222 Z", "v", 0.6), fill(WHITE, "M 236 222 L 252 218 L 230 262 C 227 248 228 232 236 222 Z", "", 0.6), fill(WHITE, "M 137 217 L 143 216 L 121 264 L 116 262 Z", "v", 0.45), fill(WHITE, "M 261 217 L 267 216 L 245 264 L 240 262 Z", "", 0.45), dx=6, vite=1.1),
         eclat(174, 214, 21, "v"), eclat(298, 214, 21),
@@ -229,6 +262,88 @@ def verres(forme, sombre, couleur, clair, metal=False):
 MONTURES = {"marron": ("#4a2614", "#7d4524", "#c98a56", False), "beige": ("#b08d62", "#e6cda4", "#fff4dc", False), "noir": ("#101116", "#24262f", "#6c7183", False),
             "argenté": ("#7e8799", "#c9d0de", "#ffffff", True), "doré": ("#a8690f", "#ffc94a", "#fff0b8", True)}
 ROND, RECTANGLE = oval(138, 246, 51), box(83, 208, 107, 76, 17)
+
+
+def ruban(forme, t0, t1, a, b, n=9, vague=0.0, phase=0.0, rond=True, biais=0.0):
+    """Un morceau de monture : il suit le bord du verre de `t0` à `t1` (le tour vaut 1),
+    entre les écarts `a` et `b` à ce bord ; `vague` le rend irrégulier,
+    `biais` le penche."""
+    d = lisse(forme, 6)
+    p = list(zip(d[0::6], d[1::6]))
+    long = [0]
+    for u, v in zip(p, p[1:]):
+        long.append(long[-1] + math.dist(u, v))
+
+    def ici(t):
+        t = t % 1 * long[-1]
+        i = next(i for i in range(1, len(long)) if long[i] >= t)
+        k = (t - long[i - 1]) / ((long[i] - long[i - 1]) or 1)
+        (x, y), (z, w) = p[i - 1], p[i]
+        far = math.dist(p[i - 1], p[i]) or 1
+        return x + (z - x) * k, y + (w - y) * k, (w - y) / far, (x - z) / far
+    dehors, dedans = [], []
+    for i in range(n + 1):
+        k = i / n
+        x, y, nx, ny = ici(t0 + (t1 - t0) * k)
+        plein = min(1, math.sin(k * math.pi) * 1.7) if rond else 1
+        q = (a + b) / 2
+        e = (b - a) / 2 * plein * (1 - vague * (0.5 + 0.5 * math.sin(k * 9 + phase)))
+        e2 = (b - a) / 2 * plein * (1 - vague * (0.5 + 0.5 * math.cos(k * 8 + phase * 1.7)))
+        dehors.append((x + nx * (q + e), y + ny * (q + e)))
+        x, y, nx, ny = ici(t0 + (t1 - t0) * k + biais)
+        dedans.append((x + nx * (q - e2), y + ny * (q - e2)))
+    return "M " + " L ".join(f"{x:.1f} {y:.1f}" for x, y in dehors + dedans[::-1]) + " Z"
+
+
+def monture(forme, fond, sombre, clair, *motif, brille=False):
+    """Des verres transparents dans une monture à texture. `motif` : des couches (couleur,
+    début, fin, écart, écart, options de `ruban`, drapeaux) posées sur son pourtour."""
+    w, y = 14, 230
+    bord, nez = min(forme[0::2]) + (1 if forme is RECTANGLE else 3), max(forme[0::2]) - (0 if forme is RECTANGLE else 2)
+    branche = lambda k: f"M {bord} {y} L {bord + (60 - bord) * k:.1f} {y - 9 * k:.1f}"
+    return [
+        fill("#eaf6ff", forme, "mv", 0.2), line(sombre, w, branche(1), "m"), line(fond, w * 0.62, branche(1), "m"), line(motif[0][0], w * 0.5, f"M {bord - 9} {y - 3.4} L {bord - 15} {y - 5.4}", "m"),
+        line(sombre, w, f"M {nez} {y} Q 200 {y - 12} {400 - nez} {y}"), line(fond, w * 0.62, f"M {nez + 1} {y} Q 200 {y - 12} {399 - nez} {y}"), line(clair, 2.6, f"M {nez + 2} {y - 3} Q 200 {y - 14} {398 - nez} {y - 3}"),
+        line(sombre, w, lisse(forme), "mvo"), line(fond, w - 4, lisse(forme), "mvo"),
+        *[fill(c, ruban(forme, t0, t1, a, b, **o), "mv" + f) for c, t0, t1, a, b, o, f in motif],
+        *([] if brille else [fill(clair, ruban(forme, t, t + 0.17, 1.2, 3.6), "mv", 0.75) for t in (0.52, 0.72)]),
+        *vit((138, 246), fill(WHITE, "M 112 222 L 128 218 L 106 262 C 103 248 104 232 112 222 Z", "v", 0.6), fill(WHITE, "M 236 222 L 252 218 L 230 262 C 227 248 228 232 236 222 Z", "", 0.6), fill(WHITE, "M 137 217 L 143 216 L 121 264 L 116 262 Z", "v", 0.45), fill(WHITE, "M 261 217 L 267 216 L 245 264 L 240 262 Z", "", 0.45), dx=6, vite=1.1),
+        eclat(178, 208, 25 if brille else 20, "v"), eclat(302, 208, 25 if brille else 20), *([eclat(98, 284, 18, "v"), eclat(222, 284, 18)] if brille else []),
+    ]
+
+
+def poli(nuit, ombre_, jour, blanc):
+    """Un métal poli : du sombre au blanc, les reflets se suivent en biais, les blancs scintillent."""
+    droit = dict(rond=False, biais=0.022)
+    out = []
+    for t, k in ((0.03, 1), (0.2, 0.7), (0.36, 1.1), (0.55, 0.8), (0.7, 1.1), (0.88, 0.8)):
+        out += [(ombre_, t - 0.03 * k, t + 0.035 * k, -5, 5, dict(droit, n=4), ""), (nuit, t - 0.012 * k, t + 0.014 * k, -5, 5, dict(droit, n=3), "")]
+        out += [(jour, t + 0.055 * k, t + 0.115 * k, -5, 5, dict(droit, n=5), ""), (blanc, t + 0.068 * k, t + 0.1 * k, -5, 5, dict(droit, n=4), "c" if k < 1 else "")]
+    return out
+
+
+def taches(n, couleurs, large=0.055, vague=0.55):
+    """Des taches irrégulières tout autour, chacune avec son cœur plus clair."""
+    out = []
+    for i in range(n):
+        t, l = (i + 0.35 * math.sin(i * 2.7)) / n, large * (1 + 0.35 * math.sin(i * 1.9))
+        for k, c in enumerate(couleurs):
+            z = 1 - 0.42 * k
+            out.append((c, t - l * z, t + l * z, -5.2 * z + 1.4 * math.sin(i * 2.1), 5.2 * z + 1.4 * math.sin(i * 2.1), dict(vague=vague, phase=i * 1.3, n=max(4, round(large * 130))), ""))
+    # Rien ne sort de la monture.
+    return [(c, a, b, max(-5, u), min(5, v), o, f) for c, a, b, u, v, o, f in out]
+
+
+TEXTURES = {
+    "argent brillant": ("#c6ceda", "#5c6475", WHITE, *poli("#6f7a90", "#9aa4b8", "#e6ebf4", WHITE)),
+    "or brillant": ("#ffc53a", "#8f5608", "#fff6cf", *poli("#b8720c", "#e09a1c", "#ffe187", "#fffbe6")),
+    "or rose": ("#f2a48e", "#9a4a44", "#fff0ea", *poli("#b9625a", "#d98274", "#ffcdbd", "#fff4ef")),
+    "écaille de tortue": ("#5a2a12", "#2e1409", "#ffdca0", *taches(11, ("#b5651f", "#eda54a"))),
+    "en bois": ("#b87a42", "#6b3f1d", "#ffe0b0", *[("#8a5428", t, t + l, a, a + 1.5, {}, "") for t, l, a in ((0, 0.2, -3), (0.1, 0.16, 1.6), (0.24, 0.2, -1), (0.33, 0.15, 3), (0.46, 0.18, -3.6), (0.52, 0.2, 0.6), (0.68, 0.17, -2), (0.74, 0.19, 2.6), (0.88, 0.14, -0.4))], *[("#7a4620", t, t + 0.03, -2.2, 2.2, {}, "") for t in (0.21, 0.63, 0.93)]),
+    "en marbre": ("#f4f5f8", "#a3a9b8", WHITE, *[(c, t, t + l, a, b, dict(vague=0.5, phase=t * 20), "") for c, t, l, a, b in (("#b4bac9", 0.02, 0.1, -5, 1), ("#6d7588", 0.05, 0.07, -3, -1), ("#b4bac9", 0.2, 0.09, -1, 5), ("#6d7588", 0.24, 0.08, 1, 3), ("#b4bac9", 0.4, 0.12, -4, 3), ("#6d7588", 0.43, 0.09, -1, 0.8), ("#b4bac9", 0.6, 0.08, -5, 0), ("#d9a03a", 0.66, 0.1, 0, 1.8), ("#b4bac9", 0.8, 0.1, -2, 5), ("#6d7588", 0.84, 0.08, 0, 1.8), ("#d9a03a", 0.31, 0.07, -3, -1.4))]),
+    "léopard": ("#eab25c", "#7a4a18", "#fff0c4", *taches(15, ("#3a2010", "#b5702a"), 0.021, 0.3)),
+    "en nacre": ("#f7eef6", "#b9a9c9", WHITE, *[(c, i / 10, i / 10 + 0.11, -4.8, 4.8, {}, "c" if i % 3 == 1 else "") for i, c in enumerate(("#ffd0e6", "#d9ccff", "#c4ecff", "#d0ffe6", "#fff0c4") * 2)]),
+}
 
 
 SUN = "M 82 214 C 82 208 86 206 92 206 L 178 208 C 188 208 192 212 191 220 C 189 266 172 292 138 292 C 102 292 84 262 82 214 Z"
@@ -562,6 +677,7 @@ LUNETTES = [
     ]),
     *[(f"Rondes {nom}", verres(ROND, *MONTURES[cle])) for nom, cle in (("marron", "marron"), ("beiges", "beige"), ("noires", "noir"), ("argentées", "argenté"), ("dorées", "doré"))],
     *[(f"Rectangles {nom}", verres(RECTANGLE, *MONTURES[cle])) for nom, cle in (("marron", "marron"), ("beiges", "beige"), ("noirs", "noir"), ("argentés", "argenté"), ("dorés", "doré"))],
+    *[(f"{famille} {nom}", monture(forme, *texture, brille="brillant" in nom or nom == "or rose")) for famille, forme in (("Rondes", ROND), ("Rectangles", RECTANGLE)) for nom, texture in TEXTURES.items()],
 ]
 
 # --- Sur la tête : posé vers y = 170 ----------------------------------------------------------
@@ -574,39 +690,6 @@ def devant(*layers):
 def depasse(*layers):
     """Sur le devant, mais plus haut que le corps : de dos, on le voit dépasser."""
     return devant(*layers) + [[f + "bq", *reste] for f, *reste in layers]
-
-
-def lisse(d, n=3):
-    """Les mêmes courbes, coupées en `n` : un grand arrondi reste rond une fois tracé."""
-    d = path(d) if isinstance(d, str) else d
-    out = list(d[:2])
-    for i in range(2, len(d), 6):
-        a, (b, c, e) = tuple(out[-2:]), zip(d[i:i + 6:2], d[i + 1:i + 6:2])
-        for k in range(n, 0, -1):
-            m = lambda u, v: (u[0] + (v[0] - u[0]) / k, u[1] + (v[1] - u[1]) / k)
-            ab, bc, ce = m(a, b), m(b, c), m(c, e)
-            abc, bce = m(ab, bc), m(bc, ce)
-            a = m(abc, bce)
-            out += [*ab, *abc, *a]
-            b, c = bce, ce
-    return out
-
-
-def couture(d, color, n, flags="", width=2.6):
-    """Une piqûre : `n` points réguliers le long de la courbe."""
-    d = lisse(d, 12)
-    p = list(zip(d[0::6], d[1::6]))
-    long = [0]
-    for a, b in zip(p, p[1:]):
-        long.append(long[-1] + math.dist(a, b))
-
-    def ici(v):
-        i = next(i for i in range(1, len(long)) if long[i] >= v - 1e-6)
-        k = (v - long[i - 1]) / (long[i] - long[i - 1])
-        return tuple(p[i - 1][q] + (p[i][q] - p[i - 1][q]) * k for q in (0, 1))
-    pas = long[-1] / (n - 0.4)
-    points = [(ici(i * pas), ici(i * pas + pas * 0.6)) for i in range(n)]
-    return [line(color, width, f"M {a[0]:.1f} {a[1]:.1f} L {b[0]:.1f} {b[1]:.1f}", flags) for a, b in points]
 
 
 def ombre(y):
@@ -1088,17 +1171,19 @@ def raie(y, h, pente=-0.34):
 def cravate(fond, sombre, clair, *motif, noeud=(), brille=False):
     """Une cravate, sans col. `motif` va sur le pan, `noeud` sur le nœud."""
     pan = "M 188 354 L 212 354 L 231 406 L 200 430 L 169 406 Z"
-    return devant(
+    couches = devant(
         *vit((200, 346), fill(sombre, pan, "s"), fill(fond, "M 190 354 L 210 354 L 227 405 L 200 425 L 173 405 Z", "s"),
              *[[*one[:5]] if "s" in one[0] else ["s" + one[0], *one[1:5]] for one in motif],
              fill(clair, "M 190 354 L 195 354 L 181 406 L 173 404 Z", "s", 0.5), fill("#1a0a10", "M 188 354 L 212 354 L 214.5 361 C 206 365 194 365 185.5 361 Z", "s", 0.24),
              *([fill(WHITE, raie(377, 8), "slc", 0.75)] if brille else []), tourne=6, vite=2),
         fill(sombre, "M 179 333 C 190 329 210 329 221 333 L 213 357 C 206 360 194 360 187 357 Z", "s"), fill(fond, "M 182 335 C 192 331 208 331 218 335 L 211 354 C 205 357 195 357 189 354 Z", "s"), *[["s" + one[0], *one[1:]] for one in noeud],
         fill(clair, "M 185 336 L 191 334 L 194 354 L 190 353 Z", "s", 0.5))
+    # Elle pend sous le menton : le haut du nœud passe derrière la flamme, qui le tient.
+    pose = lambda d: move(d, 0, (200, 333), (0, 28), 0.87)
+    return [["b" + f, c, a, w, pose(d), *[[*pose(vie[0][:2]), *vie[0][2:]] for _ in vie]] for f, c, a, w, d, *vie in couches]
 
 
 # --- Parures : le reste du visage et le pied ---------------------------------------------------
-
 PARURE = [
     ("Moustache", [
         fill("#3a2417", "M 200 290 C 186 278 160 282 148 298 C 140 308 126 306 118 296 C 114 316 134 328 156 324 C 176 321 192 314 200 304 Z", "m"),
@@ -1898,9 +1983,8 @@ CACHE_GAUCHE = ["Pirate"]
 ONDULE = {"Tigrée", "Léopard", "Pastèque", "Mousse", "Arc-en-ciel"}
 
 # Au cou : ils laissent la place à une bouche qui crie.
-COU = {"Papillon", "Écharpe", "Chaîne en or", "Hawaï", "Cravate", "Collier de perles", "Médaille", "Grelot", "Collier à pointes",
-       "Pendentif cœur", "Ras-de-cou", "Boa", "Nœud de satin", "Bandana", "Guirlande lumineuse", "Collier de diamants",
-       "Cravate rouge", "Cravate noire", "Cravate à rayures", "Cravate à pois", "Cravate à damier", "Cravate à fleurs", "Cravate à cœurs", "Cravate écossaise", "Cravate à canards", "Cravate arc-en-ciel", "Cravate dorée", "Cravate galaxie"}
+COU = {"Papillon", "Écharpe", "Chaîne en or", "Hawaï", "Collier de perles", "Médaille", "Grelot", "Collier à pointes",
+       "Pendentif cœur", "Ras-de-cou", "Boa", "Nœud de satin", "Bandana", "Guirlande lumineuse", "Collier de diamants"}
 
 # Comment chaque outil vit, tenu par sa main : balancement et sa vitesse, geste vif et
 # sa vitesse, trajet en x et en y et sa vitesse, puis rayon de son orbite autour de la
@@ -2087,7 +2171,7 @@ NIVEAU_MAX = 5
 NIVEAUX = {
     "yeux": [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 2, 1, 3, 1, 1, 0, 0, 3, 4, 2, 1, 0, 2, 2, 1, 2, 1, 0, 1, 3, 1, 1, 2, 3, 2],
     "bouche": [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 1, 0, 1, 1, 3, 1, 2, 3, 0, 1, 0, 0, 1, 2, 2, 1, 1, 1, 1, 0, 0, 2, 1, 3, 0, 2, 3, 1, 0, 0, 0, 2, 4, 4, 5],
-    "lunettes": [0, 1, 1, 0, 1, 2, 3, 1, 2, 2, 2, 3, 4, 5, 1, 0, 1, 0, 1, 3, 2, 3, 1, 2, 3, 4, 5, 2, 1, 1, 2, 0, 1, 0, 2, 2, 2, 2, 1, 2, 3, 3, 2, 1, 4, 4, 5, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1],
+    "lunettes": [0, 1, 1, 0, 1, 2, 3, 1, 2, 2, 2, 3, 4, 5, 1, 0, 1, 0, 1, 3, 2, 3, 1, 2, 3, 4, 5, 2, 1, 1, 2, 0, 1, 0, 2, 2, 2, 2, 1, 2, 3, 3, 2, 1, 4, 4, 5, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 2, 2, 2, 1, 1, 2, 2, 3, 2, 2, 2, 1, 1, 2, 2, 3],
     "tete": [0, 0, 3, 2, 1, 2, 1, 3, 1, 2, 1, 1, 1, 1, 2, 2, 3, 4, 4, 4, 5, 5, 0, 1, 2, 0, 1, 2, 1, 1, 2, 2, 1, 3, 4, 5, 3, 3, 3, 3, 1, 0, 2, 1, 1, 4, 3],
     "parure": [0, 1, 1, 1, 0, 0, 0, 1, 3, 2, 3, 3, 4, 5, 5, 0, 1, 2, 0, 1, 0, 0, 0, 2, 3, 3, 3, 4, 5, 1, 2, 1, 0, 2, 1, 2, 0, 1, 0, 2, 3, 1, 0, 2, 3, 4, 4, 3, 1, 2, 4, 5, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 3, 4],
     "outil": [0, 1, 0, 1, 1, 1, 2, 2, 3, 1, 3, 3, 4, 4, 5, 5, 1, 1, 0, 0, 1, 1, 2, 1, 0, 2, 3, 4, 5, 1, 1, 1, 1, 2, 1, 1, 2, 4, 0, 1, 2, 0, 1, 2, 3, 4, 5],
