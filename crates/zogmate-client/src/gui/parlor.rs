@@ -314,10 +314,10 @@ fn whole(ctx: &egui::Context, name: &str) -> Option<TextureHandle> {
     let one = picture(name)?;
     let size = [one.width() as usize, one.height() as usize];
     let image = egui::ColorImage::from_rgba_unmultiplied(size, &one);
-    // Les cartes des rôles se voient aussi bien plus petites que leur dessin.
-    let mipmap_mode = name
-        .contains("roles")
-        .then_some(egui::TextureFilter::Linear);
+    // Les cartes du village se voient aussi bien plus petites que leur dessin.
+    let shrunk = ["roles", "tetes", "tombe", "lune"];
+    let mipmap_mode =
+        (shrunk.iter().any(|n| name.contains(n))).then_some(egui::TextureFilter::Linear);
     let fine = egui::TextureOptions {
         mipmap_mode,
         ..egui::TextureOptions::LINEAR

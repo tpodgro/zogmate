@@ -142,6 +142,15 @@ pub fn game(name: &str) -> Option<&'static [u8]> {
         "village-jour.webp" => game!("village-jour.webp"),
         "village-mini.webp" => game!("village-mini.webp"),
         "village-roles.webp" => game!("village-roles.webp"),
+        "village-lueurs.webp" => game!("village-lueurs.webp"),
+        "village-ciel.webp" => game!("village-ciel.webp"),
+        "village-lune.webp" => game!("village-lune.webp"),
+        "village-nuages.webp" => game!("village-nuages.webp"),
+        "village-halo.webp" => game!("village-halo.webp"),
+        "village-devant.webp" => game!("village-devant.webp"),
+        "village-tetes.webp" => game!("village-tetes.webp"),
+        "village-tombe.webp" => game!("village-tombe.webp"),
+        "village.json" => game!("village.json"),
         _ => return None,
     })
 }

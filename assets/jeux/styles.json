@@ -73,7 +73,7 @@
  },
  "Wolves": {
   "univers": "Le village",
-  "police": "title",
+  "police": "village",
   "sombre": true,
   "couleurs": {"rail": "#0a0c22", "panel": "#201f45", "chat": "#101230", "raised": "#2b2a58", "hover": "#413f7c", "line": "#3a3870", "text": "#dcdaf0", "strong": "#fbf6ff", "dim": "#b3b0d6", "accent": "#ffc46b", "green": "#84dc7a", "red": "#ff9094", "gold": "#f6c552", "edge": "#54509a", "strip": "#17183a"},
   "motif": {"couleur": "#1a1c42", "trait": 1.6, "pas": [120, 104], "formes": [[[36, 14], [28, 17], [23, 24], [23, 33], [28, 40], [36, 43], [31, 36], [29, 28], [31, 20], [36, 14]], [[78, 90], [90, 66], [102, 90], [78, 90]], [[90, 90], [90, 98]], [[84, 22], [84, 30]], [[80, 26], [88, 26]]]},

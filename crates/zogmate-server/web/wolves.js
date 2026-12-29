@@ -2,7 +2,7 @@
 // peut y faire. Mêmes textes et mêmes écrans que `gui/wolves.rs`.
 'use strict';
 
-// Dans l'ordre des images de `village-roles.webp`.
+// Dans l'ordre des images de `village-roles.webp`, puis le dos des cartes.
 const WOLF_ROLES = ['Villager', 'Wolf', 'Seer', 'Witch', 'Hunter', 'Cupid', 'Girl'];
 const WOLF_SPECIAL = { Seer: 'seer', Witch: 'witch', Hunter: 'hunter', Cupid: 'cupid', Girl: 'girl' };
 const WOLF_NAMES = { Villager: tr('Villageois'), Wolf: tr('Loup-garou'), Seer: tr('Voyante'), Witch: tr('Sorcière'), Hunter: tr('Chasseur'), Cupid: tr('Cupidon'), Girl: tr('Petite fille') };
@@ -18,7 +18,7 @@ const WOLF_HINTS = {
 };
 const WOLF_CALLS = { Cupid: tr('Cupidon se réveille'), Lovers: tr('Les amoureux se reconnaissent'), Seer: tr('La Voyante se réveille'), Wolves: tr('Les Loups-garous se réveillent'), Witch: tr('La Sorcière se réveille') };
 const WOLF_NIGHTS = ['Roles', 'Cupid', 'Lovers', 'Seer', 'Wolves', 'Witch'];
-const hamlet = { picks: [], step: '', running: false, last: 0 };
+const hamlet = { picks: [], step: '', running: false, last: 0, turned: '', fell: ['', 0] };
 
 const wolvesOn = () => !!G.table && G.shown && stageOf(G.table) === 'Wolves';
 const hamletNight = (v) => WOLF_NIGHTS.includes(v.phase);
@@ -26,8 +26,7 @@ const perished = (v, i) => i !== null && v.dead.includes(i);
 const cardOf = (v, i) => (v.known.find((k) => k[0] === i) || [])[1] || null;
 const inLove = (v, i) => !!v.lovers && v.lovers.includes(i);
 const wolfDeed = (what) => act({ Wolves: what });
-function warmVillage() { for (const name of ['village-nuit', 'village-jour', 'village-roles']) parlorImage(name); }
-function forgetVillage() { hamlet.picks = []; hamlet.step = ''; }
+function forgetVillage() { hamlet.picks = []; hamlet.step = hamlet.turned = ''; forgetOutside(); }
 
 // Comme `wolves_for` et `cast` dans `zogmate-proto/src/wolves.rs`.
 const wolvesFor = (s, n) => clamp(s.wolves || (n >= 16 ? 4 : n >= 12 ? 3 : n >= 7 ? 2 : 1), 1, Math.max(1, Math.floor((n - 1) / 3)));
@@ -73,15 +72,29 @@ function wolvesRules() {
     tr('Si les deux amoureux sont de camps opposés, ils gagnent en restant les deux derniers en vie.'),
   ]) fold.append(el('p', '', text));
   const list = el('div', 'vl-roles');
-  for (const role of WOLF_ROLES) { const one = el('div'); one.append(roleCard(role), el('b', '', WOLF_NAMES[role]), el('span', '', WOLF_HINTS[role])); list.append(one); }
+  for (const role of WOLF_ROLES) { const one = el('div'); one.append(roleFace(role), el('b', '', WOLF_NAMES[role]), el('span', '', WOLF_HINTS[role])); list.append(one); }
   fold.append(list);
   return fold;
 }
 function roleCard(role, cls = '') {
-  const node = el('i', `vl-card ${cls}`);
+  const node = el('i', `vl-card ${cls}`), n = role ? WOLF_ROLES.indexOf(role) : WOLF_ROLES.length;
+  node.style.backgroundPosition = `${n % 4 / 3 * 100}% ${Math.floor(n / 4) * 100}%`;
+  if (role) { node.setAttribute('role', 'img'); node.setAttribute('aria-label', WOLF_NAMES[role]); node.title = WOLF_NAMES[role]; }
+  return node;
+}
+// Le visage d'un rôle, en médaillon : une carte entière serait illisible en petit.
+function roleFace(role, cls = '') {
+  const node = el('i', `vl-face ${cls}`);
   node.style.backgroundPositionX = `${WOLF_ROLES.indexOf(role) / (WOLF_ROLES.length - 1) * 100}%`;
   node.setAttribute('role', 'img'); node.setAttribute('aria-label', WOLF_NAMES[role]); node.title = WOLF_NAMES[role];
   return node;
+}
+// Une grande carte, qui se retourne la première fois qu'on la voit.
+function bigCard(role) {
+  const box = el('div', 'vl-big'), turn = el('div', 'vl-turn'), front = roleCard(role, 'front'), key = `${hamlet.step} ${role}`;
+  front.append(el('b', '', WOLF_NAMES[role]), el('i', 'shine')); turn.append(roleCard(null, 'back'), front); box.append(turn);
+  if (hamlet.turned !== key) { hamlet.turned = key; if (!still()) box.classList.add('flips'); }
+  return box;
 }
 // Les réglages : les Loups-garous, les rôles à cocher, puis le jour.
 function wolvesSetup(t, s, box, pills, change) {
@@ -106,18 +119,20 @@ function renderWolves() {
   hamlet.picks = hamlet.picks.filter((i) => !perished(v, i));
   if (!n.room) {
     n.said = {}; body.textContent = ''; n.faces = [];
-    n.room = el('canvas', 'rf-room'); n.room.setAttribute('aria-hidden', 'true'); body.append(n.room);
+    n.back = el('canvas', 'rf-room'); n.room = el('canvas', 'rf-room');
+    for (const c of [n.back, n.room]) { c.setAttribute('aria-hidden', 'true'); body.append(c); }
     warmVillage();
   }
   const day = !hamletNight(v) && !(v.phase === 'Over' && v.ending !== 'Village' && v.ending !== 'Lovers');
   body.className = `game-body refuge village ${day ? 'day' : 'dark'}`;
+  hamlet.day = day; hamlet.red = v.phase === 'Wolves' || v.phase === 'Over' && v.ending === 'Wolves';
   // Un clic en cours : la page attend qu'il finisse, sinon le bouton disparaîtrait sous le doigt.
   if (night.pressed && body.querySelector('.rf-page')) return;
   once('page', [v, hamlet.picks, t.me, hosting(), t.seats.map((s) => [s.name, s.here])], () => {
     const old = body.querySelector('.rf-page'), fresh = n.step !== step, focus = document.activeElement?.dataset?.seat, scroll = old ? old.scrollTop : 0;
     n.step = step; n.faces = [];
     const page = v.phase === 'Roles' ? rolesPage(t, v) : v.phase === 'Over' ? endPage(t, v) : scenePage(t, v);
-    if (old) old.replaceWith(page); else body.prepend(page);
+    if (old) old.replaceWith(page); else n.back.after(page);
     page.scrollTop = scroll;
     if (fresh) move(page, [{ opacity: 0, scale: 0.96 }, { opacity: 1, scale: 1 }], 420);
     if (focus !== undefined) page.querySelector(`[data-seat="${focus}"]`)?.focus({ preventScroll: true });
@@ -136,6 +151,11 @@ function drawVillage(stamp) {
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   const g = canvas.getContext('2d');
   g.setTransform(ratio, 0, 0, ratio, 0, 0); g.imageSmoothingQuality = 'high'; g.clearRect(0, 0, W, H);
+  // Le décor n'a pas besoin de toute la finesse de l'écran.
+  const back = G.nodes.back, fine = Math.min(ratio, 1.5), bw = Math.round(W * fine), bh = Math.round(H * fine);
+  if (back.width !== bw || back.height !== bh) { back.width = bw; back.height = bh; }
+  const b = back.getContext('2d'); b.setTransform(fine, 0, 0, fine, 0, 0);
+  paintVillage(b, W, H, stamp / 1000, hamlet.day, hamlet.red);
   paintFaces(g, W, H, ratio, still() ? 0 : stamp / 1000);
 }
 // Autant de colonnes qu'il faut pour les cartes les plus grandes.
@@ -144,7 +164,7 @@ function layVillage() {
   const W = grid.clientWidth, H = grid.clientHeight, count = grid.childElementCount, gap = 10;
   let best = [0, 1, 0, 0];
   for (let cols = 1; cols <= count; cols++) {
-    const rows = Math.ceil(count / cols), w = Math.min(230, (W - gap * (cols - 1)) / cols), h = Math.min(190, (H - gap * (rows - 1)) / rows), good = Math.min(w, h * 1.15);
+    const rows = Math.ceil(count / cols), w = Math.min(230, (W - gap * (cols - 1)) / cols), h = Math.min(210, (H - gap * (rows - 1)) / rows), good = Math.min(w, h * 1.15);
     if (good >= best[0]) best = [good, cols, w, h];
   }
   // Un pixel de moins : l'arrondi ne renvoie pas la dernière carte à la ligne.
@@ -156,8 +176,8 @@ const wolfButton = (label, what, main = true, on = true) => { const b = el('butt
 
 function rolesPage(t, v) {
   const page = el('div', 'rf-page vl-page'), pack = v.known.filter(([i, r]) => r === 'Wolf' && i !== t.me).map((k) => k[0]);
-  if (t.me === null || !v.role) { page.append(el('h2', '', tr('La nuit tombe sur le village')), el('p', 'rf-note', tr('Chacun découvre son rôle.')), roleCard('Villager', 'big')); return page; }
-  page.append(el('h2', v.role === 'Wolf' ? 'danger' : 'gold', WOLF_TITLES[v.role]), roleCard(v.role, 'big'), el('p', 'rf-note', WOLF_HINTS[v.role]));
+  if (t.me === null || !v.role) { page.append(el('h2', '', tr('La nuit tombe sur le village')), el('p', 'rf-note', tr('Chacun découvre son rôle.')), bigCard('Villager')); return page; }
+  page.append(el('h2', v.role === 'Wolf' ? 'danger' : 'gold', WOLF_TITLES[v.role]), bigCard(v.role), el('p', 'rf-note', WOLF_HINTS[v.role]));
   if (pack.length) page.append(el('p', '', tr`Ta meute : ${pack.map(seatName).join(', ')}`));
   if (v.may) { const row = el('div', 'rf-choose'); row.append(wolfButton(tr("J'ai lu ma carte"), 'Ready')); page.append(row); }
   else page.append(el('p', '', tr('On attend que tout le monde ait lu la sienne.')));
@@ -220,8 +240,8 @@ function wolfScene(t, v) {
 function scenePage(t, v) {
   const s = wolfScene(t, v), page = el('div', 'rf-page meet vl-page');
   page.append(el('h2', '', s.title)); if (s.sub) page.append(el('p', '', s.sub));
-  if (s.sleep) { page.classList.add('sleep'); page.append(icon('moon', 72, 'gold'), el('p', 'rf-note', s.call)); if (t.me !== null && v.role) page.append(myCard(t, v)); }
-  else if (s.card && !s.only?.length) page.append(roleCard(s.card, 'big'));
+  if (s.sleep) { page.classList.add('sleep'); page.append(el('p', 'vl-call', s.call)); if (t.me !== null && v.role) page.append(myCard(t, v)); }
+  else if (s.card && !s.only?.length) page.append(bigCard(s.card));
   else {
     const grid = el('div', 'rf-votes');
     t.seats.forEach((seat, i) => { if (!s.only || s.only.includes(i)) grid.append(villager(t, v, s, seat, i)); });
@@ -233,7 +253,7 @@ function scenePage(t, v) {
 // Mon rôle, pour qui l'aurait oublié en dormant.
 function myCard(t, v) {
   const chip = el('div', 'vl-me'); chip.title = WOLF_HINTS[v.role];
-  chip.append(roleCard(v.role), el('span', '', WOLF_NAMES[v.role]));
+  chip.append(roleFace(v.role), el('span', '', WOLF_NAMES[v.role]));
   if (inLove(v, t.me)) chip.append(icon('heart', 16, 'vl-love', tr('Amoureux')));
   return chip;
 }
@@ -257,8 +277,12 @@ function villager(t, v, s, seat, i) {
     else if (v.voted.includes(i)) { foot.textContent = s.ready ? tr('Prêt à voter') : tr('A voté'); foot.className = 'green'; }
     else if (role && i !== t.me) foot.textContent = WOLF_NAMES[role];
   }
-  card.append(face(i, dead && !fresh), el('b', 'clip' + (role === 'Wolf' ? ' danger' : ''), seat.name), foot);
-  if (role) card.append(roleCard(role, 'mini'));
+  // Qui vient de mourir tombe sous nos yeux, puis sa tombe sort de terre.
+  const fate = v.phase === 'News' && (v.news.find((x) => x[0] === i) || [])[1];
+  if (fate && hamlet.fell[0] !== hamlet.step) hamlet.fell = [hamlet.step, performance.now()];
+  if (fate) { card.classList.add('fell'); if (fate === 'Night') card.append(claws()); }
+  card.append(face(i, dead && !fresh, fate ? still() ? 1 : hamlet.fell[1] : 0), el('b', 'clip' + (role === 'Wolf' ? ' danger' : ''), seat.name), foot);
+  if (role) card.append(roleFace(role, 'mini'));
   const marks = el('div', 'vl-marks');
   if (v.mayor === i) marks.append(icon('crown', 18, 'gold', tr('Maire')));
   if (inLove(v, i)) marks.append(icon('heart', 17, 'vl-love', tr('Amoureux')));
@@ -266,9 +290,16 @@ function villager(t, v, s, seat, i) {
   return card;
 }
 
+// Trois coups de griffe.
+function claws() {
+  const node = el('div', 'vl-claws'); node.setAttribute('aria-hidden', 'true');
+  node.innerHTML = `<svg viewBox="0 0 100 100" preserveAspectRatio="none">${[18, 42, 66].map((x) => `<path d="M${x + 14} 6Q${x + 12} 50 ${x - 6} 94Q${x + 3} 52 ${x + 14} 6Z"/>`).join('')}</svg>`;
+  return node;
+}
+
 // --- La fin --------------------------------------------------------------------------------------------
 function endPage(t, v) {
-  const page = el('div', 'rf-page meet vl-page'), won = v.ending === 'Village' || v.ending === 'Lovers';
+  const page = el('div', 'rf-page meet vl-page vl-end'), won = v.ending === 'Village' || v.ending === 'Lovers';
   const [title, why] = {
     Village: [tr('Le village gagne !'), tr('Plus aucun Loup-garou ne rôde.')], Wolves: [tr('Les Loups-garous gagnent !'), tr('Le village ne peut plus leur résister.')],
     Lovers: [tr('Les amoureux gagnent !'), tr('Seuls au monde, et de camps opposés.')], Nobody: [tr('Personne ne gagne'), tr('Il ne reste plus personne au village.')],
@@ -278,7 +309,7 @@ function endPage(t, v) {
   for (const i of order) {
     const role = cardOf(v, i), card = el('div', 'rf-vote' + (v.winners.includes(i) ? ' won' : '')), marks = el('div', 'vl-marks'); card.dataset.seat = i;
     card.append(face(i, perished(v, i) && !v.winners.includes(i)), el('b', 'clip' + (role === 'Wolf' ? ' danger' : ''), seatName(i)), el('span', '', WOLF_NAMES[role] || ''));
-    if (role) card.append(roleCard(role, 'mini'));
+    if (role) card.append(roleFace(role, 'mini'));
     if (v.winners.includes(i)) marks.append(icon('trophy', 18, 'gold', tr('A gagné')));
     if (inLove(v, i)) marks.append(icon('heart', 17, 'vl-love', tr('Amoureux')));
     card.append(marks); grid.append(card);

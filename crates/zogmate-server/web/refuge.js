@@ -148,15 +148,18 @@ function drawRefuge(stamp) {
 // Les flammes des cartes et des rangées : chacune se pose au bas de sa case.
 function paintFaces(g, W, H, ratio, time) {
   const home = G.nodes.room.getBoundingClientRect(), all = [];
-  for (const { node, seat, out } of G.nodes.faces) {
+  for (const { node, seat, out, fell } of G.nodes.faces) {
     const r = node.getBoundingClientRect(), x = r.left - home.left + r.width / 2, y = r.bottom - home.top, size = Math.min(r.height, r.width * 1.15);
-    if (out) paintAshes(g, [x, y - size * 0.24], size * 0.62, seat, 0);
+    // Au village, une tombe sort de terre là où quelqu'un vient de tomber.
+    const rises = fell ? clamp((performance.now() - fell) / 1000 - 1.1) : 1;
+    if (wolvesOn() && (out || fell && rises)) paintGrave(g, x, y, size, rises);
+    else if (out) paintAshes(g, [x, y - size * 0.24], size * 0.62, seat, 0);
     else all.push(standing(seat, [x, y], size, [x, y + size * 2]));
   }
   seatFlames(all, { room: { feu: [0, 0] }, at: () => [W / 2, H * 1.5] }, time, ratio);
   for (const c of all) paintSeated(g, c.paint, ratio);
 }
-function face(seat, out = false) { const node = el('div', 'rf-face'); G.nodes.faces.push({ node, seat, out }); return node; }
+function face(seat, out = false, fell = 0) { const node = el('div', 'rf-face'); G.nodes.faces.push({ node, seat, out, fell }); return node; }
 
 // --- La nuit ------------------------------------------------------------------------------------------
 function buildNight(n, body) {

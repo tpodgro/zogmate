@@ -487,16 +487,19 @@ pub fn install_fonts(ctx: &egui::Context) {
     let draw = include_bytes!("../../../../assets/polices/Atelier.ttf");
     let poker = include_bytes!("../../../../assets/polices/Salle.ttf");
     add("atelier", egui::FontData::from_static(draw));
+    let tale = include_bytes!("../../../../assets/polices/Village.ttf");
     add("salle", egui::FontData::from_static(poker));
+    add("village", egui::FontData::from_static(tale));
     for (family, first) in [
         (FontFamily::Proportional, "rubik"),
         (FontFamily::Name("bold".into()), "rubik-medium"),
         (FontFamily::Name("title".into()), "rubik-bold"),
         (FontFamily::Name("atelier".into()), "atelier"),
         (FontFamily::Name("salle".into()), "salle"),
+        (FontFamily::Name("village".into()), "village"),
     ] {
         let mut list = vec![first.to_string()];
-        if matches!(first, "atelier" | "salle") {
+        if matches!(first, "atelier" | "salle" | "village") {
             // Un pseudo peut porter une lettre que ces polices n'ont pas.
             list.push("rubik-bold".into());
         }

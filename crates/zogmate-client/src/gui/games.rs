@@ -8,7 +8,7 @@ use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{
     App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, pace,
-    poker, profile, recess, refuge, sketch, sparks, wolves,
+    poker, profile, recess, refuge, sketch, sparks, village, wolves,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -323,7 +323,7 @@ fn art(p: &egui::Painter, rect: Rect, kind: Kind) {
     match kind {
         Kind::Poker => poker::art(p, rect),
         Kind::Refuge => refuge::art(p, rect),
-        Kind::Wolves => wolves::art(p, rect),
+        Kind::Wolves => village::art(p, rect),
         Kind::Draw => {
             let p = &p.with_clip_rect(rect.intersect(p.clip_rect()));
             let dark = pal().dark;

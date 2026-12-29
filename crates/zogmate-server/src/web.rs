@@ -109,6 +109,7 @@ const CHEERS_JS: &str = include_str!("../web/cheers.js");
 const CHORES_JS: &str = include_str!("../web/chores.js");
 const REFUGE_JS: &str = include_str!("../web/refuge.js");
 const MURMUR_JS: &str = include_str!("../web/murmur.js");
+const VILLAGE_JS: &str = include_str!("../web/village.js");
 const WOLVES_JS: &str = include_str!("../web/wolves.js");
 const DECOR_JS: &str = include_str!("../web/decor.js");
 const KEEP_JS: &str = include_str!("../web/keep.js");
@@ -129,6 +130,7 @@ const FONT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable.woff2
 /// Les titres de Gribouille et du poker.
 const FONT_DRAW: &[u8] = include_bytes!("../../../assets/polices/Atelier.woff2");
 const FONT_POKER: &[u8] = include_bytes!("../../../assets/polices/Salle.woff2");
+const FONT_TALE: &[u8] = include_bytes!("../../../assets/polices/Village.woff2");
 const FONT_EXT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable-ext.woff2");
 
 /// Changement d'adresse du client web (passerelle seulement).
@@ -160,6 +162,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "chores.js" => (JS, FRESH, CHORES_JS.as_bytes()),
         "refuge.js" => (JS, FRESH, REFUGE_JS.as_bytes()),
         "murmur.js" => (JS, FRESH, MURMUR_JS.as_bytes()),
+        "village.js" => (JS, FRESH, VILLAGE_JS.as_bytes()),
         "wolves.js" => (JS, FRESH, WOLVES_JS.as_bytes()),
         "decor.js" => (JS, FRESH, DECOR_JS.as_bytes()),
         "keep.js" => (JS, FRESH, KEEP_JS.as_bytes()),
@@ -183,6 +186,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "rubik.woff2" => ("font/woff2", MONTH, FONT),
         "atelier.woff2" => ("font/woff2", MONTH, FONT_DRAW),
         "salle.woff2" => ("font/woff2", MONTH, FONT_POKER),
+        "village.woff2" => ("font/woff2", MONTH, FONT_TALE),
         "rubik-ext.woff2" => ("font/woff2", MONTH, FONT_EXT),
         "lieux/places.json" => (
             "application/json; charset=utf-8",
@@ -944,7 +948,7 @@ mod tests {
         let mut missing = Vec::new();
         for source in [
             APP_JS, CHECK_JS, CLIP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS, MOTION_JS, GAMES_JS,
-            POKER_JS, CHEERS_JS, CHORES_JS, REFUGE_JS, MURMUR_JS, WOLVES_JS,
+            POKER_JS, CHEERS_JS, CHORES_JS, REFUGE_JS, MURMUR_JS, VILLAGE_JS, WOLVES_JS,
         ] {
             let mut rest = source;
             while let Some(at) = rest.find("tr") {

@@ -182,6 +182,8 @@ mod update_ui;
 mod vault;
 #[path = "gui/viewer.rs"]
 mod viewer;
+#[path = "gui/village.rs"]
+mod village;
 #[path = "gui/welcome.rs"]
 mod welcome;
 #[path = "gui/whole.rs"]

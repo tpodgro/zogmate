@@ -1,12 +1,12 @@
 //! « Loup-garou » : le village la nuit puis le jour, une carte par joueur, et ce que
 //! chacun peut y faire. Mêmes textes et mêmes écrans que `wolves.js`.
 
-use super::form::{self, Btn};
+use super::form;
 use super::games::{Seats, pills};
 use super::i18n::tr;
-use super::refuge::{ashes, note};
-use super::{App, emoji, icons, look, motion, pace, parlor, theme};
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
+use super::village::{self, CARD, GOLD, note};
+use super::{App, emoji, icons, look, motion, pace, theme};
+use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke, pos2, vec2};
 use zogmate_client::sounds::Sound;
 use zogmate_proto::games::{self, Act, Setup, Table};
 use zogmate_proto::wolves::{
@@ -14,13 +14,11 @@ use zogmate_proto::wolves::{
     WolvesView,
 };
 
-const PLATE: Color32 = Color32::from_rgba_premultiplied(0x10, 0x10, 0x26, 0xe0);
 const GREEN: Color32 = Color32::from_rgb(0x8c, 0xe0, 0x7c);
 const ROSE: Color32 = Color32::from_rgb(0xff, 0x7f, 0x9d);
 const PALE: Color32 = Color32::from_rgb(0xff, 0x80, 0x88);
-const GOLD: Color32 = Color32::from_rgb(0xff, 0xd2, 0x7a);
-/// Largeur d'une carte de rôle, pour une hauteur de 1.
-const CARD: f32 = 9.0 / 11.0;
+/// Le blanc chaud des titres.
+const CREAM: Color32 = Color32::from_rgb(0xff, 0xf3, 0xd6);
 
 /// Ceux que je m'apprête à désigner, et le moment où je les ai choisis.
 #[derive(Default)]
@@ -142,24 +140,10 @@ pub fn cast_text(s: &WolvesSetup, players: usize) -> String {
     tf!("À {} joueurs : {}", players, all.join(", "))
 }
 
-/// La carte d'un rôle, à cette hauteur.
-fn role_card(p: &egui::Painter, center: Pos2, tall: f32, role: Role, tint: Color32) {
-    let Some(sheet) = parlor::image(p.ctx(), "village-roles.webp") else {
-        return;
-    };
-    let n = ROLES.iter().position(|r| *r == role).unwrap_or(0) as f32;
-    let k = ROLES.len() as f32;
-    let uv = Rect::from_min_max(pos2(n / k, 0.0), pos2((n + 1.0) / k, 1.0));
-    let rect = Rect::from_center_size(center, vec2(tall * CARD, tall));
-    p.image(sheet.id(), rect, uv, tint);
-}
-
 /// Les règles, pour qui n'y a jamais joué.
 pub fn ui_rules(ui: &mut egui::Ui) {
     // Le village se charge pendant qu'on attend les joueurs.
-    for name in ["village-nuit.webp", "village-jour.webp"] {
-        parlor::image(ui.ctx(), name);
-    }
+    village::warm(ui.ctx());
     form::fold(ui, "règles-village", tr("Comment jouer"), |ui| {
         for text in [
             tr(
@@ -183,15 +167,9 @@ pub fn ui_rules(ui: &mut egui::Ui) {
         }
         for role in ROLES {
             ui.horizontal(|ui| {
-                let size = vec2(50.0, 58.0);
+                let size = egui::Vec2::splat(58.0);
                 let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-                role_card(
-                    ui.painter(),
-                    rect.center(),
-                    rect.height(),
-                    role,
-                    Color32::WHITE,
-                );
+                village::face(ui.painter(), rect.center(), 58.0, role, Color32::WHITE);
                 ui.vertical(|ui| {
                     ui.add_space(6.0);
                     ui.label(theme::title(name(role)));
@@ -561,6 +539,8 @@ struct Face {
     /// Ceux qui l'ont désigné.
     by: Vec<u8>,
     won: bool,
+    /// Il vient de mourir. Vrai si ce sont les Loups-garous.
+    fell: Option<bool>,
 }
 
 impl App {
@@ -587,14 +567,8 @@ impl App {
             Some(end) => matches!(end, WolfEnding::Village | WolfEnding::Lovers),
             None => !v.phase.is_night(),
         };
-        let p = ui.painter().with_clip_rect(all);
-        p.rect_filled(all, 0.0, look::rgb(0x0b1030));
-        let (place, light) = if bright {
-            ("village-jour.webp", 125)
-        } else {
-            ("village-nuit.webp", 105)
-        };
-        parlor::cover(&p, all, 0.0, place, Color32::from_gray(light));
+        let red = v.phase == WolfPhase::Wolves || v.ending == Some(WolfEnding::Wolves);
+        village::paint(&ui.painter().with_clip_rect(all), all, bright, red);
         pace::animate(ui.ctx(), pace::REST);
         match v.phase {
             WolfPhase::Roles => self.ui_village_cards(ui, all, v, seats),
@@ -614,7 +588,7 @@ impl App {
     ) -> f32 {
         let p = ui.painter().with_clip_rect(all);
         let room = all.width() - 32.0;
-        let mut size = (all.width() / 26.0).clamp(18.0, 32.0);
+        let mut size = (all.width() / 21.0).clamp(21.0, 42.0);
         if title.len() > 2 {
             size *= 0.75;
         }
@@ -623,34 +597,32 @@ impl App {
             // Un long titre rapetisse avant d'être coupé.
             let whole = emoji::layout(ui, line, theme::title_font(size), ink, f32::INFINITY);
             let wide = whole.galley.size().x;
-            let fits = (size * room / wide.max(1.0)).clamp(15.0, size);
+            let fits = (size * room / wide.max(1.0)).clamp(17.0, size);
             let laid = emoji::fit(ui, line, &theme::title_font(fits), ink, room);
             let from = pos2(all.center().x - laid.galley.size().x / 2.0, y);
             let shade = p.layout_no_wrap(line.clone(), theme::title_font(fits), Color32::BLACK);
             // L'ombre d'un émoji serait un carré.
             if shade.size().x <= room && emoji::find(line).is_empty() {
-                p.galley_with_override_text_color(
-                    from + vec2(0.0, 1.5),
-                    shade,
-                    Color32::from_black_alpha(150),
-                );
+                for (x, y, a) in [
+                    (0.0, 2.0, 220),
+                    (1.5, 1.0, 90),
+                    (-1.5, 1.0, 90),
+                    (0.0, 4.0, 90),
+                ] {
+                    let ink = Color32::from_rgba_unmultiplied(18, 8, 14, a);
+                    p.galley_with_override_text_color(from + vec2(x, y), shade.clone(), ink);
+                }
             }
             p.galley(from, laid.galley.clone(), ink);
             laid.paint(ui, from);
             y += laid.galley.size().y + 2.0;
         }
+        village::rule(&p, pos2(all.center().x, y + 9.0), (room * 0.7).min(300.0));
+        y += 18.0;
         if sub.is_empty() {
             return y + 6.0;
         }
-        y + 8.0
-            + note(
-                &p,
-                pos2(all.center().x, y + 17.0),
-                all,
-                sub,
-                PLATE,
-                Color32::WHITE,
-            )
+        y + 6.0 + note(&p, pos2(all.center().x, y + 21.0), all, sub)
     }
 
     /// Les boutons, en bas.
@@ -669,13 +641,8 @@ impl App {
         let room = wide - 10.0 * (deeds.len() as f32 - 1.0);
         for d in deeds {
             let size = vec2(room * part(d) / sum, 48.0);
-            let button = if d.main {
-                Btn::main(&d.text)
-            } else {
-                Btn::plain(&d.text)
-            };
-            let button = button.enabled(d.act.is_some()).wide();
-            if row.allocate_ui(size, |ui| button.show(ui)).inner
+            let press = |ui: &mut egui::Ui| village::button(ui, &d.text, d.main, d.act.is_some());
+            if row.allocate_ui(size, press).inner.clicked()
                 && let Some(act) = &d.act
             {
                 self.prowl(act.clone());
@@ -686,7 +653,6 @@ impl App {
     /// Chacun découvre sa carte.
     fn ui_village_cards(&self, ui: &mut egui::Ui, all: Rect, v: &WolvesView, seats: &Seats) {
         let me = seats.me.map(|m| m as u8);
-        let k = motion::appears(ui.ctx(), ui.id().with("carte"), 0.7).map_or(1.0, motion::glide);
         let (title, sub, ink, role) = match v.role {
             Some(role) => (
                 you_are(role),
@@ -697,7 +663,7 @@ impl App {
             None => (
                 tr("La nuit tombe sur le village"),
                 tr("Chacun découvre son rôle."),
-                Color32::WHITE,
+                CREAM,
                 Role::Villager,
             ),
         };
@@ -711,16 +677,9 @@ impl App {
             pos2(all.left(), top + 12.0),
             pos2(all.right(), all.bottom() - foot),
         );
-        let tall = room.height().min(room.width() / CARD - 40.0).min(420.0);
+        let tall = room.height().min(room.width() / CARD - 40.0).min(520.0);
         let p = ui.painter().with_clip_rect(all);
-        let scale = (0.9 + 0.1 * k) * tall.max(60.0);
-        role_card(
-            &p,
-            room.center(),
-            scale,
-            role,
-            Color32::WHITE.gamma_multiply(k),
-        );
+        village::big(&p, room.center(), tall.max(60.0), role, name(role));
         if !pack.is_empty() {
             let at = pos2(all.center().x, all.bottom() - 88.0);
             let text = tf!("Ta meute : {}", pack.join(", "));
@@ -732,11 +691,8 @@ impl App {
                 (all.width() - 60.0).min(620.0),
             );
             let size = laid.galley.size();
-            p.rect_filled(
-                Rect::from_center_size(at, size + vec2(26.0, 12.0)),
-                14.0,
-                PLATE,
-            );
+            let plate = Rect::from_center_size(at, size + vec2(30.0, 14.0));
+            village::plate(&p, plate, 12.0);
             p.galley(at - size / 2.0, laid.galley.clone(), Color32::WHITE);
             laid.paint(ui, at - size / 2.0);
         }
@@ -750,7 +706,7 @@ impl App {
         } else if me.is_some() {
             let at = pos2(all.center().x, all.bottom() - 38.0);
             let text = tr("On attend que tout le monde ait lu la sienne.");
-            note(&p, at, all, text, PLATE, Color32::WHITE);
+            note(&p, at, all, text);
         }
     }
 
@@ -760,24 +716,25 @@ impl App {
         let p = ui.painter().with_clip_rect(all);
         if let Some(call) = s.asleep {
             let c = all.center();
-            let around = Rect::from_min_max(pos2(all.left(), c.y - 130.0), all.max);
-            self.ui_village_head(ui, around, &s.title, &s.sub, Color32::WHITE);
-            icons::paint(&p, icons::MOON, c + vec2(0.0, 10.0), 74.0, GOLD);
-            note(&p, c + vec2(0.0, 78.0), all, call, PLATE, Color32::WHITE);
+            // Dans le ciel, au-dessus des toits.
+            let from = all.top() + (all.height() * 0.13).max(66.0);
+            let around = Rect::from_min_max(pos2(all.left(), from), all.max);
+            let low = self.ui_village_head(ui, around, &s.title, &s.sub, CREAM);
+            let font = theme::title_font((all.width() / 34.0).clamp(18.0, 25.0));
+            village::told(&p, pos2(c.x, low + 40.0), all, call, font, GOLD);
             if let Some(role) = v.role {
                 // Mon rôle, pour qui l'aurait oublié en dormant.
-                let font = theme::bold_font(13.5);
+                let font = theme::title_font(17.0);
                 let text = p.layout_no_wrap(name(role).to_string(), font, Color32::WHITE);
                 let heart = v
                     .lovers
                     .is_some_and(|(a, b)| me == Some(a) || me == Some(b));
-                let wide = text.size().x + if heart { 78.0 } else { 54.0 };
-                let chip =
-                    Rect::from_min_size(all.min + vec2(12.0, 12.0), vec2(wide.max(80.0), 48.0));
-                p.rect_filled(chip, 12.0, PLATE);
-                let at = pos2(chip.left() + 23.0, chip.center().y);
-                role_card(&p, at, 40.0, role, Color32::WHITE);
-                let x = chip.left() + 44.0;
+                let wide = text.size().x + if heart { 96.0 } else { 72.0 };
+                let chip = Rect::from_min_size(all.min + vec2(12.0, 12.0), vec2(wide, 52.0));
+                village::plate(&p, chip, 26.0);
+                let at = pos2(chip.left() + 27.0, chip.center().y);
+                village::face(&p, at, 46.0, role, Color32::WHITE);
+                let x = chip.left() + 56.0;
                 let after = x + text.size().x + 14.0;
                 let y = chip.center().y - text.size().y / 2.0;
                 p.galley(pos2(x, y), text, Color32::WHITE);
@@ -787,15 +744,15 @@ impl App {
             }
             return;
         }
-        let top = self.ui_village_head(ui, all, &s.title, &s.sub, Color32::WHITE);
+        let top = self.ui_village_head(ui, all, &s.title, &s.sub, CREAM);
         let foot = if s.deeds.is_empty() { 18.0 } else { 74.0 };
         let area = Rect::from_min_max(
             pos2(all.left() + 14.0, top + 8.0),
             pos2(all.right() - 14.0, all.bottom() - foot),
         );
         if let Some(role) = s.card {
-            let tall = area.height().min(area.width() / CARD).min(420.0);
-            role_card(&p, area.center(), tall, role, Color32::WHITE);
+            let tall = area.height().min(area.width() / CARD - 40.0).min(520.0);
+            village::big(&p, area.center(), tall, role, name(role));
         } else {
             let role = |i: u8| v.known.iter().find(|k| k.0 == i).map(|k| k.1);
             let mark = v.marks.iter().find(|m| Some(m.0) == me).map(|m| m.1);
@@ -835,6 +792,10 @@ impl App {
                         ink,
                         by,
                         won: false,
+                        fell: (v.phase == WolfPhase::News)
+                            .then(|| v.news.iter().find(|n| n.0 == i))
+                            .flatten()
+                            .map(|n| n.1 == Fate::Night),
                     }
                 })
                 .collect();
@@ -869,7 +830,7 @@ impl App {
             let rows = n.div_ceil(cols) as f32;
             let w = (area.width() - gap * (cols as f32 - 1.0)) / cols as f32;
             let h = (area.height() - gap * (rows - 1.0)) / rows;
-            (w.min(230.0), h.min(190.0))
+            (w.min(230.0), h.min(210.0))
         };
         let good = |c: &usize| {
             let (w, h) = sized(*c);
@@ -901,25 +862,56 @@ impl App {
             };
             let r = ui.interact(card, ui.id().with(("villageois", i)), sense);
             let hot = if f.may { motion::hover(ui, &r) } else { 0.0 };
-            let fill = theme::mix(look::rgb(0x211f44), look::rgb(0x46427f), hot);
-            p.rect_filled(
-                card,
-                18.0,
-                fill.gamma_multiply(if f.out { 0.6 } else { 0.94 }),
-            );
-            if let Some(ink) = f.on.or(f.won.then_some(GOLD)) {
-                let line = Stroke::new(3.5_f32, ink);
-                p.rect_stroke(card, 18.0, line, egui::StrokeKind::Inside);
+            let card = card.translate(vec2(0.0, -4.0 * hot));
+            let (top, low, line) = if f.on.is_some() {
+                (0x963e22, 0x3a121a, look::rgb(0xff9a4d))
+            } else if f.won {
+                (0x8e621e, 0x301e16, GOLD)
+            } else if f.out {
+                (0x28263e, 0x100e20, GOLD.gamma_multiply(0.22))
+            } else {
+                (0x382e68, 0x14102e, GOLD.gamma_multiply(0.36 + 0.5 * hot))
+            };
+            if f.on.is_some() || f.won {
+                village::glow(&p, card, 16.0, line.gamma_multiply(0.5), 26);
             }
+            village::shade(&p, card, 16.0);
+            let lit = |from, to| theme::mix(look::rgb(from), look::rgb(to), hot);
+            let see = if f.out { 0.76 } else { 0.9 };
+            let (top, low) = (lit(top, 0x5c4a96), lit(low, 0x221a48));
+            village::slab(
+                &p,
+                card,
+                16.0,
+                top.gamma_multiply(see),
+                low.gamma_multiply(see),
+            );
+            let thick = if f.on.is_some() || f.won {
+                3.0_f32
+            } else {
+                1.5
+            };
+            let line = Stroke::new(thick, line);
+            p.rect_stroke(card, 16.0, line, egui::StrokeKind::Inside);
             let tall = (h - 50.0).min(w * 0.72).max(8.0);
             let ground = pos2(card.center().x, card.top() + 10.0 + tall);
-            if f.out {
-                let at = ground - vec2(0.0, tall * 0.2);
-                ashes(&p, at, tall * 0.62, seats, i, 0.0);
+            // Qui vient de mourir tombe sous nos yeux, puis sa tombe sort de terre.
+            const FALL: f32 = 2.4;
+            let id = ui.id().with(("chute", v.day, i));
+            let past = match f.fell {
+                Some(_) => motion::appears(ui.ctx(), id, FALL).map_or(FALL, |k| k * FALL),
+                None => FALL,
+            };
+            let rises = (past - 1.1).clamp(0.0, 1.0);
+            if f.out || f.fell.is_some() && rises > 0.0 {
+                village::grave(&p, ground, tall, rises);
             } else {
                 self.pose(&p, seats, i, ground, tall, false);
                 let head = ground - vec2(0.0, tall * 0.45);
                 seats.spot(&p, i, head, tall * 0.42, false);
+            }
+            if f.fell == Some(true) && (0.45..1.95).contains(&past) {
+                village::claws(&p, card.shrink(6.0), (past - 0.45) / 1.5);
             }
             let role = v.known.iter().find(|k| k.0 == f.seat).map(|k| k.1);
             let ink = match role {
@@ -927,14 +919,14 @@ impl App {
                 _ if f.out => Color32::from_white_alpha(170),
                 _ => Color32::WHITE,
             };
-            let laid = emoji::fit(ui, &seats.name(i), &theme::bold_font(14.0), ink, w - 14.0);
+            let laid = emoji::fit(ui, &seats.name(i), &theme::title_font(17.0), ink, w - 14.0);
             let from = pos2(
                 card.center().x - laid.galley.size().x / 2.0,
-                card.bottom() - 37.0,
+                card.bottom() - 43.0,
             );
             p.galley(from, laid.galley.clone(), ink);
             laid.paint(ui, from);
-            let under = pos2(card.center().x, card.bottom() - 11.0);
+            let under = pos2(card.center().x, card.bottom() - 13.0);
             let step = ((w - 24.0) / f.by.len().max(1) as f32).min(21.0);
             for (k, by) in f.by.iter().enumerate() {
                 let x = under.x + (k as f32 - (f.by.len() as f32 - 1.0) / 2.0) * step;
@@ -944,10 +936,13 @@ impl App {
                 let small = FontId::proportional(12.5);
                 p.text(under, Align2::CENTER_CENTER, &f.under, small, f.ink);
             }
-            if let Some(role) = role {
-                let tall = (h * 0.34).clamp(28.0, 52.0);
-                let at = card.right_top() + vec2(-7.0 - tall * CARD / 2.0, 7.0 + tall / 2.0);
-                role_card(&p, at, tall, role, Color32::WHITE);
+            if let Some(role) = role.filter(|_| f.fell.is_none() || past > 1.9) {
+                // Le rôle d'un mort se pose comme un sceau.
+                let k = f.fell.map_or(1.0, |_| ((past - 1.9) / 0.5).clamp(0.0, 1.0));
+                let size = (h * 0.32).clamp(27.0, 62.0);
+                let at = card.right_top() + vec2(-7.0 - size / 2.0, 7.0 + size / 2.0);
+                let size = size * (2.2 - 1.2 * motion::bounce(k));
+                village::face(&p, at, size, role, Color32::WHITE.gamma_multiply(k));
             }
             let mut at = card.left_top() + vec2(18.0, 18.0);
             let love = v.lovers.is_some_and(|(a, b)| a == f.seat || b == f.seat);
@@ -978,6 +973,9 @@ impl App {
     ) {
         let Some(ending) = v.ending else { return };
         let (title, why, ink) = self::ending(ending);
+        let rays = if ink == PALE { 0xff5a40 } else { 0xffd678 };
+        let p = ui.painter().with_clip_rect(all);
+        village::rays(&p, pos2(all.center().x, all.top() + 40.0), 560.0, rays);
         let top = self.ui_village_head(ui, all, &[title.to_string()], why, ink);
         let area = Rect::from_min_max(
             pos2(all.left() + 14.0, top + 8.0),
@@ -1000,6 +998,7 @@ impl App {
                     ink: theme::ON_SCENE,
                     by: vec![],
                     won,
+                    fell: None,
                 }
             })
             .collect();
@@ -1008,14 +1007,13 @@ impl App {
         if self.my_identity == t.host {
             let low = Rect::from_center_size(low, vec2(300.0, 48.0));
             let mut row = ui.new_child(egui::UiBuilder::new().max_rect(low));
-            let again = Btn::main(tr("Rejouer")).icon(icons::REFRESH).wide();
-            if again.show(&mut row) {
+            if village::button(&mut row, tr("Rejouer"), true, true).clicked() {
                 self.act(Act::Again);
             }
         } else {
             let text = tr("Le gérant de la partie peut en relancer une.");
             let p = ui.painter().with_clip_rect(all);
-            note(&p, low, all, text, PLATE, Color32::WHITE);
+            note(&p, low, all, text);
         }
     }
 
@@ -1065,7 +1063,7 @@ impl App {
 
 /// Un rôle à garder ou non. Vrai si on le touche.
 fn pick(ui: &mut egui::Ui, role: Role, on: bool) -> bool {
-    let (rect, r) = ui.allocate_exact_size(vec2(98.0, 112.0), egui::Sense::click());
+    let (rect, r) = ui.allocate_exact_size(vec2(100.0, 146.0), egui::Sense::click());
     let r = r.on_hover_text(hint(role));
     r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, name(role)));
     let pal = theme::pal();
@@ -1079,33 +1077,12 @@ fn pick(ui: &mut egui::Ui, role: Role, on: bool) -> bool {
         let line = Stroke::new(2.0_f32, GOLD);
         p.rect_stroke(rect, 14.0, line, egui::StrokeKind::Inside);
     }
-    let tint = Color32::WHITE.gamma_multiply(if on { 1.0 } else { 0.45 });
-    let at = pos2(rect.center().x, rect.top() + 46.0);
-    role_card(p, at, 74.0, role, tint);
+    let tint = Color32::WHITE.gamma_multiply(if on { 1.0 } else { 0.35 });
+    let at = pos2(rect.center().x, rect.top() + 63.0);
+    village::card(p, at, 112.0, role, tint);
     let ink = if on { pal.strong } else { pal.dim };
     let under = pos2(rect.center().x, rect.bottom() - 15.0);
     let font = FontId::proportional(13.0);
     p.text(under, Align2::CENTER_CENTER, name(role), font, ink);
     r.clicked()
-}
-
-/// Sur la carte du jeu : le village endormi, et trois rôles.
-pub fn art(p: &egui::Painter, rect: Rect) {
-    let p = &p.with_clip_rect(rect.intersect(p.clip_rect()));
-    p.rect_filled(rect, 20.0, look::rgb(0x0b1030));
-    parlor::cover(p, rect, 20.0, "village-mini.webp", Color32::from_gray(215));
-    let h = rect.height();
-    for (x, tall, role) in [
-        (-0.62, 0.72, Role::Seer),
-        (0.62, 0.72, Role::Witch),
-        (0.0, 0.88, Role::Wolf),
-    ] {
-        role_card(
-            p,
-            rect.center() + vec2(x * h, 0.0),
-            tall * h,
-            role,
-            Color32::WHITE,
-        );
-    }
 }
