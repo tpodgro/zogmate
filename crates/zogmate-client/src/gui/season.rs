@@ -11,7 +11,7 @@ use zogmate_registre::ledger::{Reward, Season};
 use zogmate_registre::rules::{self, Item, Weekly};
 
 /// Une récompense de la saison : la plus petite largeur, et la hauteur.
-const TILE: egui::Vec2 = egui::vec2(88.0, 116.0);
+const TILE: egui::Vec2 = egui::vec2(94.0, 116.0 + look::SECOND_LINE);
 /// Espace entre deux récompenses.
 const GAP: f32 = 8.0;
 
@@ -165,7 +165,7 @@ impl App {
                     let line = egui::Stroke::new(2.0_f32, theme::ORANGE);
                     (ui.painter()).rect_stroke(rect, 12.0, line, egui::StrokeKind::Inside);
                 }
-                let at = rect.center() - egui::vec2(0.0, 2.0);
+                let at = rect.center() - egui::vec2(0.0, 2.0 + look::SECOND_LINE / 2.0);
                 match reward.item {
                     None => paint_coin(ui, &coin, at, 38.0),
                     Some((slot, n)) if usize::from(slot) < zogmate_proto::skin::SLOTS.len() => {
@@ -198,11 +198,10 @@ impl App {
                 }
                 let name = reward_name(reward);
                 let ink = if reward.got { p.dim } else { p.strong };
-                let font = egui::FontId::proportional(12.5);
-                let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), font, ink);
-                job.wrap = egui::text::TextWrapping::truncate_at_width(tile.x - 8.0);
-                let text = ui.painter().layout_job(job);
-                let at = rect.center_bottom() - egui::vec2(text.size().x / 2.0, 22.0);
+                let text = look::caption(ui, &name, ink, tile.x - 8.0);
+                // Un nom court se tient au milieu des deux lignes.
+                let spare = (look::SECOND_LINE + 15.0 - text.size().y) / 2.0;
+                let at = rect.center_bottom() - egui::vec2(0.0, 22.0 + look::SECOND_LINE - spare);
                 ui.painter().galley(at, text, ink);
                 let mut said = tf!("Palier {} : {}", tier, name);
                 match reward.item {
@@ -311,14 +310,25 @@ mod tests {
         assert_eq!(tiers(&season(1, 1), (0, 12)), (vec![1], (1, 1)));
     }
 
+    /// Et il n'est jamais coupé, même dans la case la plus étroite.
     #[test]
     fn every_reward_has_a_name() {
-        for n in 0..4 {
-            for prize in rules::prizes(n) {
-                if let rules::Prize::Item(item) = prize {
-                    assert!(!item_name(item).is_empty(), "{item:?}");
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                for prize in (0..4).flat_map(rules::prizes) {
+                    let rules::Prize::Item(item) = prize else {
+                        continue;
+                    };
+                    let name = item_name(item);
+                    assert!(!name.is_empty(), "{item:?}");
+                    for said in [name, super::super::i18n::english_for_tests(name)] {
+                        let text = look::caption(ui, said, egui::Color32::WHITE, TILE.x - 8.0);
+                        assert!(!text.elided, "{said}");
+                    }
                 }
-            }
-        }
+            });
+        });
     }
 }
