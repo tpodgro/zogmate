@@ -577,6 +577,8 @@ fn pick_flame(
 /// Les pages de l'atelier : une famille de la tenue, ou ce que porte `shape`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
+    /// La vitrine du jour, puis ma liste d'envies.
+    Shop,
     /// Des tenues entières, vendues moins cher.
     Packs,
     /// La forme des mèches, puis leur nombre.
@@ -584,7 +586,8 @@ enum Page {
     Slot(usize),
 }
 
-const PAGES: [(Page, &str); 10] = [
+const PAGES: [(Page, &str); 11] = [
+    (Page::Shop, "Vitrine"),
     (Page::Packs, "Packs"),
     (Page::Locks, "Mèches"),
     (Page::Slot(slots::MATTER), "Matière"),
@@ -1200,6 +1203,7 @@ impl App {
             self.put_down();
         }
         self.ui_buy(ui);
+        self.ui_wish(ui);
         self.ui_give(ui);
     }
 
@@ -1340,6 +1344,11 @@ impl App {
         let mut part = Part::Whole;
         let id = egui::Id::new(WARDROBE_PAGE);
         let mut page = ui.data(|d| d.get_temp(id)).unwrap_or(0_usize);
+        // Sans vitrine, l'atelier s'ouvre sur les packs.
+        let shop = self.sparks_shop().map(<[_]>::to_vec);
+        if shop.is_none() {
+            page = page.max(1);
+        }
         let sought = &mut self.profile.sought;
         let hint = tr("Chercher un objet");
         // Les packs et les mèches n'ont pas de rareté.
@@ -1367,7 +1376,10 @@ impl App {
         });
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
-            for (i, (_, name)) in PAGES.iter().enumerate() {
+            for (i, (kind, name)) in PAGES.iter().enumerate() {
+                if *kind == Page::Shop && shop.is_none() {
+                    continue;
+                }
                 let label = tr(name);
                 let tab = if i == page && words.is_empty() {
                     form::Btn::main(label)
@@ -1431,6 +1443,72 @@ impl App {
                 choices
             };
             match kind {
+                // Chercher les trouve déjà dans leur famille.
+                Page::Shop if searching => {}
+                Page::Shop => {
+                    let off = zogmate_registre::rules::SHOP_DISCOUNT;
+                    let day = zogmate_registre::rules::DAY;
+                    let left = day - zogmate_registre::now() % day;
+                    let said = tf!(
+                        "{} % moins cher aujourd'hui, pour tout le monde. Nouveaux objets dans {}.",
+                        off,
+                        super::profile::duration(left)
+                    );
+                    ui.label(theme::bold(tr("Vitrine du jour"), 15.0));
+                    form::note(ui, &said);
+                    ui.add_space(4.0);
+                    let shown = shop.iter().flatten();
+                    let shown = shown.map(|((slot, n), _)| (usize::from(*slot), *n));
+                    let shown: Vec<(usize, u8)> = shown.collect();
+                    let wishes = self.wishes(&self.my_identity);
+                    // Un visage d'avant se défait en éléments dès qu'on en touche un.
+                    let dress = |(slot, n): (usize, u8)| {
+                        let facial = matches!(slot, slots::EYES | slots::MOUTH | slots::TRIM);
+                        let (shape, skin) = if facial {
+                            separated(mine, &now)
+                        } else {
+                            now.clone()
+                        };
+                        (shape, wearing(&skin, slot, n))
+                    };
+                    let row = |ui: &mut egui::Ui, salt: &str, items: &[(usize, u8)]| {
+                        let choices = (1..).zip(items).map(|(i, (slot, n))| {
+                            let price = self.trying_price(Trying::Item(*slot, *n));
+                            let name = skin::item_name(*slot, *n);
+                            (i, name, slots::level(*slot, *n), price)
+                        });
+                        // Plusieurs peuvent être à l'essai : d'abord le dernier cliqué.
+                        let worn = |(s, n): &&(usize, u8)| item_in(&now.1, *s) == *n;
+                        let last = |(s, n): &&(usize, u8)| {
+                            self.profile.pointed == Some(Trying::Item(*s, *n))
+                        };
+                        let chosen = items.iter().filter(worn).find(last);
+                        let chosen = chosen.or_else(|| items.iter().find(worn));
+                        let on = items.iter().position(|i| Some(i) == chosen);
+                        let on = on.map_or(0, |i| i as u8 + 1);
+                        let make = |i: u8| dress(items[usize::from(i) - 1]);
+                        let picked = ui.push_id(salt, |ui| pick_flame(ui, &me, choices, on, make));
+                        picked.inner.map(|i| items[usize::from(i) - 1])
+                    };
+                    let mut picked = row(ui, "vitrine", &shown);
+                    ui.add_space(8.0);
+                    ui.label(theme::bold(tr("Ta liste d'envies"), 15.0));
+                    if wishes.is_empty() {
+                        form::note(
+                            ui,
+                            tr(
+                                "Clique sur un objet qui te plaît, puis sur « Ajouter à ma liste d'envies ». Les personnes de ton serveur la voient sur ton profil.",
+                            ),
+                        );
+                    } else {
+                        picked = row(ui, "envies", &wishes).or(picked);
+                    }
+                    if let Some((slot, n)) = picked {
+                        part = Part::Slot(slot);
+                        now = dress((slot, n));
+                    }
+                    found = true;
+                }
                 Page::Packs => {
                     if !searching {
                         let off = zogmate_registre::rules::PACK_DISCOUNT;

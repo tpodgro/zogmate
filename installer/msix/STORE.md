@@ -138,15 +138,10 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> SOUND OFF now only mutes voices. The stream you watch and the games stay audible, each with its own volume.
-> TRUE COLORS: your flame keeps the color you picked in the lobby. A white flame stays white, even by the fire.
-> BEARDS AND TIES: beards follow the edges of the body and show from behind, and a tie goes in front.
-> HELLFIRE TRIDENT: a new legendary item in the workshop.
-> ONLOOKERS can take a seat in the stands from another channel.
-> CHANNEL DESCRIPTIONS can be up to 10,000 characters long.
-> POKES: the bubble no longer hides the animation when the poke comes from another channel.
-> WORKSHOP: long names are shown in full.
-> IF YOU HOST A SERVER: it now reports that it is running, so we can count servers. It sends a random number, renewed at every start, and whether it runs on a PC or a VPS. Never its name or who is on it. You can turn this off with "Count this server" in the advanced hosting settings.
+> DAILY SHOWCASE: six workshop items at 30% off in My profile, the same for everyone, renewed every day at midnight UTC. The lower price also applies to gifts.
+> WISH LIST: pick up to six items. Members of your server see them on your profile and can give them to you in one click. Zogmate tells you when one of your wishes is in the showcase.
+> ENDLESS PASS: after the last tier of the season, every fifteen stars earn you 30 Sparks, until the season ends.
+> Sparks are earned in the app: they can't be bought or turned into money.
 > THE SEASON is open until March 28, with daily and weekly challenges.
 
 **Product features**
@@ -215,15 +210,10 @@ open source, team chat
 
 **Nouveautés de cette version**
 
-> COUPER LE SON ne fait plus taire que les voix. Le stream que tu regardes et les jeux restent audibles, avec leurs propres volumes.
-> LES COULEURS : ta flamme garde dans la scène la couleur choisie. Une flamme blanche reste blanche, même au coin du feu.
-> BARBES ET CRAVATES : les barbes suivent les bords du corps et se voient de dos, et une cravate passe devant.
-> LE TRIDENT DES ENFERS : un nouvel outil légendaire à l'atelier.
-> LES SPECTATEURS peuvent s'asseoir à la tribune depuis un autre canal.
-> LA DESCRIPTION D'UN CANAL peut faire jusqu'à 10 000 caractères.
-> LES POKES : la bulle ne cache plus l'animation quand le poke vient d'un autre canal.
-> L'ATELIER : les noms longs s'affichent en entier.
-> SI TU HÉBERGES UN SERVEUR : il signale maintenant qu'il est allumé, pour compter les serveurs. Il envoie un numéro au hasard, refait à chaque démarrage, et s'il est sur un PC ou un VPS. Jamais son nom ni qui s'y trouve. Pour couper : « Compter ce serveur » dans les réglages avancés de l'hébergement.
+> LA VITRINE DU JOUR : dans Mon profil, six objets de l'atelier à -30 %, les mêmes pour tout le monde, renouvelés chaque jour à minuit UTC. Le prix réduit vaut aussi pour les cadeaux.
+> LA LISTE D'ENVIES : choisis jusqu'à six objets. Les membres de ton serveur les voient sur ton profil et peuvent te les offrir en un clic. Zogmate te prévient quand une envie passe en vitrine.
+> LE PASSE SANS FIN : après le dernier palier, quinze étoiles de plus rapportent 30 Sparks, jusqu'à la fin de la saison.
+> Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 > LA SAISON est ouverte jusqu'au 28 mars, avec des défis du jour et de la semaine.
 
 **Fonctionnalités**

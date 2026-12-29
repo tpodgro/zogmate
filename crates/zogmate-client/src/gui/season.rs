@@ -7,7 +7,7 @@ use super::theme::{self, pal};
 use super::{App, form, icons, look, motion, profile, skin};
 use eframe::egui::{self, RichText};
 use zogmate_proto::{pokes, voices};
-use zogmate_registre::ledger::{Reward, Season};
+use zogmate_registre::ledger::{Beyond, Reward, Season};
 use zogmate_registre::rules::{self, Item, Weekly};
 
 /// Une récompense de la saison : la plus petite largeur, et la hauteur.
@@ -60,10 +60,21 @@ fn reward_name(reward: &Reward) -> String {
 
 /// Ce que la saison m'a donné depuis `seen` : le numéro d'une saison et le dernier
 /// palier annoncé. Rend les paliers à annoncer, et où on en est maintenant.
-fn news(season: &Season, seen: (u32, u8)) -> (Vec<(u8, &Reward)>, (u32, u8)) {
+fn news(season: &Season, seen: (u32, u8)) -> (Vec<(u8, Reward)>, (u32, u8)) {
     let from = if seen.0 == season.n { seen.1 } else { 0 };
-    let got = (1..).zip(&season.rewards).filter(|(_, r)| r.got);
-    let new: Vec<(u8, &Reward)> = got.filter(|(tier, _)| *tier > from).collect();
+    let got = season.rewards.iter().filter(|r| r.got).cloned();
+    // Après le dernier palier, des Sparks à chaque fois.
+    let more = season.beyond.iter().flat_map(|b| {
+        let reward = Reward {
+            stars: 0,
+            item: None,
+            amount: b.amount,
+            got: true,
+        };
+        std::iter::repeat_n(reward, b.got.into())
+    });
+    let got = (1..).zip(got.chain(more));
+    let new: Vec<(u8, Reward)> = got.filter(|(tier, _)| *tier > from).collect();
     let last = new.last().map_or(from, |(tier, _)| *tier);
     (new, (season.n, last))
 }
@@ -99,7 +110,7 @@ impl App {
         new.map(|(tier, reward)| match reward.item {
             None => (reward.amount, tf!("palier {} de la saison", tier)),
             Some(_) => {
-                let what = reward_name(reward);
+                let what = reward_name(&reward);
                 (
                     0,
                     tf!("palier {} de la saison : « {} » est à toi", tier, what),
@@ -124,6 +135,23 @@ impl App {
             ui.add_space(12.0);
             self.ui_tiers(ui, season);
             ui.add_space(8.0);
+            if let Some(b) = &season.beyond {
+                let said = match b.got {
+                    0 => tf!(
+                        "Après le dernier palier, {} Sparks de plus toutes les {} étoiles, jusqu'à la fin de la saison.",
+                        b.amount,
+                        b.every
+                    ),
+                    n => tf!(
+                        "Après le dernier palier, {} Sparks de plus toutes les {} étoiles. Déjà gagné : {} Sparks.",
+                        b.amount,
+                        b.every,
+                        u32::from(n) * b.amount
+                    ),
+                };
+                form::note(ui, &said);
+                ui.add_space(8.0);
+            }
         });
         let title = tr("Défis de la semaine");
         form::group(ui, title, |ui| {
@@ -219,18 +247,37 @@ impl App {
     }
 }
 
-/// Mes étoiles, et le chemin jusqu'au palier suivant.
-fn progress(ui: &mut egui::Ui, season: &Season) {
-    let p = pal();
+/// Les étoiles du dernier palier reçu, et celles du suivant. Rien ensuite avec un
+/// registre qui s'arrête au dernier.
+fn between(season: &Season) -> (u32, Option<u32>) {
     let goal = season.rewards.iter().find(|r| !r.got).map(|r| r.stars);
     let from = season.rewards.iter().filter(|r| r.got).map(|r| r.stars);
     let from = from.max().unwrap_or(0);
+    match (goal, season.beyond) {
+        (None, Some(Beyond { every, got, .. })) => {
+            let from = from + u32::from(got) * every;
+            (from, Some(from + every))
+        }
+        _ => (from, goal),
+    }
+}
+
+/// Mes étoiles, et le chemin jusqu'au palier suivant.
+fn progress(ui: &mut egui::Ui, season: &Season) {
+    let p = pal();
+    let (from, goal) = between(season);
+    let last = season.rewards.iter().all(|r| r.got);
     ui.horizontal(|ui| {
         let size = egui::Vec2::splat(24.0);
         let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         icons::paint(ui.painter(), icons::STAR, at.center(), 22.0, theme::ORANGE);
         ui.label(theme::bold(tf!("{} étoiles", season.stars), 16.0));
         let said = match goal {
+            Some(goal) if last => tf!(
+                "Tous les paliers sont à toi. Encore {} pour {} Sparks",
+                goal.saturating_sub(season.stars),
+                season.beyond.map_or(0, |b| b.amount)
+            ),
             Some(goal) => tf!(
                 "Encore {} pour le prochain palier",
                 goal.saturating_sub(season.stars)
@@ -293,7 +340,35 @@ mod tests {
             stars: got as u32 * rules::TIER_STARS,
             weekly: vec![],
             rewards: (0..rules::TIERS).map(reward).collect(),
+            beyond: None,
         }
+    }
+
+    #[test]
+    fn the_season_goes_on_after_its_last_tier() {
+        let mut s = season(0, 12);
+        // Un registre d'avant s'arrête là.
+        assert_eq!(between(&s), (180, None));
+        let beyond = |got| {
+            Some(Beyond {
+                every: 15,
+                amount: 30,
+                got,
+            })
+        };
+        (s.stars, s.beyond) = (187, beyond(0));
+        assert_eq!(between(&s), (180, Some(195)));
+        assert_eq!(news(&s, (0, 12)), (vec![], (0, 12)));
+        (s.stars, s.beyond) = (212, beyond(2));
+        assert_eq!(between(&s), (210, Some(225)));
+        let (new, seen) = news(&s, (0, 12));
+        let new: Vec<_> = new.iter().map(|(t, r)| (*t, r.amount)).collect();
+        assert_eq!((new, seen), (vec![(13, 30), (14, 30)], (0, 14)));
+        assert_eq!(news(&s, (0, 14)).0, vec![]);
+        // Avant la fin, le palier suivant reste le but.
+        let mut s = season(0, 3);
+        s.beyond = beyond(0);
+        assert_eq!(between(&s), (45, Some(60)));
     }
 
     #[test]

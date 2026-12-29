@@ -371,7 +371,11 @@ complémentaires* puis *Exécuter quand même*.
   dessus dans Réglages, Mon profil, puis « Offrir ». C'est un achat de plus, avec tes
   Sparks ; ce que tu as déjà reste à toi. Chaque **saison** dure treize semaines : les défis du jour et de la
   semaine y donnent des étoiles, et douze paliers donnent des Sparks et des objets, dont
-  deux qu'on ne trouve que là. C'est gratuit, et les récompenses arrivent toutes seules.
+  deux qu'on ne trouve que là. Une fois le dernier passé, quinze étoiles de plus valent
+  30 Sparks, jusqu'à la fin. C'est gratuit, et les récompenses arrivent toutes seules.
+  La **vitrine du jour**, dans Réglages, Mon profil, montre six objets à −30 %, les mêmes
+  pour tout le monde. Un objet qui te plaît se met dans ta **liste d'envies** (six au plus) :
+  les personnes de ton serveur la voient sur ton profil et peuvent te l'offrir.
   On peut aussi miser des Sparks au poker : celui
   qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
