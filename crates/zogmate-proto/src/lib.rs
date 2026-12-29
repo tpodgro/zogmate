@@ -38,7 +38,7 @@ pub const PROTOCOL_VERSION: u32 = 43;
 /// qu'on ne voit pas ; la 37 qui déplace quelqu'un ou le rend muet ; la 38 la limite
 /// de pokes ; la 39 la pause des jeux ; la 40 les partages d'écran montrés à tout le serveur, ou
 /// seulement à son canal ; la 41 les bannissements d'un canal, et leur durée à la seconde près ;
-/// la 42 le mode test des jeux, avec des robots ;
+/// la 42 le mode test des jeux, avec des robots, et les cartes de « Qui a soufflé ? » ;
 /// la 43 le jeu « Loup-garou ».
 /// Le serveur n'envoie à un client que ce qu'il comprend, et un client
 /// refusé par un serveur plus ancien se reconnecte avec la version d'avant.

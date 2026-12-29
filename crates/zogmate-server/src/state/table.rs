@@ -1,7 +1,7 @@
 //! La partie de chaque canal : qui y joue, qui la gère, et ce que chacun en voit.
 //! Les règles sont dans `games`.
 
-use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39, V43};
+use super::{Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39, V42, V43};
 use crate::games::holdem::{Holdem, Next};
 use crate::games::refuge::Refuge;
 use crate::games::robots::{self, Lodger, Neighbor};
@@ -15,7 +15,7 @@ use zogmate_proto::games::{
     Hand, House, Ink, Kind, MAX_GUESS, Move, Paused, PokerSetup, PokerView, ROBOT, Rebuy, Recess,
     Said, Seat, Setup, Stage, Status, Table, Test,
 };
-use zogmate_proto::refuge::RefugeAct;
+use zogmate_proto::refuge::{Place, RefugeAct};
 use zogmate_proto::{ClientId, ServerMsg, clean_message, rights, sparks};
 
 /// Une place gardée à qui perd sa connexion, le temps de revenir.
@@ -1453,7 +1453,10 @@ impl Server {
 
     fn table_msg(st: &Inner, c: &Client) -> ServerMsg {
         let channel = c.info.channel;
-        let known = |g: &&Game| c.protocol >= since(g.setup.kind());
+        let known = |g: &&Game| match &g.setup {
+            Setup::Refuge(r) if r.place != Place::Refuge => c.protocol >= V42,
+            setup => c.protocol >= since(setup.kind()),
+        };
         let Some(g) = st.games.get(&channel).filter(known) else {
             return ServerMsg::Table(None);
         };

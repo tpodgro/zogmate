@@ -46,6 +46,8 @@ mod decor;
 mod dial;
 #[path = "gui/drill.rs"]
 mod drill;
+#[path = "gui/easel.rs"]
+mod easel;
 #[path = "gui/emoji.rs"]
 mod emoji;
 #[path = "gui/extras.rs"]
@@ -168,6 +170,8 @@ mod theme;
 mod tools;
 #[path = "gui/tour.rs"]
 mod tour;
+#[path = "gui/toys.rs"]
+mod toys;
 #[path = "gui/tray.rs"]
 mod tray;
 #[path = "gui/tree.rs"]

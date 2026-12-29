@@ -5,8 +5,8 @@ use super::chart::{Point, chart, far, pack, unpack};
 use super::shuffle;
 use std::time::{Duration, Instant};
 use zogmate_proto::refuge::{
-    BREATH, DIM_SIGHT, EARSHOT, Ending, GIRTH, KEEN_SIGHT, NOTICE, REACH, RefugeAct, RefugePhase,
-    RefugeSetup, RefugeTest, RefugeView, SIGHT, SPEED, Spot, Steps, Trick, Voices,
+    BREATH, DIM_SIGHT, EARSHOT, Ending, GIRTH, KEEN_SIGHT, NOTICE, Place, REACH, RefugeAct,
+    RefugePhase, RefugeSetup, RefugeTest, RefugeView, SIGHT, SPEED, Spot, Steps, Trick, Voices,
 };
 
 const ROLES: Duration = Duration::from_secs(7);
@@ -78,7 +78,7 @@ impl Refuge {
         let mut order: Vec<usize> = (0..players).collect();
         shuffle(&mut order);
         let blowers = &order[..count];
-        let spots = chart().chores.len();
+        let spots = chart(setup.place).chores.len();
         let flame = |i: usize| {
             let mut all: Vec<u8> = (0..spots as u8).collect();
             shuffle(&mut all);
@@ -87,7 +87,7 @@ impl Refuge {
                 blower: blowers.contains(&i),
                 alive: true,
                 left: false,
-                at: chart().ring(i, players),
+                at: chart(setup.place).ring(i, players),
                 leap: 1,
                 stride: STRIDE,
                 walked: now,
@@ -116,6 +116,10 @@ impl Refuge {
             ending: None,
             setup,
         }
+    }
+
+    pub fn place(&self) -> Place {
+        self.setup.place
     }
 
     pub fn players(&self) -> usize {
@@ -170,7 +174,7 @@ impl Refuge {
     fn gather(&mut self, now: Instant) {
         let of = self.flames.len();
         for (i, f) in self.flames.iter_mut().enumerate() {
-            f.at = chart().ring(i, of);
+            f.at = chart(self.setup.place).ring(i, of);
             f.leap = f.leap.wrapping_add(1);
             (f.stride, f.walked) = (STRIDE, now);
             (f.flue, f.holds, f.vote) = (None, None, None);
@@ -350,9 +354,9 @@ impl Refuge {
             let p = (f.at.0 + (to.0 - f.at.0) * k, f.at.1 + (to.1 - f.at.1) * k);
             // Une fois éteint, on traverse les murs. Un coin se coupe un peu entre
             // deux envois.
-            !f.alive || chart().stands(p, GIRTH * 0.6)
+            !f.alive || chart(self.setup.place).stands(p, GIRTH * 0.6)
         });
-        let (w, h) = chart().size;
+        let (w, h) = chart(self.setup.place).size;
         let inside = to.0 < w as f32 && to.1 < h as f32;
         if long > f.stride || !clear || !inside {
             f.leap = f.leap.wrapping_add(1);
@@ -361,7 +365,7 @@ impl Refuge {
         f.stride -= long;
         f.at = to;
         if let Some(n) = f.holds
-            && far(to, chart().shutters[usize::from(n)]) > REACH + LAG
+            && far(to, chart(self.setup.place).shutters[usize::from(n)]) > REACH + LAG
         {
             f.holds = None;
         }
@@ -397,7 +401,7 @@ impl Refuge {
         match act {
             RefugeAct::Walk { .. } | RefugeAct::Vote(_) => {}
             RefugeAct::Chore(n) => {
-                let Some(spot) = chart().chores.get(usize::from(n)) else {
+                let Some(spot) = chart(self.setup.place).chores.get(usize::from(n)) else {
                     return Ok(false);
                 };
                 if !near(f, (spot.x, spot.y)) || now < f.chore_at + CHORE || f.blower {
@@ -416,7 +420,7 @@ impl Refuge {
                 let Some(t) = self.flames.get(who) else {
                     return Ok(false);
                 };
-                let close = chart().sees(f.at, t.at, BREATH + LAG);
+                let close = chart(self.setup.place).sees(f.at, t.at, BREATH + LAG);
                 let free = f.blower && f.flue.is_none() && now >= f.ready;
                 if !free || !t.alive || t.blower || t.flue.is_some() || !close {
                     return Ok(false);
@@ -431,7 +435,7 @@ impl Refuge {
             }
             RefugeAct::Report(who) => {
                 let found = |(w, p): &(usize, Point)| {
-                    *w == usize::from(who) && chart().sees(f.at, *p, NOTICE + LAG)
+                    *w == usize::from(who) && chart(self.setup.place).sees(f.at, *p, NOTICE + LAG)
                 };
                 if f.flue.is_some() || !self.ashes.iter().any(found) {
                     return Ok(false);
@@ -442,7 +446,7 @@ impl Refuge {
                 if self.trouble == Some(Trick::Storm) {
                     return Err("la tempête couvre la cloche : tenez d'abord les volets");
                 }
-                if !f.bell || f.flue.is_some() || !near(f, chart().bell) {
+                if !f.bell || f.flue.is_some() || !near(f, chart(self.setup.place).bell) {
                     return Ok(false);
                 }
                 self.flames[i].bell = false;
@@ -456,14 +460,14 @@ impl Refuge {
                 self.storm = now + STORM;
             }
             RefugeAct::Relight => {
-                if self.trouble != Some(Trick::Gust) || !near(f, chart().lantern) {
+                if self.trouble != Some(Trick::Gust) || !near(f, chart(self.setup.place).lantern) {
                     return Ok(false);
                 }
                 self.calm(now);
             }
             RefugeAct::Hold(n) => {
                 let ok = n.is_none_or(|n| {
-                    let shutter = chart().shutters.get(usize::from(n));
+                    let shutter = chart(self.setup.place).shutters.get(usize::from(n));
                     self.trouble == Some(Trick::Storm)
                         && f.flue.is_none()
                         && shutter.is_some_and(|s| near(f, *s))
@@ -477,7 +481,7 @@ impl Refuge {
                 }
             }
             RefugeAct::Flue(to) => {
-                let all = &chart().flues;
+                let all = &chart(self.setup.place).flues;
                 let Some(to) = to else {
                     if f.flue.is_none() {
                         return Ok(false);
@@ -552,7 +556,7 @@ impl Refuge {
                 // Un fantôme traverse les murs : il reprend corps près du feu.
                 let of = self.flames.len();
                 let f = &mut self.flames[i];
-                (f.at, f.leap) = (chart().ring(i, of), f.leap.wrapping_add(1));
+                (f.at, f.leap) = (chart(self.setup.place).ring(i, of), f.leap.wrapping_add(1));
                 (f.stride, f.walked) = (STRIDE, now);
             }
             RefugeTest::Meet if night => self.meet(i, None, now),
@@ -593,7 +597,8 @@ impl Refuge {
             _ if self.trouble == Some(Trick::Gust) => DIM_SIGHT,
             _ => SIGHT,
         };
-        let sees = |p: Point| living.is_none_or(|f| chart().sees(f.at, p, sight + 0.5));
+        let sees =
+            |p: Point| living.is_none_or(|f| chart(self.setup.place).sees(f.at, p, sight + 0.5));
         let shown = |(i, f): (usize, &Flame)| {
             let there = Some(i) != me && !f.left && f.flue.is_none();
             let known = f.alive || living.is_none();
@@ -601,7 +606,7 @@ impl Refuge {
         };
         let ashes = self.ashes.iter().filter(|(_, p)| sees(*p));
         Some(Steps {
-            me: mine.map_or(pack(chart().fire), |f| pack(f.at)),
+            me: mine.map_or(pack(chart(self.setup.place).fire), |f| pack(f.at)),
             leap: mine.map_or(0, |f| f.leap),
             seen: self.flames.iter().enumerate().filter_map(shown).collect(),
             ashes: ashes.map(|(i, p)| (*i as u8, pack(*p))).collect(),
@@ -738,10 +743,10 @@ mod tests {
         for i in n.others() {
             let v = n.game.view(Some(i), n.now);
             assert!(v.blowers.is_empty() && v.breath == 0 && v.trick == 0);
-            assert_eq!((v.count, v.chores.len()), (2, 12));
+            assert_eq!((v.count, v.chores.len()), (2, 10));
         }
         assert!(n.game.view(None, n.now).blowers.is_empty());
-        assert_eq!(n.game.view(None, n.now).total, 6 * 12);
+        assert_eq!(n.game.view(None, n.now).total, 6 * 10);
     }
 
     #[test]
@@ -784,7 +789,7 @@ mod tests {
     fn the_vote_chases_the_blower() {
         let mut n = Night::new(5, RefugeSetup::default());
         let (b, others) = (n.blower(), n.others());
-        n.put(others[0], chart().bell);
+        n.put(others[0], chart(Place::Refuge).bell);
         assert!(n.act(others[0], RefugeAct::Bell));
         for i in &others {
             assert!(n.act(*i, RefugeAct::Vote(Some(b as u8))));
@@ -809,7 +814,7 @@ mod tests {
     fn a_tie_chases_nobody() {
         let mut n = Night::new(5, RefugeSetup::default());
         let others = n.others();
-        n.put(others[0], chart().bell);
+        n.put(others[0], chart(Place::Refuge).bell);
         assert!(n.act(others[0], RefugeAct::Bell));
         n.act(others[0], RefugeAct::Vote(Some(others[1] as u8)));
         n.act(others[1], RefugeAct::Vote(Some(others[0] as u8)));
@@ -818,7 +823,7 @@ mod tests {
         n.pass(VERDICT);
         assert_eq!(n.game.phase, RefugePhase::Night);
         // Sa cloche a déjà sonné.
-        n.put(others[0], chart().bell);
+        n.put(others[0], chart(Place::Refuge).bell);
         assert!(!n.act(others[0], RefugeAct::Bell));
     }
 
@@ -829,7 +834,7 @@ mod tests {
         n.blow(others[0]);
         for i in others.iter().chain([&b]) {
             for (c, _) in n.game.flames[*i].chores.clone() {
-                let spot = &chart().chores[usize::from(c)];
+                let spot = &chart(Place::Refuge).chores[usize::from(c)];
                 assert!(!n.act(*i, RefugeAct::Chore(c)) || *i != b);
                 n.put(*i, (spot.x, spot.y));
                 n.pass(SECOND * 2);
@@ -886,9 +891,9 @@ mod tests {
         n.pass(FIRST_TRICK);
         assert!(!n.act(others[0], RefugeAct::Trick(Trick::Storm)));
         assert!(n.act(b, RefugeAct::Trick(Trick::Storm)));
-        n.put(others[0], chart().bell);
+        n.put(others[0], chart(Place::Refuge).bell);
         assert!(n.game.act(others[0], RefugeAct::Bell, n.now).is_err());
-        let [left, right] = chart().shutters;
+        let [left, right] = chart(Place::Refuge).shutters;
         n.put(others[0], left);
         n.put(others[1], right);
         assert!(!n.act(others[0], RefugeAct::Hold(Some(1))));
@@ -923,7 +928,7 @@ mod tests {
         assert!(n.act(b, RefugeAct::Trick(Trick::Gust)));
         assert!(sees(&n, b, others[0]) && !sees(&n, others[0], b));
         assert!(!n.act(others[0], RefugeAct::Relight));
-        n.put(others[0], chart().lantern);
+        n.put(others[0], chart(Place::Refuge).lantern);
         assert!(n.act(others[0], RefugeAct::Relight));
         assert_eq!(n.game.trouble, None);
     }
@@ -932,7 +937,7 @@ mod tests {
     fn flues_hide_and_carry_blowers() {
         let mut n = Night::new(5, RefugeSetup::default());
         let (b, others) = (n.blower(), n.others());
-        let all = &chart().flues;
+        let all = &chart(Place::Refuge).flues;
         let at = |i: usize| (all[i].x, all[i].y);
         n.put(others[0], at(0));
         assert!(!n.act(others[0], RefugeAct::Flue(Some(0))));
@@ -1021,7 +1026,7 @@ mod tests {
                     7 => RefugeAct::Hold(Some(below(3) as u8)),
                     _ => RefugeAct::Flue(Some(below(10) as u8)),
                 };
-                let spots = &chart().chores;
+                let spots = &chart(Place::Refuge).chores;
                 let spot = &spots[below(spots.len())];
                 n.put(i, (spot.x, spot.y));
                 let _ = n.game.act(i, act, n.now);

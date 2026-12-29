@@ -553,15 +553,21 @@ mod tests {
         assert_eq!(heard((&room(), &felt), (&paid, &felt)), ["jetons"]);
     }
 
-    /// Les bruitages que `refuge` et `chores` jouent eux-mêmes.
+    /// Les bruitages que le refuge et ses corvées jouent eux-mêmes.
     #[test]
     fn effects_of_the_refuge_exist() {
-        let sources = [include_str!("refuge.rs"), include_str!("chores.rs")].concat();
+        let sources = [
+            include_str!("refuge.rs"),
+            include_str!("chores.rs"),
+            include_str!("toys.rs"),
+        ]
+        .concat();
         let said = sources.split("self.effects(&[\"").skip(1);
         let said = said.chain(sources.split(".push(\"").skip(1));
+        let said = said.chain(sources.split("c.say(\"").skip(1));
         let names: Vec<&str> = said.filter_map(|s| s.split('"').next()).collect();
         assert!(names.len() >= 10, "{names:?}");
-        let scales = ["note1", "note6", "grelot4", "frotte3", "cale", "cran"];
+        let scales = ["note1", "note6", "grelot5", "frotte3", "pose", "prend"];
         for name in names.into_iter().chain(scales) {
             assert!(styles::of(Kind::Refuge).has(name), "{name}");
         }

@@ -11,11 +11,14 @@ const refugeOn = () => !!G.table && G.shown && stageOf(G.table) === 'Refuge';
 const nightView = () => G.table.stage.Refuge;
 const gone = (v, i) => i !== null && v.gone.includes(i);
 const blows = (v, i) => i !== null && v.blowers.includes(i);
-const plan = () => decorPlan('refuge');
+// Les cartes. Celle de la partie voyage au-dessus du nombre de Souffleurs.
+const NIGHT_PLACES = ['refuge', 'phare', 'gare'], PLACE_NAMES = { refuge: tr('Le refuge'), phare: tr('Le phare'), gare: tr('La gare de nuit') };
+const nightPlace = (s) => NIGHT_PLACES[s.blowers >> 4] || 'refuge', nightHere = () => nightPlace(setupOf(G.table));
+const plan = () => decorPlan(nightHere());
 const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 const deed = (what) => act({ Refuge: what });
 const xy = (o) => [o.x, o.y];
-function warmRefuge() { plan(); parlorImage('refuge'); }
+function warmRefuge() { plan(); parlorImage(nightHere()); parlorImage(nightHere() + '-mini'); warmChores(); }
 
 // --- La carte : mêmes calculs que `chart.rs` ----------------------------------------------------
 const cell = (x, y) => { const row = plan().cases[y]; return (row && row[x]) || '#'; };
@@ -93,7 +96,7 @@ function refugeNews(now, then, me) {
   return now.trouble && !then.trouble ? 'gameturn' : '';
 }
 function refugeState(v) {
-  return { Roles: tr('La nuit tombe sur le refuge'), Night: tr`Corvées : ${v.done} sur ${v.total}`, Meeting: tr('Réunion autour du feu'), Verdict: tr('Le vote est fini'), Over: tr('La partie est finie') }[v.phase];
+  return { Roles: tr('La nuit tombe'), Night: tr`Corvées : ${v.done} sur ${v.total}`, Meeting: tr('Réunion autour du feu'), Verdict: tr('Le vote est fini'), Over: tr('La partie est finie') }[v.phase];
 }
 const VOICE_HINTS = { Near: tr("On n'entend que les flammes proches de soi"), Meetings: tr("Silence jusqu'à la prochaine réunion"), Always: tr("Tout le monde s'entend, sauf les flammes éteintes") };
 // Les règles, pour qui n'y a jamais joué.
@@ -103,21 +106,21 @@ function refugeRules() {
   for (const text of [
     tr('Les flammes gagnent en finissant toutes les corvées, ou en chassant tous les Souffleurs.'),
     tr('Les Souffleurs gagnent quand ils sont aussi nombreux que les flammes, ou si la tempête éteint le grand feu.'),
-    tr('Tu trouves des cendres ? Signale-les : tout le monde se réunit, parle et vote. La cloche de la grande salle réunit aussi, une fois par personne.'),
+    tr('Tu trouves des cendres ? Signale-les : tout le monde se réunit, parle et vote. La cloche près du feu réunit aussi, une fois par personne.'),
     tr("Une flamme éteinte finit ses corvées, mais les autres ne l'entendent plus."),
     phone() ? tr("On se déplace en gardant le doigt appuyé là où l'on veut aller.") : tr('On se déplace avec ZQSD, WASD ou les flèches, ou en gardant le clic appuyé. E pour agir, R pour signaler, M pour la carte.'),
   ]) fold.append(el('p', '', text));
   return fold;
 }
-const blowersFor = (s, players) => clamp(s.blowers || (players >= 8 ? 2 : 1), 1, Math.max(1, Math.floor((players - 1) / 3)));
-const choresEach = (s) => s.chores || 12;
+const blowersFor = (s, players) => clamp((s.blowers & 15) || (players >= 8 ? 2 : 1), 1, Math.max(1, Math.floor((players - 1) / 3)));
+const choresEach = (s) => s.chores || 10;
 const breathFor = (s, players) => s.breath || (players <= 6 ? 75 : players <= 8 ? 60 : 50);
 
 // --- L'écran : une toile pour les flammes et la carte, et ce qui s'écrit autour ---------------------
 function renderRefuge() {
   const t = G.table, v = nightView(), n = G.nodes, { body } = n;
   if (n.phase !== v.phase) {
-    n.phase = v.phase; n.said = {}; body.textContent = ''; body.className = 'game-body refuge ' + v.phase.toLowerCase();
+    n.phase = v.phase; n.said = {}; body.textContent = ''; body.className = 'game-body refuge ' + v.phase.toLowerCase(); body.style.backgroundImage = v.phase === 'Night' ? '' : `linear-gradient(rgb(20 12 19 / .72), rgb(20 12 19 / .72)), url(jeux/${nightHere()}-mini.webp)`;
     n.room = el('canvas', 'rf-room'); n.room.setAttribute('aria-hidden', 'true');
     body.append(n.room); n.faces = [];
     if (v.phase === 'Night') buildNight(n, body);
@@ -200,9 +203,9 @@ function closeChore() { night.doing = false; night.pours = false; if (G.nodes &&
 function openChore(which) {
   closeChore();
   if (night.map) toggleMap();
-  const chore = which === 'lantern' ? { nom: 'Rallumer les lanternes', geste: 'Trier' } : plan().corvees[which];
+  const chore = which === 'lantern' ? { nom: 'Rallumer les lanternes', geste: 'Allumer' } : plan().corvees[which];
   night.doing = which; gameEffect('ouvre');
-  G.nodes.card = choreCard(tr(chore.nom), chore.geste, () => { closeChore(); deed(which === 'lantern' ? 'Relight' : { Chore: which }); }, closeChore);
+  G.nodes.card = choreCard(tr(chore.nom), chore.geste, chore.decor, { name: nightHere(), plan: plan() }, () => { closeChore(); deed(which === 'lantern' ? 'Relight' : { Chore: which }); }, closeChore);
   G.nodes.body.append(G.nodes.card);
 }
 // Mes pas : le clavier, ou le doigt gardé vers où aller.
@@ -278,7 +281,7 @@ function renderDeeds(v) {
 }
 
 function paintNight(g, W, H, ratio, v, time, dt) {
-  const n = G.nodes, me = G.table.me, p = plan(), ghost = gone(v, me), blower = blows(v, me), [mw, mh] = p.taille, room = parlorImage('refuge');
+  const n = G.nodes, me = G.table.me, p = plan(), ghost = gone(v, me), blower = blows(v, me), [mw, mh] = p.taille, room = parlorImage(nightHere());
   // Qui regarde voit tout le refuge.
   const unit = me === null ? Math.min(W / mw, H / mh) : Math.max(Math.min(W, H) / 13.5, Math.max(W, H) / 24, phone() ? 34 : 0);
   if (me !== null && !paused()) stepNight(v, unit, dt);
@@ -302,8 +305,8 @@ function paintNight(g, W, H, ratio, v, time, dt) {
   once('alert', [v.trouble, secs, ghost], () => {
     n.alert.textContent = '';
     if (ghost) n.alert.append(el('p', '', tr("Tu es éteint : finis tes corvées. Seules les flammes éteintes t'entendent.")));
-    if (v.trouble === 'Gust') n.alert.append(el('p', 'danger', blower ? tr("Bourrasque : les flammes n'y voient plus rien") : tr('Bourrasque ! Rallume les lanternes à la chaufferie')));
-    if (v.trouble === 'Storm') n.alert.append(el('p', 'danger', tr`Tempête ! Tenez les deux volets en même temps, à l'observatoire et au bûcher : ${secs} s`));
+    if (v.trouble === 'Gust') n.alert.append(el('p', 'danger', blower ? tr("Bourrasque : les flammes n'y voient plus rien") : tr`Bourrasque ! Rallume les lanternes : ${roomAt(p.lanterne)}`));
+    if (v.trouble === 'Storm') n.alert.append(el('p', 'danger', tr`Tempête ! Tenez les deux volets en même temps (${roomAt(p.volets[0])}, ${roomAt(p.volets[1])}) : ${secs} s`));
   });
   if (night.map) renderMap(v, blower, W, H);
 }
@@ -383,7 +386,7 @@ function renderMap(v, blower, W, H) {
   once('map', [v.chores, v.trouble, blower, Math.round(wide)], () => {
     n.chart.textContent = '';
     const sheet = el('div', 'rf-sheet'), put = (node, [x, y]) => { node.style.left = `${x / mw * 100}%`; node.style.top = `${y / mh * 100}%`; sheet.append(node); }, dot = (at, cls, ink) => { const d = el('i', cls); if (ink) d.style.background = ink; put(d, at); return d; };
-    sheet.style.width = `${wide}px`; sheet.style.fontSize = `${clamp(wide / mw * 1.1, 8, 16)}px`;
+    sheet.style.width = `${wide}px`; sheet.style.aspectRatio = `${mw} / ${mh}`; sheet.style.backgroundImage = `linear-gradient(rgb(20 12 19 / .38), rgb(20 12 19 / .38)), url(jeux/${nightHere()}.webp)`; sheet.style.fontSize = `${clamp(wide / mw * 1.1, 8, 16)}px`;
     for (const r of p.pieces) put(el('b', '', tr(r.nom)), [r.x + r.w / 2, r.y + r.h - 0.9]);
     for (const [c, done] of v.chores) if (!done) dot(xy(p.corvees[c]), '', GOLD);
     if (blower) for (const f of p.cheminees) dot(xy(f), 'small', FLUE_INKS[f.reseau]);
@@ -406,7 +409,7 @@ function renderRoles(t, v, n) {
   once('roles', [v.blowers, t.me, t.seats.length], () => {
     const blower = blows(v, t.me), page = el('div', 'rf-page');
     n.body.querySelector('.rf-page')?.remove(); n.faces = [];
-    const title = t.me === null ? tr('La nuit tombe sur le refuge') : blower ? tr('Tu es Souffleur') : tr('Tu es une flamme');
+    const title = t.me === null ? tr('La nuit tombe') : blower ? tr('Tu es Souffleur') : tr('Tu es une flamme');
     const text = t.me === null ? tr('Tu regardes cette partie.') : blower ? tr('Éteins les autres sans te faire voir. Les cheminées te cachent.') : v.count === 1 ? tr("Un Souffleur se cache parmi vous. Fais tes corvées et ouvre l'œil.") : tr`${v.count} Souffleurs se cachent parmi vous. Fais tes corvées et ouvre l'œil.`;
     // Les Souffleurs se reconnaissent ; une flamme voit tout le monde.
     page.append(el('h2', blower ? 'danger' : 'gold', title), el('p', 'rf-note', text), el('p', '', VOICE_HINTS[setupOf(t).voices]), faceRow(blower ? v.blowers : t.seats.map((_, i) => i), v));

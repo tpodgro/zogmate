@@ -41,8 +41,32 @@ pub enum Voices {
     Always,
 }
 
+/// Les cartes. Le refuge est venu en premier ; les autres, avec le protocole 42.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Place {
+    #[default]
+    Refuge,
+    Lighthouse,
+    Station,
+}
+
+impl Place {
+    pub const ALL: [Self; 3] = [Self::Refuge, Self::Lighthouse, Self::Station];
+
+    /// Le nom de ses fichiers.
+    pub fn file(self) -> &'static str {
+        match self {
+            Self::Refuge => "refuge",
+            Self::Lighthouse => "phare",
+            Self::Station => "gare",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Sent", into = "Sent")]
 pub struct RefugeSetup {
+    pub place: Place,
     /// Souffleurs. Zéro : selon le nombre de joueurs.
     pub blowers: u8,
     /// Corvées de chacun. Zéro : [`RefugeSetup::chores`].
@@ -56,9 +80,51 @@ pub struct RefugeSetup {
     pub reveal: bool,
 }
 
+/// Ce qui voyage. Avant les cartes, il n'y avait que ces six valeurs : la carte se
+/// glisse au-dessus du nombre de Souffleurs, pour que les versions d'avant lisent
+/// toujours les parties du refuge.
+#[derive(Clone, Serialize, Deserialize)]
+struct Sent {
+    blowers: u8,
+    chores: u8,
+    talk: u16,
+    breath: u8,
+    voices: Voices,
+    reveal: bool,
+}
+
+impl From<Sent> for RefugeSetup {
+    fn from(s: Sent) -> Self {
+        let place = Place::ALL.get(usize::from(s.blowers >> 4));
+        Self {
+            place: place.copied().unwrap_or_default(),
+            blowers: s.blowers & 15,
+            chores: s.chores,
+            talk: s.talk,
+            breath: s.breath,
+            voices: s.voices,
+            reveal: s.reveal,
+        }
+    }
+}
+
+impl From<RefugeSetup> for Sent {
+    fn from(s: RefugeSetup) -> Self {
+        Self {
+            blowers: s.blowers & 15 | (s.place as u8) << 4,
+            chores: s.chores,
+            talk: s.talk,
+            breath: s.breath,
+            voices: s.voices,
+            reveal: s.reveal,
+        }
+    }
+}
+
 impl Default for RefugeSetup {
     fn default() -> Self {
         Self {
+            place: Place::Refuge,
             blowers: 0,
             chores: 0,
             talk: 90,
@@ -85,7 +151,7 @@ impl RefugeSetup {
     /// dure une nuit que rien n'interrompt.
     pub fn chores_each(&self) -> u8 {
         match self.chores {
-            0 => 12,
+            0 => 10,
             n => n,
         }
     }
@@ -247,6 +313,23 @@ pub struct Steps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une partie au refuge se lit et s'écrit comme avant les cartes.
+    #[test]
+    fn the_place_travels_with_the_blowers() {
+        for place in Place::ALL {
+            let setup = RefugeSetup {
+                place,
+                blowers: 2,
+                ..Default::default()
+            };
+            let sent = postcard::to_stdvec(&setup).unwrap();
+            assert_eq!(sent.len(), 6);
+            assert_eq!(sent[0], 2 + 16 * place as u8);
+            let back: RefugeSetup = postcard::from_bytes(&sent).unwrap();
+            assert_eq!(back, setup);
+        }
+    }
 
     #[test]
     fn blowers_never_win_from_the_start() {

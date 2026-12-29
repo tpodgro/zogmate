@@ -8,7 +8,7 @@ use super::refuge::Refuge;
 use super::wolves::Wolves;
 use std::time::{Duration, Instant};
 use zogmate_proto::refuge::{
-    BREATH, GIRTH, NOTICE, REACH, RefugeAct, RefugePhase, RefugeView, SPEED, Steps, Trick,
+    BREATH, GIRTH, NOTICE, Place, REACH, RefugeAct, RefugePhase, RefugeView, SPEED, Steps, Trick,
 };
 use zogmate_proto::wolves::{WolfPhase, robot};
 
@@ -76,6 +76,7 @@ impl Neighbor {
 /// Un robot qui passe la nuit au refuge.
 #[derive(Default)]
 pub struct Lodger {
+    place: Place,
     last: Option<Instant>,
     path: Vec<Point>,
     /// La corvée où il va, puis jusqu'à quand il y reste.
@@ -97,6 +98,7 @@ impl Lodger {
     pub fn play(&mut self, game: &mut Refuge, i: usize, now: Instant) -> bool {
         let passed = self.last.map_or(Duration::ZERO, |l| now - l);
         self.last = Some(now);
+        self.place = game.place();
         let v = game.view(Some(i), now);
         let act = match v.phase {
             RefugePhase::Night => {
@@ -142,7 +144,7 @@ impl Lodger {
         let at = unpack(steps.me);
         let blower = v.blowers.contains(&me);
         let alive = !v.gone.contains(&me);
-        let c = chart();
+        let c = chart(self.place);
         if alive && blower {
             if let Some(act) = self.scheme(v, now) {
                 return Some(act);
@@ -196,7 +198,7 @@ impl Lodger {
         if now < *self.reacts.get_or_insert_with(|| now + soon(4, 10)) {
             return None;
         }
-        let c = chart();
+        let c = chart(self.place);
         let (to, act) = match trouble {
             Trick::Gust => (c.lantern, RefugeAct::Relight),
             Trick::Storm => {
@@ -246,7 +248,7 @@ impl Lodger {
             return None;
         }
         let to = unpack(*p);
-        if chart().sees(at, to, BREATH) {
+        if chart(self.place).sees(at, to, BREATH) {
             self.path.clear();
             self.chore = None;
             return Some(RefugeAct::Blow(*who));
@@ -257,13 +259,13 @@ impl Lodger {
 
     /// Va à une corvée, y reste un moment, et la finit. Un Souffleur fait semblant.
     fn toil(&mut self, v: &RefugeView, at: Point, now: Instant, blower: bool) -> Option<RefugeAct> {
-        let c = chart();
+        let c = chart(self.place);
         let place = |n: u8| {
             let spot = &c.chores[usize::from(n)];
             (spot.x, spot.y)
         };
         if let Some(n) = self.chore.filter(|n| far(at, place(*n)) <= REACH) {
-            if now < *self.busy.get_or_insert_with(|| now + soon(5, 11)) {
+            if now < *self.busy.get_or_insert_with(|| now + soon(8, 16)) {
                 return None;
             }
             (self.chore, self.busy) = (None, None);
@@ -285,7 +287,7 @@ impl Lodger {
         let cell = |p: Point| (p.0.floor(), p.1.floor());
         if self.path.last().map(|p| cell(*p)) != Some(cell(to)) {
             self.busy = None;
-            let c = chart();
+            let c = chart(self.place);
             self.path = c.way(from, to);
             // Le milieu de sa case ne sert que s'il faut contourner un coin : sinon,
             // changer souvent de but ferait piétiner.
@@ -380,13 +382,14 @@ mod tests {
     /// Chaque corvée a un chemin depuis le feu.
     #[test]
     fn robots_reach_every_chore() {
-        let c = chart();
-        let spots = (c.chores.iter().map(|s| (s.x, s.y)))
-            .chain(c.shutters)
-            .chain([c.lantern]);
-        for to in spots {
-            let way = c.way(c.ring(0, 7), to);
-            assert!(way.last().is_some_and(|p| far(*p, to) <= REACH), "{to:?}");
+        for c in Place::ALL.map(chart) {
+            let spots = (c.chores.iter().map(|s| (s.x, s.y)))
+                .chain(c.shutters)
+                .chain([c.lantern]);
+            for to in spots {
+                let way = c.way(c.ring(0, 7), to);
+                assert!(way.last().is_some_and(|p| far(*p, to) <= REACH), "{to:?}");
+            }
         }
     }
 

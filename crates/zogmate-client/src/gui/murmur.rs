@@ -3,31 +3,20 @@
 //! chose. Les évènements sont dans `cues`.
 
 use super::App;
+use super::refuge::place_of;
 use std::f32::consts::PI;
 use zogmate_proto::games::{Kind, Stage};
-use zogmate_proto::refuge::{RefugePhase, RefugeView, Trick};
+use zogmate_proto::refuge::{Place, RefugePhase, RefugeView, Trick};
 use zogmate_server::games::chart::{Point, Room, chart, far};
 
 /// Un fond, et sa force.
-type Bed = (&'static str, f32);
+type Bed<'a> = (&'a str, f32);
 
 /// Mes pas, et ceux des autres juste à côté de moi.
 const MINE: f32 = 0.55;
 const THEIRS: f32 = 0.4;
 /// D'où l'on n'entend plus marcher.
 const EARS: f32 = 8.0;
-
-/// La pièce qui fait du bruit, et son fond.
-fn hum(room: &str) -> Option<&'static str> {
-    Some(match room {
-        "Observatoire" => "observatoire",
-        "Cuisine" => "cuisine",
-        "Serre" => "serre",
-        "Atelier" => "atelier",
-        "Chaufferie" => "chaufferie",
-        _ => return None,
-    })
-}
 
 /// De 1, tout près, à 0.
 fn fades(distance: f32, near: f32, away: f32) -> f32 {
@@ -42,8 +31,9 @@ fn outside(r: &Room, (x, y): Point) -> f32 {
 }
 
 /// Les fonds de cette vue. `at` : où je suis ; personne, je regarde de haut.
-fn beds(v: &RefugeView, at: Option<Point>, ghost: bool) -> Vec<Bed> {
-    let mut out = match v.phase {
+fn beds(v: &RefugeView, place: Place, at: Option<Point>, ghost: bool) -> Vec<Bed<'static>> {
+    let c = chart(place);
+    let mut out: Vec<Bed> = match v.phase {
         RefugePhase::Roles => return vec![("nuit", 1.0), ("feu", 0.5)],
         RefugePhase::Meeting | RefugePhase::Verdict => {
             return vec![("reunion", 0.8), ("feu", 0.6)];
@@ -53,11 +43,16 @@ fn beds(v: &RefugeView, at: Option<Point>, ghost: bool) -> Vec<Bed> {
     };
     // Le feu grandit avec les corvées.
     let part = f32::from(v.done) / f32::from(v.total.max(1));
-    let near = at.map_or(0.5, |at| fades(far(at, chart().fire), 2.0, 13.0));
+    let near = at.map_or(0.5, |at| fades(far(at, c.fire), 2.0, 13.0));
     out.push(("feu", near * near * (0.65 + 0.35 * part)));
-    for r in &chart().rooms {
-        if let (Some(at), Some(name)) = (at, hum(&r.name)) {
-            out.push((name, fades(outside(r, at), 0.0, 4.0).powi(2)));
+    for r in &c.rooms {
+        if let (Some(at), Some(name)) = (at, &r.hum) {
+            let level = fades(outside(r, at), 0.0, 4.0).powi(2);
+            // Deux pièces peuvent faire le même bruit : la plus proche compte.
+            match out.iter_mut().find(|b| b.0 == name) {
+                Some(b) => b.1 = b.1.max(level),
+                None => out.push((name, level)),
+            }
         }
     }
     match v.trouble {
@@ -79,10 +74,10 @@ fn beds(v: &RefugeView, at: Option<Point>, ghost: bool) -> Vec<Bed> {
 }
 
 /// Le bruit d'un pas ici. Un sur quatre, à tour de rôle.
-fn footstep(at: Point, n: i64) -> &'static str {
-    let floor = match chart().room(at).map(|r| r.name.as_str()) {
-        Some("Serre") => 2,
-        Some("Chaufferie" | "Réserve" | "Bûcher") => 1,
+fn footstep(place: Place, at: Point, n: i64) -> &'static str {
+    let floor = match chart(place).room(at).map(|r| r.floor.as_str()) {
+        Some("terre") => 2,
+        Some("pierre") => 1,
         _ => 0,
     };
     const ALL: [[&str; 4]; 3] = [
@@ -115,9 +110,10 @@ impl App {
             _ => return self.controls.set_beds(&[("nuit", 0.6), ("feu", 0.7)]),
         };
         let night = &self.play.night;
+        let place = place_of(&t.setup);
         let ghost = t.me.is_some_and(|m| v.gone.contains(&m));
         let at = t.me.map(|_| night.at());
-        let mut all = beds(v, at, ghost);
+        let mut all = beds(v, place, at, ghost);
         if night.pours() {
             all.push(("remplit", 1.0));
         }
@@ -126,13 +122,13 @@ impl App {
             return;
         };
         let steps = self.play.night.steps(t.me, &v.gone, time as f32);
-        for (seat, n, place) in steps {
+        for (seat, n, spot) in steps {
             let level = match Some(seat) == t.me {
                 true => MINE,
-                false => THEIRS * fades(far(at, place), 1.0, EARS),
+                false => THEIRS * fades(far(at, spot), 1.0, EARS),
             };
             if level > 0.02 {
-                let step = footstep(place, n + i64::from(seat));
+                let step = footstep(place, spot, n + i64::from(seat));
                 self.controls.play_effects_at(Kind::Refuge, &[step], level);
             }
         }
@@ -182,14 +178,17 @@ mod tests {
         ] {
             for trouble in [None, Some(Trick::Gust), Some(Trick::Storm)] {
                 (v.phase, v.trouble) = (phase, trouble);
-                for (name, level) in beds(&v, Some(chart().fire), true) {
-                    assert!(style.has(name) && (0.0..=1.0).contains(&level), "{name}");
+                for place in Place::ALL {
+                    for (name, level) in beds(&v, place, Some(chart(place).fire), true) {
+                        assert!(style.has(name) && (0.0..=1.0).contains(&level), "{name}");
+                    }
                 }
             }
         }
         assert!(style.has("remplit"));
-        let mut steps: Vec<&str> = (chart().rooms.iter())
-            .flat_map(|r| (0..4).map(|n| footstep((r.x + 1.0, r.y + 1.0), n)))
+        let all = Place::ALL.map(|p| chart(p).rooms.iter().map(move |r| (p, r)));
+        let mut steps: Vec<&str> = (all.into_iter().flatten())
+            .flat_map(|(p, r)| (0..4).map(move |n| footstep(p, (r.x + 1.0, r.y + 1.0), n)))
             .collect();
         steps.sort();
         steps.dedup();
@@ -200,7 +199,7 @@ mod tests {
     #[test]
     fn a_room_is_heard_from_inside_and_the_fire_from_nearby() {
         let level = |at, name| {
-            let all = beds(&view(), Some(at), false);
+            let all = beds(&view(), Place::Refuge, Some(at), false);
             all.iter().find(|b| b.0 == name).map_or(0.0, |b| b.1)
         };
         let kitchen = (40.0, 6.0);

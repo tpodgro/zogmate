@@ -10,6 +10,7 @@ use std::f32::consts::{PI, TAU};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use zogmate_proto::games::{Card, HIDDEN};
+use zogmate_proto::refuge;
 use zogmate_server::scenes;
 
 /// Un point de la salle : à droite, vers le fond, en hauteur.
@@ -227,8 +228,9 @@ struct Store {
     /// Un lieu en petit, sur la carte de son jeu.
     /// Et les images du village.
     small: HashMap<&'static str, Slot<TextureHandle>>,
-    /// La carte du refuge, en entier.
-    chart: Slot<TextureHandle>,
+    /// Les cartes du refuge, en entier, et les fonds des mini-jeux.
+    whole: HashMap<&'static str, Slot<TextureHandle>>,
+    things: Slot<Things>,
     /// Les salles et les décors ouverts, par leur nom.
     scenes: HashMap<&'static str, Slot<Scene>>,
 }
@@ -240,7 +242,8 @@ fn store(ctx: &egui::Context) -> Arc<Mutex<Store>> {
             Arc::new(Mutex::new(Store {
                 kit: Slot::Empty,
                 small: HashMap::new(),
-                chart: Slot::Empty,
+                whole: HashMap::new(),
+                things: Slot::Empty,
                 scenes: HashMap::new(),
             }))
         })
@@ -253,7 +256,8 @@ pub fn leave(ctx: &egui::Context) {
     if let Ok(mut s) = store(ctx).lock() {
         s.scenes.clear();
         s.kit = Slot::Empty;
-        s.chart = Slot::Empty;
+        s.whole.clear();
+        s.things = Slot::Empty;
         s.small
             .retain(|name, _| !name.starts_with("village-") || name.contains("mini"));
     }
@@ -333,11 +337,87 @@ pub fn image(ctx: &egui::Context, name: &'static str) -> Option<Arc<TextureHandl
     slot.get(ctx, move |ctx| whole(ctx, name))
 }
 
-/// La carte du refuge, une fois prête.
-pub fn chart(ctx: &egui::Context) -> Option<Arc<TextureHandle>> {
+fn whole_once(ctx: &egui::Context, name: &'static str) -> Option<Arc<TextureHandle>> {
     let store = store(ctx);
     let mut s = store.lock().ok()?;
-    s.chart.get(ctx, |ctx| whole(ctx, "refuge.webp"))
+    let slot = s.whole.entry(name).or_insert(Slot::Empty);
+    slot.get(ctx, move |ctx| whole(ctx, name))
+}
+
+/// La carte où l'on joue, une fois prête.
+pub fn chart(ctx: &egui::Context, place: refuge::Place) -> Option<Arc<TextureHandle>> {
+    let name = match place {
+        refuge::Place::Refuge => "refuge.webp",
+        refuge::Place::Lighthouse => "phare.webp",
+        refuge::Place::Station => "gare.webp",
+    };
+    whole_once(ctx, name)
+}
+
+/// Le fond d'un mini-jeu, par le nom de son image.
+pub fn ground(ctx: &egui::Context, name: &'static str) -> Option<Arc<TextureHandle>> {
+    whole_once(ctx, name)
+}
+
+/// Les objets des mini-jeux (voir `tools/gen-corvees.py`).
+pub struct Things {
+    pub sheet: TextureHandle,
+    plan: ThingPlan,
+}
+
+#[derive(serde::Deserialize)]
+struct ThingPlan {
+    /// Points de l'image par point du plateau.
+    #[serde(rename = "finesse")]
+    fine: f32,
+    #[serde(rename = "taille")]
+    size: [f32; 2],
+    #[serde(rename = "objets")]
+    all: HashMap<String, [f32; 4]>,
+}
+
+impl ThingPlan {
+    fn read() -> Option<Self> {
+        serde_json::from_slice(scenes::game("corvees.json")?).ok()
+    }
+}
+
+/// Cet objet est-il sur la planche ?
+#[cfg(test)]
+pub fn has_thing(name: &str) -> bool {
+    static PLAN: OnceLock<Option<ThingPlan>> = OnceLock::new();
+    let plan = PLAN.get_or_init(ThingPlan::read);
+    plan.as_ref().is_some_and(|p| p.all.contains_key(name))
+}
+
+impl Things {
+    /// Où est cet objet dans l'image, et sa taille sur le plateau.
+    pub fn find(&self, name: &str) -> Option<(Rect, egui::Vec2)> {
+        let [x, y, w, h] = *self.plan.all.get(name)?;
+        let [all_w, all_h] = self.plan.size;
+        let uv = |x: f32, y: f32| pos2(x / all_w, y / all_h);
+        let part = Rect::from_min_max(uv(x, y), uv(x + w, y + h));
+        Some((part, vec2(w, h) / self.plan.fine))
+    }
+}
+
+pub fn things(ctx: &egui::Context) -> Option<Arc<Things>> {
+    let store = store(ctx);
+    let mut s = store.lock().ok()?;
+    s.things.get(ctx, |ctx| {
+        let one = picture("corvees.webp")?;
+        let size = [one.width() as usize, one.height() as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, &one);
+        // Ils se voient souvent plus petits que leur image.
+        let fine = egui::TextureOptions {
+            mipmap_mode: Some(egui::TextureFilter::Linear),
+            ..egui::TextureOptions::LINEAR
+        };
+        Some(Things {
+            sheet: ctx.load_texture("corvees", image, fine),
+            plan: ThingPlan::read()?,
+        })
+    })
 }
 
 /// Un lieu en petit (`salle-mini.webp`), qui remplit ce cadre aux coins ronds.

@@ -5861,7 +5861,7 @@ fn a_werewolf_is_voted_out() {
 /// cloche, et tous le chassent.
 #[test]
 fn a_blower_is_chased() {
-    use zogmate_proto::refuge::{Ending, RefugeAct, RefugePhase, RefugeView, SPEED, Spot};
+    use zogmate_proto::refuge::{Ending, Place, RefugeAct, RefugePhase, RefugeView, SPEED, Spot};
     use zogmate_server::games::chart::{chart, far, pack, unpack};
     fn night(t: &Table) -> Option<&RefugeView> {
         match &t.stage {
@@ -5898,7 +5898,7 @@ fn a_blower_is_chased() {
         Event::Server(ServerMsg::Steps(s)) => Some((s.me, s.leap)),
         _ => None,
     });
-    let (mut at, bell) = (unpack(me), chart().bell);
+    let (mut at, bell) = (unpack(me), chart(Place::Refuge).bell);
     for _ in 0..200 {
         if far(at, bell) < 1.0 {
             break;
@@ -5906,7 +5906,7 @@ fn a_blower_is_chased() {
         std::thread::sleep(Duration::from_millis(50));
         let k = SPEED * 0.05 / far(at, bell);
         let by = ((bell.0 - at.0) * k, (bell.1 - at.1) * k);
-        at = chart().slide(at, by);
+        at = chart(Place::Refuge).slide(at, by);
         play(ana, Act::Refuge(RefugeAct::Walk { at: pack(at), leap }));
     }
     // La nuit, une réaction trahirait qui est là.
