@@ -144,7 +144,7 @@ canvas.bande { opacity: 0; }
 .bulle i { font-style: normal; color: #ff8a5c; }
 
 /* Les jeux : une grande image chacun, aux couleurs du jeu. */
-.jeux { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; margin-top: 44px; }
+.jeux { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 44px; }
 .jeux article { overflow: hidden; border-radius: 40px; background: var(--fenetre); }
 .jeux img { width: 100%; aspect-ratio: 3 / 2; object-fit: cover; }
 .jeux h3 { padding: 26px 30px 0; font-size: 26px; font-weight: 900; }
