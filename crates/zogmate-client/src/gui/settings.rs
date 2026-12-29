@@ -374,6 +374,8 @@ pub struct Settings {
     pub sparks_feedback_seen: u64,
     /// Dernier palier de saison qui m'a été annoncé : la saison, puis le palier.
     pub sparks_season_seen: (u32, u8),
+    /// Combien de badges d'ancienneté m'ont été annoncés.
+    pub sparks_medal_seen: usize,
     /// Gains uniques déjà reçus, que je ne veux plus voir dans la liste.
     pub sparks_hidden: Vec<String>,
     /// Mon compte a été sauvegardé dans un fichier.
@@ -513,6 +515,7 @@ impl Default for Settings {
             sparks_gift_seen: 0,
             sparks_present_seen: 0,
             sparks_season_seen: (0, 0),
+            sparks_medal_seen: 0,
             sparks_feedback_seen: 0,
             sparks_hidden: Vec::new(),
             backed_up: false,

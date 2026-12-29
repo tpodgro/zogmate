@@ -5,7 +5,8 @@ use super::i18n::tr;
 use super::look::Face;
 use super::theme::{self, pal};
 use super::{
-    Action, App, ChatTab, ImgState, ServerView, emoji, icons, look, motion, paint_avatar, tinted,
+    Action, App, ChatTab, ImgState, ServerView, emoji, icons, look, motion, paint_avatar,
+    seniority, tinted,
 };
 use eframe::egui::{self, RichText};
 use std::time::{Duration, Instant};
@@ -329,6 +330,10 @@ impl App {
                     ui.add_space(3.0);
                     emoji::paragraph(ui, about, 13.5, p.text);
                 }
+                if let Some(since) = self.since(identity).filter(|_| !bot) {
+                    ui.add_space(3.0);
+                    seniority::line(ui, since);
+                }
                 ui.add_space(3.0);
                 let fact = |ui: &mut egui::Ui, icon: &str, text: &str| {
                     let size = egui::vec2(ui.available_width(), 19.0);
@@ -444,6 +449,7 @@ impl App {
             ui.add_space(8.0);
             self.ui_look_settings(ui, None);
             ui.add_space(10.0);
+            self.ui_seniority(ui);
             self.ui_about(ui);
             return;
         }
@@ -465,6 +471,7 @@ impl App {
             } else {
                 self.ui_flame_preview(&mut ui);
                 ui.add_space(10.0);
+                self.ui_seniority(&mut ui);
                 self.ui_about(&mut ui);
             }
             ui.min_rect().height()

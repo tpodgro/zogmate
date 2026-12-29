@@ -5942,6 +5942,55 @@ function duration(secs) {
   if (secs < 86400) return tr`${Math.floor(secs / 3600)} h ${String(Math.floor((secs % 3600) / 60)).padStart(2, '0')}`;
   return tr`${Math.floor(secs / 86400)} j ${Math.floor((secs % 86400) / 3600)} h`;
 }
+// L'ancienneté : mêmes règles que `seniority.rs` de l'application. Le jour
+// d'ouverture du compte (compté depuis 1970, UTC) est signé par le registre.
+const DAY_MS = 86400000;
+const sinceOf = (identity) => { const day = S.proofs.get(identity)?.since; return Number.isInteger(day) && day >= 0 && day < 1e6 ? day : null; };
+// Autant de mois plus tard, au plus tard le dernier jour du mois.
+function monthsLater(day, months) {
+  const d = new Date(day * DAY_MS), y = d.getUTCFullYear(), m = d.getUTCMonth() + months;
+  return Math.min(Date.UTC(y, m, d.getUTCDate()), Date.UTC(y, m + 1, 0)) / DAY_MS;
+}
+const badgeDay = (since, b) => (b.mois ? monthsLater(since, b.mois) : since + 7);
+const badgesEarned = (since, now) => BADGES.filter((b) => badgeDay(since, b) <= now).length;
+const writtenDay = (day) => new Date(day * DAY_MS).toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+function memberSince(since, now) {
+  const a = new Date(since * DAY_MS), b = new Date(now * DAY_MS), days = now - since;
+  let months = (b.getUTCFullYear() - a.getUTCFullYear()) * 12 + b.getUTCMonth() - a.getUTCMonth();
+  if (months > 0 && monthsLater(since, months) > now) months--;
+  if (days < 1) return tr("Membre depuis aujourd'hui");
+  if (months < 1) return days === 1 ? tr('Membre depuis 1 jour') : tr`Membre depuis ${days} jours`;
+  if (months < 12) return months === 1 ? tr('Membre depuis 1 mois') : tr`Membre depuis ${months} mois`;
+  const years = Math.floor(months / 12);
+  return years === 1 ? tr('Membre depuis 1 an') : tr`Membre depuis ${years} ans`;
+}
+const badgeWait = (n) => (!n ? tr('Une semaine') : n === 1 ? tr('1 mois') : n < 12 ? tr`${n} mois` : n === 12 ? tr('1 an') : tr`${n / 12} ans`);
+// Rien à la place du badge : il n'est pas encore débloqué.
+function medal(badge, size) {
+  const s = el('span', 'medal' + (badge ? '' : ' locked')), n = badge ? badge.carres : 2, dark = badge ? badge.sombre : 'var(--medal)', light = badge ? badge.clair : 'var(--panel)';
+  const side = 50 * Math.SQRT1_2;
+  const points = Array.from({ length: n }, (_, i) => `<rect x="${-side}" y="${-side}" width="${2 * side}" height="${2 * side}" transform="rotate(${90 * i / n})" fill="${dark}"/>`).join('');
+  s.innerHTML = `<svg viewBox="-50 -50 100 100" width="${size}" height="${size}" aria-hidden="true">${points}<circle r="34" fill="${light}"/><circle r="29" fill="${dark}"/><path transform="translate(-21.5 21.5) scale(.0448)" fill="${badge ? '#fff' : 'currentColor'}" d="${ICONS.fire}"/></svg>`;
+  return s;
+}
+function seniorityLine(since) {
+  const now = Math.floor(Date.now() / DAY_MS), badge = BADGES[badgesEarned(since, now) - 1], on = writtenDay(since);
+  const line = el('div', 'seniority'), text = el('div', 'grow');
+  text.append(el('div', 'strong clip', memberSince(since, now)), el('div', 'muted small clip', badge ? tr`${tr(badge.nom)} · depuis le ${on}` : on));
+  line.append(medal(badge, 36), text);
+  return line;
+}
+// Mes badges, et le prochain.
+function seniorityBox(since) {
+  const box = el('div', 'seniority-box'), row = el('div', 'medals'), got = badgesEarned(since, Math.floor(Date.now() / DAY_MS)), next = BADGES[got];
+  BADGES.forEach((b, i) => {
+    const m = medal(i < got ? b : null, 32);
+    m.title = `${tr(b.nom)} · ${badgeWait(b.mois)}`; m.setAttribute('role', 'img'); m.setAttribute('aria-label', m.title);
+    row.append(m);
+  });
+  box.append(seniorityLine(since), row, el('div', 'muted small', next ? tr`Prochain badge : ${tr(next.nom)}, le ${writtenDay(badgeDay(since, next))}` : tr('Tu as tous les badges.')));
+  return box;
+}
 // Ce que sait faire un bot. Une ligne « !commande Pseudo : ce qu'elle fait »
 // devient un bouton, qui écrit la commande dans le tchat.
 function botAbout(body, about) {
@@ -5993,6 +6042,8 @@ function profileView(identity, fallback) {
   const bot = S.botIds.has(identity);
   if (bot) botAbout(body, about || '');
   else if (about) { const p = el('div', 'profile-about'); linkify(p, about); body.append(p); }
+  const since = bot ? null : sinceOf(identity);
+  if (since != null) body.append(seniorityLine(since));
   const channel = twitchOf(identity);
   if (channel && u && onTwitch(u)) {
     const b = el('button', 'twitch-watch with-icon'); b.append(icon('live', 16), tr('Regarder son stream Twitch'));
@@ -6009,8 +6060,8 @@ function profileView(identity, fallback) {
   if (!bot) fact('volume', channelName(u.channel));
   const s = !bot && S.presence.get(u.id);
   if (s) {
-    const since = s.connected + Math.floor((Date.now() - s.at) / 1000);
-    fact('power', since < 60 ? tr('Vient de se connecter') : tr`Connecté depuis ${duration(since)}`);
+    const online = s.connected + Math.floor((Date.now() - s.at) / 1000);
+    fact('power', online < 60 ? tr('Vient de se connecter') : tr`Connecté depuis ${duration(online)}`);
     fact('recent', s.idle < 60 ? tr('Actif en ce moment') : tr`Inactif depuis ${duration(s.idle)}`);
   }
   if (u.sharing) fact('screen', tr('Partage son écran'));

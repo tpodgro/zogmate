@@ -1675,3 +1675,24 @@ fn the_longest_feedback_fits_in_a_request() {
         assert!(sent.len() < 16 * 1024, "{}", sent.len());
     }
 }
+
+/// Le jour d'ouverture part dans la preuve, sans l'heure. Il ne bouge plus, et une
+/// preuve d'avant se lit toujours.
+#[test]
+fn the_proof_says_since_when() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    assert_eq!(l.unlocked("a").since, None);
+    open(&mut l, "a", MONDAY + 5 * 3600);
+    let day = Some(MONDAY / DAY);
+    assert_eq!(l.unlocked("a").since, day);
+    open(&mut l, "a", MONDAY + 400 * DAY);
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!(l.unlocked("a").since, day);
+    l.act("a", Action::Erase, MONDAY + 401 * DAY).unwrap();
+    assert_eq!(l.unlocked("a").since, None);
+    let old = r#"{"identity":"a","all":false,"items":[]}"#;
+    let old: zogmate_registre::signed::Unlocked = serde_json::from_str(old).unwrap();
+    assert_eq!(old.since, None);
+}

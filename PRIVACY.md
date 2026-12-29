@@ -107,7 +107,9 @@ pour compter tes Sparks (voir plus bas) et faire ce que tu lui demandes :
   Jamais tes messages, ta voix, ton pseudo ni l'adresse des serveurs. Tant que l'application est ouverte, elle reste
   connectée au registre, qui la prévient dès que ton solde ou tes objets changent. Il voit
   donc ton adresse IP pendant ce temps, et ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
-  transmise aux serveurs où tu te connectes, qui la montrent à leurs membres.
+  transmise aux serveurs où tu te connectes, qui la montrent à leurs membres. Elle dit aussi
+  quel jour ton compte Sparks a été ouvert, sans l'heure : c'est ta date de création,
+  affichée sur ton profil avec ton badge d'ancienneté.
   Si tu mises des Sparks au poker, le registre reçoit aussi le numéro de la partie,
   tiré au hasard, ta mise, et si tu as gagné ou perdu : il sait donc quels comptes
   ont misé dans la même partie. En cashgame, il reçoit après chaque coup ce que chaque

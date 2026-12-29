@@ -1073,6 +1073,8 @@ const PREF_PAGES = {
     face.innerHTML = flameSvg(me.identity || me.nickname, store.get('shape', null) ?? shapeOf(me.identity), badgeColor(me.nickname, S.look), 'calm', store.get('skin', null) ?? skinFor(me.identity));
     line.append(face, el('div', 'strong clip', me.nickname)); g.append(line);
     deskRow(g, tr('Pseudo'), `#${tagOf(me.identity || '')}`, deskButton(tr('Changer…'), 'edit', () => { d.close(); renameDialog(); }));
+    const since = sinceOf(me.identity);
+    if (since != null) box.append(el('h3', '', tr('Ancienneté')), seniorityBox(since));
     lookPage(box, me.nickname);
     deskText(box, tr('À propos de moi'), '', next.about, 190, 3, '', (v) => { next.about = v; });
     if (S.twitch) {

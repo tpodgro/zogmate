@@ -5190,6 +5190,7 @@ fn receipts_are_relayed() {
         identity: me.clone(),
         all: false,
         items: vec![(2, 3)],
+        since: Some(20_811),
     };
     let checked = |c: &Client| {
         let (me, key) = (me.clone(), seal.public());

@@ -1,0 +1,13 @@
+[
+  { "nom": "Étincelle", "mois": 0, "clair": "#d9a273", "sombre": "#8a5a35", "carres": 2 },
+  { "nom": "Bougie", "mois": 1, "clair": "#ffd27a", "sombre": "#c98a1e", "carres": 2 },
+  { "nom": "Torche", "mois": 3, "clair": "#ffab5c", "sombre": "#d9621a", "carres": 2 },
+  { "nom": "Lanterne", "mois": 6, "clair": "#ff8163", "sombre": "#c23a22", "carres": 2 },
+  { "nom": "Feu de camp", "mois": 12, "clair": "#ff6f91", "sombre": "#b8204c", "carres": 3 },
+  { "nom": "Brasier", "mois": 24, "clair": "#e07bea", "sombre": "#8d25a8", "carres": 3 },
+  { "nom": "Fournaise", "mois": 36, "clair": "#a78bff", "sombre": "#5530c4", "carres": 3 },
+  { "nom": "Volcan", "mois": 60, "clair": "#6fa8ff", "sombre": "#1c55c0", "carres": 4 },
+  { "nom": "Comète", "mois": 120, "clair": "#62dff0", "sombre": "#0c7f96", "carres": 4 },
+  { "nom": "Étoile", "mois": 180, "clair": "#6be8b0", "sombre": "#148458", "carres": 4 },
+  { "nom": "Soleil", "mois": 240, "clair": "#ffe45c", "sombre": "#d99a00", "carres": 4 }
+]

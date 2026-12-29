@@ -136,6 +136,8 @@ mod resume;
 mod rules;
 #[path = "gui/season.rs"]
 mod season;
+#[path = "gui/seniority.rs"]
+mod seniority;
 #[path = "gui/server_ui.rs"]
 mod server_ui;
 #[path = "gui/settings.rs"]

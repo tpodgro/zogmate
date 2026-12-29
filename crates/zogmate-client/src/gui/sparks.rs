@@ -114,7 +114,7 @@ pub struct Sparks {
     /// Le registre me prévient dès que mon compte change.
     follow: Option<Follow>,
     /// Ce que je possède, d'après le dernier reçu.
-    owned: Option<Unlocked>,
+    pub(super) owned: Option<Unlocked>,
     read: bool,
     /// Le reçu vient du registre, demandé depuis le lancement.
     fresh: bool,
@@ -890,6 +890,7 @@ impl App {
             _ => {}
         }
         let presents = self.new_presents(&answer.state.presents, &owned);
+        self.new_medal(owned.since);
         self.sparks.owned = Some(owned);
         self.sparks.state = Some(answer.state);
         self.sparks.fresh = true;
@@ -919,6 +920,7 @@ impl App {
         self.settings.sparks_present_seen = 0;
         self.settings.sparks_feedback_seen = 0;
         self.settings.sparks_season_seen = (0, 0);
+        self.settings.sparks_medal_seen = 0;
         self.settings.save();
         self.toast(tr("Ton compte Sparks est effacé."), false);
     }
@@ -1815,6 +1817,7 @@ mod tests {
             identity: String::new(),
             all: false,
             items: vec![(1, 2), (1, 3), (3, 1)],
+            since: None,
         };
         assert_eq!(unseen(&all, 0, now, &owned), [(3, 1), (1, 3)]);
         assert_eq!(unseen(&all, 2, now, &owned), [(1, 3)]);

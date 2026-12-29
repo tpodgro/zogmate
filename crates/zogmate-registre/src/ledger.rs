@@ -1251,6 +1251,7 @@ impl Ledger {
             identity: id.to_string(),
             all: account.is_some_and(|a| a.tier == Some(Tier::Admin)),
             items: account.map_or(vec![], |a| a.items.iter().copied().collect()),
+            since: account.map(|a| a.opened / DAY),
         }
     }
 

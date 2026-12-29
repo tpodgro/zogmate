@@ -336,6 +336,9 @@ complémentaires* puis *Exécuter quand même*.
   serveur tu les as vus pour la dernière fois. Avec son **code ami**, du type
   `TOMAZKI#EUW99K7QF2`, tu ajoutes quelqu'un que tu n'as jamais croisé sur un
   serveur, puis tu l'appelles.
+- **Ancienneté** : le profil dit depuis quand tu es là (« Membre depuis 2 ans ») et
+  montre ton badge, d'une semaine à vingt ans. La date vient de ton compte Sparks,
+  signée par le registre.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui tremble).
   Le petit mot peut être **lu à voix haute** chez lui, avec la voix que tu choisis.
   Sa flamme réagit avec l'**animation** que tu choisis (sursaut, salto, crêpe, fusée,
