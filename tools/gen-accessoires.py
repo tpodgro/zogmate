@@ -24,7 +24,9 @@ sur lui-même ; e, il lance un éclat de temps en temps. Enfin : q, il ne se voi
 dos ; h, il suit la main ; n, une ombre, qui s'efface quand un cri soulève le chapeau ;
 j, au cou, il descend quand la bouche s'ouvre en grand ; p et y, des yeux dessinés sur
 des lunettes, qui suivent le regard et se ferment. Le générateur ajoute w aux poils
-d'une barbe : ils prennent la couleur choisie. Yeux et bouches ont les leurs.
+d'une barbe : ils prennent la couleur choisie ; et i à une barbe qui descend sous le
+menton : une cravate, qui porte aussi i, passe alors devant elle au lieu de derrière.
+De dos, on voit dépasser de la flamme les barbes et ce qui porte i. Yeux et bouches ont les leurs.
 
 Les outils sont des images en 3D, rendues d'avance par `gen-outils.py` ; ici, seulement
 la main qui les tient et leurs gestes.
@@ -1171,16 +1173,16 @@ def raie(y, h, pente=-0.34):
 def cravate(fond, sombre, clair, *motif, noeud=(), brille=False):
     """Une cravate, sans col. `motif` va sur le pan, `noeud` sur le nœud."""
     pan = "M 188 354 L 212 354 L 231 406 L 200 430 L 169 406 Z"
-    couches = devant(
+    couches = [
         *vit((200, 346), fill(sombre, pan, "s"), fill(fond, "M 190 354 L 210 354 L 227 405 L 200 425 L 173 405 Z", "s"),
              *[[*one[:5]] if "s" in one[0] else ["s" + one[0], *one[1:5]] for one in motif],
              fill(clair, "M 190 354 L 195 354 L 181 406 L 173 404 Z", "s", 0.5), fill("#1a0a10", "M 188 354 L 212 354 L 214.5 361 C 206 365 194 365 185.5 361 Z", "s", 0.24),
              *([fill(WHITE, raie(377, 8), "slc", 0.75)] if brille else []), tourne=6, vite=2),
         fill(sombre, "M 179 333 C 190 329 210 329 221 333 L 213 357 C 206 360 194 360 187 357 Z", "s"), fill(fond, "M 182 335 C 192 331 208 331 218 335 L 211 354 C 205 357 195 357 189 354 Z", "s"), *[["s" + one[0], *one[1:]] for one in noeud],
-        fill(clair, "M 185 336 L 191 334 L 194 354 L 190 353 Z", "s", 0.5))
+        fill(clair, "M 185 336 L 191 334 L 194 354 L 190 353 Z", "s", 0.5)]
     # Elle pend sous le menton : le haut du nœud passe derrière la flamme, qui le tient.
-    pose = lambda d: move(d, 0, (200, 333), (0, 28), 0.87)
-    return [["b" + f, c, a, w, pose(d), *[[*pose(vie[0][:2]), *vie[0][2:]] for _ in vie]] for f, c, a, w, d, *vie in couches]
+    pose = lambda d: move(d, 0, (200, 333), (0, 17), 0.87)
+    return [["bi" + f, c, a, w, pose(d), *[[*pose(vie[0][:2]), *vie[0][2:]] for _ in vie]] for f, c, a, w, d, *vie in couches]
 
 
 # --- Parures : le reste du visage et le pied ---------------------------------------------------
@@ -2201,12 +2203,16 @@ def tidy(slot, items):
     out = []
     for name, layers in items:
         done = []
+        # Cette barbe cacherait-elle le haut d'une cravate ?
+        longue = (slot == "barbe" or (slot, name) == ("parure", "Barbe")) and any(y > 375 and 150 < x < 250 for one in layers for x, y in zip(one[4][0::2], one[4][1::2]))
         for flags, color, alpha, width, d, *vie in layers:
             # De dos, on ne voit ni lunettes ni moustache ; une écharpe, si.
             if slot not in ("tete", "matiere", "yeux", "bouche") and "s" not in flags and "f" not in flags:
                 flags += "f"
             if slot == "barbe" and color not in PAS_POIL:
                 flags += "w"
+            if longue:  # Sans b : ce n'est pas une cravate.
+                flags += "i"
             if slot == "parure" and name in COU and "s" in flags:
                 flags += "j"
             if name in ONDULE and slot == "matiere" and not vie:

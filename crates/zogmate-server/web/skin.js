@@ -163,15 +163,19 @@ function faceLayers(slot, n, t, add, keep, put) {
 
 // Les accessoires d'un instant. `when` : 'behind' (sous la flamme), 'under' (sous
 // le visage) ou 'over'. `turn` dit comment la tête les emporte : voir `turnHead`.
-// `side` : 1, devant seulement ; -1, dans le dos seulement. `back` et `spin` : où en
+// `side` : 1, devant seulement ; -1, dans le dos seulement ; 3, sous le menton : de dos,
+// on le voit dépasser derrière la flamme. `back` et `spin` : où en
 // est son demi-tour ; `solid`, si elle est en volume, où l'on voit passer les deux faces.
 const HAND = 134, HAND_Z = 70; // Où est sa main gauche : de côté, et vers l'avant.
 function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, shock = 0, lean = 0, pose = POSES.calm } = {}, back = false, spin = 0, solid = false) {
   const { skin } = form, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, on = clamp(t), out = [];
   const one = oneEyed(form), facing = spin + (back ? Math.PI : 0);
+  // De face, une cravate passe devant une barbe qui la cacherait.
+  const above = skin.barbe && Math.cos(facing) > 0 && layersOf('barbe', skin.barbe).some((l) => l.flags.includes('i'));
   // Une écharpe et un chapeau vont à la taille de chacun.
   const wide = form.wide * (1 + pose.sag * 0.4), wave = (speed, more = 0) => Math.sin(t * speed + form.phase + more);
-  for (const slot of ['matiere', 'barbe', 'parure', 'lunettes', 'tete', 'outil']) {
+  // De dos, la barbe est devant la cravate.
+  for (const slot of ['matiere', ...(back && when === 'behind' ? ['parure', 'barbe'] : ['barbe', 'parure']), 'lunettes', 'tete', 'outil']) {
     if (!skin[slot]) continue;
     let layers = layersOf(slot, skin[slot]), dx = 0, dy = 0, angle = 0, about = [200, 170], size = 1, turn = 'ball', held = [0, 0], early = false;
     if (slot === 'tete') {
@@ -207,9 +211,10 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
       return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
     }));
     for (const l of layers) {
-      const has = (f) => l.flags.includes(f), time = slot === 'outil' && !orbits ? hand(HAND_Z) : early || (has('b') && !(back && has('k'))) ? 'behind' : has('u') || slot === 'matiere' ? 'under' : 'over';
+      const has = (f) => l.flags.includes(f), far = (slot === 'barbe' || has('i')) && (has('b') || (back && when === 'behind'));
+      const time = far && !has('b') ? 'behind' : slot === 'outil' && !orbits ? hand(HAND_Z) : early || (has('b') && !(back && has('k')) && !(above && has('i'))) ? 'behind' : has('u') || slot === 'matiere' ? 'under' : 'over';
       // Pendant un demi-tour, ce qui est devant glisse hors de vue pendant que le dos arrive.
-      if (time !== when || (has(back ? 'f' : 'q') && !(solid && spin && !has('b') && !has('k')))) continue;
+      if (time !== when || (!far && has(back ? 'f' : 'q') && !(solid && spin && !has('b') && !has('k')))) continue;
       const fixed = has('s') && slot !== 'outil', broad = has('k') ? 1 + (wide - 1) * 0.4 : fixed || slot === 'tete' || slot === 'matiere' || slot === 'barbe' ? wide : 1; // Des ailes ne grandissent qu'un peu.
       // Une aile bat, une étoile flotte et scintille : voir `gen-accessoires.py`.
       const flap = has('a') ? 1 + on * (0.13 * Math.sin(t * 2.6 + form.phase) + 0.06 * level * Math.sin(t * 9)) : 1, hover = has('d') ? on * 6 * Math.sin(t * 1.7 + form.phase) : 0;
@@ -232,7 +237,7 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
         if (has('t')) [a, b] = [a * Math.cos(whirl) - b * Math.sin(whirl), (a * Math.sin(whirl) + b * Math.cos(whirl)) * 0.5];
         return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
       };
-      const side = has('b') ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
+      const side = far ? 3 : has('b') ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = far && !has('b') ? clamp(-3 * Math.cos(facing)) : Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
       const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), hair: slot === 'barbe' && has('w'), closed: !l.width || has('o'), side, turn: slot === 'outil' ? (orbits ? '' : 'tool') : fixed ? (has('k') ? 'back' : 'neck') : turn, points: points.map(put) });
       let points = alive(l, t, form.phase, level);
       if (has('e')) points = flashed(points, spark);
@@ -326,7 +331,7 @@ function handTurn(points, cos, sin) {
 // Une flamme à plat se retourne comme une carte.
 function turnCard(back, spin) {
   const cos = Math.cos(spin + (back ? Math.PI : 0)), thin = Math.max(0.05, Math.abs(cos));
-  return (points, how, side) => [how === 'tool' ? handTurn(points, cos, 0) : how ? points.map(([a, b]) => [200 + (a - 200) * thin * (how === 'rigid' && !side && back ? -1 : 1), b]) : points];
+  return (points, how, side) => [how === 'tool' ? handTurn(points, cos, 0) : how ? points.map(([a, b]) => [200 + (a - 200) * thin * (back && (side === 3 || (how === 'rigid' && !side)) ? -1 : 1), b]) : points];
 }
 // Peint des accessoires dans le repère de la flamme. `turned` place une forme quand
 // la tête tourne : elle peut disparaître, ou se voir des deux côtés.
