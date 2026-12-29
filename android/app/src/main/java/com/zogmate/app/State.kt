@@ -79,6 +79,9 @@ data class Me(val tag: String = "", val code: String = "", val identity: String 
 /** Où en est la connexion. */
 enum class Phase { Off, Connecting, Online, Waiting }
 
+/** Ce que mon téléphone montre aux autres. */
+enum class Show { Screen, Front, Back }
+
 /** Une coupure : on retente seul, de moins en moins souvent. */
 data class Retry(val attempt: Int, val since: Long, val at: Long, val channel: String?)
 
@@ -120,6 +123,11 @@ data class State(
     val micCut: Boolean = false,
     val soundCut: Boolean = false,
     val whisperTo: Long? = null,
+    /** Le partage que je regarde. */
+    val watching: Long? = null,
+    val showing: Show? = null,
+    /** L'app tient dans un coin de l'écran, par-dessus une autre. */
+    val small: Boolean = false,
     /** Le micro n'a pas pu s'ouvrir. */
     val noMic: Boolean = false,
     val transfers: List<Transfer> = emptyList(),

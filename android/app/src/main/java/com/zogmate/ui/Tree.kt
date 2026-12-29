@@ -180,7 +180,7 @@ fun PersonRow(s: Server, p: Person, voices: Voices, depth: Int, modifier: Modifi
             Role.Moderator -> Glyph(Icon.Shield, size = 18.dp, label = tr("Modérateur"))
             Role.Member -> Unit
         }
-        if (p.sharing) Glyph(Icon.Monitor, size = 19.dp, tint = pal.accentText, label = tr("Partage son écran"))
+        if (p.sharing) Live(s, p)
         if (p.id in s.muzzled) Glyph(Icon.Block, size = 19.dp, tint = pal.red, label = tr("Rendu muet par un modérateur"))
         if (p.muted) Glyph(Icon.MicOff, size = 19.dp, tint = pal.red, label = tr("Micro coupé"))
         if (p.deafened) Glyph(Icon.HeadsetOff, size = 19.dp, tint = pal.red, label = tr("Son coupé"))
@@ -437,6 +437,7 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
             var v by remember(p.id) { mutableStateOf(a.userVolumes[p.identity] ?: 1f) }
             Gauge(tr("Volume de sa voix"), v, 0f..2f, "${(v * 100).toInt()} %", done = { store.volume(p, (v * 20).toInt() / 20f) }) { v = it }
         }
+        if (p.sharing && s.mayWatch(p)) Item(tr("Regarder son partage"), icon = Icon.Monitor, onClick = { close(); store.look(p.id) })
         if (s.may(Right.PRIVATE)) Item(tr("Écrire en privé"), icon = Icon.Mail, onClick = { close(); store.openDm(p) })
         if (s.may(Right.WHISPER) && p.channel != 0L) {
             val on = state.whisperTo == p.id

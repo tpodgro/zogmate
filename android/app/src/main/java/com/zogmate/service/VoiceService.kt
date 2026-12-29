@@ -1,23 +1,32 @@
 package com.zogmate.service
 
 import android.Manifest
+import android.app.Activity
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjectionManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.RemoteInput
 import androidx.core.app.ServiceCompat
 import com.zogmate.App
+import androidx.core.content.IntentCompat
 import com.zogmate.app.Phase
+import com.zogmate.app.Show
+import com.zogmate.model.tr
+import kotlinx.coroutines.launch
 
 /** Garde le vocal vivant écran éteint ou dans une autre app. */
 class VoiceService : Service() {
     private var cpu: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
     private var up = false
+    private var capture: Capture? = null
+    private var shown: Show? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -28,7 +37,9 @@ class VoiceService : Service() {
         // Un bouton de notification arrive écran éteint : redemander le micro à ce moment est refusé
         // depuis Android 14. Le type n'est donc déclaré qu'au départ, et quand l'app est devant.
         if (!up || action.isEmpty()) foreground(app)
+        self = this
         when {
+            action == SHOW -> show(app, intent!!)
             action == MIC -> store.cutMic()
             action == SOUND -> store.cutSound()
             action == LEAVE -> store.leave()
@@ -43,7 +54,40 @@ class VoiceService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun foreground(app: App) {
+    /** Commence à donner les images de l'écran ou d'une caméra. */
+    private fun show(app: App, intent: Intent) {
+        val what = Show.valueOf(intent.getStringExtra("quoi") ?: return)
+        capture?.close()
+        shown = what
+        // Le système veut savoir ce qu'on capte avant qu'on commence.
+        val ok = foreground(app) && runCatching {
+            val lost = { app.store.scope.launch { if (shown == what) app.store.hide() }; Unit }
+            capture = if (what == Show.Screen) {
+                val data = IntentCompat.getParcelableExtra(intent, "accord", Intent::class.java)!!
+                val projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK, data)!!
+                ScreenCapture(this, projection, lost)
+            } else CameraCapture(this, what == Show.Front, lost)
+        }.onFailure { Log.w("Zogmate", "partage", it) }.isSuccess
+        when {
+            !ok -> {
+                hide()
+                app.store.hide()
+                app.store.toast(if (what == Show.Screen) tr("Ton téléphone refuse de partager l'écran.") else tr("La caméra ne s'ouvre pas."), error = true)
+            }
+            app.store.now.showing != null && app.store.now.showing != Show.Screen && what != Show.Screen -> app.store.turned(what)
+            else -> app.store.show(what)
+        }
+    }
+
+    fun hide() {
+        shown = null
+        capture?.close()
+        capture = null
+        if (up) foreground(application as App)
+    }
+
+    /** Vrai si le système accepte tout ce qu'on lui déclare. */
+    private fun foreground(app: App): Boolean {
         var type = 0
         if (Build.VERSION.SDK_INT >= 29) {
             type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
@@ -51,6 +95,8 @@ class VoiceService : Service() {
             if (Build.VERSION.SDK_INT >= 30 && app.granted(Manifest.permission.RECORD_AUDIO)) {
                 type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             }
+            if (shown == Show.Screen) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            else if (shown != null && Build.VERSION.SDK_INT >= 30) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         }
         val full = runCatching { ServiceCompat.startForeground(this, VOICE_NOTE, app.phone.voiceNote(), type) }
         // Déjà lancé, il garde ce qu'il a. Sinon, mieux vaut écouter sans parler que rien.
@@ -68,9 +114,12 @@ class VoiceService : Service() {
             wifi = (applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager)?.createWifiLock(mode, "zogmate:vocal")
                 ?.apply { setReferenceCounted(false); runCatching { acquire() } }
         }
+        return full.isSuccess
     }
 
     override fun onDestroy() {
+        capture?.close()
+        if (self === this) self = null
         cpu?.let { if (it.isHeld) it.release() }
         wifi?.let { if (it.isHeld) it.release() }
         super.onDestroy()
@@ -80,6 +129,11 @@ class VoiceService : Service() {
     override fun onTaskRemoved(rootIntent: Intent?) = Unit
 
     companion object {
+        /** Le service en cours. On n'y touche que du fil de l'écran. */
+        var self: VoiceService? = null
+            private set
+
+        const val SHOW = "com.zogmate.MONTRER"
         const val MIC = "com.zogmate.MICRO"
         const val SOUND = "com.zogmate.SON"
         const val LEAVE = "com.zogmate.QUITTER"

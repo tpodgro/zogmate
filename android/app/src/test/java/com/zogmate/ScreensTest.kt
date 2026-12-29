@@ -111,6 +111,28 @@ class ScreensTest {
     }
 
     @Test
+    fun watch() {
+        show()
+        rule.runOnIdle { store.party(); store.show(com.zogmate.app.Show.Front) }
+        picture("19-camera")
+        rule.runOnIdle { store.look(5) }
+        settle()
+        picture("20-partage")
+        rule.runOnIdle { store.look(null) }
+        rule.onAllNodesWithText("Arrêter").onFirst().performClick()
+        org.junit.Assert.assertNull(store.now.showing)
+        rule.onNodeWithContentDescription("Partager").performClick()
+        picture("21-partager")
+    }
+
+    /** Les images arrivent d'un autre fil : on leur laisse le temps. */
+    private fun settle() = repeat(10) {
+        Thread.sleep(50)
+        rule.mainClock.advanceTimeBy(16)
+        rule.waitForIdle()
+    }
+
+    @Test
     fun chat() {
         show()
         rule.runOnIdle { store.party(); store.openChat("c1") }

@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zogmate_client::device::relay::{self, Phone};
+use zogmate_client::fed;
 use zogmate_mobile::{Host, Hub};
 
 const RATE: u32 = 48_000;
@@ -168,6 +169,52 @@ fn two_phones_meet_write_and_hear_each_other() {
     });
     std::thread::sleep(Duration::from_millis(500));
     assert!(LOUDEST.load(Ordering::Relaxed) > 500, "on n'entend rien");
+
+    // Max partage son écran, Léa le regarde.
+    let screen: Vec<u8> = [200, 100, 50, 255].repeat(320 * 180);
+    fed::rgba(&screen, 320, 180, 320 * 4).unwrap();
+    max.call(
+        "share",
+        json!({ "reach": ["Channel", max_sees.wait("canal", |e| {
+        let all = e["msg"]["Welcome"]["clients"].as_array()?;
+        all.iter().find(|c| c["id"] == max_id)?["channel"].as_u64()
+    })] }),
+    )
+    .unwrap();
+    lea_sees.wait("Max partage", |e| {
+        let s = &e["msg"]["ClientUpdated"];
+        (s["id"] == max_id && s["sharing"] == true).then_some(())
+    });
+    lea.call("watch", json!({ "client": max_id })).unwrap();
+    let who = max_id as zogmate_proto::ClientId;
+    let mut image = Vec::new();
+    let asked = Instant::now();
+    let version = loop {
+        match lea.picture(who, false, 0, &mut image) {
+            Some((size, 0)) => image = vec![0; size[0] * size[1] * 4],
+            Some((size, version)) => {
+                assert_eq!(size, [320, 180]);
+                break version;
+            }
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+        assert!(asked.elapsed() < Duration::from_secs(15), "aucune image");
+    };
+    assert!(version > 0);
+    let middle = &image[(90 * 320 + 160) * 4..][..3];
+    let near = middle
+        .iter()
+        .zip([200u8, 100, 50])
+        .all(|(a, b)| a.abs_diff(b) < 12);
+    assert!(near, "couleurs : {middle:?}");
+    // Max voit ce qu'il montre.
+    let mine = max.picture(0, false, 0, &mut image);
+    assert!(mine.is_some_and(|(size, _)| size[0] >= 160));
+    lea.call("unwatch", json!({ "client": max_id })).unwrap();
+    max.call("stop_share", json!({})).unwrap();
+    max_sees.wait("partage fini", |e| {
+        (e["on"] == "share_stopped" && e["error"].is_null()).then_some(())
+    });
 
     // Partir rend le micro et la sortie, et n'annonce pas une panne.
     max.call("disconnect", json!({})).unwrap();

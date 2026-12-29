@@ -11,6 +11,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import java.nio.ByteBuffer
 
 val json = Json {
     ignoreUnknownKeys = true
@@ -24,6 +25,12 @@ class CoreException(message: String) : Exception(message)
 /** Le cœur, vu de l'application. Remplaçable dans les essais. */
 interface Engine {
     fun call(name: String, args: JsonElement = JsonObject(emptyMap())): JsonElement
+
+    /**
+     * Copie dans `out`, en RGBA, l'image du partage de `sharer` (0 : le mien) si elle a changé
+     * depuis `seen`. Rend son numéro, -1 si rien n'est neuf, 0 si `out` est trop petit pour `size`.
+     */
+    fun picture(sharer: Long, camera: Boolean, seen: Long, out: ByteBuffer, size: IntArray): Long = -1
 }
 
 object Core : Engine {
@@ -34,6 +41,9 @@ object Core : Engine {
 
     override fun call(name: String, args: JsonElement): JsonElement =
         open(Native.call(name, args.toString()))
+
+    override fun picture(sharer: Long, camera: Boolean, seen: Long, out: ByteBuffer, size: IntArray) =
+        Native.picture(sharer, camera, seen, out, size)
 
     private fun open(answer: String): JsonElement {
         val all = json.parseToJsonElement(answer).jsonObject

@@ -38,6 +38,19 @@ class FakeEngine(account: String = "{}") : Engine {
         }
     }
 
+    /** Une mire : un dégradé, et une webcam plus petite. */
+    override fun picture(sharer: Long, camera: Boolean, seen: Long, out: java.nio.ByteBuffer, size: IntArray): Long {
+        if (seen == 1L) return -1
+        size[0] = if (camera) 320 else 1280
+        size[1] = if (camera) 240 else 720
+        if (out.capacity() < size[0] * size[1] * 4) return 0
+        for (y in 0 until size[1]) for (x in 0 until size[0]) {
+            val i = (y * size[0] + x) * 4
+            out.put(i, (x * 255 / size[0]).toByte()).put(i + 1, (y * 200 / size[1]).toByte()).put(i + 2, if (camera) 40 else 120).put(i + 3, -1)
+        }
+        return 1
+    }
+
     fun sent(kind: String) = synchronized(asked) { asked.filter { it.first == "send" }.mapNotNull { (it.second as JsonObject)[kind] } }
 
     companion object {

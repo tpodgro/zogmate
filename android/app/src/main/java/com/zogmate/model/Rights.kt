@@ -113,6 +113,9 @@ fun Server.bannedFrom(channel: Long): Boolean {
     return !isAdmin && !a.admins.has(identity) && a.banned.has(identity)
 }
 
+/** Puis-je regarder ce partage ? Le serveur a le dernier mot. */
+fun Server.mayWatch(p: Person) = p.id != me && mayIn(p.channel, Right.WATCH)
+
 /** Je n'ai pas le droit d'y entrer, même avec un mot de passe. */
 fun Server.lockedOut(channel: Long): Boolean {
     if (bannedFrom(channel)) return true

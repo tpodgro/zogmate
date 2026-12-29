@@ -1,5 +1,7 @@
 package com.zogmate.core
 
+import java.nio.ByteBuffer
+
 /** Ce que le cœur Rust appelle, depuis ses propres fils. */
 interface Listener {
     fun onEvent(json: String)
@@ -16,4 +18,8 @@ object Native {
     external fun capture(ticket: Long, samples: ShortArray, count: Int)
     external fun play(ticket: Long, out: ShortArray, count: Int)
     external fun broke(ticket: Long)
+    external fun picture(sharer: Long, camera: Boolean, seen: Long, out: ByteBuffer, size: IntArray): Long
+    external fun screen(data: ByteBuffer, width: Int, height: Int, stride: Int)
+    external fun camera(luma: ByteBuffer, blue: ByteBuffer, red: ByteBuffer, strides: IntArray, width: Int, height: Int, turn: Int)
+    external fun blank()
 }

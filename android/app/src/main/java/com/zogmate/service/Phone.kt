@@ -22,6 +22,7 @@ import com.zogmate.R
 import com.zogmate.app.Local
 import com.zogmate.app.Phase
 import com.zogmate.app.Shell
+import com.zogmate.app.Show
 import com.zogmate.app.Store
 import com.zogmate.model.Effect
 import com.zogmate.model.tr
@@ -106,6 +107,16 @@ class Phone(private val app: App) : Shell {
         app.sound.exit()
         app.stopService(Intent(app, VoiceService::class.java))
         notes.cancel(VOICE_NOTE)
+    }
+
+    /** `accord` : ce que le système a rendu quand la personne a accepté de montrer son écran. */
+    fun show(what: Show, accord: Intent? = null) {
+        val intent = Intent(app, VoiceService::class.java).setAction(VoiceService.SHOW).putExtra("quoi", what.name).putExtra("accord", accord)
+        runCatching { ContextCompat.startForegroundService(app, intent) }
+    }
+
+    override fun hide() {
+        VoiceService.self?.hide()
     }
 
     private fun open(chat: String?): PendingIntent {

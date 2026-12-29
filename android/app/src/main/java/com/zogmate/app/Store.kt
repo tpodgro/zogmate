@@ -50,6 +50,9 @@ interface Shell {
     fun alert(effect: Effect.Alert) {}
     fun read(chat: String) {}
 
+    /** Rend l'écran ou la caméra du téléphone. */
+    fun hide() {}
+
     /** L'écran de l'app est-il devant moi ? */
     val visible: Boolean get() = true
 }
@@ -152,6 +155,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         when (e["on"].text()) {
             "connected" -> server { it.copy(fingerprint = e["fingerprint"].text() ?: "") }
             "server" -> e["msg"]?.let(::received)
+            "screen_ended" -> if (now.watching == e["sharer"].long()) set { it.copy(watching = null) }
+            "share_stopped" -> shareStopped(e["error"].text(), e["lost"].flag())
             "voices" -> ownVoices.value = Voices(
                 (e["speaking"] as? JsonArray).orEmpty().mapNotNull { it.long() }.toSet(),
                 (e["whisperers"] as? JsonArray).orEmpty().mapNotNull { it.long() }.toSet(),
@@ -332,13 +337,14 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     }
 
     fun leave(reason: String = "", sound: String = "disconnect") {
+        hide()
         retrying?.cancel()
         dead = seen
         val was = now.phase != Phase.Off
         set {
             it.copy(
                 phase = Phase.Off, server = null, retry = null, chat = null, ended = reason, transfers = emptyList(),
-                whisperTo = null, noMic = false, ask = null,
+                whisperTo = null, noMic = false, ask = null, watching = null,
             )
         }
         ownVoices.value = Voices()
@@ -370,12 +376,14 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             leave(tr("Le serveur ne répond plus."), "lost")
             return
         }
+        // Les numéros changent en revenant : les partages repartent d'un geste.
+        hide()
         val attempt = (s.retry?.attempt ?: -1) + 1
         val wait = WAITS[attempt.coerceAtMost(WAITS.lastIndex)] * 1000
         val channel = s.retry?.channel ?: s.server?.let { it.channels[it.myChannel]?.name }
         if (!resuming) tell("play") { put("sound", "lost") }
         set {
-            it.copy(phase = Phase.Waiting, retry = Retry(attempt, since, System.currentTimeMillis() + wait, channel))
+            it.copy(phase = Phase.Waiting, watching = null, retry = Retry(attempt, since, System.currentTimeMillis() + wait, channel))
         }
         ownVoices.value = Voices()
         retrying?.cancel()
@@ -466,6 +474,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         if (quiet(old) != quiet(new)) tell("tune") { put("silenced", quiet(new)) }
         if (old.myChannel != new.myChannel && now.chat == old.here) openChat(new.here)
         now.whisperTo?.let { if (it !in new.people) whisper(null) }
+        now.watching?.let { if (new.people[it]?.sharing != true) look(null) }
     }
 
     fun sha(text: String): String =
@@ -543,6 +552,61 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     fun dismiss(id: Long) = set { s -> s.copy(toasts = s.toasts.filter { it.id != id }) }
     fun ask(question: Ask?) = set { it.copy(ask = question) }
+
+    // --- Partages -----------------------------------------------------------------------------
+
+    fun picture(sharer: Long, camera: Boolean, seen: Long, out: java.nio.ByteBuffer, size: IntArray) =
+        engine.picture(sharer, camera, seen, out, size)
+
+    /** Regarde le partage de cette personne, ou plus rien. */
+    fun look(sharer: Long?) {
+        val old = now.watching
+        if (old == sharer) return
+        old?.let { tell("unwatch") { put("client", it) } }
+        set { it.copy(watching = sharer) }
+        val p = now.server?.people?.get(sharer ?: return) ?: return
+        shareVolumes[p.identity]?.let { shareVolume(p, it) }
+        tell("watch") { put("client", sharer) }
+    }
+
+    /** Volume du son de chaque partage, retenu pendant que l'app vit. */
+    val shareVolumes = mutableMapOf<String, Float>()
+
+    fun shareVolume(p: Person, volume: Float) {
+        shareVolumes[p.identity] = volume
+        tell("share_volume") { put("client", p.id); put("volume", volume) }
+    }
+
+    /** Le téléphone donne ses images : le partage commence. */
+    fun show(what: Show) {
+        val s = now.server ?: return
+        set { it.copy(showing = what) }
+        tell("share") {
+            put("max_height", if (what == Show.Screen) 1080 else 720)
+            put("fps", if (what == Show.Screen) 15 else 20)
+            if (s.protocol >= 40) put("reach", JsonArray(listOf(JsonPrimitive("Channel"), JsonPrimitive(s.myChannel))))
+        }
+    }
+
+    /** La même caméra tournée de l'autre côté : le partage ne s'arrête pas. */
+    fun turned(what: Show) = set { it.copy(showing = what) }
+
+    fun hide() {
+        if (now.showing == null) return
+        set { it.copy(showing = null) }
+        tell("stop_share")
+        shell.hide()
+    }
+
+    private fun shareStopped(error: String?, lost: Boolean) {
+        // Arrêté par moi : tout est déjà rangé.
+        if (now.showing == null) return
+        set { it.copy(showing = null) }
+        shell.hide()
+        if (error != null && !lost) toast(tr("Partage arrêté : {}", td(error)), error = true)
+    }
+
+    fun small(on: Boolean) = set { it.copy(small = on) }
 
     // --- Vocal ------------------------------------------------------------------------------
 

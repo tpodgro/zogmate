@@ -13,10 +13,13 @@ use zogmate_client::account::{self, Bundle};
 use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
 use zogmate_client::courier::{self, Courier, Desk};
 use zogmate_client::net;
+use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session, whisper};
 use zogmate_client::sounds::{Notice, Sound};
 use zogmate_client::voice::Gate;
-use zogmate_proto::{ChatTarget, ClientId, ClientMsg, FileInfo, Marks, identity_of, tag_of};
+use zogmate_proto::{
+    ChannelId, ChatTarget, ClientId, ClientMsg, FileInfo, Marks, Reach, identity_of, tag_of,
+};
 use zogmate_server::names;
 
 /// L'application qui nous porte.
@@ -60,6 +63,37 @@ struct SendFile {
     lifetime: u32,
     #[serde(default)]
     sensitive: bool,
+}
+
+/// Ce que le téléphone partage : les images arrivent par `fed`.
+#[derive(Deserialize)]
+struct Share {
+    #[serde(default)]
+    max_height: Option<u32>,
+    #[serde(default)]
+    fps: Option<u32>,
+    /// À qui, et le canal où ce choix a été fait. Rien pour un vieux serveur.
+    #[serde(default)]
+    reach: Option<(Reach, ChannelId)>,
+    /// Une mire à la place de l'écran (essais).
+    #[serde(default)]
+    pattern: bool,
+}
+
+impl Share {
+    fn options(&self) -> ShareOptions {
+        ShareOptions {
+            source: if self.pattern {
+                Source::Pattern
+            } else {
+                Source::Fed
+            },
+            max_height: self.max_height.unwrap_or(720),
+            fps: self.fps.unwrap_or(20).clamp(1, 30),
+            reach: self.reach,
+            ..ShareOptions::default()
+        }
+    }
 }
 
 /// Réglages de la voix : seuls ceux qui sont donnés changent.
@@ -170,6 +204,10 @@ fn told(event: &Event) -> Option<Value> {
         }
         Event::TransferFailed { id, name, error } => {
             json!({ "on": "transfer_failed", "id": id, "name": name, "error": error })
+        }
+        Event::ShareStarted => json!({ "on": "share_started" }),
+        Event::ShareStopped { error, lost } => {
+            json!({ "on": "share_stopped", "error": error, "lost": lost })
         }
         Event::ScreenEnded { sharer } => json!({ "on": "screen_ended", "sharer": sharer }),
         Event::Disconnected { reason, lost } => json!({
@@ -307,6 +345,24 @@ impl Hub {
                     }
                 }
             }
+            "watch" => {
+                let client = read(args["client"].clone())?;
+                self.with(|s| s.send(Command::Watch(client)))?;
+            }
+            "unwatch" => {
+                let client = read(args["client"].clone())?;
+                self.with(|s| s.send(Command::Unwatch(client)))?;
+            }
+            "share_volume" => {
+                let client = read(args["client"].clone())?;
+                let volume: f32 = read(args["volume"].clone())?;
+                lock(&self.controls.share_volume).insert(client, volume.clamp(0.0, 2.0));
+            }
+            "share" => {
+                let s: Share = read(args)?;
+                self.with(|session| session.send(Command::StartShare(s.options())))?;
+            }
+            "stop_share" => self.with(|s| s.send(Command::StopShare))?,
             "voices" => return Ok(self.voices()),
             "levels" => {
                 let c = &self.controls;
@@ -368,6 +424,43 @@ impl Hub {
             _ => bail!("demande inconnue : {name}"),
         }
         Ok(Value::Null)
+    }
+
+    /// Copie dans `out`, en RGBA, l'image du partage de `sharer` si elle a changé
+    /// depuis `seen`, et rend sa taille avec son numéro. Trop petit : `out` ne
+    /// change pas, et le numéro vaut zéro. `sharer` à zéro : l'aperçu de mon partage.
+    pub fn picture(
+        &self,
+        sharer: ClientId,
+        camera: bool,
+        seen: u64,
+        out: &mut [u8],
+    ) -> Option<([usize; 2], u64)> {
+        // L'image se lit sans retenir la connexion.
+        let (screens, preview) = {
+            let session = lock(&self.session);
+            let s = session.as_ref()?;
+            (s.screens.clone(), s.preview.clone())
+        };
+        let (screens, preview) = (lock(&screens), lock(&preview));
+        let view = match sharer {
+            0 => &*preview,
+            _ => screens.get(&sharer)?,
+        };
+        let version = if camera {
+            view.camera_version
+        } else {
+            view.version
+        };
+        if version == seen {
+            return None;
+        }
+        let (size, pixels) = view.part(camera)?;
+        match out.get_mut(..pixels.len()) {
+            Some(out) => out.copy_from_slice(&pixels),
+            None => return Some((size, 0)),
+        }
+        Some((size, version))
     }
 
     fn with(&self, act: impl FnOnce(&Session)) -> Result<()> {

@@ -2,13 +2,17 @@
 
 use crate::hub::{Host, Hub};
 use anyhow::{Context, Result, anyhow, bail};
-use jni::objects::{GlobalRef, JClass, JObject, JShortArray, JString, JValue};
-use jni::sys::{jint, jlong, jstring};
+use jni::objects::{
+    GlobalRef, JByteBuffer, JClass, JIntArray, JObject, JShortArray, JString, JValue,
+};
+use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use zogmate_client::device::relay::{self, Phone};
+use zogmate_client::fed::{self, Plane};
+use zogmate_proto::ClientId;
 
 static HUB: OnceLock<Arc<Hub>> = OnceLock::new();
 
@@ -181,6 +185,113 @@ pub extern "system" fn Java_com_zogmate_core_Native_play<'l>(
         }
         at += n;
     }
+}
+
+/// Où commence un tampon de Java, et sa taille.
+fn memory(env: &JNIEnv, buffer: &JByteBuffer) -> Option<(*mut u8, usize)> {
+    let size = env.get_direct_buffer_capacity(buffer).ok()?;
+    let at = env.get_direct_buffer_address(buffer).ok()?;
+    (!at.is_null()).then_some((at, size))
+}
+
+/// Ce que contient un tampon de Java, pour le lire.
+///
+/// # Safety
+/// Le tampon doit rester en vie, et personne ne doit y écrire, tant que le morceau
+/// rendu existe.
+unsafe fn read<'a>(env: &JNIEnv, buffer: &JByteBuffer) -> Option<&'a [u8]> {
+    let (at, size) = memory(env, buffer)?;
+    // SAFETY: promis par qui appelle ; Java donne l'adresse et la taille.
+    Some(unsafe { std::slice::from_raw_parts(at, size) })
+}
+
+/// L'image d'un partage, si elle a changé depuis `seen`. Écrit sa taille dans `size`
+/// et rend son numéro : -1 s'il n'y a rien de neuf, 0 si le tampon est trop petit.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_zogmate_core_Native_picture<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    sharer: jlong,
+    camera: jboolean,
+    seen: jlong,
+    out: JByteBuffer<'l>,
+    size: JIntArray<'l>,
+) -> jlong {
+    let Some((at, room)) = memory(&env, &out) else {
+        return -1;
+    };
+    // SAFETY: Kotlin ne touche à ce tampon qu'au retour.
+    let out = unsafe { std::slice::from_raw_parts_mut(at, room) };
+    let Some(hub) = HUB.get() else { return -1 };
+    let Some(([w, h], version)) = hub.picture(sharer as ClientId, camera != 0, seen as u64, out)
+    else {
+        return -1;
+    };
+    match env.set_int_array_region(&size, 0, &[w as jint, h as jint]) {
+        Ok(()) => version as jlong,
+        Err(_) => {
+            let _ = env.exception_clear();
+            -1
+        }
+    }
+}
+
+/// Une image de l'écran du téléphone, en RGBA.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_zogmate_core_Native_screen<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    data: JByteBuffer<'l>,
+    width: jint,
+    height: jint,
+    stride: jint,
+) {
+    // SAFETY: l'image reste à nous jusqu'au retour.
+    if let Some(data) = unsafe { read(&env, &data) } {
+        let size = |n: jint| n.max(0) as usize;
+        if let Err(e) = fed::rgba(data, size(width), size(height), size(stride)) {
+            tracing::debug!("image de l'écran : {e:#}");
+        }
+    }
+}
+
+/// Une image de la caméra : ses trois composantes, l'écart entre deux lignes puis
+/// entre deux points de la première et des deux autres, et les quarts de tour à faire.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_zogmate_core_Native_camera<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    luma: JByteBuffer<'l>,
+    blue: JByteBuffer<'l>,
+    red: JByteBuffer<'l>,
+    strides: JIntArray<'l>,
+    width: jint,
+    height: jint,
+    turn: jint,
+) {
+    let mut s = [0; 3];
+    if env.get_int_array_region(&strides, 0, &mut s).is_err() {
+        let _ = env.exception_clear();
+        return;
+    }
+    let [row, side, step] = s.map(|n: jint| n.max(0) as usize);
+    // SAFETY: l'image reste à nous jusqu'au retour, et on ne fait que la lire.
+    let part = |b: &JByteBuffer| unsafe { read(&env, b) };
+    let (Some(l), Some(u), Some(v)) = (part(&luma), part(&blue), part(&red)) else {
+        return;
+    };
+    let plane = |data, row, pixel| Plane { data, row, pixel };
+    let planes = [plane(l, row, 1), plane(u, side, step), plane(v, side, step)];
+    let (w, h) = (width.max(0) as usize, height.max(0) as usize);
+    if let Err(e) = fed::yuv(planes, w, h, turn.rem_euclid(4) as u8) {
+        tracing::debug!("image de la caméra : {e:#}");
+    }
+}
+
+/// L'image d'avant ne doit pas ouvrir le partage suivant.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_zogmate_core_Native_blank<'l>(_: JNIEnv<'l>, _: JClass<'l>) {
+    fed::clear();
 }
 
 /// Le système a perdu ce micro ou cette sortie.

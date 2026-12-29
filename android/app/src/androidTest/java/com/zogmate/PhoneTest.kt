@@ -2,6 +2,7 @@ package com.zogmate
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -11,6 +12,7 @@ import androidx.test.uiautomator.StaleObjectException
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import com.zogmate.app.Phase
+import com.zogmate.app.Show
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -19,6 +21,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.nio.ByteBuffer
 
 /**
  * L'app entière sur un vrai Android, avec un vrai serveur à côté (`android.yml`).
@@ -29,7 +32,7 @@ class PhoneTest {
     @get:Rule
     val permissions: GrantPermissionRule = GrantPermissionRule.grant(
         *listOfNotNull(
-            Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= 33 },
+            Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, Manifest.permission.POST_NOTIFICATIONS.takeIf { Build.VERSION.SDK_INT >= 33 },
         ).toTypedArray(),
     )
 
@@ -65,6 +68,19 @@ class PhoneTest {
             }
         }
         throw AssertionError("« $label » change sans cesse")
+    }
+
+    /** Mon propre aperçu change : le téléphone donne ses images et le cœur les prépare. */
+    private fun moving(what: String) {
+        var room = ByteBuffer.allocateDirect(4)
+        val size = IntArray(2)
+        var first = 0L
+        until(what, 40) {
+            val got = store.picture(0, false, first, room, size)
+            if (got == 0L) room = ByteBuffer.allocateDirect(size[0] * size[1] * 4)
+            if (got > 0 && first == 0L) first = got
+            got > 0 && got != first
+        }
     }
 
     private fun picture(name: String) {
@@ -103,10 +119,32 @@ class PhoneTest {
         onMain { store.fetchFile(store.now.server!!.chats[store.now.server!!.here]!!.last { it.message?.file != null }.message!!.file!!) { back = it.readText() } }
         until("retour du fichier") { back == "coucou" }
 
-        // Couper le micro depuis l'écran, puis partir ailleurs, écran éteint.
+        // Montrer sa caméra, puis tout son écran, comme avec le doigt.
         onMain { store.openChat(null) }
         assertTrue("la discussion se ferme", device.wait(Until.gone(By.textContains("Bonjour depuis Android")), 10_000))
         device.waitForIdle(3000)
+        if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            press("Partager")
+            device.wait(Until.findObject(By.text("Ma caméra")), 10_000).click()
+            until("caméra") { store.now.showing == Show.Front }
+            moving("images de la caméra")
+            picture("6-camera")
+            onMain { store.hide() }
+            device.waitForIdle(3000)
+        }
+        press("Partager")
+        device.wait(Until.findObject(By.text("Mon écran")), 10_000).click()
+        val accept = device.wait(Until.findObject(By.res("android:id/button1")), 15_000)
+        picture("7-accord")
+        assertNotNull("l'accord du téléphone", accept)
+        accept.click()
+        until("écran") { store.now.showing == Show.Screen }
+        moving("images de l'écran")
+        picture("8-partage")
+        onMain { store.hide() }
+        device.waitForIdle(3000)
+
+        // Couper le micro depuis l'écran, puis partir ailleurs, écran éteint.
         press("Couper le micro")
         until("micro coupé") { store.now.micCut }
         onMain { store.cutMic(false) }

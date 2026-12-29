@@ -37,6 +37,8 @@ pub enum Source {
     Window(u64),
     /// Une webcam, désignée par `camera::list`.
     Camera(u64),
+    /// Les images que donne l'application qui nous porte (voir `fed`).
+    Fed,
     /// Mire animée (tests).
     Pattern,
 }
@@ -233,6 +235,8 @@ pub enum Capturer {
     Native(Box<platform::Native>),
     /// Le flux, sa webcam, et la dernière image vue.
     Camera(Arc<Feed>, u64, u64),
+    /// La dernière image vue.
+    Fed(u64),
     Pattern {
         t: u32,
     },
@@ -243,6 +247,7 @@ impl Capturer {
         match source {
             Source::Pattern => Ok(Self::Pattern { t: 0 }),
             Source::Camera(id) => Ok(Self::Camera(camera::open(id)?, id, 0)),
+            Source::Fed => Ok(Self::Fed(0)),
             other => Ok(Self::Native(Box::new(platform::Native::new(other)?))),
         }
     }
@@ -255,7 +260,7 @@ impl Capturer {
                 *feed = camera::open(*id)?;
                 *seen = 0;
             }
-            Self::Pattern { .. } => {}
+            Self::Fed(_) | Self::Pattern { .. } => {}
         }
         Ok(())
     }
@@ -263,7 +268,7 @@ impl Capturer {
     /// Combien de temps attendre qu'elle remarche. `None` : tant que dure le
     /// partage (session verrouillée, demande d'administrateur…).
     pub fn patience(&self) -> Option<Duration> {
-        matches!(self, Self::Camera(..)).then_some(Duration::from_secs(20))
+        matches!(self, Self::Camera(..) | Self::Fed(_)).then_some(Duration::from_secs(20))
     }
 
     pub fn frame(&mut self) -> Result<Frame> {
@@ -271,6 +276,11 @@ impl Capturer {
             Self::Native(n) => n.frame(),
             Self::Camera(feed, _, seen) => {
                 let (at, frame) = feed.wait(*seen)?;
+                *seen = at;
+                Ok((*frame).clone())
+            }
+            Self::Fed(seen) => {
+                let (at, frame) = crate::fed::wait(*seen)?;
                 *seen = at;
                 Ok((*frame).clone())
             }

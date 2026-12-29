@@ -47,6 +47,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zogmate.app.Phase
+import com.zogmate.app.Show
+import com.zogmate.model.Right
+import com.zogmate.model.may
 import com.zogmate.app.State
 import com.zogmate.app.Store
 import com.zogmate.app.Voices
@@ -77,6 +80,12 @@ class Hands(
     val saveFile: (java.io.File, String, String) -> Unit = { _, _, _ -> },
     val link: (String) -> Unit = {},
     val battery: (() -> Unit)? = null,
+    /** Demande l'accord du téléphone, puis montre l'écran ou une caméra. */
+    val show: (Show) -> Unit = {},
+    /** Tourne l'écran en largeur, même si le téléphone garde le sien droit. */
+    val sideways: (Boolean) -> Unit = {},
+    /** Cache les barres du système. */
+    val alone: (Boolean) -> Unit = {},
 )
 
 val LocalHands = androidx.compose.runtime.staticCompositionLocalOf { Hands() }
@@ -94,9 +103,13 @@ fun Root(store: Store, hands: Hands, theme: String) {
                     )
                     !state.ready -> Unit
                     state.account.nickname.isBlank() -> Welcome()
-                    else -> WithLevels(voices) { Main(state, voices) }
+                    else -> WithLevels(voices) {
+                        if (!state.small || state.watching == null) Main(state, voices)
+                        val s = state.server
+                        s?.people?.get(state.watching)?.let { WatchScreen(state, voices, s, it) }
+                    }
                 }
-                Toasts(state, Modifier.align(Alignment.TopCenter))
+                if (!state.small) Toasts(state, Modifier.align(Alignment.TopCenter))
             }
             Questions(state)
         }
@@ -188,6 +201,7 @@ private fun VoiceBar(state: State, voices: Voices) {
     val hands = LocalHands.current
     val s = state.server ?: return
     var routes by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
     val why = s.unheardOr(state)
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(Big).background(pal.panel).padding(8.dp)) {
         if (state.phase == Phase.Waiting) {
@@ -223,8 +237,10 @@ private fun VoiceBar(state: State, voices: Voices) {
                 { store.cutSound() }, Modifier.padding(start = 6.dp),
                 back = if (state.soundCut) pal.redSolid else pal.raised, tint = if (state.soundCut) pal.red else pal.strong,
             )
+            if (s.may(Right.SHARE) && state.showing == null) RoundButton(Icon.Screen, tr("Partager"), { sharing = true }, Modifier.padding(start = 6.dp), back = pal.raised, tint = pal.strong)
             RoundButton(hands.ways.now.icon(), tr("Choisir par où sort le son"), { routes = true }, Modifier.padding(start = 6.dp), back = pal.raised, tint = pal.strong)
         }
+        state.showing?.let { Showing(it) }
         if (state.account.mode == "PushToTalk" && !state.micCut) TalkButton()
         state.whisperTo?.let { id ->
             s.people[id]?.let { p ->
@@ -236,6 +252,7 @@ private fun VoiceBar(state: State, voices: Voices) {
             }
         }
     }
+    if (sharing) ShareSheet { sharing = false }
     if (routes) Sheet({ routes = false }) {
         SheetTitle(tr("Le son sort par"))
         for (w in hands.ways.all) Item(

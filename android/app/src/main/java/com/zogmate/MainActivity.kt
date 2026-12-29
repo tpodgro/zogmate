@@ -2,6 +2,16 @@ package com.zogmate
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.PictureInPictureParams
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
+import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.util.Rational
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.zogmate.app.Show
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
@@ -59,6 +69,54 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val projecting = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == RESULT_OK && r.data != null) app.phone.show(Show.Screen, r.data)
+    }
+    private var wantedCamera = Show.Front
+    private val askingCamera = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) app.phone.show(wantedCamera)
+        else app.store.toast(tr("Sans l'accès à la caméra, personne ne peut te voir."), error = true)
+    }
+
+    private fun show(what: Show) {
+        if (what == Show.Screen) {
+            val manager = getSystemService(MediaProjectionManager::class.java)
+            // Tout l'écran : c'est ce qu'annonce le bouton.
+            projecting.launch(
+                if (Build.VERSION.SDK_INT >= 34) manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                else manager.createScreenCaptureIntent(),
+            )
+        } else if (granted(Manifest.permission.CAMERA)) app.phone.show(what)
+        else {
+            wantedCamera = what
+            askingCamera.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun sideways(on: Boolean) {
+        requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+
+    private fun alone(on: Boolean) = WindowCompat.getInsetsController(window, window.decorView).run {
+        systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (on) hide(WindowInsetsCompat.Type.systemBars()) else show(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private val canShrink get() = Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    /** En partant pendant un partage, il reste visible dans un coin. */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (canShrink && Build.VERSION.SDK_INT in 26..30 && app.store.now.watching != null) {
+            runCatching { enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()) }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(small: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(small, newConfig)
+        app.store.small(small)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
@@ -76,15 +134,20 @@ class MainActivity : ComponentActivity() {
                 val bar = if (light) SystemBarStyle.light(clear, clear) else SystemBarStyle.dark(clear)
                 enableEdgeToEdge(bar, bar)
             }
-            LaunchedEffect(prefs.awake, state.online) {
-                if (prefs.awake && state.online) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            LaunchedEffect(prefs.awake, state.online, state.watching != null) {
+                if ((prefs.awake && state.online) || state.watching != null) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            LaunchedEffect(state.watching != null) {
+                if (canShrink && Build.VERSION.SDK_INT >= 31) runCatching {
+                    setPictureInPictureParams(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).setAutoEnterEnabled(state.watching != null).build())
+                }
             }
             Root(
                 app.store,
                 Hands(
                     ::join, { askingMic.launch(Manifest.permission.RECORD_AUDIO) }, ways, app.sound::choose, ::share, ::openFile, ::saveFile,
-                    { go(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }, if (tight) ::battery else null,
+                    { go(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }, if (tight) ::battery else null, ::show, ::sideways, ::alone,
                 ),
                 prefs.theme,
             )
