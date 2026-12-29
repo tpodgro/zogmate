@@ -4502,11 +4502,35 @@ fn hidden_channels_and_the_people_inside() {
             .iter()
             .any(|m| matches!(m, ServerMsg::SearchResults { messages, .. } if messages.is_empty()))
     );
-    // Bob ne se trahit pas en écrivant à Carol.
-    bob.s.msg(ClientMsg::Chat {
-        target: ChatTarget::Client(carol.me),
-        text: "coucou".into(),
-        file: None,
+    // Carol ne peut pas deviner que Bob est là. S'il lui écrit, elle peut lui
+    // répondre, sans rien apprendre du canal ; un autre que lui, toujours pas.
+    let write = |from: &Client, to: &Client, text: &str| {
+        from.s.msg(ClientMsg::Chat {
+            target: ChatTarget::Client(to.me),
+            text: text.into(),
+            file: None,
+        });
+    };
+    let reads = |c: &Client, said: &str| {
+        hear(c, "message privé", |m| match m {
+            ServerMsg::Chat(m) => (m.text == said).then_some(m.from_name),
+            _ => None,
+        })
+    };
+    write(&carol, &bob, "tu es là ?");
+    assert!(refusal(&carol).contains("déconnecté"));
+    write(&bob, &carol, "coucou");
+    assert_eq!(reads(&carol, "coucou"), "Bob");
+    write(&carol, &bob, "salut");
+    assert_eq!(reads(&bob, "salut"), "Carol");
+    write(&mia, &bob, "et moi ?");
+    assert!(refusal(&mia).contains("déconnecté"));
+    assert_eq!(traces(&carol), [""; 0]);
+    // Un poke, lui, attend une réponse que Carol ne pourrait pas donner.
+    bob.s.msg(ClientMsg::Poke {
+        client: carol.me,
+        message: String::new(),
+        voice: 0,
     });
     assert!(refusal(&bob).contains("ne te voit pas"));
     // Alice voit qui la poke. Carol, à côté d'elle, seulement qu'on la poke.
@@ -6708,14 +6732,40 @@ fn a_bot_answers_and_hears_only_its_share() {
         assert_eq!(old.next().await["retry"], false);
         let mut bot = TestBot::open(&srv, &fresh).await;
         let id = bot.next().await["bot"]["id"].as_u64().unwrap() as ClientId;
-        // Expulsé, il ne revient pas de lui-même.
+        // Personne ne l'expulse, ne le déplace ni ne l'exclut d'un canal.
         alice.s.msg(ClientMsg::Kick {
             client: id,
             reason: String::new(),
         });
-        assert_eq!(bot.until("closed").await.0["retry"], false);
-        let mut bot = TestBot::open(&srv, &fresh).await;
-        assert_eq!(bot.next().await["type"], "ready");
+        assert!(refused(&alice).contains("un bot ne s'expulse pas"));
+        alice.s.msg(ClientMsg::Move {
+            client: id,
+            channel: home + 1,
+        });
+        assert!(refused(&alice).contains("un bot ne se déplace pas"));
+        alice.s.msg(ClientMsg::SetChannelAccess(
+            zogmate_proto::rights::ChannelAccess {
+                channel: home + 1,
+                access: zogmate_proto::rights::Access {
+                    banned: vec![zogmate_proto::rights::Person {
+                        identity: identity.clone(),
+                        name: "Robot".into(),
+                    }],
+                    ..Default::default()
+                },
+            },
+        ));
+        assert!(refused(&alice).contains("un bot ne s'exclut pas"));
+        alice.s.msg(ClientMsg::BanFromChannel {
+            channel: home + 1,
+            person: zogmate_proto::rights::Person {
+                identity: identity.clone(),
+                name: "Robot".into(),
+            },
+            reason: String::new(),
+            seconds: None,
+        });
+        assert!(refused(&alice).contains("un bot ne s'exclut pas"));
         alice.s.msg(ClientMsg::RemoveBot { identity });
         bot.until("closed").await;
         let mut gone = TestBot::open(&srv, &fresh).await;
@@ -6727,7 +6777,7 @@ fn a_bot_answers_and_hears_only_its_share() {
 }
 
 /// Un canal privé n'existe pas pour un bot, même s'il lit tout, tant qu'on ne
-/// l'y invite pas.
+/// l'y invite pas. Il n'en reçoit que ce qu'on lui dit, et peut y répondre.
 #[test]
 fn a_bot_learns_nothing_of_a_private_channel() {
     use serde_json::json;
@@ -6774,7 +6824,7 @@ fn a_bot_learns_nothing_of_a_private_channel() {
         let mut bot = TestBot::open(&srv, &token).await;
         let ready = bot.next().await;
         assert!(!ready.to_string().contains("Cachette"));
-        whisper("!mot de passe @Robot");
+        whisper("mot de passe");
         bot.ask(json!({ "type": "send", "place": { "channel": den }, "text": "toc", "ref": 1 }))
             .await;
         assert_eq!(bot.until("error").await.0["ref"], 1);
@@ -6786,6 +6836,35 @@ fn a_bot_learns_nothing_of_a_private_channel() {
             !before.contains("Cachette") && !before.contains("mot de passe"),
             "{before}"
         );
+
+        // On lui parle : il reçoit ce message-là, et peut répondre, corriger et
+        // réagir.
+        whisper("!ping");
+        let (event, _) = bot.until("message").await;
+        assert_eq!(event["text"], "!ping");
+        assert_eq!(event["place"], json!({ "channel": den }));
+        assert!(!event.to_string().contains("Cachette"));
+        bot.ask(json!({ "type": "send", "place": event["place"], "text": "pong" }))
+            .await;
+        let (sent, _) = bot.until("sent").await;
+        assert_eq!(sent["text"], "pong");
+        hear(&alice, "réponse du bot", |m| match m {
+            ServerMsg::Chat(m) => (m.text == "pong").then_some(()),
+            _ => None,
+        });
+        bot.ask(json!({ "type": "edit", "message": sent["id"], "text": "pong !" }))
+            .await;
+        assert_eq!(bot.until("message_edited").await.0["text"], "pong !");
+        bot.ask(json!({ "type": "react", "message": event["id"], "emoji": "👍", "ref": 3 }))
+            .await;
+        assert_eq!(bot.until("ok").await.0["ref"], 3);
+        whisper("dis @Robot");
+        assert_eq!(bot.until("message").await.0["text"], "dis @Robot");
+        // La suite de la conversation ne le regarde pas.
+        whisper("entre nous");
+        say(&alice, "dehors");
+        let (event, before) = bot.until("message").await;
+        assert_eq!(event["text"], "dehors", "{before:?}");
 
         // Invité, il le découvre et peut y lire et y écrire.
         alice.s.msg(ClientMsg::SetChannelAccess(ChannelAccess {
@@ -6801,6 +6880,8 @@ fn a_bot_learns_nothing_of_a_private_channel() {
         let (event, _) = bot.until("channel_created").await;
         assert_eq!(event["channel"]["name"], "Cachette");
         assert_eq!(event["channel"]["locked"], false);
+        // Alice a presque épuisé ses messages d'affilée.
+        tokio::time::sleep(Duration::from_millis(1500)).await;
         whisper("bienvenue");
         assert_eq!(bot.until("message").await.0["text"], "bienvenue");
         bot.ask(json!({ "type": "send", "place": { "channel": den }, "text": "merci" }))
@@ -6883,6 +6964,67 @@ fn a_password_closes_only_its_channel() {
         password: None,
     });
     refusal(&mia);
+}
+
+/// Tout le monde peut écrire à un bot, même avec un rôle sans messages privés et
+/// depuis un canal privé que le bot ne voit pas. Il peut répondre.
+#[test]
+fn anyone_can_write_to_a_bot() {
+    use serde_json::json;
+    let srv = server("bot-pour-tous", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    become_admin(&srv, &alice);
+    let (_, token) = create_bot(&alice, "Robot");
+    let rights = zogmate_proto::rights::ENTER | zogmate_proto::rights::WRITE;
+    let member = Role::Member as zogmate_proto::RoleKey;
+    alice
+        .s
+        .msg(ClientMsg::SetRoleRights(vec![(member, rights)]));
+    alice.s.msg(ClientMsg::CreatePrivateChannel {
+        name: "Cachette".into(),
+        parent: None,
+        password: None,
+        permanent: true,
+        text_only: false,
+        guests: vec![person(&bob, "Bob")],
+    });
+    let den = hear(&bob, "canal privé", |m| match m {
+        ServerMsg::ChannelCreated(c) if c.name == "Cachette" => Some(c.id),
+        _ => None,
+    });
+    bob.s.msg(ClientMsg::JoinChannel {
+        channel: den,
+        password: None,
+    });
+    hear(&bob, "entrée", |m| match m {
+        ServerMsg::ClientMoved { id, channel } if id == bob.me => (channel == den).then_some(()),
+        _ => None,
+    });
+    let write = |to: ClientId| {
+        bob.s.msg(ClientMsg::Chat {
+            target: ChatTarget::Client(to),
+            text: "!aide".into(),
+            file: None,
+        });
+    };
+    write(alice.me);
+    assert!(refusal(&bob).contains("message privé"));
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let mut bot = TestBot::open(&srv, &token).await;
+        let ready = bot.next().await;
+        assert!(!ready["members"].to_string().contains("Bob"));
+        write(ready["bot"]["id"].as_u64().unwrap() as ClientId);
+        let (event, _) = bot.until("message").await;
+        assert_eq!(event["author"]["name"], "Bob");
+        bot.ask(json!({ "type": "send", "place": event["place"], "text": "voilà" }))
+            .await;
+        hear(&bob, "réponse du bot", |m| match m {
+            ServerMsg::Chat(m) => (m.text == "voilà").then_some(()),
+            _ => None,
+        });
+    });
 }
 
 /// Mise à jour de l'application ou du serveur : on revient dans un canal à mot

@@ -748,7 +748,7 @@ const CHANNEL_PAGES = {
     if (bansFromChannels() && !home) {
       const bans = S.channelBans.get(d.channel) || [], b = deskGroup(box, tr('Personnes bannies de ce canal'));
       banRows(b, bans, (ban) => send({ UnbanFromChannel: { channel: d.channel, identity: ban.identity } }));
-      const free = deskPeople().filter((p) => p.identity !== S.identity && !bans.some((x) => x.identity === p.identity));
+      const free = deskPeople().filter((p) => p.identity !== S.identity && !S.botIds.has(p.identity) && !bans.some((x) => x.identity === p.identity));
       const p = d.banning;
       if (!p) {
         deskRow(b, bans.length ? tr("Bannir quelqu'un d'autre") : tr("Personne pour l'instant"), bans.length ? '' : tr("Une personne bannie n'entre pas, même invitée"),

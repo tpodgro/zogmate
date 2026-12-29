@@ -365,13 +365,19 @@ impl ServerView {
             ChatTab::Server if !self.may(rights::GLOBAL) => {
                 Some(tr("Ton rôle ne permet pas d'écrire dans Global"))
             }
-            ChatTab::Dm(id) if id != self.me && !self.may(rights::PRIVATE) => {
+            ChatTab::Dm(id)
+                if id != self.me
+                    && !self.may(rights::PRIVATE)
+                    && !self.clients.get(&id).is_some_and(|c| self.is_bot(c)) =>
+            {
                 Some(tr("Ton rôle ne permet pas d'envoyer de message privé"))
             }
             // Le serveur ne garde rien pour les absents : le message serait perdu.
-            ChatTab::Dm(id) if !self.clients.contains_key(&id) => Some(tr(
-                "Pas connecté à ce serveur : tu pourras lui écrire à son retour",
-            )),
+            ChatTab::Dm(id) if !self.clients.contains_key(&id) && !self.callers.contains(&id) => {
+                Some(tr(
+                    "Pas connecté à ce serveur : tu pourras lui écrire à son retour",
+                ))
+            }
             _ => None,
         }
     }

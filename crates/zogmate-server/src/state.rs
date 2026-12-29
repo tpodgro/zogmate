@@ -178,6 +178,11 @@ struct Client {
     protocol: u32,
     /// Canaux dont il lit le tchat sans y être.
     reading: HashSet<ChannelId>,
+    /// Bot : canaux où on lui a parlé. Il peut y répondre sans y entrer.
+    called_in: HashSet<ChannelId>,
+    /// Personnes qui m'ont écrit en privé alors que je ne les vois pas : je peux
+    /// leur répondre.
+    talks: HashSet<ClientId>,
     /// Canaux protégés dont il a déjà donné le mot de passe.
     unlocked: HashSet<ChannelId>,
     /// Destinataire de mes chuchotements.
@@ -284,6 +289,11 @@ impl Seen {
             Seen::Channel(ch) => c.sees(*ch),
             Seen::Pair(to, author) => c.info.id == *to || c.info.identity == *author,
         }
+    }
+
+    /// Comme [`Self::by`], ou un bot, pour ce qu'il a écrit là où il n'est pas.
+    fn followed_by(&self, c: &Client, author: &str) -> bool {
+        self.by(c) || c.bot && c.info.identity == author
     }
 
     /// Clé de stockage des messages épinglés de cet endroit.
@@ -452,6 +462,11 @@ impl Inner {
         self.clients.get(&id).is_some_and(|c| c.sees(channel))
     }
 
+    /// A-t-on parlé à ce bot dans ce canal ?
+    fn called_to(&self, c: &Client, channel: ChannelId) -> bool {
+        c.called_in.contains(&channel) && self.channels.contains_key(&channel)
+    }
+
     /// Droits de cette personne dans ce canal.
     fn rights_in(&self, c: &Client, channel: ChannelId) -> Rights {
         self.channels
@@ -501,6 +516,7 @@ fn short_pin(mut m: ChatMessage) -> ChatMessage {
 const NO_SERVER: &str = "ton rôle ne peut pas modifier le serveur";
 const NO_LINKS: &str = "ton rôle ne permet pas d'envoyer de lien ici";
 const NO_TEXT: &str = "les messages sont désactivés dans ce canal";
+const BOT_STAYS: &str = "un bot ne s'exclut pas d'un canal";
 const LOCKED: &str = "ce canal est verrouillé : tu n'as pas le droit d'y entrer";
 
 fn ban_reason(reason: &str) -> String {
@@ -1421,6 +1437,9 @@ impl Server {
             expelled.retain(|p| ch.ban_on(&p.identity).is_none());
         }
         access.sanitize(|k| k <= Role::Moderator as RoleKey || st.store.custom_role(k).is_some());
+        if expelled.iter().any(|p| st.store.bot(&p.identity).is_some()) {
+            return Err(BOT_STAYS.into());
+        }
         if channel == st.default_channel && !expelled.is_empty() {
             return Err("personne ne peut être exclu du canal d'accueil".into());
         }
@@ -1516,6 +1535,9 @@ impl Server {
         };
         if a.info.identity == person.identity {
             return Err("tu ne peux pas te bannir toi-même".into());
+        }
+        if st.store.bot(&person.identity).is_some() {
+            return Err(BOT_STAYS.into());
         }
         if st.store.key_of(&person.identity) == Role::Admin as RoleKey {
             return Err("un administrateur est intouchable".into());
@@ -1838,6 +1860,8 @@ impl Server {
                 pokes: Vec::new(),
                 protocol,
                 reading: HashSet::new(),
+                called_in: HashSet::new(),
+                talks: HashSet::new(),
                 unlocked: HashSet::new(),
                 whisper: None,
                 listening: None,
@@ -1959,6 +1983,9 @@ impl Server {
         let Some(client) = st.clients.remove(&id) else {
             return;
         };
+        for c in st.clients.values_mut() {
+            c.talks.remove(&id);
+        }
         let reason = client
             .leave_reason
             .clone()
@@ -3375,7 +3402,7 @@ impl Server {
         let from_name = sender.info.nickname.clone();
         let from_identity = sender.info.identity.clone();
         let may = match target {
-            ChatTarget::Channel(ch) if !sender.sees(ch) => {
+            ChatTarget::Channel(ch) if !sender.sees(ch) && !st.called_to(sender, ch) => {
                 return Err("tu n'es pas dans ce canal".into());
             }
             ChatTarget::Channel(ch) => {
@@ -3385,7 +3412,13 @@ impl Server {
             ChatTarget::Server if !sender.may(rights::GLOBAL) => {
                 return Err("ton rôle ne peut pas écrire dans le tchat global".into());
             }
-            ChatTarget::Client(to) if to != from && !sender.may(rights::PRIVATE) => {
+            // Un bot est là pour qu'on lui parle et qu'il réponde, quel que soit le rôle.
+            ChatTarget::Client(to)
+                if to != from
+                    && !sender.bot
+                    && !sender.may(rights::PRIVATE)
+                    && !st.clients.get(&to).is_some_and(|c| c.bot) =>
+            {
                 return Err("ton rôle ne permet pas d'envoyer de message privé".into());
             }
             _ => sender.rights,
@@ -3462,9 +3495,11 @@ impl Server {
                     let key = Self::channel_key(&st, ch);
                     Self::archive_locked(&mut st, &key, &msg);
                 }
-                for c in st.clients.values().filter(|c| c.sees(ch)) {
+                let hears = |c: &&Client| c.sees(ch) || c.info.id == from;
+                for c in st.clients.values().filter(hears) {
                     Self::send_chat(&st, c, &msg);
                 }
+                Self::call_bots_locked(&mut st, ch, &msg);
                 // Une personne taguée ailleurs est prévenue, si elle peut venir lire.
                 if msg.text.contains('@')
                     && let Some(place) = st.channels.get(&ch)
@@ -3510,6 +3545,10 @@ impl Server {
                     return Err("destinataire déconnecté".into());
                 };
                 Self::send_chat(&st, dest, &msg);
+                let unseen = st.clients.get(&from).is_some_and(|s| !st.meets(dest, s));
+                if unseen && let Some(dest) = st.clients.get_mut(&to) {
+                    dest.talks.insert(from);
+                }
                 if to != from
                     && let Some(s) = st.clients.get(&from)
                 {
@@ -3652,7 +3691,7 @@ impl Server {
         let pinned = st.store.edit_message(id, &text);
         let out = ServerMsg::MessageEdited { id, text };
         for c in st.clients.values() {
-            if seen.by(c) {
+            if seen.followed_by(c, &msg.from_identity) {
                 Self::send_to(c, &out);
             }
         }
@@ -4001,6 +4040,10 @@ impl Server {
 
     /// Cette personne peut-elle écrire dans ce canal ?
     fn check_write(st: &Inner, channel: ChannelId, c: &Client) -> Res {
+        // On lui a parlé ici : il répond, quels que soient les réglages du canal.
+        if st.called_to(c, channel) {
+            return Ok(());
+        }
         let may = st.rights_in(c, channel);
         if may & rights::WRITE == 0 {
             return Err("ton rôle ne permet pas d'écrire dans ce canal".into());
@@ -4278,10 +4321,14 @@ impl Server {
         }
         let identity = a.info.identity.clone();
         let nickname = a.info.nickname.clone();
-        let Some((_, seen)) = Self::find_locked(&st, id) else {
+        let Some((msg, seen)) = Self::find_locked(&st, id) else {
             return Err("message introuvable (trop ancien)".into());
         };
-        if !st.clients.get(&actor).is_some_and(|c| seen.by(c)) {
+        let reaches = |c: &Client| {
+            let called = matches!(seen, Seen::Channel(ch) if st.called_to(c, ch));
+            called || seen.by(c)
+        };
+        if !st.clients.get(&actor).is_some_and(reaches) {
             return Err("tu ne vois pas ce message".into());
         }
         let mut list = st.store.reactions(id);
@@ -4328,7 +4375,11 @@ impl Server {
             id,
             reactions: list,
         };
-        for c in st.clients.values().filter(|c| seen.by(c)) {
+        for c in st
+            .clients
+            .values()
+            .filter(|c| seen.followed_by(c, &msg.from_identity))
+        {
             Self::send_to(c, &out);
         }
         Ok(())
@@ -4758,6 +4809,9 @@ impl Server {
     pub fn kick(&self, actor: ClientId, target: ClientId, reason: &str) -> Res {
         let mut st = self.lock();
         let by = self.check_power(&st, actor, target, |p| (p.kick, p.kick_power))?;
+        if st.clients.get(&target).is_some_and(|t| t.bot) {
+            return Err(bots::KEPT.into());
+        }
         let reason: String = reason.chars().take(200).collect();
         let text = if reason.trim().is_empty() {
             format!("expulsé par {by}")
@@ -4830,6 +4884,7 @@ impl Server {
                 let may = |p: &Permissions| (p.ban, p.ban_power);
                 c.info.identity == identity
                     || (ban_ip.is_some()
+                        && !c.bot
                         && c.origin.ban == ban_ip
                         && **cid != actor
                         && self.check_power(&st, actor, **cid, may).is_ok())
@@ -4896,6 +4951,11 @@ impl Server {
         if actor == target {
             // Se déplacer soi-même, c'est rejoindre le canal.
             return self.join_locked(&mut st, actor, channel, None, false, None);
+        }
+        // Le déplacer, ce serait le sortir d'un canal, ou le cacher aux autres
+        // dans un canal privé.
+        if st.clients.get(&target).is_some_and(|t| t.bot) {
+            return Err("un bot ne se déplace pas : il répond dans tous les canaux".into());
         }
         let ousted = channel == st.default_channel
             && st
