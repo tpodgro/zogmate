@@ -2695,6 +2695,14 @@ fn profiles_and_channel_descriptions() {
     };
     assert_eq!(hear(&bob, "description", is_about), "Le salon");
 
+    // La plus longue permise passe en entier, même en émojis ; le reste est coupé.
+    let long = "🔥".repeat(zogmate_proto::MAX_CHANNEL_ABOUT);
+    alice.s.msg(ClientMsg::SetChannelAbout {
+        channel: alice.channel,
+        about: format!("{long}Z"),
+    });
+    assert!(hear(&bob, "longue description", is_about) == long);
+
     // Tout est là pour qui arrive après un redémarrage.
     drop((alice.s, bob.s));
     std::thread::sleep(Duration::from_millis(300));
@@ -2705,7 +2713,7 @@ fn profiles_and_channel_descriptions() {
         ServerMsg::ChannelAbout { about, .. } => Some(about),
         _ => None,
     });
-    assert_eq!(text, "Le salon");
+    assert!(text == long);
 }
 
 #[test]

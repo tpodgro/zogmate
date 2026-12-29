@@ -672,7 +672,7 @@ const CHANNEL_PAGES = {
   general(box, now, d) {
     deskText(box, tr('Nom'), '', now.name, 40, 1, '', (v) => { now.name = v; });
     deskText(box, tr('Sujet'), '', now.topic, 200, 1, tr('Une phrase, affichée au survol du canal'), (v) => { now.topic = v; });
-    if (S.social) deskText(box, tr('Description'), tr('Affichée dans le panneau « i », à droite de la discussion.'), now.about, 2000, 5, '', (v) => { now.about = v; });
+    if (S.social) deskText(box, tr('Description'), tr('Affichée dans le panneau « i », à droite de la discussion.'), now.about, 10000, 5, '', (v) => { now.about = v; });
     const c = S.channels.get(d.channel) || {}, g = deskGroup(box);
     if (!now.text_only) deskNumber(g, tr('Nombre de places'), '', now.limit, [0, 9999], '', tr('illimité'), (v) => { now.limit = v; });
     if (c.permanent && manages()) deskToggle(g, tr('Canal textuel'), tr("On y écrit sans y entrer. Les personnes présentes sont ramenées dans le canal d'accueil."), now.text_only, (on) => { now.text_only = on; }, { redraw: true });

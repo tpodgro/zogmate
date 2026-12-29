@@ -204,7 +204,9 @@ pub const MAX_AVATAR_BYTES: u64 = 512 * 1024;
 pub const MAX_ABOUT: usize = 190;
 /// Celui d'un bot contient la liste de ses commandes.
 pub const MAX_BOT_ABOUT: usize = 1000;
-pub const MAX_CHANNEL_ABOUT: usize = 2000;
+/// Assez pour une longue liste, et toujours sous `MAX_CLIENT_FRAME`, même en
+/// émojis de quatre octets. Le même nombre est dans `web/desk.js`.
+pub const MAX_CHANNEL_ABOUT: usize = 10_000;
 /// Ce que répond le serveur quand un canal attend un mot de passe et n'a pas
 /// reçu le bon : l'application le redemande.
 pub const WRONG_CHANNEL_PASSWORD: &str = "mot de passe du canal incorrect";
