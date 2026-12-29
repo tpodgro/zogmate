@@ -291,7 +291,7 @@ fun FriendsPage(state: State) {
                     val code = "${a.nickname.trim()}#${state.me.code}"
                     Item(
                         code, sub = tr("Donne-le à quelqu'un pour qu'il t'ajoute."), icon = Icon.Tag, onClick = { hands.share(code) },
-                        after = { Button(tr("Partager"), { hands.share(code) }) },
+                        after = { RoundButton(Icon.Send, tr("Partager"), { hands.share(code) }, back = pal.raised) },
                     )
                 }
             }

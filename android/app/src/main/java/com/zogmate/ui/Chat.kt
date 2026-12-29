@@ -399,9 +399,9 @@ private fun CardView(s: Server, key: String, m: Message, card: Card) {
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val left = if (card.ends > 0 && !closed) " · " + tr("encore {}", span(card.ends - now)) else ""
-                Dim((if (total == 0) tr("Aucun vote") else if (total == 1) tr("1 vote") else tr("{} votes", total)) + left, Modifier.weight(1f), Type.tiny)
+            val left = if (card.ends > 0 && !closed) " · " + tr("encore {}", span(card.ends - now)) else ""
+            Dim((if (total == 0) tr("Aucun vote") else if (total == 1) tr("1 vote") else tr("{} votes", total)) + left, style = Type.tiny)
+            Row(Modifier.fillMaxWidth(), Arrangement.End, Alignment.CenterVertically) {
                 if (!closed && (m.fromIdentity == s.identity || s.mayAt(key, Right.DELETE))) Button(tr("Terminer"), { store.send("ClosePoll") { put("id", m.id) } })
                 if (open) Button(tr("Voter"), { store.vote(m.id, picks) }, Modifier.padding(start = 8.dp), main = true, enabled = picks.isNotEmpty())
             }

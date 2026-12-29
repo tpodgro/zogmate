@@ -17,6 +17,7 @@ import com.zogmate.app.Phase
 class VoiceService : Service() {
     private var cpu: PowerManager.WakeLock? = null
     private var wifi: WifiManager.WifiLock? = null
+    private var up = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -24,7 +25,9 @@ class VoiceService : Service() {
         val app = application as App
         val store = app.store
         val action = intent?.action ?: ""
-        foreground(app)
+        // Un bouton de notification arrive écran éteint : redemander le micro à ce moment est refusé
+        // depuis Android 14. Le type n'est donc déclaré qu'au départ, et quand l'app est devant.
+        if (!up || action.isEmpty()) foreground(app)
         when {
             action == MIC -> store.cutMic()
             action == SOUND -> store.cutSound()
@@ -49,15 +52,14 @@ class VoiceService : Service() {
                 type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             }
         }
-        runCatching { ServiceCompat.startForeground(this, VOICE_NOTE, app.phone.voiceNote(), type) }
-            // Relancé depuis une notification, écran éteint : le micro ne peut pas être redemandé,
-            // mais le service déjà lancé le garde.
-            .onFailure {
-                runCatching {
-                    val quiet = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
-                    ServiceCompat.startForeground(this, VOICE_NOTE, app.phone.voiceNote(), quiet)
-                }
-            }
+        val full = runCatching { ServiceCompat.startForeground(this, VOICE_NOTE, app.phone.voiceNote(), type) }
+        // Déjà lancé, il garde ce qu'il a. Sinon, mieux vaut écouter sans parler que rien.
+        if (full.isFailure && !up) {
+            val quiet = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
+            up = runCatching { ServiceCompat.startForeground(this, VOICE_NOTE, app.phone.voiceNote(), quiet) }.isSuccess
+        } else {
+            up = true
+        }
         if (cpu == null) {
             cpu = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "zogmate:vocal")
                 .apply { setReferenceCounted(false); acquire(12 * 60 * 60_000L) }
