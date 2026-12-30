@@ -591,6 +591,10 @@ code peut le lire, et il est retiré dès qu'il a servi. Sans accès à
 l'annuaire, exporte un **fichier de compte** protégé par un mot de passe et
 importe-le sur l'autre appareil.
 
+Cet export est aussi ta sauvegarde : si ton PC tombe en panne, personne d'autre n'a
+ton compte. Tant que tu ne l'as pas fait, Zogmate te le rappelle une fois par
+semaine, et le faire rapporte 30 Sparks.
+
 Avant de désinstaller, pense à cet export. Le désinstalleur le propose, et garde
 ton compte sur le PC sauf si tu demandes de l'effacer. Avec la version du
 Microsoft Store, Windows efface le compte sans rien demander : exporte-le avant.

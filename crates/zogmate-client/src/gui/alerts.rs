@@ -1,9 +1,10 @@
 //! Alertes à l'écran : chaque évènement a sa bulle, en bas à droite, qui mène à
 //! ce qu'elle annonce. On choisit lesquelles dans Réglages, « Sons et alertes ».
 
+use super::i18n::tr;
 use super::profile::Card;
 use super::settings::Settings;
-use super::{Action, App, ChatTab, Page, Toast, icons};
+use super::{Action, App, ChatTab, Page, Toast, finder, icons, prefs};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -37,6 +38,8 @@ pub(super) enum Go {
     Chat,
     /// Une page des réglages.
     Settings(usize),
+    /// De quoi sauvegarder mon compte, dans les réglages.
+    Backup,
     /// Le dossier d'un fichier enregistré. Le fichier, lui, ne s'ouvre pas tout seul.
     File(PathBuf),
     /// Le dossier des clips.
@@ -50,9 +53,13 @@ impl Go {
             Go::Talk(..) | Go::Screen(_) | Go::Twitch(_) | Go::Person(_) | Go::Game | Go::Chat => {
                 true
             }
-            Go::Friends | Go::Sparks | Go::Item(_) | Go::Settings(_) | Go::File(_) | Go::Clips => {
-                false
-            }
+            Go::Friends
+            | Go::Sparks
+            | Go::Item(_)
+            | Go::Settings(_)
+            | Go::Backup
+            | Go::File(_)
+            | Go::Clips => false,
         }
     }
 }
@@ -248,6 +255,10 @@ impl App {
             Go::Settings(page) => {
                 self.settings_open = true;
                 self.settings_tab = page;
+            }
+            Go::Backup => {
+                self.follow_alert(Go::Settings(prefs::DEVICES));
+                finder::aim(&self.ctx, (tr("Fichier de compte"), ""));
             }
             Go::File(path) => {
                 let folder = path.parent().unwrap_or(&path);

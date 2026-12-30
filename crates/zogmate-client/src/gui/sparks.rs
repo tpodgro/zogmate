@@ -322,7 +322,7 @@ fn first_name(first: First) -> &'static str {
         First::Server => tr("Rejoindre un serveur"),
         First::Friend => tr("Ajouter un ami"),
         First::Call => tr("Passer un appel"),
-        First::Backup => tr("Sauvegarder ton compte dans un fichier"),
+        First::Backup => tr("Sauvegarder mon compte"),
         First::Host => tr("Réunir trois personnes sur ton serveur"),
         First::Share => tr("Montrer ton écran à quelqu'un"),
         First::Game => tr("Jouer à un jeu de Zogmate"),
@@ -1591,10 +1591,16 @@ impl App {
             .map(|first| {
                 let done = state.is_some_and(|s| s.did(first));
                 let name = first_name(first).to_string();
+                let hint = match first {
+                    First::Backup if !done => {
+                        tr("Dans un fichier, pour ne rien perdre si ton PC a un problème")
+                    }
+                    _ => "",
+                };
                 (
                     format!("{first:?}"),
                     name,
-                    String::new(),
+                    hint.to_string(),
                     first.amount(),
                     done,
                 )
@@ -1621,10 +1627,16 @@ impl App {
             .partition(|l| l.4 && hidden.contains(&l.0));
         let mut hide: Vec<String> = Vec::new();
         let mut again = false;
+        let mut backup = false;
+        let first = format!("{:?}", First::Backup);
         form::group(ui, tr("Une seule fois"), |ui| {
             for (key, name, hint, amount, done) in &shown {
                 if paid(ui, name, hint, *amount, *done, true) {
                     hide.push(key.clone());
+                }
+                if *key == first && !done {
+                    backup = Btn::plain(tr("Sauvegarder")).small().show(ui);
+                    ui.add_space(8.0);
                 }
             }
             let done = shown.iter().filter(|l| l.4);
@@ -1643,6 +1655,9 @@ impl App {
                 }
             });
         });
+        if backup {
+            self.follow_alert(Go::Backup);
+        }
         if again {
             self.settings.sparks_hidden.clear();
         }
