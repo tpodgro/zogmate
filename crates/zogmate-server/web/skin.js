@@ -83,6 +83,8 @@ function matterBase(color, matter) {
   const tints = WARDROBE.teintes[matter - 1];
   return tints ? blend(color, tints[0], tints[1]) : color;
 }
+// Une pierre taillée : la matière est faite de facettes.
+const gemCut = (matter) => matter > 0 && layersOf('matiere', matter).some((l) => l.flags.includes('x'));
 // Couleur du corps à la hauteur `y` de son repère.
 function matterAt(color, matter, y) {
   if (!matter) return color;
@@ -227,7 +229,7 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
       const [first] = l.points, climb = has('r') ? (t * 0.32 + first[0] * 0.137 + first[1] * 0.071) % 1 : 0, rise = on * climb * 64, whirl = t * 1.3;
       const alpha = l.alpha * (has('c') ? 1 - on * 0.35 * (1 + Math.sin(t * 3.1 + first[0])) : 1) * (has('r') ? mixed(1, Math.sin(climb * Math.PI), on) : 1) * (has('n') ? 1 - 0.75 * shout : 1);
       const middle = slot === 'outil' ? about[0] : 200, squash = 1 - 1.375 * pose.sag, spark = has('e') ? flash(l.points, t) : 1, drop = has('j') ? 16 * shout : 0;
-      if (spark < 0.02) continue;
+      if (spark < 0.02 || (solid && has('x'))) continue; // En volume, `flamme.glsl` taille les facettes.
       const put = ([p, q]) => {
         let a = middle + (p - middle) * (slot === 'barbe' ? sides[p < 200 ? 0 : 1] / 143 : broad * flap), b = q + hover - rise;
         // Des yeux dessinés sur des lunettes regardent, clignent et dorment.
@@ -244,7 +246,7 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
         return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
       };
       const side = far ? 3 : has('b') ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = far && !has('b') ? clamp(-3 * Math.cos(facing)) : Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
-      const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), hair: slot === 'barbe' && has('w'), closed: !l.width || has('o'), side, turn: slot === 'outil' ? (orbits ? '' : 'tool') : fixed ? (has('k') ? 'back' : 'neck') : slot === 'barbe' ? 'beard' : turn, points: points.map(put) });
+      const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), cut: has('x'), hair: slot === 'barbe' && has('w'), closed: !l.width || has('o'), side, turn: slot === 'outil' ? (orbits ? '' : 'tool') : fixed ? (has('k') ? 'back' : 'neck') : slot === 'barbe' ? 'beard' : turn, points: points.map(put) });
       let points = alive(l, t, form.phase, level);
       if (has('e')) points = flashed(points, spark);
       add(points);

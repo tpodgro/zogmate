@@ -224,6 +224,7 @@ unsafe fn draw(
         four("u_power", [light.day, light.warm, light.own, shown]);
         four("u_ends", v.ends[0]);
         four("u_foot", v.ends[1]);
+        three("u_cut", v.cut);
         gl.uniform_1_f32(at("u_floor").as_ref(), v.floor);
         let pixel = 1.0 / (v.unit * info.pixels_per_point);
         gl.uniform_1_f32(at("u_pixel").as_ref(), pixel);

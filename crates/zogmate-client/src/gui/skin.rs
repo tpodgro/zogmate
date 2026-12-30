@@ -168,6 +168,12 @@ pub fn ends(skin: Skin) -> [[f32; 4]; 2] {
     })
 }
 
+/// Une pierre taillée : la matière est faite de facettes.
+pub fn gem(skin: Skin) -> bool {
+    let item = wardrobe(slots::MATTER, skin.get(slots::MATTER));
+    item.is_some_and(|m| m.layers.iter().any(|l| l.has('x')))
+}
+
 /// Couleur du corps à la hauteur `y` de son repère.
 pub fn body_color(color: Color32, skin: Skin, y: f32) -> Color32 {
     let Some([_, ends, foot]) = matter(skin) else {
@@ -676,6 +682,8 @@ pub struct Piece {
     pub closed: bool,
     /// Une lumière : le lieu ne l'assombrit pas.
     pub glow: bool,
+    /// Une facette : elle s'arrête au bord de la flamme.
+    pub cut: bool,
     /// Du poil : le lieu le nuance à peine, sa couleur se reconnaît.
     pub hair: bool,
     pub hold: Hold,
@@ -880,6 +888,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     width: 0.0,
                     closed: true,
                     glow: flags.contains('l'),
+                    cut: false,
                     hair: false,
                     hold,
                     side: Side::Both,
@@ -958,7 +967,8 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 0.0
             };
             let spark = if l.has('e') { l.flash(t) } else { 1.0 };
-            if spark < 0.02 {
+            // En volume, `flamme.glsl` taille les facettes lui-même.
+            if spark < 0.02 || (w.solid && l.has('x')) {
                 continue;
             }
             // Au cou, on laisse la place à une bouche qui crie.
@@ -1041,6 +1051,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     alpha,
                     width: l.width,
                     glow: l.has('l'),
+                    cut: l.has('x'),
                     hair: slot == slots::BEARD && l.has('w'),
                     closed: l.width == 0.0 || l.has('o'),
                     hold: match fixed {
