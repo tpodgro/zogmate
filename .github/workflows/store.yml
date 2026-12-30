@@ -1,0 +1,45 @@
+name: Envoi au Store
+
+# Dépose la dernière version publiée au Microsoft Store, dès que Microsoft a fini
+# de vérifier la précédente. Voir « Envoi automatique » dans
+# installer/msix/STORE.md. Rien ne part tant que la variable STORE_AUTO du dépôt
+# ne vaut pas « oui » : à la main, « essai » dit seulement ce qui serait envoyé.
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      essai:
+        description: "Dire ce qui serait envoyé, sans rien envoyer"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# Jamais deux envois à la fois, et jamais un envoi coupé au milieu.
+concurrency:
+  group: store
+  cancel-in-progress: false
+
+jobs:
+  store:
+    if: github.event_name == 'workflow_dispatch' || vars.STORE_AUTO == 'oui'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          # Les textes sont lus dans l'étiquette de la version envoyée.
+          fetch-depth: 0
+          filter: blob:none
+      - run: python3 tools/store.py ${{ inputs.essai && '--essai' || '' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          STORE_TENANT_ID: ${{ secrets.STORE_TENANT_ID }}
+          STORE_CLIENT_ID: ${{ secrets.STORE_CLIENT_ID }}
+          STORE_CLIENT_SECRET: ${{ secrets.STORE_CLIENT_SECRET }}
