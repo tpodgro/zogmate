@@ -1085,6 +1085,22 @@ impl Game {
         }
     }
 
+    /// Cette place a perdu au poker, comme `Table::lost`.
+    fn lost(&self, i: usize) -> bool {
+        match &self.play {
+            Play::Poker(p) => {
+                let h = &p.table.players[i];
+                let arrives = !self.is_cash() && self.chairs[i].entries == 0;
+                h.status == Status::Out && h.coming == 0 && !arrives
+            }
+            Play::Over(order) => {
+                let first = order.first().map(|i| usize::from(*i));
+                self.setup.kind() == Kind::Poker && first != Some(i)
+            }
+            _ => false,
+        }
+    }
+
     /// A gagné sans que ses cartes se montrent.
     fn may_show(&self, i: usize) -> bool {
         let Play::Poker(p) = &self.play else {
@@ -1591,6 +1607,9 @@ impl Server {
         // Un éteint ou un mort ne joue plus : on le laisse tranquille.
         if !there || !Self::awake(g, to) {
             return Err("ce joueur n'est plus là".into());
+        }
+        if g.lost(seat) {
+            return Err("tu as perdu : tu ne peux plus rien lancer".into());
         }
         let c = st.clients.get_mut(&id).ok_or("client inconnu")?;
         if c.threw.is_some_and(|at| at.elapsed() < THROW_PACE) {

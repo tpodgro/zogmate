@@ -67,7 +67,7 @@ pub const THROWS: [&str; 12] = [
     "🍌", "🍅", "🥚", "🥧", "💩", "🐟", "🧦", "🪣", "💣", "🌹", "💋", "🍺",
 ];
 /// Millisecondes entre deux objets lancés par une même personne.
-pub const THROW_EVERY: u64 = 3000;
+pub const THROW_EVERY: u64 = 15_000;
 
 /// Taille de la feuille, en points.
 pub const SHEET: (u16, u16) = (1200, 900);
@@ -495,6 +495,27 @@ pub struct Table {
     /// Temps restant et durée de ce qui se passe, en millisecondes (0 : sans limite).
     pub left: u32,
     pub total: u32,
+}
+
+impl Table {
+    /// Cette place a perdu au poker : plus de jetons, ou une partie finie sans la
+    /// gagner. Qui attend le prochain coup, ou n'a pas encore payé son arrivée, n'a
+    /// rien perdu.
+    pub fn lost(&self, felt: &Felt, seat: usize) -> bool {
+        match &self.stage {
+            Stage::Poker(p) => {
+                let out = p.hands.get(seat).is_some_and(|h| h.status == Status::Out);
+                let coming = felt.coming.get(seat).is_some_and(|n| *n > 0);
+                let arrives = !felt.house.is_cash() && felt.entries.get(seat) == Some(&0);
+                out && !coming && !arrives
+            }
+            Stage::Over(order) => {
+                let first = order.first().map(|i| usize::from(*i));
+                self.setup.kind() == Kind::Poker && first != Some(seat)
+            }
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

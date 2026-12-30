@@ -222,6 +222,21 @@ fn takes_turn<T>(line: &mut Vec<T>, phrase: impl Fn(&T) -> Option<bool>) -> bool
     current != Some(true)
 }
 
+/// Ce que je ne veux plus recevoir de quelqu'un.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Blocks {
+    pub pokes: bool,
+    pub whispers: bool,
+    /// Les objets qu'il lance pendant les jeux.
+    pub tosses: bool,
+}
+
+impl Blocks {
+    pub fn any(self) -> bool {
+        self != Self::default()
+    }
+}
+
 /// Réglages partagés entre l'interface et les threads audio.
 pub struct Controls {
     pub muted: AtomicBool,
@@ -252,8 +267,8 @@ pub struct Controls {
     pub whispering: AtomicBool,
     /// Qui me chuchote, et quand pour la dernière fois.
     pub whispers_in: Mutex<HashMap<ClientId, Instant>>,
-    /// De qui je bloque les pokes et les chuchotements.
-    blocked: Mutex<HashMap<ClientId, (bool, bool)>>,
+    /// Ce que je bloque de chacun.
+    blocked: Mutex<HashMap<ClientId, Blocks>>,
     /// Niveau du micro en dBFS (pour l'indicateur des réglages).
     pub input_level_db: AtomicI32,
     /// Volume par utilisateur (1.0 par défaut, 0.0 = muet localement).
@@ -814,11 +829,11 @@ impl Controls {
         }
     }
 
-    /// Bloque les pokes et les chuchotements de quelqu'un.
-    pub fn set_blocked(&self, id: ClientId, pokes: bool, whispers: bool) {
+    /// Retient ce que je bloque de quelqu'un.
+    pub fn set_blocked(&self, id: ClientId, what: Blocks) {
         if let Ok(mut all) = self.blocked.lock() {
-            if pokes || whispers {
-                all.insert(id, (pokes, whispers));
+            if what.any() {
+                all.insert(id, what);
             } else {
                 all.remove(&id);
             }
@@ -850,10 +865,12 @@ impl Controls {
         all
     }
 
-    /// Ses pokes, ses chuchotements : bloqués ou non.
-    pub fn blocked(&self, id: ClientId) -> (bool, bool) {
+    /// Ce que je bloque de cette personne.
+    pub fn blocked(&self, id: ClientId) -> Blocks {
         let all = self.blocked.lock();
-        all.map_or((false, false), |b| b.get(&id).copied().unwrap_or_default())
+        all.map_or(Blocks::default(), |b| {
+            b.get(&id).copied().unwrap_or_default()
+        })
     }
 
     /// Ajoute les sons en cours à une trame de sortie (stéréo).
@@ -976,7 +993,7 @@ impl VoiceRx {
             return;
         };
         self.controls.rx_packets.fetch_add(1, Ordering::Relaxed);
-        if pkt.flags & VOICE_FLAG_WHISPER != 0 && self.controls.blocked(pkt.sender).1 {
+        if pkt.flags & VOICE_FLAG_WHISPER != 0 && self.controls.blocked(pkt.sender).whispers {
             return;
         }
         if pkt.flags & VOICE_FLAG_WHISPER != 0

@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use zogmate_client::audio::TransmitMode;
+use zogmate_client::audio::{Blocks, TransmitMode};
 use zogmate_client::saver::Saver;
 use zogmate_client::sounds::{Notice, Sound};
 use zogmate_server::chimes::{self, Set};
@@ -400,7 +400,7 @@ pub struct Settings {
     pub backed_up: bool,
     /// Dernier rappel de sauvegarder mon compte (secondes Unix).
     pub backup_told: u64,
-    /// Personnes dont je bloque les pokes ou les chuchotements, par identité.
+    /// Personnes dont je bloque quelque chose, par identité.
     pub blocked: BTreeMap<String, Blocked>,
 }
 
@@ -412,6 +412,17 @@ pub struct Blocked {
     pub name: String,
     pub pokes: bool,
     pub whispers: bool,
+    pub tosses: bool,
+}
+
+impl Blocked {
+    pub fn what(&self) -> Blocks {
+        Blocks {
+            pokes: self.pokes,
+            whispers: self.whispers,
+            tosses: self.tosses,
+        }
+    }
 }
 
 impl Default for Settings {

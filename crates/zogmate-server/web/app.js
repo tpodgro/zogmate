@@ -113,7 +113,7 @@ const S = {
   // Écoute ouverte : canaux ouverts, et qui écoute quoi. Chuchotement : à qui.
   openChannels: new Set(), listening: new Map(), whispersIn: new Map(), lastWhisper: 0, aside: new Set(), keys: new Map(),
   // Apparence de chacun (`null` : serveur d'avant la 0.19), icônes des rôles,
-  // et ce que je bloque : identité -> { name, pokes, whispers }.
+  // et ce que je bloque : identité -> { name, pokes, whispers, tosses }.
   looks: null, roleIcons: new Map(), look: Object.assign({ set: false, name: null, badge: null, mark: '' }, store.get('look', {})), blocked: store.get('blocked', {}),
 };
 if (S.settings.micMethod !== 3) S.settings.micChecked = false; // le réglage en direct est proposé à tous, une fois
@@ -2058,8 +2058,8 @@ function channelItems(m, u) {
 }
 const blocks = (u, what) => !!(u && (S.blocked[u.identity] || {})[what]);
 function setBlock(identity, name, change) {
-  const b = { pokes: false, whispers: false, ...S.blocked[identity], name, ...change };
-  if (b.pokes || b.whispers) S.blocked[identity] = b; else delete S.blocked[identity];
+  const b = { pokes: false, whispers: false, tosses: false, ...S.blocked[identity], name, ...change };
+  if (b.pokes || b.whispers || b.tosses) S.blocked[identity] = b; else delete S.blocked[identity];
   store.set('blocked', S.blocked);
 }
 function userMenu(u, ev) {
@@ -2074,6 +2074,7 @@ function userMenu(u, ev) {
     for (const [what, label, glyph, tip] of [['pokes', tr('Bloquer ses pokes'), 'poke', tr("Tu ne verras ni n'entendras plus ses pokes")], ['whispers', tr('Bloquer ses chuchotements'), 'whisper', tr("Tu n'entendras plus ce que cette personne te chuchote")]]) {
       m.item(label, () => setBlock(u.identity, u.nickname, { [what]: !blocks(u, what) }), { checked: blocks(u, what), icon: glyph }).title = tip;
     }
+    ignoreItem(m, u.identity, u.nickname);
     if (S.friends[u.identity]) m.item(tr('Retirer des amis'), () => removeFriend(u.identity), { icon: 'heart' });
     else if (S.sentRequests.has(u.id)) m.item(tr("Demande d'ami envoyée"), () => {}, { disabled: true, icon: 'check' });
     else m.item(tr('Ajouter en ami'), () => askFriend(u), { icon: 'personAdd' });

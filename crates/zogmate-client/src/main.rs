@@ -239,7 +239,7 @@ use std::time::{Duration, Instant};
 use theme::{bold, pal};
 use tour::Spot;
 use tree::DragChannel;
-use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
+use zogmate_client::audio::{self, AudioOptions, Blocks, Controls, TransmitMode};
 use zogmate_client::net;
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session};
 use zogmate_client::sounds::Sound;
@@ -2449,7 +2449,7 @@ impl App {
                 voice,
             } => {
                 if let Some(c) = v.clients.get(&from)
-                    && !controls.blocked(from).0
+                    && !controls.blocked(from).pokes
                 {
                     let due = (from, c.nickname.clone(), message, voice);
                     // Un serveur plus ancien n'envoie pas `Poked`.
@@ -2467,7 +2467,7 @@ impl App {
                 style,
             } => {
                 let shown = v.poke_style(from, style);
-                if client != v.me || !controls.blocked(from).0 {
+                if client != v.me || !controls.blocked(from).pokes {
                     self.lobby.poke(client, shown);
                 }
                 if client == v.me {
@@ -4542,10 +4542,10 @@ impl App {
                 self.enter_channel(ch, None);
             }
             Action::Card(card) => self.show_card(card),
-            Action::Block(id, pokes, whispers) => {
+            Action::Block(id, what) => {
                 let known = self.view.as_ref().and_then(|v| v.clients.get(&id)).cloned();
                 if let Some(c) = known {
-                    self.block(&c.identity, &c.nickname, pokes, whispers);
+                    self.block(&c.identity, &c.nickname, what);
                 }
             }
             Action::Read(ch) => self.read_channel(ch),
@@ -5531,7 +5531,7 @@ enum Action {
     /// Envoie ce message au serveur, tel quel.
     Send(ClientMsg),
     /// Bloque les pokes et les chuchotements de quelqu'un, ou non.
-    Block(ClientId, bool, bool),
+    Block(ClientId, Blocks),
     /// Montre ou recache un contenu sensible.
     Reveal(u64),
     /// Ouvre la carte de profil de quelqu'un.
@@ -6778,27 +6778,30 @@ fn person_items(
     friends: &HashSet<String>,
     actions: &mut Vec<Action>,
 ) {
-    let (pokes, whispers) = controls.blocked(c.id);
-    let mut wanted = (pokes, whispers);
-    if icons::check(ui, icons::POKE, tr("Bloquer ses pokes"), pokes)
+    let now = controls.blocked(c.id);
+    let mut wanted = now;
+    if icons::check(ui, icons::POKE, tr("Bloquer ses pokes"), now.pokes)
         .on_hover_text(tr("Tu ne verras ni n'entendras plus ses pokes"))
         .clicked()
     {
-        wanted.0 = !pokes;
+        wanted.pokes = !now.pokes;
     }
     if icons::check(
         ui,
         icons::WHISPER,
         tr("Bloquer ses chuchotements"),
-        whispers,
+        now.whispers,
     )
     .on_hover_text(tr("Tu n'entendras plus ce que cette personne te chuchote"))
     .clicked()
     {
-        wanted.1 = !whispers;
+        wanted.whispers = !now.whispers;
     }
-    if wanted != (pokes, whispers) {
-        actions.push(Action::Block(c.id, wanted.0, wanted.1));
+    if tosses::ignore_item(ui, now.tosses) {
+        wanted.tosses = !now.tosses;
+    }
+    if wanted != now {
+        actions.push(Action::Block(c.id, wanted));
         ui.close();
     }
     if friends.contains(&c.identity) {

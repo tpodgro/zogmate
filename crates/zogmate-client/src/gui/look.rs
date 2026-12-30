@@ -15,6 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::time::{Duration, Instant};
+use zogmate_client::audio::Blocks;
 use zogmate_proto::{ClientMsg, Look, NO_ROLE_ICON, RoleKey, skin as slots};
 use zogmate_registre::rules::Quest;
 
@@ -2086,11 +2087,13 @@ impl App {
         let mut free = None;
         form::group(ui, tr("Personnes bloquées"), |ui| {
             for (identity, b) in &self.settings.blocked {
-                let what = match (b.pokes, b.whispers) {
-                    (true, true) => tr("Pokes et chuchotements"),
-                    (true, false) => tr("Pokes"),
-                    _ => tr("Chuchotements"),
-                };
+                let what = [
+                    (b.pokes, tr("Pokes")),
+                    (b.whispers, tr("Chuchotements")),
+                    (b.tosses, tr("Objets lancés")),
+                ];
+                let what: Vec<_> = what.iter().filter(|w| w.0).map(|w| w.1).collect();
+                let what = what.join(", ");
                 let hint = format!("#{} · {what}", zogmate_proto::tag_of(identity));
                 form::row(ui, &b.name, &hint, 150.0, |ui| {
                     let b = egui::Button::new(tr("Débloquer"));
@@ -2103,23 +2106,24 @@ impl App {
                 form::note(
                     ui,
                     tr(
-                        "Personne. Un clic droit sur quelqu'un permet de bloquer ses pokes ou ses chuchotements.",
+                        "Personne. Un clic droit sur quelqu'un permet de bloquer ses pokes, ses chuchotements ou les objets qu'il lance.",
                     ),
                 );
             }
         });
         if let Some(identity) = free {
-            self.block(&identity, "", false, false);
+            self.block(&identity, "", Blocks::default());
         }
     }
 
-    /// Bloque ou débloque les pokes et les chuchotements de quelqu'un.
-    pub(super) fn block(&mut self, identity: &str, name: &str, pokes: bool, whispers: bool) {
-        if pokes || whispers {
+    /// Retient ce que je bloque de quelqu'un ; plus rien : le débloque.
+    pub(super) fn block(&mut self, identity: &str, name: &str, what: Blocks) {
+        if what.any() {
             let b = super::settings::Blocked {
                 name: name.into(),
-                pokes,
-                whispers,
+                pokes: what.pokes,
+                whispers: what.whispers,
+                tosses: what.tosses,
             };
             self.settings.blocked.insert(identity.into(), b);
         } else {
@@ -2128,7 +2132,7 @@ impl App {
         self.settings.save();
         let here = self.view.iter().flat_map(|v| v.clients.values());
         for c in here.filter(|c| c.identity == identity) {
-            self.controls.set_blocked(c.id, pokes, whispers);
+            self.controls.set_blocked(c.id, what);
         }
     }
 }

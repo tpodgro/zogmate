@@ -6663,6 +6663,56 @@ fn players_throw_things_at_each_other() {
     assert_eq!(thrown(&zoe), (1, 0, "🍅".to_string()));
 }
 
+/// Au poker, qui a perdu ne lance plus rien ; le gagnant, si.
+#[test]
+fn a_beaten_player_throws_nothing() {
+    let srv = server("battu", |_| {});
+    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&ana, Act::Start);
+    let players = [&ana, &bob];
+    let end = Instant::now() + Duration::from_secs(90);
+    let mut loser = None;
+    while loser.is_none() {
+        assert!(Instant::now() < end, "personne n'a perdu");
+        for (i, c) in players.into_iter().enumerate() {
+            while let Ok(ev) = c.s.events.try_recv() {
+                let Event::Server(ServerMsg::Poker(t, f)) = ev else {
+                    continue;
+                };
+                loser = loser.or((0..2).find(|seat| t.lost(&f, *seat)));
+                let Stage::Poker(p) = &t.stage else { continue };
+                if p.turn == Some(i as u8) {
+                    let all = Move::Raise(p.raise.1);
+                    play(c, Act::Play(if p.raise.1 > 0 { all } else { Move::Call }));
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let loser = loser.unwrap();
+    let throw = |from: usize| {
+        let (seat, item) = (1 - from as u8, "🍅".to_string());
+        players[from].s.msg(ClientMsg::Throw { seat, item });
+    };
+    throw(loser);
+    wait(&players[loser].s, "refus", |ev| match ev {
+        Event::Server(ServerMsg::Error { message }) => {
+            message.contains("tu as perdu").then_some(())
+        }
+        _ => None,
+    });
+    throw(1 - loser);
+    let from = wait(&players[loser].s, "objet", |ev| match ev {
+        Event::Server(ServerMsg::Thrown { from, .. }) => Some(from),
+        _ => None,
+    });
+    assert_eq!(usize::from(from), 1 - loser);
+}
+
 /// La table de poker, avec ce qu'elle a en plus des autres jeux.
 fn felt<T>(c: &Client, what: &str, mut f: impl FnMut(&Table, &Felt) -> Option<T>) -> T {
     wait(&c.s, what, |ev| match ev {
