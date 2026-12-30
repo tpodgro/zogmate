@@ -1043,10 +1043,12 @@ function paintSea(g, frame, sea, sheet, light, t) {
   paintRays(g, frame, sea, light, 7, 1, t);
   if (sheet) {
     for (const [kind, size, level, climb, secs, start, way, many, gap] of sea.passants) {
-      const s = sea.betes[kind], k = part1(start + t / secs), tilt = Math.atan(climb * high / (1.5 * wide)) * 2.5 * way;
+      const s = sea.betes[kind], k = part1(start + t / (secs * 1.7)) * 1.7, tilt = Math.atan(climb * high / (1.5 * wide)) * 2.5 * way;
+      // Une fois passée, la bête reste un moment hors de vue.
+      if (k > 1) continue;
       for (let i = 0; i < many; i++) {
         const beat = part1(t * (1 + 0.06 * (i % 5)) * s.rythme + start * 5 + i * 0.37);
-        const dx = many > 1 ? (part1(i * 0.618 + 0.5) - 0.5) * gap + 0.006 * sin(t * 0.5 + i * 2.1) : 0, dy = many > 1 ? (part1(i * 0.377 + 0.5) - 0.5) * gap * 0.9 + 0.006 * sin(t * 0.7 + i * 1.3) : 0;
+        const dx = many > 1 ? (part1(i * 0.755 + 0.5) - 0.5) * gap + 0.006 * sin(t * 0.5 + i * 2.1) : 0, dy = many > 1 ? (part1(i * 0.57 + 0.5) - 0.5) * gap * 0.9 + 0.006 * sin(t * 0.7 + i * 1.3) : 0;
         const x = 1.5 * k - 0.25 + dx + push(s, beat), y = level + climb * (k - 0.5) + 0.008 * sin(t * 0.35 + start * 20) + dy;
         putBeast(g, sheet, s, ...at(way < 0 ? 1 - x : x, y), size * wide, way, tilt, beat);
       }

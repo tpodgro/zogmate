@@ -1,5 +1,5 @@
-//! Ce qui vit derrière le dôme de « Sous l'océan » : des poissons, des pieuvres, des
-//! tortues, des raies, des méduses et une baleine, des bulles et des rayons de
+//! Ce qui vit derrière le dôme de « Sous l'océan » : des poissons, des requins, des
+//! pieuvres, des tortues, des raies, des méduses et une baleine, des bulles et des rayons de
 //! lumière. Les bêtes sont modélisées d'avance par `tools/gen-mer.py` ; leurs
 //! chemins viennent de `places.json`, et la page web lit les mêmes.
 
@@ -66,6 +66,12 @@ struct Passer(String, f32, f32, f32, f32, f32, f32, u32, f32);
 #[derive(serde::Deserialize)]
 struct Riser(String, f32, f32, f32, f32);
 
+/// La feuille est coupée en pages de cette hauteur : une petite carte graphique ne
+/// prend pas plus grand. Aucune espèce n'est à cheval sur deux.
+const PAGE: f32 = 2048.0;
+/// D'un passage au suivant, en temps de traversée.
+const CYCLE: f32 = 1.7;
+
 /// La lumière d'une heure : deux des quatre, et la part de la seconde.
 type Light = (usize, usize, f32);
 
@@ -76,7 +82,7 @@ fn color(of: &[[u8; 3]; 4], (a, b, k): Light) -> Color32 {
 
 impl Sea {
     /// La feuille des bêtes dans l'eau de cette heure : les plus lointaines s'y perdent.
-    pub fn tinted(&self, mut all: image::RgbaImage, light: Light) -> egui::ColorImage {
+    pub fn tinted(&self, mut all: image::RgbaImage, light: Light) -> Vec<egui::ColorImage> {
         let water = color(&self.water, light);
         let (a, b, k) = light;
         let day = self.bright[a] + (self.bright[b] - self.bright[a]) * k;
@@ -100,14 +106,18 @@ impl Sea {
                 }
             }
         }
-        egui::ColorImage::from_rgba_unmultiplied(size, &all)
+        let pages = all.chunks(PAGE as usize * size[0] * 4);
+        let page = |p: &[u8]| {
+            egui::ColorImage::from_rgba_unmultiplied([size[0], p.len() / size[0] / 4], p)
+        };
+        pages.map(page).collect()
     }
 
     /// Tout ce qui bouge dans l'eau, dans le cadre du lointain.
     pub fn paint(
         &self,
         painter: &egui::Painter,
-        beasts: Option<&egui::TextureHandle>,
+        beasts: &[egui::TextureHandle],
         rect: Rect,
         light: Light,
         t: f32,
@@ -115,15 +125,20 @@ impl Sea {
         let mut behind = Mesh::default();
         self.rays(&mut behind, rect, light, 7, 1.0, t);
         painter.add(behind);
-        if let Some(texture) = beasts {
-            let mut mesh = Mesh::with_texture(texture.id());
-            for p in &self.passers {
-                self.pass(&mut mesh, rect, p, t);
+        // Du plus loin au plus près, chacune avec la page qui porte son espèce.
+        let swim = |kind: &String, draw: &dyn Fn(&mut Mesh)| {
+            let page = self.beasts.get(kind).map(|b| (b.top / PAGE) as usize);
+            if let Some(texture) = page.and_then(|p| beasts.get(p)) {
+                let mut mesh = Mesh::with_texture(texture.id());
+                draw(&mut mesh);
+                painter.add(mesh);
             }
-            for r in &self.risers {
-                self.rise(&mut mesh, rect, r, t);
-            }
-            painter.add(mesh);
+        };
+        for p in &self.passers {
+            swim(&p.0, &|mesh| self.pass(mesh, rect, p, t));
+        }
+        for r in &self.risers {
+            swim(&r.0, &|mesh| self.rise(mesh, rect, r, t));
         }
         let mut front = Mesh::default();
         self.bubbles(&mut front, rect, color(&self.shine, light), t);
@@ -176,7 +191,11 @@ impl Sea {
         let Some(beast) = self.beasts.get(kind) else {
             return;
         };
-        let k = (start + t / secs).fract();
+        // Une fois passée, la bête reste un moment hors de vue.
+        let k = (start + t / (secs * CYCLE)).fract() * CYCLE;
+        if k > 1.0 {
+            return;
+        }
         for i in 0..*many {
             let f = i as f32;
             let beat = beat(
@@ -186,8 +205,8 @@ impl Sea {
             );
             let (mut dx, mut dy) = (0.0, 0.0);
             if *many > 1 {
-                dx = ((f * 0.618 + 0.5).fract() - 0.5) * gap + 0.006 * (t * 0.5 + f * 2.1).sin();
-                dy = ((f * 0.377 + 0.5).fract() - 0.5) * gap * 0.9
+                dx = ((f * 0.755 + 0.5).fract() - 0.5) * gap + 0.006 * (t * 0.5 + f * 2.1).sin();
+                dy = ((f * 0.57 + 0.5).fract() - 0.5) * gap * 0.9
                     + 0.006 * (t * 0.7 + f * 1.3).sin();
             }
             let x = 1.5 * k - 0.25 + dx + push(beast, beat);
@@ -244,9 +263,11 @@ impl Sea {
         let step = beat * beast.frames as f32;
         let one = step as usize % beast.frames;
         let turn = Rot2::from_angle(tilt);
+        let page = (beast.top / PAGE).floor() * PAGE;
+        let tall = (self.sheet[1] - page).min(PAGE);
         for (frame, part) in [(one, 1.0), ((one + 1) % beast.frames, step.fract())] {
             let (col, row) = (frame % beast.row, frame / beast.row);
-            let left = pos2(col as f32 * w, beast.top + row as f32 * h);
+            let left = pos2(col as f32 * w, beast.top - page + row as f32 * h);
             let first = mesh.vertices.len() as u32;
             for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
                 // Un demi-point en dedans : la voisine ne déborde pas.
@@ -257,7 +278,7 @@ impl Sea {
                     );
                 mesh.vertices.push(Vertex {
                     pos: spot + turn * vec2(x * half.x * way.signum(), y * half.y),
-                    uv: pos2(from.x / self.sheet[0], from.y / self.sheet[1]),
+                    uv: pos2(from.x / self.sheet[0], from.y / tall),
                     color: Color32::WHITE.gamma_multiply(part),
                 });
             }
@@ -341,12 +362,15 @@ mod tests {
             let rows = b.frames.div_ceil(b.row) as f32;
             assert!(b.row as f32 * b.size[0] <= sea.sheet[0]);
             assert!(b.top + rows * b.size[1] <= sea.sheet[1]);
+            assert!(b.top % PAGE + rows * b.size[1] <= PAGE);
         }
         let kinds = sea.passers.iter().map(|p| &p.0);
         for kind in kinds.chain(sea.risers.iter().map(|r| &r.0)) {
             assert!(sea.beasts.contains_key(kind), "{kind}");
         }
-        assert_eq!(sea.tinted(sheet, (3, 0, 0.5)).size[0] as f32, sea.sheet[0]);
+        let pages = sea.tinted(sheet, (3, 0, 0.5));
+        let tall: usize = pages.iter().map(|p| p.size[1]).sum();
+        assert_eq!(tall as f32, sea.sheet[1]);
     }
 
     /// Une bête n'apparaît ni ne disparaît jamais en pleine vue.
@@ -355,9 +379,11 @@ mod tests {
         let sea = sea();
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 745.0));
         for p in &sea.passers {
-            for edge in [-0.01, 0.01] {
+            let start = (1.0 - p.5) * p.4 * CYCLE;
+            for edge in [start + 0.02, start + p.4 - 0.02] {
                 let mut mesh = Mesh::default();
-                sea.pass(&mut mesh, rect, p, (1.0 - p.5) * p.4 + edge);
+                sea.pass(&mut mesh, rect, p, edge);
+                assert!(!mesh.is_empty());
                 for quad in mesh.vertices.chunks(4) {
                     let (left, right) = quad.iter().fold((f32::MAX, f32::MIN), |(a, b), v| {
                         (a.min(v.pos.x), b.max(v.pos.x))

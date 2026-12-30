@@ -183,7 +183,7 @@ struct Scene {
     far: Option<egui::TextureHandle>,
     glow: Option<egui::TextureHandle>,
     /// Les bêtes qui nagent autour, s'il y en a.
-    beasts: Option<egui::TextureHandle>,
+    beasts: Vec<egui::TextureHandle>,
     /// Ce qui passe devant l'écran : préparé au premier partage.
     front: Slot<egui::TextureHandle>,
 }
@@ -311,8 +311,10 @@ fn bake(ctx: &egui::Context, want: Want) -> Option<Scene> {
     });
     let beasts = plan.sea.as_ref().and_then(|sea| {
         let all = image::load_from_memory(scenes::beasts(want.place)?).ok()?;
-        Some(load(ctx, sea.tinted(all.into_rgba8(), want.light)))
+        let pages = sea.tinted(all.into_rgba8(), want.light);
+        Some(pages.into_iter().map(|page| load(ctx, page)).collect())
     });
+    let beasts = beasts.unwrap_or_default();
     Some(Scene {
         want,
         tones,
@@ -1779,7 +1781,7 @@ impl App {
                 match &plan.sea {
                     _ if *old != travelling => {}
                     Some(sea) => {
-                        sea.paint(&painter, scene.beasts.as_ref(), rect, light(hour), time);
+                        sea.paint(&painter, &scene.beasts, rect, light(hour), time);
                     }
                     None => sky(&painter, rect, plan.space, hour, time),
                 }
