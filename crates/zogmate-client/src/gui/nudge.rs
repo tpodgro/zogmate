@@ -1,5 +1,6 @@
-//! Au poker, quand mon temps s'achève : la fenêtre passe devant, une mèche
-//! brûle autour de la table et elle tremble comme après un poke. Chacun choisit, depuis la table.
+//! Au poker, une mèche brûle autour de la table pendant mon tour. Quand mon temps
+//! s'achève, la fenêtre passe devant, sonne et tremble comme après un poke. Chacun
+//! choisit, depuis la table.
 //! Mêmes règles que `nudgeTick` dans `poker.js`.
 
 use super::alerts::Go;
@@ -8,6 +9,7 @@ use super::{App, extras, form};
 use eframe::egui::{self, Vec2};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
+use zogmate_client::sounds::Sound;
 use zogmate_proto::games::{Stage, Table};
 
 /// Revenue devant, la fenêtre met un instant à reprendre sa place.
@@ -15,7 +17,8 @@ const SETTLE: Duration = Duration::from_millis(300);
 /// Restée réduite plus longtemps, elle ne tremblera pas.
 const GIVE_UP: Duration = Duration::from_secs(2);
 
-/// Ce que je veux quand il ne me reste plus que `seconds` secondes.
+/// La mèche de mon tour (`count`), et ce que je veux quand il ne me reste plus que
+/// `seconds` secondes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
@@ -23,6 +26,7 @@ pub struct Options {
     pub front: bool,
     pub count: bool,
     pub shake: bool,
+    pub sound: bool,
 }
 
 impl Default for Options {
@@ -32,6 +36,7 @@ impl Default for Options {
             front: true,
             count: true,
             shake: true,
+            sound: true,
         }
     }
 }
@@ -88,6 +93,9 @@ impl App {
         let left = self.play.remaining();
         if self.play.nudge.rings(mine, left, options.from(total)) {
             let mut due = Instant::now();
+            if options.sound {
+                self.controls.play(Sound::GameTurn);
+            }
             if options.front {
                 // Des réglages de serveur ou de canal pas encore enregistrés restent
                 // ouverts.
@@ -120,10 +128,9 @@ impl App {
 
     /// Les millisecondes qui me restent, sur celles que dure la mèche.
     pub(super) fn fuse(&self, t: &Table) -> Option<(u32, u32)> {
-        let options = &self.settings.poker_nudge;
-        let (left, from) = (self.play.remaining(), options.from(t.total));
-        let lit = options.count && my_turn(t) && left > 0 && left <= from;
-        lit.then_some((left, from))
+        let left = self.play.remaining().min(t.total);
+        let lit = self.settings.poker_nudge.count && my_turn(t) && left > 0;
+        lit.then_some((left, t.total))
     }
 
     /// Les options, sous le bouton du bandeau.
@@ -131,6 +138,14 @@ impl App {
         ui.set_width(350.0);
         let o = &mut self.settings.poker_nudge;
         let mut changed = false;
+        form::group(ui, tr("Pendant mon tour"), |ui| {
+            changed |= form::toggle(
+                ui,
+                &mut o.count,
+                tr("Allumer une mèche autour de la table"),
+                tr("Avec les secondes qui restent"),
+            );
+        });
         form::group(ui, tr("Quand mon temps s'achève"), |ui| {
             let times = [(5, "5 s"), (10, "10 s"), (15, "15 s")];
             changed |= form::pick(ui, tr("Me prévenir à"), "", &mut o.seconds, &times);
@@ -142,9 +157,9 @@ impl App {
             );
             changed |= form::toggle(
                 ui,
-                &mut o.count,
-                tr("Allumer une mèche autour de la table"),
-                tr("Avec les secondes qui restent"),
+                &mut o.sound,
+                tr("Jouer un son"),
+                tr("Celui de « À moi de jouer »"),
             );
             changed |= form::toggle(
                 ui,

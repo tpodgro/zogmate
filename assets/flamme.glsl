@@ -8,7 +8,7 @@ uniform vec4 u_body;      // demi-axes x, y, z, et hauteur du centre
 uniform vec3 u_color, u_sky, u_fire; // u_fire : vers le feu
 uniform vec4 u_power;     // jour, chaleur du feu, lumière propre, opacité
 uniform vec4 u_ends, u_foot; // matière : couleur des pointes, puis du pied, et leur force
-uniform vec3 u_cut;       // sinus et cosinus de son tour, puis sa matière : 1 rubis, 2 glace, 3 nacre, 4 or
+uniform vec3 u_cut;       // sinus et cosinus de son tour, puis sa matière : 1 pierre taillée, 2 glace, 3 nacre, 4 or
 uniform float u_pixel, u_floor;
 varying vec2 v_at;
 
@@ -128,9 +128,15 @@ vec4 flame() {
     // derrière le visage.
     float ahead = p.x * u_cut.x + p.z * u_cut.y, calm = smoothstep(0.45, 0.85, ahead) * (1.0 - smoothstep(0.25, 0.55, p.y));
     float tone = mix(cut.w, 0.35 + 0.3 * cut.w, 0.75 * calm), glare = max(dot(cut.xyz, normalize(vec3(-0.42, 0.62, 0.66))), 0.0);
-    vec3 cutted = paint * mix(ice ? vec3(0.50, 0.74, 0.92) : vec3(0.46, 0.04, 0.16), vec3(1.12), smoothstep(0.0, 0.7, tone));
-    cutted = mix(cutted, ice ? vec3(0.80, 0.93, 1.0) : vec3(1.0, 0.36, 0.49), 0.8 * smoothstep(0.72, 0.86, tone));
-    cutted = mix(cutted, ice ? vec3(0.97, 0.99, 1.0) : vec3(1.0, 0.76, 0.81), 0.7 * smoothstep(0.92, 0.97, tone) + 0.4 * pow(glare, 14.0) * (1.0 - calm));
+    // Une pierre a l'ombre de son pied et l'éclat de ses pointes : rubis, saphir, émeraude...
+    vec3 pure = u_ends.rgb / max(max(u_ends.r, max(u_ends.g, u_ends.b)), 1e-3), dark = min(u_foot.rgb * 1.07, 1.0);
+    vec3 cutted = paint * mix(ice ? vec3(0.50, 0.74, 0.92) : dark, vec3(1.12), smoothstep(0.0, 0.7, tone));
+    cutted = mix(cutted, ice ? vec3(0.80, 0.93, 1.0) : mix(pure, vec3(1.0), 0.2), 0.8 * smoothstep(0.72, 0.86, tone));
+    cutted = mix(cutted, ice ? vec3(0.97, 0.99, 1.0) : mix(pure, vec3(1.0), 0.7), 0.7 * smoothstep(0.92, 0.97, tone) + 0.4 * pow(glare, 14.0) * (1.0 - calm));
+    // Incolore, comme un diamant : elle décompose la lumière, et ses feux changent quand elle tourne.
+    float clear = ice ? 0.0 : 1.0 - smoothstep(0.12, 0.35, 1.0 - min(pure.r, min(pure.g, pure.b)));
+    vec3 fire = 0.5 + 0.5 * cos(6.2831853 * (cut.w * 3.0 + dot(cut.xyz, vec3(1.3, 0.9, 0.5)) + vec3(0.0, 0.33, 0.67)));
+    cutted = mix(cutted, cutted * (0.80 + 0.34 * fire), clear * (1.0 - 0.85 * calm) * smoothstep(0.40, 0.80, fract(cut.w * 7.3)));
     paint = mix(paint, cutted, inside);
     seam = (1.0 - smoothstep(0.0, 0.004 + u_pixel, edge)) * min(1.0, 0.006 / u_pixel);
     spark = pow(glare, 40.0) * inside;
@@ -167,7 +173,7 @@ vec4 flame() {
   float fres = pow(1.0 - clamp(n.z, 0.0, 1.0), 3.0);
   col += vec3(0.95, 0.97, 1.0) * (pow(max(dot(n, half_), 0.0), 70.0) * 0.34 * shade + fres * 0.13 * up) * (0.45 + 0.75 * day);
   col += mix(base, hot, 0.5 * high) * own * (0.22 + 0.34 * high);
-  col += (u_cut.z > 1.5 ? vec3(0.92, 0.97, 1.0) : vec3(1.0, 0.72, 0.78)) * (spark * 0.5 + seam * 0.14 * up) * (0.5 + 0.6 * day);
+  col += (u_cut.z > 1.5 ? vec3(0.92, 0.97, 1.0) : mix(u_ends.rgb / max(max(u_ends.r, max(u_ends.g, u_ends.b)), 1e-3), vec3(1.0), 0.65)) * (spark * 0.5 + seam * 0.14 * up) * (0.5 + 0.6 * day);
   // Les fortes lumières se tassent sans blanchir : la couleur reste la sienne.
   float most = max(col.r, max(col.g, col.b)), soft = most < 0.7 ? most : 0.7 + 0.3 * (1.0 - exp(-(most - 0.7) / 0.3));
   col *= soft / max(most, 1e-3);
