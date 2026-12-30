@@ -3,8 +3,8 @@
 use super::games::{Seats, act_name};
 use super::i18n::tr;
 use super::theme;
-use super::{App, blaze, cash, emoji, form, lobby, motion, pace, parlor};
-use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2, pos2, vec2};
+use super::{App, blaze, cash, emoji, form, fuse, lobby, motion, pace, parlor};
+use eframe::egui::{self, Color32, FontId, Pos2, Rect, Vec2, pos2, vec2};
 use form::Btn;
 use parlor::{FELT, Spot, View};
 use std::f32::consts::PI;
@@ -13,7 +13,7 @@ use zogmate_proto::games::{Act, HIDDEN, MAX_POKER, Move, PokerView, RANKS, Rebuy
 /// Le tapis, sous les images de la salle le temps qu'elles arrivent.
 const DUSK: Color32 = Color32::from_rgb(0x24, 0x12, 0x16);
 /// Ce qui porte un texte dans la salle.
-pub const PLATE: Color32 = Color32::from_rgb(0x17, 0x10, 0x12);
+const PLATE: Color32 = Color32::from_rgb(0x17, 0x10, 0x12);
 /// Du milieu d'une flamme à son pied, en rayons.
 const FOOT: f32 = 0.98;
 /// Combien les cartes posées se relèvent vers nous.
@@ -58,18 +58,6 @@ fn bet(p: &egui::Painter, view: &View, at: Pos2, n: u32, big: bool) {
     parlor::stacks(p, at - vec2(half + 2.0, 0.0), r, n);
     let chips = parlor::wide(n) * r;
     pill(p, at + vec2(chips + 2.0, -r * 0.2), n, size);
-}
-
-/// Autour de la flamme de qui joue : le temps qui lui reste.
-fn countdown(p: &egui::Painter, center: Pos2, r: f32, k: f32) {
-    let dark = Color32::from_black_alpha(130);
-    p.circle_stroke(center, r, Stroke::new(5.0_f32, dark));
-    let ink = if k < 0.25 {
-        theme::DANGER
-    } else {
-        theme::HEART
-    };
-    super::games::arc(p, center, r, k, Stroke::new(5.0_f32, ink));
 }
 
 /// Un joueur, une fois sa place trouvée à l'écran.
@@ -157,16 +145,19 @@ impl App {
                 }
             })
             .collect();
-        let left = self.play.left();
         for c in chairs.iter().filter(|c| c.far()) {
-            self.ui_flame(&p, &view, &chairs, *c, v, seats, left);
+            self.ui_flame(&p, &view, &chairs, *c, v, seats);
         }
         if let Some(s) = &scene {
             view.table(&p, &s.ground, Color32::WHITE);
             view.table(&p, &s.glow, warm);
         }
+        if let Some((part, secs)) = self.fuse(table) {
+            fuse::paint(&p, &view, part, secs, (!calm).then_some(time));
+            pace::animate(&ctx, if calm { pace::REST } else { pace::LIVELY });
+        }
         for c in chairs.iter().filter(|c| !c.far()) {
-            self.ui_flame(&p, &view, &chairs, *c, v, seats, left);
+            self.ui_flame(&p, &view, &chairs, *c, v, seats);
         }
         // Du fond vers l'avant : ce qui est plus près passe devant.
         for c in &chairs {
@@ -208,7 +199,7 @@ impl App {
             let rise = low.min(all.bottom() - foot) - 70.0;
             let full = low < all.bottom();
             dusk(&p, all.with_min_y(rise).with_max_y(low), full);
-            self.ui_mine(ui, &p, &view, (all, foot), i, v, seats, left);
+            self.ui_mine(ui, &p, &view, (all, foot), i, v, seats);
             let low = all.with_min_y(all.bottom() - foot);
             ui.scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
                 self.ui_moves(ui, i, v, seats, table, narrow);
@@ -251,7 +242,6 @@ impl App {
         c: Chair,
         v: &PokerView,
         seats: &Seats,
-        left: f32,
     ) {
         // À côté : au-dessus, il y a son nom ou ce qu'il vient de jouer.
         seats.spot(p, c.seat, c.flame, c.r, true);
@@ -260,9 +250,6 @@ impl App {
         if v.over && hand.won > 0 {
             let size = Vec2::splat(c.r * 3.2);
             lobby::halo(p, c.flame, size, theme::HEART, 0.55);
-        }
-        if v.turn == Some(c.seat as u8) {
-            countdown(p, c.flame, c.r * 1.28, left);
         }
         let Some((form, color, mood, level)) = seats.sitter(c.seat, out || hand.away) else {
             return;
@@ -445,7 +432,6 @@ impl App {
         i: usize,
         v: &PokerView,
         seats: &Seats,
-        left: f32,
     ) {
         let hand = &v.hands[i];
         let w = (all.height() * 0.118).clamp(58.0, 96.0);
@@ -476,9 +462,6 @@ impl App {
         seats.spot(p, i, at, r, false);
         if v.over && hand.won > 0 {
             lobby::halo(p, at, Vec2::splat(r * 3.2), theme::HEART, 0.55);
-        }
-        if v.turn == Some(i as u8) {
-            countdown(p, at, r * 1.28, left);
         }
         if let Some((form, color, mood, level)) = seats.sitter(i, hand.away) {
             let who = lobby::Sitter {

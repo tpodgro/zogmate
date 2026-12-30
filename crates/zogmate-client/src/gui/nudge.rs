@@ -1,12 +1,11 @@
-//! Au poker, quand mon temps s'achève : la fenêtre passe devant, un décompte
-//! s'affiche et elle tremble comme après un poke. Chacun choisit, depuis la table.
+//! Au poker, quand mon temps s'achève : la fenêtre passe devant, une mèche
+//! brûle autour de la table et elle tremble comme après un poke. Chacun choisit, depuis la table.
 //! Mêmes règles que `nudgeTick` dans `poker.js`.
 
 use super::alerts::Go;
-use super::games::Seats;
 use super::i18n::tr;
-use super::{App, extras, form, games, motion, poker, theme};
-use eframe::egui::{self, Rect, Stroke, Vec2, pos2, vec2};
+use super::{App, extras, form};
+use eframe::egui::{self, Vec2};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use zogmate_proto::games::{Stage, Table};
@@ -15,9 +14,6 @@ use zogmate_proto::games::{Stage, Table};
 const SETTLE: Duration = Duration::from_millis(300);
 /// Restée réduite plus longtemps, elle ne tremblera pas.
 const GIVE_UP: Duration = Duration::from_secs(2);
-
-/// Les dernières secondes, où le décompte change de couleur.
-const HOT: u32 = 3;
 
 /// Ce que je veux quand il ne me reste plus que `seconds` secondes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,42 +118,12 @@ impl App {
         }
     }
 
-    /// Les secondes qui me restent, en grand à côté de ma flamme.
-    pub(super) fn ui_countdown(&self, ui: &egui::Ui, room: Rect, t: &Table, seats: &Seats) {
+    /// La part de la mèche qui n'a pas brûlé, et les secondes qui me restent.
+    pub(super) fn fuse(&self, t: &Table) -> Option<(f32, u32)> {
         let options = &self.settings.poker_nudge;
-        let left = self.play.remaining();
-        if !options.count || !my_turn(t) || left == 0 || left > options.from(t.total) {
-            return;
-        }
-        let spots = seats.spots.borrow();
-        let Some(me) = spots.iter().find(|s| Some(s.seat) == seats.me) else {
-            return;
-        };
-        let secs = left.div_ceil(1000);
-        let r = (room.height() * 0.06).clamp(32.0, 46.0);
-        // À gauche de ma flamme et de son cercle, ou au-dessus quand c'est étroit.
-        let ring = me.r * 1.28 + 14.0 + r;
-        let mut at = me.center - vec2(ring, 0.0);
-        if at.x - r < room.left() + 8.0 {
-            at = pos2(me.center.x.max(room.left() + r + 8.0), me.center.y - ring);
-        }
-        let beat = motion::changed(ui.ctx(), ui.id().with("décompte"), secs, 0.35);
-        let size = r * 1.05 * motion::pop(beat, 0.07);
-        let p = ui.painter().with_clip_rect(room);
-        // Une plaque sombre et de l'or, comme les noms et les jetons. Le bord se vide avec
-        // le temps, et rougeoie à la fin.
-        let ink = if secs <= HOT {
-            theme::ORANGE
-        } else {
-            theme::HEART
-        };
-        p.circle_filled(at, r, poker::PLATE.gamma_multiply(0.9));
-        let edge = r - 4.0;
-        p.circle_stroke(at, edge, Stroke::new(3.0_f32, ink.gamma_multiply(0.18)));
-        let k = left as f32 / options.from(t.total) as f32;
-        games::arc(&p, at, edge, k, Stroke::new(3.0_f32, ink));
-        let middle = egui::Align2::CENTER_CENTER;
-        p.text(at, middle, secs, theme::title_font(size), ink);
+        let (left, from) = (self.play.remaining(), options.from(t.total));
+        let lit = options.count && my_turn(t) && left > 0 && left <= from;
+        lit.then(|| (left as f32 / from as f32, left.div_ceil(1000)))
     }
 
     /// Les options, sous le bouton du bandeau.
@@ -174,7 +140,12 @@ impl App {
                 tr("Mettre Zogmate au premier plan"),
                 tr("Et revenir à la table"),
             );
-            changed |= form::toggle(ui, &mut o.count, tr("Afficher un grand décompte"), "");
+            changed |= form::toggle(
+                ui,
+                &mut o.count,
+                tr("Allumer une mèche autour de la table"),
+                tr("Avec les secondes qui restent"),
+            );
             changed |= form::toggle(
                 ui,
                 &mut o.shake,

@@ -126,12 +126,6 @@ function paintBet(g, w, view, at, n, big) {
   paintStacks(g, [at[0] - half - 2, at[1]], r, n);
   tag(at[0] + chips + 2, at[1] - r * 0.2);
 }
-function paintCountdown(g, [x, y], r, k) {
-  g.lineWidth = 5;
-  g.strokeStyle = 'rgb(0 0 0 / .5)'; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.stroke();
-  g.strokeStyle = k < 0.25 ? '#ff5a52' : GOLD; g.beginPath(); g.arc(x, y, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * clamp(k)); g.stroke();
-}
-
 // --- La table -------------------------------------------------------------------------------------
 // De 0 à 1 depuis la première fois qu'on voit cette carte ou cette mise.
 function parlorSeen(key, secs, now) {
@@ -189,7 +183,7 @@ const handOut = (h) => h.status === 'Folded' || h.status === 'Out';
 
 function paintTable(g, W, H, ratio, room, stamp) {
   const t = G.table, v = t.stage.Poker, me = t.me !== null && v.hands[t.me] ? t.me : null, narrow = W < 640, tall = room === parlor.plan.haut;
-  const foot = me === null ? 10 : W < 780 ? 128 : 84, view = parlorView(W, H - foot * (tall ? 0.75 : 0.25), room), time = still() ? 0 : stamp / 1000, left = t.total ? timeLeft() / t.total : 0;
+  const foot = me === null ? 10 : W < 780 ? 128 : 84, view = parlorView(W, H - foot * (tall ? 0.75 : 0.25), room), time = still() ? 0 : stamp / 1000;
   const name = tall ? 'salle-haut' : 'salle-large', ground = parlorImage(name), light = parlorImage(name + '-feu');
   g.fillStyle = '#241216'; g.fillRect(0, 0, W, H);
   // Le feu éclaire toute la pièce, et vacille.
@@ -216,11 +210,11 @@ function paintTable(g, W, H, ratio, room, stamp) {
   seatFlames(self ? [...chairs, self] : chairs, view, time, ratio);
   const flame = (c) => {
     if (v.over && v.hands[c.seat].won > 0) glow(g, ...c.flame, c.r * 3.2, c.r * 3.2, GOLD, 0.55);
-    if (v.turn === c.seat) paintCountdown(g, c.flame, c.r * 1.28, left);
     paintSeated(g, c.paint, ratio);
   };
   for (const c of chairs) if (c.far) flame(c);
   if (ground) { g.save(); g.clip(tableEdge(view)); paintRoom(g, view, ground); warmed(); g.restore(); }
+  paintFuse(g, view, time);
   for (const c of chairs) if (!c.far) flame(c);
 
   // Les cartes des autres, puis celles de la table.
@@ -272,7 +266,6 @@ function paintPlate(g, W, c, v, tall) {
 
 // Mes deux cartes, en main, devant la table.
 function paintMine(g, W, H, view, foot, self, { mine: [x, y], mw, high }, flame, stamp) {
-  parlor.mine = self;
   const v = G.table.stage.Poker, h = v.hands[self.seat], gone = h.status === 'Folded' || (h.status === 'Out' && !v.over);
   // Le bas s'assombrit sous mes boutons.
   const low = Math.min(H, view.top + view.high), rise = Math.min(H - foot, low) - 70, shade = g.createLinearGradient(0, rise, 0, low);
@@ -310,7 +303,6 @@ function drawParlor(stamp) {
   const g = canvas.getContext('2d');
   g.setTransform(ratio, 0, 0, ratio, 0, 0); g.imageSmoothingQuality = 'high';
   paintTable(g, W, H, ratio, W < H * 1.25 ? plan.haut : plan.large, stamp);
-  paintNudge(g, H);
 }
 function renderPoker() {
   const t = G.table, v = t.stage.Poker, { body } = G.nodes, me = t.me !== null && v.hands[t.me] ? t.me : null;
@@ -511,19 +503,82 @@ function nudgeTick() {
   if (title && document.title !== title) { nudge.title = [document.title, title]; document.title = title; }
 }
 // Les secondes qui me restent, à gauche de ma flamme, ou au-dessus quand c'est étroit.
-function paintNudge(g, H) {
-  const left = nudgeLeft(), me = parlor.mine; if (!left || !me || !nudgeOptions().count) return;
-  const secs = Math.ceil(left / 1000), r = clamp(H * 0.06, 32, 46), ring = me.r * 1.28 + 14 + r, beat = (secs * 1000 - left) / 350;
-  let [x, y] = me.flame; x -= ring;
-  if (x - r < 8) { x = Math.max(r + 8, me.flame[0]); y = me.flame[1] - ring; }
-  // Une plaque sombre et de l'or, comme les noms et les jetons. Le bord se vide avec le temps, et
-  // rougeoie à la fin.
-  const size = r * 1.05 * (still() || beat >= 1 ? 1 : 1 + 0.07 * Math.sin(beat * Math.PI)), ink = secs <= 3 ? '#ff502b' : GOLD;
-  const edge = (k, alpha) => { g.globalAlpha = alpha; g.beginPath(); g.arc(x, y, r - 4, -Math.PI / 2, Math.PI * (2 * k - 0.5)); g.stroke(); g.globalAlpha = 1; };
-  g.fillStyle = 'rgb(23 16 18 / .9)'; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
-  g.strokeStyle = ink; g.lineWidth = 3; edge(1, 0.18); edge(left / nudgeFrom(G.table.total), 1);
+// --- La mèche : elle brûle autour de la table et arrive devant moi quand mon temps est fini. Même dessin
+// que `fuse.rs`.
+// Le bord de la table, en partant de devant moi : des points à l'écran, et la distance parcourue.
+function railPath(view) {
+  const [a, b, z] = view.room.table, d = 0.36, r = Math.min(a, b) - d, long = Math.abs(a - b), pts = [];
+  for (let n = 0; n <= 240; n++) {
+    const t = -Math.PI / 2 + n / 240 * Math.PI * 2, cos = Math.cos(t), sin = Math.sin(t), end = n === 0 || n === 240;
+    pts.push([r * cos + (a > b && !end ? long * Math.sign(cos) : 0), r * sin + (a > b ? 0 : long * (Math.sign(sin) || 1)), z + 0.06]);
+  }
+  const at = [0]; for (let n = 1; n < pts.length; n++) at.push(at[n - 1] + Math.hypot(pts[n][0] - pts[n - 1][0], pts[n][1] - pts[n - 1][1]));
+  const all = at.at(-1);
+  return (k) => { const to = clamp(k) * all; let n = 1; while (n < at.length - 1 && at[n] < to) n++; const f = (to - at[n - 1]) / (at[n] - at[n - 1] || 1); return view.at(pts[n].map((v, j) => mixed(pts[n - 1][j], v, f))); };
+}
+// Une langue de feu : elle suit une colonne qui penche et ondule, la pointe en retard sur le pied.
+function fuseTongue(g, x, y, tall, wide, lean, t, color) {
+  const left = [], right = [];
+  for (let n = 0; n <= 16; n++) {
+    const s = n / 16, sway = (Math.sin(t * 10 - s * 5) * 0.15 + Math.sin(t * 16.7 - s * 8 + 1) * 0.07) * s;
+    const cx = x + tall * (lean * s ** 1.5 + sway), cy = y - tall * s * (1 - 0.22 * Math.abs(lean) * s);
+    const w = wide * Math.sqrt(Math.min(1, s / 0.2 + 0.03)) * (1 - s) ** 0.8 * (1 + 0.12 * Math.sin(t * 13 - s * 9));
+    left.push([cx - w, cy]); right.unshift([cx + w, cy + w * lean * 0.5]);
+  }
+  g.beginPath(); for (const at of [...left, ...right]) g.lineTo(...at); g.closePath(); g.fillStyle = color; g.fill();
+}
+function paintFuse(g, view, time) {
+  const burning = nudgeLeft(); if (!burning || !nudgeOptions().count) return;
+  const left = burning / nudgeFrom(G.table.total), secs = Math.ceil(burning / 1000), hot = secs <= 3, ink = hot ? '#ff502b' : GOLD;
+  if (still()) time = 0.6;
+  const path = railPath(view), unit = view.unit([0, -3, FELT]), gap = 0.14, COUNT = 0.105;
+  const tip = gap + (1 - 2 * gap) * left, end = 1 - gap, [x, y] = path(tip);
+  const line = (from, to, wide, color, alpha) => {
+    if (to <= from) return;
+    g.beginPath(); const steps = Math.max(2, Math.ceil((to - from) * 160)); for (let n = 0; n <= steps; n++) g.lineTo(...path(from + (to - from) * n / steps));
+    g.strokeStyle = color; g.globalAlpha = alpha; g.lineWidth = wide * unit; g.stroke(); g.globalAlpha = 1;
+  };
+  g.save(); g.lineCap = g.lineJoin = 'round';
+  // Un mince cordon doré, et sa cendre derrière.
+  line(tip, end, 0.05, '#170c0c', 0.45); line(gap, tip, 0.05, ink, 1); line(gap, tip, 0.016, '#fff0d0', 0.7);
+  // Ce qui vient de brûler refroidit.
+  for (let n = 0; n < 9; n++) {
+    const at = tip + (n + 0.5) * 0.003; if (at > end) break;
+    glow(g, ...path(at), unit * 0.07, unit * 0.05, '#ff502b', (1 - n / 9) * (0.6 + 0.3 * Math.sin(time * 7 + n * 2.3)));
+  }
+  // Une flammèche, couchée à l'opposé de sa course.
+  const slope = (k) => { const [a, b] = path(k - 0.012), [c, d] = path(k + 0.012), run = Math.hypot(c - a, d - b) || 1; return [(c - a) / run, (d - b) / run]; };
+  const back = slope(tip)[0], lean = back * 0.8 + 0.2 * Math.sin(time * 3.1), tall = unit * 0.27 * (1 + 0.16 * Math.sin(time * 8.3) + 0.1 * Math.sin(time * 13.1)), wide = unit * 0.055;
+  glow(g, x, y, unit * 0.42, unit * 0.32, '#ff8f3f', 0.34);
+  fuseTongue(g, x, y + unit * 0.02, tall, wide, lean, time, '#ff8f3f');
+  fuseTongue(g, x, y + unit * 0.02, tall * 0.6, wide * 0.55, lean, time, '#ffe09a');
+  // Quelques étincelles giclent du point qui brûle.
+  for (let n = 0; n < (still() ? 0 : 7); n++) {
+    const go = time * (1.3 + n % 3 * 0.35) + n / 7, turn = Math.floor(go), life = go - turn, odd = Math.sin(turn * 78.2 + n * 37.7), up = Math.abs(Math.cos(turn * 41.3 + n * 11.1)), r = unit * 0.04 * (1.2 - life);
+    glow(g, x + unit * life * (back * 0.35 + odd * 0.4), y + unit * (0.45 * life * life - (up * 0.55 + 0.15) * life), r, r, '#ffe09a', 1 - life);
+  }
+  glow(g, x, y, unit * 0.11, unit * 0.09, '#fff0d0', 0.95);
+  // Le chiffre suit le rebord, gravé dans le cuir : l'ombre en haut, le jour en bas. Dans la salle en
+  // hauteur, le bord tourne trop vite pour rester lisible.
+  const size = clamp(unit * 0.76, 25, 72), deep = size * 0.045, [ax, ay] = slope(COUNT), [cx, cy] = path(COUNT), dy = Math.max(-0.3, Math.min(0.3, ay)), run = Math.hypot(ax, dy);
+  g.translate(cx, cy - unit * 0.03);
+  // Il chauffe à mesure que la mèche brûle, puis il prend feu.
+  const heat = clamp((0.85 - left) / 0.85), fire = heat * heat * (3 - 2 * heat), broad = size * (secs > 9 ? 0.95 : 0.5);
+  glow(g, 0, 0, size * 1.1, size * 0.9, '#ff8f3f', fire * (0.34 + 0.06 * Math.sin(time * 9)));
+  // Les langues sortent de derrière, chacune à son heure.
+  for (let n = 0; n < 7; n++) {
+    const lit = clamp((heat - 0.12 * (n * 3 % 7) / 1.6) / 0.35); if (!lit) continue;
+    const beat = 1 + 0.28 * Math.sin(time * (6 + n * 0.7) + n * 2.1), out = (n / 6 - 0.5) * broad, high = size * (0.24 + 0.26 * fire) * lit * beat, half = size * 0.085 * (0.5 + 0.5 * lit), sway = 0.18 * Math.sin(time * 2.3 + n);
+    const x = ax / run * out, y = dy / run * out - size * 0.12;
+    g.globalAlpha = 0.9; fuseTongue(g, x, y, high, half, sway, time + n * 1.7, '#ff502b'); g.globalAlpha = 1;
+    fuseTongue(g, x, y, high * 0.72, half * 0.6, sway, time + n * 1.7, '#ff8f3f');
+  }
+  g.transform(ax / run, dy / run, 0, 0.88, 0, 0);
   g.font = `800 ${size}px Rubik, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = ink; g.fillText(secs, x, y + r * 0.05); g.textAlign = 'left';
+  // Le fond du creux reste dans l'ombre du haut.
+  const metal = g.createLinearGradient(0, -size * 0.36, 0, size * 0.36); metal.addColorStop(0, blend('#b8742c', '#d83418', heat)); metal.addColorStop(1, blend('#ffcf7c', '#ff9a48', heat));
+  for (const [down, color] of [[-deep, 'rgb(0 0 0 / .78)'], [deep * 0.8, 'rgb(255 216 168 / .24)'], [0, metal]]) { g.fillStyle = color; g.fillText(secs, 0, down + size * 0.05); }
+  g.restore();
 }
 function nudgeMenu() {
   const box = el('div', 'nudge-menu'), set = (change) => { S.settings.pokerNudge = { ...nudgeOptions(), ...change }; store.set('settings', S.settings); };
@@ -535,7 +590,7 @@ function nudgeMenu() {
   }
   const ask = el('div', 'desk-row'); ask.append(el('span', 'grow', tr('Me prévenir à')), pills);
   box.append(el('div', 'menu-head', tr("Quand mon temps s'achève")), ask);
-  for (const [key, label, hint] of [['front', tr('Revenir à la table'), tr("Dans un autre onglet, son titre affiche les secondes : un navigateur ne laisse pas une page passer devant.")], ['count', tr('Afficher un grand décompte'), ''], ['shake', tr('Faire trembler la fenêtre'), tr('Comme pour un poke')]]) {
+  for (const [key, label, hint] of [['front', tr('Revenir à la table'), tr("Dans un autre onglet, son titre affiche les secondes : un navigateur ne laisse pas une page passer devant.")], ['count', tr('Allumer une mèche autour de la table'), tr('Avec les secondes qui restent')], ['shake', tr('Faire trembler la fenêtre'), tr('Comme pour un poke')]]) {
     const row = el('label', 'desk-row'), text = el('span', 'grow'), input = el('input', 'switch');
     input.type = 'checkbox'; input.checked = nudgeOptions()[key]; input.setAttribute('role', 'switch'); input.onchange = () => set({ [key]: input.checked });
     text.append(el('div', '', label)); if (hint) text.append(el('div', 'muted small', hint));

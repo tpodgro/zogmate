@@ -66,6 +66,8 @@ mod flame;
 mod follow;
 #[path = "gui/form.rs"]
 mod form;
+#[path = "gui/fuse.rs"]
+mod fuse;
 #[path = "gui/games.rs"]
 mod games;
 #[path = "gui/gifs.rs"]
