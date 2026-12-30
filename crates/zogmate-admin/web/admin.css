@@ -79,7 +79,7 @@ nav a[aria-current] svg { color: var(--orange); }
 .lignes > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 12px 0; }
 .lignes > li > :first-child { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
 .lignes.serre > li { padding: 6px 0; }
-.lignes time { color: var(--texte-discret); font-size: 14px; }
+.lignes time { color: var(--texte-discret); font-size: 14px; font-variant-numeric: tabular-nums; }
 
 .onglets { margin-bottom: 16px; }
 .onglets [aria-pressed=true] { background: var(--surface-forte); box-shadow: inset 0 0 0 2px var(--orange); }
@@ -132,14 +132,18 @@ dialog .fin { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8p
 .annonce { position: fixed; right: 24px; bottom: 24px; background: #26272C; color: var(--texte-fort); padding: 14px 20px; border-radius: 16px; box-shadow: 0 8px 28px rgba(0, 0, 0, .45); font-weight: 500; }
 
 @media (max-width: 760px) {
-  .panel { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+  .panel { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto; }
   #page { padding: 24px 16px; order: 0; }
   nav { order: 1; flex-direction: row; height: auto; top: auto; bottom: 0; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); gap: 2px; justify-content: space-around; }
   nav .logo { display: none; }
-  nav a { flex: 1 1 0; flex-direction: column; gap: 2px; font-size: 12px; padding: 6px 0; justify-content: center; text-align: center; line-height: 1.15; }
+  /* Sept boutons : chacun prend la place de son mot, réduit à l'essentiel. */
+  nav .large { display: none; }
+  nav a { flex: 1 1 auto; flex-direction: column; gap: 2px; font-size: 12px; padding: 6px 0; justify-content: center; text-align: center; line-height: 1.15; }
   nav a[href="#vue"], nav a { min-width: 0; }
-  #sortir { margin: 0; padding: 0; font-size: 12px; white-space: normal; flex: 1 1 0; min-width: 0; line-height: 1.15; }
+  #sortir { margin: 0; padding: 0; font-size: 12px; white-space: normal; flex: 1 1 auto; min-width: 0; line-height: 1.15; }
   .carte { padding: 16px; }
+  .lignes time { margin-left: auto; }
+  .lignes .discret { margin-left: -14px; }
   .annonce { left: 16px; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

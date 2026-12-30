@@ -436,6 +436,46 @@ async function pageFeedback() {
     hidden > 0 && el('p', { className: 'aide' }, `Les ${number(list.length)} plus récents sont affichés, ${number(hidden)} de plus sont gardés.`)].filter(Boolean);
 }
 
+// --- Historique
+
+const KINDS = { all: 'Tout', sparks: 'Sparks', items: 'Cosmétiques', codes: 'Codes et avantages', feedback: 'Feedback', limits: 'Limites' };
+const PAGE = 50;
+async function pageHistory() {
+  const all = await post('/api/historique');
+  let [kind, most] = ['all', PAGE];
+  const list = el('div', {});
+  const field = el('input', { type: 'search', maxLength: 120, autocomplete: 'off', placeholder: '#8ZAWF, Viking, concours…' });
+  const row = (l) => {
+    const [, tag, done] = l.what.match(/^#(\S+) : (.*)$/s) || [null, null, l.what];
+    return el('li', {}, el('span', {}, tag && el('strong', {}, `#${tag}`), tag && ' ', done),
+      tag && button('Voir le compte', 'petit discret', () => { wanted = `#${tag}`; location.hash = 'comptes'; }),
+      el('time', {}, new Date(l.at * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })));
+  };
+  const draw = () => {
+    const asked = plain(field.value).split(' ');
+    const found = all.filter((l) => (kind === 'all' || l.kind === kind) && asked.every((w) => plain(l.what).includes(w)));
+    const days = new Map();
+    for (const l of found.slice(0, most)) days.set(date(l.at), [...(days.get(date(l.at)) || []), l]);
+    list.replaceChildren(...[...days].map(([day, lines]) => card(day, el('ul', { className: 'lignes serre' }, lines.map(row)))));
+    if (!found.length) list.append(el('p', { className: 'carte aide', role: 'status' }, all.length ? 'Aucune action ne correspond.' : 'Aucune action pour le moment.'));
+    if (found.length > most) list.append(button(`Voir plus (${number(found.length - most)})`, '', () => { most += PAGE; draw(); }));
+  };
+  const tabs = Object.entries(KINDS).map(([key, name]) => {
+    const tab = button(name, 'petit', () => {
+      [kind, most] = [key, PAGE];
+      for (const t of tabs) t.setAttribute('aria-pressed', t === tab);
+      draw();
+    });
+    tab.setAttribute('aria-pressed', key === kind);
+    return tab;
+  });
+  field.oninput = () => { most = PAGE; draw(); };
+  draw();
+  return [head('Historique', 'Tout ce que tu as fait depuis ce panel, du plus récent au plus ancien. Les connexions sont dans Sécurité.'),
+    el('div', { className: 'rang onglets', role: 'group', 'aria-label': "Sorte d'action" }, tabs),
+    el('div', { className: 'carte' }, el('label', {}, 'Chercher un tag, un objet ou une note', field)), list];
+}
+
 // --- Sécurité
 
 async function pageSecurity() {
@@ -444,12 +484,12 @@ async function pageSecurity() {
   return [head('Sécurité', 'Une session se ferme après 30 minutes sans activité, et au plus tard au bout de 12 heures.'),
     card('Accès', el('p', {}, count(s.sessions, 'session ouverte', 'sessions ouvertes'), ', celle-ci comprise. ', s.refused ? `${count(s.refused, 'connexion refusée', 'connexions refusées')} depuis le démarrage du panel, la dernière le ${moment(s.last_refused)}.` : 'Aucune connexion refusée depuis le démarrage du panel.'),
       el('div', {}, everywhere), el('p', { className: 'aide' }, 'Téléphone ou clé perdus ? Relance install-admin.sh sur le VPS avec --nouvel-acces : l’ancien accès cesse aussitôt de marcher.')),
-    card('Journal', el('ul', { className: 'lignes serre' }, s.journal.map((l) => el('li', {}, el('span', {}, l.what), el('time', {}, moment(l.at))))))];
+    card('Connexions', el('ul', { className: 'lignes serre' }, s.journal.map((l) => el('li', {}, el('span', {}, l.what), el('time', {}, moment(l.at))))))];
 }
 
 // --- Navigation
 
-const PAGES = { vue: pageOverview, codes: pageCodes, comptes: pageAccounts, feedback: pageFeedback, securite: pageSecurity };
+const PAGES = { vue: pageOverview, codes: pageCodes, comptes: pageAccounts, feedback: pageFeedback, historique: pageHistory, securite: pageSecurity };
 let turn = 0;
 async function open() {
   const key = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'vue';
