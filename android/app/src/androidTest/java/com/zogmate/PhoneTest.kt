@@ -127,7 +127,6 @@ class PhoneTest {
     fun a_whole_evening() {
         context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         until("démarrage", 60) { store.now.ready }
-        // Avant de lire l'écran : Android 7 garde en mémoire les textes déjà lus.
         onMain { store.patch { put("language", "fr") } }
         assertNotNull(device.wait(Until.findObject(By.pkg(context.packageName)), 20_000))
         picture("1-bienvenue")

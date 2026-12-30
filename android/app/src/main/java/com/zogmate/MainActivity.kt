@@ -25,6 +25,7 @@ import android.os.Environment
 import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -127,6 +128,11 @@ class MainActivity : ComponentActivity() {
         splash.setKeepOnScreenCondition { app.store.now.let { !it.ready && it.failure.isEmpty() } }
         volumeControlStream = AudioManager.STREAM_VOICE_CALL
         if (savedInstanceState == null) opened(intent)
+        if (Build.VERSION.SDK_INT < 28) findViewById<ViewGroup>(android.R.id.content).run {
+            // Avant Android 9, le premier champ prend le curseur tout seul et le clavier cache l'écran.
+            isFocusableInTouchMode = true
+            descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        }
         setContent {
             val prefs by Local.prefs.collectAsStateWithLifecycle()
             val state by app.store.state.collectAsStateWithLifecycle()
