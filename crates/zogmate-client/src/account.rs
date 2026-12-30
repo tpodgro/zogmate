@@ -22,6 +22,9 @@ use zogmate_server::names;
 
 /// Longueur du code d'appairage (base 32 : 100 bits).
 pub const CODE_LEN: usize = 20;
+/// Page ouverte par le QR code. Le code est après le « # » : le navigateur ne
+/// l'envoie jamais au site. L'application Android ouvre aussi ces adresses.
+const PAIR_PAGE: &str = "https://zogmate.com/appareil/#";
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Temps laissé à l'autre appareil pour finir de déposer le compte.
 const CLAIM_PATIENCE: Duration = Duration::from_secs(20);
@@ -124,9 +127,11 @@ fn format_code(raw: &str) -> String {
 }
 
 /// Remet un code saisi à la main sous sa forme canonique (majuscules,
-/// lettres ambiguës corrigées, tirets ignorés). `None` s'il est incomplet.
+/// lettres ambiguës corrigées, tirets ignorés). Le lien du QR code convient
+/// aussi. `None` s'il est incomplet.
 pub fn normalize_code(input: &str) -> Option<String> {
-    let raw: String = input
+    let code = input.rsplit(['#', '/']).next()?;
+    let raw: String = code
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| match c.to_ascii_uppercase() {
@@ -137,6 +142,11 @@ pub fn normalize_code(input: &str) -> Option<String> {
         })
         .collect();
     (raw.len() == CODE_LEN && raw.bytes().all(|b| ALPHABET.contains(&b))).then(|| format_code(&raw))
+}
+
+/// Lien porté par le QR code d'un code d'appairage.
+pub fn pair_link(code: &str) -> String {
+    format!("{PAIR_PAGE}{code}")
 }
 
 fn pairing_secret(code: &str) -> String {
@@ -265,6 +275,13 @@ mod tests {
             Some("01100-00000-00000-00000".into())
         );
         assert_eq!(normalize_code("ABCDE-FGHJK"), None);
+        // Le lien du QR code, dans le navigateur ou dans l'application.
+        assert_eq!(normalize_code(&pair_link(&code)), Some(code.clone()));
+        assert_eq!(
+            normalize_code(&format!("zogmate://appareil/{code}")),
+            Some(code)
+        );
+        assert_eq!(normalize_code("https://zogmate.com/appareil/"), None);
     }
 
     #[test]
