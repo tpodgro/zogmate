@@ -14,16 +14,26 @@ use zogmate_proto::skin::{self as slots, SLOTS};
 /// ne connaît pas ne se voit pas.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Skin {
-    worn: [u8; SLOTS.len()],
+    worn: [u8; slots::PLACES],
     /// Couleur choisie pour la barbe.
     beard: Option<[u8; 3]>,
 }
 
 impl Skin {
     pub fn new(sent: &[u8]) -> Self {
-        let mut own = [0; SLOTS.len()];
-        for (slot, (to, n)) in own.iter_mut().zip(sent).enumerate() {
-            *to = if *n <= slots::count(slot) { *n } else { 0 };
+        let mut own = [0; slots::PLACES];
+        for (place, (to, n)) in own.iter_mut().zip(sent).enumerate() {
+            *to = if *n <= slots::count(slots::family(place)) {
+                *n
+            } else {
+                0
+            };
+        }
+        for place in SLOTS.len()..slots::PLACES {
+            let family = slots::family(place);
+            if !slots::paired(family, own[family], own[place]) {
+                own[place] = 0;
+            }
         }
         Self {
             worn: own,
@@ -31,8 +41,9 @@ impl Skin {
         }
     }
 
-    pub fn get(self, slot: usize) -> u8 {
-        self.worn[slot]
+    /// L'objet porté à cette place : une famille, ou la seconde place d'une famille.
+    pub fn get(self, place: usize) -> u8 {
+        self.worn[place]
     }
 }
 
@@ -667,6 +678,8 @@ pub enum Hold {
     Suit,
     /// Dans sa main gauche : il passe d'un côté à l'autre avec elle.
     Hand,
+    /// Dans l'autre main : le reflet de la première.
+    OtherHand,
     /// Au sol : il ne bouge pas.
     Still,
 }
@@ -760,9 +773,9 @@ pub fn eye_hidden(skin: Skin) -> bool {
 /// Ce qui dépasse du pied de la flamme quand elle porte une cravate ou une longue
 /// barbe, en part de sa taille. `sag` : une flamme qui s'endort s'affaisse.
 pub fn hang(skin: Skin, sag: f32) -> f32 {
-    let worn = [slots::BEARD, slots::TRIM].into_iter();
+    let worn = [slots::BEARD, slots::TRIM, slots::TRIM_2].into_iter();
     let layers = worn
-        .filter_map(|slot| wardrobe(slot, skin.get(slot)))
+        .filter_map(|place| wardrobe(slots::family(place), skin.get(place)))
         .flat_map(|item| &item.layers);
     let low = layers.flat_map(|l| l.points.iter().map(|p| p.y + l.width / 2.0));
     (low.fold(0.0, f32::max) + sag * 150.0 - BASE).max(0.0) / 400.0
@@ -803,29 +816,41 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
     let beard = wardrobe(slots::BEARD, w.skin.get(slots::BEARD));
     let above = turned > 0.0 && beard.is_some_and(|b| b.layers.iter().any(|l| l.has('i')));
     // Une main et son outil passent d'un côté à l'autre avec le corps : de dos, derrière.
-    let hand = |deep: f32| match deep * turned - HAND * across < 0.0 {
+    let hand = |deep: f32, side: f32| match deep * turned - side * across < 0.0 {
         true => When::Behind,
         false => When::Over,
     };
     let mut out = Vec::new();
-    // De dos, la barbe est devant la cravate.
-    let (first, then) = match w.back && when == When::Behind {
-        true => (slots::TRIM, slots::BEARD),
-        false => (slots::BEARD, slots::TRIM),
+    // Deux parures se peignent de la plus loin à la plus proche.
+    let far = |place| slots::spot(slots::TRIM, w.skin.get(place));
+    let trims = match far(slots::TRIM) <= far(slots::TRIM_2) {
+        true => [slots::TRIM, slots::TRIM_2],
+        false => [slots::TRIM_2, slots::TRIM],
     };
-    for slot in [
+    // De dos, la barbe est devant la cravate.
+    let [first, then, last] = match w.back && when == When::Behind {
+        true => [trims[0], trims[1], slots::BEARD],
+        false => [slots::BEARD, trims[0], trims[1]],
+    };
+    for place in [
         slots::MATTER,
         slots::TATTOO,
+        slots::TATTOO_BACK,
         slots::MAKEUP,
         first,
         then,
+        last,
         slots::GLASSES,
         slots::HEAD,
         slots::TOOL,
+        slots::TOOL_2,
     ] {
-        let Some(item) = wardrobe(slot, w.skin.get(slot)) else {
+        let slot = slots::family(place);
+        let Some(item) = wardrobe(slot, w.skin.get(place)) else {
             continue;
         };
+        // Le second outil est dans l'autre main : c'est le reflet du premier.
+        let other = place == slots::TOOL_2;
         let (mut by, mut angle) = (vec2(0.0, 0.0), 0.0);
         let (mut about, mut size, mut hold) = (pos2(200.0, 170.0), 1.0, Hold::Ball);
         // Ce qu'un outil fait à sa main, et s'il passe derrière la flamme.
@@ -847,7 +872,12 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 hold = Hold::Hand;
                 // Tenu par une main au bord du corps ; chaque outil a son geste.
                 about = pos2(334.0, 318.0);
-                let gesture = pick(&WARDROBE.gestures, w.skin.get(slot));
+                let gesture = pick(&WARDROBE.gestures, w.skin.get(place));
+                let late = if other { 1.9 } else { 0.0 };
+                let wave = |speed: f32| (t * speed + w.phase + late).sin();
+                // Deux outils s'écartent un peu : on voit encore ses yeux.
+                let both = [slots::TOOL, slots::TOOL_2].map(|p| w.skin.get(p) != 0);
+                let apart = if both == [true; 2] { 8.0 } else { 0.0 };
                 let [sway, sway_at, hit, hit_at, dx, dy, move_at, orbit] =
                     gesture.copied().unwrap_or_default();
                 angle = on
@@ -856,13 +886,14 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                         + 0.04 * level * (t * 8.0).sin())
                     + 0.08 * shout * (t * 25.0).sin();
                 by = vec2(
-                    134.0 * (wide - 1.0) + on * dx * wave(move_at / 2.0),
+                    134.0 * (wide - 1.0) + apart + on * dx * wave(move_at / 2.0),
                     pose.sag * 60.0 - on * dy * wave(move_at) - 10.0 * shout,
                 );
                 if orbit > 0.0 {
                     (orbits, hold) = (true, Hold::Still);
                     // Il tourne autour de la flamme, et passe derrière elle.
-                    let (near, side) = (0.5 + t * 1.1).sin_cos();
+                    let half = if other { PI } else { 0.0 };
+                    let (near, side) = (0.5 + t * 1.1 + half).sin_cos();
                     by.x = 200.0 + orbit * wide * side - about.x;
                     by.y += 262.0 + 62.0 * near - about.y;
                     size = 0.72 + 0.12 * near;
@@ -890,17 +921,27 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
             }
         }
         let (sin, cos) = (angle.sin() * size, angle.cos() * size);
-        let images = pick(&WARDROBE.sheets, w.skin.get(slot)).filter(|_| slot == slots::TOOL);
+        let reflected = other && !orbits;
+        let side = if reflected { -HAND } else { HAND };
+        if reflected {
+            hold = Hold::OtherHand;
+        }
+        let across = |p: Pos2| match reflected {
+            true => pos2(400.0 - p.x, p.y),
+            false => p,
+        };
+        let images = pick(&WARDROBE.sheets, w.skin.get(place)).filter(|_| slot == slots::TOOL);
         if let Some(Sheet(flags, [x, y, wide, high], [_, count, rate], _)) = images {
             let near = if flags.contains('b') { -1.0 } else { 1.0 };
             let time = match orbits {
                 true if early => When::Behind,
                 true => When::Over,
-                false => hand(near * HAND_NEAR),
+                false => hand(near * HAND_NEAR, side),
             };
             if time == when {
                 let corners = [(0.0, 0.0), (*wide, 0.0), (*wide, *high), (0.0, *high)];
-                let put = |(a, b)| about + rotated(pos2(x + a, y + b) - about, (sin, cos)) + by;
+                let put =
+                    |(a, b)| across(about + rotated(pos2(x + a, y + b) - about, (sin, cos)) + by);
                 out.push(Piece {
                     color: Some(Color32::WHITE),
                     alpha: 1.0,
@@ -912,7 +953,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     hold,
                     side: Side::Both,
                     image: Some(Frame {
-                        tool: w.skin.get(slot),
+                        tool: w.skin.get(place),
                         at: (t > 0.0).then(|| (t * rate).rem_euclid(*count)),
                     }),
                     points: corners.map(put).to_vec(),
@@ -929,12 +970,17 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 Some((base, Color32::from_rgb(r, g, b)))
             });
         for l in &item.layers {
+            // Un tatouage est sur le visage ou dans le dos, jamais des deux côtés à la fois.
+            let away = if place == slots::TATTOO { 'q' } else { 'f' };
+            if slot == slots::TATTOO && l.has(away) {
+                continue;
+            }
             let chin = (slot == slots::BEARD || l.has('i'))
                 && (l.has('b') || (w.back && when == When::Behind));
             let time = if chin && !l.has('b') {
                 When::Behind
             } else if slot == slots::TOOL && !orbits {
-                hand(HAND_NEAR)
+                hand(HAND_NEAR, side)
             } else if early || (l.has('b') && !(w.back && l.has('k')) && !(above && l.has('i'))) {
                 When::Behind
             } else if l.has('u') || matches!(slot, slots::MATTER | slots::TATTOO | slots::MAKEUP) {
@@ -1103,9 +1149,9 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
             if l.has('e') {
                 points = flashed(&points, spark);
             }
-            add(points.iter().map(|p| put(*p)).collect());
+            add(points.iter().map(|p| across(put(*p))).collect());
             if l.has('m') && !single && !lone {
-                let twin = |p: &Pos2| put(pos2(400.0 - p.x, p.y));
+                let twin = |p: &Pos2| across(put(pos2(400.0 - p.x, p.y)));
                 add(points.iter().map(twin).collect());
             }
         }
@@ -1373,10 +1419,12 @@ mod tests {
     /// Un tatouage et un maquillage sont sur la peau : sous le visage, jamais animés.
     #[test]
     fn tattoos_and_makeup_lie_still_under_the_face() {
-        for slot in [slots::TATTOO, slots::MAKEUP] {
+        for place in [slots::TATTOO, slots::TATTOO_BACK, slots::MAKEUP] {
+            let slot = slots::family(place);
+            let rear = place == slots::TATTOO_BACK;
             for item in 1..=slots::count(slot) {
-                let mut skin = [0; SLOTS.len()];
-                skin[slot] = item;
+                let mut skin = [0; slots::PLACES];
+                skin[place] = item;
                 let at = |t: f32, when, back| {
                     let w = Wearer {
                         skin: Skin::new(&skin),
@@ -1396,14 +1444,13 @@ mod tests {
                     all.map(|p| (p.points, p.alpha)).collect::<Vec<_>>()
                 };
                 let name = item_name(slot, item);
-                assert!(!at(0.0, When::Under, false).is_empty(), "{name}");
                 assert!(at(0.0, When::Over, false).is_empty(), "{name}");
                 assert!(at(0.0, When::Behind, false).is_empty(), "{name}");
-                let still = at(2.0, When::Under, false);
-                assert!(still == at(7.3, When::Under, false), "{name}");
-                // Un tatouage continue dans le dos ; un maquillage, non.
-                let rear = !at(2.0, When::Under, true).is_empty();
-                assert_eq!(rear, slot == slots::TATTOO, "{name}");
+                // D'un seul côté : le visage ou le dos.
+                let still = at(2.0, When::Under, rear);
+                assert!(!still.is_empty(), "{name}");
+                assert!(still == at(7.3, When::Under, rear), "{name}");
+                assert!(at(2.0, When::Under, !rear).is_empty(), "{name}");
             }
         }
     }

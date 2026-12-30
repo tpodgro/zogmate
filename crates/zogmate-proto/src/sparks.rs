@@ -67,6 +67,8 @@ pub fn plausible(body: &str, signature: &str) -> bool {
 /// Cette tenue sans les objets payants que `owned` refuse.
 pub fn earned(worn: &[u8], owned: impl Fn(u8, u8) -> bool) -> Vec<u8> {
     let keep = |(slot, item): (usize, &u8)| {
+        // Un second objet se débloque avec sa famille : il sert aux deux places.
+        let slot = skin::family(slot);
         let free = skin::level(slot, *item).is_none_or(|l| l == 0);
         if free || owned(slot as u8, *item) {
             *item
@@ -88,6 +90,12 @@ mod tests {
         assert_eq!(earned(&[1, 0, 2], |_, _| false), vec![1]);
         assert_eq!(earned(&[1, 0, 1], |_, _| false), vec![1, 0, 1]);
         assert_eq!(earned(&[1, 0, 2], |s, i| (s, i) == (2, 2)), vec![1, 0, 2]);
+        // Un second outil aussi doit être débloqué.
+        let mut armed = vec![0; skin::PLACES];
+        (armed[skin::TOOL], armed[skin::TOOL_2]) = (1, 9);
+        assert_eq!(earned(&armed, |_, _| false), vec![0, 0, 0, 0, 0, 1]);
+        let mine = |s: u8, i| (usize::from(s), i) == (skin::TOOL, 9);
+        assert_eq!(earned(&armed, mine), skin::tidy(armed.clone()).unwrap());
         // Un objet d'une version plus récente ne se voit pas : on le laisse.
         assert_eq!(earned(&[250], |_, _| false), vec![250]);
     }

@@ -150,7 +150,7 @@ function flameVolume(x, y, size, { form, now, gaze, back, spin = 0 }) {
 // Où va une forme quand la tête tourne : rien si elle est passée de l'autre côté, deux
 // fois si un motif est peint devant et derrière. `how` : 'ball', posé sur le visage ;
 // 'beard', une barbe : son milieu suit le regard, ses bords restent sur ceux du corps ;
-// 'rigid', un chapeau ; 'neck', au cou ; 'suit', un costume, sous la tête ; 'back', dans le dos ; 'tool', dans sa main ;
+// 'rigid', un chapeau ; 'neck', au cou ; 'suit', un costume, sous la tête ; 'back', dans le dos ; 'tool', dans sa main ; 'other', dans l'autre ;
 // rien, au sol. `side` : 1, devant seulement ; -1, dans le dos seulement ; 2, devant,
 // mais dessiné vu de dos ; 3, sous le menton : la flamme le cache, pas le tour.
 function turnHead(gaze, middle, back, spin = 0) {
@@ -175,6 +175,7 @@ function turnHead(gaze, middle, back, spin = 0) {
   return (points, how = 'ball', side = 1) => {
     if (!how) return [points];
     if (how === 'tool') return [handTurn(points, cos, sin)];
+    if (how === 'other') return [otherTurn(points, cos, sin)];
     // Une cravate reste droite, sous l'avant du menton.
     if (side === 3 && how === 'neck') return [flat(points, Math.max(0.2, Math.abs(cos)) * (cos < 0 ? -1 : 1), 38 * sin)];
     if (side === 3) return [points.map(([a, b]) => [200 + (a - 200) * cos + Math.sqrt(Math.max(0.05, ball((a - 200) / R, (b - middle) / R))) * R * sin, b])];

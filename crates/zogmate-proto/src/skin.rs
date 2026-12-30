@@ -48,6 +48,14 @@ pub const BEARD_COLOR: usize = 10;
 pub const TATTOO: usize = 13;
 pub const MAKEUP: usize = 14;
 
+/// Après les familles, une seconde place pour trois d'entre elles : une autre parure,
+/// l'outil de l'autre main et le tatouage du dos.
+pub const TRIM_2: usize = 15;
+pub const TOOL_2: usize = 16;
+pub const TATTOO_BACK: usize = 17;
+/// Toutes les places d'une tenue.
+pub const PLACES: usize = 18;
+
 /// Les yeux du Cyclope : un seul, au milieu.
 pub const CYCLOPS: u8 = 17;
 
@@ -97,7 +105,9 @@ pub const LOCK_NAMES: [&str; 5] = [
 ];
 
 /// Place gardée pour des familles à venir.
-pub const MAX_SLOTS: usize = 16;
+pub const MAX_SLOTS: usize = 24;
+/// À partir de ce protocole, une tenue a ses secondes places.
+pub const SECONDS_SINCE: u32 = 48;
 
 /// Le nom d'un objet, en tête de sa ligne ; le reste est son dessin.
 struct Named(String);
@@ -132,6 +142,10 @@ struct Levels {
     saisons: HashMap<String, Vec<u8>>,
     /// Chapeaux qui rangent les mèches dessous.
     couvre: Vec<u8>,
+    /// Où vont les objets d'une famille qui se porte à deux.
+    endroits: HashMap<String, Vec<String>>,
+    /// Pour chacun d'eux, le numéro de son endroit ; zéro s'il se porte seul.
+    paires: HashMap<String, Vec<u8>>,
     /// Une tenue entière, sous un nom.
     packs: Vec<(String, Vec<u8>)>,
     /// Un visage d'avant, en éléments séparés : yeux, bouche et parure.
@@ -160,6 +174,8 @@ struct Catalog {
     retired: [Vec<u8>; SLOTS.len()],
     seasonal: [Vec<u8>; SLOTS.len()],
     covering: Vec<u8>,
+    spots: [Vec<String>; SLOTS.len()],
+    pairs: [Vec<u8>; SLOTS.len()],
     packs: Vec<(String, Vec<u8>)>,
     faces: Vec<[u8; 3]>,
     beard_colors: Vec<(String, String)>,
@@ -198,6 +214,8 @@ static READ: LazyLock<Catalog> = LazyLock::new(|| {
         retired: SLOTS.map(|slot| all.retires.remove(slot).unwrap_or_default()),
         seasonal: SLOTS.map(|slot| all.saisons.remove(slot).unwrap_or_default()),
         covering: all.couvre,
+        spots: SLOTS.map(|slot| all.endroits.remove(slot).unwrap_or_default()),
+        pairs: SLOTS.map(|slot| all.paires.remove(slot).unwrap_or_default()),
         packs: all.packs,
         faces: all.visages,
         beard_colors: all.poils,
@@ -242,6 +260,107 @@ pub fn seasonal(slot: usize, item: u8) -> bool {
 /// Ce chapeau couvre-t-il la tête, mèches comprises ?
 pub fn covering(hat: u8) -> bool {
     READ.covering.contains(&hat)
+}
+
+/// La famille des objets d'une place.
+pub fn family(place: usize) -> usize {
+    match place {
+        TRIM_2 => TRIM,
+        TOOL_2 => TOOL,
+        TATTOO_BACK => TATTOO,
+        own => own,
+    }
+}
+
+/// La seconde place d'une famille, si elle en a une.
+pub fn second(family: usize) -> Option<usize> {
+    (SLOTS.len()..PLACES).find(|place| self::family(*place) == family)
+}
+
+/// Les endroits où vont les objets d'une famille : le premier porte le numéro 1. Rien
+/// si elle ne se range pas ainsi.
+pub fn spots(family: usize) -> &'static [String] {
+    READ.spots.get(family).map_or(&[], Vec::as_slice)
+}
+
+/// L'endroit où va un objet. Zéro : il se porte seul.
+pub fn spot(family: usize, item: u8) -> u8 {
+    let at = usize::from(item).checked_sub(1);
+    let spots = READ.pairs.get(family);
+    at.and_then(|at| spots?.get(at).copied()).unwrap_or(0)
+}
+
+/// Ces deux objets d'une même famille se portent-ils ensemble ?
+pub fn paired(family: usize, a: u8, b: u8) -> bool {
+    if a == 0 || b == 0 || family == TATTOO {
+        return true;
+    }
+    let (p, q) = (spot(family, a), spot(family, b));
+    // Un outil dans chaque main, mais une seule parure par endroit.
+    a != b && p != 0 && q != 0 && (family == TOOL || p != q)
+}
+
+/// L'objet porté à cette place.
+pub fn at(skin: &[u8], place: usize) -> u8 {
+    skin.get(place).copied().unwrap_or(0)
+}
+
+/// Porte-t-elle cet objet, à l'une ou l'autre place de sa famille ?
+pub fn wears(skin: &[u8], family: usize, item: u8) -> bool {
+    at(skin, family) == item || second(family).is_some_and(|place| at(skin, place) == item)
+}
+
+/// `skin` avec cet objet à cette place.
+pub fn placed(skin: &[u8], place: usize, item: u8) -> Vec<u8> {
+    let mut skin = skin.to_vec();
+    skin.resize(skin.len().max(place + 1), 0);
+    skin[place] = item;
+    tidy(skin).unwrap_or_default()
+}
+
+/// Met cet objet, avec ce qui va avec lui. Un troisième prend la place du dernier. Rend
+/// la tenue et la place de l'objet.
+pub fn put_on(skin: &[u8], family: usize, item: u8) -> (Vec<u8>, usize) {
+    let (Some(second), false) = (second(family), family == TATTOO || item == 0) else {
+        return (placed(skin, family, item), family);
+    };
+    let worn = [at(skin, family), at(skin, second)];
+    match worn.iter().position(|n| *n == item) {
+        Some(0) => return (skin.to_vec(), family),
+        Some(_) => return (skin.to_vec(), second),
+        None => {}
+    }
+    let mut kept = worn.into_iter();
+    match kept.find(|n| *n != 0 && paired(family, *n, item)) {
+        Some(first) => {
+            let skin = placed(skin, family, first);
+            (placed(&skin, second, item), second)
+        }
+        None => (placed(&placed(skin, second, 0), family, item), family),
+    }
+}
+
+/// Enlève cet objet d'une famille qui se porte à deux : l'autre prend la première place,
+/// la seule que voient les versions d'avant.
+pub fn take_off(skin: &[u8], family: usize, item: u8) -> Vec<u8> {
+    let Some(second) = second(family) else {
+        return placed(skin, family, 0);
+    };
+    let mut kept = [at(skin, family), at(skin, second)]
+        .into_iter()
+        .filter(|n| *n != 0 && *n != item);
+    let skin = placed(skin, family, kept.next().unwrap_or(0));
+    placed(&skin, second, kept.next().unwrap_or(0))
+}
+
+/// La tenue telle qu'une version `protocol` l'accepte.
+pub fn for_protocol(skin: &[u8], protocol: u32) -> Vec<u8> {
+    let kept = if protocol < SECONDS_SINCE {
+        skin.len().min(SLOTS.len())
+    } else {
+        skin.len()
+    };
+    tidy(skin[..kept].to_vec()).unwrap_or_default()
 }
 
 /// Les packs, par nom : le premier porte le numéro 1.
@@ -395,6 +514,62 @@ mod tests {
         assert_eq!(beard_color(&black), Some([1; 3]));
         assert_eq!(crate::sparks::earned(&black, |_, _| false), black);
         assert!(black.len() <= MAX_SLOTS && beard_colors().len() > 9);
+    }
+
+    /// Chaque parure et chaque outil disent où ils vont, ou qu'ils se portent seuls.
+    #[test]
+    fn every_double_has_its_spot() {
+        for slot in [TRIM, TOOL] {
+            assert_eq!(READ.pairs[slot].len(), usize::from(count(slot)));
+            let last = spots(slot).len() as u8;
+            assert!(READ.pairs[slot].iter().all(|n| *n <= last));
+            assert!((0..=last).all(|n| READ.pairs[slot].contains(&n)));
+        }
+        assert_eq!(second(TATTOO), Some(TATTOO_BACK));
+        assert_eq!((second(HEAD), PLACES - SLOTS.len()), (None, 3));
+    }
+
+    #[test]
+    fn two_items_are_worn_when_they_match() {
+        let find = |slot, wanted: &str| {
+            (1..=count(slot))
+                .find(|n| name(slot, *n) == Some(wanted))
+                .unwrap()
+        };
+        let trim = |wanted| find(TRIM, wanted);
+        let (wings, chain, tie, tutu) = (
+            trim("Ailes d'ange"),
+            trim("Chaîne en or"),
+            trim("Cravate"),
+            trim("Tutu"),
+        );
+        let worn = |skin: &[u8]| (at(skin, TRIM), at(skin, TRIM_2));
+        let (one, place) = put_on(&[], TRIM, chain);
+        assert_eq!((worn(&one), place), ((chain, 0), TRIM));
+        let (two, place) = put_on(&one, TRIM, wings);
+        assert_eq!((worn(&two), place), ((chain, wings), TRIM_2));
+        assert_eq!(put_on(&two, TRIM, chain), (two.clone(), TRIM));
+        // Une cravate va au même endroit que la chaîne : elle la remplace.
+        assert_eq!(worn(&put_on(&two, TRIM, tie).0), (wings, tie));
+        // Un tutu se porte seul.
+        let (alone, _) = put_on(&two, TRIM, tutu);
+        assert_eq!(worn(&alone), (tutu, 0));
+        assert_eq!(worn(&put_on(&alone, TRIM, wings).0), (wings, 0));
+        assert_eq!(worn(&take_off(&two, TRIM, chain)), (wings, 0));
+        assert_eq!(take_off(&one, TRIM, chain), Vec::<u8>::new());
+
+        // Un outil dans chaque main ; un troisième remplace le dernier.
+        let tool = |wanted| find(TOOL, wanted);
+        let (sword, shield, cup) = (tool("Épée"), tool("Bouclier"), tool("Tasse"));
+        let armed = put_on(&put_on(&[], TOOL, sword).0, TOOL, shield).0;
+        assert_eq!((at(&armed, TOOL), at(&armed, TOOL_2)), (sword, shield));
+        let armed = put_on(&armed, TOOL, cup).0;
+        assert_eq!((at(&armed, TOOL), at(&armed, TOOL_2)), (sword, cup));
+        assert!(!paired(TOOL, sword, tool("Guitare")) && !paired(TOOL, sword, sword));
+
+        // Une version d'avant ne reçoit que ce qu'elle connaît.
+        assert_eq!(for_protocol(&armed, 48), armed);
+        assert_eq!(for_protocol(&armed, 47), put_on(&[], TOOL, sword).0);
     }
 
     #[test]

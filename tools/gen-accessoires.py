@@ -2994,6 +2994,47 @@ NIVEAUX = {
 # Retirés de l'atelier : la moustache et la barbe ont leur famille. Ceux qui les
 # portent encore les gardent.
 RETIRES = {"parure": [1, 2]}
+# Deux parures ou deux outils à la fois. Un outil va avec tout autre outil, un par main.
+# Deux parures vont ensemble si elles ne sont pas au même endroit ; dans cet ordre, elles
+# se peignent de la plus loin à la plus proche. Chaque objet doit être rangé ici, dans un
+# endroit ou dans « Seul » : `paires` le vérifie.
+ENDROITS = {
+    "parure": {
+        "Dos": ["Monarque", "Ailes d'ange", "Ailes de feu", "Jetpack", "Ailes de chauve-souris", "Ailes de fée", "Ailes cosmiques", "Sac à dos",
+                "Ailes mécaniques", "Ailes arc-en-ciel", "Tentacules"],
+        "Queue": ["Queue de renard", "Queue de sirène"],
+        "Visage": ["Moustache", "Barbe", "Pansement", "Rousseur", "Joues roses", "Peintures", "Cicatrice", "Joues étoilées", "Joues en cœur",
+                   "Paillettes", "Papillon posé", "Moustaches de chat"],
+        "Oreilles": ["Créoles", "Pendants"],
+        "Cou et costumes": ["Papillon", "Écharpe", "Chaîne en or", "Hawaï", "Cravate", "Collier de perles", "Médaille", "Grelot", "Collier à pointes",
+                "Pendentif cœur", "Ras-de-cou", "Boa", "Nœud de satin", "Bandana", "Guirlande lumineuse", "Collier de diamants",
+                "Cravate rouge", "Cravate noire", "Cravate à rayures", "Cravate à pois", "Cravate à damier", "Cravate à fleurs", "Cravate à cœurs",
+                "Cravate écossaise", "Cravate à canards", "Cravate arc-en-ciel", "Cravate dorée", "Cravate galaxie",
+                "Costume marine", "Costume gris", "Costume beige", "Smoking", "3 pièces anthracite", "3 pièces à rayures", "3 pièces en tweed",
+                "3 pièces blanc et or"],
+        "Autour": ["Lucioles", "Tourbillon de pétales", "Bulles de savon", "Cœurs flottants"],
+        # Ils prennent le devant et le dos, ou font le tour de la flamme.
+        "Seul": ["Cape", "Anneau astral", "Bouée", "Tutu", "Constellation"],
+    },
+    "outil": {
+        "À porter par deux": ["Guimauve", "Micro", "Tasse", "Marteau", "Clé à molette", "Baguette", "Épée", "Ballon", "Trident", "Sabre néon", "Sceptre",
+                 "Galaxie", "Dragonnet", "Parapluie", "Livre", "Pizza", "Glace", "Lanterne", "Appareil photo", "Pinceau", "Drapeau", "Bouclier",
+                 "Potion", "Foudre", "Comète", "Bouquet", "Miroir", "Sac à main", "Rouge à lèvres", "Éventail", "Barbe à papa", "Bubble tea",
+                 "Nounours", "Rose éternelle", "Pop-corn", "Hache", "Loupe", "Téléphone", "Radio", "Trophée", "Chaton", "Fée", "Trident des enfers"],
+        # Ils se tiennent à deux mains.
+        "Seul": ["Manette", "Guitare", "Faux", "Canne à pêche", "Arc"],
+    },
+}
+
+
+def paires(slot, names):
+    """Pour chaque objet, le numéro de son endroit : zéro s'il se porte seul."""
+    ou = {nom: n for n, nom in enumerate([e for e in ENDROITS[slot] if e != "Seul"], 1)}
+    place = {name: ou.get(nom, 0) for nom, only in ENDROITS[slot].items() for name in only}
+    assert sorted(place) == sorted(names) and sum(map(len, ENDROITS[slot].values())) == len(names), set(place) ^ set(names)
+    return [place[name] for name in names]
+
+
 # Ils ne se vendent pas : chacun se gagne pendant sa saison, dans l'ordre hiver,
 # printemps, été, automne. `rules.rs`, dans le registre, dit à quel palier.
 SAISONS = {
@@ -3100,6 +3141,8 @@ def main():
     lines += [
         f'"retires":{dump(RETIRES)}',
         f'"saisons":{dump({slot: [number(slot, name) for name in only] for slot, only in SAISONS.items()})}',
+        f'"endroits":{dump({slot: [nom for nom in where if nom != "Seul"] for slot, where in ENDROITS.items()})}',
+        f'"paires":{dump({slot: paires(slot, names[slot]) for slot in ENDROITS})}',
         f'"couvre":{dump([number("tete", name) for name in COUVRE])}',
         f'"cache":{dump([number("lunettes", name) for name in CACHE])}',
         f'"cache_gauche":{dump([number("lunettes", name) for name in CACHE_GAUCHE])}',

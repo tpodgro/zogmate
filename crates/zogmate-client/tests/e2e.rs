@@ -5284,6 +5284,13 @@ fn skins_are_shared() {
     worn(&alice, &[]);
     bob.s.msg(ClientMsg::SetSkin(vec![0, 0, 0, 250]));
     worn(&alice, &[0, 0, 0, 250]);
+    // Un second outil et un tatouage dans le dos, à leurs places.
+    let mut two = vec![0; zogmate_proto::skin::PLACES];
+    (two[5], two[16], two[17]) = (9, 26, 3);
+    bob.s.msg(ClientMsg::SetSkin(two.clone()));
+    worn(&alice, &two);
+    bob.s.msg(ClientMsg::SetSkin(vec![0, 0, 0, 250]));
+    worn(&alice, &[0, 0, 0, 250]);
 
     drop((alice.s, bob.s));
     std::thread::sleep(Duration::from_millis(300));

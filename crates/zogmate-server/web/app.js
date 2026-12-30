@@ -6255,7 +6255,7 @@ function sendShape() {
 }
 // Ma tenue, si je l'ai choisie ici et que le serveur n'a pas déjà la même.
 function sendSkin() {
-  const me = S.clients.get(S.me), mine = store.get('skin', null);
+  const me = S.clients.get(S.me), chosen = store.get('skin', null), mine = chosen && S.protocol < 48 ? olderSkin(chosen) : chosen;
   if (S.wardrobe && me && mine && (S.skins.get(me.identity) || '') !== String(mine)) send({ SetSkin: mine });
 }
 $('me-avatar').onclick = () => { const me = S.clients.get(S.me); if (me) showCard(me.identity, me.nickname, $('me-avatar')); };
