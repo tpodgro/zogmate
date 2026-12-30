@@ -4,6 +4,11 @@
 
 #[rustfmt::skip]
 pub static EN: &[(&str, &str)] = &[
+    ("Notifications", "Notifications"),
+    ("Vider la liste", "Clear list"),
+    ("Rien de neuf", "Nothing new"),
+    ("Ce que tu manques t'attend ici.", "What you miss waits for you here."),
+    ("+{} Sparks : {}", "+{} Sparks: {}"),
     ("Économie", "Resource saver"),
     ("Ménager ta connexion et ton ordinateur", "Go easy on your connection and your computer"),
     ("Économiser le réseau", "Save network"),

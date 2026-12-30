@@ -1311,6 +1311,7 @@ impl App {
         if new.is_empty() {
             return;
         }
+        self.note_gains(&new);
         let shown = self.toasts.iter().position(|t| !t.gains.is_empty());
         let mut toast = match shown {
             Some(at) => self.toasts.remove(at),

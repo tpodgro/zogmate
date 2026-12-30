@@ -174,6 +174,7 @@ ICONS = {
     "FILL": ("format_color_fill", 1, "remplir de couleur"),
     "UNDO": ("undo", 0, "annuler le dernier trait"),
     "CARDS": ("playing_cards", 1, "poker"),
+    "BELL": ("notifications", 1, "centre de notifications"),
 }
 
 # Nom dans le code -> dessin de Zogmate, sur une grille de 100.

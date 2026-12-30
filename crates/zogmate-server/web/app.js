@@ -263,6 +263,7 @@ const ICONS = {
   fill: 'm320-939 326 327q23 22.8 23 56.5T646-499L468-321q-23 23-54 23t-54-23L182-499q-23-22.77-23-56.44 0-33.66 23-56.44L371-801l-95-95q-9-9.27-8.5-21.64.5-12.36 9.5-21.75 9-8.61 21.5-8.61t21.5 9Zm94 181L215-559h398L414-758Zm287 455.85Q680-323.3 680-353q0-17.35 8-37.17Q696-410 710-431q8-13 19.5-28t22.5-28q11 13 22.5 28t19.5 28q14 21 22 40.83 8 19.82 8 37.17 0 29.7-21.21 50.85-21.21 21.15-51 21.15T701-302.15ZM140 1q-24.75 0-42.37-17.88Q80-34.77 80-59.88 80-85 97.92-102.5 115.84-120 141-120h679q24.75 0 42.38 17.68Q880-84.65 880-59.82 880-35 862.08-17T819 1H140Z',
   undo: 'M289-200q-13 0-21.5-8.5T259-230q0-13 8.5-21.5T289-260h280q70 0 120.5-46.5T740-422q0-69-50.5-115.5T569-584H274l93 93q9 9 9 21t-9 21q-9 9-21 9t-21-9L181-593q-5-5-7-10t-2-11q0-6 2-11t7-10l144-144q9-9 21-9t21 9q9 9 9 21t-9 21l-93 93h294q95 0 163.5 64T800-422q0 94-68.5 158T568-200H289Z',
   cards: 'm610-409 29-105q2-9-1-18t-11-14l-90-62q-6-5-13.5-2t-9.5 11l-29 105q-2 9 1 18t11 14l90 62q6 5 13.5 2t9.5-11ZM195-160l-66-27q-32-14-43.5-48t6.5-67l103-245v387Zm142 58q-34 0-58-24t-24-58v-313l137 368q3 8 6.5 14t9.5 13h-71Zm183-25q-23 8-46-2t-31-33L251-684q-8-23 2.5-46t33.5-31l319-115q23-8 46.5 2t31.5 33l193 521q8 23-2 46t-33 31L520-127Z',
+  bell: 'M190-200q-13 0-21.5-8.5T160-230q0-13 8.5-21.5T190-260h50v-304q0-84 49.5-150.5T420-798v-22q0-25 17.5-42.5T480-880q25 0 42.5 17.5T540-820v22q81 17 130.5 83.5T720-564v304h50q13 0 21.5 8.5T800-230q0 13-8.5 21.5T770-200H190ZM480-80q-33 0-56.5-23.5T400-160h160q0 33-23.5 56.5T480-80Z',
 };
 function icon(name, size = 16, cls = '', tip = '') {
   const s = el('span', 'ic ' + cls);
@@ -361,12 +362,13 @@ function drawFace(a, u) {
 
 // --- Notifications ------------------------------------------------------------
 function toast(text, opts = {}) {
+  if (!opts.wait) bell.toast(text, opts);
   // Le même message deux fois de suite ne s'affiche qu'une fois.
   for (const old of [...$('toasts').children]) if (old.textContent === text) old.remove();
   const t = el('div', 'toast' + (opts.error ? ' error' : opts.go ? ' go' : ''));
   swipeAway(t);
   // Un clic mène à ce qu'elle annonce ; sinon, il la ferme.
-  t.onclick = () => { if (opts.go) opts.go(t); t.remove(); };
+  t.onclick = () => { bell.see((n) => n.text === text); if (opts.go) opts.go(t); t.remove(); };
   t.append(icon(opts.icon || (opts.error ? 'info' : 'check'), 17), el('span', '', text));
   if (opts.detail) t.title = opts.detail; // le message technique, pour qui en a besoin
   $('toasts').append(t);
@@ -404,6 +406,7 @@ function swipeAway(t) {
     const away = e.type === 'pointerup' && (quick ? Math.sign(speed) === side : Math.abs(x) > 90);
     const run = move(t, [{ translate: x + 'px 0', opacity: t.style.opacity }, away ? { translate: side * innerWidth + 'px 0', opacity: 0 } : { translate: '0 0', opacity: 1 }], NORMAL);
     t.style.translate = t.style.opacity = '';
+    if (away) bell.see((n) => n.text === t.textContent);
     if (away && run) run.onfinish = () => t.remove(); else if (away) t.remove();
     // Le clic qui suit un glissement n'ouvre rien.
     setTimeout(() => t.classList.remove('held'));
@@ -425,15 +428,18 @@ const alerting = (kind) => S.settings.alerts !== false && alertChoice(kind);
 const shownAlerts = () => [...$('toasts').children].filter((t) => t.dataset.alert);
 // `who` : une nouvelle alerte remplace celle du même évènement pour la même personne.
 function alertOf(kind, who, text, opts = {}) {
+  bell.alert(kind, who, text, opts);
   if (alerting(kind)) showAlert(kind, who, text, opts);
 }
 function showAlert(kind, who, text, opts = {}) {
-  dropAlert(kind, who);
+  hideAlerts((d) => d.alert === kind && d.who === String(who));
   for (const old of shownAlerts().slice(0, 1 - MOST_ALERTS)) old.remove();
   const t = toast(text, { icon: ALERTS[kind][0], wait: true, ...opts });
   Object.assign(t.dataset, { alert: kind, who, tab: opts.tab || '', message: opts.message || '' });
 }
-function dropAlerts(stale) { for (const t of shownAlerts()) if (stale(t.dataset)) t.remove(); }
+// Les bulles seulement, ou aussi ce qu'en garde la cloche : ce n'est plus vrai.
+function hideAlerts(which) { for (const t of shownAlerts()) if (which(t.dataset)) t.remove(); }
+function dropAlerts(stale) { hideAlerts(stale); bell.drop((n) => n.alert && stale(n)); }
 const dropAlert = (kind, who) => dropAlerts((d) => d.alert === kind && d.who === String(who));
 // Une alerte qui mène à un partage d'écran, s'il est encore là.
 const toShare = (id) => ({ go: () => { const u = S.clients.get(id); if (u && u.sharing && maySee(u)) watch(u.id); } });
@@ -706,7 +712,7 @@ function leave(reason, sound = 'disconnect') {
   if (S.ws) { try { S.ws.close(); } catch { /* déjà fermé */ } }
   S.ws = null; S.canShare = false;
   stopShare(); stopMic(); missed = [];
-  dropAlerts(() => true);
+  hideAlerts(() => true); bell.leave();
   for (const id of [...peers.keys()]) dropPeer(id);
   closeViewer();
   closeMenu(); closeCard();
@@ -1343,6 +1349,7 @@ function onWelcome(v) {
   S.icon = v.icon || null;
   const resumed = S.resume;
   S.resume = null;
+  bell.leave();
   if (resumed) {
     // Retour après une coupure : les discussions restent affichées.
     clearTimeout(resumed.timer);
@@ -1358,7 +1365,7 @@ function onWelcome(v) {
   S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
-  dropAlerts(() => true); // chacun a un nouvel identifiant
+  hideAlerts(() => true); // chacun a un nouvel identifiant
   S.friendRequests = []; S.sentRequests = new Set(); S.talking = new Set(); S.bans = null; S.channelBans = new Map();
   if (resumed) {
     // Les onglets ouverts reprennent, avec le mot de passe déjà donné.
@@ -1900,6 +1907,7 @@ function closeMenu() {
   }
   menuFrom = null;
   $('menu').hidden = true; $('menu').className = 'menu';
+  bell.closed();
 }
 $('menu').addEventListener('keydown', (e) => {
   if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' || e.target.tagName !== 'BUTTON') return;
@@ -2479,6 +2487,11 @@ function personRow(name, sub, friend, online, identity = '') {
   return row;
 }
 
+// La liste d'amis montre déjà leurs demandes.
+function seeFriends() {
+  const open = phone() ? S.peopleOver && !S.sideInfo : panelNow() === 'members';
+  if (open && S.peopleTab === 'friends' && !bell.away()) bell.see((n) => n.alert === 'request');
+}
 function renderPeople() {
   // Au téléphone, membres et infos montent du bas ; ailleurs, ils prennent la
   // place du tchat dans le panneau de droite.
@@ -2493,6 +2506,7 @@ function renderPeople() {
   syncScrim();
   renderBanner();
   if (S.sideInfo) return;
+  seeFriends();
   const tabs = $('people-tabs');
   tabs.textContent = '';
   const pending = S.friendRequests.length;
@@ -2687,7 +2701,9 @@ function renderDock() {
   if (unread) $('dock-chat').append(unread);
   counted('dock', unread, n);
   set('dock-more', 'menu', tr('Plus'), 'on', false);
-  if (S.friendRequests.length) $('dock-more').append(el('b', 'badge', String(S.friendRequests.length)));
+  // Les demandes d'ami ont déjà leur nombre : la cloche ne les recompte pas.
+  const more = S.friendRequests.length + bell.unseen().filter((n) => n.alert !== 'request').length;
+  if (more) $('dock-more').append(el('b', 'badge', String(Math.min(more, 99))));
   $('dock-mic').setAttribute('aria-pressed', S.muted);
   $('dock-deaf').setAttribute('aria-pressed', S.deafened);
 }
@@ -2723,6 +2739,7 @@ function moreSheet() {
       const b = $('menu').lastElementChild;
       if (n) b.append(el('b', 'badge', String(Math.min(n, 99))));
     };
+    row('bell', tr('Notifications'), () => setTimeout(bell.open), bell.unseen().length);
     row('personAdd', tr('Inviter des amis'), shareLink);
     // Sur téléphone, seul Safari permet de partager son écran, depuis iOS 27.
     if (share) {
@@ -3305,7 +3322,7 @@ function lookingAtEnd() {
 }
 function seeMessages() {
   if (!chatVisible()) return;
-  dropAlerts((d) => d.tab === S.tab);
+  hideAlerts((d) => d.tab === S.tab); bell.see((n) => n.tab === S.tab);
   const box = $('messages'), view = box.getBoundingClientRect();
   if (S.fresh.size) for (const row of box.querySelectorAll('.msg.fresh:not(.seen)')) {
     const r = row.getBoundingClientRect();
@@ -4157,7 +4174,7 @@ function sendChat(target, text, file, marks = S.next) {
 function dropMessage(id) {
   S.reactions.delete(id); S.marks.delete(id); S.edited.delete(id); S.cards.delete(id); S.picks.delete(id);
   keep.remove(id);
-  dropAlerts((d) => d.message === String(id));
+  hideAlerts((d) => d.message === String(id)); bell.drop((n) => n.message === String(id));
   if (S.links.has(id)) S.links.set(id, null);
   S.find.results = S.find.results.filter((m) => m.id !== id);
   if (!$('modal').hidden) renderFound();

@@ -16,6 +16,8 @@ mod aside;
 mod audience;
 #[path = "gui/ban.rs"]
 mod ban;
+#[path = "gui/bell.rs"]
+mod bell;
 #[path = "gui/blaze.rs"]
 mod blaze;
 #[path = "gui/blazing.rs"]
@@ -871,6 +873,8 @@ struct App {
     dialog: Dialog,
     dialog_shown: bool,
     toasts: Vec<Toast>,
+    /// Ce que les bulles ont annoncé.
+    bell: bell::Bell,
     settings_open: bool,
     devices: Option<(Vec<String>, Vec<String>)>,
     images: HashMap<String, ImgState>,
@@ -1068,6 +1072,7 @@ impl App {
             dialog: Dialog::None,
             dialog_shown: false,
             toasts: Vec::new(),
+            bell: Default::default(),
             settings_open: false,
             devices: None,
             images: HashMap::new(),
@@ -1138,13 +1143,18 @@ impl App {
     }
 
     fn toast(&mut self, text: impl Into<String>, error: bool) {
+        self.show_toast(text.into(), error, None);
+    }
+
+    fn show_toast(&mut self, text: String, error: bool, go: Option<Go>) {
         // Les messages du serveur et du réseau arrivent en français.
-        let text = i18n::td(&text.into());
+        let text = i18n::td(&text);
+        self.note_toast(&text, error, go.clone());
         // Le même message deux fois de suite ne s'affiche qu'une fois.
         self.toasts.retain(|t| t.text != text);
         self.toasts.push(Toast {
             text,
-            go: None,
+            go,
             alert: None,
             swipe: Default::default(),
             out: None,
@@ -1158,10 +1168,7 @@ impl App {
 
     /// Un message qui mène quelque part quand on clique dessus.
     fn toast_to(&mut self, text: impl Into<String>, error: bool, go: Go) {
-        self.toast(text, error);
-        if let Some(t) = self.toasts.last_mut() {
-            t.go = Some(go);
-        }
+        self.show_toast(text.into(), error, Some(go));
     }
 
     fn send(&self, msg: ClientMsg) {
@@ -1302,6 +1309,9 @@ impl App {
     }
 
     fn disconnect(&mut self) {
+        if let Some(v) = &self.view {
+            self.bell.leave(v);
+        }
         // Ce qu'elles montraient était sur ce serveur.
         self.toasts
             .retain(|t| !t.go.as_ref().is_some_and(Go::is_here));
@@ -1713,6 +1723,9 @@ impl App {
             }
             let present: Vec<ClientInfo> = view.clients.values().cloned().collect();
             let before = self.view.replace(view);
+            if let Some(v) = &before {
+                self.bell.leave(v);
+            }
             // Chacun a un nouvel identifiant : les anciennes bulles ne mènent plus nulle part.
             self.toasts
                 .retain(|t| !t.go.as_ref().is_some_and(Go::is_here));
@@ -2554,10 +2567,7 @@ impl App {
             self.receive_poke(Some(who), name, message, voice, style);
         }
         if let Some((t, e, go)) = toast {
-            self.toast(t, e);
-            if let Some(last) = self.toasts.last_mut() {
-                last.go = go;
-            }
+            self.show_toast(t, e, go);
         }
         if mention && !focused {
             self.ctx
@@ -3125,6 +3135,7 @@ impl App {
         let mut add = false;
         let mut create = false;
         let mut add_friend = false;
+        let mut bell = None;
         egui::SidePanel::left("rail")
             .exact_width(66.0)
             .resizable(false)
@@ -3166,7 +3177,7 @@ impl App {
                     ui.painter().rect_filled(line, 1.0, p.line);
 
                     egui::ScrollArea::vertical()
-                        .max_height((ui.available_height() - 104.0).max(40.0))
+                        .max_height((ui.available_height() - 158.0).max(40.0))
                         .show(ui, |ui| {
                             // Favoris dans l'ordre, les dossiers à la place de leur premier serveur.
                             let mut items: Vec<(u32, Vec<usize>)> = Vec::new();
@@ -3308,8 +3319,12 @@ impl App {
                     if r.on_hover_text(tip).clicked() {
                         go_page = Some(Page::Host);
                     }
+                    bell = self.ui_bell(ui);
                 });
             });
+        if let Some(go) = bell {
+            self.follow_alert(go);
+        }
         if let Some(page) = go_page {
             self.page = page;
         }

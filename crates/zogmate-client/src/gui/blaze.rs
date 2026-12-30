@@ -494,16 +494,95 @@ const EMBER: [[(f32, f32); 3]; 7] = [
 /// Une braise ronde (`k` à 0) qui devient flamme (à 1). `lean` penche ce qui dépasse
 /// du corps.
 pub fn flame(painter: &Painter, center: Pos2, radius: f32, k: f32, lean: f32, color: Color32) {
-    const N: usize = 10;
     let place = |curve: usize, i: usize| {
         let (x, y) = EMBER[curve][i];
         let (to_x, to_y) = FLAME[curve][i];
         let (x, y) = (x + (to_x - x) * k, y + (to_y - y) * k);
         vec2(x - lean * (-y).max(0.0), y) * radius
     };
-    let mut points = Vec::with_capacity(7 * N);
-    for curve in 0..7 {
-        let start = place((curve + 6) % 7, 2);
+    closed(painter, center, FLAME.len(), place, color);
+}
+
+/// Un rond dont le haut se hérisse de trois petites mèches, autour d'un corps de rayon 1.
+const LICKS: [[(f32, f32); 3]; 8] = [
+    [(0.55, 1.0), (1.0, 0.55), (1.0, 0.0)],
+    [(1.0, -0.42), (0.84, -0.8), (0.56, -1.12)],
+    [(0.54, -1.0), (0.5, -0.88), (0.38, -0.88)],
+    [(0.32, -1.1), (0.1, -1.32), (-0.2, -1.44)],
+    [(-0.18, -1.2), (-0.3, -0.92), (-0.48, -0.86)],
+    [(-0.6, -0.84), (-0.74, -0.86), (-0.86, -0.96)],
+    [(-0.84, -0.72), (-1.0, -0.42), (-1.0, 0.0)],
+    [(-1.0, 0.55), (-0.55, 1.0), (0.0, 1.0)],
+];
+
+/// Les trois mèches, de droite à gauche : de combien elles bougent, combien de fois par
+/// tour, et leur retard. Des tours entiers : la danse se répète sans à-coup.
+const DANCE: [(f32, f32, f32); 3] = [(0.2, 3.0, 0.0), (0.3, 2.0, 0.35), (0.2, 3.0, 0.6)];
+/// La durée d'un tour, en secondes.
+pub const TURN: f32 = 2.4;
+
+/// De combien ce point de `LICKS` suit sa mèche.
+fn follows(curve: usize, i: usize) -> f32 {
+    match (curve, i) {
+        (1 | 3 | 5, 2) => 1.0,
+        (2 | 4 | 6, 0) => 0.6,
+        (1 | 3 | 5, 1) => 0.6,
+        _ => 0.0,
+    }
+}
+
+/// Où une mèche pousse sa pointe, à `turn` (de 0 à 1) de la danse.
+fn dance(tongue: usize, turn: f32) -> Vec2 {
+    let (far, times, late) = DANCE[tongue];
+    let wave = |times: f32, late: f32| (TAU * (turn * times + late)).sin();
+    let up = 0.7 * wave(times, late) + 0.3 * wave(times + 1.0, late * 2.0);
+    vec2(0.6 * wave(times, late - 0.2), -up) * far
+}
+
+/// Comme [`flame`], en plus discret : à 1, le rond reste un rond, avec ses mèches.
+/// `beat` : où en est leur danse ; `None`, elles se tiennent droites. `bell.js` a la même.
+pub fn licks(
+    painter: &Painter,
+    (center, radius): (Pos2, f32),
+    (k, lean): (f32, f32),
+    beat: Option<f32>,
+    color: Color32,
+) {
+    let angle = |(x, y): (f32, f32)| f32::atan2(y, x);
+    let place = |curve: usize, i: usize| {
+        // Le même bout de contour, sur le cercle.
+        let from = angle(LICKS[(curve + 7) % 8][2]);
+        let turn = (from - angle(LICKS[curve][2])).rem_euclid(TAU);
+        let arm = 4.0 / 3.0 * (turn / 4.0).tan();
+        let (start, end) = (Vec2::angled(from), Vec2::angled(from - turn));
+        let round = match i {
+            0 => start + vec2(start.y, -start.x) * arm,
+            1 => end - vec2(end.y, -end.x) * arm,
+            _ => end,
+        };
+        let mut p = round + (Vec2::from(LICKS[curve][i]) - round) * k;
+        if let Some(beat) = beat.filter(|_| (1..7).contains(&curve)) {
+            p += dance((curve - 1) / 2, beat) * (follows(curve, i) * k);
+        }
+        let up = (-p.y).max(0.0);
+        vec2(p.x - lean * up * up, p.y) * radius
+    };
+    closed(painter, center, LICKS.len(), place, color);
+}
+
+/// Peint un contour fermé de `count` courbes. `place` : les deux poignées et la fin de
+/// chacune, depuis `center`, d'où l'on doit voir tout le contour.
+fn closed(
+    painter: &Painter,
+    center: Pos2,
+    count: usize,
+    place: impl Fn(usize, usize) -> Vec2,
+    color: Color32,
+) {
+    const N: usize = 10;
+    let mut points = Vec::with_capacity(count * N);
+    for curve in 0..count {
+        let start = place((curve + count - 1) % count, 2);
         let [a, b, end] = [0, 1, 2].map(|i| place(curve, i));
         for i in 0..N {
             let t = i as f32 / N as f32;
@@ -705,6 +784,14 @@ pub fn shared(ui: &egui::Ui) -> ShapeIdx {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// La danse se referme : aucune mèche ne saute d'un tour à l'autre.
+    #[test]
+    fn a_dance_closes_on_itself() {
+        for tongue in 0..DANCE.len() {
+            assert!((dance(tongue, 0.0) - dance(tongue, 1.0)).length() < 1e-4);
+        }
+    }
 
     /// Une langue ne sort jamais de sa hauteur, et le bord n'a pas de marche.
     #[test]
