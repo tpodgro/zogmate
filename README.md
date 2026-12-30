@@ -86,6 +86,8 @@ complémentaires* puis *Exécuter quand même*.
   raretés, du commun au mythique. Des packs donnent une tenue entière pour moins
   cher. La barbe se teint de la couleur qu'on veut, gratuitement. Tout le monde voit la
   tenue, dans l'application comme dans le navigateur.
+  Dans l'application, un cœur range un objet dans tes **favoris**, « Possédés » et « Non
+  possédés » trient le reste, et **Mes tenues** garde des tenues complètes sous un nom.
 - **Profils** : une flamme et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Un clic sur sa
   flamme la montre en grand. Ton pseudo prend la couleur de ta flamme, et chaque rôle a son icône.

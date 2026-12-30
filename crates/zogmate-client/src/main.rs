@@ -36,6 +36,8 @@ mod cheers;
 mod chores;
 #[path = "gui/clips.rs"]
 mod clips;
+#[path = "gui/closet.rs"]
+mod closet;
 #[path = "gui/consent.rs"]
 mod consent;
 #[path = "gui/copy.rs"]
@@ -3034,6 +3036,7 @@ impl eframe::App for App {
         self.ui_finder(ctx);
         self.ui_dialog(ctx);
         self.ui_giving(ctx);
+        self.ui_outfit_editor(ctx);
         self.ui_game_choice(ctx);
         self.ui_share_picker(ctx);
         self.ui_clips(ctx);
