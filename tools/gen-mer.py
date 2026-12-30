@@ -17,13 +17,14 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from volume import *  # noqa: E402,F403
+from mathutils import noise  # noqa: E402  (vient avec bpy)
 
 LIEUX = Path(__file__).resolve().parent.parent / "assets/lieux"
 TMP = Path("/tmp/mer")
 TMP.mkdir(exist_ok=True)
 ESSAI = "--essai" in sys.argv
 TAU, PI, sin, cos = math.tau, math.pi, math.sin, math.cos
-LARGE = 2048
+LARGE = 2048  # et la feuille se coupe tous les 2048 points : aucune espèce n'est à cheval
 
 # Espèce : largeur et hauteur d'une image, nombre d'images, largeur vue par la caméra,
 # d'où elle regarde (tour, hauteur, en degrés), battements par seconde, et part de l'eau
@@ -35,8 +36,11 @@ ESPECES = {
     "tortue": (224, 168, 16, 2.6, -30, 24, 0.34, 0.16),
     "raie": (256, 176, 16, 3.05, -38, 26, 0.30, 0.34),
     "pieuvre": (248, 152, 16, 3.3, -22, 10, 0.50, 0.10),
-    "meduse": (112, 184, 16, 1.25, 0, 10, 0.36, 0.16),
-    "baleine": (320, 136, 16, 3.2, -28, 13, 0.13, 0.52),
+    "meduse": (112, 184, 16, 1.25, 0, 10, 0.36, 0.10),
+    "lune": (112, 184, 16, 1.25, 0, 10, 0.30, 0.10),
+    "requin": (288, 128, 16, 2.75, -30, 9, 0.42, 0.24),
+    "marteau": (288, 128, 16, 2.90, -34, 16, 0.36, 0.30),
+    "baleine": (640, 304, 12, 3.36, -30, 11, 0.11, 0.30),
 }
 
 
@@ -376,10 +380,15 @@ def m_unie(c):
     return mat(c, 0.38, vernis=0.5, glow=0.13)
 
 
-def meduse(ph):
+def lune(ph):
+    """La même méduse, bleue comme la lune."""
+    meduse(ph, ("#8fdcff", "#4f7dff", "#f0fbff"))
+
+
+def meduse(ph, tons=("#ff9ed8", "#9a7cff", "#e9f4ff")):
     b = Bete()
     serre = 0.5 + 0.5 * sin(TAU * ph)
-    rose, violet, clair = hexa("#ff9ed8"), hexa("#9a7cff"), hexa("#e9f4ff")
+    rose, violet, clair = (hexa(c) for c in tons)
     voile, coeur = peau(0.25, 0.75, 0.42), peau(0.4, 1.0, 0.8)
     large, haut = 0.45 * (1 - 0.20 * serre), 0.40 * (1 + 0.16 * serre)
     z0 = 0.52 + 0.05 * sin(TAU * ph - 0.9)
@@ -429,52 +438,221 @@ def tuyau_teint(b, m, pts, r0, r1, c0, c1):
     b.nappe(m, [[Vector(p) + Vector((cos(k / 6 * TAU), sin(k / 6 * TAU), 0)) * (r0 + (r1 - r0) * i / n) for k in range(6)] for i, p in enumerate(pts)], [[mele(c0, c1, i / n)] * 6 for i in range(n + 1)], True)
 
 
-def baleine(ph):
-    dos, flanc, blanc = hexa("#2c4a68"), hexa("#4a7397"), hexa("#e6efee")
+def marteau(ph):
+    requin(ph, True)
+
+
+def requin(ph, tete_large=False):
+    dos, flanc, blanc = (hexa("#6d6a5c"), hexa("#8f8b78"), hexa("#f1efe4")) if tete_large else (hexa("#42566a"), hexa("#6c8296"), hexa("#eef3f4"))
+    bout = dos * 0.45
 
     def nage(p):
-        s = max(0, 0.9 - p.x)
-        return Vector((p.x, p.y, p.z + 0.055 * (s / 1.6) ** 1.7 * 2.2 * sin(TAU * ph - 1.5 * s) + 0.02 * sin(TAU * ph + 1)))
+        s = max(0, 1.2 - p.x)
+        a = 0.17 * (0.10 + s / 2.4) ** 1.7 * sin(TAU * ph - 2.5 * s)
+        return Vector((p.x, p.y + a, p.z))
 
-    b, m = Bete(nage), peau(0.42, 0.10)
+    b, m = Bete(nage), peau(0.40, 0.09, vernis=0.25)
 
     def section(s):
-        x = 1.42 - 2.45 * s
-        h = 0.40 * sin(PI * min(1, 0.045 + s ** 0.72 * 0.93)) ** 0.75 * (1 - 0.35 * s) + 0.028
-        return (x, 0, -0.09 * (1 - doux(0, 0.5, s)) + 0.05 * s), (h if 0 < s < 1 else 0.004), (h * 0.92 if 0 < s < 1 else 0.004)
+        x = 1.18 - 2.05 * s
+        h = 0.245 * sin(PI * min(1, 0.015 + s ** 0.80 * 0.97)) ** 0.88 * (1 - 0.15 * s) + 0.026
+        l = h * 0.86
+        if tete_large and s < 0.10:
+            h *= 0.55 + 4.5 * s
+        return (x, 0, 0.04 - 0.02 * (1 - doux(0, 0.25, s)) + 0.02 * s), (h if 0 < s < 1 else 0.004), (l if 0 < s < 1 else 0.004)
 
     def teinte(s, z, y):
-        ventre = doux(-0.02, -0.30, z + 0.55 * doux(0.45, 0.85, s) - 0.02)
-        c = mele(dos, flanc, doux(0.8, -0.2, z))
-        if ventre and s < 0.62:
-            c = mele(c, mele(blanc, flanc, 0.55 * (0.5 + 0.5 * sin(math.atan2(y, z) * 26)) ** 3), ventre)
-        else:
-            c = mele(c, blanc, ventre * 0.75)
-        levre = 1 - doux(0.012, 0.03, abs(z - 0.10 + 0.5 * s))
-        return mele(c, dos * 0.5, levre * (s < 0.27))
+        c = mele(dos, flanc, doux(0.75, -0.05, z))
+        c = mele(c, blanc, doux(-0.08, -0.30, z + 0.10 * sin(s * 9)))
+        for i in range(5):
+            # Les ouïes, cinq traits penchés
+            if abs(s - 0.262 - 0.015 * i - 0.014 * z) < 0.0032 and -0.40 < z < 0.38:
+                c = c * 0.30
+        if not tete_large and abs(z + 0.62 - 3.2 * (s - 0.06)) < 0.075 and 0.05 < s < 0.15:
+            c = c * 0.30
+        return c
 
-    b.corps(m, section, teinte, 54, 48)
+    b.corps(m, section, teinte, 260, 72)
+
+    def aileron(pied, fleche, haut_, corde, ep=0.035, dy=(0, 0), n=14, noir=0.0, creux=0.35):
+        """Une nageoire en faux : elle part de `pied`, pousse selon `haut_`, et se couche en arrière."""
+        pts, tns = [], []
+        for i in range(n + 1):
+            t = i / n
+            l = corde * (1 - t) ** 0.75 * (1 - 0.18 * t) + 0.012
+            p0 = Vector(pied) + Vector(haut_) * t + Vector((-fleche * t ** 1.25, 0, 0))
+            rang, tr = [], []
+            for k in range(11):
+                u = k / 10
+                rang.append(p0 + Vector((-u * l + creux * l * sin(PI * t) * 0.35 * u * u, 0, 0)))
+                tr.append(mele(mele(dos, flanc, 0.35 * u), bout, noir * doux(0.72, 0.9, t)))
+            pts.append(rang)
+            tns.append(tr)
+        b.nappe(m, pts, tns, epais=ep)
+
+    grand = 1.15 if tete_large else 1.0
+    aileron((0.30, 0, 0.225), 0.24, (0, 0, 0.36 * grand), 0.36, noir=1)
+    aileron((-0.44, 0, 0.115), 0.09, (0, 0, 0.09), 0.13, 0.022)
+    aileron((-0.42, 0, -0.095), 0.09, (0, 0, -0.09), 0.13, 0.022)
     for c in (-1, 1):
-        # Longues nageoires bosselées, et la caudale, à plat.
-        bat = 0.22 * sin(TAU * ph + 0.8)
+        aileron((0.44, c * 0.16, -0.07), 0.34, (0, c * 0.58, -0.20), 0.30, 0.035, noir=0.8)
+        aileron((-0.16, c * 0.09, -0.13), 0.10, (0, c * 0.14, -0.09), 0.16, 0.022)
+        if not tete_large:
+            b.oeil((1.18 - 2.05 * 0.095, c * section(0.095)[2] * 0.93, 0.05), 0.024, "#20262c", "#050708", cote=-c)
+    # La queue : le lobe du haut, bien plus long que celui du bas
+    aileron((-0.80, 0, 0.045), 0.40, (0, 0, 0.50), 0.20, 0.030, noir=0.6)
+    aileron((-0.80, 0, 0.055), 0.17, (0, 0, -0.27), 0.18, 0.028, noir=0.6)
+    if tete_large:
         pts, tns = [], []
-        for i in range(15):
-            t = i / 14
-            l = 0.26 * (sin(PI * (0.22 + 0.72 * t)) ** 0.7)
-            q = Vector((0.55 - 0.42 * t - 0.2 * t * t, c * (0.30 + 0.62 * t), -0.20 - (0.34 - bat) * t))
-            pts.append([q + Vector((u * l * (1 + 0.05 * sin(t * 40) * (u > 0)), 0, 0.02 * (1 - 4 * u * u))) for u in (k / 8 - 0.5 for k in range(9))])
-            tns.append([mele(dos, blanc, 0.55 * doux(0.2, 0.9, t) + 0.3 * (k > 6)) for k in range(9)])
-        b.nappe(m, pts, tns, epais=0.045)
+        for i in range(33):
+            y = (i / 32 * 2 - 1) * 0.47
+            d = abs(y) / 0.47
+            av, l = 1.24 - 0.13 * d ** 2 + 0.014 * cos(y * 34), 0.25 * (1 - 0.35 * d ** 3)
+            e = 0.052 * (1 - 0.35 * d) * (0.35 if i in (0, 32) else 1)
+            pts.append([(av - l * (0.5 - 0.5 * cos(a)), y, 0.0 + e * sin(a)) for a in (k / 20 * TAU for k in range(20))])
+            tns.append([mele(blanc, dos, doux(-0.5, 0.2, sin(k / 20 * TAU))) for k in range(20)])
+        b.nappe(m, pts, tns, True)
+        for c in (-1, 1):
+            b.oeil((1.05, c * 0.468, 0.0), 0.032, "#e8d9a0", "#050708", cote=-c)
+
+
+def baleine(ph):
+    """Une baleine à bosse : gorge plissée, tête et nageoires bosselées, balanes et cicatrices."""
+    dos, flanc, blanc = hexa("#22374a"), hexa("#45647c"), hexa("#dfe8e6")
+    balane = hexa("#cfc8b0")
+    hasard = random.Random(8)
+    bruit = lambda x, y, z=0.0, k=1.0: noise.noise(Vector((x * k, y * k, z * k)))
+
+    def nage(p):
+        s = max(0, 0.7 - p.x)
+        return Vector((p.x, p.y, p.z + 0.075 * (s / 1.6) ** 1.8 * 2.4 * sin(TAU * ph - 1.5 * s) + 0.015 * sin(TAU * ph + 1)))
+
+    b, m, mb = Bete(nage), peau(0.62, 0.07, vernis=0.12), peau(0.85, 0.12, vernis=0)
+
+    # Le profil d'une baleine à bosse : (s, dessus, dessous, demi-largeur)
+    PROFIL = [(0, 0.004, -0.004, 0.004), (0.02, 0.040, -0.055, 0.075), (0.07, 0.078, -0.140, 0.150), (0.15, 0.125, -0.245, 0.220), (0.24, 0.185, -0.330, 0.270), (0.34, 0.235, -0.360, 0.300), (0.45, 0.255, -0.315, 0.295), (0.56, 0.240, -0.235, 0.250), (0.68, 0.195, -0.155, 0.175), (0.80, 0.130, -0.095, 0.100), (0.90, 0.085, -0.060, 0.052), (1.0, 0.055, -0.038, 0.030)]
+
+    def profil(s):
+        for (s0, *a), (s1, *c) in zip(PROFIL, PROFIL[1:]):
+            if s <= s1:
+                k = (s - s0) / (s1 - s0)
+                k = k if s0 == 0 else k * k * (3 - 2 * k) * 0.35 + k * 0.65
+                return [mele(x, y, k) for x, y in zip(a, c)]
+        return PROFIL[-1][1:]
+
+    n, k = 300, 200
+    bosses = [(hasard.uniform(0.025, 0.17), hasard.choice((-1, 1)) * hasard.uniform(0.15, 1.25)) for _ in range(34)]
+    plaques = [(hasard.uniform(0.02, 0.30), hasard.uniform(0, TAU), hasard.uniform(0.010, 0.026)) for _ in range(16)] + [(0.045 + 0.012 * i, 2.0 + 0.05 * i, 0.017) for i in range(5)]
+    raies = [(hasard.uniform(0.25, 0.85), hasard.uniform(0, 2.6), hasard.uniform(-3, 3), hasard.uniform(0.02, 0.07)) for _ in range(26)]
+    pts, tns = [], []
+    for i in range(n + 1):
+        s = (i / n) ** 1.12
+        x = 1.42 - 2.45 * s
+        haut, bas, large = profil(s)
+        centre, demi = (haut + bas) / 2, (haut - bas) / 2
+        rang, trang = [], []
+        for j in range(k):
+            a = j / k * TAU
+            z, y = cos(a), sin(a)
+            # La gorge : une vingtaine de plis, du menton au nombril
+            gorge = doux(-0.10, -0.32, z) * doux(0.015, 0.05, s) * (1 - doux(0.50, 0.60, s))
+            pli = abs(sin(math.atan2(y, -z) * 11))
+            sillon = (1 - doux(0.0, 0.42, pli)) * gorge
+            r = 1 - 0.050 * sillon
+            # La mâchoire du bas déborde, et une lèvre la sépare du haut
+            ligne = 0.02 + 0.36 * doux(0.05, 0.24, s) * -1 + 0.10
+            levre = (1 - doux(0.0, 0.075, abs(z - ligne))) * (1 - doux(0.225, 0.25, s)) * doux(0.004, 0.02, s)
+            r -= 0.075 * levre
+            if z < ligne and s < 0.24:
+                r += 0.035 * doux(0.0, 0.15, ligne - z)
+            p = [x, y * large * r, centre + z * demi * r]
+            grain = bruit(x, y * 0.4, z * 0.4, 9) * 0.5 + bruit(x, y * 0.4, z * 0.4, 23) * 0.3
+            c = mele(dos, flanc, 0.45 + 0.9 * grain - 0.45 * z)
+            # Le ventre pâle, par taches déchiquetées
+            clair = doux(-0.30, -0.62, z + 0.55 * bruit(x, y * 0.5, 3, 4) + 0.55 * doux(0.45, 0.7, s))
+            c = mele(c, blanc, 0.80 * clair)
+            c = mele(c, dos * 0.55, 0.75 * sillon)
+            c = mele(c, dos * 0.25, 0.90 * levre)
+            for s0, a0, pente, long in raies:
+                ds = s - s0
+                if abs(ds) < long and abs((a if a < PI else TAU - a) - a0 - pente * ds) < 0.026:
+                    c = mele(c, blanc, 0.42 * (1 - abs(ds) / long))
+            for s0, a0, r0 in plaques:
+                d = math.hypot(s - s0, (((a - a0 + PI) % TAU) - PI) * 0.09)
+                if d < r0:
+                    c = mele(c, balane, (0.45 + 0.5 * (bruit(x, y, z, 60) > -0.05)) * (1 - d / r0) ** 0.5)
+            rang.append(p)
+            trang.append(c)
+        pts.append(rang)
+        tns.append(trang)
+    b.nappe(m, pts, tns, True)
+
+    def au_corps(s, a, dehors=0.0):
+        haut, bas, large = profil(s)
+        return Vector((1.42 - 2.45 * s, sin(a) * (large + dehors), (haut + bas) / 2 + cos(a) * ((haut - bas) / 2 + dehors)))
+
+    def galet(p, r, c, e=(1, 1, 0.7)):
         pts, tns = [], []
-        for i in range(13):
-            t = i / 12
-            l = 0.30 * (1 - t) ** 0.62 + 0.01
-            q = Vector((-0.90 - 0.38 * t ** 1.3 + 0.05 * sin(PI * t), c * 0.52 * t, 0.05))
-            pts.append([q + Vector((u * l - 0.06 * (1 - t), 0, 0)) for u in (k / 6 - 0.5 for k in range(7))])
-            tns.append([mele(dos, flanc, k / 6 * 0.6) for k in range(7)])
-        b.nappe(m, pts, tns, epais=0.035)
-        b.oeil((0.86, c * 0.315, -0.10), 0.024, "#0c1420", cote=-c)
-    b.nappe(m, [[(-0.32 - 0.20 * t - u * 0.24 * (1 - t), 0, 0.235 + 0.11 * t - 0.03 * u) for u in (k / 5 for k in range(6))] for t in (i / 6 for i in range(7))], [[dos] * 6] * 7, epais=0.04)
+        for i in range(7):
+            q = i / 6 * PI
+            pts.append([(p.x + sin(q) * cos(t) * r * e[0], p.y + sin(q) * sin(t) * r * e[1], p.z + cos(q) * r * e[2]) for t in (u / 10 * TAU for u in range(10))])
+            tns.append([c * (0.8 + 0.35 * cos(q))] * 10)
+        b.nappe(mb, pts, tns, True)
+
+    # Les tubercules de la tête, et des grappes de balanes au menton et sur la mâchoire
+    for s, a in bosses:
+        galet(au_corps(s, a, -0.002), hasard.uniform(0.010, 0.016), flanc * 1.05)
+    for s0, a0, r0 in plaques:
+        for _ in range(9):
+            galet(au_corps(max(0.012, s0 + hasard.gauss(0, r0 * 0.5)), a0 + hasard.gauss(0, r0 * 5), 0.0), hasard.uniform(0.005, 0.010), balane, (1, 1, 1))
+    for c in (-1, 1):
+        # L'œil, bas et loin derrière, avec sa paupière
+        o = au_corps(0.235, c * 1.86, -0.004)
+        for r, t in ((0.034, 0.0), (0.024, 0.010)):
+            galet(o + Vector((0, c * t, 0)), r, flanc * (1.0 if t == 0 else 0.35), (1.25, 0.6, 0.8))
+        b.oeil((o.x, o.y + c * 0.014, o.z), 0.016, "#1a1512", "#050608", cote=-c)
+        # De très longues nageoires blanches, au bord d'attaque bosselé
+        bat = 0.30 * sin(TAU * ph + 0.8)
+        pts, tns = [], []
+        for i in range(61):
+            t = i / 60
+            l = 0.215 * (sin(PI * (0.20 + 0.78 * t)) ** 0.62) * (1 - 0.25 * t)
+            q = Vector((0.62 - 0.40 * t - 0.34 * t * t, c * (0.245 + 0.62 * t), -0.215 - (0.50 - bat) * t + 0.12 * t * t))
+            rang, trang = [], []
+            for j in range(25):
+                a = j / 24 * TAU
+                u, e = cos(a) * 0.5, sin(a) * 0.024 * (1 - 0.6 * t)
+                bord = 0.020 * max(0, sin(t * 46)) ** 2 * (1 - 0.4 * t) * doux(0.2, 0.5, u)
+                rang.append(q + Vector((u * l + bord, 0, e)))
+                g = bruit(t * 3 + c, u * 2, 1, 3)
+                trang.append(mele(mele(dos, flanc, 0.4), blanc, doux(0.02, 0.45, t * 0.9 + 0.5 * g + 0.12 * (e < 0)) * 0.92))
+            pts.append(rang)
+            tns.append(trang)
+        b.nappe(m, pts, tns, True)
+        for i in range(4):
+            t = 0.25 + 0.2 * i
+            galet(Vector((0.62 - 0.40 * t - 0.34 * t * t + 0.082 * (1 - 0.35 * t), c * (0.245 + 0.62 * t), -0.215 - (0.50 - bat) * t + 0.12 * t * t)), 0.011, balane)
+        # La caudale, large, échancrée, au bord de fuite dentelé
+        pts, tns = [], []
+        for i in range(41):
+            t = i / 40
+            l = 0.27 * (1 - t) ** 0.60 + 0.012
+            q = Vector((-0.98 - 0.40 * t ** 1.25 + 0.10 * sin(PI * t), c * 0.60 * t, 0.010 + 0.05 * t * sin(TAU * ph - 2.6)))
+            rang, trang = [], []
+            for j in range(21):
+                u = j / 20
+                dent = 0.014 * sin(t * 60) * u ** 4 * (1 - t)
+                rang.append(q + Vector((0.10 * (1 - t) - u * l - 0.05 * (1 - doux(0, 0.10, t)) * -u + dent, 0, 0.012 * sin(PI * u))))
+                trang.append(mele(mele(dos, flanc, 0.5 * u + 0.5 * bruit(t, u, c, 5)), blanc, 0.5 * doux(0.75, 1, u) * (0.5 + bruit(t, u, 2, 14))))
+            pts.append(rang)
+            tns.append(trang)
+        b.nappe(m, pts, tns, epais=0.026)
+    galet(au_corps(1.0, 0, -0.040), 0.056, dos, (1.5, 0.6, 0.85))
+    # La petite dorsale sur sa bosse, puis les crêtes du pédoncule
+    b.nappe(m, [[(-0.02 - 0.17 * t - u * 0.24 * (1 - t) ** 0.8, 0, profil(0.62)[0] - 0.035 + 0.125 * t - 0.03 * u) for u in (q / 8 for q in range(9))] for t in (i / 10 for i in range(11))], [[mele(dos, flanc, 0.3 * q / 8) for q in range(9)]] * 11, epais=0.045)
+    for i in range(7):
+        s = 0.74 + 0.03 * i
+        galet(au_corps(s, 0, -0.008), 0.026 - 0.002 * i, dos * 1.2, (1.3, 0.6, 0.8))
 
 
 def filmer(nom):
@@ -497,7 +675,9 @@ def filmer(nom):
         elif nom == "tortue":
             c = Vector((0.10, 0, -0.04))
         elif nom == "baleine":
-            c = Vector((0.10, 0, -0.13))
+            c = Vector((0.02, 0, -0.20))
+        elif nom in ("requin", "marteau"):
+            c = Vector((0.0, 0, 0.06))
         a, e = math.radians(tour_), math.radians(haut)
         o = vue(c + Vector((sin(a) * cos(e), -cos(a) * cos(e), sin(e))) * 20, c, 50)
         o.data.type, o.data.ortho_scale = "ORTHO", max(vu, vu * h / w) if w >= h else vu * h / w
@@ -506,27 +686,41 @@ def filmer(nom):
 
 
 # Qui passe : espèce, largeur en parts du lointain, hauteur, montée pendant la traversée,
-# secondes pour traverser, départ, sens, combien ils sont, et leur écart. Du plus loin au
-# plus près.
+# secondes pour traverser (une pause hors de vue suit), départ, sens, combien ils sont, et
+# leur écart. Du plus loin au plus près.
 PASSANTS = [
-    ("baleine", 0.30, 0.17, 0.05, 150, 0.30, 1, 1, 0),
-    ("raie", 0.105, 0.26, -0.10, 74, 0.05, -1, 1, 0),
-    ("lutjan", 0.024, 0.36, 0.05, 52, 0.55, 1, 16, 0.17),
-    ("lutjan", 0.019, 0.24, -0.04, 66, 0.10, -1, 12, 0.13),
-    ("chirurgien", 0.032, 0.46, -0.05, 60, 0.80, -1, 6, 0.12),
-    ("raie", 0.155, 0.33, 0.12, 63, 0.62, 1, 1, 0),
+    ("baleine", 0.46, 0.41, 0.04, 105, 0.30, 1, 1, 0),
+    ("lutjan", 0.016, 0.31, -0.04, 74, 0.10, -1, 26, 0.20),
+    ("marteau", 0.150, 0.40, 0.06, 70, 0.92, -1, 1, 0),
+    ("raie", 0.115, 0.36, -0.08, 74, 0.05, -1, 1, 0),
+    ("lutjan", 0.024, 0.38, 0.05, 52, 0.55, 1, 20, 0.20),
+    ("chirurgien", 0.032, 0.46, -0.05, 60, 0.80, -1, 9, 0.15),
+    ("raie", 0.165, 0.33, 0.12, 63, 0.62, 1, 1, 0),
     ("tortue", 0.125, 0.42, -0.14, 82, 0.40, -1, 1, 0),
-    ("clown", 0.030, 0.52, 0.03, 46, 0.25, 1, 5, 0.09),
-    ("pieuvre", 0.150, 0.36, 0.08, 58, 0.72, 1, 1, 0),
-    ("tortue", 0.085, 0.22, 0.08, 97, 0.88, 1, 1, 0),
-    ("pieuvre", 0.110, 0.50, -0.16, 71, 0.20, -1, 1, 0),
+    ("requin", 0.215, 0.44, -0.07, 48, 0.55, 1, 1, 0),
+    ("clown", 0.030, 0.52, 0.03, 46, 0.25, 1, 7, 0.11),
+    ("pieuvre", 0.150, 0.44, 0.08, 58, 0.18, 1, 1, 0),
+    ("requin", 0.170, 0.47, 0.05, 61, 0.15, -1, 1, 0),
+    ("tortue", 0.085, 0.35, 0.06, 97, 0.88, 1, 1, 0),
+    ("pieuvre", 0.110, 0.50, -0.16, 71, 0.72, -1, 1, 0),
 ]
-# Les méduses montent : espèce, largeur, abscisse, secondes, départ.
-MONTANTS = [("meduse", 0.034, 0.17, 95, 0.35), ("meduse", 0.048, 0.79, 80, 0.75), ("meduse", 0.026, 0.64, 110, 0.10), ("meduse", 0.040, 0.36, 88, 0.60)]
+# Les méduses montent doucement : espèce, largeur, abscisse, secondes, départ. Il y en a
+# toujours quelques-unes en vue, de part et d'autre du dôme.
+MONTANTS = [
+    ("meduse", 0.030, 0.64, 150, 0.10),
+    ("lune", 0.034, 0.42, 165, 0.62),
+    ("lune", 0.046, 0.30, 140, 0.30),
+    ("meduse", 0.050, 0.71, 150, 0.52),
+    ("lune", 0.058, 0.80, 160, 0.22),
+    ("meduse", 0.062, 0.21, 155, 0.68),
+    ("lune", 0.040, 0.55, 145, 0.88),
+    ("meduse", 0.042, 0.10, 135, 0.42),
+    ("lune", 0.052, 0.91, 150, 0.78),
+]
 BULLES = [0.13, 0.27, 0.41, 0.585, 0.71, 0.86]
-EAU = ["#5eb0bc", "#2a8db6", "#54609c", "#0f2c60"]
+EAU = ["#3c9a9c", "#1a80a4", "#7d4a80", "#0e2f66"]
 # Ce que chaque battement pousse en avant celles qui nagent par à-coups.
-ELANS = {"pieuvre": 0.007, "meduse": 0.005}
+ELANS = {"pieuvre": 0.007, "meduse": 0.006, "lune": 0.006}
 CLARTE = [0.96, 1.0, 0.84, 0.62]
 LUEUR = ["#fff0d0", "#dffff4", "#ffb8a0", "#6fa8ff"]
 
@@ -537,10 +731,12 @@ def ranger():
     for nom, (w, h, n, *_, rythme, voile) in ESPECES.items():
         cols = min(n, LARGE // w)
         rangs = math.ceil(n / cols)
+        if y // LARGE != (y + rangs * h - 1) // LARGE:
+            y = (y // LARGE + 1) * LARGE
         for i in range(n):
             im = Image.open(TMP / f"{nom}-{i:02}.png").convert("RGBa").resize((w, h), Image.LANCZOS).convert("RGBA")
             blocs.append((im, (i % cols * w, y + i // cols * h)))
-        plans[nom] = {"y": y, "taille": [w, h], "images": n, "rang": cols, "rythme": rythme, "voile": voile, "elan": ELANS.get(nom, 0), "luit": nom == "meduse"}
+        plans[nom] = {"y": y, "taille": [w, h], "images": n, "rang": cols, "rythme": rythme, "voile": voile, "elan": ELANS.get(nom, 0), "luit": nom in ("meduse", "lune")}
         y += rangs * h
     large = max(p["rang"] * p["taille"][0] for p in plans.values())
     feuille = Image.new("RGBA", (large, y))
