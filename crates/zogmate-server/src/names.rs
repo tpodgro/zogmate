@@ -665,10 +665,11 @@ mod tests {
             .replace("0.0.0.0", "127.0.0.1")
             .parse()
             .unwrap();
-        // Devant l'annuaire, un relais qui perd tout pendant la première recherche.
+        // Devant l'annuaire, un relais qui perd la première demande. Il s'ouvre bien
+        // avant la deuxième recherche : il en reste deux si la machine est chargée.
         let relay = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let door = relay.local_addr().unwrap().to_string();
-        let opens = std::time::Instant::now() + Duration::from_millis(2300);
+        let opens = std::time::Instant::now() + Duration::from_millis(1200);
         std::thread::spawn(move || {
             let (mut buf, mut guest) = ([0; 2048], None);
             loop {
