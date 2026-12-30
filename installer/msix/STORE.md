@@ -138,13 +138,13 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> LINK YOUR DEVICES: in Settings, My devices, a QR code now comes with the code to type. The Android app is not public yet.
-> MY OUTFITS: in My profile, save your outfit under a name and wear it again in one click.
-> FAVOURITES AND FILTERS: put a heart on the items you like, and show only what you own or what you don't have yet.
-> YOUR SPARKS HISTORY: in Settings, Sparks, see everything you earned, received, sent, spent or played.
-> SCREEN SHARING: Zogmate tells you when you share without sound, and one button turns it on without stopping the share. When a stream closes because it is limited to its channel, you are told why.
-> JOIN A SERVER: paste its address on the home screen. On first launch, you can also enter a friend's referral code.
-> NEW LICENCE: from this version, Zogmate is under the PolyForm Strict 1.0.0 licence. It stays free for noncommercial use and its source code stays public.
+> TATTOOS, MAKE-UP AND SUITS: more than 70 new items for your flame, and the Ruby is now a real cut gem. Wear two items at once, such as a tool in each hand. Click your flame to turn it around.
+> UNDER THE SEA: an eleventh lobby, under a glass dome, with fish, a turtle and a whale.
+> NOTIFICATION SOUNDS: six styles, for everything or one by one.
+> POKER: join a tournament while rebuys are open, pick your move in advance, get an alert when ten seconds are left, and watch from the stands.
+> SLOW CONNECTIONS: Zogmate sends much less data when it starts and updates. The new Saver page in Settings lightens the network, the processor or the memory.
+> LINK YOUR DEVICES: a QR code comes with the pairing code, and a code works only once.
+> FEEDBACK: attach a screenshot.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -213,13 +213,13 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> RELIE TES APPAREILS : dans Réglages, Mes appareils, un QR code s'ajoute au code à taper. L'application Android n'est pas encore publique.
-> MES TENUES : dans Mon profil, enregistre ta tenue sous un nom et remets-la en un clic.
-> FAVORIS ET TRI : mets un cœur sur les objets qui te plaisent, et n'affiche que ce que tu possèdes ou ce qui te manque.
-> L'HISTORIQUE DE TES SPARKS : dans Réglages, Sparks, retrouve tout ce que tu as gagné, reçu, envoyé, dépensé ou joué.
-> PARTAGE D'ÉCRAN : Zogmate te prévient quand tu partages sans le son, et un bouton l'active sans couper le partage. Quand un stream se ferme parce qu'il est réservé à son canal, on te dit pourquoi.
-> REJOINDRE UN SERVEUR : colle son adresse à l'accueil. Au premier lancement, tu peux aussi donner le code de parrainage d'un ami.
-> NOUVELLE LICENCE : à partir de cette version, Zogmate est sous licence PolyForm Strict 1.0.0. Il reste gratuit pour un usage non commercial et son code source reste public.
+> TATOUAGES, MAQUILLAGE ET COSTUMES : plus de 70 nouveaux objets pour ta flamme, et le Rubis devient une vraie pierre taillée. Porte deux objets à la fois, comme un outil dans chaque main. Clique sur ta flamme pour la retourner.
+> SOUS L'OCÉAN : un onzième lieu, sous un dôme de verre, avec des poissons, une tortue et une baleine.
+> SONS DE NOTIFICATION : six styles, pour tout ou un par un.
+> POKER : rejoins un tournoi tant que la recave est ouverte, choisis ton coup d'avance, sois prévenu quand il reste dix secondes, et regarde depuis les gradins.
+> CONNEXIONS LENTES : Zogmate envoie beaucoup moins de données au lancement et pendant les mises à jour. La nouvelle page Économie des réglages allège le réseau, le processeur ou la mémoire.
+> RELIE TES APPAREILS : un QR code s'ajoute au code d'appairage, et un code ne marche qu'une fois.
+> FEEDBACK : joins une capture d'écran.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**
