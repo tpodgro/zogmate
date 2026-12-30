@@ -2450,5 +2450,13 @@ internal val ENGLISH: Map<String, String> = mapOf(
     "Plus que {} s" to "{} s left",
     "Choisis ton coup d'avance" to "Pick your move in advance",
     "Poker : ton temps s'achève, à toi de jouer" to "Poker: your time is running out, your turn",
+    "Résolution" to "Resolution",
+    "Images par seconde" to "Frames per second",
+    "On cherche ton compte" to "Looking for your account",
+    "Garde le code affiché sur l'autre appareil. Cela peut prendre une minute." to "Keep the code open on the other device. This can take a minute.",
+    "Plus c'est haut, plus il faut de débit et de batterie." to "The higher it is, the more bandwidth and battery it takes.",
+    "On cherche ton compte. Garde le QR code affiché." to "Looking for your account. Keep the QR code open.",
+    "Le partage de ton écran s'est arrêté." to "Your screen sharing stopped.",
+    "La caméra ne répond plus." to "The camera stopped responding.",
     "Taille d'un fichier au plus, en Mo" to "Maximum file size, in MB",
 )

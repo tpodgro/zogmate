@@ -172,10 +172,17 @@ class PhoneTest {
             until("caméra") { store.now.showing == Show.Front }
             moving("images de la caméra")
             picture("6-camera")
-            onMain { store.hide() }
-            device.waitForIdle(3000)
-        }
-        press("Partager")
+            // De l'autre côté, et retour : l'image continue sans que le partage s'arrête.
+            for (side in listOf(Show.Back, Show.Front, Show.Back)) {
+                press("Changer de caméra")
+                until("caméra $side") { store.now.showing == side }
+                moving("images de la caméra $side")
+            }
+            onMain { store.quality(sharp = 480) }
+            moving("images après la qualité")
+            onMain { store.quality(sharp = 720) }
+            press("Régler le partage")
+        } else press("Partager")
         device.wait(Until.findObject(By.text("Mon écran")), 10_000).click()
         val accept = device.wait(Until.findObject(By.res("android:id/button1")), 15_000)
         picture("7-accord")
@@ -184,6 +191,16 @@ class PhoneTest {
         until("écran") { store.now.showing == Show.Screen }
         moving("images de l'écran")
         picture("8-partage")
+        if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            // De l'écran à la caméra : rien ne plante, et la fin de l'écran n'arrête pas la caméra.
+            press("Régler le partage")
+            device.wait(Until.findObject(By.text("Ma caméra")), 10_000).click()
+            until("de l'écran à la caméra") { store.now.showing == Show.Front }
+            moving("images de la caméra après l'écran")
+            Thread.sleep(3000)
+            assertEquals(Show.Front, onMain { store.now.showing })
+            moving("images de la caméra, toujours")
+        }
         onMain { store.hide() }
         device.waitForIdle(3000)
 

@@ -85,8 +85,10 @@ fun arrived(file: FileInfo?): File? {
 
 /** L'image d'un serveur, ou ses initiales sur sa couleur. */
 @Composable
-fun ServerIcon(name: String, icon: FileInfo?, size: Dp, modifier: Modifier = Modifier) {
-    val file = arrived(icon)
+fun ServerIcon(name: String, icon: FileInfo?, size: Dp, modifier: Modifier = Modifier, kept: String? = null) {
+    val store = LocalStore.current
+    // Quand je n'y suis pas, celle de ma dernière visite.
+    val file = arrived(icon) ?: remember(kept, icon?.id) { store.icon(icon?.id ?: kept) }
     val back = flameColor(name, null)
     Box(modifier.size(size).clip(androidx.compose.foundation.shape.RoundedCornerShape(size * 0.32f)).background(Color(0xff000000 or back.toLong())), Alignment.Center) {
         val letters = name.split(' ', '-', '_').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1).uppercase() }

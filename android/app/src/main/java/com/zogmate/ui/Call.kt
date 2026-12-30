@@ -108,9 +108,15 @@ fun CallScreen(state: State, voices: Voices) {
             val others = s.people.values.filter { it.id != s.me }
             val waited = state.dials.keys.filter { k -> others.none { it.identity == k } }
             val count = others.size + waited.size
-            val size: Dp = if (flat) 84.dp else if (count <= 1) 176.dp else if (count <= 4) 116.dp else 84.dp
+            val size: Dp = if (flat) 84.dp else if (count <= 1) 200.dp else if (count == 2) 150.dp else if (count <= 4) 116.dp else 84.dp
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), Arrangement.Center, Alignment.CenterHorizontally) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                // À deux, l'un au-dessus de l'autre, avec de l'air entre eux.
+                val pair = count == 2 && !flat
+                val gap = if (pair) 56.dp else 24.dp
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(gap),
+                    maxItemsInEachRow = if (pair) 1 else Int.MAX_VALUE,
+                ) {
                     for (p in others) Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(Modifier.waves(p.id in voices.speaking, calm(state))) { PersonFlame(s, p, size, talking = p.id in voices.speaking) }
                         if (count > 1) Txt(p.nickname, Modifier.widthIn(max = size + 24.dp), Type.label, pal.strong, 1)

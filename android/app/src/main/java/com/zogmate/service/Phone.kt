@@ -151,6 +151,10 @@ class Phone(private val app: App) : Shell {
         VoiceService.self?.hide()
     }
 
+    override fun refit() {
+        VoiceService.self?.refit()
+    }
+
     private fun others(s: State): String {
         val me = s.server?.me
         val here = s.server?.people?.values.orEmpty().filter { it.id != me }.map { it.nickname }

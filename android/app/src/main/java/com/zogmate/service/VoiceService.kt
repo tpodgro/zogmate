@@ -28,6 +28,9 @@ class VoiceService : Service() {
     private var capture: Capture? = null
     private var shown: Show? = null
 
+    /** Le numéro du partage en cours. */
+    private var turn = 0
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -61,7 +64,17 @@ class VoiceService : Service() {
         shown = what
         // Le système veut savoir ce qu'on capte avant qu'on commence.
         val ok = foreground(app) && runCatching {
-            val lost = { app.store.scope.launch { if (shown == what) app.store.hide() }; Unit }
+            val mine = ++turn
+            val lost = {
+                app.store.scope.launch {
+                    // Celui d'avant n'arrête pas celui qui l'a remplacé.
+                    if (mine == turn && shown != null) {
+                        app.store.hide()
+                        app.store.toast(if (what == Show.Screen) tr("Le partage de ton écran s'est arrêté.") else tr("La caméra ne répond plus."), error = true)
+                    }
+                }
+                Unit
+            }
             capture = if (what == Show.Screen) {
                 val data = IntentCompat.getParcelableExtra(intent, "accord", Intent::class.java)!!
                 val projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(Activity.RESULT_OK, data)!!
@@ -74,13 +87,16 @@ class VoiceService : Service() {
                 app.store.hide()
                 app.store.toast(if (what == Show.Screen) tr("Ton téléphone refuse de partager l'écran.") else tr("La caméra ne s'ouvre pas."), error = true)
             }
-            app.store.now.showing != null && app.store.now.showing != Show.Screen && what != Show.Screen -> app.store.turned(what)
             else -> app.store.show(what)
         }
     }
 
+    /** La qualité a changé : le partage continue avec elle. */
+    fun refit() = capture?.refit()
+
     fun hide() {
         shown = null
+        turn++
         capture?.close()
         capture = null
         if (up) foreground(application as App)
@@ -99,6 +115,12 @@ class VoiceService : Service() {
             else if (shown != null && Build.VERSION.SDK_INT >= 30) type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         }
         val full = runCatching { ServiceCompat.startForeground(this, VOICE_NOTE, app.phone.voiceNote(), type) }
+        // Le système exige une réponse à chaque départ, même s'il refuse la caméra ou l'écran.
+        if (full.isFailure) Log.w("Zogmate", "service", full.exceptionOrNull())
+        if (full.isFailure && up) runCatching {
+            val plain = type and (ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA).inv()
+            ServiceCompat.startForeground(this, VOICE_NOTE, app.phone.voiceNote(), plain)
+        }
         // Déjà lancé, il garde ce qu'il a. Sinon, mieux vaut écouter sans parler que rien.
         if (full.isFailure && !up) {
             val quiet = if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0

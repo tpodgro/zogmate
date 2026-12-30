@@ -267,7 +267,7 @@ private fun ServerMenu(state: State, s: Server, setup: () -> Unit, close: () -> 
         "others" -> return Sheet(close) {
             SheetTitle(tr("Changer de serveur"))
             for (b in state.account.servers.filter { !com.zogmate.app.sameServer(it.address, state.address) }) Item(
-                com.zogmate.app.shownName(b), sub = b.address, before = { ServerIcon(com.zogmate.app.shownName(b), null, 42.dp) },
+                com.zogmate.app.shownName(b), sub = b.address, before = { ServerIcon(com.zogmate.app.shownName(b), null, 42.dp, kept = b.icon) },
                 onClick = { close(); hands.join(b.address) },
             )
             Item(tr("Rejoindre un autre serveur"), icon = Icon.Add, onClick = { page = "join" })

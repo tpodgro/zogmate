@@ -88,6 +88,10 @@ impl Diary {
             std::thread::sleep(Duration::from_millis(20));
         }
     }
+
+    fn any(&self, find: impl Fn(&Value) -> bool) -> bool {
+        self.0.lock().unwrap().iter().any(find)
+    }
 }
 
 struct Scratch(PathBuf);
@@ -207,6 +211,38 @@ fn two_phones_meet_write_and_hear_each_other() {
         .zip([200u8, 100, 50])
         .all(|(a, b)| a.abs_diff(b) < 12);
     assert!(near, "couleurs : {middle:?}");
+    // Il passe de l'écran à la caméra, d'une autre forme, puis change de qualité :
+    // Léa continue de le voir, et rien ne s'arrête.
+    for (wide, high, fps) in [(180, 320, 24), (240, 426, 30), (320, 180, 15)] {
+        fed::clear();
+        max.call(
+            "share",
+            json!({ "change": true, "max_height": 0, "fps": fps }),
+        )
+        .unwrap();
+        fed::rgba(
+            &[50, 100, 200, 255].repeat(wide * high),
+            wide,
+            high,
+            wide * 4,
+        )
+        .unwrap();
+        let asked = Instant::now();
+        let mut seen = 0;
+        loop {
+            match lea.picture(who, false, seen, &mut image) {
+                Some((size, 0)) => image = vec![0; size[0] * size[1] * 4],
+                Some((size, _)) if size == [wide, high] => break,
+                Some((_, version)) => seen = version,
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+            assert!(
+                asked.elapsed() < Duration::from_secs(15),
+                "l'image {wide} x {high} n'arrive pas"
+            );
+        }
+    }
+    assert!(!max_sees.any(|e| e["on"] == "share_stopped"), "coupé");
     // Max voit ce qu'il montre.
     let mine = max.picture(0, false, 0, &mut image);
     assert!(mine.is_some_and(|(size, _)| size[0] >= 160));

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -449,6 +450,80 @@ class ScreensTest {
         org.junit.Assert.assertTrue(sent, "\"icon\":\"abc\"" in sent && "\"max_file_mb\":100" in sent && "\"password\":null" in sent)
     }
 
+    /** Passer de l'écran à la caméra, ou changer la qualité, n'arrête pas le partage ; la fin d'un partage d'avant non plus. */
+    @Test
+    fun share_goes_on() {
+        var fitted = 0
+        show(shell = object : com.zogmate.app.Shell {
+            override fun refit() { fitted++ }
+        })
+        rule.runOnIdle { store.party() }
+        fun changes() = engine.asked.toList().filter { it.first == "share" }.map { it.second.jsonObject["change"].text() }
+        rule.runOnIdle { store.show(com.zogmate.app.Show.Screen); store.show(com.zogmate.app.Show.Front); store.show(com.zogmate.app.Show.Back) }
+        settle()
+        assertEquals(listOf("false", "true", "true"), changes())
+        rule.runOnIdle { store.raise(true) }
+        settle()
+        rule.onNodeWithContentDescription("Régler le partage").performClick()
+        settle()
+        picture("150-qualite")
+        tap("1080p")
+        settle()
+        assertEquals(1 to 1080, fitted to Local.prefs.value.sharp)
+        tap("30")
+        settle()
+        assertEquals("30", engine.asked.toList().last { it.first == "share" }.second.jsonObject["fps"].text())
+        assertEquals("true", changes().last())
+        // J'arrête et je repars : la fin du premier arrive après.
+        rule.runOnIdle { store.hide(); store.show(com.zogmate.app.Show.Front) }
+        tells("""{"on":"share_stopped","error":null,"lost":false}""")
+        settle()
+        assertEquals(com.zogmate.app.Show.Front, store.now.showing)
+        tells("""{"on":"share_stopped","error":"le serveur y a mis fin","lost":false}""")
+        settle()
+        org.junit.Assert.assertNull(store.now.showing)
+    }
+
+    /** À deux, chacun a sa moitié de l'écran ; et le choix de la sortie du son se voit en entier. */
+    @Test
+    fun two() {
+        val ways = androidx.compose.runtime.mutableStateOf(Ways(Way.Speaker, listOf(Way.Speaker, Way.Earpiece)))
+        engine = FakeEngine(ACCOUNT)
+        store = store(engine)
+        store.started()
+        rule.setContent { Root(store, Hands(ways = ways.value, way = { ways.value = ways.value.copy(now = it) }, battery = {}), "sombre") }
+        rule.runOnIdle { store.party() }
+        rule.runOnIdle { for (p in store.now.server!!.inside(1).filter { it.id != 1L }.drop(1)) store.says("""{"ClientLeft":{"id":${p.id}}}""") }
+        rule.runOnIdle { store.raise(true) }
+        settle()
+        picture("151-a-deux")
+        tap("Écouteur")
+        settle()
+        assertEquals(Way.Earpiece, ways.value.now)
+        rule.onNodeWithText("Écouteur").assertIsSelected()
+        rule.runOnIdle { ways.value = Ways(Way.Bluetooth, listOf(Way.Speaker, Way.Earpiece, Way.Bluetooth)) }
+        settle()
+        picture("152-casque")
+    }
+
+    /** L'image d'un serveur reste dans ma liste après l'avoir quitté. */
+    @Test
+    fun icon_stays() {
+        show()
+        rule.runOnIdle { store.party() }
+        // Neuf à chaque fois : le cache des essais reste sur le disque.
+        val id = "abc${System.nanoTime()}"
+        val file = """{"id":"$id","name":"icone.png","size":3,"mime":"image/png"}"""
+        rule.runOnIdle { store.says("""{"ServerInfo":{"name":"Les Copains","motd":"","roles":[],"icon":$file}}""") }
+        settle()
+        val dest = File(engine.asked.toList().last { it.first == "download" }.second.jsonObject["dest"].text()!!)
+        dest.parentFile!!.mkdirs()
+        dest.writeBytes(byteArrayOf(1, 2, 3))
+        tells("""{"on":"download_done","id":"$id","file":$file,"path":"${dest.path}"}""")
+        until { store.icon(id) != null }
+        assertEquals(id, store.now.account.servers.find { com.zogmate.app.sameServer(it.address, store.now.address) }?.icon)
+    }
+
     @Test
     fun watch() {
         show()
@@ -490,6 +565,8 @@ class ScreensTest {
         rule.runOnIdle { store.says("""{"ClientJoined":{"id":2,"nickname":"Camille","channel":1,"identity":"aa11"}}""") }
         org.junit.Assert.assertTrue(store.now.callSince > 0 && store.now.dials.isEmpty())
         picture("24-en-appel")
+        rule.runOnIdle { store.says("""{"ClientJoined":{"id":3,"nickname":"Léa","channel":1,"identity":"bb22"}}""") }
+        picture("24b-appel-a-trois")
         rule.onNodeWithContentDescription("Raccrocher").performClick()
         settle()
         rule.waitForIdle()

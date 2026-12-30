@@ -1,5 +1,6 @@
 package com.zogmate.ui
 
+import com.zogmate.app.Local
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -34,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State as Seen
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -323,7 +325,22 @@ fun ShareSheet(state: State, close: () -> Unit) {
         SheetTitle(tr("Partager"))
         if (state.showing != Show.Front && state.showing != Show.Back) Item(tr("Ma caméra"), sub = tr("Tu choisis l'avant ou l'arrière quand tu veux"), icon = Icon.Camera, onClick = { close(); hands.show(Show.Front) })
         if (state.showing != Show.Screen) Item(tr("Mon écran"), sub = tr("Tout ce qui s'y affiche, notifications comprises. Le son du téléphone reste chez toi."), icon = Icon.Screen, onClick = { close(); hands.show(Show.Screen) })
+        ShareQuality()
         if (!state.inCall) ShareRules(state, s)
+    }
+}
+
+/** Plus net ou plus fluide : tout de suite, même pendant le partage. */
+@Composable
+private fun ShareQuality() {
+    val store = LocalStore.current
+    val prefs by Local.prefs.collectAsState()
+    Column(Modifier.padding(top = 10.dp)) {
+        Txt(tr("Résolution"), Modifier.padding(start = 12.dp, bottom = 6.dp), Type.tinyBold, pal.dim)
+        Choice(listOf(480, 720, 1080).map { it to "${it}p" }, prefs.sharp) { store.quality(sharp = it) }
+        Txt(tr("Images par seconde"), Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp), Type.tinyBold, pal.dim)
+        Choice(listOf(15, 24, 30).map { it to "$it" }, prefs.pace) { store.quality(pace = it) }
+        Dim(tr("Plus c'est haut, plus il faut de débit et de batterie."), Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
     }
 }
 
@@ -373,7 +390,7 @@ fun Showing(state: State, what: Show) {
             Dim(if (n == 0) tr("Personne ne regarde") else if (n == 1) tr("1 personne regarde") else tr("{} personnes regardent", n))
             if (state.micCut && state.account.streamVoice && s.protocol >= 22) Txt(tr("Tes spectateurs t'entendent encore"), style = Type.small, color = pal.accentText)
         }
-        if (!state.inCall) RoundButton(Icon.Tune, tr("Régler le partage"), { more = true }, back = pal.raised, tint = pal.strong)
+        RoundButton(Icon.Tune, tr("Régler le partage"), { more = true }, back = pal.raised, tint = pal.strong)
         if (what != Show.Screen) RoundButton(Icon.CameraFlip, tr("Changer de caméra"), { hands.show(if (what == Show.Front) Show.Back else Show.Front) }, back = pal.raised, tint = pal.strong)
         Button(tr("Arrêter"), store::hide)
     }

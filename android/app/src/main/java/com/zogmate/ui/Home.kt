@@ -1,5 +1,11 @@
 package com.zogmate.ui
 
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.material3.CircularProgressIndicator
 import com.zogmate.app.Folder
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -112,6 +118,16 @@ fun LinkSheet(close: () -> Unit) {
             Dim(tr("Ou tape le code affiché :"), Modifier.padding(start = 6.dp, top = 16.dp, bottom = 8.dp))
         }
         if (scanning) Scanner({ scanning = false }) { read -> scanning = false; code = read; go() }
+        if (busy) Row(
+            Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(Big).background(pal.field).padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(Modifier.size(24.dp), pal.accent, 3.dp)
+            Column {
+                Txt(tr("On cherche ton compte"), style = Type.label, color = pal.strong)
+                Dim(tr("Garde le code affiché sur l'autre appareil. Cela peut prendre une minute."))
+            }
+        }
         // Avec un appareil photo, le clavier attend qu'on touche les cases : il cacherait le bouton.
         CodeField(code, !canScan(), { next ->
             val full = next.length == CODE_LENGTH && next != code
@@ -177,7 +193,7 @@ fun Servers(state: State, modifier: Modifier = Modifier, picked: () -> Unit = {}
             val here = state.server != null && sameServer(b.address, state.address)
             Item(
                 shownName(b), sub = if (here) tr("Tu y es") else b.address, onClick = { picked(); hands.join(b.address) },
-                onLong = { about = b }, before = { ServerIcon(shownName(b), state.server?.icon.takeIf { here }, 46.dp) },
+                onLong = { about = b }, before = { ServerIcon(shownName(b), state.server?.icon.takeIf { here }, 46.dp, kept = b.icon) },
                 after = { RoundButton(Icon.More, tr("Options de {}", shownName(b)), { about = b }) },
             )
         }

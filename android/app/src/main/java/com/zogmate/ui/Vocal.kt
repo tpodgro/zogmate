@@ -1,5 +1,8 @@
 package com.zogmate.ui
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -176,9 +179,10 @@ private fun Faces(state: State, s: Server, here: List<Person>, voices: Voices, m
         // Le nombre de colonnes qui donne les plus grandes flammes, sans descendre sous une taille lisible.
         fun tall(c: Int): Dp = room / ((n + c - 1) / c)
         val columns = (1..minOf((wide / 104.dp).toInt().coerceAtLeast(1), n)).maxBy { c -> minOf(tall(c) - 34.dp, wide / c - 24.dp).value }
-        val height = tall(columns).coerceIn(108.dp, 250.dp)
-        val width = minOf(wide / columns, 230.dp)
-        val flame = minOf(height - 46.dp, width - 30.dp).coerceIn(60.dp, 180.dp)
+        // Chacun prend toute sa part de l'écran : à deux, les flammes respirent au lieu de se serrer au milieu.
+        val height = tall(columns).coerceAtLeast(108.dp)
+        val width = minOf(wide / columns, 260.dp)
+        val flame = minOf(height - 58.dp, width - 30.dp).coerceIn(60.dp, 200.dp)
         // Une liste neuve quand la taille change : sinon ceux déjà là gardent l'ancienne.
         key(columns, height) {
             LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -244,6 +248,7 @@ fun VoiceControls(state: State, voices: Voices) {
     val one = tall < 700
     val gone = if (state.inCall) tr("Raccrocher") else tr("Quitter le vocal")
     Column(Modifier.fillMaxWidth().padding(top = if (flat) 4.dp else 10.dp, bottom = if (flat) 4.dp else 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (!flat && hands.ways.all.size > 1) RouteBar(Modifier.padding(start = 6.dp, end = 6.dp, bottom = 14.dp))
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.Top) {
             val each = Modifier.weight(1f)
             Control(
@@ -256,7 +261,7 @@ fun VoiceControls(state: State, voices: Voices) {
                 if (state.soundCut) tr("Rendre le son") else tr("Couper le son"), flat,
                 if (state.soundCut) pal.on else pal.raised, if (state.soundCut) pal.onInk else pal.strong,
             ) { store.cutSound() }
-            Route { act -> Control(hands.ways.now.icon(), hands.ways.now.short(), each, routeAction(), flat, pal.raised, pal.strong, act) }
+            if (flat) Route { act -> Control(hands.ways.now.icon(), hands.ways.now.short(), each, routeAction(), true, pal.raised, pal.strong, act) }
             if (s.may(Right.SHARE) && state.showing == null) Control(Icon.Screen, tr("Partager"), each, tr("Partager"), flat, pal.raised, pal.strong) { sharing = true }
             if (one) Control(Icon.CallEnd, if (state.inCall) tr("Raccrocher") else tr("Quitter"), each, gone, flat, HangUp, Color.White) { store.leave() }
         }
@@ -276,24 +281,46 @@ private fun Control(icon: Icon, name: String, modifier: Modifier, does: String, 
         if (!flat) Dim(name, Modifier.padding(top = 6.dp).wrapContentWidth(unbounded = true).clearAndSetSemantics { }, Type.tiny, 1)
     }
 
-private val simple = setOf(Way.Speaker, Way.Earpiece)
+/** Par où sort le son : tous les choix se voient, celui du moment est plein. */
+@Composable
+private fun RouteBar(modifier: Modifier) {
+    val hands = LocalHands.current
+    val ways = hands.ways
+    val said = tr("Le son sort par")
+    Row(
+        modifier.fillMaxWidth().clip(Pill).background(pal.field).padding(4.dp).semantics { contentDescription = said }.selectableGroup(),
+        Arrangement.spacedBy(4.dp),
+    ) {
+        for (w in ways.all) {
+            val on = w == ways.now
+            val ink = if (on) pal.onInk else pal.text
+            // Le nom le plus long, quand il y a foule.
+            val cell = Modifier.weight(if (w == Way.Speaker && ways.all.size > 3) 1.4f else 1f).clip(Pill).background(if (on) pal.on else Color.Transparent).selectable(on, role = Role.RadioButton) { hands.way(w) }
+            if (ways.all.size < 3) Row(
+                cell.heightIn(min = 48.dp).padding(horizontal = 6.dp), Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+            ) {
+                Glyph(w.icon(), size = 21.dp, tint = ink)
+                Txt(w.short(), style = Type.tinyBold, color = ink, lines = 1)
+            }
+            // Avec un casque en plus, l'icône passe au-dessus du nom.
+            else Column(cell.heightIn(min = 56.dp).padding(horizontal = 2.dp, vertical = 6.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                Glyph(w.icon(), size = 21.dp, tint = ink)
+                Txt(w.short(), style = Type.tinyBold, color = ink, lines = 1)
+            }
+        }
+    }
+}
 
-/** Entre haut-parleur et écouteur, un toucher suffit ; avec un casque, on choisit dans une liste. */
+/** Le même choix, dans une feuille : là où la place manque pour tout montrer. */
 @Composable
 fun Route(button: @Composable (() -> Unit) -> Unit) {
-    val hands = LocalHands.current
     var choosing by remember { mutableStateOf(false) }
-    val ways = hands.ways
-    button { if (ways.all.toSet() == simple) hands.way(if (ways.now == Way.Speaker) Way.Earpiece else Way.Speaker) else choosing = true }
+    button { choosing = true }
     if (choosing) RouteSheet { choosing = false }
 }
 
 @Composable
-fun routeAction(): String {
-    val ways = LocalHands.current.ways
-    return if (ways.all.toSet() != simple) tr("Choisir par où sort le son")
-    else if (ways.now == Way.Speaker) tr("Passer sur l'écouteur") else tr("Passer sur le haut-parleur")
-}
+fun routeAction() = tr("Choisir par où sort le son")
 
 private fun Way.short() = when (this) {
     Way.Speaker -> tr("Haut-parleur")

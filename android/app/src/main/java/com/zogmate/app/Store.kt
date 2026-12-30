@@ -78,6 +78,9 @@ interface Shell {
     /** Rend l'écran ou la caméra du téléphone. */
     fun hide() {}
 
+    /** La qualité de ce que je montre a changé. */
+    fun refit() {}
+
     /** L'écran de l'app est-il devant moi ? */
     val visible: Boolean get() = true
 
@@ -346,7 +349,10 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     }
 
     /** Ouvre ici le compte d'un autre appareil. */
-    fun link(code: String) = scope.launch { if (claim(code)) toast(tr("C'est fait : tes amis et tes serveurs sont là.")) }
+    fun link(code: String) = scope.launch {
+        toast(tr("On cherche ton compte. Garde le QR code affiché."))
+        if (claim(code)) toast(tr("C'est fait : tes amis et tes serveurs sont là."))
+    }
 
     suspend fun import(path: String, password: String): Boolean {
         val doc = ask("import") { put("path", path); put("password", password) } ?: return false
@@ -598,6 +604,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val s = now.server ?: return
         val rulesDue = !back && s.rules.isNotBlank() && now.account.acceptedRules[s.fingerprint] != sha(s.rules)
         val resumed = now.retry
+        stopsDue = 0
         set { it.copy(phase = Phase.Online, retry = null, server = s.copy(held = rulesDue || (back && s.held))) }
         tell("tune") { put("held", now.server?.held == true); put("silenced", false) }
         // Mon micro et mon son restent comme je les avais laissés.
@@ -625,7 +632,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         if (now.isCall(s.address)) return
         val list = now.account.servers
         val old = list.find { sameServer(it.address, s.address) }
-        val new = (old ?: Bookmark(s.address)).copy(name = s.name, password = password ?: old?.password)
+        val new = (old ?: Bookmark(s.address)).copy(name = s.name, password = password ?: old?.password, icon = s.icon?.id)
+        s.icon?.let(::keepIcon)
         val next = if (old == null) list + new else list.map { if (it == old) new else it }
         patch {
             if (next != list) keep("servers", next)
@@ -633,8 +641,30 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         }
     }
 
+    private fun iconFile(id: String) = File(files, "icones/${id.filter { it.isLetterOrDigit() }.take(40)}")
+
+    /** L'image d'un serveur, gardée pour ma liste quand je n'y suis pas. */
+    fun icon(id: String?): File? = id?.let(::iconFile)?.takeIf { it.length() > 0 }
+
+    private fun keepIcon(file: FileInfo) {
+        if (icon(file.id) == null) fetchFile(file) { got ->
+            scope.launch(Dispatchers.IO) {
+                runCatching {
+                    val into = iconFile(file.id).apply { parentFile?.mkdirs() }
+                    // Jamais une image à moitié écrite.
+                    val part = File(into.path + ".part")
+                    got.copyTo(part, overwrite = true)
+                    part.renameTo(into)
+                }
+            }
+        }
+    }
+
     /** Ce que le moteur du son doit savoir de ce qui vient de changer. */
     private fun after(old: Server, new: Server) {
+        if (old.icon?.id != new.icon?.id || old.name != new.name) {
+            if (now.account.servers.any { sameServer(it.address, new.address) }) remember(new)
+        }
         if (old.people !== new.people) {
             new.people.values.filter { old.people[it.id]?.identity != it.identity }.forEach(::tunePerson)
         }
@@ -862,28 +892,48 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     /** Le téléphone donne ses images : le partage commence. */
     fun show(what: Show) {
         val s = now.server ?: return
+        // Un partage déjà lancé continue avec la nouvelle image : ceux qui regardent restent là.
+        val change = now.showing != null
         set { it.copy(showing = what) }
         tell("share") {
-            put("max_height", if (what == Show.Screen && !Local.prefs.value.thrift) 1080 else 720)
-            put("fps", if (what == Show.Screen || Local.prefs.value.thrift) 15 else 20)
+            put("change", change)
+            // L'image est déjà à la bonne taille.
+            put("max_height", 0)
+            put("fps", Local.prefs.value.pace)
             if (s.protocol >= 40) put("reach", JsonArray(listOf(JsonPrimitive(if (reachAll()) "Server" else "Channel"), JsonPrimitive(s.myChannel))))
         }
         onAir()
     }
 
-    /** La même caméra tournée de l'autre côté : le partage ne s'arrête pas. */
-    fun turned(what: Show) = set { it.copy(showing = what) }
+    /** La finesse et la fluidité de ce que je montre, tout de suite si je montre déjà. */
+    fun quality(sharp: Int = Local.prefs.value.sharp, pace: Int = Local.prefs.value.pace) {
+        val p = Local.prefs.value
+        if (sharp == p.sharp && pace == p.pace) return
+        Local.set { it.copy(height = sharp, rate = pace) }
+        now.showing?.let {
+            shell.refit()
+            if (pace != p.pace) show(it)
+        }
+    }
+
+    /** Les partages que j'ai arrêtés et dont la fin n'est pas encore revenue. */
+    private var stopsDue = 0
 
     fun hide() {
         if (now.showing == null) return
         set { it.copy(showing = null) }
+        stopsDue++
         tell("stop_share")
         onAir()
         shell.hide()
     }
 
     private fun shareStopped(error: String?, lost: Boolean) {
-        // Arrêté par moi : tout est déjà rangé.
+        // Arrêté par moi : tout est déjà rangé, et un autre a pu commencer depuis.
+        if (stopsDue > 0) {
+            stopsDue--
+            return
+        }
         if (now.showing == null) return
         set { it.copy(showing = null) }
         shell.hide()

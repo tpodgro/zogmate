@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::time::Duration;
 use zogmate_client::account::{self, Bundle};
 use zogmate_client::announcer::Announcer;
 use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
@@ -79,9 +80,15 @@ struct SendFile {
     sensitive: bool,
 }
 
+/// Le PC met parfois une bonne minute à déposer le compte.
+const CLAIM_PATIENCE: Duration = Duration::from_secs(75);
+
 /// Ce que le téléphone partage : les images arrivent par `fed`.
 #[derive(Deserialize)]
 struct Share {
+    /// Changer le partage en cours, sans l'arrêter.
+    #[serde(default)]
+    change: bool,
     #[serde(default)]
     max_height: Option<u32>,
     #[serde(default)]
@@ -433,7 +440,14 @@ impl Hub {
             }
             "share" => {
                 let s: Share = read(args)?;
-                self.with(|session| session.send(Command::StartShare(s.options())))?;
+                let options = s.options();
+                // Le même partage continue avec une autre image ou une autre qualité.
+                let ask = if s.change {
+                    Command::ChangeShare(options)
+                } else {
+                    Command::StartShare(options)
+                };
+                self.with(|session| session.send(ask))?;
             }
             "stop_share" => self.with(|s| s.send(Command::StopShare))?,
             "voices" => return Ok(self.voices()),
@@ -469,7 +483,10 @@ impl Hub {
             }
             "sync" => return self.sync(),
             "claim" => {
-                let bundle = wait(account::claim(&field(&args, "code")?))?;
+                let bundle = wait(account::claim_within(
+                    &field(&args, "code")?,
+                    CLAIM_PATIENCE,
+                ))?;
                 return self.install(&bundle);
             }
             "offer" => {

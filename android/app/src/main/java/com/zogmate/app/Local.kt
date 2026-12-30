@@ -26,7 +26,13 @@ data class Prefs(
     val thrift: Boolean = false,
     /** Me rappeler au poker quand mon temps s'achève. */
     val pokerCall: Boolean = true,
-)
+    /** Ce que je montre : son petit côté en points, ou 0 si je n'ai rien choisi, et ses images par seconde. */
+    val height: Int = 0,
+    val rate: Int = 0,
+) {
+    val sharp get() = if (height != 0) height else if (thrift) 480 else 720
+    val pace get() = if (rate != 0) rate else if (thrift) 15 else 24
+}
 
 object Local {
     private lateinit var file: SharedPreferences
@@ -39,6 +45,7 @@ object Local {
             file.getBoolean("vibrate", true), file.getBoolean("batteryTold", false), file.getBoolean("reachable", false),
             file.getBoolean("toured", false), file.getBoolean("micChecked", false), file.getInt("gameVolume", 100),
             file.getBoolean("lobby", false), file.getBoolean("thrift", false), file.getBoolean("pokerCall", true),
+            file.getInt("sharp", 0), file.getInt("pace", 0),
         )
     }
 
@@ -48,6 +55,7 @@ object Local {
         file.edit().putString("theme", p.theme).putBoolean("preview", p.preview).putBoolean("awake", p.awake)
             .putBoolean("vibrate", p.vibrate).putBoolean("batteryTold", p.batteryTold).putBoolean("reachable", p.reachable)
             .putBoolean("toured", p.toured).putBoolean("micChecked", p.micChecked).putInt("gameVolume", p.gameVolume).putBoolean("lobby", p.lobby)
-            .putBoolean("thrift", p.thrift).putBoolean("pokerCall", p.pokerCall).apply()
+            .putBoolean("thrift", p.thrift).putBoolean("pokerCall", p.pokerCall)
+            .putInt("sharp", p.height).putInt("pace", p.rate).apply()
     }
 }
