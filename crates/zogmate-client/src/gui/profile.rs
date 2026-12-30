@@ -47,6 +47,9 @@ pub struct ProfileUi {
     pub(super) fitting: Option<look::Fitting>,
     /// Ce que je cherche dans l'atelier.
     pub(super) sought: look::Sought,
+    /// Le nom de la tenue que j'enregistre, et celle que je modifie.
+    pub(super) outfit_name: String,
+    pub(super) editing: Option<super::closet::Editing>,
 }
 
 /// Depuis quand quelqu'un est connecté et inactif, tel que reçu.
