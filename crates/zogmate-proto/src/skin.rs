@@ -10,9 +10,24 @@ use std::sync::LazyLock;
 /// Le catalogue, fabriqué par `tools/gen-accessoires.py`.
 pub const CATALOG: &str = include_str!("../../../assets/accessoires.json");
 
-/// Les familles, dans l'ordre où elles voyagent.
-pub const SLOTS: [&str; 10] = [
-    "yeux", "bouche", "lunettes", "tete", "parure", "outil", "meches", "matiere", "barbe", "coupe",
+/// Les familles, dans l'ordre où elles voyagent. Trois places sans objet portent la
+/// couleur de la barbe : elles voyageaient déjà là avant les tatouages.
+pub const SLOTS: [&str; 15] = [
+    "yeux",
+    "bouche",
+    "lunettes",
+    "tete",
+    "parure",
+    "outil",
+    "meches",
+    "matiere",
+    "barbe",
+    "coupe",
+    "",
+    "",
+    "",
+    "tatouage",
+    "maquillage",
 ];
 pub const EYES: usize = 0;
 pub const MOUTH: usize = 1;
@@ -26,9 +41,12 @@ pub const BEARD: usize = 8;
 /// D'autres mèches, à la place de celles de la silhouette.
 pub const CUT: usize = 9;
 
-/// Après les familles, la couleur de la barbe : rouge, vert et bleu, trois zéros
-/// sans choix. Une version d'avant ne la lit pas.
-pub const BEARD_COLOR: usize = SLOTS.len();
+/// La couleur de la barbe : rouge, vert et bleu, trois zéros sans choix. Une version
+/// d'avant ne la lit pas.
+pub const BEARD_COLOR: usize = 10;
+/// Sous le visage, sur la peau. Une version d'avant ne les montre pas.
+pub const TATTOO: usize = 13;
+pub const MAKEUP: usize = 14;
 
 /// Les yeux du Cyclope : un seul, au milieu.
 pub const CYCLOPS: u8 = 17;
@@ -129,6 +147,8 @@ struct Levels {
     matiere: Vec<Named>,
     barbe: Vec<Named>,
     coupe: Vec<Named>,
+    tatouage: Vec<Named>,
+    maquillage: Vec<Named>,
 }
 
 #[derive(Default)]
@@ -168,6 +188,11 @@ static READ: LazyLock<Catalog> = LazyLock::new(|| {
             named(&[], all.matiere),
             named(&[], all.barbe),
             named(&[], all.coupe),
+            vec![],
+            vec![],
+            vec![],
+            named(&[], all.tatouage),
+            named(&[], all.maquillage),
         ],
         rarities: all.raretes,
         retired: SLOTS.map(|slot| all.retires.remove(slot).unwrap_or_default()),
@@ -273,11 +298,14 @@ mod tests {
     #[test]
     fn the_catalog_is_complete() {
         for (slot, name) in SLOTS.iter().enumerate() {
-            assert!(count(slot) > 0, "{name}");
+            assert_eq!(count(slot) > 0, !name.is_empty(), "{slot} {name}");
             assert!((1..=count(slot)).all(|n| level(slot, n).and_then(rarity).is_some()));
             assert_eq!((level(slot, 0), level(slot, count(slot) + 1)), (None, None));
         }
         assert_eq!(level(SLOTS.len(), 1), None);
+        // La couleur de la barbe garde sa place, et les familles la leur.
+        assert!((BEARD_COLOR..BEARD_COLOR + 3).all(|slot| SLOTS[slot].is_empty()));
+        assert_eq!((SLOTS[TATTOO], SLOTS[MAKEUP]), ("tatouage", "maquillage"));
         // Chaque rareté a au moins un objet à montrer.
         let any = |l| (0..SLOTS.len()).any(|s| (1..=count(s)).any(|n| level(s, n) == Some(l)));
         assert!((0..6).all(any));
@@ -357,6 +385,11 @@ mod tests {
         let red = with_beard_color(vec![0, 3], Some([200, 0, 0]));
         assert_eq!((red.len(), beard_color(&red)), (11, Some([200, 0, 0])));
         assert_eq!(with_beard_color(red.clone(), None), vec![0, 3]);
+        // Elle ne touche ni au tatouage ni au maquillage, rangés après elle.
+        let mut inked = red.clone();
+        inked.extend([0, 0, 4, 5]);
+        assert_eq!(beard_color(&inked), Some([200, 0, 0]));
+        assert_eq!(with_beard_color(inked, None)[TATTOO..], [4, 5]);
         // Le noir reste un choix, et la couleur est à tout le monde.
         let black = with_beard_color(Vec::new(), Some([0; 3]));
         assert_eq!(beard_color(&black), Some([1; 3]));

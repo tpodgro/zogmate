@@ -3,14 +3,14 @@
 // viennent de `accessoires.js`, commun à l'application. Chargé avant lobby.js.
 'use strict';
 
-// Un octet par famille, dans cet ordre ; zéro quand rien n'est choisi.
-const SLOTS = ['yeux', 'bouche', 'lunettes', 'tete', 'parure', 'outil', 'meches', 'matiere', 'barbe', 'coupe'];
-// Puis la couleur de la barbe : rouge, vert et bleu, trois zéros sans choix.
-const BEARD_COLOR = SLOTS.length;
+// Un octet par famille, dans cet ordre ; zéro quand rien n'est choisi. Trois places
+// sans objet portent la couleur de la barbe : rouge, vert et bleu, trois zéros sans choix.
+const SLOTS = ['yeux', 'bouche', 'lunettes', 'tete', 'parure', 'outil', 'meches', 'matiere', 'barbe', 'coupe', '', '', '', 'tatouage', 'maquillage'];
+const BEARD_COLOR = 10;
 // `skin` : une liste, ou la même en texte. Un objet inconnu ici ne se voit pas.
 function skinOf(skin) {
   const list = String(skin || '').split(',').map(Number);
-  const worn = Object.fromEntries(SLOTS.map((slot, i) => [slot, list[i] > 0 && list[i] <= WARDROBE.niveaux[slot].length ? list[i] : 0]));
+  const worn = Object.fromEntries(SLOTS.map((slot, i) => [slot, list[i] > 0 && list[i] <= WARDROBE.niveaux[slot]?.length ? list[i] : 0]));
   return Object.assign(worn, { poil: beardColor(list) });
 }
 // La couleur choisie pour la barbe, ou rien. Le noir pur ne voyage pas : il dirait
@@ -113,7 +113,9 @@ function polyline(d) {
 const CUT = new Map();
 function layersOf(slot, n) {
   const id = slot + n;
-  if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1].at(-1).map(([flags, color, alpha, width, d, life]) => ({ flags, color, alpha, width, life, points: polyline(d) })));
+  // Sans points à elle, une couche suit le chemin de la précédente.
+  let points;
+  if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1].at(-1).map(([flags, color, alpha, width, d, life]) => ({ flags, color, alpha, width, life, points: points = d.length ? polyline(d) : points })));
   return CUT.get(id);
 }
 
@@ -180,7 +182,7 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
   const sides = skin.barbe ? flameSides(form, { t, level: voice, pose, shout: cry }, solid) : [143, 143];
   const wide = form.wide * (1 + pose.sag * 0.4), wave = (speed, more = 0) => Math.sin(t * speed + form.phase + more);
   // De dos, la barbe est devant la cravate.
-  for (const slot of ['matiere', ...(back && when === 'behind' ? ['parure', 'barbe'] : ['barbe', 'parure']), 'lunettes', 'tete', 'outil']) {
+  for (const slot of ['matiere', 'tatouage', 'maquillage', ...(back && when === 'behind' ? ['parure', 'barbe'] : ['barbe', 'parure']), 'lunettes', 'tete', 'outil']) {
     if (!skin[slot]) continue;
     let layers = layersOf(slot, skin[slot]), dx = 0, dy = 0, angle = 0, about = [200, 170], size = 1, turn = 'ball', held = [0, 0], early = false;
     if (slot === 'tete') {
@@ -205,7 +207,7 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
       // Elle suit le corps, qui s'affaisse quand on s'endort.
       dy = 0;
     } else {
-      dx = x * aim * 16; dy = pose.sag * 150 - aim * 18 - (slot === 'lunettes' ? 2 * level + 14 * shout : 4 * level + 12 * shout);
+      dx = x * aim * 16; dy = pose.sag * 150 - aim * 18 - (slot === 'lunettes' || slot === 'maquillage' ? 2 * level + 14 * shout : 4 * level + 12 * shout);
       if (slot === 'lunettes' && one && layers.some((l) => l.flags.includes('v'))) { layers = layers.filter((l) => l.flags.includes('v')).map((l) => ({ ...l, flags: l.flags.replace('m', '') })); dx += 62; size = 1.14; about = [138, 246]; }
     }
     const c = Math.cos(angle) * size, s = Math.sin(angle) * size, hair = slot === 'barbe' && skin.poil && layers.find((l) => l.flags.includes('w'));
@@ -217,10 +219,10 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
     }));
     for (const l of layers) {
       const has = (f) => l.flags.includes(f), far = (slot === 'barbe' || has('i')) && (has('b') || (back && when === 'behind'));
-      const time = far && !has('b') ? 'behind' : slot === 'outil' && !orbits ? hand(HAND_Z) : early || (has('b') && !(back && has('k')) && !(above && has('i'))) ? 'behind' : has('u') || slot === 'matiere' ? 'under' : 'over';
+      const time = far && !has('b') ? 'behind' : slot === 'outil' && !orbits ? hand(HAND_Z) : early || (has('b') && !(back && has('k')) && !(above && has('i'))) ? 'behind' : has('u') || ['matiere', 'tatouage', 'maquillage'].includes(slot) ? 'under' : 'over';
       // Pendant un demi-tour, ce qui est devant glisse hors de vue pendant que le dos arrive.
       if (time !== when || (!far && has(back ? 'f' : 'q') && !(solid && spin && !has('b') && !has('k')))) continue;
-      const fixed = has('s') && slot !== 'outil', broad = has('k') ? 1 + (wide - 1) * 0.4 : fixed || slot === 'tete' || slot === 'matiere' ? wide : 1; // Des ailes ne grandissent qu'un peu.
+      const fixed = has('s') && slot !== 'outil', broad = has('k') ? 1 + (wide - 1) * 0.4 : fixed || slot === 'tete' || slot === 'matiere' || slot === 'tatouage' ? wide : 1; // Des ailes ne grandissent qu'un peu.
       // Une aile bat, une étoile flotte et scintille : voir `gen-accessoires.py`.
       const flap = has('a') ? 1 + on * (0.13 * Math.sin(t * 2.6 + form.phase) + 0.06 * level * Math.sin(t * 9)) : 1, hover = has('d') ? on * 6 * Math.sin(t * 1.7 + form.phase) : 0;
       // Une bulle monte et s'efface ; un disque tourne à plat, vu de biais.
@@ -228,7 +230,10 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
       const alpha = l.alpha * (has('c') ? 1 - on * 0.35 * (1 + Math.sin(t * 3.1 + first[0])) : 1) * (has('r') ? mixed(1, Math.sin(climb * Math.PI), on) : 1) * (has('n') ? 1 - 0.75 * shout : 1);
       const middle = slot === 'outil' ? about[0] : 200, squash = 1 - 1.375 * pose.sag, spark = has('e') ? flash(l.points, t) : 1, drop = has('j') ? 16 * shout : 0;
       if (spark < 0.02) continue;
+      // Le Cyclope ne maquille qu'un œil, au milieu ; ses joues et son front, comme les autres.
+      const lone = slot === 'maquillage' && one && has('v');
       const put = ([p, q]) => {
+        if (lone) return [200 + (p - 138) * 1.14 + dx, 246 + (q - 246) * 1.14 + dy];
         let a = middle + (p - middle) * (slot === 'barbe' ? sides[p < 200 ? 0 : 1] / 143 : broad * flap), b = q + hover - rise;
         // Des yeux dessinés sur des lunettes regardent, clignent et dorment.
         if (has('y')) b = 248 + (b - 248) * (blink ? 0.12 : 1 - 0.92 * clamp((pose.sag - 0.04) / 0.09));
@@ -238,6 +243,8 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
         // Son milieu suit le visage ; ses bords restent sur ceux du corps.
         if (slot === 'barbe') { const near = beardLoose((p - 200) / 143, q); return [a + dx * near + on * Math.max(0, b - 300) * 0.05 * wave(1.7) * (1 + level), b + (pose.sag * 150 + (dy - pose.sag * 150) * near) * clamp((380 - b) / 60), near]; }
         if (slot === 'matiere') return [a, FLAME_BASE - (FLAME_BASE - b) * squash];
+        // Un tatouage est dans la peau : il s'affaisse avec le corps, et son milieu suit le visage.
+        if (slot === 'tatouage') { const near = beardLoose((p - 200) / 143, q); return [a + dx * near, FLAME_BASE - (FLAME_BASE - b) * squash + (dy - pose.sag * 150) * near]; }
         if (has('h')) return [a + held[0], b + held[1]];
         a -= about[0]; b -= about[1];
         if (has('t')) [a, b] = [a * Math.cos(whirl) - b * Math.sin(whirl), (a * Math.sin(whirl) + b * Math.cos(whirl)) * 0.5];
@@ -248,7 +255,7 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
       let points = alive(l, t, form.phase, level);
       if (has('e')) points = flashed(points, spark);
       add(points);
-      if (has('m')) add(points.map(([a, b]) => [400 - a, b]));
+      if (has('m') && !lone) add(points.map(([a, b]) => [400 - a, b]));
     }
   }
   return out;

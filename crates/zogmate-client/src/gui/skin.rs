@@ -357,6 +357,8 @@ struct Drawings {
     barbe: Vec<RawItem>,
     yeux: Vec<RawItem>,
     bouche: Vec<RawMouth>,
+    tatouage: Vec<RawItem>,
+    maquillage: Vec<RawItem>,
     coupe: Vec<Cut>,
     gestes: Vec<Gesture>,
     /// Les lunettes qui cachent les deux yeux, ou le gauche.
@@ -401,18 +403,27 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
         return Wardrobe::default();
     };
     let ready = |items: Vec<RawItem>| {
-        let item = |(name, layers): RawItem| Item {
-            name,
-            layers: (layers.into_iter())
-                .map(|RawLayer(flags, color, alpha, width, d, life)| Layer {
+        let item = |(name, layers): RawItem| {
+            let mut ready: Vec<Layer> = Vec::with_capacity(layers.len());
+            for RawLayer(flags, color, alpha, width, d, life) in layers {
+                // Sans points à elle, une couche suit le chemin de la précédente.
+                let points = match ready.last() {
+                    Some(before) if d.is_empty() => before.points.clone(),
+                    _ => polyline(&d),
+                };
+                ready.push(Layer {
                     flags,
                     color: Color32::from_hex(&color).ok(),
                     alpha,
                     width,
-                    points: polyline(&d),
+                    points,
                     life,
-                })
-                .collect(),
+                });
+            }
+            Item {
+                name,
+                layers: ready,
+            }
         };
         items.into_iter().map(item).collect()
     };
@@ -424,6 +435,8 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
     items[slots::MATTER] = ready(d.matiere);
     items[slots::BEARD] = ready(d.barbe);
     items[slots::EYES] = ready(d.yeux);
+    items[slots::TATTOO] = ready(d.tatouage);
+    items[slots::MAKEUP] = ready(d.maquillage);
     let extra = |name: &str| match name {
         "grin" => Extra::Grin,
         "fangs" => Extra::Fangs,
@@ -792,6 +805,8 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
     };
     for slot in [
         slots::MATTER,
+        slots::TATTOO,
+        slots::MAKEUP,
         first,
         then,
         slots::GLASSES,
@@ -848,7 +863,9 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
             }
             slots::MATTER => {}
             _ => {
-                let up = if slot == slots::GLASSES {
+                // Le maquillage suit les yeux, comme des lunettes.
+                let eyed = matches!(slot, slots::GLASSES | slots::MAKEUP);
+                let up = if eyed {
                     2.0 * level + 14.0 * shout
                 } else {
                     4.0 * level + 12.0 * shout
@@ -909,7 +926,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 hand(HAND_NEAR)
             } else if early || (l.has('b') && !(w.back && l.has('k')) && !(above && l.has('i'))) {
                 When::Behind
-            } else if l.has('u') || slot == slots::MATTER {
+            } else if l.has('u') || matches!(slot, slots::MATTER | slots::TATTOO | slots::MAKEUP) {
                 When::Under
             } else {
                 When::Over
@@ -933,7 +950,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
             let broad = if l.has('k') {
                 // Des ailes ne grandissent qu'un peu.
                 1.0 + (wide - 1.0) * 0.4
-            } else if fixed || matches!(slot, slots::HEAD | slots::MATTER) {
+            } else if fixed || matches!(slot, slots::HEAD | slots::MATTER | slots::TATTOO) {
                 wide
             } else {
                 1.0
@@ -980,7 +997,13 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 alpha *= 1.0 + on * ((climb * PI).sin() - 1.0);
             }
             let middle = if slot == slots::TOOL { about.x } else { 200.0 };
+            // Le Cyclope ne maquille qu'un œil, au milieu ; ses joues et son front, comme les
+            // autres.
+            let lone = slot == slots::MAKEUP && w.one && l.has('v');
             let put = |p: Pos2| {
+                if lone {
+                    return pos2(200.0, 246.0) + (p - pos2(138.0, 246.0)) * 1.14 + by;
+                }
                 let from = p.x - middle;
                 let x = if slot == slots::BEARD {
                     middle + from * sides[usize::from(from >= 0.0)] / 143.0
@@ -1015,9 +1038,15 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     let down = low + (by.y - low) * near;
                     return p + vec2(by.x * near + sway, down * held);
                 }
-                if slot == slots::MATTER {
+                if matches!(slot, slots::MATTER | slots::TATTOO) {
                     // Elle suit le corps, qui s'affaisse quand on s'endort.
-                    return pos2(p.x, 368.0 - (368.0 - p.y) * (1.0 - 1.375 * pose.sag));
+                    let y = 368.0 - (368.0 - p.y) * (1.0 - 1.375 * pose.sag);
+                    if slot == slots::MATTER {
+                        return pos2(p.x, y);
+                    }
+                    // Un tatouage est dans la peau, et son milieu suit le visage.
+                    let near = loose(from / 143.0, p.y);
+                    return pos2(p.x + by.x * near, y + (by.y - pose.sag * 150.0) * near);
                 }
                 if l.has('h') {
                     return p + held;
@@ -1059,7 +1088,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 points = flashed(&points, spark);
             }
             add(points.iter().map(|p| put(*p)).collect());
-            if l.has('m') && !single {
+            if l.has('m') && !single && !lone {
                 let twin = |p: &Pos2| put(pos2(400.0 - p.x, p.y));
                 add(points.iter().map(twin).collect());
             }
@@ -1277,9 +1306,51 @@ mod tests {
     #[test]
     fn unknown_items_are_ignored() {
         assert_eq!(Skin::new(&[200, 0, 1]), Skin::new(&[0, 0, 1]));
-        // Après les familles vient la couleur de la barbe, puis rien de connu ici.
-        let known = slots::BEARD_COLOR + 3;
-        assert_eq!(Skin::new(&[1; 16]), Skin::new(&[1; 16][..known]));
-        assert_ne!(Skin::new(&[1; 16]), Skin::new(&[1; SLOTS.len()]));
+        // Après les familles, rien de connu ici.
+        assert_eq!(Skin::new(&[1; 16]), Skin::new(&[1; SLOTS.len()]));
+        // La couleur de la barbe est au milieu d'elles : ce n'est pas un objet.
+        let known = Skin::new(&[1; SLOTS.len()]);
+        let color = slots::BEARD_COLOR..slots::BEARD_COLOR + 3;
+        assert!(color.clone().all(|slot| known.get(slot) == 0));
+        assert_eq!(known.beard, Some([1; 3]));
+        assert_eq!((known.get(slots::TATTOO), known.get(slots::MAKEUP)), (1, 1));
+    }
+
+    /// Un tatouage et un maquillage sont sur la peau : sous le visage, jamais animés.
+    #[test]
+    fn tattoos_and_makeup_lie_still_under_the_face() {
+        for slot in [slots::TATTOO, slots::MAKEUP] {
+            for item in 1..=slots::count(slot) {
+                let mut skin = [0; SLOTS.len()];
+                skin[slot] = item;
+                let at = |t: f32, when, back| {
+                    let w = Wearer {
+                        skin: Skin::new(&skin),
+                        one: false,
+                        wide: 1.0,
+                        phase: 0.0,
+                        mood: Mood::Calm,
+                        back,
+                        spin: 0.0,
+                        solid: false,
+                    };
+                    let now = Now {
+                        t,
+                        ..Default::default()
+                    };
+                    let all = pieces(w, when, now, Gaze::default()).into_iter();
+                    all.map(|p| (p.points, p.alpha)).collect::<Vec<_>>()
+                };
+                let name = item_name(slot, item);
+                assert!(!at(0.0, When::Under, false).is_empty(), "{name}");
+                assert!(at(0.0, When::Over, false).is_empty(), "{name}");
+                assert!(at(0.0, When::Behind, false).is_empty(), "{name}");
+                let still = at(2.0, When::Under, false);
+                assert!(still == at(7.3, When::Under, false), "{name}");
+                // Un tatouage continue dans le dos ; un maquillage, non.
+                let rear = !at(2.0, When::Under, true).is_empty();
+                assert_eq!(rear, slot == slots::TATTOO, "{name}");
+            }
+        }
     }
 }

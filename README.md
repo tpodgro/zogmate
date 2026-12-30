@@ -82,7 +82,8 @@ complémentaires* puis *Exécuter quand même*.
   crie, et ses yeux disent si la personne écoute, a coupé son micro ou son son, ou
   est inactive.
 - **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
-  chapeaux, barbes, parures, outils animés, yeux, bouche, mèches et matière, en six
+  chapeaux, barbes, parures, maquillage, tatouages, outils animés, yeux, bouche, mèches
+  et matière, en six
   raretés, du commun au mythique. Des packs donnent une tenue entière pour moins
   cher. La barbe se teint de la couleur qu'on veut, gratuitement. Tout le monde voit la
   tenue, dans l'application comme dans le navigateur.

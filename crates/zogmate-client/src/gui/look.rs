@@ -605,7 +605,7 @@ enum Page {
     Slot(usize),
 }
 
-const PAGES: [(Page, &str); 13] = [
+const PAGES: [(Page, &str); 15] = [
     (Page::Shop, "Vitrine"),
     (Page::Outfits, "Mes tenues"),
     (Page::Favorites, "Favoris"),
@@ -616,6 +616,8 @@ const PAGES: [(Page, &str); 13] = [
     (Page::Slot(slots::MOUTH), "Bouche"),
     (Page::Slot(slots::GLASSES), "Lunettes"),
     (Page::Slot(slots::HEAD), "Chapeau"),
+    (Page::Slot(slots::MAKEUP), "Maquillage"),
+    (Page::Slot(slots::TATTOO), "Tatouage"),
     (Page::Slot(slots::BEARD), "Barbe"),
     (Page::Slot(slots::TRIM), "Parure"),
     (Page::Slot(slots::TOOL), "Outil"),

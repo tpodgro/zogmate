@@ -98,8 +98,21 @@ const PAGES: [(&str, &str, &[u8]); 13] = [
 
 /// Ce que la page appelle chaque famille de tenue, dans l'ordre de `skin::SLOTS`.
 const FAMILIES: [&str; skin::SLOTS.len()] = [
-    "Yeux", "Bouche", "Lunettes", "Chapeau", "Parure", "Outil", "Mèches", "Matière", "Barbe",
+    "Yeux",
+    "Bouche",
+    "Lunettes",
+    "Chapeau",
+    "Parure",
+    "Outil",
+    "Mèches",
+    "Matière",
+    "Barbe",
     "Coupe",
+    "",
+    "",
+    "",
+    "Tatouage",
+    "Maquillage",
 ];
 
 /// Tous les objets, avec les noms de l'application : `[[famille, numéro], nom,
