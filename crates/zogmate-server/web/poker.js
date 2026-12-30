@@ -617,7 +617,7 @@ function pokerArt(canvas) {
 // Comme dans l'application (`gui/nudge.rs`), sauf qu'une page ne peut pas passer devant les autres
 // fenêtres : son onglet affiche le décompte.
 const nudge = { rung: false, title: null };
-const nudgeOptions = () => ({ seconds: 10, front: true, count: true, shake: true, ...S.settings.pokerNudge });
+const nudgeOptions = () => ({ seconds: 10, front: true, count: true, shake: true, sound: true, ...S.settings.pokerNudge });
 // Millisecondes avant la fin où l'on prévient. Sur un tour court, pas avant d'en avoir laissé passer le tiers.
 const nudgeFrom = (total) => Math.min(nudgeOptions().seconds * 1000, Math.floor(total / 3) * 2);
 function myPokerTurn() {
@@ -631,6 +631,7 @@ function nudgeTick() {
   if (!mine || timeLeft() > nudgeFrom(G.table.total) + 1000) nudge.rung = false;
   if (left && !nudge.rung) {
     nudge.rung = true;
+    if (o.sound) beep('gameturn');
     if (o.front) { window.focus(); if (!G.shown) showGame(); }
     if (o.shake) {
       const push = Array.from({ length: 15 }, (_, i) => { const t = i / 20, k = 12 * (1 - t / 0.7); return { translate: `${Math.sin(t * 95) * k}px ${Math.cos(t * 71) * k * 0.6}px` }; });
@@ -643,8 +644,7 @@ function nudgeTick() {
   if (nudge.title && document.title === nudge.title[1] && title !== nudge.title[1]) { document.title = nudge.title[0]; nudge.title = null; }
   if (title && document.title !== title) { nudge.title = [document.title, title]; document.title = title; }
 }
-// Les secondes qui me restent, à gauche de ma flamme, ou au-dessus quand c'est étroit.
-// --- La mèche : elle brûle autour de la table et arrive devant moi quand mon temps est fini. Même dessin
+// --- La mèche : elle brûle autour de la table pendant tout mon tour, et arrive devant moi quand mon temps est fini. Même dessin
 // que `fuse.rs`.
 // Le bord de la table, en partant de devant moi : des points à l'écran, et la distance parcourue.
 function railPath(view) {
@@ -669,10 +669,10 @@ function fuseTongue(g, x, y, tall, wide, lean, t, color) {
   g.beginPath(); for (const at of [...left, ...right]) g.lineTo(...at); g.closePath(); g.fillStyle = color; g.fill();
 }
 function paintFuse(g, view, time) {
-  const burning = nudgeLeft(); if (!burning || !nudgeOptions().count) return;
-  const left = burning / nudgeFrom(G.table.total), secs = Math.ceil(burning / 1000), hot = secs <= 3, ink = hot ? '#ff502b' : GOLD;
+  const total = G.table.total, burning = myPokerTurn() ? Math.min(timeLeft(), total) : 0; if (!burning || !nudgeOptions().count) return;
+  const left = burning / total, secs = Math.ceil(burning / 1000), hot = secs <= 3, ink = hot ? '#ff502b' : GOLD;
   if (still()) time = 0.6;
-  const path = railPath(view), unit = view.unit([0, -3, FELT]), gap = 0.14, COUNT = 0.105;
+  const path = railPath(view), unit = view.unit([0, -3, FELT]), [a, b] = view.room.table, gap = a > b ? 0.14 : 0.13, COUNT = a > b ? 0.105 : 0.088;
   const tip = gap + (1 - 2 * gap) * left, end = 1 - gap, [x, y] = path(tip);
   const line = (from, to, wide, color, alpha) => {
     if (to <= from) return;
@@ -699,7 +699,8 @@ function paintFuse(g, view, time) {
     glow(g, x + unit * life * (back * 0.35 + odd * 0.4), y + unit * (0.45 * life * life - (up * 0.55 + 0.15) * life), r, r, '#ffe09a', 1 - life);
   }
   glow(g, x, y, unit * 0.11, unit * 0.09, '#fff0d0', 0.95);
-  paintBlazing(g, path(COUNT), slope(COUNT), unit, burning, nudgeFrom(G.table.total), time);
+  // Dans la salle en hauteur, le bord tourne trop vite pour que les secondes le suivent : elles restent droites.
+  paintBlazing(g, path(COUNT), a > b ? slope(COUNT) : [1, 0], unit, burning, total, time);
   g.restore();
 }
 
@@ -767,9 +768,9 @@ function paintBlazing(g, [x, y], [ax, ay], unit, burning, from, time) {
     px[at + 3] = 255 * red;
   }
   c.putImageData(out, 0, 0);
-  const high = clamp(unit * 0.74, 24, 72), run = Math.hypot(ax, Math.max(-0.3, Math.min(0.3, ay))) || 1, cell = FIRE_CELL * high;
+  const high = clamp(unit * 0.74, 24, 72), cell = FIRE_CELL * high;
   glow(g, x, y - high * 0.1, high * 1.3, high * 1.05, '#ff7a34', (0.26 + 0.16 * heat + 0.12 * swell + 0.04 * Math.sin(time * 9)) * birth);
-  g.save(); g.translate(x, y); g.transform(ax / run, Math.max(-0.3, Math.min(0.3, ay)) / run, 0, 1, 0, 0);
+  g.save(); g.translate(x, y); g.transform(ax, ay, 0, 1, 0, 0);
   g.drawImage(pic, -FIRE_W / 2 * cell, (FIRE_TOP - 0.62) * high, FIRE_W * cell, FIRE_H * cell);
   g.restore();
 }
@@ -782,12 +783,18 @@ function nudgeMenu() {
     pills.append(b);
   }
   const ask = el('div', 'desk-row'); ask.append(el('span', 'grow', tr('Me prévenir à')), pills);
-  box.append(el('div', 'menu-head', tr("Quand mon temps s'achève")), ask);
-  for (const [key, label, hint] of [['front', tr('Revenir à la table'), tr("Dans un autre onglet, son titre affiche les secondes : un navigateur ne laisse pas une page passer devant.")], ['count', tr('Allumer une mèche autour de la table'), tr('Avec les secondes qui restent')], ['shake', tr('Faire trembler la fenêtre'), tr('Comme pour un poke')]]) {
+  const choice = (key, label, hint) => {
     const row = el('label', 'desk-row'), text = el('span', 'grow'), input = el('input', 'switch');
     input.type = 'checkbox'; input.checked = nudgeOptions()[key]; input.setAttribute('role', 'switch'); input.onchange = () => set({ [key]: input.checked });
-    text.append(el('div', '', label)); if (hint) text.append(el('div', 'muted small', hint));
-    row.append(text, input); box.append(row);
-  }
+    text.append(el('div', '', label), el('div', 'muted small', hint));
+    row.append(text, input); return row;
+  };
+  box.append(
+    el('div', 'menu-head', tr('Pendant mon tour')), choice('count', tr('Allumer une mèche autour de la table'), tr('Avec les secondes qui restent')),
+    el('div', 'menu-head', tr("Quand mon temps s'achève")), ask,
+    choice('front', tr('Revenir à la table'), tr("Dans un autre onglet, son titre affiche les secondes : un navigateur ne laisse pas une page passer devant.")),
+    choice('sound', tr('Jouer un son'), tr('Celui de « À moi de jouer »')),
+    choice('shake', tr('Faire trembler la fenêtre'), tr('Comme pour un poke')),
+  );
   return box;
 }

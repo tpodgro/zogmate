@@ -731,7 +731,7 @@ function gameSetup(t, kind) {
     pills(tr('Temps pour jouer'), '', 'seconds', secs([15, 30, 60]));
     if (inCash()) return box;
     pills(tr('Partie'), tr`Les blindes montent toutes les ${s.level} minutes`, 'level', [[2, tr('Courte')], [4, tr('Normale')], [8, tr('Longue')]]);
-    if (G.felt && !t.seats.some((x) => x.paid)) {
+    if (G.felt) {
       const n = G.felt.house.rebuy;
       pills(tr('Recave'), n ? tr`On peut remettre sa mise, ou rejoindre la partie, pendant les ${n * s.level} premières minutes environ` : tr('Éliminé, on ne revient pas.'), '', [[0, tr('Non')], ...[2, 4, 6].map((v) => [v, tr`${v} niveaux`])], n, (rebuy) => act({ House: { ...G.felt.house, rebuy } }));
     }

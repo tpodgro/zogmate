@@ -265,6 +265,18 @@ impl Rail<'_> {
         let mix = |i: usize| a[i] + (b[i] - a[i]) * part;
         self.view.at([mix(0), mix(1), mix(2)])
     }
+
+    /// La direction du bord à cet endroit, à l'écran.
+    pub fn along(&self, k: f32) -> egui::Vec2 {
+        (self.at(k + 0.012) - self.at(k - 0.012)).normalized()
+    }
+}
+
+impl Room {
+    /// La table est plus large que profonde.
+    pub fn is_wide(&self) -> bool {
+        self.edge[0] > self.edge[1]
+    }
 }
 
 /// La salle posée dans la fenêtre.

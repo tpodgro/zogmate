@@ -839,6 +839,14 @@ impl App {
             }
             _ => {}
         }
+        // Le gérant a changé la mise : la mienne me revient.
+        let paid = |t: &Table| t.me.is_some_and(|i| t.seats[usize::from(i)].paid);
+        let restaked = new
+            && was_waiting
+            && table.stage == Stage::Waiting
+            && before.as_deref().is_some_and(paid)
+            && !paid(&table)
+            && !self.hosts(&table);
         let same = before.as_ref().filter(|b| b.id == table.id);
         let mut cues = same.map_or(vec![], |b| {
             cues::heard((b, &then), (&table, &self.play.felt))
@@ -869,6 +877,10 @@ impl App {
             self.call(sound, !cues.is_empty());
         }
         self.effects(&cues);
+        if restaked {
+            let text = tr("Poker : la mise a changé, tes Sparks te sont rendus.");
+            self.toast_to(text, false, Go::Game);
+        }
         self.drop_alerts(|(sound, who)| match sound {
             _ if who == recess::ALERT => false,
             Sound::GameNew => !waiting,
@@ -1739,35 +1751,42 @@ impl App {
             }
         }
         form::group(ui, tr("Réglages"), |ui| {
+            if locked && sparks::live() {
+                ui.add_space(12.0);
+                form::note(
+                    ui,
+                    tr(
+                        "Changer le mode, la mise ou les blindes rend ses Sparks à chacun : il faudra miser à nouveau.",
+                    ),
+                );
+            }
             if recent && sparks::live() {
-                ui.add_enabled_ui(!locked, |ui| {
-                    let modes = [(false, tr("Tournoi")), (true, tr("Cashgame"))];
-                    let modes = modes.map(|(on, l)| (on, l.to_string()));
-                    let mut cash = house.is_cash();
-                    let hint = if cash {
-                        tr("Chacun apporte ses Sparks et repart quand il veut avec ses jetons.")
-                    } else {
-                        tr("Mêmes jetons pour tous, le dernier en jeu emporte tout.")
+                let modes = [(false, tr("Tournoi")), (true, tr("Cashgame"))];
+                let modes = modes.map(|(on, l)| (on, l.to_string()));
+                let mut cash = house.is_cash();
+                let hint = if cash {
+                    tr("Chacun apporte ses Sparks et repart quand il veut avec ses jetons.")
+                } else {
+                    tr("Mêmes jetons pour tous, le dernier en jeu emporte tout.")
+                };
+                pills(ui, tr("Mode"), hint, &mut cash, &modes);
+                if cash != house.is_cash() {
+                    house = House {
+                        cash: u32::from(cash),
+                        ..House::default()
                     };
-                    pills(ui, tr("Mode"), hint, &mut cash, &modes);
-                    if cash != house.is_cash() {
-                        house = House {
-                            cash: u32::from(cash),
-                            ..House::default()
-                        };
-                    }
-                    if cash {
-                        let blinds = [1u32, 2, 5, 10, 25];
-                        let blinds = blinds.map(|n| (n, format!("{n} / {}", n * 2)));
-                        let (least, most) = house.caves();
-                        let hint = tf!(
-                            "On s'assoit avec {} à {} Sparks",
-                            poker::amount(least),
-                            poker::amount(most)
-                        );
-                        pills(ui, tr("Blindes"), &hint, &mut house.cash, &blinds);
-                    }
-                });
+                }
+                if cash {
+                    let blinds = [1u32, 2, 5, 10, 25];
+                    let blinds = blinds.map(|n| (n, format!("{n} / {}", n * 2)));
+                    let (least, most) = house.caves();
+                    let hint = tf!(
+                        "On s'assoit avec {} à {} Sparks",
+                        poker::amount(least),
+                        poker::amount(most)
+                    );
+                    pills(ui, tr("Blindes"), &hint, &mut house.cash, &blinds);
+                }
             }
             if sparks::live() && !house.is_cash() {
                 let free = |n: u32| {
@@ -1778,24 +1797,18 @@ impl App {
                     }
                 };
                 let stakes = [0u32, 10, 50, 200, 1000].map(|n| (n, free(n)));
-                let hint = if locked {
-                    tr("Des mises sont déjà déposées : elle ne change plus.")
-                } else {
-                    tr("En Sparks, par joueur. Le gagnant emporte tout.")
-                };
-                ui.add_enabled_ui(!locked, |ui| {
-                    pills(ui, tr("Mise"), hint, &mut new.stake, &stakes);
-                    ui.horizontal(|ui| {
-                        ui.label(tr("Ou le montant de ton choix"));
-                        ui.spacing_mut().interact_size = vec2(96.0, 32.0);
-                        let other = egui::DragValue::new(&mut new.stake)
-                            .range(0..=MAX_STAKE)
-                            .speed(0.0)
-                            .update_while_editing(false);
-                        ui.add(other);
-                    });
-                    ui.add_space(12.0);
+                let hint = tr("En Sparks, par joueur. Le gagnant emporte tout.");
+                pills(ui, tr("Mise"), hint, &mut new.stake, &stakes);
+                ui.horizontal(|ui| {
+                    ui.label(tr("Ou le montant de ton choix"));
+                    ui.spacing_mut().interact_size = vec2(96.0, 32.0);
+                    let other = egui::DragValue::new(&mut new.stake)
+                        .range(0..=MAX_STAKE)
+                        .speed(0.0)
+                        .update_while_editing(false);
+                    ui.add(other);
                 });
+                ui.add_space(12.0);
             }
             let times = [15u8, 30, 60].map(|n| (n, format!("{n} s")));
             pills(ui, tr("Temps pour jouer"), "", &mut new.seconds, &times);
@@ -1816,9 +1829,7 @@ impl App {
                         u32::from(n) * u32::from(new.level)
                     ),
                 };
-                ui.add_enabled_ui(!locked, |ui| {
-                    pills(ui, tr("Recave"), &hint, &mut house.rebuy, &rebuys);
-                });
+                pills(ui, tr("Recave"), &hint, &mut house.rebuy, &rebuys);
             }
         });
         if house != before {

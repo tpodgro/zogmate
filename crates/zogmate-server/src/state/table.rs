@@ -230,6 +230,23 @@ impl Game {
         before != self.stands.len()
     }
 
+    /// Quelqu'un a déjà misé, ou apporté des jetons.
+    fn staked(&self) -> bool {
+        self.chairs.iter().any(|c| c.paid) || self.books.values().any(|a| a.brought > 0)
+    }
+
+    /// Les mises changent avant le début : chacun reste assis, mais rien de ce qui est
+    /// déposé ne compte plus. Sous un nouveau nom, la table n'est plus celle où chacun
+    /// a misé : son application reprend sa mise au registre, comme s'il l'avait quittée.
+    fn unstake(&mut self) {
+        self.id = random_hex(32);
+        for c in &mut self.chairs {
+            (c.paid, c.entries, c.stack) = (false, 0, 0);
+        }
+        self.books.clear();
+        (self.hand, self.rolling) = (0, false);
+    }
+
     fn is_cash(&self) -> bool {
         self.house.is_cash() && matches!(self.setup, Setup::Poker(_))
     }
@@ -1268,11 +1285,11 @@ impl Server {
                 if g.is_cash() && setup.stake() > 0 {
                     return Err("un cashgame n'a pas de mise de départ".into());
                 }
-                if g.chairs.iter().any(|c| c.paid) && setup.stake() != g.setup.stake() {
-                    return Err("des mises sont déjà déposées".into());
-                }
                 if g.chairs.len() > setup.seats() {
                     return Err("il y a trop de joueurs pour ce jeu".into());
+                }
+                if g.staked() && setup.stake() != g.setup.stake() {
+                    g.unstake();
                 }
                 g.setup = setup;
                 if !g.setup.robots() {
@@ -1288,19 +1305,20 @@ impl Server {
                 if !host {
                     return Err(NOT_HOST.into());
                 }
-                let Setup::Poker(p) = &mut g.setup else {
+                if !matches!(g.setup, Setup::Poker(_)) {
                     return Err(NO_GAME.into());
-                };
-                if !matches!(g.play, Play::Waiting) {
+                }
+                if !g.waiting() {
                     return Err(STARTED.into());
                 }
                 house.sanitize();
-                let paid =
-                    g.chairs.iter().any(|c| c.paid) || g.books.values().any(|a| a.brought > 0);
-                if paid && house != g.house {
-                    return Err("des mises sont déjà déposées".into());
+                // Permettre ou non la recave ne change pas ce que chacun a misé.
+                if g.staked() && house.cash != g.house.cash {
+                    g.unstake();
                 }
-                if house.is_cash() {
+                if let Setup::Poker(p) = &mut g.setup
+                    && house.is_cash()
+                {
                     p.stake = 0;
                 }
                 g.house = house;
