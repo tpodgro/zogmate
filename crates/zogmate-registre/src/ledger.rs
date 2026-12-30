@@ -1279,7 +1279,7 @@ impl Ledger {
                     item: *item,
                     monthly: *monthly,
                     made: at,
-                    door: Door::Open,
+                    door: Door::Open.owned(by),
                     months: BTreeMap::new(),
                 };
                 self.creators.insert(crate::normalize_code(name), creator);
@@ -1290,7 +1290,7 @@ impl Ledger {
                 monthly,
             } => {
                 if let Some(creator) = self.creators.get_mut(name) {
-                    (creator.door, creator.monthly) = (*door, *monthly);
+                    (creator.door, creator.monthly) = (door.owned(&creator.by), *monthly);
                     self.changed.insert(creator.by.clone());
                 }
             }

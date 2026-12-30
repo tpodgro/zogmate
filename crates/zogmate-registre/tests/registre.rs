@@ -2342,7 +2342,8 @@ fn a_creator_code_closes_then_stops() {
     // Fermé : ceux déjà inscrits touchent leur gain au vocal suivant.
     l.set_creator("TOMAZKI", Door::Closed, 100, MONDAY).unwrap();
     talk(&mut l, &[("a", 1)], MONDAY + 3 * DAY, 12, false);
-    assert_eq!((balance(&mut l, "a"), balance(&mut l, "star")), (190, 150));
+    // Avec le bonus des quatre jours de la semaine.
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "star")), (220, 150));
 }
 
 #[test]
@@ -2379,8 +2380,10 @@ fn the_site_counts_a_visitor_once_a_day() {
         let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"));
         let listener = listener.unwrap();
         let at = listener.local_addr().unwrap();
+        let held = std::sync::Arc::downgrade(&service);
         (
             at,
+            held,
             runtime.spawn(zogmate_registre::http::serve(listener, service)),
         )
     };
@@ -2399,7 +2402,7 @@ fn the_site_counts_a_visitor_once_a_day() {
         assert!(answer.contains("Access-Control-Allow-Origin: *"));
         answer.split(' ').nth(1).unwrap().to_string()
     };
-    let (at, task) = start(l);
+    let (at, held, task) = start(l);
     for (to, browser) in [
         ("visit", "a"),
         ("visit", "a"),
@@ -2413,10 +2416,14 @@ fn the_site_counts_a_visitor_once_a_day() {
     assert_eq!(click(at, "TOMAZKI", "ailleurs", "a"), "400");
     task.abort();
     let _ = runtime.block_on(task);
+    // Une dernière connexion peut encore tenir le journal.
+    while held.strong_count() > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     // Les totaux survivent à un redémarrage, sans adresse ni navigateur.
     let written = std::fs::read_to_string(dir.0.join("clics.json")).unwrap();
     assert!(!written.contains("127.0.0.1"));
-    let (at, _task) = start(dir.ledger());
+    let (at, _held, _task) = start(dir.ledger());
     let (status, all) =
         zogmate_registre::http::order(at, "cle", &zogmate_registre::http::Admin::Creators).unwrap();
     let months = all[0]["months"].as_array().unwrap();

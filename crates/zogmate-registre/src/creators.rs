@@ -18,6 +18,16 @@ pub enum Door {
     Stopped,
 }
 
+impl Door {
+    /// Un code dont le créateur a effacé son compte ne prend plus personne.
+    pub(crate) fn owned(self, by: &str) -> Self {
+        match self {
+            Door::Open if by.is_empty() => Door::Closed,
+            door => door,
+        }
+    }
+}
+
 /// Comment l'application d'un nouveau a été installée. Elle le dit elle-même.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
