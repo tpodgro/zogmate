@@ -184,7 +184,7 @@ function paintSaid(g, w, x, y, h, v, within) {
   else paintTag(g, w, x, y, { Fold: tr('Se couche'), Check: tr('Parole'), Call: tr('Suit') }[h.last], 12.5, quiet, '#fff', 18, within);
 }
 // Ce qu'on écrit à la place des jetons de quelqu'un qui n'en a plus.
-const outText = (i) => (G.felt && G.felt.coming[i] > 0 ? tr('Prochain coup') : inCash() ? tr('Sans jetons') : tr('Éliminé'));
+const outText = (i) => (G.felt && G.felt.coming[i] > 0 ? tr('Prochain coup') : inCash() ? tr('Sans jetons') : G.felt && G.felt.entries[i] === 0 ? tr('Arrive') : tr('Éliminé'));
 const handOut = (h) => h.status === 'Folded' || h.status === 'Out';
 
 function paintTable(g, W, H, ratio, room, stamp) {
@@ -327,11 +327,18 @@ function renderPoker() {
 }
 function renderMoves(v, me, narrow) {
   const box = G.nodes.body.querySelector('.pk-moves'), h = me === null ? null : v.hands[me], mine = me !== null && v.turn === me;
+  const enters = me === null && !G.far && !!G.felt && G.felt.rebuy === 'Open';
   const [min, max] = v.raise, key = mine && !h.away ? `${v.number} ${v.board.length} ${v.call} ${min} ${narrow}` : '';
   if (key && G.raise.key === key && box.childElementCount) return;
   if (!key || G.raise.key !== key) G.raise = { key, to: min };
-  box.textContent = ''; box.className = 'pk-moves' + (narrow ? ' narrow' : ''); box.hidden = me === null;
-  if (me === null) return;
+  box.textContent = ''; box.className = 'pk-moves' + (narrow ? ' narrow' : ''); box.hidden = me === null && !enters;
+  if (me === null) {
+    // Un tournoi se rejoint en cours de route tant qu'on peut s'y recaver.
+    if (!enters) return;
+    if (stakeOf(G.table)) box.append(el('p', '', tr("Tu peux rejoindre la partie depuis l'application.")));
+    else { const b = el('button', 'primary', tr('Rejoindre la partie')); b.type = 'button'; b.onclick = () => act('Join'); box.append(b); }
+    return;
+  }
   const note = (text) => box.append(el('p', '', text));
   const button = (row, label, cls, what) => { const b = el('button', cls, label); b.type = 'button'; if (what) b.onclick = () => act({ Play: typeof what === 'function' ? what() : what }); row.append(b); return b; };
   const felt = G.felt || {};

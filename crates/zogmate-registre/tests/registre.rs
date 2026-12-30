@@ -1453,6 +1453,82 @@ fn a_refund_returns_every_rebuy() {
     assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (100, 100));
 }
 
+/// La partie de « a » et « b » a commencé ; « c » a de quoi miser.
+fn begun(dir: &Dir) -> Ledger {
+    let mut l = dir.ledger();
+    staked(&mut l, &["a", "b"]);
+    l.act("a", playing(2), MONDAY).unwrap();
+    open(&mut l, "c", MONDAY - 7 * DAY);
+    l.adjust("c", 100, "", MONDAY).unwrap();
+    l
+}
+
+#[test]
+fn a_late_player_joins_the_pot() {
+    let dir = Dir::new();
+    let mut l = begun(&dir);
+    // Redemander sa preuve ne mise pas deux fois.
+    for _ in 0..2 {
+        let state = l.act("c", stake(TABLE, 50), MONDAY + 60).unwrap();
+        assert_eq!(state.stake.unwrap().pot, 100);
+        assert_eq!(balance(&mut l, "c"), 50);
+    }
+    // Il ne se confirme pas lui-même.
+    l.act("c", playing(3), MONDAY + 61).unwrap();
+    assert_eq!(l.act("c", rebuy(2), MONDAY + 61), Err(Refusal::PotClosed));
+    // « b » s'en va avant qu'« a » ait vu « c » : la partie continue.
+    l.act("b", concede(), MONDAY + 62).unwrap();
+    assert_eq!(balance(&mut l, "a"), 50);
+    let pot = |s: State| s.stake.unwrap().pot;
+    assert_eq!(pot(l.act("a", playing(3), MONDAY + 63).unwrap()), 150);
+    // Relu au démarrage, il en fait toujours partie.
+    drop(l);
+    let mut l = dir.ledger();
+    l.act("a", concede(), MONDAY + 300).unwrap();
+    assert_eq!(fate(&mut l, "c", claim(), MONDAY + 301), Some(Fate::Won));
+    for (id, has) in [("a", 50), ("b", 50), ("c", 200)] {
+        assert_eq!(balance(&mut l, id), has, "{id}");
+    }
+}
+
+#[test]
+fn a_stranger_never_weighs_on_the_pot() {
+    // Personne ne l'a vu à la table : sa mise lui revient.
+    let dir = Dir::new();
+    let mut l = begun(&dir);
+    l.act("c", stake(TABLE, 50), MONDAY).unwrap();
+    for m in 1..=3 {
+        l.act("a", playing(2), MONDAY + m * 60).unwrap();
+        l.act("b", playing(2), MONDAY + m * 60).unwrap();
+    }
+    assert_eq!(balance(&mut l, "c"), 100);
+    // Il revient et réclame : le vainqueur n'attend pas.
+    let now = MONDAY + 200;
+    l.act("c", stake(TABLE, 50), now).unwrap();
+    l.act("c", claim(), now).unwrap();
+    l.act("b", concede(), now).unwrap();
+    assert_eq!(fate(&mut l, "a", claim(), now), Some(Fate::Won));
+    for (id, has) in [("a", 150), ("b", 50), ("c", 100)] {
+        assert_eq!(balance(&mut l, id), has, "{id}");
+    }
+}
+
+#[test]
+fn a_late_stake_comes_back_until_it_counts() {
+    let dir = Dir::new();
+    let mut l = begun(&dir);
+    l.act("c", stake(TABLE, 50), MONDAY).unwrap();
+    l.act("c", concede(), MONDAY + 1).unwrap();
+    assert_eq!(balance(&mut l, "c"), 100);
+    // Comptée, elle reste dans le pot, et qui a perdu ne revient pas avec la même.
+    l.act("c", stake(TABLE, 50), MONDAY + 2).unwrap();
+    l.act("a", playing(3), MONDAY + 3).unwrap();
+    l.act("c", concede(), MONDAY + 4).unwrap();
+    assert_eq!(balance(&mut l, "c"), 50);
+    let again = l.act("c", stake(TABLE, 50), MONDAY + 5);
+    assert_eq!(again, Err(Refusal::PotClosed));
+}
+
 fn bring(amount: u32, before: u32) -> Action {
     Action::Bring {
         table: TABLE.into(),
