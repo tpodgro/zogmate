@@ -2971,7 +2971,11 @@ impl eframe::App for App {
                 .filter_map(|f| f.path.clone())
                 .collect()
         });
-        if !dropped.is_empty() && self.view.is_some() && self.page == Page::Server {
+        if self.takes_picture() {
+            if let Some(path) = dropped.into_iter().next() {
+                self.drop_picture(path);
+            }
+        } else if !dropped.is_empty() && self.view.is_some() && self.page == Page::Server {
             self.send_files(dropped);
         }
 
@@ -5406,6 +5410,10 @@ impl App {
         }
         let p = pal();
         let (title, sub) = match &self.view {
+            _ if self.takes_picture() => (
+                tr("Dépose pour joindre la capture").to_string(),
+                tr("Une image, pour accompagner ton feedback").to_string(),
+            ),
             Some(v) if !v.may_at(v.tab, rights::UPLOAD) => (
                 tr("Envoi de fichiers désactivé").to_string(),
                 tr("Ton rôle ne permet pas d'envoyer de fichier ici").to_string(),

@@ -5790,6 +5790,7 @@ name = "zogmate-registre"
 version = "0.38.0"
 dependencies = [
  "anyhow",
+ "base64 0.23.1",
  "clap",
  "futures-util",
  "getrandom 0.4.4",

@@ -25,6 +25,8 @@ use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
 const URL: &str = "https://api.zogmate.com/sparks/v1";
 /// Une nouvelle par minute passée en vocal à plusieurs.
 const BEAT: Duration = Duration::from_secs(60);
+/// Au-delà, en octets, une demande a plus de temps pour partir.
+const HEAVY: usize = 16 * 1024;
 
 /// Clé du registre. Rien : les Sparks sont éteints dans cette version.
 fn registry() -> Option<&'static [u8]> {
@@ -52,12 +54,15 @@ fn url() -> String {
 /// La réponse à une demande, ou le code du refus.
 type Reply = (Action, Result<Answer, String>);
 
-fn post(agent: &ureq::Agent, request: &Request) -> Option<serde_json::Value> {
+fn post(agent: &ureq::Agent, at: &str, request: &Request) -> Option<serde_json::Value> {
     let body = serde_json::to_string(request).ok()?;
-    let sent = agent
-        .post(url())
-        .header("Content-Type", "application/json")
-        .send(body);
+    let mut post = agent.post(at).header("Content-Type", "application/json");
+    if body.len() > HEAVY {
+        // Une capture met du temps à partir sur une petite connexion.
+        let config = post.config().timeout_global(Some(Duration::from_secs(60)));
+        post = config.build();
+    }
+    let sent = post.send(body);
     let text = sent.ok()?.body_mut().read_to_string().ok()?;
     serde_json::from_str(&text).ok()
 }
@@ -65,12 +70,20 @@ fn post(agent: &ureq::Agent, request: &Request) -> Option<serde_json::Value> {
 fn ask(agent: &ureq::Agent, ahead: &mut i64, action: &Action) -> Result<Answer, String> {
     let lost = || "network".to_string();
     let (cert, key) = net::load_or_create_identity(&net::config_dir()).map_err(|_| lost())?;
+    let mut at = url();
+    if let Action::Feedback {
+        picture: Some(_), ..
+    } = action
+    {
+        // Seule cette adresse accepte une demande aussi lourde.
+        at = at.replace("/sparks/v1", "/sparks/feedback");
+    }
     let mut again = true;
     loop {
         let now = zogmate_registre::now();
         let time = now.saturating_add_signed(*ahead);
         let request = Request::sign(cert.as_ref(), key.secret_der(), time, action.clone());
-        let reply = post(agent, &request.map_err(|_| lost())?).ok_or_else(lost)?;
+        let reply = post(agent, &at, &request.map_err(|_| lost())?).ok_or_else(lost)?;
         let Some(error) = reply["error"].as_str() else {
             return serde_json::from_value(reply).map_err(|_| lost());
         };

@@ -210,6 +210,8 @@ impl App {
         self.extras.paste_down = down;
         if pressed && in_chat && self.focused {
             self.paste_clipboard();
+        } else if pressed && self.focused && self.takes_picture() {
+            self.paste_picture(false);
         }
     }
 

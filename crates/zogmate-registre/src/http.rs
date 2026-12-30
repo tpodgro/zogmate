@@ -1,6 +1,7 @@
 //! Le service HTTP, volontairement minuscule : une demande par connexion.
 //!
 //! * `POST /sparks/v1` : une demande signée, rend l'état du compte et son reçu.
+//! * `POST /sparks/feedback` : pareil, avec la place d'une capture d'écran.
 //! * `GET /sparks/flux` : WebSocket, prévient quand le compte change (voir `follow`).
 //! * `POST /sparks/serveurs` : un serveur allumé se signale (voir `census`).
 //! * `GET /sparks/cle` : clé publique du registre.
@@ -20,12 +21,18 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use zogmate_proto::sparks::Ticket;
 
 const MAX_HEAD: usize = 8 * 1024;
 const MAX_BODY: usize = 16 * 1024;
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(10);
+/// Une demande avec une capture : son adresse, son poids, le temps qu'elle peut
+/// prendre, et combien arrivent à la fois.
+const PICTURE_PATH: &str = "/sparks/feedback";
+const PICTURE_BODY: usize = 700 * 1024;
+const PICTURE_TIMEOUT: Duration = Duration::from_secs(45);
+const PICTURES_AT_ONCE: usize = 16;
 const MAX_CONNECTIONS: usize = 512;
 
 /// Par adresse : demandes par minute, et comptes ouverts par jour. Une bande
@@ -96,6 +103,8 @@ pub enum Admin {
     },
     /// Feedbacks qui en sont là.
     Feedbacks(Status),
+    /// La capture jointe à un feedback.
+    Picture(u32),
     /// Dit ce que devient un feedback, et verse ce qu'il rapporte.
     Judge {
         n: u32,
@@ -342,6 +351,7 @@ impl Service {
                 .make_gift(amount, uses, until, &note, now)
                 .map(|code| json!({ "code": code })),
             Admin::Feedbacks(status) => Ok(json!(ledger.feedbacks(status))),
+            Admin::Picture(n) => ledger.picture(n).map(|jpeg| json!({ "jpeg": jpeg })),
             Admin::Judge { n, status } => ledger.judge(n, status, now).map(|f| json!(f)),
             Admin::Limits => Ok(json!(ledger.limits())),
             Admin::SetLimits(limits) => ledger.set_limits(limits, now).map(|l| json!(l)),
@@ -356,7 +366,9 @@ impl Service {
 
     fn handle(&self, r: Incoming, peer: IpAddr) -> Response {
         let reply = match (r.method.as_str(), r.path.as_str()) {
-            ("POST", "/sparks/v1") => self.ask(&r.body, r.visitor(peer), crate::now()),
+            ("POST", "/sparks/v1" | PICTURE_PATH) => {
+                self.ask(&r.body, r.visitor(peer), crate::now())
+            }
             ("POST", "/sparks/serveurs") => self.count(&r.body, r.visitor(peer), crate::now()),
             ("GET", "/sparks/cle") => (200, json!({ "key": crate::hex(&self.seal.public()) })),
             ("POST", "/admin") if peer.is_loopback() && r.header("x-forwarded-for").is_none() => {
@@ -422,7 +434,49 @@ impl From<Reply> for Response {
     }
 }
 
-async fn read_request(stream: &mut TcpStream) -> std::io::Result<Result<Incoming, Reply>> {
+/// `pictures` : les places pour ce qui apporte une capture, là où on en accepte.
+async fn read_request(
+    stream: &mut TcpStream,
+    pictures: Option<&Semaphore>,
+) -> std::io::Result<Result<Incoming, Reply>> {
+    let (mut incoming, mut body) = match tokio::time::timeout(TIMEOUT, read_head(stream)).await?? {
+        Ok(read) => read,
+        Err(reply) => return Ok(Err(reply)),
+    };
+    let pictures = pictures.filter(|_| incoming.path == PICTURE_PATH);
+    let (most, time) = match pictures {
+        Some(_) => (PICTURE_BODY, PICTURE_TIMEOUT),
+        None => (MAX_BODY, TIMEOUT),
+    };
+    let length = match incoming.header("content-length").map(str::parse::<usize>) {
+        None => 0,
+        Some(Ok(n)) if n <= most => n,
+        _ => return Ok(Err(refuse(413, "too_big"))),
+    };
+    let rest = async {
+        let _slot = match pictures {
+            Some(slots) => slots.acquire().await.ok(),
+            None => None,
+        };
+        let mut chunk = [0u8; 4096];
+        while body.len() < length {
+            match stream.read(&mut chunk).await? {
+                0 => return Ok(false),
+                n => body.extend_from_slice(&chunk[..n]),
+            }
+        }
+        std::io::Result::Ok(true)
+    };
+    if !tokio::time::timeout(time, rest).await?? {
+        return Ok(Err(refuse(400, "bad_request")));
+    }
+    body.truncate(length);
+    incoming.body = body;
+    Ok(Ok(incoming))
+}
+
+/// L'en-tête d'une demande, et le début de son contenu, arrivé avec.
+async fn read_head(stream: &mut TcpStream) -> std::io::Result<Result<(Incoming, Vec<u8>), Reply>> {
     let mut data = Vec::new();
     let mut chunk = [0u8; 4096];
     let end = loop {
@@ -438,10 +492,10 @@ async fn read_request(stream: &mut TcpStream) -> std::io::Result<Result<Incoming
         }
     };
     let head = String::from_utf8_lossy(&data[..end]).into_owned();
-    let mut body = data.split_off(end + 4);
+    let body = data.split_off(end + 4);
     let mut lines = head.split("\r\n");
     let mut first = lines.next().unwrap_or("").split(' ');
-    let mut incoming = Incoming {
+    let incoming = Incoming {
         method: first.next().unwrap_or("").to_string(),
         path: first.next().unwrap_or("").to_string(),
         headers: lines
@@ -453,29 +507,16 @@ async fn read_request(stream: &mut TcpStream) -> std::io::Result<Result<Incoming
     if incoming.header("transfer-encoding").is_some() {
         return Ok(Err(refuse(411, "bad_request")));
     }
-    let length = match incoming.header("content-length").map(str::parse::<usize>) {
-        None => 0,
-        Some(Ok(n)) if n <= MAX_BODY => n,
-        _ => return Ok(Err(refuse(413, "too_big"))),
-    };
-    while body.len() < length {
-        match stream.read(&mut chunk).await? {
-            0 => return Ok(Err(refuse(400, "bad_request"))),
-            n => body.extend_from_slice(&chunk[..n]),
-        }
-    }
-    body.truncate(length);
-    incoming.body = body;
-    Ok(Ok(incoming))
+    Ok(Ok((incoming, body)))
 }
 
 pub async fn serve(listener: TcpListener, service: Arc<Service>) {
+    let pictures = Arc::new(Semaphore::new(PICTURES_AT_ONCE));
     each(listener, move |mut stream, peer, slot| {
-        let service = service.clone();
+        let (service, pictures) = (service.clone(), pictures.clone());
         async move {
-            let request = match tokio::time::timeout(TIMEOUT, read_request(&mut stream)).await {
-                Ok(Ok(request)) => request,
-                _ => return,
+            let Ok(request) = read_request(&mut stream, Some(&pictures)).await else {
+                return;
             };
             let response = match request {
                 Ok(r) if r.method == "GET" && r.path == follow::PATH => {
@@ -501,7 +542,7 @@ where
         let handle = handle.clone();
         async move {
             let whole = async {
-                let response = match read_request(&mut stream).await? {
+                let response = match read_request(&mut stream, None).await? {
                     Ok(request) => handle(request, peer).await,
                     Err(reply) => reply.into(),
                 };
@@ -519,7 +560,7 @@ where
     F: Fn(TcpStream, IpAddr, OwnedSemaphorePermit) -> A,
     A: Future<Output = ()> + Send + 'static,
 {
-    let slots = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
+    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     loop {
         let Ok(slot) = slots.clone().acquire_owned().await else {
             return;

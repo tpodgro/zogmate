@@ -145,6 +145,9 @@ pub enum Action {
         text: String,
         /// Version de l'application.
         version: String,
+        /// Une capture d'écran, voir `feedback::pack`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        picture: Option<String>,
     },
     /// Efface le compte et tout ce que le registre en sait.
     Erase,

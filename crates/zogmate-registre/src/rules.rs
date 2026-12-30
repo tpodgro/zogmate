@@ -105,6 +105,11 @@ pub const FEEDBACK_DONE: u32 = 100;
 pub const FEEDBACK_DAILY: usize = 5;
 pub const FEEDBACK_MIN: usize = 10;
 pub const FEEDBACK_MAX: usize = 1_500;
+/// Poids d'une capture jointe, en octets. Une fois signée et envoyée, elle doit
+/// tenir dans le mégaoctet que nginx accepte par défaut.
+pub const PICTURE_MAX: usize = 500_000;
+/// Captures gardées, tous feedbacks confondus : les plus anciennes s'effacent.
+pub const PICTURES_KEPT: usize = 200;
 
 /// De quoi parle un feedback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
