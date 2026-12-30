@@ -402,7 +402,8 @@ complémentaires* puis *Exécuter quand même*.
   mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
-  codes cadeaux, corrige un compte, lit les feedbacks et garde l'historique de ce que
+  codes cadeaux, corrige un compte, lit les feedbacks, classe qui en envoie
+  d'utiles, et garde l'historique de ce que
   l'administrateur a fait (`deploy/install-admin.sh`). Il s'installe comme une app depuis le
   navigateur, avec sa propre icône.
 - **Codes créateur** : un créateur partage son code, ou son lien `zogmate.com/?code=NOM`. Qui

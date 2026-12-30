@@ -226,6 +226,7 @@ fn feedbacks_are_read_and_judged() {
     let signed = s.enter();
     let (_, new) = s.order(&signed, r#"{"feedbacks":"new"}"#);
     assert!(new.contains("Un thème violet") && new.contains(r#""counts":{"new":1}"#));
+    assert!(new.contains(r#""top":[{"#) && new.contains(r#""sent":1"#));
     // La capture ne voyage que si on la demande.
     assert!(new.contains(r#""picture":true"#) && !new.contains("/9j/"));
     assert_eq!(s.order(SAME, r#"{"picture":1}"#).0, 401);

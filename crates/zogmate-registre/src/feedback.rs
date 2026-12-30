@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 /// Feedbacks rendus à chaque personne, et montrés à l'administrateur par état.
 const MINE: usize = 10;
 const SHOWN: usize = 200;
+/// Personnes dans le classement.
+const TOP: usize = 10;
 /// Longueur de l'extrait rendu à son auteur : l'état voyage chaque minute.
 const EXCERPT: usize = 120;
 
@@ -59,12 +61,27 @@ pub struct Mine {
     pub gains: Vec<(u64, u32)>,
 }
 
+/// Ce qu'une personne a apporté, tous ses feedbacks confondus.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Contributor {
+    pub id: String,
+    pub tag: String,
+    pub sent: usize,
+    /// Retenus, traités compris.
+    pub kept: usize,
+    pub done: usize,
+    /// Sparks versés pour ses feedbacks.
+    pub paid: u32,
+}
+
 /// Une page de feedbacks, et combien il y en a dans chaque état.
 #[derive(Debug, Serialize)]
 pub struct Feedbacks {
     pub counts: BTreeMap<Status, usize>,
     /// Du plus récent au plus ancien.
     pub list: Vec<Sheet>,
+    /// Qui aide le plus, quel que soit l'état demandé.
+    pub top: Vec<Contributor>,
 }
 
 #[derive(Default)]
@@ -168,6 +185,35 @@ impl Board {
         Feedbacks {
             counts,
             list: list.take(SHOWN).cloned().collect(),
+            top: self.top(),
         }
+    }
+
+    /// D'abord les feedbacks retenus, puis traités : en envoyer beaucoup ne suffit
+    /// pas à monter. À égalité, le nombre d'envois, puis le premier arrivé.
+    fn top(&self) -> Vec<Contributor> {
+        let mut people: Vec<Contributor> = vec![];
+        let mut places = BTreeMap::new();
+        for sheet in self.all.values() {
+            let place = *places.entry(&sheet.id).or_insert_with(|| {
+                people.push(Contributor {
+                    id: sheet.id.clone(),
+                    tag: sheet.tag.clone(),
+                    sent: 0,
+                    kept: 0,
+                    done: 0,
+                    paid: 0,
+                });
+                people.len() - 1
+            });
+            let person = &mut people[place];
+            person.sent += 1;
+            person.kept += usize::from(matches!(sheet.status, Status::Accepted | Status::Done));
+            person.done += usize::from(sheet.status == Status::Done);
+            person.paid += sheet.paid;
+        }
+        people.sort_by_key(|p| std::cmp::Reverse((p.kept, p.done, p.sent)));
+        people.truncate(TOP);
+        people
     }
 }

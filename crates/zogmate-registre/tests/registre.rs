@@ -9,8 +9,8 @@ use zogmate_registre::ledger::{Gain, Ledger, Refusal, Reward, State};
 use zogmate_registre::moves::What;
 use zogmate_registre::pots::Fate;
 use zogmate_registre::rules::{
-    self, Catalogue, DAY, FEEDBACK_MAX, First, PICTURE_MAX, PICTURES_KEPT, Prize, Quest,
-    SEND_AT_ONCE_BEFORE, SendLimits, Status, Tier, Topic, Weekly,
+    self, Catalogue, DAY, FEEDBACK_DAILY, FEEDBACK_MAX, First, PICTURE_MAX, PICTURES_KEPT, Prize,
+    Quest, SEND_AT_ONCE_BEFORE, SendLimits, Status, Tier, Topic, Weekly,
 };
 use zogmate_registre::signed::{Action, Request, Seal};
 
@@ -1868,16 +1868,60 @@ fn feedbacks_are_limited_and_never_counted_twice() {
     for bad in ["", "   court   ", "avec un \u{7} caractère", &long] {
         assert_eq!(l.act("a", feedback(bad), MONDAY), Err(Refusal::BadRequest));
     }
-    for i in 0..5 {
+    for i in 0..FEEDBACK_DAILY {
         l.act("a", feedback(&format!("Mon idée n° {i}")), MONDAY)
             .unwrap();
     }
     // Le même, renvoyé faute de réponse.
     let state = l.act("a", feedback("Mon idée n° 0"), MONDAY).unwrap();
-    assert_eq!(state.feedbacks.unwrap().len(), 5);
+    assert_eq!(state.feedbacks.unwrap().len(), 10);
+    assert_eq!(l.feedbacks(Status::New).list.len(), FEEDBACK_DAILY);
     let more = l.act("a", feedback("Une de trop"), MONDAY);
     assert_eq!(more, Err(Refusal::FeedbackEnough));
     l.act("a", feedback("Une de trop"), MONDAY + DAY).unwrap();
+}
+
+#[test]
+fn the_top_ranks_useful_feedbacks_before_many() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    assert!(l.feedbacks(Status::New).top.is_empty());
+    for id in ["a", "b", "c"] {
+        open(&mut l, id, MONDAY);
+    }
+    // 1 à 3 : a. 4 et 5 : b. 6 : c.
+    for (id, n) in [("a", 3), ("b", 2), ("c", 1)] {
+        for i in 0..n {
+            l.act(id, feedback(&format!("Mon idée n° {i}")), MONDAY)
+                .unwrap();
+        }
+    }
+    l.judge(1, Status::Ignored, MONDAY).unwrap();
+    l.judge(4, Status::Accepted, MONDAY).unwrap();
+    l.judge(6, Status::Done, MONDAY).unwrap();
+    // Le même classement sur chaque onglet.
+    for status in [Status::New, Status::Done] {
+        let top = l.feedbacks(status).top;
+        let seen: Vec<_> = top
+            .iter()
+            .map(|p| (p.id.as_str(), p.sent, p.kept, p.done, p.paid))
+            .collect();
+        assert_eq!(
+            seen,
+            [("c", 1, 1, 1, 150), ("b", 2, 1, 0, 50), ("a", 3, 0, 0, 0)]
+        );
+    }
+    // Qui efface son compte quitte le classement.
+    l.act("c", Action::Erase, MONDAY).unwrap();
+    let top = l.feedbacks(Status::New).top;
+    assert_eq!((top.len(), top[0].id.as_str()), (2, "b"));
+    // Dix personnes au plus.
+    for i in 0..12 {
+        let id = format!("d{i}");
+        open(&mut l, &id, MONDAY);
+        l.act(&id, feedback("Une idée de plus"), MONDAY).unwrap();
+    }
+    assert_eq!(l.feedbacks(Status::New).top.len(), 10);
 }
 
 #[test]

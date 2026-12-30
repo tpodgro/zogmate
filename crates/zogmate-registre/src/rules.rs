@@ -113,7 +113,7 @@ pub fn send_from(opened: u64) -> u64 {
 pub const FEEDBACK_ACCEPTED: u32 = 50;
 pub const FEEDBACK_DONE: u32 = 100;
 /// Feedbacks qu'une personne peut envoyer en un jour, et leur longueur.
-pub const FEEDBACK_DAILY: usize = 5;
+pub const FEEDBACK_DAILY: usize = 20;
 pub const FEEDBACK_MIN: usize = 10;
 pub const FEEDBACK_MAX: usize = 1_500;
 /// Poids d'une capture jointe, en octets. Une fois signée et envoyée, elle doit
