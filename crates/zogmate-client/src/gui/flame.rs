@@ -2761,10 +2761,22 @@ mod tests {
     #[test]
     fn a_gem_is_cut_to_the_shape_of_its_flame() {
         use zogmate_proto::skin::{MATTER, SLOTS, count, name};
-        let ruby = (1..=count(MATTER)).find(|n| name(MATTER, *n) == Some("Rubis"));
-        let mut skin = [0; SLOTS.len()];
-        skin[MATTER] = ruby.unwrap();
-        for shape in 1..=zogmate_proto::SHAPES {
+        let gems = [
+            "Rubis",
+            "Diamant",
+            "Saphir",
+            "Émeraude",
+            "Topaze",
+            "Améthyste",
+        ]
+        .map(|gem| {
+            let item = (1..=count(MATTER)).find(|n| name(MATTER, *n) == Some(gem));
+            let mut skin = [0; SLOTS.len()];
+            skin[MATTER] = item.unwrap();
+            skin
+        });
+        let shapes = 1..=zogmate_proto::SHAPES;
+        for (shape, skin) in shapes.flat_map(|s| gems.map(|skin| (s, skin))) {
             let form = Form::new("abc", shape).dressed(&skin);
             assert_eq!(skin::gem(form.skin), 1);
             let now = Now::default();
