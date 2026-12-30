@@ -749,17 +749,30 @@ impl App {
         self.unsaved = Some(Instant::now());
     }
 
+    /// Retient le volume que cette personne a maintenant.
+    pub(super) fn note_volume(&mut self, id: ClientId, identity: &str) {
+        self.keep_volume(VolumeNote {
+            identity: identity.to_string(),
+            volume: self.controls.user_volume(id),
+            muted: self.controls.muted_volume(id),
+        });
+    }
+
+    fn keep_volume(&mut self, note: VolumeNote) {
+        self.remember_volume(&note.identity, note.volume, false);
+        let muted = &mut self.settings.muted_volumes;
+        match note.muted.filter(|_| !note.identity.is_empty()) {
+            Some(before) => muted.insert(note.identity, before),
+            None => muted.remove(&note.identity),
+        };
+    }
+
     /// Retient le volume réglé dans un menu ou une carte, et l'écrit sur le
     /// disque une fois le curseur relâché.
     pub(super) fn volumes_tick(&mut self, ctx: &egui::Context) {
         let note = ctx.data_mut(|d| d.remove_temp::<VolumeNote>(volume_note()));
         if let Some(note) = note {
-            self.remember_volume(&note.identity, note.volume, false);
-            let muted = &mut self.settings.muted_volumes;
-            match note.muted.filter(|_| !note.identity.is_empty()) {
-                Some(before) => muted.insert(note.identity, before),
-                None => muted.remove(&note.identity),
-            };
+            self.keep_volume(note);
         }
         if let Some(at) = self.unsaved {
             if at.elapsed() > Duration::from_millis(700) {

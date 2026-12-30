@@ -346,6 +346,10 @@ complémentaires* puis *Exécuter quand même*.
   son rôle. [Écrire son premier bot](bots/README.md).
 - **Déplacer quelqu'un** : un modérateur le fait glisser sur un canal ; se glisser
   soi-même revient à changer de canal.
+- **Agir sur plusieurs personnes** : Maj + clic les sélectionne au lieu d'ouvrir leur
+  profil. Fais ensuite glisser le groupe sur un canal, ou passe par la barre sous les
+  canaux ou un clic droit pour les déplacer, les rendre muettes, changer leur rôle, les
+  expulser ou les bannir d'un seul coup. Échap annule la sélection.
 - **Qui a fait quoi** : le tchat du canal dit qui a déplacé, expulsé, banni ou rendu
   muet quelqu'un. Celui qu'on déplace voit qui l'a fait, d'où il vient et où il est.
 

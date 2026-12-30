@@ -12,8 +12,8 @@ use super::theme::{self, INK, ORANGE, bold_font, mix};
 use super::tools::Art;
 use super::tour::{self, Spot};
 use super::{
-    Action, App, ChatTab, ServerView, Settings, form, icons, journey, look, pace, profile, stand,
-    user_menu,
+    Action, App, ChatTab, ServerView, Settings, form, icons, journey, look, pace, pick, profile,
+    stand, user_menu,
 };
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, epaint::Vertex, pos2, vec2};
 use fast_image_resize as fir;
@@ -2093,7 +2093,11 @@ impl App {
                 let tip = tr("Te retourner");
                 r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
                 let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-                if r.on_hover_text(tip).clicked() {
+                let r = r.on_hover_text(tip);
+                if v.my().is_some_and(|me| pick::clicked(&r, v, me, actions)) {
+                    continue;
+                }
+                if r.clicked() {
                     lobby.facing = !lobby.facing;
                     ctx.request_repaint();
                 }
@@ -2106,7 +2110,9 @@ impl App {
                 egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &c.nickname)
             });
             let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
-            if r.double_clicked() {
+            if pick::clicked(&r, v, c, actions) {
+                // Choisie, ou retirée du groupe.
+            } else if r.double_clicked() {
                 actions.push(Action::OpenDm(id));
             } else if r.clicked() {
                 actions.push(Action::Card(profile::Card {
@@ -2151,6 +2157,10 @@ impl App {
                 t,
                 show,
             );
+            if v.picked.contains(&id) {
+                let up = vec2(size * 0.42, -size * 0.8);
+                pick::badge(&painter, foot + up, 11.0);
+            }
             let said = p.speech(&painter, area, foot, size);
             let speaks = said.is_some();
             moving |= speaks;
@@ -2453,7 +2463,10 @@ impl App {
                 t,
                 1.0,
             );
-            if r.clicked() {
+            if v.picked.contains(&c.id) {
+                pick::badge(ui.painter(), center + vec2(19.0, -17.0), 9.0);
+            }
+            if !pick::clicked(&r, v, c, actions) && r.clicked() {
                 actions.push(Action::Card(profile::Card {
                     identity: c.identity.clone(),
                     name: c.nickname.clone(),
