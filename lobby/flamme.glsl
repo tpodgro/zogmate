@@ -8,7 +8,7 @@ uniform vec4 u_body;      // demi-axes x, y, z, et hauteur du centre
 uniform vec3 u_color, u_sky, u_fire; // u_fire : vers le feu
 uniform vec4 u_power;     // jour, chaleur du feu, lumière propre, opacité
 uniform vec4 u_ends, u_foot; // matière : couleur des pointes, puis du pied, et leur force
-uniform vec3 u_cut;       // pierre taillée : sinus et cosinus de son tour, et 1 si elle l'est
+uniform vec3 u_cut;       // sinus et cosinus de son tour, puis sa matière : 1 rubis, 2 glace, 3 nacre, 4 or
 uniform float u_pixel, u_floor;
 varying vec2 v_at;
 
@@ -73,6 +73,14 @@ vec4 facet(vec3 p, vec3 n, out float edge) {
   float a = sin(turn), k = cos(turn);
   return vec4(normalize(vec3(a * u_cut.y + k * u_cut.x, up, k * u_cut.y - a * u_cut.x)), grain(id + 4.6));
 }
+// Un bruit doux, dans tout le volume : ce qu'il dessine tourne avec la flamme.
+float cloud(vec3 p) {
+  vec3 c = floor(p), f = fract(p), s = f * f * (3.0 - 2.0 * f);
+  vec2 a = c.xy + c.z * vec2(37.0, 17.0), b = a + vec2(37.0, 17.0);
+  vec4 low = vec4(grain(a), grain(a + vec2(1.0, 0.0)), grain(a + vec2(0.0, 1.0)), grain(a + 1.0)), up = vec4(grain(b), grain(b + vec2(1.0, 0.0)), grain(b + vec2(0.0, 1.0)), grain(b + 1.0));
+  vec4 m = mix(low, up, s.z);
+  return mix(mix(m.x, m.y, s.x), mix(m.z, m.w, s.x), s.y);
+}
 vec4 flame() {
   vec2 at = v_at;
   float z = 1.5, d = 1.0, near = 9.0;
@@ -91,7 +99,26 @@ vec4 flame() {
   float tip = smoothstep(-0.15, 1.32, p.y), sole = 1.0 - smoothstep(-0.85, -0.02, p.y);
   vec3 paint = mix(mix(u_color, u_ends.rgb, u_ends.a * tip), u_foot.rgb, u_foot.a * sole);
   float spark = 0.0, seam = 0.0;
-  if (u_cut.z > 0.5) {
+  // Le même point, sur la flamme vue de face.
+  vec3 own_at = vec3(p.x * u_cut.y - p.z * u_cut.x, p.y, p.x * u_cut.x + p.z * u_cut.y);
+  if (u_cut.z > 3.5) {
+    // De l'or poli : l'horizon et le ciel s'y reflètent en bandes, à peine martelées.
+    vec3 m = normalize(n + 0.10 * (vec3(cloud(own_at * 5.0), cloud(own_at * 5.0 + 9.0), cloud(own_at * 5.0 + 21.0)) - 0.5));
+    float band = m.y * 0.85 + m.x * -0.25 + 0.1, sky = smoothstep(0.0, 0.30, band) * (1.0 - smoothstep(0.30, 0.75, band)), under = smoothstep(-0.75, -0.45, band) * (1.0 - smoothstep(-0.30, -0.02, band));
+    paint = mix(paint, vec3(1.0, 0.96, 0.74), 0.62 * sky);
+    paint = mix(paint, vec3(0.50, 0.25, 0.03), 0.30 * (1.0 - smoothstep(-0.14, 0.12, band)) * smoothstep(-0.50, -0.14, band));
+    paint = mix(paint, vec3(1.0, 0.80, 0.36), 0.40 * under);
+  } else if (u_cut.z > 2.5) {
+    // De la nacre : des reflets roses, verts et bleus qui glissent avec l'angle, en couches fines.
+    float flow = cloud(own_at * 1.3 + 4.0) + 0.25 * cloud(own_at * 3.1 + 11.0), turn = 0.85 * flow + 0.75 * (1.0 - n.z) + 0.30 * n.y + 0.22 * own_at.y;
+    vec3 rainbow = 0.5 + 0.5 * cos(6.2831853 * (turn + vec3(0.0, 0.36, 0.68)));
+    float layer = 0.5 + 0.5 * sin(26.0 * (flow + 0.35 * own_at.y));
+    float veil = 0.14 + 0.36 * pow(1.0 - clamp(n.z, 0.0, 1.0), 1.3);
+    paint = mix(paint, mix(vec3(0.80, 0.80, 0.86), vec3(1.0, 0.98, 1.0), rainbow), veil * 1.5) * (1.0 - 0.035 * layer);
+    paint = mix(paint, paint * mix(vec3(0.88, 0.92, 0.98), vec3(1.05, 0.97, 1.02), rainbow), 0.7);
+    spark = 0.5 * pow(max(dot(n, normalize(vec3(-0.42, 0.62, 0.66))), 0.0), 24.0);
+  } else if (u_cut.z > 0.5) {
+    bool ice = u_cut.z > 1.5;
     float edge;
     vec4 cut = facet(p, n, edge);
     // L'arête se fond sur un point d'écran : pas d'escalier.
@@ -101,12 +128,19 @@ vec4 flame() {
     // derrière le visage.
     float ahead = p.x * u_cut.x + p.z * u_cut.y, calm = smoothstep(0.45, 0.85, ahead) * (1.0 - smoothstep(0.25, 0.55, p.y));
     float tone = mix(cut.w, 0.35 + 0.3 * cut.w, 0.75 * calm), glare = max(dot(cut.xyz, normalize(vec3(-0.42, 0.62, 0.66))), 0.0);
-    vec3 cutted = paint * mix(vec3(0.46, 0.04, 0.16), vec3(1.12), smoothstep(0.0, 0.7, tone));
-    cutted = mix(cutted, vec3(1.0, 0.36, 0.49), 0.8 * smoothstep(0.72, 0.86, tone));
-    cutted = mix(cutted, vec3(1.0, 0.76, 0.81), 0.7 * smoothstep(0.92, 0.97, tone) + 0.4 * pow(glare, 14.0) * (1.0 - calm));
+    vec3 cutted = paint * mix(ice ? vec3(0.50, 0.74, 0.92) : vec3(0.46, 0.04, 0.16), vec3(1.12), smoothstep(0.0, 0.7, tone));
+    cutted = mix(cutted, ice ? vec3(0.80, 0.93, 1.0) : vec3(1.0, 0.36, 0.49), 0.8 * smoothstep(0.72, 0.86, tone));
+    cutted = mix(cutted, ice ? vec3(0.97, 0.99, 1.0) : vec3(1.0, 0.76, 0.81), 0.7 * smoothstep(0.92, 0.97, tone) + 0.4 * pow(glare, 14.0) * (1.0 - calm));
     paint = mix(paint, cutted, inside);
     seam = (1.0 - smoothstep(0.0, 0.004 + u_pixel, edge)) * min(1.0, 0.006 / u_pixel);
     spark = pow(glare, 40.0) * inside;
+    if (ice) {
+      // Le givre : une poudre blanche qui gagne les arêtes, les pointes et le pied.
+      float dust = cloud(own_at * 7.0) * 0.6 + cloud(own_at * 17.0) * 0.4, rim = 1.0 - smoothstep(0.0, 0.07, edge);
+      float frost = smoothstep(0.50, 0.85, dust + 0.30 * rim + 0.28 * smoothstep(0.45, 1.2, p.y) + 0.14 * sole) * (1.0 - 0.7 * calm);
+      paint = mix(paint, vec3(0.95, 0.985, 1.0), 0.75 * frost);
+      spark += 0.7 * smoothstep(0.985, 1.0, grain(floor(vec2(atan(own_at.x, own_at.z) * 26.0, own_at.y * 26.0)))) * frost;
+    }
   }
   vec3 base = pow(paint, vec3(2.2)), deep = base * base * 0.55 + base * 0.25, tint = mix(vec3(1.0), pow(u_sky, vec3(2.2)), 0.35);
   // Matière : un volume translucide, plus clair là où il est mince.
@@ -133,7 +167,7 @@ vec4 flame() {
   float fres = pow(1.0 - clamp(n.z, 0.0, 1.0), 3.0);
   col += vec3(0.95, 0.97, 1.0) * (pow(max(dot(n, half_), 0.0), 70.0) * 0.34 * shade + fres * 0.13 * up) * (0.45 + 0.75 * day);
   col += mix(base, hot, 0.5 * high) * own * (0.22 + 0.34 * high);
-  col += vec3(1.0, 0.72, 0.78) * (spark * 0.5 + seam * 0.14 * up) * (0.5 + 0.6 * day);
+  col += (u_cut.z > 1.5 ? vec3(0.92, 0.97, 1.0) : vec3(1.0, 0.72, 0.78)) * (spark * 0.5 + seam * 0.14 * up) * (0.5 + 0.6 * day);
   // Les fortes lumières se tassent sans blanchir : la couleur reste la sienne.
   float most = max(col.r, max(col.g, col.b)), soft = most < 0.7 ? most : 0.7 + 0.3 * (1.0 - exp(-(most - 0.7) / 0.3));
   col *= soft / max(most, 1e-3);
