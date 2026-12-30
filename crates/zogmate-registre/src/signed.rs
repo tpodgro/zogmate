@@ -30,6 +30,8 @@ pub enum Action {
     Open,
     /// Demande à être prévenu quand mon compte change (voir `follow`).
     Follow,
+    /// Demande l'historique de mes Sparks.
+    History,
     /// Nouvelle envoyée chaque minute passée en vocal à plusieurs.
     Beat {
         /// Salon, sous forme d'empreinte : il ne sert qu'à voir que deux

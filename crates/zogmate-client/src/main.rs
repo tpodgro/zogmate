@@ -100,6 +100,8 @@ mod memory;
 mod mentions;
 #[path = "gui/motion.rs"]
 mod motion;
+#[path = "gui/moves.rs"]
+mod moves;
 #[path = "gui/murmur.rs"]
 mod murmur;
 #[path = "gui/overlay.rs"]
@@ -3034,6 +3036,7 @@ impl eframe::App for App {
         self.ui_finder(ctx);
         self.ui_dialog(ctx);
         self.ui_giving(ctx);
+        self.ui_history(ctx);
         self.ui_game_choice(ctx);
         self.ui_share_picker(ctx);
         self.ui_clips(ctx);
