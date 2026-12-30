@@ -30,6 +30,32 @@ sans avertissement SmartScreen. L'inscription est gratuite pour un particulier.
    - **Submission options** : la justification de `runFullTrust` (plus bas).
 7. Envoyer. La certification prend en général quelques jours ouvrés.
 
+## Envoi automatique
+
+`.github/workflows/store.yml` regarde toutes les heures, et après chaque
+« Release », si une version plus récente que celle du Store est sortie. Dès que
+Microsoft n'en vérifie plus aucune, il envoie `Zogmate-Store.msix` avec les fiches
+ci-dessous, telles qu'elles sont dans l'étiquette de la version. Les captures, le
+prix et la classification par âge ne changent pas. Un brouillon ouvert à la main
+dans Partner Center n'est jamais effacé : tant qu'il existe, rien ne part.
+
+À régler une seule fois :
+
+1. Partner Center, « Account settings », « Tenants » : associer ou créer un
+   annuaire Microsoft Entra.
+2. « User management », « Microsoft Entra applications » : créer une application
+   avec le rôle **Manager (Windows)**, puis « Add new key ». La clé ne s'affiche
+   qu'une fois.
+3. Dans les secrets GitHub Actions du dépôt : `STORE_TENANT_ID`,
+   `STORE_CLIENT_ID` et `STORE_CLIENT_SECRET`.
+4. Onglet Actions, « Envoi au Store », « Run workflow », en gardant l'essai
+   coché : il dit ce qui serait envoyé, sans rien envoyer.
+5. Si c'est bon, créer la variable GitHub Actions `STORE_AUTO` avec la valeur
+   `oui`. La supprimer arrête les envois.
+
+La clé expire au bout de deux ans au plus : il faut alors en créer une autre.
+`python3 tools/store-essai.py` essaie l'envoi contre un faux Store.
+
 ## Ce qui diffère de la version installée par le site
 
 - Le paquet contient l'application seule. L'hébergement d'un serveur se fait

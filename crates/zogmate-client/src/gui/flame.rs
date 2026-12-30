@@ -5,15 +5,18 @@
 //! large. Une flamme tient dans un cadre de 360 sur 380 qui commence en (20, 0),
 //! et ses mèches en débordent quand elle parle fort.
 
-use super::skin::{self, Drawn, Eyes, Hold, Side, Skin, When};
+use super::carved;
+use super::hide::{Hide, Hull, Ink, Line, dense, halves};
+use super::skin::{self, Axis, Drawn, Eyes, Hold, Piece, Seen, Side, Skin, When};
 use super::theme::{INK, mix};
 use super::tools::Art;
 use eframe::egui::{self, Color32, Pos2, Vec2, epaint::Mesh, pos2, vec2};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
+use std::sync::{Arc, LazyLock, Mutex};
 
 pub const BASE: f32 = 368.0;
-const CX: f32 = 199.0;
+pub const CX: f32 = 199.0;
 
 fn lerp(a: f32, b: f32, k: f32) -> f32 {
     a + (b - a) * k
@@ -1147,7 +1150,8 @@ pub struct Volume {
     /// leur force.
     pub color: Color32,
     pub ends: [[f32; 4]; 2],
-    /// Pierre taillée : sinus et cosinus de son tour, et 1 si elle l'est.
+    /// Matière que la carte graphique taille ou fait luire : sinus et cosinus de son tour,
+    /// puis laquelle (voir `skin::gem`).
     pub cut: [f32; 3],
 }
 
@@ -1165,18 +1169,56 @@ pub fn turned_by(angle: f32) -> (bool, f32) {
 }
 
 /// Rayon du corps, dans le repère du contour.
-const BODY: f32 = 143.0;
+pub const BODY: f32 = 143.0;
 
 /// De combien la tête tourne vers ce qu'elle regarde.
 fn turned(gaze: Gaze) -> (f32, f32) {
     (gaze.x * 0.24, gaze.y * 0.16)
 }
 
+/// Un objet épais ne devient jamais une ligne : de profil, il se retourne d'un geste.
+fn flipped(cos: f32, least: f32) -> f32 {
+    let k = cl(cos.abs() / 0.1);
+    let wide = cos.abs().max(least) * (0.6 + 0.4 * k * k * (3.0 - 2.0 * k));
+    if cos < 0.0 { -wide } else { wide }
+}
+
+/// Un trait garde son épaisseur jusqu'à son bout : une forme et ses points, avec la leur.
+type Deep<'a> = &'a dyn Fn(f32, Pos2) -> f32;
+
+/// Les peaux déjà mesurées : une silhouette garde la sienne.
+fn hull(form: &Form) -> Arc<Hull> {
+    static KNOWN: LazyLock<Mutex<HashMap<Vec<u32>, Arc<Hull>>>> = LazyLock::new(Default::default);
+    let locks = form.locks.iter().flatten().map(|v| v.to_bits());
+    let own = [form.wide.to_bits(), u32::from(form.mirror)];
+    let key: Vec<u32> = own.into_iter().chain(locks).collect();
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if known.len() > 300 {
+        known.clear();
+    }
+    let new = || {
+        let flame = Flame {
+            form,
+            now: Now::default(),
+            mood: Mood::Calm,
+            color: Color32::WHITE,
+            gaze: Gaze::default(),
+            back: false,
+            spin: 0.0,
+            light: None,
+        };
+        let roof = grow(form, flame.now).1.roof;
+        let level = (roof + (BASE - roof) * 0.4917 - 292.0) / BODY;
+        Arc::new(Hull::new(&flame.volume(Pos2::ZERO, 400.0), level))
+    };
+    known.entry(key).or_insert_with(new).clone()
+}
+
 /// Sa main gauche et ce qu'elle tient : à droite de face, à gauche de dos, et devant
 /// le corps entre les deux.
 fn handed(points: &[Pos2], sin: f32, cos: f32) -> Vec<Pos2> {
     let x = 200.0 + skin::HAND * cos - 7.0 * (1.0 - cos) + skin::HAND_NEAR * sin;
-    let wide = cos.abs().max(0.2) * if cos < 0.0 { -1.0 } else { 1.0 };
+    let wide = flipped(cos, 0.62);
     let put = |p: &Pos2| pos2(x + (p.x - 200.0 - skin::HAND) * wide, p.y);
     points.iter().map(put).collect()
 }
@@ -1188,6 +1230,232 @@ fn other_handed(points: &[Pos2], sin: f32, cos: f32) -> Vec<Pos2> {
         points.iter().map(put).collect()
     };
     mirrored(&handed(&mirrored(points), -sin, cos))
+}
+
+/// Rayon de la boule où se mesurent les profondeurs d'un accessoire.
+const R: f32 = 150.0;
+
+/// Où va une forme quand la tête tourne (`turnHead` dans `scene.js`).
+struct Turning<'a> {
+    hide: Hide<'a>,
+    /// Le tour du corps ; ce que le regard y ajoute, de côté et vers le bas.
+    facing: f32,
+    look: f32,
+    pitch: f32,
+    still: bool,
+    middle: f32,
+    wide: f32,
+    /// On peint ce qui passe derrière la flamme.
+    rear: bool,
+}
+
+impl Turning<'_> {
+    /// Rien si la forme est passée de l'autre côté, deux si une matière est peinte devant et
+    /// derrière.
+    fn of(&self, piece: &Piece, points: &[Pos2]) -> Vec<Line> {
+        let (sin, cos) = self.facing.sin_cos();
+        let (yaw_sin, yaw_cos) = (self.facing + self.look).sin_cos();
+        let ink = Ink {
+            width: piece.width,
+            closed: piece.closed,
+        };
+        let side = piece.side;
+        let each = |put: &dyn Fn(Pos2) -> Pos2| -> Vec<Line> {
+            vec![Line::whole(points.iter().map(|p| put(*p)).collect())]
+        };
+        let still = || vec![Line::whole(points.to_vec())];
+        match (piece.hold, piece.axis) {
+            (Hold::Still, _) => still(),
+            (Hold::Hand, _) => vec![Line::whole(handed(points, sin, cos))],
+            (Hold::OtherHand, _) => vec![Line::whole(other_handed(points, sin, cos))],
+            (Hold::Hide, _) if piece.star => {
+                let both = [false, true].into_iter();
+                both.filter_map(|rear| self.hide.pin(points, rear))
+                    .collect()
+            }
+            (Hold::Hide, _) => {
+                let mut out = self.hide.lay(points, false, ink, true);
+                out.extend(self.hide.lay(points, true, ink, true));
+                out
+            }
+            // Un objet à part entière, tenu par un point : il tourne autour de la flamme sans
+            // s'aplatir.
+            (
+                hold,
+                Some(Axis::Held {
+                    x,
+                    z,
+                    least,
+                    always,
+                    dip,
+                }),
+            ) => {
+                let x = if piece.twin { -x } else { x };
+                let hat = hold == Hold::Rigid;
+                let (s, c) = if hat { (sin, cos) } else { (yaw_sin, yaw_cos) };
+                let deep = z * c - x * s;
+                if !always && self.rear != (deep < 0.0) {
+                    return Vec::new();
+                }
+                let (to, thin) = (x * c + z * s, flipped(c, least));
+                each(&|p| {
+                    let p = pos2(
+                        200.0 + to * R + (p.x - 200.0 - x * R) * thin,
+                        p.y + (deep - z) * dip,
+                    );
+                    if hat { self.nod(p) } else { p }
+                })
+            }
+            (_, Some(Axis::Skin)) => self.hide.lay(points, side == Side::Rear, ink, false),
+            (Hold::Ball, _) => {
+                let points: Vec<Pos2> = points.iter().map(|p| self.lean(*p)).collect();
+                self.hide.lay(&points, side == Side::Rear, ink, false)
+            }
+            (Hold::Glass, _) => {
+                let points: Vec<Pos2> = points.iter().map(|p| self.lean(*p)).collect();
+                // Une monture : presque plate devant, puis ses branches filent le long de la
+                // tête.
+                let deep = |x: f32, _: Pos2| {
+                    let far = x.abs();
+                    if far < 0.84 {
+                        0.05 + 0.93 * self.wide * (1.0 - (0.78 * x).powi(2)).sqrt()
+                    } else {
+                        lerp(
+                            0.05 + 0.93 * self.wide * 0.755,
+                            0.0,
+                            cl((far - 0.84) / 0.13),
+                        )
+                    }
+                };
+                self.spun(&points, &deep, ink, &|_| 0.0)
+            }
+            (Hold::Beard, _) => {
+                let soft = |k: f32| k * k * (3.0 - 2.0 * k);
+                let deep = |x: f32, p: Pos2| {
+                    let down = cl((p.y - self.middle - 20.0) / 60.0);
+                    let hang = cl((p.y - 345.0) / 50.0);
+                    let round = (1.0 - (x / self.wide / 1.02).powi(2)).max(0.0).sqrt();
+                    let round = 0.95 * self.wide * round;
+                    let under = lerp(round, 0.55 * self.wide + round * 0.42, hang);
+                    lerp(self.hide.depth(p) + 0.015, under, soft(down))
+                };
+                // Une mèche étroite est ronde : de profil, elle garde de l'épaisseur.
+                let [from, to] = piece.span;
+                let round = 0.7 * (1.0 - cl((to - from - 60.0) / 90.0));
+                let thick = yaw_cos.hypot(round * yaw_sin).copysign(yaw_cos) - yaw_cos;
+                let own = (from + to) / 2.0;
+                let more = |p: Pos2| (p.x - own) * thick * cl((p.y - 330.0) / 20.0);
+                self.spun(points, &deep, ink, &more)
+            }
+            // Une aile part en arrière, une cape tombe autour du corps : de profil, on les voit
+            // encore.
+            (_, Some(Axis::Wing { back, slope, seen })) => each(&|p| {
+                let x = (p.x - 200.0) / R;
+                let far = match seen {
+                    Seen::Behind => 0.45 + x.abs() * 0.91,
+                    _ => x.abs(),
+                };
+                let own = match seen {
+                    Seen::Front if x != 0.0 => x - 0.42 * x.signum() * (1.2 * sin.abs()).min(1.0),
+                    _ => x,
+                };
+                pos2(200.0 + (own * cos - (back + slope * far) * sin) * R, p.y)
+            }),
+            (_, Some(Axis::Cape)) => each(&|p| {
+                let x = (p.x - 200.0) / R;
+                let far = 0.3 + (1.05 - x * x * 0.55).max(0.02).sqrt();
+                pos2(200.0 + (x * cos - far * sin * 0.8) * R, p.y)
+            }),
+            (Hold::Back, _) => {
+                let wide = cos.abs().max(0.34);
+                each(&|p| pos2(200.0 + (p.x - 200.0) * wide - 93.0 * sin, p.y))
+            }
+            _ if side == Side::Chin => {
+                each(&|p| pos2(200.0 + (p.x - 200.0) * cos + 38.0 * sin, p.y))
+            }
+            (Hold::Suit | Hold::Neck, _)
+                if self.still || matches!(side, Side::Both | Side::Beyond) =>
+            {
+                still()
+            }
+            (Hold::Suit, _) => self.around(points, side, 0.5, 0.0),
+            (Hold::Neck, _) => self.around(points, side, 0.8, 0.0),
+            (Hold::Rigid, _) => {
+                // Un chapeau est rond : de profil, il est à peine plus étroit. Ce qui penche
+                // d'un côté passe de l'autre, sans se retourner d'un coup.
+                let mut out = match side {
+                    Side::Both => {
+                        let slim = 0.95 + 0.05 * cos.abs();
+                        each(&|p| {
+                            let m = skin::midline(piece.midline, p.y);
+                            pos2(200.0 + (p.x - 200.0 - m) * slim + m * cos, p.y)
+                        })
+                    }
+                    _ if self.still => still(),
+                    _ => self.around(points, side, 0.42, 0.12),
+                };
+                let all = out.iter_mut().flat_map(|l| &mut l.points);
+                all.for_each(|p| *p = self.nod(*p));
+                out
+            }
+        }
+    }
+
+    /// Un chapeau penche avec la tête.
+    fn nod(&self, p: Pos2) -> Pos2 {
+        let ((x, y), z) = (((p.x - 200.0) / R, (p.y - self.middle) / R), 0.35);
+        let ((s, c), (up, flat)) = (self.look.sin_cos(), self.pitch.sin_cos());
+        let (x, z) = (x * c + z * s, z * c - x * s);
+        pos2(200.0 + x * R, self.middle + (y * flat + z * up) * R)
+    }
+
+    /// Le visage se penche un peu, sans quitter la peau.
+    fn lean(&self, p: Pos2) -> Pos2 {
+        let (x, y) = ((p.x - 200.0) / R, (p.y - self.middle) / R);
+        let z = (1.0 - x * x - y * y).max(0.05).sqrt();
+        let (up, flat) = self.pitch.sin_cos();
+        pos2(p.x, self.middle + (y * flat + z * up) * R)
+    }
+
+    /// Des points qui ont leur propre profondeur, en rayons de flamme : ce qu'on en voit.
+    /// `more` : ce qui s'ajoute de côté.
+    fn spun(&self, points: &[Pos2], deep: Deep, ink: Ink, more: &dyn Fn(Pos2) -> f32) -> Vec<Line> {
+        let (s, c) = (self.facing + self.look).sin_cos();
+        let line = ink.width > 0.0;
+        let put = |p: Pos2| {
+            let x = (p.x - CX) / BODY;
+            let z = deep(x, p);
+            let at = pos2(CX + (x * c + z * s) * BODY + more(p), p.y);
+            (at, z * c - x * s)
+        };
+        let all: Vec<_> = dense(points, line, ink.closed)
+            .into_iter()
+            .map(put)
+            .collect();
+        halves(&all, line, self.rear)
+    }
+
+    /// Posé tout autour, à la profondeur `deep`. Un point passé de l'autre côté s'arrête au
+    /// bord par où il est sorti. Il faut en voir au moins `least`.
+    fn around(&self, points: &[Pos2], side: Side, deep: f32, least: f32) -> Vec<Line> {
+        let turn = self.facing + if side == Side::Rear { PI } else { 0.0 };
+        let turn = turn - TAU * (turn / TAU).round();
+        let (sin, cos) = turn.sin_cos();
+        let mut seen = false;
+        let put = |p: &Pos2| {
+            let x = (p.x - 200.0) / R;
+            let z = (deep - x * x).max(0.05).sqrt();
+            let near = z * cos - x * sin;
+            seen |= near > least;
+            let to = match near < 0.0 {
+                true => x.hypot(z).copysign(turn + x.atan2(z)),
+                false => x * cos + z * sin,
+            };
+            pos2(200.0 + to * R, p.y)
+        };
+        let out = Line::whole(points.iter().map(put).collect());
+        seen.then_some(out).into_iter().collect()
+    }
 }
 
 impl Flame<'_> {
@@ -1225,7 +1493,7 @@ impl Flame<'_> {
             around: [-1.2, floor - 0.05, 1.2, 1.0],
             color: skin::base_color(self.color, self.form.skin),
             ends: skin::ends(self.form.skin),
-            cut: [sin, cos, f32::from(u8::from(skin::gem(self.form.skin)))],
+            cut: [sin, cos, f32::from(skin::gem(self.form.skin))],
             ..Default::default()
         };
         for (i, m) in bones.tips.iter().take(5).enumerate() {
@@ -1272,9 +1540,12 @@ impl Flame<'_> {
                 feather,
             );
         }
-        let on = |points: &[Pos2], hold, side| -> Vec<Vec<Pos2>> {
-            let mut all = self.turn(points, hold, side, bones.roof);
-            all.iter_mut().flatten().for_each(|p| *p = place(*p));
+        let hull = hull(self.form);
+        let turn = self.turning(&hull, &bones, false);
+        let on = |piece: &Piece, points: &[Pos2]| -> Vec<Line> {
+            let mut all = turn.of(piece, points);
+            let points = all.iter_mut().flat_map(|l| &mut l.points);
+            points.for_each(|p| *p = place(*p));
             all
         };
         self.dress(art, When::Under, &on, None, u, feather);
@@ -1283,7 +1554,15 @@ impl Flame<'_> {
         if !(self.back && self.spin == 0.0) && open > 0.02 {
             self.face(
                 &mut art.mesh,
-                &|points| on(points, Hold::Ball, Side::Front).pop(),
+                &|points, width| {
+                    let face = Piece {
+                        width,
+                        hold: Hold::Ball,
+                        side: Side::Front,
+                        ..Default::default()
+                    };
+                    on(&face, points)
+                },
                 u,
                 feather,
                 open,
@@ -1298,10 +1577,15 @@ impl Flame<'_> {
     pub fn behind(&self, art: &mut Art, at: Pos2, size: f32, pixel: f32) {
         let (at, u) = self.shaken(at, size);
         let place = |p: Pos2| at + vec2((p.x - 200.0) * u, (p.y - BASE) * u);
-        let roof = grow(self.form, self.now).1.roof;
-        let on = |points: &[Pos2], hold, side| -> Vec<Vec<Pos2>> {
-            let mut all = self.turn(points, hold, side, roof);
-            all.iter_mut().flatten().for_each(|p| *p = place(*p));
+        if self.form.skin == Skin::default() {
+            return;
+        }
+        let (hull, bones) = (hull(self.form), grow(self.form, self.now).1);
+        let turn = self.turning(&hull, &bones, true);
+        let on = |piece: &Piece, points: &[Pos2]| -> Vec<Line> {
+            let mut all = turn.of(piece, points);
+            let points = all.iter_mut().flat_map(|l| &mut l.points);
+            points.for_each(|p| *p = place(*p));
             all
         };
         self.dress(art, When::Behind, &on, None, u, pixel * 0.6);
@@ -1312,126 +1596,79 @@ impl Flame<'_> {
         self.spin + if self.back { PI } else { 0.0 }
     }
 
-    /// Où va une forme quand la tête tourne : rien si elle est passée de l'autre
-    /// côté, deux fois si un motif est peint devant et derrière.
-    fn turn(&self, points: &[Pos2], hold: Hold, side: Side, roof: f32) -> Vec<Vec<Pos2>> {
-        const R: f32 = 150.0;
-        let middle = roof + (BASE - roof) * 0.4917;
+    /// Ce qui fait tourner les formes à cet instant. `rear` : on peint ce qui passe derrière.
+    fn turning<'a>(&self, hull: &'a Hull, bones: &Bones, rear: bool) -> Turning<'a> {
         let facing = self.facing();
-        let (sin, cos) = facing.sin_cos();
-        let (yaw, pitch) = turned(self.gaze);
-        let (yaw, pitch) = (yaw * cos.max(0.0), pitch * cos.max(0.0));
-        let still = self.spin == 0.0;
-        let own = |p: Pos2| ((p.x - 200.0) / R, (p.y - middle) / R);
-        let flat = |wide: f32, by: f32| -> Vec<Pos2> {
-            let put = |p: &Pos2| pos2(200.0 + (p.x - 200.0) * wide + by, p.y);
-            points.iter().map(put).collect()
-        };
-        // Tournée de `turn`, à la profondeur `deep`. Un point passé de l'autre côté
-        // s'arrête au bord par où il est sorti. Il faut en voir au moins `least`.
-        // `look` : ce qui s'ajoute au tour, pour chaque point.
-        let around_by = |turn: f32,
-                         look: &dyn Fn(&Pos2) -> f32,
-                         deep: &dyn Fn(f32, f32) -> f32,
-                         tilt: f32,
-                         least: f32| {
-            let mut seen = false;
-            let put = |p: &Pos2| {
-                let turn = turn + look(p);
-                let turn = turn - TAU * (turn / TAU).round();
-                let (sin, cos) = turn.sin_cos();
-                let (x, y) = own(*p);
-                let z = deep(x, y).max(0.05).sqrt();
-                let edge = x.hypot(z).copysign(turn + x.atan2(z));
-                let (mut x, mut z) = (x * cos + z * sin, z * cos - x * sin);
-                seen |= z > least;
-                if z < 0.0 {
-                    (x, z) = (edge, 0.0);
-                }
-                let y = y * tilt.cos() + z * tilt.sin();
-                pos2(200.0 + x * R, middle + y * R)
-            };
-            let out: Vec<Pos2> = points.iter().map(put).collect();
-            seen.then_some(out)
-        };
-        let around = |turn: f32, deep: &dyn Fn(f32, f32) -> f32, tilt: f32, least: f32| {
-            around_by(turn, &|_| 0.0, deep, tilt, least)
-        };
-        let from = if side == Side::Rear {
-            facing + PI
-        } else {
-            facing
-        };
-        let ball = |x: f32, y: f32| 1.0 - x * x - y * y;
-        match hold {
-            Hold::Still => vec![points.to_vec()],
-            Hold::Hand => vec![handed(points, sin, cos)],
-            Hold::OtherHand => vec![other_handed(points, sin, cos)],
-            // Une cravate reste droite, sous l'avant du menton.
-            Hold::Neck if side == Side::Chin => {
-                vec![flat(cos.abs().max(0.2).copysign(cos), 38.0 * sin)]
-            }
-            _ if side == Side::Chin => {
-                let put = |p: &Pos2| {
-                    let (x, y) = own(*p);
-                    let z = ball(x, y).max(0.05).sqrt();
-                    pos2(200.0 + (x * cos + z * sin) * R, p.y)
-                };
-                vec![points.iter().map(put).collect()]
-            }
-            // Une cape ou des ailes gardent leur épaisseur de profil, du côté du dos.
-            Hold::Back => vec![flat(cos.abs().max(0.34), -93.0 * sin)],
-            Hold::Neck if still || matches!(side, Side::Both | Side::Beyond) => {
-                vec![points.to_vec()]
-            }
-            Hold::Suit if still || side == Side::Both => vec![points.to_vec()],
-            Hold::Suit => around(from, &|x, _| 0.5 - x * x, 0.0, 0.0)
-                .into_iter()
-                .collect(),
-            Hold::Neck => around(from, &|x, _| 0.8 - x * x, 0.0, 0.0)
-                .into_iter()
-                .collect(),
-            Hold::Rigid => {
-                let shape = match side {
-                    Side::Beyond => Some(flat(-cos, 82.0 * sin)),
-                    // Un chapeau est rond : de profil, il est à peine plus étroit. De
-                    // dos, c'est son reflet.
-                    Side::Both => Some(flat(
-                        (0.75 + 0.25 * cos.abs()) * if cos < 0.0 { -1.0 } else { 1.0 },
-                        0.0,
-                    )),
-                    _ if still => Some(points.to_vec()),
-                    _ => around(from, &|x, _| 0.3 - x * x, 0.0, 0.15),
-                };
-                let nod = |p: Pos2| {
-                    let ((x, y), z) = (own(p), 0.35);
-                    let (x, z) = (x * yaw.cos() + z * yaw.sin(), z * yaw.cos() - x * yaw.sin());
-                    let y = y * pitch.cos() + z * pitch.sin();
-                    pos2(200.0 + x * R, middle + y * R)
-                };
-                let nodded = |shape: Vec<Pos2>| shape.into_iter().map(nod).collect();
-                shape.map(nodded).into_iter().collect()
-            }
-            Hold::Beard => {
-                let (pose, form) = (self.now.pose, self.form);
-                let wide = sides(form.wide, form.phase, self.now, true)[0];
-                let put =
-                    |p: &Pos2| yaw * skin::loose((p.x - 200.0) / wide, p.y - pose.sag * 150.0);
-                around_by(from, &put, &ball, pitch, 0.0)
-                    .into_iter()
-                    .collect()
-            }
-            Hold::Ball if side != Side::Both => {
-                around(from + yaw, &ball, pitch, 0.0).into_iter().collect()
-            }
-            Hold::Ball if still && self.back => vec![points.to_vec()],
-            Hold::Ball if still => around(yaw, &ball, pitch, 0.0).into_iter().collect(),
-            Hold::Ball => {
-                let front = around(facing + yaw, &ball, pitch, 0.0);
-                let rear = around(facing + PI, &ball, 0.0, 0.0);
-                front.into_iter().chain(rear).collect()
-            }
+        let near = facing.cos().max(0.0);
+        let (look, pitch) = turned(self.gaze);
+        let (look, pitch) = (look * near, pitch * near);
+        let tall = BASE - bones.roof;
+        let middle = bones.roof + tall * 0.4917;
+        let high = if bones.tips.len() > 1 { 0.44 } else { 0.50 };
+        let body = [bones.wide, tall * high / BODY];
+        Turning {
+            hide: Hide::new(hull, middle, body, facing + look),
+            facing,
+            still: self.spin == 0.0,
+            look,
+            pitch,
+            middle,
+            wide: bones.wide,
+            rear,
         }
+    }
+
+    /// Ses objets en vrai volume, du plus loin au plus proche. `rear` : ceux, ou les parties
+    /// de ceux, qui passent derrière elle.
+    fn carved(&self, rear: bool) -> Vec<Piece> {
+        use zogmate_proto::skin as slots;
+        let (form, now) = (self.form, self.now);
+        let mouth = skin::mouth(form.skin).map_or(0, |m| m.2);
+        let worn = [
+            (slots::MOUTH, mouth),
+            (slots::HEAD, form.skin.get(slots::HEAD)),
+            (slots::TRIM, form.skin.get(slots::TRIM)),
+            (slots::TRIM, form.skin.get(slots::TRIM_2)),
+        ];
+        let mut out = Vec::new();
+        for (slot, item) in worn {
+            let Some(parts) = skin::carved(slot, item) else {
+                continue;
+            };
+            let (hull, bones) = (hull(form), grow(form, now).1);
+            let turn = self.turning(&hull, &bones, rear);
+            let own = turn.facing + if slot == slots::TRIM { 0.0 } else { turn.look };
+            let mut at = carved::Place {
+                by: [0.0; 3],
+                turn: own.sin_cos(),
+                wide: bones.wide,
+                closed: None,
+            };
+            if slot == slots::MOUTH {
+                let held = features(form, self.mood, now, self.gaze, true).1;
+                let Some((p, closed)) = held.filter(|_| self.mood != Mood::Away) else {
+                    continue;
+                };
+                let deep = 1.0 - ((p.y - turn.middle) / R).powi(2);
+                let y = p.y + deep.max(0.05).sqrt() * turn.pitch.sin() * R;
+                at.by = [p.x - CX, y, turn.hide.face(pos2(p.x, y)) * BODY];
+                (at.wide, at.closed) = (1.0, Some(closed));
+            } else if slot == slots::HEAD {
+                // Il suit la tête, frémit avec la voix et saute quand on crie.
+                let talking = self.mood == Mood::Talking;
+                let said = |v: f32| if talking { v } else { 0.0 };
+                let jump = said(now.shout) * (8.0 + 22.0 * (now.t * 13.0).sin().abs());
+                let up = self.gaze.aim * 9.0 + said(cl(now.level)) * 5.0 + jump + now.shock * 24.0;
+                at.by = [
+                    self.gaze.x * self.gaze.aim * 8.0,
+                    now.pose.sag * 250.0 - up,
+                    0.0,
+                ];
+            }
+            carved::pieces(parts, at, now.t, rear, &mut out);
+        }
+        out.sort_by(|a, b| a.0.total_cmp(&b.0));
+        out.into_iter().map(|p| p.1).collect()
     }
 
     /// Les accessoires qui se peignent à ce moment. `outline` : le contour à l'écran
@@ -1440,7 +1677,7 @@ impl Flame<'_> {
         &self,
         art: &mut Art,
         when: When,
-        place: &impl Fn(&[Pos2], Hold, Side) -> Vec<Vec<Pos2>>,
+        place: &impl Fn(&Piece, &[Pos2]) -> Vec<Line>,
         outline: Option<&[Pos2]>,
         u: f32,
         feather: f32,
@@ -1460,7 +1697,11 @@ impl Flame<'_> {
             spin: self.spin,
             solid,
         };
-        for p in skin::pieces(wearer, when, self.now, self.gaze) {
+        let mut pieces = skin::pieces(wearer, when, self.now, self.gaze);
+        if solid && when != When::Under {
+            pieces.extend(self.carved(when == When::Behind));
+        }
+        for p in pieces {
             let sum = p.points.iter().fold(vec2(0.0, 0.0), |a, b| a + b.to_vec2());
             let middle = (sum / p.points.len().max(1) as f32).to_pos2();
             // La couleur de la flamme à cet endroit : une matière la fait varier.
@@ -1481,22 +1722,28 @@ impl Flame<'_> {
             let color = color.gamma_multiply(p.alpha * open);
             let grown = |q: &Pos2| pos2(200.0, 270.0).lerp(*q, open);
             let points: Vec<Pos2> = p.points.iter().map(grown).collect();
-            for points in place(&points, p.hold, p.side) {
+            for Line { points, open: torn } in place(&p, &points) {
                 if let (Some(frame), [a, b, c, d]) = (p.image, &points[..]) {
                     art.image(frame, [*a, *b, *c, *d], color, 400.0 * u);
                     continue;
                 }
                 // Le catalogue est dessiné pour une grande flamme.
                 let line = p.width > 0.0;
+                let closed = p.closed && !torn;
+                if p.facet {
+                    facet(&mut art.mesh, &points, color, feather);
+                    continue;
+                }
                 let shapes = match outline {
                     Some(outline) if p.cut && !line => clipped(outline, &points),
+                    Some(outline) if p.inked => vec![tucked(outline, points)],
                     _ => vec![points],
                 };
                 for points in shapes {
-                    let points = thinned(points, p.closed || !line, feather * 0.2);
+                    let points = thinned(points, closed || !line, feather * 0.2);
                     let mesh = &mut art.mesh;
                     if line {
-                        ribbon(mesh, &points, p.width * u * open, color, feather, p.closed);
+                        ribbon(mesh, &points, p.width * u * open, color, feather, closed);
                     } else {
                         fill(mesh, &points, color, feather);
                     }
@@ -1520,9 +1767,10 @@ impl Flame<'_> {
         if shown <= 0.0 {
             return;
         }
-        let flat = |points: &[Pos2], hold, side| -> Vec<Vec<Pos2>> {
+        let flat = |piece: &Piece, points: &[Pos2]| -> Vec<Line> {
             let up = |p: Pos2| at + vec2((p.x - 200.0) * u, (p.y - BASE) * u);
-            vec![match hold {
+            let side = piece.side;
+            vec![Line::whole(match piece.hold {
                 Hold::Hand => {
                     let points = handed(points, 0.0, self.facing().cos());
                     points.into_iter().map(up).collect()
@@ -1535,7 +1783,7 @@ impl Flame<'_> {
                 Hold::Rigid if side == Side::Both => points.iter().map(|p| outline(*p)).collect(),
                 _ if side == Side::Chin => points.iter().map(|p| outline(*p)).collect(),
                 _ => points.iter().map(|p| place(*p)).collect(),
-            }]
+            })]
         };
         self.dress(art, When::Behind, &flat, Some(&[]), u, feather);
         let color = self.color.gamma_multiply(shown);
@@ -1575,7 +1823,9 @@ impl Flame<'_> {
         self.dress(art, When::Under, &flat, Some(&body), u, feather);
         let open = cl((self.now.life - 0.5) * 2.6);
         if !self.back && open > 0.02 {
-            let face = |points: &[Pos2]| Some(points.iter().map(|p| place(*p)).collect());
+            let face = |points: &[Pos2], _: f32| -> Vec<Line> {
+                vec![Line::whole(points.iter().map(|p| place(*p)).collect())]
+            };
             self.face(&mut art.mesh, &face, u, feather, open, false);
         }
         self.dress(art, When::Over, &flat, Some(&[]), u, feather);
@@ -1596,7 +1846,7 @@ impl Flame<'_> {
     fn face(
         &self,
         mesh: &mut Mesh,
-        place: &impl Fn(&[Pos2]) -> Option<Vec<Pos2>>,
+        place: &impl Fn(&[Pos2], f32) -> Vec<Line>,
         u: f32,
         feather: f32,
         open: f32,
@@ -1605,7 +1855,7 @@ impl Flame<'_> {
         let tongue = Color32::from_rgb(0xff, 0x6f, 0x61);
         let blush = Color32::from_rgb(0xff, 0x4a, 0x5e);
         let grown = |p: &Pos2| pos2(200.0, 270.0).lerp(*p, open);
-        for part in features(self.form, self.mood, self.now, self.gaze) {
+        for part in features(self.form, self.mood, self.now, self.gaze, shine).0 {
             let color = match part.tint {
                 Tint::Own(color) => color,
                 Tint::Ink => INK,
@@ -1620,16 +1870,18 @@ impl Flame<'_> {
             };
             let color = color.gamma_multiply(open);
             let points: Vec<Pos2> = part.points.iter().map(grown).collect();
-            let Some(points) = place(&points) else {
-                continue;
-            };
-            if part.width > 0.0 {
-                stroke(mesh, &points, part.width * u * open, color, feather);
-            } else {
-                fill(mesh, &points, color, feather);
+            let mut whole = Vec::new();
+            for Line { points, .. } in place(&points, part.width) {
+                if part.width > 0.0 {
+                    stroke(mesh, &points, part.width * u * open, color, feather);
+                } else {
+                    fill(mesh, &points, color, feather);
+                }
+                whole = points;
             }
+            let points = whole;
             // Un œil est une bille : la lumière s'y reflète.
-            if shine && part.tint == Tint::Ink && part.width == 0.0 && points.len() == EYE {
+            if shine && part.tint == Tint::Ink && part.width == 0.0 && part.points.len() == EYE {
                 let all = egui::Rect::from_points(&points);
                 let h = all.height();
                 if h > 14.0 * u && all.width() > h * 0.5 {
@@ -1702,7 +1954,15 @@ fn snores(now: Now, open: f32) -> Vec<(Vec<Pos2>, f32)> {
 
 /// Le visage d'un instant, dans le repère de la flamme. Le client web dessine
 /// exactement le même (`flameFace` dans `lobby.js`).
-fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
+///
+/// Puis où tenir un objet dans sa bouche, et si elle est fermée. `solid` : en volume.
+fn features(
+    form: &Form,
+    mood: Mood,
+    now: Now,
+    gaze: Gaze,
+    solid: bool,
+) -> (Vec<Part>, Option<(Pos2, bool)>) {
     let look = &LOOKS[usize::from(form.face).clamp(1, LOOKS.len()) - 1];
     let Gaze { x, y, aim, blink } = gaze;
     let (t, talking) = (now.t, mood == Mood::Talking);
@@ -1849,7 +2109,7 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
                 let hole = at + vec2(x, y - x * 0.1);
                 add(Tint::Ink, 0.0, plaster(hole, vec2(2.7, 2.7), 2.7));
             }
-            return parts;
+            return (parts, None);
         }
         Mood::Deaf => {
             let at = |i: i32| {
@@ -1860,7 +2120,7 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
                 )
             };
             add(Tint::Ink, 10.0, (0..=16).map(at).collect());
-            return parts;
+            return (parts, None);
         }
         _ => {}
     }
@@ -1904,7 +2164,8 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
     let shown = if mood == Mood::Away { 0 } else { drawn_mouth };
     let wide_open = tall >= if extra == Extra::Grin { 40.0 } else { 5.0 };
     let (at, opened) = (pos2(200.0, my), (tall, wide_open));
-    skin::mouth_layers(shown, &mut add, true, at, opened, t);
+    let held = Some((at + moved, tall < 5.0));
+    skin::mouth_layers(shown, &mut add, true, at, opened, (t, solid));
     let finish = |mut parts: Vec<Part>| {
         let mut add = |tint, width, points: Vec<Pos2>| {
             let points = points.into_iter().map(|p| p + moved).collect();
@@ -1914,8 +2175,8 @@ fn features(form: &Form, mood: Mood, now: Now, gaze: Gaze) -> Vec<Part> {
                 width,
             });
         };
-        skin::mouth_layers(shown, &mut add, false, at, opened, t);
-        parts
+        skin::mouth_layers(shown, &mut add, false, at, opened, (t, solid));
+        (parts, held)
     };
     if tall < 5.0 {
         if extra == Extra::Cat {
@@ -2156,6 +2417,53 @@ fn drawn_eye(
             }
         }
     }
+}
+
+/// Une face d'un objet en volume : pleine jusqu'à son bord, puis fondue au-delà. Sans cela,
+/// un joint clair la séparerait de ses voisines.
+fn facet(mesh: &mut Mesh, points: &[Pos2], color: Color32, feather: f32) {
+    let sum = points.iter().fold(Vec2::ZERO, |a, p| a + p.to_vec2());
+    let middle = (sum / points.len().max(1) as f32).to_pos2();
+    let grown = |p: &Pos2| *p + (*p - middle).normalized() * feather * 1.6;
+    let first = mesh.vertices.len() as u32;
+    let n = points.len() as u32;
+    if n == 4 {
+        for p in points {
+            mesh.colored_vertex(*p, color);
+            mesh.colored_vertex(grown(p), Color32::TRANSPARENT);
+        }
+        mesh.add_triangle(first, first + 2, first + 4);
+        mesh.add_triangle(first, first + 4, first + 6);
+        for i in 0..n {
+            let (a, b) = (first + i * 2, first + (i + 1) % n * 2);
+            mesh.add_triangle(a, a + 1, b);
+            mesh.add_triangle(b, a + 1, b + 1);
+        }
+    } else {
+        fill(
+            mesh,
+            &points.iter().map(grown).collect::<Vec<_>>(),
+            color,
+            feather,
+        );
+    }
+}
+
+/// À plat, ce qui est dans la peau et dépasse de la flamme se range à son bord.
+fn tucked(outline: &[Pos2], mut points: Vec<Pos2>) -> Vec<Pos2> {
+    for p in &mut points {
+        let mut ends: Option<[f32; 2]> = None;
+        for (a, b) in outline.iter().zip(outline.iter().cycle().skip(1)) {
+            if (a.y > p.y) != (b.y > p.y) {
+                let x = lerp(a.x, b.x, (p.y - a.y) / (b.y - a.y));
+                ends = Some(ends.map_or([x; 2], |[l, r]| [l.min(x), r.max(x)]));
+            }
+        }
+        if let Some([left, right]) = ends {
+            p.x = p.x.clamp(left, right);
+        }
+    }
+    points
 }
 
 /// Un trait d'un seul tenant : ses morceaux ne se recouvrent pas, et une forme
@@ -2437,7 +2745,7 @@ mod tests {
                     aim: 0.0,
                     blink: step % 7 == 0,
                 };
-                let parts = features(&form, mood, now, gaze);
+                let parts = features(&form, mood, now, gaze, false).0;
                 assert!(parts.len() >= 2, "{face} {mood:?}");
                 let low = now.pose.sag * 150.0;
                 for p in parts.iter().flat_map(|p| &p.points) {
@@ -2458,7 +2766,7 @@ mod tests {
         skin[MATTER] = ruby.unwrap();
         for shape in 1..=zogmate_proto::SHAPES {
             let form = Form::new("abc", shape).dressed(&skin);
-            assert!(skin::gem(form.skin));
+            assert_eq!(skin::gem(form.skin), 1);
             let now = Now::default();
             let mut outline = Vec::new();
             flatten(&trace(&form, now)[0], 8, &mut outline);
@@ -2562,7 +2870,8 @@ mod tests {
                             let far = if slot == zogmate_proto::skin::TOOL {
                                 500.0
                             } else {
-                                350.0
+                                // Une queue s'étire quand on tourne autour d'elle.
+                                400.0
                             };
                             let near = p.x.abs() < far && (-900.0..130.0).contains(&p.y);
                             assert!(near, "{slot} {item} {mood:?} {step} : {p:?}");
@@ -2588,7 +2897,18 @@ mod tests {
             spin,
             light: None,
         };
-        let at = |f: &Flame, x: f32, hold, side| f.turn(&[pos2(x, 246.0)], hold, side, 30.0);
+        let at = |f: &Flame, x: f32, hold, side| -> Vec<Vec<Pos2>> {
+            let (hull, bones) = (hull(f.form), grow(f.form, f.now).1);
+            let piece = Piece {
+                hold,
+                side,
+                ..Default::default()
+            };
+            let corners = [(-6.0, 240.0), (6.0, 240.0), (6.0, 252.0), (-6.0, 252.0)];
+            let points = corners.map(|(a, y)| pos2(x + a, y));
+            let all = f.turning(&hull, &bones, false).of(&piece, &points);
+            all.into_iter().map(|l| l.points).collect()
+        };
         let hand = |back| at(&turned(back, 0.0), 334.0, Hold::Hand, Side::Both)[0][0].x;
         assert!(hand(false) > 320.0 && hand(true) < 80.0);
         let (before, after) = (
@@ -2614,6 +2934,130 @@ mod tests {
             (before.volume(Pos2::ZERO, 400.0).tips.iter()).zip(after.volume(Pos2::ZERO, 400.0).tips)
         {
             assert!((a[0] - b[0]).abs() < 0.02 && (a[2] - b[2]).abs() < 0.02);
+        }
+    }
+
+    /// Un tatouage, un maquillage et une matière sont dans la peau : d'où qu'on regarde,
+    /// aucun de leurs points ne sort de la flamme.
+    #[test]
+    fn what_is_in_the_skin_stays_on_it() {
+        use zogmate_proto::skin::{MAKEUP, MATTER, PLACES, TATTOO, TATTOO_BACK, count, family};
+        for (place, shape) in [(MATTER, 2), (TATTOO, 5), (TATTOO_BACK, 7), (MAKEUP, 9)] {
+            for item in 1..=count(family(place)) {
+                let mut skin = [0; PLACES];
+                skin[place] = item;
+                let form = Form::new("abc", shape).dressed(&skin);
+                for step in 0..16 {
+                    let (back, spin) = turned_by(step as f32 / 16.0 * TAU);
+                    let flame = Flame {
+                        form: &form,
+                        now: Now::default(),
+                        mood: Mood::Calm,
+                        color: Color32::RED,
+                        gaze: Gaze::default(),
+                        back,
+                        spin,
+                        light: None,
+                    };
+                    let (hull, bones) = (hull(&form), grow(&form, flame.now).1);
+                    let turn = flame.turning(&hull, &bones, false);
+                    let wearer = skin::Wearer {
+                        skin: form.skin,
+                        one: false,
+                        wide: form.wide,
+                        phase: form.phase,
+                        mood: Mood::Calm,
+                        back,
+                        spin,
+                        solid: true,
+                    };
+                    for p in skin::pieces(wearer, When::Under, flame.now, flame.gaze) {
+                        for q in turn.of(&p, &p.points).iter().flat_map(|l| &l.points) {
+                            let [left, right] = turn.hide.sides(q.y);
+                            let on = (left - 0.5..=right + 0.5).contains(&q.x);
+                            assert!(on, "{place} {item} {step} : {q:?} {left} {right}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// De dos, le corps cache un nœud papillon et le visage d'une barbe : on n'en peint
+    /// rien par-dessus lui.
+    #[test]
+    fn the_body_hides_what_is_in_front_of_it() {
+        use zogmate_proto::skin::{BEARD, GLASSES, HEAD, PLACES, TRIM, count, name};
+        for (place, own) in [
+            (TRIM, "Papillon"),
+            (TRIM, "Médaille"),
+            (BEARD, "Barbe à papa"),
+            (GLASSES, "Monocle"),
+            (HEAD, "Nœud"),
+        ] {
+            let mut skin = [0; PLACES];
+            let item = (1..=count(place)).find(|n| name(place, *n) == Some(own));
+            skin[place] = item.unwrap();
+            let form = Form::new("abc", 3).dressed(&skin);
+            for (back, seen) in [(false, true), (true, false)] {
+                let flame = Flame {
+                    form: &form,
+                    now: Now::default(),
+                    mood: Mood::Calm,
+                    color: Color32::RED,
+                    gaze: Gaze::default(),
+                    back,
+                    spin: 0.0,
+                    light: None,
+                };
+                let mut art = Art::default();
+                flame.over(&mut art, Pos2::ZERO, 400.0, 1.0);
+                let form = Form::new("abc", 3);
+                let mut bare = Art::default();
+                Flame {
+                    form: &form,
+                    ..flame
+                }
+                .over(&mut bare, Pos2::ZERO, 400.0, 1.0);
+                let more = art.mesh.vertices.len() > bare.mesh.vertices.len();
+                assert_eq!(more, seen, "{own} {back}");
+            }
+        }
+    }
+
+    /// Un objet en vrai volume se voit de face et de profil : il ne devient jamais une
+    /// ligne. Le dessin à plat s'efface devant lui.
+    #[test]
+    fn a_carved_object_is_never_flat() {
+        use zogmate_proto::skin::{HEAD, MOUTH, PLACES, TRIM, count, name};
+        for (place, names) in [
+            (MOUTH, ["Pipe à bulles", "Chewing-gum", "Sucette"]),
+            (HEAD, ["Canard", "Casque", "Licorne"]),
+            (TRIM, ["Jetpack", "Sac à dos", "Sac à dos"]),
+        ] {
+            for own in names {
+                let mut skin = [0; PLACES];
+                let item = (1..=count(place)).find(|n| name(place, *n) == Some(own));
+                skin[place] = item.unwrap();
+                let form = Form::new("abc", 3).dressed(&skin);
+                for spin in [0.0, 0.8, 1.5, -1.5] {
+                    let flame = Flame {
+                        form: &form,
+                        now: Now::default(),
+                        mood: Mood::Calm,
+                        color: Color32::RED,
+                        gaze: Gaze::default(),
+                        back: false,
+                        spin,
+                        light: None,
+                    };
+                    let all = [false, true].map(|rear| flame.carved(rear));
+                    let points = || all.iter().flatten().flat_map(|p| &p.points);
+                    let box_ = egui::Rect::from_points(&points().copied().collect::<Vec<_>>());
+                    assert!(box_.width() > 24.0, "{own} {spin} : {box_:?}");
+                    assert!(box_.height() > 24.0, "{own} {spin} : {box_:?}");
+                }
+            }
         }
     }
 

@@ -6160,31 +6160,20 @@ function showFlame(identity, name) {
   box.id = 'enlarged'; box.tabIndex = -1; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', name);
   x.type = 'button'; x.title = tr('Fermer (Échap)'); x.setAttribute('aria-label', x.title); setIcon(x, 'close', 20);
   bar.append(el('span', 'grow'), x);
-  // Son tour, en radians : où elle en est, et où elle va. Zéro : de face.
   const gaze = { x: 0, y: 0 }, turn = { at: 0, goal: 0 }, canvas = portraitFlame(identity, name, gaze, turn);
-  const half = (way) => { turn.goal = (Math.round(turn.goal / Math.PI) + way) * Math.PI; };
   const who = el('div', 'portrait-name'); who.append(el('div', 'strong clip', name), el('div', 'small', '#' + tagOf(identity)), el('div', 'hint', tr('Clique ou glisse pour la faire tourner')));
   box.append(canvas, who, bar);
   const close = () => { removeEventListener('keydown', key, true); box.remove(); if (back && back.isConnected) back.focus({ preventScroll: true }); };
   const key = (e) => {
     if (!box.isConnected) return removeEventListener('keydown', key, true);
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); half(e.key === 'ArrowRight' ? 1 : -1); }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); turnHalf(turn, e.key === 'ArrowRight' ? 1 : -1); }
     // Un seul bouton : le clavier ne sort pas de la fenêtre.
     if (e.key === 'Tab') { e.preventDefault(); x.focus(); }
   };
   addEventListener('keydown', key, true);
-  // Quelques pixels de travers restent un clic. Une fois lâchée, elle reste où elle est.
-  let held = null, dragged = false;
-  canvas.onpointerdown = (e) => { if (e.button || held) return; held = { id: e.pointerId, from: e.clientX, x: e.clientX }; dragged = false; canvas.setPointerCapture(e.pointerId); };
-  canvas.onpointermove = (e) => {
-    if (!held || e.pointerId !== held.id) return;
-    if (!dragged && Math.abs(e.clientX - held.from) < 5) return;
-    dragged = true; canvas.classList.add('held');
-    turn.goal = turn.at += (e.clientX - held.x) / (canvas.clientHeight / PORTRAIT.high); held.x = e.clientX;
-  };
-  canvas.onpointerup = canvas.onpointercancel = (e) => { if (held && e.pointerId === held.id) { held = null; canvas.classList.remove('held'); } };
-  box.onclick = (e) => { if (e.target !== canvas) close(); else if (!dragged) half(1); };
+  turnByHand(canvas, turn, () => canvas.clientHeight / PORTRAIT.high);
+  box.onclick = (e) => { if (e.target !== canvas) close(); };
   box.onpointermove = (e) => {
     const r = canvas.getBoundingClientRect(), dx = (e.clientX - r.left - r.width / 2) / (r.width / 4), dy = (e.clientY - r.top - r.height * 0.55) / (r.width / 4), far = Math.max(1, Math.hypot(dx, dy));
     gaze.x = dx / far; gaze.y = dy / far;
@@ -6203,9 +6192,8 @@ function portraitFlame(identity, name, gaze, turn) {
     const u = personHere(identity), key = identity || name, shape = shapeOf(identity), skin = skinFor(identity), color = badgeColor(name, lookOf(identity));
     const calm = still(), talks = !!u && S.talking.has(u.id), mood = talks ? 'talking' : 'calm', dots = Math.min(2, devicePixelRatio || 1), W = canvas.clientWidth, H = canvas.clientHeight;
     if (made !== [key, shape, skin].join('|')) { form = flameForm(key, shape, skin); made = [key, shape, skin].join('|'); }
-    const stamp = performance.now(), solid = S.settings.solid !== false && stage3d.ready() && !!stage3d.flames;
-    turn.at += (turn.goal - turn.at) * (1 - Math.exp(-7 * Math.min(0.05, (stamp - last) / 1000))); last = stamp;
-    if (calm || Math.abs(turn.goal - turn.at) < 0.004) turn.at = turn.goal;
+    const stamp = performance.now(), solid = solidReady();
+    turnStep(turn, (stamp - last) / 1000); last = stamp;
     // Sans animation, on ne la refait que si elle a changé.
     const now = [made, color, mood, W, H, dots, turn.at, solid].join('|');
     if (calm && now === drawn) return;
@@ -6215,19 +6203,13 @@ function portraitFlame(identity, name, gaze, turn) {
     g.scale(dots, dots);
     const unit = H / PORTRAIT.high, x = W / 2, y = PORTRAIT.foot * unit, size = PORTRAIT.size * unit;
     const f = { form, now: { t: calm ? 0 : stamp / 1000, life: 1, level: talks && !calm ? Math.max(0.12, S.levels.get(u.id) || 0) : 0, pose: POSES[mood] }, mood, color, gaze: eyes, ...startleTurn({ spin: turn.at }) };
-    if (!solid) { paintFlame(g, x, y, size, f); return; }
-    // En volume, pour la voir de tous les côtés. Très grande, la carte la calcule un peu moins fin.
-    const sharp = Math.min(dots, 900 / H), v = flameVolume(x, y, size, f), [c] = stage3d.volumes([{ ...f, volume: v, light: PORTRAIT.light, shown: 1 }], sharp);
-    paintBehind(g, x, y, size, f);
-    g.drawImage(stage3d.canvas, c.x, c.y, c.w, c.h, v.x + v.around[0] * v.unit, v.y - v.around[3] * v.unit, c.w / sharp, c.h / sharp);
-    paintOver(g, x, y, size, f);
+    paintLone(g, x, y, size, f, dots);
   };
   requestAnimationFrame(draw);
   return canvas;
 }
-// Le cadre, en rayons de flamme : même le plus grand objet y tient entier. Une lumière
-// blanche, de face : sa couleur reste celle qu'on lui connaît.
-const PORTRAIT = { high: 3.3, foot: 1.75 + 184 / 180, size: 400 / 180, light: { sky: [1, 1, 1], day: 1, fx: 0, fy: 0, behind: false, warm: 0, own: 0.35 } };
+// Le cadre, en rayons de flamme : même le plus grand objet y tient entier.
+const PORTRAIT = { high: 3.3, foot: 1.75 + 184 / 180, size: 400 / 180 };
 
 // Donne mon texte au serveur, s'il ne l'a pas déjà.
 function sendProfile() {
