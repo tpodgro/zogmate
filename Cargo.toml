@@ -6,9 +6,9 @@ exclude = ["vendor"]
 [workspace.package]
 version = "0.36.0"
 edition = "2024"
-license = "AGPL-3.0-only"
-# Aussi le lien « Code source » de l'application et de la version web : une version
-# modifiée doit y mettre l'adresse de son propre code (article 13 de l'AGPL).
+# PolyForm Strict n'a pas d'identifiant SPDX : on donne le fichier.
+license-file = "LICENSE"
+# Aussi le lien « Code source » de l'application et de la version web.
 repository = "https://github.com/tpodgro/zogmate"
 
 [workspace.dependencies]

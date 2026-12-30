@@ -238,7 +238,7 @@
         <tr><th scope="row">Joining from a browser</th><td>Yes, without an account</td><td>Yes, with an account</td><td>No official version</td></tr>
         <tr><th scope="row">Screen sharing</th><td>Your screen's resolution, 60 fps</td><td>720p</td><td>Up to 4K, 60 fps</td></tr>
         <tr><th scope="row">To get more</th><td>Every feature is included</td><td>Nitro subscription</td><td>Server rented from TeamSpeak</td></tr>
-        <tr><th scope="row">Source code of the app</th><td>Open</td><td>Closed</td><td>Closed</td></tr>
+        <tr><th scope="row">Source code of the app</th><td>Public</td><td>Closed</td><td>Closed</td></tr>
       </tbody>
     </table>
     <p class="licence">Is your community losing its free TeamSpeak licence? TeamSpeak is <a href='https://community.teamspeak.com/t/teamspeak-in-2027-what-s-coming-next/66056' rel='noopener'>retiring its non-profit licences</a>, by the end of 2027 at the latest. Zogmate does not need one. <a href='en/teamspeak-alternative/'>How to switch</a></p>
@@ -287,7 +287,7 @@ sudo ./deploy/install.sh</code></pre>
 <section id="faq" class="section alt">
   <div class="wrap narrow">
     <h2>Before you download</h2>
-    <details open><summary>Is it really free? What is the catch?</summary><p>Yes. There is no paid plan, no ads and no seat limit, and every feature is there from the start. Only extras have to be unlocked, such as some outfits for your flame or some announcement voices, with points earned by using Zogmate. Zogmate costs little to run because each crew hosts its own server. And the code is public, under the AGPL-3.0 licence: nobody can take back a version that is already out.</p></details>
+    <details open><summary>Is it really free? What is the catch?</summary><p>Yes. There is no paid plan, no ads and no seat limit, and every feature is there from the start. Only extras have to be unlocked, such as some outfits for your flame or some announcement voices, with points earned by using Zogmate. Zogmate costs little to run because each crew hosts its own server. Its licence, PolyForm Strict, covers noncommercial use: streamers and creators are welcome, a business should ask us first.</p></details>
     <details><summary>Does my PC have to stay on?</summary><p>Yes, while your friends use the server: it runs inside Zogmate, on your PC. Closing the window tucks Zogmate away near the clock, and the server keeps running. If you quit it, the server stops, and it comes back with its channels and messages the next time. For a server that is always on, install it on a Linux VPS.</p></details>
     <details><summary>Do I need to create an account?</summary><p>No. On first launch the app creates a cryptographic key on your computer: that is your identity. Your roles, bans and friends are tied to it. There is no password to steal and no e-mail address to give. To use the same identity on another device, pair it from Settings, My devices.</p></details>
     <details><summary>What are Sparks?</summary><p>Points you earn by talking with your friends, sharing your screen, playing Zogmate's games, inviting people or completing the season's challenges. You spend them on outfits for your flame, announcement voices and poke animations, you can bet them at poker or send some to a friend. To count them, the app sends your public key, your minutes of voice with others, your shared screens, your games, your completed challenges, your invitations, your codes, your purchases and your gifts to a Zogmate register, never your messages, your voice, your nickname or your servers' addresses. You can turn them off or erase your Sparks account in Settings, Sparks. Everything else works the same. <a href='https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md' rel='noopener'>All the details</a></p></details>
@@ -298,9 +298,9 @@ sudo ./deploy/install.sh</code></pre>
     <details><summary>How do direct calls work?</summary><p>Each app runs a small private lounge that only accepts your friends. Add someone with their friend code, even if you never met on a server, then double-click them: their app rings at once if they are online. The conversation goes straight from one machine to the other, encrypted with TLS 1.3. Your online friends can therefore see your IP address, even without a call. Direct calls can be turned off in the settings. If a router blocks a call, meet on a server instead.</p></details>
     <details><summary>Why does my browser show a security warning on the web version?</summary><p>A self-hosted server uses a certificate it created itself, which browsers cannot verify. The connection is still encrypted. Accept the warning once, or install your own certificate on a VPS with a domain name.</p></details>
     <details><summary>Which platforms and languages are supported?</summary><p>Ready-to-use downloads exist for Windows (Microsoft Store or installer) and Linux (server). The app also builds from source on Linux and macOS, with fewer features tested there. The web version has been tried with Chrome. The app, its installer and the web version are in English and French, following the language of your system or browser.</p></details>
-    <details><summary>How does it compare to TeamSpeak or Discord?</summary><p>Like TeamSpeak, you run the server yourself and it is very light, but with no seat limit (the free TeamSpeak 6 licence allows 32, as of December 2026), and the source code is open. Like Discord, you get a modern chat with images, GIFs, video and screen sharing, but without an account and without your conversations living on someone else's servers. Zogmate is younger and has fewer features than both: no mobile apps yet, and far fewer bots.</p></details>
+    <details><summary>How does it compare to TeamSpeak or Discord?</summary><p>Like TeamSpeak, you run the server yourself and it is very light, but with no seat limit (the free TeamSpeak 6 licence allows 32, as of December 2026), and anyone can read its source code. Like Discord, you get a modern chat with images, GIFs, video and screen sharing, but without an account and without your conversations living on someone else's servers. Zogmate is younger and has fewer features than both: no mobile apps yet, and far fewer bots.</p></details>
     <details><summary>How do I update?</summary><p>From the Microsoft Store, there is nothing to do: the Store updates Zogmate. With the installer, the application tells you when a new version is out: one click installs it and restarts Zogmate. During a call, a share or a game, it waits until you are done. Your settings, friends and servers are kept.</p></details>
-    <details><summary>I found a bug or have an idea. Where do I go?</summary><p>Open an issue on <a href='https://github.com/tpodgro/zogmate/issues' rel='noopener'>GitHub</a>. Contributions are welcome: every external change is reviewed before it is merged.</p></details>
+    <details><summary>I found a bug or have an idea. Where do I go?</summary><p>Open an issue on <a href='https://github.com/tpodgro/zogmate/issues' rel='noopener'>GitHub</a>.</p></details>
   </div>
 </section>
 
@@ -340,7 +340,7 @@ sudo ./deploy/install.sh</code></pre>
 <section id="origin" class="section alt">
   <div class="wrap narrow">
     <h2>For the curious</h2>
-    <p class="sub">Zogmate is free software written in Rust, under the AGPL-3.0 licence.</p>
+    <p class="sub">Zogmate is written in Rust. Its code is public, under the PolyForm Strict licence: you can read it, but not sell or modify it.</p>
     <details><summary>The figures</summary>
       <div class="figures">
         <div><b>13 <span>MB</span></b><span>of RAM for a server with 6 people talking and sharing a screen</span></div>
@@ -418,7 +418,7 @@ sudo ./deploy/install.sh</code></pre>
 <footer>
   <div class="wrap">
     <div class="pied">
-      <p class="licences">Free software under the AGPL-3.0 licence.</p>
+      <p class="licences">PolyForm Strict licence, free for noncommercial use.</p>
       <nav aria-label="Pied de page / Footer">
         <div><p>Product</p><a href="https://apps.microsoft.com/detail/9PPCV5705M6T" rel="noopener">Microsoft Store</a><a href="https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe">Windows installer</a><a href="https://app.zogmate.com/" class="webapp">Web version</a><a href="en/#linux">Linux server</a></div>
         <div><p>Discover</p><a href="en/#features">The app</a><a href="en/#lobby">Places</a><a href="en/#flamme">Your flame</a><a href="en/#jeux">Games</a><a href="en/#compare">Compare</a><a href="en/teamspeak-alternative/">TeamSpeak alternative</a><a href="en/#faq">Questions</a></div>

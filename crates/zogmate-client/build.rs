@@ -6,7 +6,7 @@ fn main() {
         res.set_icon("../../assets/zogmate.ico");
         res.set("ProductName", "Zogmate");
         res.set("FileDescription", env!("CARGO_PKG_DESCRIPTION"));
-        res.set("LegalCopyright", "Logiciel libre, licence AGPL-3.0");
+        res.set("LegalCopyright", "Copyright (C) 2026 TOMAZKI, licence PolyForm Strict 1.0.0");
         if let Err(e) = res.compile() {
             println!("cargo:warning=icône non intégrée : {e}");
         }

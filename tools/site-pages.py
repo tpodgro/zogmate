@@ -38,12 +38,12 @@ PAGES = {
         "fr": (
             "alternative-teamspeak/",
             "Alternative gratuite à TeamSpeak, sans licence ni compte : Zogmate",
-            "TeamSpeak arrête ses licences gratuites pour les communautés. Zogmate est un serveur vocal libre, à héberger chez toi, sans licence ni nombre de places fixé.",
+            "TeamSpeak arrête ses licences gratuites pour les communautés. Zogmate est un serveur vocal gratuit, à héberger chez toi, sans licence ni nombre de places fixé.",
         ),
         "en": (
             "en/teamspeak-alternative/",
             "Free TeamSpeak alternative, no licence, no account: Zogmate",
-            "TeamSpeak is ending its free community licences. Zogmate is an open source voice server you host yourself, with no licence and no set number of slots.",
+            "TeamSpeak is ending its free community licences. Zogmate is a free voice server you host yourself, with no licence and no set number of slots.",
         ),
     },
 }
