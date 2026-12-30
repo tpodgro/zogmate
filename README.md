@@ -230,6 +230,8 @@ complémentaires* puis *Exécuter quand même*.
   Ou en cashgame : un jeton vaut un Spark, les blindes ne montent pas, chacun arrive et
   repart quand il veut avec ses jetons. Les règles de la partie et l'historique des
   mains restent à portée de clic, et le gagnant montre sa main s'il le veut.
+  On peut choisir son coup d'avance (se coucher, parole ou suivre, suivre toute mise,
+  relance minimale) : il part quand vient son tour, sauf si une mise ou une carte l'a annulé.
   **Qui a soufflé ?** : une nuit dans un refuge, un phare ou une gare (4 à 12 joueurs, le
   gérant choisit la carte). Chaque corvée est un mini-jeu ; il y en a vingt, plus un pour
   rallumer les lanternes. Les flammes font leurs

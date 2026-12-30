@@ -10,6 +10,8 @@ const G = {
   tool: 'brush', ink: 1, width: 12,
   // Le reste d'une table de poker (recaves, cashgame), et l'historique des mains.
   felt: null, hands: [], history: false,
+  // Mon coup de poker choisi d'avance, et s'il faut confirmer que je me couche.
+  pre: null, confirm: false,
   // La pause et son vote, leur arrivée, et l'état d'avant tant que la table n'a pas suivi.
   recess: null, recessAt: 0, recessOld: null,
   // Les spectateurs assis, dans l'ordre d'arrivée.
@@ -189,7 +191,7 @@ function onSaid(v) {
 function alertGame(kind, text) { if (!G.shown && !G.far) alertOf(kind, '', text, { go: openGames }); }
 const hostName = (t) => (t.seats.find((s) => s.identity === t.host) || { name: '' }).name;
 function onTable(table, felt = null) {
-  let before = G.table;
+  let before = G.table, chosen = null;
   const feltBefore = G.felt, wasFar = G.far;
   G.far = !!table && table.channel !== myChannel();
   G.felt = felt;
@@ -198,11 +200,11 @@ function onTable(table, felt = null) {
   if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
   // La table d'un autre canal : rien ne continue de l'une à l'autre.
   if (table && before && before.channel !== table.channel) { before = null; G.shown = false; }
-  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.recess = G.recessOld = null; G.stands = []; G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
+  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.recess = G.recessOld = null; G.stands = []; G.pre = null; G.confirm = false; G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
   const game = GAME_NAMES[kindOf(table)];
   let news = null;
-  if (!before || before.id !== table.id) { G.said = []; sheet.clear(); forgetNight(); forgetVillage(); G.nodes = null; G.raise = { key: '', to: 0 }; G.hands = []; }
+  if (!before || before.id !== table.id) { G.said = []; sheet.clear(); forgetNight(); forgetVillage(); G.nodes = null; G.raise = { key: '', to: 0 }; G.hands = []; G.pre = null; G.confirm = false; }
   if (!before) {
     const asked = G.asked === table.channel; G.asked = null;
     G.shown = seated || asked;
@@ -222,6 +224,14 @@ function onTable(table, felt = null) {
     const p = table.stage.Poker, old = then === 'Poker' ? before.stage.Poker.turn : null;
     noteHand(then === 'Poker' ? before.stage.Poker : null, p);
     if (p.turn !== null && p.turn === table.me && old !== p.turn) { call = 'gameturn'; news = ['gameturn', tr`${game} : à toi de jouer`]; }
+    const me = table.me !== null && p.hands[table.me] ? table.me : null;
+    if (me === null || p.turn !== me) { G.confirm = false; if (G.pre && (me === null || !preStands(G.pre, p, me))) G.pre = null; }
+    else if (G.pre && !paused()) {
+      const does = settlePre(G.pre, p, me); G.pre = null;
+      if (does === 'Confirm') { G.confirm = true; news = ['gameturn', tr('Poker : parole est gratuite, te coucher quand même ?')]; }
+      // Rien à me demander : ça ne sonne pas.
+      else if (does) { chosen = does; call = ''; news = null; }
+    }
   } else if (now === 'Refuge') {
     const v = table.stage.Refuge;
     call = refugeNews(table.stage.Refuge, then === 'Refuge' ? before.stage.Refuge : null, table.me);
@@ -233,7 +243,8 @@ function onTable(table, felt = null) {
     if (call === 'gameturn' && seated) news = ['gameturn', v.phase === 'Roles' ? wolvesState(v) : tr`${game} : à toi de jouer`];
     if (call === 'gameover') news = ['gameover', tr`Partie terminée : ${game}`];
   } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) { call = 'gameover'; news = ['gameover', tr`Partie terminée : ${game}`]; }
-  const cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt) : [];
+  const cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt).filter((c) => !chosen || c !== 'a_toi') : [];
+  if (chosen) act({ Play: chosen });
   if (call && (!G.far || G.shown)) gameCall(call, cues.length > 0);
   gameEffect(...cues);
   // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
