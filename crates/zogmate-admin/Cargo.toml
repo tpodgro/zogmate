@@ -3,7 +3,7 @@ name = "zogmate-admin"
 description = "Panel d'administration de Zogmate"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 
 [lib]

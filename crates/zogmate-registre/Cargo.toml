@@ -3,7 +3,7 @@ name = "zogmate-registre"
 description = "Registre des points de Zogmate"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 
 [lib]

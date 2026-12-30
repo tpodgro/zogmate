@@ -140,4 +140,4 @@ l'identifiant ».
 ## Licence
 
 Ce dossier est sous licence MIT ([texte](LICENSE)), contrairement au reste de Zogmate :
-reprends ce code dans ton bot, même s'il n'est pas public.
+reprends ce code dans ton bot, modifie-le et publie-le comme tu veux.

@@ -163,8 +163,8 @@ impl App {
                         paste = form::choice(
                             &mut c[0],
                             icons::PERSON_ADD,
-                            tr("J'ai une invitation"),
-                            tr("Colle le message reçu."),
+                            tr("Rejoindre un serveur"),
+                            tr("Colle l'adresse du serveur."),
                             None,
                         );
                         let lit = self.hostings.iter().any(|h| h.running().is_some());
@@ -258,8 +258,8 @@ impl App {
         *paste = form::choice(
             ui,
             icons::PERSON_ADD,
-            tr("J'ai une invitation"),
-            tr("Colle le message que ton ami t'a envoyé."),
+            tr("Rejoindre un serveur"),
+            tr("Colle l'adresse du serveur."),
             None,
         );
         ui.add_space(4.0);

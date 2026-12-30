@@ -10,6 +10,7 @@
 
 use crate::cash::{Nets, Tables};
 use crate::feedback::{Board, Feedbacks, Mine, Sheet as FeedbackSheet};
+use crate::moves::{self, Move, What};
 use crate::pots::{Pots, Stake};
 use crate::rules::{
     self, Catalogue, DAY, First, Item, Prize, Quest, SendLimits, Status, Tier, Topic, Weekly,
@@ -468,6 +469,8 @@ struct Account {
     received: Vec<Received>,
     /// Derniers objets offerts, dans le même ordre. Un objet repris y reste.
     presents: Vec<Present>,
+    /// Derniers mouvements du solde, dans le même ordre.
+    moves: Vec<Move>,
     pass: Pass,
 }
 
@@ -538,6 +541,17 @@ fn count(counted: &mut (u64, u32), day: u64, amount: u32) {
 }
 
 impl Account {
+    /// Change le solde, sans passer sous zéro, et le note dans l'historique.
+    fn shift(&mut self, at: u64, change: i64, what: What) {
+        let before = i64::from(self.balance);
+        let after = (before + change).clamp(0, i64::from(u32::MAX));
+        self.balance = after as u32;
+        let change = after - before;
+        if change != 0 {
+            moves::keep(&mut self.moves, Move { at, change, what });
+        }
+    }
+
     /// Les envies que je n'ai pas encore.
     fn wishes(&self) -> Vec<Item> {
         if self.tier == Some(Tier::Admin) {
@@ -924,6 +938,12 @@ pub struct State {
     /// Rien : ce registre ne connaît ni la vitrine, ni les envies.
     #[serde(default)]
     pub shop: Option<Shop>,
+    /// Ce registre sait rendre l'historique.
+    #[serde(default)]
+    pub history: bool,
+    /// L'historique, du plus ancien au plus récent, quand il est demandé.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub moves: Vec<Move>,
 }
 
 impl State {
@@ -1092,7 +1112,7 @@ impl Ledger {
             }
             Event::Earned { id, gain, amount } => {
                 let account = self.accounts.entry(id.clone()).or_default();
-                account.balance = account.balance.saturating_add(*amount);
+                account.shift(at, i64::from(*amount), What::Gain(*gain));
                 self.totals.entry(day).or_default().earned += u64::from(*amount);
                 match gain {
                     Gain::Voice
@@ -1136,7 +1156,7 @@ impl Ledger {
             }
             Event::Bought { id, item, price } => {
                 let account = self.accounts.entry(id.clone()).or_default();
-                account.balance = account.balance.saturating_sub(*price);
+                account.shift(at, -i64::from(*price), What::Bought(*item));
                 account.items.insert(*item);
                 self.totals.entry(day).or_default().spent += u64::from(*price);
             }
@@ -1165,8 +1185,7 @@ impl Ledger {
             Event::CodeUsed { id, code } => self.count_use(at, id, code),
             Event::Adjusted { id, change, note } => {
                 let account = self.accounts.entry(id.clone()).or_default();
-                let balance = i64::from(account.balance) + change;
-                account.balance = balance.clamp(0, i64::from(u32::MAX)) as u32;
+                account.shift(at, *change, What::Adjusted);
                 account.corrections.push(Correction {
                     at,
                     change: *change,
@@ -1185,7 +1204,11 @@ impl Ledger {
             } => {
                 // Un nom vide : ce compte a été effacé depuis.
                 if let Some(account) = self.accounts.get_mut(from) {
-                    account.balance = account.balance.saturating_sub(*price);
+                    let what = What::Offered {
+                        to: to.clone(),
+                        items: items.clone(),
+                    };
+                    account.shift(at, -i64::from(*price), what);
                 }
                 if let Some(account) = self.accounts.get_mut(to) {
                     for item in items {
@@ -1234,18 +1257,18 @@ impl Ledger {
             }
             Event::GiftUsed { id, code, amount } => {
                 let account = self.accounts.entry(id.clone()).or_default();
-                account.balance = account.balance.saturating_add(*amount);
+                account.shift(at, i64::from(*amount), What::Code);
                 self.totals.entry(day).or_default().earned += u64::from(*amount);
                 self.count_use(at, id, code);
             }
             Event::Sent { from, to, amount } => {
                 // Un nom vide : ce compte a été effacé depuis.
                 if let Some(account) = self.accounts.get_mut(from) {
-                    account.balance = account.balance.saturating_sub(*amount);
+                    account.shift(at, -i64::from(*amount), What::Sent(to.clone()));
                     count(&mut account.sent, day, *amount);
                 }
                 if let Some(account) = self.accounts.get_mut(to) {
-                    account.balance = account.balance.saturating_add(*amount);
+                    account.shift(at, i64::from(*amount), What::Received(from.clone()));
                     count(&mut account.got, day, *amount);
                     let n = account.received.last().map_or(1, |r| r.n + 1);
                     account.received.push(Received {
@@ -1271,11 +1294,16 @@ impl Ledger {
             | Event::Cashed { .. } => {
                 let mut changes = self.pots.apply(at, event);
                 changes.extend(self.tables.apply(at, event));
+                let what = match event {
+                    Event::PotPaid { .. } => What::Won,
+                    Event::Unstaked { .. } | Event::PotRefunded { .. } => What::Refunded,
+                    Event::Cashed { .. } => What::CashedOut,
+                    _ => What::Bet,
+                };
                 for (id, change) in changes {
                     // Un nom vide : ce compte a été effacé depuis.
                     if let Some(account) = self.accounts.get_mut(&id) {
-                        let balance = i64::from(account.balance) + change;
-                        account.balance = balance.clamp(0, i64::from(u32::MAX)) as u32;
+                        account.shift(at, change, what.clone());
                         let before = if account.lost.0 == day {
                             i64::from(account.lost.1)
                         } else {
@@ -1302,7 +1330,7 @@ impl Ledger {
             } => {
                 self.board.judge(at, *n, *status, *amount);
                 let account = self.accounts.entry(id.clone()).or_default();
-                account.balance = account.balance.saturating_add(*amount);
+                account.shift(at, i64::from(*amount), What::Feedback);
                 self.totals.entry(day).or_default().earned += u64::from(*amount);
             }
             Event::Starred {
@@ -1327,7 +1355,7 @@ impl Ledger {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.pass(*season).tiers.insert(*tier, (*item, *amount));
                 account.items.extend(item);
-                account.balance = account.balance.saturating_add(*amount);
+                account.shift(at, i64::from(*amount), What::Season);
                 self.totals.entry(day).or_default().earned += u64::from(*amount);
             }
         }
@@ -1390,10 +1418,11 @@ impl Ledger {
             | Action::CashOut { table, .. } => Some(table.clone()),
             _ => None,
         };
+        let history = action == Action::History;
         let old = matches!(action, Action::Beat { people: 0, .. });
         let events = match action {
             Action::Open => self.open_account(id),
-            Action::Follow => vec![],
+            Action::Follow | Action::History => vec![],
             Action::Beat {
                 room,
                 shared,
@@ -1506,6 +1535,12 @@ impl Ledger {
             feedbacks: Some(self.board.mine(id)),
             season: self.season(id, now),
             shop: Some(self.shop(now)),
+            history: true,
+            moves: if history {
+                account.moves.clone()
+            } else {
+                vec![]
+            },
         })
     }
 
@@ -1589,7 +1624,7 @@ impl Ledger {
             return vec![];
         }
         let code = loop {
-            let code = crate::random_code(8);
+            let code = crate::random_code(rules::SPONSOR_CODE);
             if !self.by_code.contains_key(&code) {
                 break code;
             }

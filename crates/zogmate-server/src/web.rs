@@ -55,7 +55,7 @@ const GIPHY_KEY: Option<&str> = option_env!("ZOGMATE_GIPHY_KEY");
 
 /// La page d'accueil, avec la clé GIPHY si le serveur en a une. `head` est
 /// ajouté au début de l'en-tête (la passerelle s'y annonce). Le lien vers le code
-/// source, demandé par l'AGPL, vient de `repository` dans Cargo.toml.
+/// source vient de `repository` dans Cargo.toml.
 pub(crate) fn index_page(head: &str) -> String {
     let key = GIPHY_KEY
         .map(str::trim)

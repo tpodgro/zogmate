@@ -36,6 +36,8 @@ mod cheers;
 mod chores;
 #[path = "gui/clips.rs"]
 mod clips;
+#[path = "gui/closet.rs"]
+mod closet;
 #[path = "gui/consent.rs"]
 mod consent;
 #[path = "gui/copy.rs"]
@@ -100,6 +102,8 @@ mod memory;
 mod mentions;
 #[path = "gui/motion.rs"]
 mod motion;
+#[path = "gui/moves.rs"]
+mod moves;
 #[path = "gui/murmur.rs"]
 mod murmur;
 #[path = "gui/overlay.rs"]
@@ -1963,7 +1967,10 @@ impl App {
                 v.screen_sizes.get_or_insert_default().extend(list);
             }
             ServerMsg::ScreenEnded { sharer } => {
+                // La fin des images arrive parfois avant : on n'attend pas de le
+                // trouver parmi les partages regardés.
                 v.watching.remove(&sharer);
+                toast = Some((v.ended_text(sharer).into(), false, Some(Go::Chat)));
                 self.textures.remove(&sharer);
                 self.textures.remove(&(sharer | stage::CAMERA));
             }
@@ -3034,6 +3041,8 @@ impl eframe::App for App {
         self.ui_finder(ctx);
         self.ui_dialog(ctx);
         self.ui_giving(ctx);
+        self.ui_outfit_editor(ctx);
+        self.ui_history(ctx);
         self.ui_game_choice(ctx);
         self.ui_share_picker(ctx);
         self.ui_clips(ctx);
