@@ -126,6 +126,8 @@ pub struct Play {
     pub(super) drill: bool,
     /// Les spectateurs assis, dans l'ordre d'arrivée.
     pub(super) stands: Vec<ClientId>,
+    /// La place de chacun sur les gradins : il la garde tant qu'il reste assis.
+    pub(super) bench: Vec<Option<ClientId>>,
     /// Le canal que j'administre, si c'est le mien.
     manages: Option<ChannelId>,
     /// Cette table est celle d'un autre canal : je la regarde sans y être.
@@ -255,10 +257,24 @@ impl Seats<'_> {
         Some((form, color, mood, voice.unwrap_or(0.0)))
     }
 
+    /// L'humeur d'un spectateur et sa voix.
+    fn mood(&self, c: &ClientInfo) -> (Mood, Option<f32>) {
+        let voice = self.voices.get(c.identity.as_str()).copied();
+        let away = self.view.away(c, voice.is_some());
+        (lobby::mood_of(c, away, voice.is_some()), voice)
+    }
+
+    /// Un spectateur assis dans le décor : comme `sitter`.
+    pub fn guest(&self, c: &ClientInfo) -> (Form, Color32, Mood, f32) {
+        let (mood, voice) = self.mood(c);
+        let form = look::form_of(&c.nickname, self.view.face(&c.identity));
+        let color = look::badge_color(&c.nickname, self.view.look(&c.identity));
+        (form, color, mood, voice.unwrap_or(0.0))
+    }
+
     /// Un spectateur : sa flamme, son humeur et sa voix.
     pub fn onlooker(&self, ui: &egui::Ui, c: &ClientInfo, center: Pos2, r: f32) {
-        let voice = self.voices.get(c.identity.as_str()).copied();
-        let mood = lobby::mood_of(c, self.view.away(c, voice.is_some()), voice.is_some());
+        let (mood, voice) = self.mood(c);
         let face = self.view.face(&c.identity);
         look::paint_flame(ui, center, r, &c.nickname, face, mood, voice.unwrap_or(0.0));
     }
@@ -540,7 +556,10 @@ impl App {
                 self.see_table(Some(table), *felt);
             }
             ServerMsg::Recess(now) => self.play.halt.hear(now),
-            ServerMsg::Stands(all) => self.play.stands = all,
+            ServerMsg::Stands(all) => {
+                super::stands::settle(&mut self.play.bench, &all);
+                self.play.stands = all;
+            }
             ServerMsg::Steps(steps) => self.play.night.follow(steps),
             ServerMsg::Inked { fresh, strokes } => {
                 if fresh {
@@ -657,6 +676,7 @@ impl App {
             (play.rules, play.caving) = (false, false);
             play.halt = recess::Halt::default();
             play.stands.clear();
+            play.bench.clear();
             self.controls.forget_effects();
             self.drop_alerts(|(sound, _)| about_game(sound));
             return;
