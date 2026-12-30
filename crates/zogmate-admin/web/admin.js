@@ -424,20 +424,22 @@ function feedbackCard(f) {
   const move = (status) => {
     const gain = Math.max(0, WORTH[status] - f.paid);
     const [, verb, done] = STATUSES[status];
-    const main = status === (f.status === 'accepted' ? 'done' : 'accepted') && f.status !== 'done';
+    const main = status === (f.status === 'accepted' ? 'done' : 'accepted');
     return button(gain ? `${verb} (+${gain})` : verb, main ? 'petit principal' : 'petit', async () => {
       const now = await ask({ judge: { n: f.n, status } });
       say(now.paid > f.paid ? `${done} : ${count(now.paid - f.paid, 'Spark versé', 'Sparks versés')} à #${f.tag}.` : `${done}.`);
       await open();
     });
   };
+  // Un feedback traité est clos : il n'y a plus rien à décider.
+  const next = f.status === 'done' ? [] : ['accepted', 'done', 'ignored'].filter((s) => s !== f.status);
   return el('article', { className: 'carte' },
     el('div', { className: 'rang' }, el('span', { className: 'etat' }, TOPICS[f.topic]), el('strong', {}, `#${f.tag}`),
       el('span', { className: 'aide' }, `${moment(f.at)}, version ${f.version || 'inconnue'}, n° ${f.n}`),
       f.paid > 0 && el('span', { className: 'etat bon' }, `+${number(f.paid)} Sparks`)),
     el('p', { className: 'propos' }, f.text),
     f.picture && el('div', {}, feedbackPicture(f)),
-    el('div', { className: 'rang' }, ['accepted', 'done', 'ignored'].filter((s) => s !== f.status).map(move),
+    el('div', { className: 'rang' }, next.map(move),
       button('Voir le compte', 'petit discret', () => { wanted = f.id; location.hash = 'comptes'; })));
 }
 async function pageFeedback() {
