@@ -6,7 +6,7 @@
 //! coffre chiffré (voir `vault.rs`). Leurs images y entrent aussi ; passé un
 //! mois, il n'en reste qu'une version réduite, de quoi savoir de quoi on parlait.
 
-use super::alerts::Go;
+use super::alerts::{Alert, Go};
 use super::pictures::Source;
 use super::theme::{self, pal};
 use super::vault::Vault;
@@ -576,8 +576,36 @@ fn state(mine: u16, theirs: u16, name: &str) -> String {
         (0, 0) => tr("Messages non sauvegardés").to_string(),
         (0, t) => tf!("{} propose {}", name, span(t)),
         (_, 0) => tf!("En attente de l'accord de {}", name),
+        (m, t) if t > m => tf!("Sauvegardés {}. {} propose {}", span(m), name, span(t)),
         (m, t) => tf!("Sauvegardés {}", span(agreed_days(m, t))),
     }
+}
+
+/// Ce qu'on me dit quand `name` change sa durée pour `days`.
+fn notice(name: &str, days: u16, mine: u16) -> Option<String> {
+    Some(match (days, mine) {
+        (0, 0) => return None,
+        (0, _) => tf!(
+            "{} ne veut plus garder vos messages : ils sont effacés des deux côtés",
+            name
+        ),
+        (_, 0) => tf!(
+            "{} propose de sauvegarder vos messages privés {}. Rien n'est gardé sans ton accord.",
+            name,
+            span(days)
+        ),
+        _ if days > mine => tf!(
+            "{} propose de sauvegarder vos messages privés {}. Sans ton accord, ça reste {}.",
+            name,
+            span(days),
+            span(mine)
+        ),
+        _ => tf!(
+            "Vos messages privés avec {} sont sauvegardés {}",
+            name,
+            span(days)
+        ),
+    })
 }
 
 impl ServerView {
@@ -682,28 +710,27 @@ impl App {
         }
         let (before, gone) = self.keep.heard(&c, days, forget, now());
         let mine = self.keep.records.get(&c.identity).map_or(0, |r| r.mine);
-        if before != days {
-            let text = match (days, mine) {
-                (0, 0) => None,
-                (0, _) => Some(tf!(
-                    "{} ne veut plus garder vos messages : ils sont effacés des deux côtés",
-                    c.nickname
-                )),
-                (_, 0) => Some(tf!(
-                    "{} propose de sauvegarder vos messages privés {}. Rien n'est gardé sans ton accord.",
-                    c.nickname,
-                    span(days)
-                )),
-                _ => Some(tf!(
-                    "Vos messages privés avec {} sont sauvegardés {}",
-                    c.nickname,
-                    span(agreed_days(mine, days))
-                )),
-            };
-            if let Some(text) = text {
-                match v.dms.get_mut(&from) {
-                    Some(dm) => dm.lines.push(Line::Info(text)),
-                    None => self.toast_to(text, false, Go::Person(from)),
+        let text = notice(&c.nickname, days, mine).filter(|_| before != days);
+        if let Some(text) = text {
+            let tab = ChatTab::Dm(from);
+            let open = v.tab == tab;
+            let known = v.dms.get_mut(&from).map(|dm| {
+                dm.lines.push(Line::Info(text.clone()));
+                if !(open && self.chat.looking) {
+                    dm.unread += 1;
+                }
+            });
+            if !(open && self.chat.looking) {
+                self.controls.play(Sound::Private);
+            }
+            // Comme pour un message privé : on l'annonce s'il n'est pas à l'écran.
+            if !(open && self.chat.on_screen) {
+                let go = Go::Talk(tab, 0);
+                if known.is_some() || self.settings.alert(Sound::Private) {
+                    self.alert(Alert::new(Sound::Private, from, text).to(go));
+                } else {
+                    // Sans alerte ni conversation ouverte, rien d'autre ne le dirait.
+                    self.toast_to(text, false, go);
                 }
             }
         }
@@ -1047,6 +1074,23 @@ mod tests {
         assert_eq!((before, gone), (7, vec![3]));
         assert!(ids(&Book::open("srv".into(), dir.clone())).is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_new_length_is_announced() {
+        let said = |days, mine| notice("Bob", days, mine).unwrap_or_default();
+        assert_eq!(said(0, 0), "");
+        assert!(said(0, 7).contains("ne veut plus"));
+        assert!(said(7, 0).contains("propose") && said(7, 0).contains("7 jours"));
+        // Plus long que mon choix : c'est une proposition, pas un accord.
+        assert!(said(30, 7).contains("propose") && said(30, 7).contains("30 jours"));
+        assert!(said(7, 30).ends_with("sauvegardés 7 jours"));
+        assert!(said(30, 30).ends_with("sauvegardés 30 jours"));
+        assert_eq!(
+            state(7, 30, "Bob"),
+            "Sauvegardés 7 jours. Bob propose 30 jours"
+        );
+        assert_eq!(state(30, 7, "Bob"), "Sauvegardés 7 jours");
     }
 
     #[test]

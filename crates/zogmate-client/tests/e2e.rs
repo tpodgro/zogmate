@@ -3584,6 +3584,33 @@ fn private_messages_are_kept_by_agreement() {
     }
 }
 
+/// Un bot n'a personne pour répondre : le serveur accepte la durée à sa place.
+#[test]
+fn a_bot_agrees_to_keep_private_messages() {
+    let srv = server("garde-bot", |_| {});
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    let (_, token) = create_bot(&alice, "Robot");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let mut bot = TestBot::open(&srv, &token).await;
+        let ready = bot.next().await;
+        let id = ready["bot"]["id"].as_u64().unwrap() as ClientId;
+        for days in [7, 30, 0] {
+            alice.s.msg(ClientMsg::KeepPrivate {
+                client: id,
+                days,
+                forget: vec![1],
+            });
+            let told = hear(&alice, "accord du bot", |m| match m {
+                ServerMsg::KeepPrivate { from, days, forget } => Some((from, days, forget)),
+                _ => None,
+            });
+            assert_eq!(told, (id, days, Vec::new()));
+        }
+    });
+}
+
 /// Un partage se regarde depuis un autre canal, et survit aux déplacements de
 /// celui qui regarde, tant que le canal du partage lui reste ouvert.
 #[test]
