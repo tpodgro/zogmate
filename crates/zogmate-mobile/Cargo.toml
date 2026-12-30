@@ -3,7 +3,7 @@ name = "zogmate-mobile"
 description = "Cœur de Zogmate pour Android : le client de l'application Windows, piloté par Kotlin"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 publish = false
 
