@@ -6708,6 +6708,38 @@ fn a_winner_shows_the_hand() {
     });
 }
 
+/// Le gérant choisit la salle du poker : tous la voient, et qui arrive ensuite aussi.
+#[test]
+fn the_host_picks_the_poker_room() {
+    let srv = server("salle-poker", |_| {});
+    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    let room = |c: &Client, what: &str, wanted: u8| {
+        wait(&c.s, what, |ev| match ev {
+            Event::Server(ServerMsg::Room(n)) => (n == wanted).then_some(()),
+            _ => None,
+        });
+    };
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    room(&bob, "le salon, au départ", 0);
+    play(&bob, Act::Room(2));
+    assert!(refusal(&bob).contains("gère"));
+    play(&ana, Act::Room(games::ROOMS));
+    refusal(&ana);
+    play(&ana, Act::Room(2));
+    room(&bob, "le toit", 2);
+    let zoe = join(&srv, "Zoé");
+    room(&zoe, "le toit, en arrivant", 2);
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&ana, Act::Start);
+    table(&ana, "partie lancée", |t| {
+        matches!(t.stage, Stage::Poker(_)).then_some(())
+    });
+    // Une fois assis, on n'en change plus.
+    play(&ana, Act::Room(1));
+    refusal(&ana);
+}
+
 /// Un joueur éliminé se recave : la partie l'attend, puis reprend.
 #[test]
 fn a_player_rebuys() {

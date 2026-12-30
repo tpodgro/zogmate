@@ -3,6 +3,7 @@ import math
 import random
 
 import bpy
+import numpy as np
 from mathutils import Euler, Matrix, Vector
 
 
@@ -50,6 +51,21 @@ def vue(oeil, cible, focale):
     s = bpy.context.scene
     s.collection.objects.link(o)
     s.camera = o
+    return o
+
+
+def camera(plan):
+    """La caméra d'une salle, retrouvée dans sa projection."""
+    p = np.array(plan["vue"])
+    oeil = -np.linalg.solve(p[:, :3], p[:, 3])
+    loin = p[2, :3]
+    droite = p[0, :3] - loin / 2
+    focale = np.linalg.norm(droite)
+    droite = droite / focale
+    o = vue(oeil, oeil + loin, focale * 36)
+    haut = np.cross(droite, loin)
+    o.matrix_world = Matrix([[droite[i], haut[i], -loin[i], oeil[i]] for i in range(3)] + [[0, 0, 0, 1]])
+    o.data.sensor_fit, o.data.sensor_width = "HORIZONTAL", 36
     return o
 
 
@@ -276,4 +292,4 @@ def copie(o, ou):
     return n
 
 
-__all__ = ["Euler", "Lot", "Matrix", "Vector", "boule", "bpy", "ciel", "copie", "degrade", "lampe", "lin", "mat", "math", "neuf", "objet", "place", "plaque", "random", "rendre", "tour", "tuyau", "vue"]
+__all__ = ["Euler", "Lot", "Matrix", "Vector", "boule", "bpy", "camera", "ciel", "copie", "degrade", "lampe", "lin", "mat", "math", "neuf", "objet", "place", "plaque", "random", "rendre", "tour", "tuyau", "vue"]
