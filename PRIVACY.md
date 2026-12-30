@@ -80,7 +80,8 @@ demandes :
 - **Mes appareils** : un code d'appairage ou la synchronisation déposent
   ton identité ou tes réglages, chiffrés, dans la même table de hachage
   distribuée. Seul le détenteur du code, ou de la clé de ton identité, peut
-  les lire.
+  les lire. Le QR code contient ce même code, dans un lien vers zogmate.com : ton
+  navigateur ne l'envoie pas au site.
 
 - **Ce que garde un serveur** : ses messages de canal, avec leurs fichiers, et une
   sauvegarde par jour de ses données pendant sept jours. Un message supprimé est

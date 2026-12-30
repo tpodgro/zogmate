@@ -138,6 +138,7 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
+> LINK YOUR DEVICES: in Settings, My devices, a QR code now comes with the code to type. The Android app is not public yet.
 > MY OUTFITS: in My profile, save your outfit under a name and wear it again in one click.
 > FAVOURITES AND FILTERS: put a heart on the items you like, and show only what you own or what you don't have yet.
 > YOUR SPARKS HISTORY: in Settings, Sparks, see everything you earned, received, sent, spent or played.
@@ -212,6 +213,7 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
+> RELIE TES APPAREILS : dans Réglages, Mes appareils, un QR code s'ajoute au code à taper. L'application Android n'est pas encore publique.
 > MES TENUES : dans Mon profil, enregistre ta tenue sous un nom et remets-la en un clic.
 > FAVORIS ET TRI : mets un cœur sur les objets qui te plaisent, et n'affiche que ce que tu possèdes ou ce qui te manque.
 > L'HISTORIQUE DE TES SPARKS : dans Réglages, Sparks, retrouve tout ce que tu as gagné, reçu, envoyé, dépensé ou joué.

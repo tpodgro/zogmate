@@ -393,8 +393,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Feedback** (Réglages) : envoie une idée ou un problème au créateur de Zogmate et
   suis ce qu'il devient. Retenu, il rapporte 50 Sparks ; traité, 100 de plus. Depuis
   l'application seulement, avec un compte Sparks.
-- **La même identité sur tous tes appareils** : sans mot de passe à retenir, un code
-  d'appairage à usage unique (ou un fichier protégé par mot de passe) transporte
+- **La même identité sur tous tes appareils** : sans mot de passe à retenir, un QR code
+  ou un code d'appairage à usage unique (ou un fichier protégé par mot de passe) transporte
   ton identité sur un autre appareil. Tu y retrouves ton tag, tes rôles, tes amis,
   tes favoris et tes préférences, qui restent ensuite synchronisés (voir « Mes
   appareils » plus bas).
@@ -562,7 +562,11 @@ l'avoir sur un deuxième appareil, ouvre Réglages, « Mes appareils » :
 
 - sur l'appareil déjà configuré, crée un **code d'appairage** (valable dix
   minutes, utilisable une fois) ;
-- sur le nouvel appareil, tape ce code. Zogmate redémarre avec ton identité.
+- sur un téléphone, scanne le **QR code** affiché avec l'appareil photo : une page
+  de zogmate.com propose d'ouvrir l'application. Le code reste dans le téléphone, il n'est
+  pas envoyé au site ;
+- sur un autre ordinateur, ou sans appareil photo, tape le code. Zogmate redémarre
+  avec ton identité.
 
 Le compte voyage chiffré par l'annuaire décentralisé : seul celui qui a le
 code peut le lire, et il est retiré dès qu'il a servi. Sans accès à
