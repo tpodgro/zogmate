@@ -558,26 +558,78 @@ function paintFuse(g, view, time) {
     glow(g, x + unit * life * (back * 0.35 + odd * 0.4), y + unit * (0.45 * life * life - (up * 0.55 + 0.15) * life), r, r, '#ffe09a', 1 - life);
   }
   glow(g, x, y, unit * 0.11, unit * 0.09, '#fff0d0', 0.95);
-  // Le chiffre suit le rebord, gravé dans le cuir : l'ombre en haut, le jour en bas. Dans la salle en
-  // hauteur, le bord tourne trop vite pour rester lisible.
-  const size = clamp(unit * 0.76, 25, 72), deep = size * 0.045, [ax, ay] = slope(COUNT), [cx, cy] = path(COUNT), dy = Math.max(-0.3, Math.min(0.3, ay)), run = Math.hypot(ax, dy);
-  g.translate(cx, cy - unit * 0.03);
-  // Il chauffe à mesure que la mèche brûle, puis il prend feu.
-  const heat = clamp((0.85 - left) / 0.85), fire = heat * heat * (3 - 2 * heat), broad = size * (secs > 9 ? 0.95 : 0.5);
-  glow(g, 0, 0, size * 1.1, size * 0.9, '#ff8f3f', fire * (0.34 + 0.06 * Math.sin(time * 9)));
-  // Les langues sortent de derrière, chacune à son heure.
-  for (let n = 0; n < 7; n++) {
-    const lit = clamp((heat - 0.12 * (n * 3 % 7) / 1.6) / 0.35); if (!lit) continue;
-    const beat = 1 + 0.28 * Math.sin(time * (6 + n * 0.7) + n * 2.1), out = (n / 6 - 0.5) * broad, high = size * (0.24 + 0.26 * fire) * lit * beat, half = size * 0.085 * (0.5 + 0.5 * lit), sway = 0.18 * Math.sin(time * 2.3 + n);
-    const x = ax / run * out, y = dy / run * out - size * 0.12;
-    g.globalAlpha = 0.9; fuseTongue(g, x, y, high, half, sway, time + n * 1.7, '#ff502b'); g.globalAlpha = 1;
-    fuseTongue(g, x, y, high * 0.72, half * 0.6, sway, time + n * 1.7, '#ff8f3f');
+  paintBlazing(g, path(COUNT), slope(COUNT), unit, burning, nudgeFrom(G.table.total), time);
+  g.restore();
+}
+
+// --- Les chiffres de feu ---
+// Le trait de chaque chiffre, haut de 1 et centré : des points, ou des arcs [x, y, rayons, d'un angle à l'autre].
+const EMBER = 0.1, FIRE_W = 78, FIRE_H = 84, FIRE_CELL = 0.021, FIRE_TOP = -0.62;
+const TRAITS = [
+  [[['arc', 0, 0.5, 0.2, 0.4, 0, 360]]],
+  [[[-0.17, 0.25], [0.04, 0.1], [0.04, 0.9]]],
+  [[['arc', 0, 0.31, 0.2, 0.21, -170, 35], [-0.2, 0.9], [0.22, 0.9]]],
+  [[['arc', -0.02, 0.29, 0.19, 0.19, -150, 90]], [['arc', -0.02, 0.69, 0.22, 0.21, -90, 150]]],
+  [[[0.1, 0.9], [0.1, 0.1], [-0.23, 0.66], [0.24, 0.66]]],
+  [[[0.18, 0.1], [-0.15, 0.1], [-0.17, 0.46], ['arc', 0, 0.65, 0.21, 0.25, -115, 145]]],
+  [[['arc', 0, 0.67, 0.2, 0.23, 0, 360]], [[0.12, 0.1], [-0.1, 0.34], [-0.2, 0.66]]],
+  [[[-0.2, 0.1], [0.21, 0.1], [-0.06, 0.9]]],
+  [[['arc', 0, 0.29, 0.17, 0.19, 0, 360]], [['arc', 0, 0.69, 0.21, 0.21, 0, 360]]],
+  [[['arc', 0, 0.33, 0.2, 0.23, 0, 360]], [[-0.12, 0.9], [0.1, 0.66], [0.2, 0.34]]],
+];
+const fireShapes = new Map();
+// À quelle distance du trait de ce nombre se trouve chaque case.
+function fireShape(n) {
+  if (fireShapes.has(n)) return fireShapes.get(n);
+  const digits = [...String(n)], lines = [];
+  digits.forEach((d, i) => { for (const trait of TRAITS[d]) {
+    const at = []; for (const p of trait) {
+      if (p[0] !== 'arc') { at.push(p); continue; }
+      for (let k = 0; k <= 18; k++) { const a = (p[5] + (p[6] - p[5]) * k / 18) * Math.PI / 180; at.push([p[1] + p[3] * Math.cos(a), p[2] + p[4] * Math.sin(a)]); }
+    }
+    lines.push(at.map(([x, y]) => [x + (i - (digits.length - 1) / 2) * 0.56, y]));
+  } });
+  const far = new Float32Array(FIRE_W * FIRE_H);
+  for (let k = 0; k < far.length; k++) {
+    const x = (k % FIRE_W - (FIRE_W - 1) / 2) * FIRE_CELL, y = FIRE_TOP + Math.floor(k / FIRE_W) * FIRE_CELL; let best = 9;
+    for (const at of lines) for (let m = 1; m < at.length; m++) {
+      const [ax, ay] = at[m - 1], dx = at[m][0] - ax, dy = at[m][1] - ay, u = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1));
+      best = Math.min(best, Math.hypot(x - ax - dx * u, y - ay - dy * u));
+    }
+    far[k] = best;
   }
-  g.transform(ax / run, dy / run, 0, 0.88, 0, 0);
-  g.font = `800 ${size}px Rubik, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  // Le fond du creux reste dans l'ombre du haut.
-  const metal = g.createLinearGradient(0, -size * 0.36, 0, size * 0.36); metal.addColorStop(0, blend('#b8742c', '#d83418', heat)); metal.addColorStop(1, blend('#ffcf7c', '#ff9a48', heat));
-  for (const [down, color] of [[-deep, 'rgb(0 0 0 / .78)'], [deep * 0.8, 'rgb(255 216 168 / .24)'], [0, metal]]) { g.fillStyle = color; g.fillText(secs, 0, down + size * 0.05); }
+  fireShapes.set(n, far); return far;
+}
+const fireHash = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); };
+function fireNoise(x, y) {
+  const i = Math.floor(x), j = Math.floor(y), a = x - i, b = y - j, u = a * a * (3 - 2 * a), v = b * b * (3 - 2 * b);
+  return mixed(mixed(fireHash(i, j), fireHash(i + 1, j), u), mixed(fireHash(i, j + 1), fireHash(i + 1, j + 1), u), v);
+}
+// Le nombre est une flamme : à chaque seconde, elle enfle et prend la forme du suivant. Elle grandit vers la fin.
+function paintBlazing(g, [x, y], [ax, ay], unit, burning, from, time) {
+  const secs = Math.ceil(burning / 1000), into = secs * 1000 - burning, first = secs * 1000 >= from, turn = still() || first ? 1 : clamp(into / 480), k = turn * turn * (3 - 2 * turn);
+  const now = fireShape(secs), old = fireShape(first ? secs : secs + 1), swell = Math.sin(Math.PI * k), heat = 1 - burning / from, birth = still() ? 1 : clamp((from - burning) / 400);
+  const thick = EMBER * (0.25 + 0.75 * birth) + 0.022 * swell, wild = 0.024 + 0.012 * heat + 0.03 * swell, reach = 0.042 + 0.02 * heat + 0.012 * swell;
+  const far = (col, row) => { const c = Math.max(0, Math.min(FIRE_W - 1.001, col)), r = Math.max(0, Math.min(FIRE_H - 1.001, row)), i = c | 0, j = r | 0, a = c - i, b = r - j, m = j * FIRE_W + i;
+    const read = (s) => (s[m] * (1 - a) + s[m + 1] * a) * (1 - b) + (s[m + FIRE_W] * (1 - a) + s[m + FIRE_W + 1] * a) * b; return k >= 1 ? read(now) : read(old) * (1 - k) + read(now) * k; };
+  const pic = paintBlazing.pic ||= Object.assign(document.createElement('canvas'), { width: FIRE_W, height: FIRE_H }), c = pic.getContext('2d'), out = c.createImageData(FIRE_W, FIRE_H), px = out.data;
+  for (let row = 0; row < FIRE_H; row++) for (let col = 0; col < FIRE_W; col++) {
+    const u = (col - (FIRE_W - 1) / 2) * FIRE_CELL, v = FIRE_TOP + row * FIRE_CELL;
+    const sway = (Math.sin(v * 7 + time * 8 + u * 3) * 0.6 + Math.sin(v * 15 + time * 13 - u * 6) * 0.4) * wild, lick = fireNoise(u * 11 + 40, v * 4 + time * 4.2), body = thick - far(col + sway / FIRE_CELL, row);
+    let hot = body;
+    // Ce qui brûle plus bas monte jusqu'ici, en s'amincissant ; moins dans le chiffre, qui reste lisible.
+    const cost = (0.004 + 0.022 * lick) * (1 + 1.6 * clamp(v * 4));
+    for (let n = 1; n <= 10; n++) hot = Math.max(hot, thick - n * cost - far(col + sway * (1 + n * 0.4) / FIRE_CELL, row + n * reach / FIRE_CELL));
+    if (hot <= 0) continue;
+    const red = clamp(hot / 0.018), amber = clamp((Math.max(body, hot - 0.03) - 0.012) / 0.035), core = clamp((body - 0.02 - 0.045 * lick - 0.022 * clamp(1 - v)) / 0.04), at = (row * FIRE_W + col) * 4;
+    for (let n = 0; n < 3; n++) px[at + n] = mixed(mixed([240, 62, 28][n], [255, 143, 48][n], amber), [255, 236, 170][n], core);
+    px[at + 3] = 255 * red;
+  }
+  c.putImageData(out, 0, 0);
+  const high = clamp(unit * 0.74, 24, 72), run = Math.hypot(ax, Math.max(-0.3, Math.min(0.3, ay))) || 1, cell = FIRE_CELL * high;
+  glow(g, x, y - high * 0.1, high * 1.3, high * 1.05, '#ff7a34', (0.26 + 0.16 * heat + 0.12 * swell + 0.04 * Math.sin(time * 9)) * birth);
+  g.save(); g.translate(x, y); g.transform(ax / run, Math.max(-0.3, Math.min(0.3, ay)) / run, 0, 1, 0, 0);
+  g.drawImage(pic, -FIRE_W / 2 * cell, (FIRE_TOP - 0.62) * high, FIRE_W * cell, FIRE_H * cell);
   g.restore();
 }
 function nudgeMenu() {

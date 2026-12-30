@@ -118,12 +118,12 @@ impl App {
         }
     }
 
-    /// La part de la mèche qui n'a pas brûlé, et les secondes qui me restent.
-    pub(super) fn fuse(&self, t: &Table) -> Option<(f32, u32)> {
+    /// Les millisecondes qui me restent, sur celles que dure la mèche.
+    pub(super) fn fuse(&self, t: &Table) -> Option<(u32, u32)> {
         let options = &self.settings.poker_nudge;
         let (left, from) = (self.play.remaining(), options.from(t.total));
         let lit = options.count && my_turn(t) && left > 0 && left <= from;
-        lit.then(|| (left as f32 / from as f32, left.div_ceil(1000)))
+        lit.then_some((left, from))
     }
 
     /// Les options, sous le bouton du bandeau.
