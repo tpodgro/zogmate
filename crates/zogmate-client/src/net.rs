@@ -523,7 +523,12 @@ async fn connect_to(
         .datagram_receive_buffer_size(Some(64 * 1024))
         // Peu d'attente cachée : un partage d'écran s'adapte dès que la
         // connexion ne suit plus, au lieu de prendre des secondes de retard.
-        .send_window(1024 * 1024);
+        .send_window(1024 * 1024)
+        .ack_frequency_config(Some(zogmate_server::tls::fewer_acks()));
+    if crate::saver::network() {
+        // Un fichier ne remplit pas la connexion avant qu'on puisse le freiner.
+        transport.stream_receive_window((128u32 * 1024).into());
+    }
     let mut cfg = quinn::ClientConfig::new(Arc::new(
         quinn::crypto::rustls::QuicClientConfig::try_from(tls)?,
     ));

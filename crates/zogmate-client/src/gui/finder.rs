@@ -4,7 +4,7 @@
 //! Un réglage ajouté à une page doit l'être aussi à [`SPOTS`] : un test le vérifie.
 use super::form::Section;
 use super::i18n::tr;
-use super::prefs::{CHAT, CONTACTS, DEVELOPER, DEVICES, KEYS, LOOK, NOTICES, OVERLAY};
+use super::prefs::{CHAT, CONTACTS, DEVELOPER, DEVICES, KEYS, LOOK, NOTICES, OVERLAY, SAVER};
 use super::prefs::{CONSENT, PROFILE, SCREEN, SPARKS, UPDATES, VOICE};
 use super::theme;
 use eframe::egui::{self, Id};
@@ -119,6 +119,9 @@ pub const SPOTS: &[Spot] = &[
     at(LOOK, "Réduire les animations", "calme mouvements performances motion"),
     at(LOOK, "Flammes en 3D dans le lobby", "carte graphique performances gpu graphics"),
     at(LOOK, "Revoir la visite", "aide tutoriel guide help tutorial"),
+    at(SAVER, "Économiser le réseau", "économie ressources connexion internet débit lag ping adsl bande passante save network bandwidth data"),
+    at(SAVER, "Économiser le processeur", "économie ressources cpu performances fps lag jeu save processor"),
+    at(SAVER, "Économiser la mémoire", "économie ressources ram performances save memory"),
     at(NOTICES, "Activer les sons", "jeux bruitages games couper notifications muet mute"),
     at(NOTICES, "Volume", "sons notifications sounds"),
     at(NOTICES, "Tout annoncer par", "voix son notifications voice sound"),

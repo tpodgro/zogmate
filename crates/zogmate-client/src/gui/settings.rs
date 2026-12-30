@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use zogmate_client::audio::TransmitMode;
+use zogmate_client::saver::Saver;
 use zogmate_client::sounds::{Notice, Sound};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -354,6 +355,8 @@ pub struct Settings {
     pub scene_hidden: bool,
     /// Réduire les animations.
     pub calm: bool,
+    /// Économie de ressources, propre à cet ordinateur.
+    pub saver: Saver,
     /// Ma silhouette (0 = celle de mon identité).
     pub shape: u8,
     /// Sa tenue : un numéro par famille (voir `zogmate_proto::skin`), et si je l'ai
@@ -516,6 +519,7 @@ impl Default for Settings {
             lobby_light: 0,
             scene_hidden: false,
             calm: false,
+            saver: Saver::default(),
             shape: 0,
             skin: Vec::new(),
             skin_set: false,
@@ -702,6 +706,26 @@ impl Settings {
     }
 
     /// Touches de ce raccourci (0 = aucune).
+    /// Presque rien ne bouge : je l'ai demandé, ou pour ménager le processeur.
+    pub fn still(&self) -> bool {
+        self.calm || self.saver.cpu
+    }
+
+    /// Les flammes en volume, sauf s'il faut ménager l'ordinateur.
+    pub fn solid(&self) -> bool {
+        self.solid_flames && !self.saver.cpu && !self.saver.memory
+    }
+
+    /// Les images du tchat s'affichent sans qu'on les demande.
+    pub fn shows_images(&self) -> bool {
+        self.auto_download_images && !self.saver.network
+    }
+
+    /// Les mises à jour se téléchargent toutes seules.
+    pub fn fetches_updates(&self) -> bool {
+        self.auto_update && !self.saver.network
+    }
+
     pub fn shortcut(&self, act: super::keys::Act) -> u32 {
         self.shortcuts.get(act.id()).copied().unwrap_or(0)
     }
@@ -754,6 +778,7 @@ impl Settings {
         s.backup_told = d.backup_told;
         s.folded = d.folded;
         s.language = d.language;
+        s.saver = d.saver;
         s.servers.retain(|b| !b.hosted);
         // « Vu pour la dernière fois » change sans cesse : chaque appareil
         // garde le sien.
@@ -807,6 +832,7 @@ impl Settings {
         r.stage_window = self.stage_window;
         r.media_volume = self.media_volume;
         r.language = self.language.clone();
+        r.saver = self.saver;
         r.sync_devices = self.sync_devices;
         r.account_updated = self.account_updated;
         r.update_tried = self.update_tried.clone();
@@ -1336,6 +1362,10 @@ mod tests {
         let mut a = Settings {
             nickname: "Thomas".into(),
             theme: "nuit".into(),
+            saver: Saver {
+                cpu: true,
+                ..Default::default()
+            },
             input_device: Some("Micro A".into()),
             ptt_key: 0x41,
             rendezvous: "a".repeat(40),
@@ -1355,6 +1385,10 @@ mod tests {
             nickname: "Autre".into(),
             input_device: Some("Micro B".into()),
             ptt_key: 0x42,
+            saver: Saver {
+                network: true,
+                ..Default::default()
+            },
             sync_devices: true,
             ..Default::default()
         };
@@ -1367,6 +1401,7 @@ mod tests {
         assert_eq!(b.input_device.as_deref(), Some("Micro B"));
         assert_eq!(b.ptt_key, 0x42);
         assert!(b.sync_devices);
+        assert!(b.saver.network && !b.still());
         let addresses: Vec<&str> = b.servers.iter().map(|s| s.address.as_str()).collect();
         assert_eq!(addresses, ["192.168.1.2", "Les-copains#0123456789"]);
         assert_eq!(b.friends[0].last_seen, 900);

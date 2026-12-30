@@ -612,7 +612,10 @@ impl App {
             let id = id.unwrap_or(ABSENT + n as ClientId);
             self.keep.restore(v, id, &identity);
         }
-        let mut files = v.dm_images();
+        let mut files = match self.settings.shows_images() {
+            true => v.dm_images(),
+            false => Vec::new(),
+        };
         files.extend(self.keep.missing(now()));
         let people: Vec<ClientInfo> = v.clients.values().cloned().collect();
         for f in files {

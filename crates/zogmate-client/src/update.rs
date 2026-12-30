@@ -7,6 +7,7 @@
 //! Rien n'est envoyé à part la requête elle-même (pas d'identifiant, pas de
 //! statistiques). La vérification se coupe dans les réglages.
 
+use crate::saver::Brake;
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -386,8 +387,13 @@ fn ask(url: &str, pauses: &[Duration]) -> Result<String> {
 }
 
 /// Télécharge l'installeur dans le dossier temporaire. `progress` reçoit le
-/// nombre d'octets reçus.
-pub fn download(release: &Release, progress: impl Fn(u64)) -> Result<PathBuf> {
+/// nombre d'octets reçus. `rate` dit à quelle allure, en octets par seconde
+/// (zéro : aussi vite que possible), et peut changer d'avis en route.
+pub fn download(
+    release: &Release,
+    rate: impl Fn() -> u64,
+    progress: impl Fn(u64),
+) -> Result<PathBuf> {
     let url = release
         .installer
         .as_deref()
@@ -398,7 +404,7 @@ pub fn download(release: &Release, progress: impl Fn(u64)) -> Result<PathBuf> {
     let mut response = agent()
         .get(url)
         .config()
-        .timeout_recv_body(Some(Duration::from_secs(600)))
+        .timeout_recv_body(Some(Duration::from_secs(2 * 3600)))
         .build()
         .call()
         .context("téléchargement de la mise à jour impossible")?;
@@ -407,10 +413,13 @@ pub fn download(release: &Release, progress: impl Fn(u64)) -> Result<PathBuf> {
     let mut reader = response.body_mut().as_reader();
     let mut buffer = vec![0u8; 64 * 1024];
     let mut received = 0u64;
+    let mut brake = Brake::default();
     let mut hash = Sha256::new();
     loop {
+        // Petit morceau par petit morceau : une allure douce reste régulière.
+        let size = if rate() == 0 { 64 * 1024 } else { 8 * 1024 };
         let n = reader
-            .read(&mut buffer)
+            .read(&mut buffer[..size])
             .context("téléchargement de la mise à jour interrompu")?;
         if n == 0 {
             break;
@@ -423,6 +432,7 @@ pub fn download(release: &Release, progress: impl Fn(u64)) -> Result<PathBuf> {
         file.write_all(&buffer[..n])
             .context("écriture de la mise à jour impossible")?;
         progress(received);
+        std::thread::sleep(brake.wait(n, rate()));
     }
     file.flush().ok();
     if release.size > 0 && received != release.size {

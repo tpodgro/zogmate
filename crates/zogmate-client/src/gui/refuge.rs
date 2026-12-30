@@ -595,7 +595,7 @@ impl App {
                     seed: one.seat as u32 * 977 + 13,
                 };
                 let foot = foot - vec2(0.0, hop);
-                let solid = self.settings.solid_flames;
+                let solid = self.settings.solid();
                 self.lobby.sit(p, &who, foot, size, solid);
             }
             let ink = if v.blowers.contains(&seat) {
@@ -1141,7 +1141,7 @@ impl App {
             fire: foot + vec2(0.0, size * 2.0),
             seed: i as u32 * 977 + 13,
         };
-        let solid = self.settings.solid_flames;
+        let solid = self.settings.solid();
         self.lobby.sit(p, &who, foot, size, solid);
     }
 

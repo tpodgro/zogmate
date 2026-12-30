@@ -1244,7 +1244,7 @@ pub fn start(
         let voice = !opts.test_tone;
         spawn(
             "zog-capture",
-            Box::new(move || capture_thread(mic, voice, encoder, controls, conn)),
+            Box::new(move || capture_thread(mic, voice, (encoder, opts.bitrate), controls, conn)),
         )?;
     }
     spawn(
@@ -1626,7 +1626,8 @@ fn capture_thread(
     slot: Slot<Source>,
     // Le son de test n'est pas une voix : il passe tel quel, au volume.
     voice: bool,
-    mut encoder: Encoder,
+    // L'encodeur, et le débit choisi dans les réglages.
+    (mut encoder, bitrate): (Encoder, i32),
     controls: Arc<Controls>,
     conn: quinn::Connection,
 ) {
@@ -1654,6 +1655,7 @@ fn capture_thread(
     const VAIN_FRAMES: u32 = 25;
     const CALL_AGAIN: Duration = Duration::from_secs(60);
     let (mut vain, mut called) = (0u32, None::<Instant>);
+    let mut tuned = None;
 
     while !controls.stop.load(Ordering::Relaxed) {
         if let Some(new) = slot.lock().ok().and_then(|mut s| s.take()) {
@@ -1744,6 +1746,13 @@ fn capture_thread(
             .whispering
             .store(send && whisper, Ordering::Relaxed);
 
+        let tune = crate::saver::voice(bitrate);
+        if tuned != Some(tune) {
+            tuned = Some(tune);
+            if let Err(e) = encoder.tune(tune.0, tune.1) {
+                tracing::warn!("{e}");
+            }
+        }
         let mut emit = |frame: &mut [f32; FRAME_SAMPLES], last: bool| {
             limiter.process(frame);
             for (p, f) in pcm.iter_mut().zip(frame.iter()) {

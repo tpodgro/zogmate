@@ -3,6 +3,7 @@
 
 use crate::audio::{self, AudioOptions, Controls};
 use crate::net;
+use crate::saver::{self, Brake};
 use crate::screen::{self, ScreenView, ShareOptions, Source};
 use crate::share_audio::Target;
 use anyhow::{Context, Result, anyhow, bail};
@@ -715,6 +716,7 @@ async fn upload(
         other => bail!("réponse inattendue : {other:?}"),
     }
     let mut buf = vec![0u8; 64 * 1024];
+    let mut brake = Brake::default();
     let mut done = 0u64;
     let mut last = Instant::now();
     ctx.emit(Event::Transfer {
@@ -725,13 +727,15 @@ async fn upload(
         upload: true,
     });
     loop {
-        let n = file.read(&mut buf).await?;
+        let piece = saver::piece(buf.len());
+        let n = file.read(&mut buf[..piece]).await?;
         if n == 0 {
             break;
         }
         send.write_all(&buf[..n])
             .await
             .map_err(|_| anyhow!("envoi interrompu"))?;
+        brake.upload(n).await;
         done += n as u64;
         if last.elapsed() > Duration::from_millis(100) {
             last = Instant::now();
@@ -792,6 +796,7 @@ async fn download(
         .await
         .context("création du fichier")?;
     let mut buf = vec![0u8; 64 * 1024];
+    let mut brake = Brake::default();
     let mut done = 0u64;
     let mut last = Instant::now();
     while let Some(n) = recv
@@ -804,6 +809,7 @@ async fn download(
             bail!("le serveur envoie plus de données que prévu");
         }
         out.write_all(&buf[..n]).await?;
+        brake.download(n).await;
         if last.elapsed() > Duration::from_millis(100) {
             last = Instant::now();
             ctx.emit(Event::Transfer {

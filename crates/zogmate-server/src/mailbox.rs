@@ -277,7 +277,7 @@ impl Me {
         let first = mark[MARK] as usize % SLOTS;
         let mut oldest: Option<(u64, usize)> = None;
         let mut chosen = None;
-        for (slot, found) in Self::slots(dir, &code, first).await {
+        for (slot, found) in Self::slots(dir, &code, first, true).await {
             match found? {
                 Some((data, stamp))
                     if !data.starts_with(&mark[..MARK])
@@ -306,19 +306,25 @@ impl Me {
         dir.put_blob(&slot_secret(&code, slot), &data, stamp).await
     }
 
-    /// Contenu de toutes les cases d'une boîte, en commençant par `first`.
-    async fn slots(dir: &Directory, code: &str, first: usize) -> Vec<(usize, Found)> {
+    /// Contenu de toutes les cases d'une boîte, en commençant par `first`. `sure` :
+    /// chercher deux fois avant de dire qu'une case est vide.
+    async fn slots(dir: &Directory, code: &str, first: usize, sure: bool) -> Vec<(usize, Found)> {
         join_all((0..SLOTS).map(|i| async move {
             let slot = (first + i) % SLOTS;
-            (slot, dir.get_blob(&slot_secret(code, slot)).await)
+            let secret = slot_secret(code, slot);
+            let found = match sure {
+                true => dir.get_blob(&secret).await,
+                false => dir.glance_blob(&secret).await,
+            };
+            (slot, found)
         }))
         .await
     }
 
-    /// Relève ma boîte.
+    /// Relève ma boîte. Ce qui s'est perdu en route se retrouve à la relève suivante.
     pub async fn collect(&self, dir: &Directory) -> Result<Vec<Letter>> {
         let mut letters = Vec::new();
-        for (_, found) in Self::slots(dir, &self.code, 0).await {
+        for (_, found) in Self::slots(dir, &self.code, 0, false).await {
             if let Some((data, _)) = found?
                 && let Some(letter) = data.get(MARK..).and_then(|sealed| self.read(sealed))
             {
