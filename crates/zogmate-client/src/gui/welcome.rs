@@ -246,16 +246,20 @@ impl Access {
 /// Message prêt à coller pour inviter quelqu'un.
 pub(super) fn invitation_text(server: &str, address: &str, password: bool) -> String {
     let mut text = tf!(
-        "Rejoins-moi sur Zogmate, dans « {} » !\nColle ceci dans l'application : {}",
-        server,
-        address
+        "Rejoins-moi sur le nouveau vocal Zogmate, dans « {} » !",
+        server
     );
+    text.push('\n');
+    text.push_str(&tf!(
+        "Si tu ne l'as pas encore, télécharge-le ici : {}",
+        SITE
+    ));
+    text.push('\n');
+    text.push_str(&tf!("IP du serveur : {}", address));
     if password {
         text.push('\n');
         text.push_str(tr("Il faut aussi un mot de passe : demande-le-moi."));
     }
-    text.push('\n');
-    text.push_str(&tf!("Pour l'installer : {}", SITE));
     text
 }
 
