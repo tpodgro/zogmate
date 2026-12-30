@@ -143,7 +143,8 @@ demandes :
   Si tu envoies un feedback (Réglages, Feedback), le registre garde ton texte, son
   sujet, sa date et la version de l'application, avec ta clé publique d'identité.
   L'administrateur lit le texte et voit ton tag, puis dit si le feedback est retenu ou
-  traité. Si tu y joins une capture d'écran, il la voit aussi : elle part réduite, sans ce
+  traité. Il voit aussi un classement des comptes selon leurs feedbacks envoyés, retenus
+  et traités. Si tu y joins une capture d'écran, il la voit aussi : elle part réduite, sans ce
   que le fichier disait d'autre (lieu, appareil, date). Le registre garde les 200
   dernières captures reçues, hors de ses sauvegardes, et efface les tiennes avec ton compte.
   Refuser les Sparks arrête les envois et garde tes objets. Au même endroit, tu peux

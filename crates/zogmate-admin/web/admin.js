@@ -520,18 +520,32 @@ function feedbackCard(f) {
     el('div', { className: 'rang' }, next.map(move),
       button('Voir le compte', 'petit discret', () => { wanted = f.id; location.hash = 'comptes'; })));
 }
+// Les personnes qui aident le plus. Un registre d'avant ce classement ne l'envoie pas.
+function topCard(top) {
+  const columns = [['Envoyés', (p) => p.sent], ['Retenus', (p) => p.kept], ['Traités', (p) => p.done], ['Sparks versés', (p) => p.paid]];
+  return card('Top utilisateurs feedback',
+    el('p', { className: 'aide' }, 'Classés par feedbacks retenus (acceptés ou traités), puis traités, puis envoyés.'),
+    el('div', { className: 'tableau', tabIndex: 0, role: 'region', 'aria-label': 'Top utilisateurs feedback' }, el('table', {},
+      el('thead', {}, el('tr', {}, ['Compte', ...columns.map(([name]) => name)].map((name) => el('th', { scope: 'col' }, name)))),
+      el('tbody', {}, top.map((p, i) => el('tr', {},
+        el('th', { scope: 'row' }, `${i + 1}. `, button(`#${p.tag}`, 'petit discret', () => { wanted = p.id; location.hash = 'comptes'; })),
+        columns.map(([, of]) => el('td', {}, number(of(p))))))))));
+}
 async function pageFeedback() {
-  const { counts, list } = await ask({ feedbacks: shelf });
-  const tabs = Object.entries(STATUSES).map(([key, [name]]) => {
-    const tab = button(`${name} : ${number(counts[key] || 0)}`, 'petit', async () => { shelf = key; await open(); });
+  const { counts, list, top = [] } = await ask({ feedbacks: shelf === 'top' ? 'new' : shelf });
+  const names = Object.entries(STATUSES).map(([key, [name]]) => [key, `${name} : ${number(counts[key] || 0)}`]);
+  if (top.length) names.push(['top', 'Top utilisateurs']);
+  else if (shelf === 'top') shelf = 'new';
+  const tabs = names.map(([key, name]) => {
+    const tab = button(name, 'petit', async () => { shelf = key; await open(); });
     tab.setAttribute('aria-pressed', key === shelf);
     return tab;
   });
   const hidden = (counts[shelf] || 0) - list.length;
   return [head('Feedback', `Accepter verse ${WORTH.accepted} Sparks, marquer traité en verse ${WORTH.done - WORTH.accepted} de plus. Ignorer ne verse rien. Chaque gain n'est versé qu'une fois, et changer d'avis ne reprend rien.`),
     el('div', { className: 'rang onglets', role: 'group', 'aria-label': 'État des feedbacks' }, tabs),
-    ...(list.length ? list.map(feedbackCard) : [el('p', { className: 'carte aide' }, shelf === 'new' ? 'Rien de nouveau à lire.' : 'Aucun feedback ici.')]),
-    hidden > 0 && el('p', { className: 'aide' }, `Les ${number(list.length)} plus récents sont affichés, ${number(hidden)} de plus sont gardés.`)].filter(Boolean);
+    ...(shelf === 'top' ? [topCard(top)] : list.length ? list.map(feedbackCard) : [el('p', { className: 'carte aide' }, shelf === 'new' ? 'Rien de nouveau à lire.' : 'Aucun feedback ici.')]),
+    shelf !== 'top' && hidden > 0 && el('p', { className: 'aide' }, `Les ${number(list.length)} plus récents sont affichés, ${number(hidden)} de plus sont gardés.`)].filter(Boolean);
 }
 
 // --- Historique
