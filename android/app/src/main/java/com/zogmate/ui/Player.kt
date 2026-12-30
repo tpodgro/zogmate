@@ -50,6 +50,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import coil3.compose.AsyncImage
+import androidx.compose.runtime.collectAsState
 import com.zogmate.app.Local
 import com.zogmate.app.State
 import com.zogmate.model.FileInfo
@@ -209,7 +210,8 @@ fun VideoBox(state: State, f: FileInfo) {
     val store = LocalStore.current
     var big by remember { mutableStateOf<File?>(null) }
     // Une petite vidéo arrive d'elle-même : on en voit la première image.
-    val here = if (state.account.showImages && !Local.prefs.value.thrift && f.size < 5_000_000) arrived(f) else null
+    val prefs by Local.prefs.collectAsState()
+    val here = if (state.account.showImages && !prefs.thrift && f.size < 5_000_000) arrived(f) else null
     val moving = state.transfers.find { it.id == f.id && !it.upload }
     Box(
         Modifier.padding(vertical = 4.dp).widthIn(max = 340.dp).fillMaxWidth().heightIn(max = 320.dp).aspectRatio(16 / 9f).clip(Round).background(Color(0xff1f2024))

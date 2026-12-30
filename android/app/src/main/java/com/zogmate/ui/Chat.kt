@@ -379,7 +379,8 @@ private fun Attachment(state: State, f: FileInfo, open: (FileInfo) -> Unit) {
     val store = LocalStore.current
     val hands = LocalHands.current
     val moving = state.transfers.find { it.id == f.id && !it.upload }
-    if (f.isImage && !Local.prefs.value.thrift && (state.account.showImages || f.size < 300_000)) {
+    val prefs by Local.prefs.collectAsState()
+    if (f.isImage && !prefs.thrift && (state.account.showImages || f.size < 300_000)) {
         val here = arrived(f)
         Box(
             Modifier.padding(vertical = 4.dp).widthIn(max = 340.dp).heightIn(min = 80.dp, max = 320.dp).clip(Round).background(pal.raised).clickable { open(f) },
