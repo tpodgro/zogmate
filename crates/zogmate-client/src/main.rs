@@ -2926,6 +2926,11 @@ impl eframe::App for App {
         let _drawing = alive::Drawing::start();
         pace::begin(ctx);
         self.tray_tick(ctx);
+        // Un autre compte vient d'être installé : il reste une image avant la
+        // fermeture, et ce que sait l'ancien compte abîmerait ses réglages.
+        if self.account.adopted {
+            return;
+        }
         if self.update_at_start(ctx) {
             return;
         }

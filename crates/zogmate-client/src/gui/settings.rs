@@ -1441,6 +1441,36 @@ mod tests {
     }
 
     #[test]
+    fn my_flame_follows_my_account() {
+        let worn = Settings {
+            look: zogmate_proto::Look {
+                badge: Some(0x33AAFF),
+                name: Some(0x33AAFF),
+                ..Default::default()
+            },
+            look_set: true,
+            shape: 3,
+            skin: vec![1, 0, 2],
+            skin_set: true,
+            outfits: vec![super::super::closet::Kept {
+                name: "Soirée".into(),
+                color: Some(0x33AAFF),
+                shape: 3,
+                skin: vec![1, 0, 2],
+            }],
+            favorites: [(0, 1), (2, 2)].into(),
+            ..Default::default()
+        };
+        let mut new = Settings::default();
+        assert!(new.apply_shared(&worn.shared_toml()));
+        assert_eq!(new.look, worn.look);
+        assert_eq!((new.shape, &new.skin), (3, &worn.skin));
+        assert!(new.look_set && new.skin_set);
+        assert_eq!(new.outfits, worn.outfits);
+        assert_eq!(new.favorites, worn.favorites);
+    }
+
+    #[test]
     fn folders_group_and_release_servers() {
         let mut s = Settings::default();
         for name in ["a", "b", "c", "d"] {
