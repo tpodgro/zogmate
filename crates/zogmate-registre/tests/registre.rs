@@ -2270,12 +2270,12 @@ fn a_creator_code_pays_both_once_the_newcomer_stays() {
     assert_eq!(l.creators(MONDAY)[0].total.stayed, 1);
     // Le créateur non plus : son code se ferme de lui-même.
     l.act("star", Action::Erase, MONDAY + 4 * DAY).unwrap();
-    assert!(
-        !std::fs::read_to_string(dir.journal())
-            .unwrap()
-            .contains("\"star\"")
-    );
     assert!(!l.shares("TOMAZKI"));
+    // Sous Windows, le journal ne se lit pas tant que le registre le tient.
+    drop(l);
+    let written = std::fs::read_to_string(dir.journal()).unwrap();
+    assert!(!written.contains("\"star\""));
+    assert!(!dir.ledger().shares("TOMAZKI"));
 }
 
 #[test]
