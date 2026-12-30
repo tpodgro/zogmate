@@ -2,10 +2,12 @@
 //! sa matière. Mêmes règles que `skin.js` du client web. Les dessins viennent du
 //! catalogue commun (`assets/accessoires.json`).
 
+use super::carved;
 use super::flame::{BASE, BITE, Extra, Eye, Gaze, LAUGH, Lock, Mood, Now, ROUND, Tint, eye};
 use super::theme::mix;
 use eframe::egui::{Color32, Pos2, Vec2, pos2, vec2};
 use serde::Deserialize;
+use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::sync::LazyLock;
 use zogmate_proto::skin::{self as slots, SLOTS};
@@ -179,10 +181,28 @@ pub fn ends(skin: Skin) -> [[f32; 4]; 2] {
     })
 }
 
-/// Une pierre taillée : la matière est faite de facettes.
-pub fn gem(skin: Skin) -> bool {
-    let item = wardrobe(slots::MATTER, skin.get(slots::MATTER));
-    item.is_some_and(|m| m.layers.iter().any(|l| l.has('x')))
+/// Ce que `flamme.glsl` taille ou fait luire lui-même : 1, un rubis ; 2, de la glace ; 3, de
+/// la nacre ; 4, de l'or. Zéro : une matière simple.
+pub fn gem(skin: Skin) -> u8 {
+    let kind = pick(&WARDROBE.gems, skin.get(slots::MATTER));
+    kind.copied().unwrap_or_default()
+}
+
+/// Les objets en vrai volume de cette famille : rien, s'il n'est que dessiné.
+pub fn carved(slot: usize, item: u8) -> Option<&'static [carved::Part]> {
+    WARDROBE.carved.get(&(slot, item)).map(Vec::as_slice)
+}
+
+/// Le milieu d'un chapeau qui penche, à la hauteur `y`. `row` : son haut, le pas de ses
+/// mesures, puis chacune.
+pub fn midline(row: &[f32], y: f32) -> f32 {
+    let [top, step, all @ ..] = row else {
+        return 0.0;
+    };
+    let k = ((y - top) / step).clamp(0.0, (all.len() as f32 - 1.001).max(0.0));
+    let at = |i: usize| all.get(i).copied().unwrap_or_default();
+    let i = k as usize;
+    at(i) + (at(i + 1) - at(i)) * k.fract()
 }
 
 /// Couleur du corps à la hauteur `y` de son repère.
@@ -295,12 +315,74 @@ struct Layer {
     width: f32,
     points: Vec<Pos2>,
     life: Option<Life>,
+    axis: Option<Axis>,
+}
+
+/// Comment une couche tourne avec une flamme en volume : voir `TENUES` dans
+/// `gen-accessoires.py`. Milieu et profondeur sont en rayons de 150.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Axis {
+    /// Un objet à part entière, tenu par un point : il ne s'aplatit pas sous `least`.
+    Held {
+        x: f32,
+        z: f32,
+        least: f32,
+        /// Peint derrière la flamme, où qu'il soit.
+        always: bool,
+        /// De combien il descend en venant vers nous.
+        dip: f32,
+    },
+    /// Une aile ou une queue, qui part en arrière.
+    Wing { back: f32, slope: f32, seen: Seen },
+    /// Une cape, qui tombe autour du corps.
+    Cape,
+    /// Posé sur la peau.
+    Skin,
+    /// Comme une barbe.
+    Beard,
+}
+
+/// D'où une aile est dessinée.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Seen {
+    Everywhere,
+    Behind,
+    /// De face, le corps en cache la racine.
+    Front,
+}
+
+impl Axis {
+    fn new(d: &[f32]) -> Option<Self> {
+        let at = |i: usize| d.get(i).copied().unwrap_or_default();
+        Some(match *d.first()? as u8 {
+            0 => Self::Held {
+                x: at(1),
+                z: at(2),
+                least: at(3),
+                always: at(4) != 0.0,
+                dip: at(5),
+            },
+            1 => Self::Wing {
+                back: at(1),
+                slope: at(2),
+                seen: match at(3) as u8 {
+                    1 => Seen::Behind,
+                    2 => Seen::Front,
+                    _ => Seen::Everywhere,
+                },
+            },
+            2 => Self::Cape,
+            5 => Self::Skin,
+            6 => Self::Beard,
+            _ => return None,
+        })
+    }
 }
 
 /// Ce qui fait bouger une couche : le point autour duquel elle vit, son balancement
 /// et sa vitesse, son retard, ce qu'elle gonfle, sa rotation sans fin, puis son
 /// trajet (voir `vit` dans `gen-accessoires.py`).
-type Life = [f32; 9];
+pub type Life = [f32; 9];
 
 impl Layer {
     /// Ses points à cet instant.
@@ -348,7 +430,8 @@ struct Item {
     layers: Vec<Layer>,
 }
 
-/// Drapeaux, couleur, opacité, épaisseur, points, et sa vie si elle bouge.
+/// Drapeaux, couleur, opacité, épaisseur, points, sa vie si elle bouge, et comment elle
+/// tourne.
 #[derive(Deserialize)]
 struct RawLayer(
     String,
@@ -357,6 +440,7 @@ struct RawLayer(
     f32,
     Vec<f32>,
     #[serde(default)] Option<Life>,
+    #[serde(default)] Vec<f32>,
 );
 type RawLayers = Vec<RawLayer>;
 type RawItem = (String, RawLayers);
@@ -384,6 +468,9 @@ struct Drawings {
     images: Vec<Sheet>,
     repos: [f32; 2],
     teintes: Vec<Tints>,
+    eclats: Vec<u8>,
+    milieux: Vec<Vec<f32>>,
+    solides: HashMap<String, HashMap<u8, Vec<carved::Raw>>>,
 }
 
 /// Comment un outil bouge dans sa main : voir `GESTES` dans `gen-accessoires.py`.
@@ -413,6 +500,10 @@ struct Wardrobe {
     /// Le trait de chaque bouche du catalogue, et son détail.
     mouths: Vec<([f32; 4], Extra)>,
     cuts: Vec<Cut>,
+    gems: Vec<u8>,
+    /// Le milieu de chaque chapeau qui penche.
+    midlines: Vec<Vec<f32>>,
+    carved: HashMap<(usize, u8), Vec<carved::Part>>,
 }
 
 static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
@@ -422,7 +513,7 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
     let ready = |items: Vec<RawItem>| {
         let item = |(name, layers): RawItem| {
             let mut ready: Vec<Layer> = Vec::with_capacity(layers.len());
-            for RawLayer(flags, color, alpha, width, d, life) in layers {
+            for RawLayer(flags, color, alpha, width, d, life, axis) in layers {
                 // Sans points à elle, une couche suit le chemin de la précédente.
                 let points = match ready.last() {
                     Some(before) if d.is_empty() => before.points.clone(),
@@ -435,6 +526,7 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
                     width,
                     points,
                     life,
+                    axis: Axis::new(&axis),
                 });
             }
             Item {
@@ -465,7 +557,20 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
     let ink = |c: &str| Color32::from_hex(c).unwrap_or_default();
     let tints =
         |(own, a, ends, b, foot, c): Tints| [(ink(&own), a), (ink(&ends), b), (ink(&foot), c)];
+    let made = |parts: Vec<carved::Raw>| parts.into_iter().filter_map(carved::Part::new).collect();
+    let carved = d.solides.into_iter().flat_map(|(family, items)| {
+        let slot = SLOTS
+            .iter()
+            .position(|s| *s == family)
+            .unwrap_or(SLOTS.len());
+        items
+            .into_iter()
+            .map(move |(n, parts)| ((slot, n), made(parts)))
+    });
     Wardrobe {
+        carved: carved.collect(),
+        gems: d.eclats,
+        midlines: d.milieux,
         items,
         gestures: d.gestes,
         hiding: d.cache,
@@ -584,10 +689,12 @@ pub fn mouth_layers(
     under: bool,
     c: Pos2,
     (tall, open): (f32, bool),
-    t: f32,
+    (t, solid): (f32, bool),
 ) {
     for l in wardrobe(slots::MOUTH, item).iter().flat_map(|i| &i.layers) {
-        if l.has('t') || l.has('u') != under || l.has(if open { 'r' } else { 'g' }) {
+        // En volume, un vrai objet remplace son dessin.
+        let gone = solid && l.has('3') || l.has(if open { 'r' } else { 'g' });
+        if gone || l.has('t') || l.has('u') != under {
             continue;
         }
         let beat = if l.has('b') {
@@ -662,13 +769,17 @@ pub enum When {
 }
 
 /// Comment la tête emporte un point quand elle tourne.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Hold {
-    /// Posé sur la boule du visage.
+    /// Dans la peau, tout autour du corps : une matière.
+    Hide,
+    /// Posé sur le visage.
     Ball,
+    /// Des lunettes, un peu devant lui.
+    Glass,
     /// Posé sur la tête : il tourne d'un bloc.
     Rigid,
-    /// Une barbe : son milieu suit le regard, ses bords restent sur ceux du corps.
+    /// Une barbe : elle suit la joue, puis pend devant.
     Beard,
     /// Accroché dans le dos : il ne suit pas le regard, et reste du côté du dos.
     Back,
@@ -681,13 +792,15 @@ pub enum Hold {
     /// Dans l'autre main : le reflet de la première.
     OtherHand,
     /// Au sol : il ne bouge pas.
+    #[default]
     Still,
 }
 
 /// De quel côté on voit une forme.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Side {
     /// Des deux.
+    #[default]
     Both,
     Front,
     Rear,
@@ -702,6 +815,7 @@ pub const HAND: f32 = 134.0;
 pub const HAND_NEAR: f32 = 70.0;
 
 /// Une forme prête à peindre, dans le repère de la flamme.
+#[derive(Clone, Default)]
 pub struct Piece {
     /// Rien : la couleur de la flamme.
     pub color: Option<Color32>,
@@ -712,10 +826,23 @@ pub struct Piece {
     pub glow: bool,
     /// Une facette : elle s'arrête au bord de la flamme.
     pub cut: bool,
+    /// Dans la peau : à plat, ce qui dépasse de la flamme se range à son bord.
+    pub inked: bool,
+    /// Une face d'un objet en volume : sans joint avec ses voisines.
+    pub facet: bool,
     /// Du poil ou un costume : le lieu le nuance à peine, sa couleur se reconnaît.
     pub hair: bool,
     pub hold: Hold,
     pub side: Side,
+    pub axis: Option<Axis>,
+    /// Le reflet d'une couche en double.
+    pub twin: bool,
+    /// Un petit éclat : il garde sa forme.
+    pub star: bool,
+    /// Le milieu du chapeau : voir `midline`.
+    pub midline: &'static [f32],
+    /// Où va une mèche de barbe, de gauche à droite.
+    pub span: [f32; 2],
     /// Une image à poser sur ces quatre coins, à partir du haut à gauche.
     pub image: Option<Frame>,
     pub points: Vec<Pos2>,
@@ -827,8 +954,14 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
         true => [slots::TRIM, slots::TRIM_2],
         false => [slots::TRIM_2, slots::TRIM],
     };
+    // Un costume couvre la poitrine : vue de dos, la barbe pend devant lui, donc derrière son
+    // tissu.
+    let dressed = trims.iter().any(|p| {
+        let worn = wardrobe(slots::TRIM, w.skin.get(*p));
+        worn.is_some_and(|i| i.layers.iter().any(|l| l.has('z')))
+    });
     // De dos, la barbe est devant la cravate.
-    let [first, then, last] = match w.back && when == When::Behind {
+    let [first, then, last] = match w.back && when == When::Behind && !(w.solid && dressed) {
         true => [trims[0], trims[1], slots::BEARD],
         false => [slots::BEARD, trims[0], trims[1]],
     };
@@ -902,7 +1035,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 }
                 held = by;
             }
-            slots::MATTER => {}
+            slots::MATTER => hold = Hold::Hide,
             _ => {
                 // Le maquillage suit les yeux, comme des lunettes.
                 let eyed = matches!(slot, slots::GLASSES | slots::MAKEUP);
@@ -912,6 +1045,9 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     4.0 * level + 12.0 * shout
                 };
                 by = vec2(gaze * aim * 16.0, pose.sag * 150.0 - aim * 18.0 - up);
+                if slot == slots::GLASSES && w.solid {
+                    hold = Hold::Glass;
+                }
                 if slot == slots::GLASSES && w.one && item.layers.iter().any(|l| l.has('v')) {
                     single = true;
                     by.x += 62.0;
@@ -945,18 +1081,15 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 out.push(Piece {
                     color: Some(Color32::WHITE),
                     alpha: 1.0,
-                    width: 0.0,
                     closed: true,
                     glow: flags.contains('l'),
-                    cut: false,
-                    hair: false,
                     hold,
-                    side: Side::Both,
                     image: Some(Frame {
                         tool: w.skin.get(place),
                         at: (t > 0.0).then(|| (t * rate).rem_euclid(*count)),
                     }),
                     points: corners.map(put).to_vec(),
+                    ..Default::default()
                 });
             }
         }
@@ -970,6 +1103,10 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 Some((base, Color32::from_rgb(r, g, b)))
             });
         for l in &item.layers {
+            // En volume, un vrai objet remplace ce dessin, ou `flamme.glsl` le fait lui-même.
+            if w.solid && l.has('3') {
+                continue;
+            }
             // Un tatouage est sur le visage ou dans le dos, jamais des deux côtés à la fois.
             let away = if place == slots::TATTOO { 'q' } else { 'f' };
             if slot == slots::TATTOO && l.has(away) {
@@ -977,7 +1114,25 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
             }
             let chin = (slot == slots::BEARD || l.has('i'))
                 && (l.has('b') || (w.back && when == When::Behind));
-            let time = if chin && !l.has('b') {
+            let axis = l.axis.filter(|_| w.solid);
+            let bearded = slot == slots::BEARD || axis == Some(Axis::Beard);
+            let shaped = w.solid && (slot == slots::GLASSES || bearded)
+                || matches!(axis, Some(Axis::Held { always: false, .. }));
+            let fixed = l.has('s') && slot != slots::TOOL;
+            // Un costume dépasse sous la tête, et tourne avec le corps.
+            let suit = l.has('z');
+            let hold = match fixed {
+                true if l.has('k') => Hold::Back,
+                true if suit => Hold::Suit,
+                true => Hold::Neck,
+                false if bearded => Hold::Beard,
+                false => hold,
+            };
+            // Ce qu'on voit d'elle dépend de sa place, pas d'un fondu.
+            let placed = shaped
+                || axis == Some(Axis::Skin)
+                || w.solid && matches!(hold, Hold::Ball | Hold::Hide);
+            let time = if shaped && when == When::Behind || chin && !l.has('b') {
                 When::Behind
             } else if slot == slots::TOOL && !orbits {
                 hand(HAND_NEAR, side)
@@ -988,13 +1143,10 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
             } else {
                 When::Over
             };
-            let fixed = l.has('s') && slot != slots::TOOL;
-            // Un costume dépasse sous la tête, et tourne avec le corps.
-            let suit = l.has('z');
             // Pendant un demi-tour, ce qui est devant glisse hors de vue pendant que le
             // dos arrive.
             let passing = w.solid && w.spin != 0.0 && (!l.has('b') || suit) && !l.has('k');
-            let away = l.has(if w.back { 'f' } else { 'q' }) && !passing && !chin;
+            let away = l.has(if w.back { 'f' } else { 'q' }) && !passing && !chin && !placed;
             if time != when || away || (single && !l.has('v')) {
                 continue;
             }
@@ -1034,8 +1186,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 0.0
             };
             let spark = if l.has('e') { l.flash(t) } else { 1.0 };
-            // En volume, `flamme.glsl` taille les facettes lui-même.
-            if spark < 0.02 || (w.solid && l.has('x')) {
+            if spark < 0.02 {
                 continue;
             }
             // Au cou, on laisse la place à une bouche qui crie.
@@ -1048,6 +1199,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
             alpha *= twinkle(l, t);
             // Il s'efface en passant de l'autre côté.
             alpha *= match side {
+                _ if placed => 1.0,
                 Side::Chin if !l.has('b') => (-3.0 * turned).clamp(0.0, 1.0),
                 Side::Front if !l.has('k') => ((1.0 + turned) * 3.0).clamp(0.0, 1.0),
                 Side::Rear if !l.has('k') => ((1.0 - turned) * 3.0).clamp(0.0, 1.0),
@@ -1124,7 +1276,16 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 }
                 (own, _) => own,
             };
-            let mut add = |points: Vec<Pos2>| {
+            let small = |of: &dyn Fn(&Pos2) -> f32| {
+                let all = l.points.iter().map(of);
+                all.clone().fold(f32::MIN, f32::max) - all.fold(f32::MAX, f32::min) < 44.0
+            };
+            let star = slot == slots::MATTER
+                && l.width == 0.0
+                && ['e', 'c', 'r', 'd'].into_iter().any(|f| l.has(f))
+                && small(&|p| p.x)
+                && small(&|p| p.y);
+            let mut add = |points: Vec<Pos2>, span: [f32; 2], twin: bool| {
                 out.push(Piece {
                     color,
                     alpha,
@@ -1133,26 +1294,35 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     cut: l.has('x'),
                     hair: suit || slot == slots::BEARD && l.has('w'),
                     closed: l.width == 0.0 || l.has('o'),
-                    hold: match fixed {
-                        true if l.has('k') => Hold::Back,
-                        true if suit => Hold::Suit,
-                        true => Hold::Neck,
-                        false if slot == slots::BEARD => Hold::Beard,
-                        false => hold,
-                    },
+                    inked: matches!(slot, slots::MATTER | slots::TATTOO | slots::MAKEUP),
+                    hold,
                     side,
-                    image: None,
+                    axis,
+                    twin,
+                    star,
+                    midline: match slot {
+                        slots::HEAD => {
+                            pick(&WARDROBE.midlines, w.skin.get(place)).map_or(&[], Vec::as_slice)
+                        }
+                        _ => &[],
+                    },
+                    span,
                     points,
+                    ..Default::default()
                 });
             };
             let mut points = l.alive(t, w.phase, level);
             if l.has('e') {
                 points = flashed(&points, spark);
             }
-            add(points.iter().map(|p| across(put(*p))).collect());
+            let from = points.iter().map(|p| p.x).fold(f32::MAX, f32::min);
+            let to = points.iter().map(|p| p.x).fold(f32::MIN, f32::max);
+            let whole = points.iter().map(|p| across(put(*p)));
+            add(whole.collect(), [from, to], false);
             if l.has('m') && !single && !lone {
                 let twin = |p: &Pos2| across(put(pos2(400.0 - p.x, p.y)));
-                add(points.iter().map(twin).collect());
+                let whole = points.iter().map(twin);
+                add(whole.collect(), [400.0 - to, 400.0 - from], true);
             }
         }
     }
@@ -1207,7 +1377,7 @@ mod tests {
                 mood: Mood::Calm,
                 back,
                 spin: 0.0,
-                solid: true,
+                solid: false,
             };
             [When::Behind, When::Under, When::Over]
                 .map(|when| pieces(w, when, Now::default(), Gaze::default()).len())
@@ -1290,7 +1460,8 @@ mod tests {
                 spin: 0.0,
                 solid: true,
             };
-            !pieces(w, When::Behind, Now::default(), Gaze::default()).is_empty()
+            let all = pieces(w, When::Behind, Now::default(), Gaze::default());
+            all.iter().any(|p| p.hold == Hold::Neck)
         };
         for tie in ["Cravate", "Cravate à pois"] {
             for beard in ["Barbe longue", "Barbe blanche", "Bouc", "Barbe étoilée"] {

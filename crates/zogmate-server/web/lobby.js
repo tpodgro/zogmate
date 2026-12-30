@@ -162,7 +162,7 @@ const TINTS = { ink: ['#141518', 1], white: ['#fff', 1], tongue: ['#ff6f61', 1],
 const tintOf = (tint) => TINTS[tint] || tint;
 
 // Le visage d'un instant : des formes pleines, ou des traits si `width` compte.
-function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, pose = POSES.calm } = {}) {
+function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, pose = POSES.calm } = {}, solid = false) {
   const look = FACES[form.face - 1], eyes = form.skin.yeux ? EYES()[form.skin.yeux - 1].slice(1) : look.eyes, worn = form.skin.bouche ? MOUTHS[form.skin.bouche - 1] : null;
   // Des yeux choisis remplacent celui du Cyclope ; une bouche choisie, ses détails.
   const on = clamp(t), extra = worn ? worn[2] : look.extra, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, one = oneEyed(form);
@@ -218,7 +218,7 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   const tall = mixed(open * 54, 66 + 6 * Math.sin(t * 27), shout) * (one ? 0.8 : 1);
   my -= 6 * shout;
   // Une bouche dessinée à part : ce qu'elle ajoute, sous la bouche puis par-dessus.
-  const extras = (under) => worn?.[3] && mood !== 'away' && faceLayers('bouche', worn[3], t, add, (has) => !has('t') && has('u') === under && !has(tall < (extra === 'grin' ? 40 : 5) ? 'g' : 'r'), (has, points, first) => {
+  const extras = (under) => worn?.[3] && mood !== 'away' && faceLayers('bouche', worn[3], t, add, (has) => !(solid && has('3')) && !has('t') && has('u') === under && !has(tall < (extra === 'grin' ? 40 : 5) ? 'g' : 'r'), (has, points, first) => {
     const beat = has('b') ? 1 + on * 0.06 * Math.sin(t * 2.6) : 1, down = has('j') && tall >= 5 ? tall * 0.55 : 0;
     return { points: points.map(([a, b]) => [200 + a * beat, my + b * beat + down]), alpha: twinkle(has, first, t) };
   });
@@ -229,6 +229,8 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   const onTeeth = (wide, gum, end) => worn?.[3] && faceLayers('bouche', worn[3], t, add, (has) => has('t'), (has, points) => ({
     points: points.map(([a, b]) => { const k = a / 45; return [200 + k * wide, gum(k) + Math.max(0, end(k) - gum(k)) * b / 10]; }), alpha: twinkle(has, points, t),
   }));
+  // Où tenir un objet en volume, si elle en a un.
+  parts.mouth = [200 + mx, my + my0, tall < 5];
   extras(true);
   const done = () => { extras(false); return parts; };
   if (tall < 5) {

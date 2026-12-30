@@ -98,8 +98,9 @@ function matterBase(color, matter) {
   const tints = WARDROBE.teintes[matter - 1];
   return tints ? blend(color, tints[0], tints[1]) : color;
 }
-// Une pierre taillée : la matière est faite de facettes.
-const gemCut = (matter) => matter > 0 && layersOf('matiere', matter).some((l) => l.flags.includes('x'));
+// Ce que `flamme.glsl` taille ou fait luire lui-même : 1, un rubis ; 2, de la glace ; 3, de la
+// nacre ; 4, de l'or. Zéro : une matière simple.
+const gemCut = (matter) => WARDROBE.eclats[matter - 1] || 0;
 // Couleur du corps à la hauteur `y` de son repère.
 function matterAt(color, matter, y) {
   if (!matter) return color;
@@ -132,7 +133,7 @@ function layersOf(slot, n) {
   const id = slot + n;
   // Sans points à elle, une couche suit le chemin de la précédente.
   let points;
-  if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1].at(-1).map(([flags, color, alpha, width, d, life]) => ({ flags, color, alpha, width, life, points: points = d.length ? polyline(d) : points })));
+  if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1].at(-1).map(([flags, color, alpha, width, d, life, axe]) => ({ flags, color, alpha, width, life, axe, points: points = d.length ? polyline(d) : points })));
   return CUT.get(id);
 }
 
@@ -145,6 +146,7 @@ function hangOf(skin, sag = 0) {
   return Math.max(0, LOWEST.get(id) + sag * 150 - FLAME_BASE) / 400;
 }
 
+const spanOf = (points) => Math.max(...[0, 1].map((k) => Math.max(...points.map((p) => p[k])) - Math.min(...points.map((p) => p[k]))));
 // Une couche vit autour d'un point : elle se balance, gonfle, tourne ou glisse (voir
 // `vit` dans `gen-accessoires.py`).
 function alive({ life, points }, t, phase, level) {
@@ -201,9 +203,11 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
   // De dos, la barbe est devant la cravate.
   // Deux parures se peignent de la plus loin à la plus proche.
   const trims = [['parure', skin.parure], ['parure', skin.parure2]].sort((a, b) => spotOf(...a) - spotOf(...b)), beard = ['barbe', skin.barbe];
-  for (const [slot, item, other] of [['matiere', skin.matiere], ['tatouage', skin.tatouage], ['tatouage', skin.dos, true], ['maquillage', skin.maquillage], ...(back && when === 'behind' ? [...trims, beard] : [beard, ...trims]), ['lunettes', skin.lunettes], ['tete', skin.tete], ['outil', skin.outil], ['outil', skin.outil2, true]]) {
+  // Un costume couvre la poitrine : vue de dos, la barbe pend devant lui, donc derrière son tissu.
+  const dressed = trims.some(([slot, item]) => item && layersOf(slot, item).some((l) => l.flags.includes('z')));
+  for (const [slot, item, other] of [['matiere', skin.matiere], ['tatouage', skin.tatouage], ['tatouage', skin.dos, true], ['maquillage', skin.maquillage], ...(back && when === 'behind' && !(solid && dressed) ? [...trims, beard] : [beard, ...trims]), ['lunettes', skin.lunettes], ['tete', skin.tete], ['outil', skin.outil], ['outil', skin.outil2, true]]) {
     if (!item) continue;
-    let layers = layersOf(slot, item), dx = 0, dy = 0, angle = 0, about = [200, 170], size = 1, turn = 'ball', held = [0, 0], early = false;
+    let layers = layersOf(slot, item), dx = 0, dy = 0, angle = 0, about = [200, 170], size = 1, turn = slot === 'matiere' ? 'peau' : slot === 'lunettes' && solid ? 'verre' : 'ball', held = [0, 0], early = false;
     if (slot === 'tete') {
       // Un chapeau suit la tête, frémit avec la voix et saute quand on crie.
       turn = 'rigid'; dx = x * aim * 8;
@@ -240,15 +244,17 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
       return across([about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy]);
     }));
     for (const l of layers) {
-      const has = (f) => l.flags.includes(f);
+      const has = (f) => l.flags.includes(f), { axe } = l, kind = axe ? axe[0] : -1;
+      // En volume, un vrai volume remplace ce dessin, ou `flamme.glsl` le fait lui-même.
+      if (solid && has('3')) continue;
       // Un tatouage est sur le visage ou dans le dos, jamais des deux côtés à la fois.
       if (slot === 'tatouage' && has(other ? 'f' : 'q')) continue;
       const far = (slot === 'barbe' || has('i')) && (has('b') || (back && when === 'behind'));
-      const time = far && !has('b') ? 'behind' : slot === 'outil' && !orbits ? hand(HAND_Z) : early || (has('b') && !(back && has('k')) && !(above && has('i'))) ? 'behind' : has('u') || ['matiere', 'tatouage', 'maquillage'].includes(slot) ? 'under' : 'over';
+      const shaped = solid && (slot === 'lunettes' || slot === 'barbe' || (kind === 0 && !axe[4]) || kind === 6), time = shaped && when === 'behind' ? 'behind' : far && !has('b') ? 'behind' : slot === 'outil' && !orbits ? hand(HAND_Z) : early || (has('b') && !(back && has('k')) && !(above && has('i'))) ? 'behind' : has('u') || ['matiere', 'tatouage', 'maquillage'].includes(slot) ? 'under' : 'over';
       // Un costume dépasse sous la tête, et tourne avec le corps.
-      const fixed = has('s') && slot !== 'outil', suit = has('z');
+      const fixed = has('s') && slot !== 'outil', suit = has('z'), hold = slot === 'outil' ? grip : fixed ? (has('k') ? 'back' : suit ? 'suit' : 'neck')  : slot === 'barbe' || (solid && kind === 6) ? 'beard' : turn, skinned = solid && (shaped || kind === 5 || hold === 'ball' || hold === 'peau');
       // Pendant un demi-tour, ce qui est devant glisse hors de vue pendant que le dos arrive.
-      if (time !== when || (!far && has(back ? 'f' : 'q') && !(solid && spin && (!has('b') || suit) && !has('k')))) continue;
+      if (time !== when || (!far && !skinned && has(back ? 'f' : 'q') && !(solid && spin && (!has('b') || suit) && !has('k')))) continue;
       const broad = has('k') ? 1 + (wide - 1) * 0.4 : fixed || slot === 'tete' || slot === 'matiere' || slot === 'tatouage' ? wide : 1; // Des ailes ne grandissent qu'un peu.
       // Une aile bat, une étoile flotte et scintille : voir `gen-accessoires.py`.
       const flap = has('a') ? 1 + on * (0.13 * Math.sin(t * 2.6 + form.phase) + 0.06 * level * Math.sin(t * 9)) : 1, hover = has('d') ? on * 6 * Math.sin(t * 1.7 + form.phase) : 0;
@@ -256,7 +262,7 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
       const [first] = l.points, climb = has('r') ? (t * 0.32 + first[0] * 0.137 + first[1] * 0.071) % 1 : 0, rise = on * climb * 64, whirl = t * 1.3;
       const alpha = l.alpha * (has('c') ? 1 - on * 0.35 * (1 + Math.sin(t * 3.1 + first[0])) : 1) * (has('r') ? mixed(1, Math.sin(climb * Math.PI), on) : 1) * (has('n') ? 1 - 0.75 * shout : 1);
       const middle = slot === 'outil' ? about[0] : 200, squash = 1 - 1.375 * pose.sag, spark = has('e') ? flash(l.points, t) : 1, drop = has('j') ? 16 * shout : 0;
-      if (spark < 0.02 || (solid && has('x'))) continue; // En volume, `flamme.glsl` taille les facettes.
+      if (spark < 0.02 ) continue;
       // Le Cyclope ne maquille qu'un œil, au milieu ; ses joues et son front, comme les autres.
       const lone = slot === 'maquillage' && one && has('v');
       const put = ([p, q]) => {
@@ -277,15 +283,131 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
         if (has('t')) [a, b] = [a * Math.cos(whirl) - b * Math.sin(whirl), (a * Math.sin(whirl) + b * Math.cos(whirl)) * 0.5];
         return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
       };
-      const side = far ? 3 : has('b') && !suit ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = far && !has('b') ? clamp(-3 * Math.cos(facing)) : Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
-      const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), cut: has('x'), hair: suit || (slot === 'barbe' && has('w')), closed: !l.width || has('o'), side, turn: slot === 'outil' ? grip : fixed ? (has('k') ? 'back' : suit ? 'suit' : 'neck') : slot === 'barbe' ? 'beard' : turn, points: points.map(put).map(slot === 'outil' ? across : (p) => p) });
+      const side = far ? 3 : has('b') && !suit ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = skinned ? 1 : far && !has('b') ? clamp(-3 * Math.cos(facing)) : Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
+      const add = (points, twin) => out.push({ twin, color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), cut: has('x') || ['matiere', 'tatouage', 'maquillage'].includes(slot), axe: solid && axe, star: slot === 'matiere' && !l.width && (has('e') || has('c') || has('r') || has('d')) && spanOf(l.points) < 44, span: solid && hold === 'beard' && [Math.min(...points.map((p) => p[0])), Math.max(...points.map((p) => p[0]))], centre: slot === 'tete' && solid && axisOf(item), hair: suit || (slot === 'barbe' && has('w')), closed: !l.width || has('o'), side, turn: hold, points: points.map(put).map(slot === 'outil' ? across : (p) => p) });
       let points = alive(l, t, form.phase, level);
       if (has('e')) points = flashed(points, spark);
       add(points);
-      if (has('m') && !lone) add(points.map(([a, b]) => [400 - a, b]));
+      if (has('m') && !lone) add(points.map(([a, b]) => [400 - a, b]), true);
     }
   }
+  if (solid && when !== 'under') out.push(...solidParts(form, when, mood, { x, y, aim, blink }, { t, level: voice, shout: cry, shock, lean, pose }, facing));
   return out;
+}
+// --- Les objets en volume ---------------------------------------------------------------
+// Une pipe, une sucette, une corne : des tubes, des boules et des plaques, coupés en facettes
+// que la lumière nuance une à une. `solides`, dans le catalogue, les décrit (voir `gen-accessoires.py`).
+const minus = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], crossed = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit3 = (a) => { const d = Math.hypot(...a) || 1; return a.map((v) => v / d); }, dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const FACETS = new Map();
+// Des anneaux qui se suivent, et le côté où regarde leur dehors.
+function strung(rings, out) {
+  const n = rings[0].length;
+  for (let i = 0; i + 1 < rings.length; i++) for (let j = 0; j < n; j++) {
+    const k = (j + 1) % n;
+    out.push([rings[i][j], rings[i][k], rings[i + 1][k], rings[i + 1][j]]);
+  }
+}
+function facetsOf(slot, item) {
+  const id = slot + item;
+  if (FACETS.has(id)) return FACETS.get(id);
+  const made = (WARDROBE.solides[slot]?.[item] || []).map(([kind, flags, color, gloss, d, life]) => {
+    // Plus c'est gros, plus il faut de facettes pour paraître rond.
+    const big = kind === 'boule' ? Math.max(d[3], d[4], d[5]) : kind === 'tube' ? Math.max(...d.filter((_, i) => i % 4 === 3)) : kind === 'tour' ? Math.max(...d.slice(6).filter((_, i) => i % 2)) : 0, AROUND = big < 5 ? 8 : big < 14 ? 14 : big < 40 ? 22 : 32;
+    const faces = [], ring = (c, u, v, r) => Array.from({ length: AROUND }, (_, j) => { const a = j / AROUND * TAU, p = Math.cos(a) * r, q = Math.sin(a) * r; return [c[0] + u[0] * p + v[0] * q, c[1] + u[1] * p + v[1] * q, c[2] + u[2] * p + v[2] * q]; });
+    if (kind === 'tube') {
+      // Un tube : des centres et leur rayon.
+      const at = []; for (let i = 0; i < d.length; i += 4) at.push(d.slice(i, i + 4));
+      const way = (i) => unit3(minus(at[Math.min(at.length - 1, i + 1)], at[Math.max(0, i - 1)]));
+      let w = way(0), u = unit3(crossed(w, Math.abs(w[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]));
+      const rings = at.map((p, i) => { w = way(i); const k = dot3(u, w); u = unit3(u.map((q, j) => q - w[j] * k)); return ring(p, u, crossed(w, u), p[3]); });
+      strung(rings, faces);
+      if (!flags.includes('o')) faces.push([...rings[0]].reverse(), rings[rings.length - 1]);
+    } else if (kind === 'tour') {
+      // Un profil qui tourne autour d'un axe : un départ, une direction, puis hauteur et rayon.
+      const [x, y, z, ...rest] = d, w = unit3(rest.slice(0, 3)), u = unit3(crossed(w, Math.abs(w[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0])), v = crossed(w, u), rings = [];
+      for (let i = 3; i < rest.length; i += 2) rings.push(ring([x + w[0] * rest[i], y + w[1] * rest[i], z + w[2] * rest[i]], u, v, rest[i + 1]));
+      strung(rings, faces);
+    } else if (kind === 'boule') {
+      const [x, y, z, a, b, c, turn] = d, co = Math.cos(turn * RAD), si = Math.sin(turn * RAD), rows = AROUND / 2, rings = Array.from({ length: rows + 1 }, (_, i) => { const e = Math.PI * i / rows; return Array.from({ length: AROUND }, (_, j) => { const h = j / AROUND * TAU, p = Math.sin(e) * Math.cos(h) * a, q = Math.sin(e) * Math.sin(h) * b; return [x + p * co - q * si, y + p * si + q * co, z - Math.cos(e) * c]; }); });
+      strung(rings, faces);
+    } else if (kind === 'plaque') {
+      // Un contour épais, entre deux profondeurs.
+      const [far, near, ...line] = d, front = []; for (let i = 0; i < line.length; i += 2) front.push([line[i], line[i + 1], near]);
+      const rear = front.map(([a, b]) => [a, b, far]), n = front.length, area = front.reduce((s, [a, b], i) => s + a * front[(i + 1) % n][1] - front[(i + 1) % n][0] * b, 0);
+      if (area < 0) { front.reverse(); rear.reverse(); }
+      faces.push(front, [...rear].reverse());
+      for (let i = 0; i < n; i++) { const k = (i + 1) % n; faces.push([front[i], rear[i], rear[k], front[k]]); }
+    }
+    // Le sens de chaque facette : son dehors.
+    const own = faces.map((points) => { let n = [0, 0, 0]; for (let i = 0; i < points.length; i++) { const a = points[i], b = points[(i + 1) % points.length]; n = [n[0] + (a[1] - b[1]) * (a[2] + b[2]), n[1] + (a[2] - b[2]) * (a[0] + b[0]), n[2] + (a[0] - b[0]) * (a[1] + b[1])]; } return { points, normal: unit3(n), tiny: Math.hypot(...n) < 1e-3 }; }).filter((f) => !f.tiny);
+    return { kind, flags, color, gloss, d, life, faces: own };
+  });
+  FACETS.set(id, made);
+  return made;
+}
+const SHINE = unit3([-0.45, -0.75, 0.55]), GLINT = unit3([SHINE[0], SHINE[1], SHINE[2] + 1]);
+function solidParts(form, when, mood, gaze, now, facing) {
+  const { skin } = form, { t = 0, level = 0, shout = 0, pose = POSES.calm, shock = 0 } = now, talking = mood === 'talking', loud = talking ? level : 0, cry = talking ? shout : 0, all = [];
+  const drawn = skin.bouche - 13, list = [['bouche', drawn], ['tete', skin.tete], ['parure', skin.parure], ['parure', skin.parure2]].filter(([slot, item]) => item > 0 && WARDROBE.solides[slot]?.[item]);
+  if (!list.length) return [];
+  const [look, pitch] = turned(gaze).map((v) => v * Math.max(0, Math.cos(facing))), { roof, wide } = flameCurves(form, now).bones, tall = FLAME_BASE - roof, middle = roof + tall * 0.4917, body = () => skinOn(form, middle, wide, tall * (form.locks.length > 1 ? 0.44 : 0.5) / FLAME_BODY);
+  for (const [slot, item] of list) {
+    let ox = 0, oy = 0, oz = 0, turn = facing + look, closed = true;
+    if (slot === 'bouche') {
+      const spot = flameFace(form, mood, gaze, now).mouth;
+      if (!spot || mood === 'away') continue;
+      [ox, oy, closed] = spot;
+      const near = Math.sqrt(Math.max(0.05, 1 - ((oy - middle) / 150) ** 2));
+      oy += near * Math.sin(pitch) * 150; ox -= FLAME_X;
+      oz = body().face(FLAME_X + ox, oy) * FLAME_BODY;
+    } else if (slot === 'tete') {
+      const aim = gaze.aim || 0;
+      oy = pose.sag * 250 - aim * 9 - loud * 5 - cry * (8 + 22 * Math.abs(Math.sin(t * 13))) - shock * 24; ox = (gaze.x || 0) * aim * 8;
+    } else turn = facing;
+    const c = Math.cos(turn), s = Math.sin(turn), spin = ([x, y, z]) => [x * c + z * s, y, z * c - x * s];
+    for (const { kind, flags, color, gloss, d, life, faces } of facetsOf(slot, item)) {
+      if ((flags.includes('r') && !closed) || (flags.includes('g') && closed)) continue;
+      const drop = flags.includes('j') && !closed ? 12 : 0, glow = flags.includes('l'), dip = flags.includes('p') ? 0.3 : 0, big = slot === 'bouche' ? 1 : wide;
+      const [px, py, swing, speed, late, swell, , dx, dy] = life || [0, 0, 0, 0, 0, 0, 0, 0, 0], wave = clamp(t) * Math.sin(t * speed + late), co = Math.cos(swing * wave), si = Math.sin(swing * wave), size = 1 + swell * wave;
+      const put = ([x, y, z]) => { const a = (x - px) * size, b = (y - py) * size, p = spin([ox + (px + a * co - b * si + dx * wave) * (slot === 'bouche' ? 1 : big), oy + py + a * si + b * co + dy * wave + drop, oz + z * (slot === 'bouche' ? size : big)]); return [FLAME_X + p[0], p[1] + p[2] * dip, p[2]]; };
+      const push = (points, z, ink, alpha, more) => { if (z < 0 === (when === 'behind')) all.push([z, { color: ink, alpha, width: 0, glow, hair: true, closed: true, side: 0, turn: '', points, ...more }]); };
+      if (kind === 'bulle') {
+        // Une bulle se voit toujours de face : un voile, un liseré, un reflet.
+        const [x, y, z] = put(d), r = d[3], disc = (a, b, q) => Array.from({ length: 20 }, (_, i) => [a + Math.cos(i / 20 * TAU) * q, b + Math.sin(i / 20 * TAU) * q]);
+        push(disc(x, y, r), z, color, 0.35); push(disc(x, y, r), z + 0.01, '#e6f8ff', 0.9, { width: 1.8 }); push(disc(x - r * 0.35, y - r * 0.4, r * 0.26), z + 0.02, '#ffffff', 0.95); push(disc(x + r * 0.4, y + r * 0.42, r * 0.12), z + 0.02, '#ffffff', 0.6);
+        continue;
+      }
+      if (kind === 'trait') {
+        // Un trait posé sur une boule : on n'en voit que ce qui est de ce côté.
+        const [width, cx, cy, cz, ...line] = d, [, , far] = put([cx, cy, cz]);
+        let run = [];
+        const end = () => { if (run.length > 1) { const z = Math.max(...run.map((p) => p[2])); push(run, z + 6, color, 1, { width, closed: false }); } run = []; };
+        for (let i = 0; i < line.length; i += 3) { const p = put(line.slice(i, i + 3)); if (p[2] >= far) run.push(p); else end(); }
+        end();
+        continue;
+      }
+      for (const { points, normal } of faces) {
+        const a = [normal[0] * co - normal[1] * si, normal[0] * si + normal[1] * co, normal[2]], n = spin(a);
+        if (n[2] - n[1] * dip <= 0) continue;
+        const on = points.map(put), z = on.reduce((v, p) => v + p[2], 0) / on.length;
+        if (z < 0 !== (when === 'behind')) continue;
+        const lit = 0.56 + 0.56 * Math.max(0, dot3(n, SHINE)) + 0.1 * (1 - n[2]), shiny = Math.max(0, dot3(n, GLINT)) ** 26 * gloss;
+        let ink = color;
+        if (!glow) { ink = lit < 1 ? blend('#000000', color, lit) : blend(color, '#ffffff', (lit - 1) * 1.2); if (shiny > 0.01) ink = blend(ink, '#ffffff', shiny); }
+        push(on, z, ink, 1, { seam: true });
+      }
+    }
+  }
+  return all.sort((a, b) => a[0] - b[0]).map(([, part]) => part);
+}
+
+// Le milieu d'un chapeau qui penche, à chaque hauteur ; rien s'il est droit.
+function axisOf(item) {
+  const row = WARDROBE.milieux[item - 1];
+  if (!row.length) return null;
+  const [top, step, ...at] = row;
+  return (y) => { const k = clamp((y - top) / step, 0, at.length - 1.001), i = Math.floor(k); return mixed(at[i], at[i + 1], k - i); };
 }
 // Les outils : des images en 3D rendues d'avance, en boucle (voir `gen-outils.py`).
 // Celles d'un outil n'arrivent que s'il est porté et bouge ; toutes les premières,
@@ -364,8 +486,10 @@ const partMiddle = (points) => points.reduce((a, b) => [a[0] + b[0] / points.len
 const flameInk = (color, matter) => (p) => matterAt(color, matter, partMiddle(p.points)[1]);
 // Sa main gauche et ce qu'elle tient : à droite de face, à gauche de dos, et devant le
 // corps entre les deux.
+// Un objet épais ne devient jamais une ligne : de profil, il se retourne d'un geste.
+const flip = (cos, least) => { const far = Math.abs(cos), k = clamp(far / 0.1); return Math.max(far, least) * (0.6 + 0.4 * k * k * (3 - 2 * k)) * (cos < 0 ? -1 : 1); };
 function handTurn(points, cos, sin) {
-  const x = 200 + HAND * cos - 7 * (1 - cos) + HAND_Z * sin, wide = Math.max(0.2, Math.abs(cos)) * (cos < 0 ? -1 : 1);
+  const x = 200 + HAND * cos - 7 * (1 - cos) + HAND_Z * sin, wide = flip(cos, 0.62);
   return points.map(([a, b]) => [x + (a - 200 - HAND) * wide, b]);
 }
 // Son autre main : le reflet de la première.
@@ -379,9 +503,9 @@ function turnCard(back, spin) {
 // Peint des accessoires dans le repère de la flamme. `turned` place une forme quand
 // la tête tourne : elle peut disparaître, ou se voir des deux côtés.
 function paintParts(g, parts, { color, light, now, form, mood }, open, turned = null) {
-  const own = flameInk(color, form.skin.matiere);
+  const own = flameInk(color, form.skin.matiere), seam = 1 / Math.max(0.05, Math.hypot(g.getTransform().a, g.getTransform().b));
   g.lineCap = g.lineJoin = 'round';
-  for (const p of parts) for (const points of turned ? turned(p.points, p.turn, p.side) : [p.points]) {
+  for (const p of parts) for (const points of turned ? turned(p.points, p.turn, p.side, p) : [p.points]) {
     let ink = p.color === 'F' ? own(p) : p.color;
     if (light && !p.glow) {
       const lit = litAt(ink, light, partMiddle(points), now.pose.sag * 150);
@@ -392,7 +516,7 @@ function paintParts(g, parts, { color, light, now, form, mood }, open, turned = 
     if (p.image) { paintImage(g, { ...p, points }, blend(ink, '#ffffff', 0.5), open); continue; }
     g.globalAlpha = open * p.alpha; g.beginPath();
     points.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b)));
-    if (p.closed) g.closePath();
-    if (p.width) { g.strokeStyle = ink; g.lineWidth = p.width; g.stroke(); } else { g.fillStyle = ink; g.fill(); }
+    if (p.closed && !points.open) g.closePath();
+    if (p.width) { g.strokeStyle = ink; g.lineWidth = p.width; g.stroke(); } else { g.fillStyle = ink; g.fill(); if (p.seam) { g.strokeStyle = ink; g.lineWidth = seam; g.stroke(); } }
   }
 }
