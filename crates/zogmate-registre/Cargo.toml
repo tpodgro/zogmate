@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 zogmate-proto.workspace = true
 anyhow.workspace = true
+base64 = "0.23"
 clap.workspace = true
 serde.workspace = true
 sha2.workspace = true

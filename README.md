@@ -391,7 +391,8 @@ complémentaires* puis *Exécuter quand même*.
   codes cadeaux, corrige un compte et lit les feedbacks (`deploy/install-admin.sh`). Il s'installe comme une app depuis le
   navigateur, avec sa propre icône.
 - **Feedback** (Réglages) : envoie une idée ou un problème au créateur de Zogmate et
-  suis ce qu'il devient. Retenu, il rapporte 50 Sparks ; traité, 100 de plus. Depuis
+  suis ce qu'il devient. Tu peux y joindre une capture d'écran, choisie, collée ou
+  déposée. Retenu, il rapporte 50 Sparks ; traité, 100 de plus. Depuis
   l'application seulement, avec un compte Sparks.
 - **La même identité sur tous tes appareils** : sans mot de passe à retenir, un QR code
   ou un code d'appairage à usage unique (ou un fichier protégé par mot de passe) transporte

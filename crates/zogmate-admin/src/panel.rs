@@ -24,7 +24,8 @@ const KEPT: usize = 2_000;
 const SHOWN: usize = 100;
 
 /// Rien ne vient d'ailleurs, rien ne part ailleurs, aucun script dans la page.
-const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
+/// `data:` : les captures des feedbacks, reçues avec la session.
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
      font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; \
      base-uri 'none'";
 
@@ -309,7 +310,8 @@ fn change(order: &Admin) -> Option<String> {
         | Admin::Redeemers(_)
         | Admin::Find(_)
         | Admin::Limits
-        | Admin::Feedbacks(_) => return None,
+        | Admin::Feedbacks(_)
+        | Admin::Picture(_) => return None,
     })
 }
 

@@ -69,7 +69,8 @@ WantedBy=multi-user.target
 UNIT
 
 # Une copie par jour, gardée trente jours : le journal contient tous les
-# comptes, et registre.key signe tous les objets débloqués.
+# comptes, et registre.key signe tous les objets débloqués. Les captures des
+# feedbacks n'y sont pas : elles pèsent lourd et s'effacent avec le compte.
 cat > /etc/systemd/system/zogmate-registre-copie.service <<UNIT
 [Unit]
 Description=Copie du registre des Sparks
@@ -77,7 +78,7 @@ Description=Copie du registre des Sparks
 [Service]
 Type=oneshot
 UMask=0077
-ExecStart=/bin/sh -c 'tar czf $SAVE/registre-\$\$(date +%%F).tar.gz -C $DATA . && find $SAVE -name "registre-*.tar.gz" -mtime +30 -delete'
+ExecStart=/bin/sh -c 'tar czf $SAVE/registre-\$\$(date +%%F).tar.gz --exclude=./captures -C $DATA . && find $SAVE -name "registre-*.tar.gz" -mtime +30 -delete'
 UNIT
 cat > /etc/systemd/system/zogmate-registre-copie.timer <<UNIT
 [Unit]

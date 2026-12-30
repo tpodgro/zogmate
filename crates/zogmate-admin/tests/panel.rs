@@ -41,6 +41,7 @@ fn site(registre_key: &str) -> Site {
         topic: Topic::Idea,
         text: "Un thème violet".into(),
         version: "0.30.0".into(),
+        picture: Some(zogmate_registre::feedback::pack(b"\xFF\xD8\xFFcapture")),
     };
     ledger
         .act("ab12", feedback, zogmate_registre::now())
@@ -215,6 +216,13 @@ fn feedbacks_are_read_and_judged() {
     let signed = s.enter();
     let (_, new) = s.order(&signed, r#"{"feedbacks":"new"}"#);
     assert!(new.contains("Un thème violet") && new.contains(r#""counts":{"new":1}"#));
+    // La capture ne voyage que si on la demande.
+    assert!(new.contains(r#""picture":true"#) && !new.contains("/9j/"));
+    assert_eq!(s.order(SAME, r#"{"picture":1}"#).0, 401);
+    let (_, picture) = s.order(&signed, r#"{"picture":1}"#);
+    assert!(picture.contains(r#"{"jpeg":"/9j/"#), "{picture}");
+    let missing = s.order(&signed, r#"{"picture":9}"#);
+    assert!(missing.1.contains("unknown_picture"), "{}", missing.1);
     let (_, judged) = s.order(&signed, r#"{"judge":{"n":1,"status":"accepted"}}"#);
     assert!(judged.contains(r#""paid":50"#), "{judged}");
     let twice = s.order(&signed, r#"{"judge":{"n":1,"status":"accepted"}}"#);

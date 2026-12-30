@@ -28,7 +28,7 @@ pub const UPDATES: usize = 9;
 pub const CONTACTS: usize = 10;
 pub const REPORT: usize = 11;
 pub const SPARKS: usize = 12;
-const FEEDBACK: usize = 13;
+pub const FEEDBACK: usize = 13;
 pub const DEVELOPER: usize = 14;
 
 fn sections() -> Vec<Section<'static>> {

@@ -2,13 +2,14 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
+use zogmate_registre::feedback::pack;
 use zogmate_registre::http::{Answer, Service};
 use zogmate_registre::ledger::{Gain, Ledger, Refusal, Reward, State};
 use zogmate_registre::moves::What;
 use zogmate_registre::pots::Fate;
 use zogmate_registre::rules::{
-    self, Catalogue, DAY, FEEDBACK_MAX, First, Prize, Quest, SEND_AT_ONCE_BEFORE, SendLimits,
-    Status, Tier, Topic, Weekly,
+    self, Catalogue, DAY, FEEDBACK_MAX, First, PICTURE_MAX, PICTURES_KEPT, Prize, Quest,
+    SEND_AT_ONCE_BEFORE, SendLimits, Status, Tier, Topic, Weekly,
 };
 use zogmate_registre::signed::{Action, Request, Seal};
 
@@ -1710,7 +1711,24 @@ fn feedback(text: &str) -> Action {
         topic: Topic::Idea,
         text: text.into(),
         version: "0.30.0".into(),
+        picture: None,
     }
+}
+
+fn illustrated(text: &str, jpeg: &[u8]) -> Action {
+    Action::Feedback {
+        topic: Topic::Bug,
+        text: text.into(),
+        version: "0.39.0".into(),
+        picture: Some(pack(jpeg)),
+    }
+}
+
+/// Un JPEG de ce poids, ou ce qui y ressemble assez.
+fn jpeg(size: usize) -> Vec<u8> {
+    let mut jpeg = vec![0xFF; size];
+    jpeg[1] = 0xD8;
+    jpeg
 }
 
 #[test]
@@ -1803,6 +1821,93 @@ fn the_longest_feedback_fits_in_a_request() {
         let sent = serde_json::to_vec(&tim.sign(MONDAY, feedback(&text))).unwrap();
         assert!(sent.len() < 16 * 1024, "{}", sent.len());
     }
+}
+
+#[test]
+fn a_picture_comes_with_a_feedback_and_leaves_with_the_account() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    open(&mut l, "b", MONDAY);
+    let png = [b"\x89PNG".as_slice(), &[0; 50]].concat();
+    for bad in [png, jpeg(PICTURE_MAX + 1), vec![]] {
+        let refused = l.act("a", illustrated("Une capture refusée", &bad), MONDAY);
+        assert_eq!(refused, Err(Refusal::BadRequest));
+    }
+    l.act("a", feedback("Le bouton dépasse"), MONDAY).unwrap();
+    assert_eq!(l.picture(1), Err(Refusal::UnknownPicture));
+    // Le même texte, avec la capture oubliée : elle ne se perd pas.
+    let with = || illustrated("Le bouton dépasse", &jpeg(90));
+    l.act("a", with(), MONDAY).unwrap();
+    // Renvoyé faute de réponse.
+    let state = l.act("a", with(), MONDAY).unwrap();
+    assert_eq!(state.feedbacks.unwrap().len(), 2);
+    l.act("b", illustrated("La capture de b", &jpeg(80)), MONDAY)
+        .unwrap();
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!(l.picture(2), Ok(pack(&jpeg(90))));
+    l.act("a", Action::Erase, MONDAY).unwrap();
+    assert_eq!(l.picture(2), Err(Refusal::UnknownPicture));
+    assert_eq!(l.picture(3), Ok(pack(&jpeg(80))));
+    let files = std::fs::read_dir(dir.0.join("captures")).unwrap();
+    assert_eq!(files.count(), 1);
+}
+
+#[test]
+fn only_the_latest_pictures_are_kept() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    for i in 0..=PICTURES_KEPT as u64 {
+        let text = format!("Capture n° {i}");
+        l.act("a", illustrated(&text, &jpeg(10)), MONDAY + i * DAY)
+            .unwrap();
+    }
+    assert_eq!(l.picture(1), Err(Refusal::UnknownPicture));
+    assert!(l.picture(2).is_ok());
+    let files = std::fs::read_dir(dir.0.join("captures")).unwrap();
+    assert_eq!(files.count(), PICTURES_KEPT);
+}
+
+/// Par une vraie connexion : la plus lourde des captures passe par son adresse, et
+/// par elle seulement.
+#[test]
+fn the_heaviest_picture_fits_in_its_request() {
+    use std::io::{Read, Write};
+    let dir = Dir::new();
+    let mut ledger = dir.ledger();
+    let tim = Person::new();
+    let now = zogmate_registre::now();
+    open(&mut ledger, &zogmate_proto::identity_of(&tim.cert), now);
+    let seal = Seal::load_or_generate(&dir.0).unwrap();
+    let service = std::sync::Arc::new(Service::new(ledger, seal, "x".into()));
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let at = listener.local_addr().unwrap();
+    runtime.spawn(zogmate_registre::http::serve(listener, service));
+    let text = format!("a{}z", "🔥".repeat(FEEDBACK_MAX - 2));
+    let action = illustrated(&text, &jpeg(PICTURE_MAX));
+    let body = serde_json::to_vec(&tim.sign(now, action)).unwrap();
+    assert!(body.len() < 1_000_000, "{}", body.len());
+    let send = |path: &str| {
+        let mut stream = std::net::TcpStream::connect(at).unwrap();
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        // Refusée dès l'en-tête : la suite ne part pas forcément.
+        let _ = stream.write_all(&body);
+        let mut answer = vec![];
+        let _ = stream.read_to_end(&mut answer);
+        String::from_utf8_lossy(&answer).into_owned()
+    };
+    assert!(!send("/sparks/v1").starts_with("HTTP/1.1 200"));
+    let answer = send("/sparks/feedback");
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
 }
 
 /// Le jour d'ouverture part dans la preuve, sans l'heure. Il ne bouge plus, et une

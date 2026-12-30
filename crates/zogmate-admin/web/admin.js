@@ -37,6 +37,7 @@ const ERRORS = {
   already_owned: 'Cette personne a déjà cet objet.',
   unknown_item: 'Cet objet est introuvable.',
   unknown_feedback: 'Ce feedback est introuvable : son auteur a peut-être effacé son compte.',
+  unknown_picture: "Cette capture n'est plus gardée.",
   unknown_code: 'Ce code est introuvable.',
   not_opened: "Ce compte n'existe pas.",
   unavailable: "Le registre n'a pas pu enregistrer. Le disque du VPS est peut-être plein.",
@@ -403,6 +404,22 @@ async function pageAccounts() {
 // --- Feedback
 
 let shelf = 'new';
+// La capture n'arrive que sur demande, puis s'ouvre en grand d'un clic.
+function feedbackPicture(f) {
+  const show = button('Voir la capture', 'petit', async () => {
+    const { jpeg } = await ask({ picture: f.n });
+    const image = () => el('img', { src: `data:image/jpeg;base64,${jpeg}`, alt: `Capture jointe au feedback n° ${f.n}` });
+    const large = button('', 'capture', () => dialog((close) => {
+      $('dialogue').className = 'large';
+      return el('div', { className: 'pile' }, image(), el('div', { className: 'fin' }, button('Fermer', 'discret', () => close())));
+    }).finally(() => { $('dialogue').className = ''; }));
+    large.setAttribute('aria-label', 'Agrandir la capture');
+    large.append(image());
+    show.replaceWith(large);
+    large.focus();
+  });
+  return show;
+}
 function feedbackCard(f) {
   const move = (status) => {
     const gain = Math.max(0, WORTH[status] - f.paid);
@@ -419,6 +436,7 @@ function feedbackCard(f) {
       el('span', { className: 'aide' }, `${moment(f.at)}, version ${f.version || 'inconnue'}, n° ${f.n}`),
       f.paid > 0 && el('span', { className: 'etat bon' }, `+${number(f.paid)} Sparks`)),
     el('p', { className: 'propos' }, f.text),
+    f.picture && el('div', {}, feedbackPicture(f)),
     el('div', { className: 'rang' }, ['accepted', 'done', 'ignored'].filter((s) => s !== f.status).map(move),
       button('Voir le compte', 'petit discret', () => { wanted = f.id; location.hash = 'comptes'; })));
 }
