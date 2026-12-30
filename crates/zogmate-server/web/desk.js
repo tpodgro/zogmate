@@ -831,6 +831,7 @@ const PREF_WORDS = Object.fromEntries([
   [tr('Résolution'), 'qualité 720p 1080p 1440p quality'],
   [tr('Images par seconde'), 'fps fluide qualité ips smooth quality'],
   [tr("Étirer l'image"), '4/3 bandes noires stretched black bars'],
+  [tr('Accepter les chuchotements'), 'stream chuchoter whisper partage'],
   [tr('Thème'), 'sombre clair couleurs mode nuit dark light colors'],
   [tr('Masquer la scène du lobby'), 'cacher hide'],
   [tr('Lieu, seulement chez toi'), 'lobby décor scène fond background scenery'],
@@ -1257,6 +1258,7 @@ const PREF_PAGES = {
     deskPick(g, tr('Résolution'), tr('Écran : sa taille réelle, plus nette mais plus lourde'), [[720, '720p'], [1080, '1080p'], [1440, '1440p'], [0, tr('Écran')]], S.settings.shareHeight, set('shareHeight'));
     deskPick(g, tr('Images par seconde'), tr("Plus il y en a, plus c'est fluide et plus il faut de débit"), [[10, '10'], [15, '15'], [30, '30']], S.settings.shareFps, set('shareFps'));
     deskToggle(g, tr("Étirer l'image"), tr("Un jeu en 4/3 remplit l'image, sans bandes noires"), !!S.settings.shareStretched, set('shareStretched'));
+    deskToggle(g, tr('Accepter les chuchotements'), tr('On peut te chuchoter pendant que tu partages ton écran'), takesWhispers(), setShareWhispers);
   },
   look(box) {
     box.append(el('h3', '', tr('Thème')));

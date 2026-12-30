@@ -211,6 +211,8 @@ pub struct Settings {
     pub developer: bool,
     /// Mes spectateurs m'entendent même quand mon micro est coupé.
     pub stream_voice: bool,
+    /// On peut me chuchoter pendant que je partage mon écran.
+    pub share_whispers: bool,
     /// Disposition des partages regardés en même temps.
     pub stage_layout: super::stage::Layout,
     /// Place de la fenêtre des partages : gauche, haut, largeur, hauteur.
@@ -477,6 +479,7 @@ impl Default for Settings {
             share_to_channel: false,
             developer: false,
             stream_voice: true,
+            share_whispers: true,
             stage_layout: Default::default(),
             stage_rect: None,
             stage_apart: false,

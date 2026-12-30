@@ -467,6 +467,11 @@ struct ServerView {
     /// Canaux où l'on ne chuchote pas de l'extérieur. `None` : le serveur ne sait
     /// pas régler les chuchotements.
     no_whispers: Option<HashSet<ChannelId>>,
+    /// Qui partage son écran et refuse qu'on lui chuchote. `None` : le serveur ne
+    /// sait pas le régler (avant le protocole 51).
+    share_no_whispers: Option<HashSet<ClientId>>,
+    /// Ce que le serveur sait de mon choix : il les accepte au départ.
+    whispers_told: bool,
     /// Protection des canaux, si le serveur la connaît (protocole 32).
     guards: Option<HashMap<ChannelId, u8>>,
     /// Force d'entrée des rôles.
@@ -1693,6 +1698,8 @@ impl App {
                 channel_rules: HashMap::new(),
                 hidden: None,
                 no_whispers: None,
+                share_no_whispers: None,
+                whispers_told: true,
                 guards: None,
                 entry_powers: HashMap::new(),
                 afk: (0, None),
@@ -2018,6 +2025,9 @@ impl App {
             ServerMsg::ChannelGuards(list) => v.guards = Some(list.into_iter().collect()),
             ServerMsg::EntryPowers(list) => v.entry_powers = list.into_iter().collect(),
             ServerMsg::NoWhispers(list) => v.no_whispers = Some(list.into_iter().collect()),
+            ServerMsg::ShareNoWhispers(list) => {
+                v.share_no_whispers = Some(list.into_iter().collect());
+            }
             ServerMsg::HiddenChannels(list) => v.hidden = Some(list.into_iter().collect()),
             ServerMsg::Asleep(list) => v.asleep = list.into_iter().collect(),
             ServerMsg::Rejected { reason } => toast = Some((reason, true, None)),
@@ -3036,6 +3046,7 @@ impl eframe::App for App {
             && !self.controls.no_on_air.load(Ordering::Relaxed)
             && self.view.as_ref().is_some_and(|v| v.sharing);
         self.controls.on_air.store(on_air, Ordering::Relaxed);
+        self.share_whispers_tick();
         if std::mem::take(&mut self.confirm_leave) && self.view.is_some() {
             self.dialog = Dialog::ConfirmLeave;
         }

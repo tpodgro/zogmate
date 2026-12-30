@@ -170,6 +170,7 @@ nouvelle note, réponds comme ci-dessus.
 > POKER TOURNAMENTS: the table host chooses how many players share the pot, from one to four.
 > THROWN OBJECTS: one every 15 seconds, and none once you are out. Right-click someone to ignore theirs.
 > SCREEN SHARES: the volume you chose comes back after a mute, even after a restart.
+> WHISPERS WHILE SHARING: choose whether people can whisper to you while you share your screen.
 > FEEDBACK: send up to 20 a day.
 > Security and stability are stronger too.
 > Sparks are earned in the app: they can't be bought or turned into money.
@@ -246,6 +247,7 @@ voice server, team chat
 > TOURNOI DE POKER : le gérant choisit combien de joueurs se partagent le pot, de un à quatre.
 > OBJETS LANCÉS : un toutes les 15 secondes, et plus aucun une fois éliminé. Un clic droit permet d'ignorer ceux de quelqu'un.
 > STREAMS : le volume choisi revient après une coupure, même après un redémarrage.
+> CHUCHOTEMENTS EN STREAM : choisis si on peut te chuchoter pendant que tu partages ton écran.
 > FEEDBACK : tu peux en envoyer 20 par jour.
 > La sécurité et la stabilité sont aussi renforcées.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.

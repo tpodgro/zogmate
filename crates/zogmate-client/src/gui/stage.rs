@@ -378,6 +378,17 @@ impl App {
         self.send(ClientMsg::ShareVoices(on));
     }
 
+    /// Dit au serveur si on peut me chuchoter pendant mes partages, dès que ce
+    /// choix change, d'où qu'il vienne.
+    pub(super) fn share_whispers_tick(&mut self) {
+        let on = self.settings.share_whispers;
+        let Some(v) = self.view.as_mut() else { return };
+        if v.share_no_whispers.is_some() && v.whispers_told != on {
+            v.whispers_told = on;
+            self.send(ClientMsg::ShareWhispers(on));
+        }
+    }
+
     pub(super) fn can_voice_share(&self) -> bool {
         self.view.as_ref().is_some_and(|v| v.voiced.is_some())
     }

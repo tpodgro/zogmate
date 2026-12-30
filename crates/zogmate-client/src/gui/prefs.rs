@@ -445,6 +445,12 @@ impl App {
                 tr("Étirer l'image"),
                 tr("Un jeu en 4/3 remplit l'image, sans bandes noires"),
             );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.share_whispers,
+                tr("Accepter les chuchotements"),
+                tr("On peut te chuchoter pendant que tu partages ton écran"),
+            );
             if !s.sparks_off {
                 changed.any |= form::toggle(
                     ui,

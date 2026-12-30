@@ -436,6 +436,9 @@ impl App {
         let can_voice = self.can_voice_share() && reach != Some(Reach::Channel);
         let mut heard = self.settings.stream_voice;
         let can_heard = !self.controls.no_on_air.load(Ordering::Relaxed);
+        let mut whispers = self.settings.share_whispers;
+        let can_whisper = self.view.as_ref();
+        let can_whisper = can_whisper.is_some_and(|v| v.share_no_whispers.is_some());
         let names = self.view.as_ref().and_then(|v| v.audience(v.me));
         let audience = names.map(|names| match names.is_empty() {
             true => tr("Personne ne regarde pour l'instant").to_string(),
@@ -527,7 +530,7 @@ impl App {
                             }
                             _ => {}
                         }
-                        // Réduit, les deux choix deviennent des boutons allumés ou éteints.
+                        // Réduit, les choix deviennent des boutons allumés ou éteints.
                         if hidden {
                             let choice = |ui: &mut egui::Ui, icon, label: &str, on: &mut bool| {
                                 let state = if *on { tr("activé") } else { tr("désactivé") };
@@ -538,6 +541,10 @@ impl App {
                             if can_heard {
                                 let label = tr("Mes spectateurs m'entendent toujours");
                                 choice(ui, icons::MIC, label, &mut heard);
+                            }
+                            if can_whisper {
+                                let label = tr("Accepter les chuchotements");
+                                choice(ui, icons::WHISPER, label, &mut whispers);
                             }
                             if let Some(to) = &mut reach {
                                 let mut only = *to == Reach::Channel;
@@ -600,6 +607,11 @@ impl App {
                     let hint = tr("Même quand mon micro est coupé dans le canal");
                     super::form::toggle(ui, &mut heard, label, hint);
                 }
+                if can_whisper && !hidden {
+                    let label = tr("Accepter les chuchotements");
+                    let hint = tr("On peut te chuchoter pendant que tu partages ton écran");
+                    super::form::toggle(ui, &mut whispers, label, hint);
+                }
                 if !hidden {
                     match &self.extras.preview {
                         Some((tex, _)) => {
@@ -634,6 +646,10 @@ impl App {
         self.set_share_voices(voices);
         if let Some(reach) = reach {
             self.set_share_reach(reach);
+        }
+        if whispers != self.settings.share_whispers {
+            self.settings.share_whispers = whispers;
+            self.settings.save();
         }
         if heard != self.settings.stream_voice {
             self.settings.stream_voice = heard;
