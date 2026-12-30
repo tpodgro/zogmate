@@ -1301,11 +1301,12 @@ function lobbySpot(u, x, y, w, h) {
   let b = lobby.spots.get(u.id);
   if (!b) {
     b = el('button', u.id === S.me ? 'spot mine' : 'spot'); b.type = 'button';
-    if (u.id === S.me) b.onclick = () => { lobby.facing = !lobby.facing; }; else onPerson(b, u);
-    b.oncontextmenu = (ev) => { ev.preventDefault(); const c = S.clients.get(u.id); if (c && c.id !== S.me) userMenu(c, ev); };
+    if (u.id === S.me) b.onclick = (ev) => { if (ev.shiftKey) pick(u); else lobby.facing = !lobby.facing; }; else onPerson(b, u);
+    b.oncontextmenu = (ev) => { ev.preventDefault(); const c = S.clients.get(u.id); if (c && (c.id !== S.me || grouped(c.id))) userMenu(c, ev); };
     $('spots').append(b);
     lobby.spots.set(u.id, b);
   }
+  b.classList.toggle('picked', S.picked.has(u.id));
   const name = u.id === S.me ? tr('Te retourner') : u.nickname;
   if (b.dataset.name !== name) { b.dataset.name = name; if (u.id === S.me) b.title = name; b.setAttribute('aria-label', name); }
   const css = `left:${Math.round(x)}px;top:${Math.round(y)}px;width:${Math.round(w)}px;height:${Math.round(h)}px`;

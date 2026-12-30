@@ -253,6 +253,11 @@ html.calm #btn-bell.news > .ic, html.calm #btn-bell::before { animation: none; t
 .avatar .presence.on { background: var(--green); }
 
 #side footer { padding: 12px; display: flex; flex-direction: column; gap: 10px; background: var(--rail); }
+.user.picked, .person.picked { background: color-mix(in srgb, var(--panel), var(--accent) 18%); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.spot.picked { box-shadow: inset 0 0 0 2px var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+#picked { padding: 5px 6px 5px 12px; background: color-mix(in srgb, var(--accent) 12%, var(--rail)); display: flex; align-items: center; gap: 2px; font-size: 14px; }
+.count-picked { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--strong); }
+#picked[hidden] { display: none; }
 #voice-status { padding: 6px 10px; background: color-mix(in srgb, var(--accent) 12%, var(--rail)); display: flex; flex-direction: column; gap: 4px; }
 #voice-status[hidden] { display: none; }
 .vs-line { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); min-width: 0; }
