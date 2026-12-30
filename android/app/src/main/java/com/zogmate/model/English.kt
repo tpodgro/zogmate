@@ -2458,5 +2458,8 @@ internal val ENGLISH: Map<String, String> = mapOf(
     "On cherche ton compte. Garde le QR code affiché." to "Looking for your account. Keep the QR code open.",
     "Le partage de ton écran s'est arrêté." to "Your screen sharing stopped.",
     "La caméra ne répond plus." to "The camera stopped responding.",
+    "Agrandir sa flamme" to "Enlarge their flame",
+    "Agrandir ta flamme" to "Enlarge your flame",
+    "Touche ou glisse pour la faire tourner" to "Tap or drag to turn it",
     "Taille d'un fichier au plus, en Mo" to "Maximum file size, in MB",
 )

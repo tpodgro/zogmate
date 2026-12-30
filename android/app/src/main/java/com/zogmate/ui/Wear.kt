@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,8 @@ import com.zogmate.flame.BEARD_COLOR
 import com.zogmate.flame.Closet
 import com.zogmate.flame.FACE_NAMES
 import com.zogmate.flame.FlameView
+import com.zogmate.flame.LivingFlame
+import com.zogmate.flame.rememberTurn
 import com.zogmate.flame.SHAPE_NAMES
 import com.zogmate.flame.SECOND
 import com.zogmate.flame.SLOTS
@@ -191,6 +194,8 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
     /** Le tatouage se choisit pour le visage ou pour le dos : ma flamme se retourne alors. */
     var behind by rememberSaveable { mutableStateOf(false) }
     val turned = behind && page == "tatouage" && query.isBlank()
+    val turn = rememberTurn(calm(state))
+    LaunchedEffect(turned) { turn.to(turned) }
     fun mine(g: Goods) = when (g) {
         is Goods.Item -> store.purse.owns(g.family, g.n)
         is Goods.Pack -> Shop.inside(g.n).all { (f, n) -> store.purse.owns(f, n) }
@@ -268,7 +273,7 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
     @Composable
     fun stage(modifier: Modifier, size: Dp) = Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().clip(Big).background(pal.panel).padding(8.dp), Alignment.Center) {
-            FlameView(key, color, size, shape = shown.shape, skin = shown.skin, back = turned, whole = true)
+            LivingFlame(key, color, size, turn, shape = shown.shape, skin = shown.skin, whole = true)
             Row(Modifier.align(Alignment.TopEnd)) {
                 RoundButton(Icon.Refresh, tr("Au hasard"), { goods = null; wear(surprise(closet) { s, n -> store.purse.owns(s, n) }) })
                 RoundButton(Icon.Undo, tr("Tout enlever"), { goods = null; wear(Outfit(0, emptyList())) })

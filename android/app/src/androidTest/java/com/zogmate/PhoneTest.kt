@@ -3,8 +3,16 @@ package com.zogmate
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.rule.GrantPermissionRule
@@ -15,9 +23,16 @@ import androidx.test.uiautomator.Until
 import com.zogmate.app.Phase
 import com.zogmate.app.PhoneLock
 import com.zogmate.app.Show
+import com.zogmate.flame.Closet
+import com.zogmate.flame.Now
+import com.zogmate.flame.Relief
+import com.zogmate.flame.drawShot
+import com.zogmate.flame.flameForm
+import com.zogmate.model.Mood
 import com.zogmate.ui.Jukebox
 import java.io.File
 import java.nio.ByteBuffer
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -134,6 +149,16 @@ class PhoneTest {
         onMain { store.patch { put("nickname", "Testeur") } }
         assertNotNull("l'accueil", device.wait(Until.findObject(By.text("Rejoindre un serveur")), 20_000))
         picture("2-accueil")
+        // Tourner sa flamme du doigt, dans « Toi ».
+        touch("Toi")
+        val mine = device.wait(Until.findObject(By.desc("Touche ou glisse pour la faire tourner")), 10_000)
+        assertNotNull("ma flamme", mine)
+        val at = mine.visibleBounds
+        picture("10-toi")
+        device.drag(at.centerX(), at.centerY(), at.centerX() + at.width() / 3, at.centerY(), 20)
+        device.waitForIdle(3000)
+        picture("11-toi-tournee")
+        touch("Serveurs")
         val server = InstrumentationRegistry.getArguments().getString("serveur") ?: return
 
         onMain { store.connect(server) }
@@ -224,6 +249,32 @@ class PhoneTest {
         // Balayer l'app des apps récentes la ferme : le vocal s'arrête avec elle.
         context.getSystemService(android.app.ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() }
         until("départ") { store.now.phase == Phase.Off }
+    }
+
+    /** La vraie carte graphique dessine les flammes en volume, sous tous les angles. */
+    @Test
+    fun flames_in_volume() {
+        runBlocking {
+            Closet.load(context)
+            val dressed = listOf(mapOf(1 to 34), mapOf(13 to 14, 15 to 26, 14 to 12), mapOf(4 to 26, 8 to 9), mapOf(7 to 8, 3 to 9), mapOf(7 to 19, 2 to 12, 5 to 3), mapOf(7 to 4, 3 to 10, 8 to 4))
+            val sheet = Bitmap.createBitmap(5 * 400, dressed.size * 420, Bitmap.Config.ARGB_8888)
+            val turns = listOf(0.0, 0.7, Math.PI / 2, 2.4, Math.PI)
+            val spent = mutableListOf<Long>()
+            dressed.forEachIndexed { row, worn ->
+                val form = flameForm("thomas", 0x23, List(18) { worn[it] ?: 0 }, Closet.wardrobe)
+                turns.forEachIndexed { col, turn ->
+                    val began = System.nanoTime()
+                    val shot = Relief.shoot(context, form, 0x6db3a4, Mood.Calm, Now(0.0), turn, 143.0, false)
+                    spent += (System.nanoTime() - began) / 1_000_000
+                    assertNotNull("volume $worn à $turn", shot)
+                    CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(sheet.asImageBitmap()), Size(2000f, 2520f)) {
+                        translate(col * 400f, row * 420f + 20) { drawShot(shot!!, 1f) }
+                    }
+                }
+            }
+            android.util.Log.i("Zogmate", "flammes en volume : $spent ms")
+            File(context.getExternalFilesDir(null), "ecrans").apply { mkdirs() }.resolve("${Build.VERSION.SDK_INT}-volumes.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
     }
 
     /** Ce que les essais de la machine imitent : le coffre du téléphone et le lecteur de sons. */

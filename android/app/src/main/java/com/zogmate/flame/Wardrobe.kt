@@ -8,6 +8,7 @@ import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
+import kotlin.math.max
 
 /** Une forme d'accessoire. Les lettres de `flags` : voir `tools/gen-accessoires.py`. */
 class Layer(
@@ -17,7 +18,12 @@ class Layer(
     val width: Double,
     val points: List<P>,
     val life: DoubleArray?,
+    /** Comment elle tourne avec une flamme en volume : voir `TENUES` dans le générateur. */
+    val axe: DoubleArray? = null,
 )
+
+/** Une pièce d'un objet en volume : voir `SOLIDES` dans le générateur. */
+class SolidPart(val kind: String, val flags: String, val color: Int, val gloss: Double, val numbers: DoubleArray, val life: DoubleArray?)
 
 /** Le catalogue des tenues (`assets/accessoires.json`), le même que partout ailleurs. */
 class Wardrobe(text: String) {
@@ -73,6 +79,7 @@ class Wardrobe(text: String) {
                     width = l[3].jsonPrimitive.double,
                     points = l[4].numbers().let { if (it.isNotEmpty()) path = polyline(it); path },
                     life = (l.getOrNull(5) as? JsonArray)?.numbers(),
+                    axe = (l.getOrNull(6) as? JsonArray)?.numbers()?.let { it.copyOf(max(6, it.size)) },
                 )
             }
         }
@@ -104,6 +111,21 @@ class Wardrobe(text: String) {
         fun force(i: Int) = t[i].jsonPrimitive.double
         return Tint(color(0), force(1), color(2), force(3), color(4), force(5))
     }
+
+    /** Ce que `flamme.glsl` taille ou fait luire lui-même : 1 rubis, 2 glace, 3 nacre, 4 or ; 0, rien. */
+    fun gem(matter: Int): Int = (all["eclats"] as? JsonArray)?.getOrNull(matter - 1)?.jsonPrimitive?.int ?: 0
+
+    /** Le milieu d'un chapeau qui penche : son haut, le pas de ses mesures, puis chacune. */
+    fun midline(hat: Int): DoubleArray? = (all["milieux"] as? JsonArray)?.getOrNull(hat - 1)?.numbers()?.takeIf { it.isNotEmpty() }
+
+    fun solids(slot: String, n: Int): List<SolidPart> =
+        (((all["solides"] as? JsonObject)?.get(slot) as? JsonObject)?.get("$n") as? JsonArray).orEmpty().map { e ->
+            val p = e.jsonArray
+            SolidPart(
+                p[0].jsonPrimitive.content, p[1].jsonPrimitive.content, rgb(p[2].jsonPrimitive.content), p[3].jsonPrimitive.double, p[4].numbers(),
+                (p.getOrNull(5) as? JsonArray)?.numbers(),
+            )
+        }
 
     fun gesture(tool: Int): DoubleArray = list("gestes")[tool - 1].numbers()
 

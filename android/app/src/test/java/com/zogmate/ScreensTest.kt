@@ -859,6 +859,26 @@ class ScreensTest {
         org.junit.Assert.assertFalse(w.pairs("parure", 14, 13))
     }
 
+    /** Ma flamme se retourne d'un toucher, et s'ouvre en plein écran. */
+    @Test
+    fun portrait() {
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true,"shape":35,"skin":[0,34,0,10,26,0,0,0,0,0,0,0,0,14,0,12]}""")
+        rule.runOnIdle { store.party() }
+        settle()
+        tap("Toi")
+        settle()
+        picture("145-toi")
+        rule.onNodeWithContentDescription("Touche ou glisse pour la faire tourner").performClick()
+        settle()
+        picture("146-toi-de-dos")
+        rule.onNodeWithContentDescription("Agrandir ta flamme").performClick()
+        settle()
+        picture("147-plein-ecran")
+        rule.onNodeWithContentDescription("Fermer").performClick()
+        settle()
+        rule.onNodeWithText("Ta flamme").performScrollTo().assertExists()
+    }
+
     @Test
     fun stakes() {
         show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")

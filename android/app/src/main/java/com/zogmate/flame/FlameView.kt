@@ -53,12 +53,13 @@ object Closet {
 
 private fun Int.solid() = Color(0xff000000 or toLong())
 
-private fun DrawScope.paint(part: Stroke) {
+/** `points` : où elle est une fois tournée ; `seam` : un pixel, pour les joints. */
+internal fun DrawScope.paint(part: Stroke, points: List<P> = part.points, closed: Boolean = part.closed, seam: Float = 1f) {
     val tool = part.tool
     if (tool != null) {
         val sheet = Closet.sheet ?: return
         val (x, y, w, h) = tool.sheet
-        val (a, b, _, d) = part.points
+        val (a, b, _, d) = points
         val m = Matrix().apply {
             setValues(
                 floatArrayOf(
@@ -80,15 +81,16 @@ private fun DrawScope.paint(part: Stroke) {
         return
     }
     val path = Path()
-    part.points.forEachIndexed { i, p ->
+    points.forEachIndexed { i, p ->
         if (i == 0) path.moveTo(p.x.toFloat(), p.y.toFloat()) else path.lineTo(p.x.toFloat(), p.y.toFloat())
     }
-    if (part.closed) path.close()
-    val color = part.color.solid().copy(alpha = part.alpha.toFloat().coerceIn(0f, 1f))
+    if (closed) path.close()
+    val ink = part.color.solid().copy(alpha = part.alpha.toFloat().coerceIn(0f, 1f))
     if (part.width > 0) {
-        drawPath(path, color, style = Line(part.width.toFloat(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+        drawPath(path, ink, style = Line(part.width.toFloat(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     } else {
-        drawPath(path, color)
+        drawPath(path, ink)
+        if (part.seam) drawPath(path, ink, style = Line(seam, cap = StrokeCap.Round, join = StrokeJoin.Round))
     }
 }
 
@@ -193,7 +195,7 @@ fun FlameView(
 }
 
 /** Ce qui dépasse du pied de la flamme quand elle porte une cravate, un costume ou une longue barbe. */
-private fun hanging(form: Form): Float {
+internal fun hanging(form: Form): Float {
     val closet = form.closet ?: return 0f
     val low = listOf("barbe" to "barbe", "parure" to "parure", "parure" to "parure2").maxOf { (slot, place) ->
         val n = form.wears(place)

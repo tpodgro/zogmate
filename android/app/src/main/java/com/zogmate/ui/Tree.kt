@@ -396,10 +396,12 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
             else store.send("SetRole") { put("client", p.id); put("role", Role.entries[k].name) }
         }
     }
+    var large by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(p.id) { store.send("GetPresence") { put("client", p.id) } }
     Sheet(close) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            PersonFlame(s, p, 92.dp)
+            Box(Modifier.clip(Big).clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = tr("Agrandir sa flamme")) { large = true }) { PersonFlame(s, p, 92.dp) }
+            if (large) Portrait(p.identity.ifEmpty { p.nickname }, p.nickname, s.colorOf(p.identity, p.nickname), s.shapes[p.identity] ?: 0, s.skins[p.identity].orEmpty(), calm(state)) { large = false }
             Column(Modifier.padding(start = 14.dp)) {
                 Txt(p.nickname, Modifier.semantics { heading() }, Type.title, nameColor(s, p.identity, p.nickname), lines = 1)
                 val role = s.roleStyle(s.roleKey(p))

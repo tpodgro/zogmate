@@ -90,6 +90,9 @@ class Form(
     val beard: Int?,
     val closet: Wardrobe?,
 ) {
+    /** Sa peau au repos, mesurée la première fois qu'on la voit en volume. */
+    internal val hull by lazy { hullOf(this) }
+
     fun wears(slot: String) = if (closet == null) 0 else worn[slot] ?: 0
 }
 
@@ -200,7 +203,7 @@ private fun withLocks(locks: List<DoubleArray>, dips: List<P>, n: Int): Pair<Lis
 /** Un contour : un départ, puis des courbes de trois points. */
 class Curve(val from: P, val steps: List<Triple<P, P, P>>)
 
-private class Tip(
+internal class Tip(
     val x: Double, val y: Double, val a: Double, val o: Double, val r: Double,
     val s: Double, val h: Double, val tall: Double, val f: Double, val q: Double,
 )
@@ -212,14 +215,20 @@ private fun swell(form: Form, now: Now, y: Double, q: Double) = clamp(now.t) * (
     )
 
 /** La demi-largeur du corps, à gauche puis à droite de x = 200. */
-internal fun flameSides(form: Form, now: Now): Pair<Double, Double> {
+internal fun flameSides(form: Form, now: Now, solid: Boolean = false): Pair<Double, Double> {
     val g = form.wide * (1 + now.pose.sag * 0.4)
+    if (solid) return 146 * g to 146 * g
     val y = 232 + now.pose.sag * 120
     return 200 - MIDDLE + 143 * g - 3 * swell(form, now, y, 0.0) to MIDDLE - 200 + 143 * g + 3 * swell(form, now, y, 3.0)
 }
 
+/** Ce qui porte le corps : ses mèches, le haut du crâne et la largeur du moment. */
+internal class Bones(val tips: List<Tip>, val roof: Double, val wide: Double)
+
 /** Le corps, puis les flammèches qui s'en détachent quand on parle fort. */
-fun flameCurves(form: Form, now: Now): List<Curve> {
+fun flameCurves(form: Form, now: Now): List<Curve> = flameBody(form, now).first
+
+internal fun flameBody(form: Form, now: Now): Pair<List<Curve>, Bones> {
     val t = now.t
     val pose = now.pose
     val l = now.level + now.shout * 0.45
@@ -358,7 +367,8 @@ fun flameCurves(form: Form, now: Now): List<Curve> {
             ),
         )
     }
-    if (!form.mirror) return out
+    val bones = Bones(tips, roof, g)
+    if (!form.mirror) return out to bones
     fun flip(p: P) = P(398 - p.x, p.y)
-    return out.map { c -> Curve(flip(c.from), c.steps.map { Triple(flip(it.first), flip(it.second), flip(it.third)) }) }
+    return out.map { c -> Curve(flip(c.from), c.steps.map { Triple(flip(it.first), flip(it.second), flip(it.third)) }) } to bones
 }

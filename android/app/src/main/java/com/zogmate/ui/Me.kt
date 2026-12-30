@@ -78,6 +78,8 @@ import com.zogmate.core.json
 import com.zogmate.flame.Closet
 import com.zogmate.flame.FACE_NAMES
 import com.zogmate.flame.FlameView
+import com.zogmate.flame.LivingFlame
+import com.zogmate.flame.rememberTurn
 import com.zogmate.flame.SHAPE_NAMES
 import com.zogmate.flame.SLOTS
 import com.zogmate.model.Look
@@ -127,11 +129,15 @@ private fun Menu(state: State, go: (Page) -> Unit) {
     var naming by remember { mutableStateOf(false) }
     var telling by remember { mutableStateOf(false) }
     var twitching by remember { mutableStateOf(false) }
+    var large by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
         Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.clip(Big).clickable(onClickLabel = tr("Changer ta flamme")) { go(Page.Look) }.padding(8.dp)) {
-                FlameView(state.me.identity.ifEmpty { a.nickname }, myColor(a), 128.dp, shape = a.shape, skin = a.skin)
+            val me = state.me.identity.ifEmpty { a.nickname }
+            Box(Modifier.fillMaxWidth(), Alignment.Center) {
+                LivingFlame(me, myColor(a), 176.dp, rememberTurn(calm(state)), Modifier.padding(8.dp), a.shape, a.skin, whole = true)
+                RoundButton(Icon.Fullscreen, tr("Agrandir ta flamme"), { large = true }, Modifier.align(Alignment.TopEnd), back = pal.panel)
             }
+            if (large) Portrait(me, a.nickname, myColor(a), a.shape, a.skin, calm(state)) { large = false }
             Txt(a.nickname, Modifier.padding(top = 6.dp).semantics { heading() }, Type.title, readable(myColor(a), pal.light))
             Dim("#${state.me.tag}")
             Row(
