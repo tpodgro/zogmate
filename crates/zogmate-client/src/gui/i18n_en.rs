@@ -2737,7 +2737,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Code du parrain", "Sponsor code"),
     ("Code cadeau", "Gift code"),
     ("Ton avantage : {}", "Your perk: {}"),
-    ("J'ai un code", "I have a code"),
+    ("J'ai un code cadeau", "I have a gift code"),
     ("Ambassadeur", "Ambassador"),
     ("Ce que tu gagnes en parlant avec tes amis", "What you earn by talking with your friends"),
     ("Rechercher une mise à jour", "Check for updates"),

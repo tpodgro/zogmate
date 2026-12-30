@@ -1969,7 +1969,7 @@ impl App {
                 None => String::new(),
                 Some(tier) => tf!("Ton avantage : {}", tier_name(tier)),
             };
-            form::row(ui, tr("J'ai un code"), &hint, 330.0, |ui| {
+            form::row(ui, tr("J'ai un code cadeau"), &hint, 330.0, |ui| {
                 let filled = !self.sparks.gift.trim().is_empty();
                 let button = Btn::plain(tr("Valider")).enabled(filled && ready);
                 send = button.small().show(ui);
