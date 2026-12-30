@@ -350,8 +350,10 @@ function renderStrip() {
     tool('join', tr('Entrer dans le canal'), () => joinGameChannel());
     tool('close', tr('Arrêter de regarder'), unwatchGame);
   } else if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(tr('Fermer la partie pour tout le monde ?'), 'Close'));
-  if (kind === 'Poker') { tool('info', tr('Règles de la partie'), pokerRules); tool('recent', tr('Historique des mains'), () => { G.history = !G.history; renderHands(); }); }
-  tool(gameVolume() > 0 ? 'volume' : 'volumeOff', tr('Son du jeu'), (e) => openMenu(e, (m) => m.node(gameVolumeRow())));
+  // À l'étroit, le son rejoint les options : le nom du jeu garde sa place.
+  const tight = kind === 'Poker' && strip.clientWidth < 600;
+  if (kind === 'Poker') { tool('info', tr('Règles de la partie'), pokerRules); tool('recent', tr('Historique des mains'), () => { G.history = !G.history; renderHands(); }); tool('tune', tr('Options du poker'), (e) => openMenu(e, (m) => { if (tight) m.node(gameVolumeRow()); m.node(nudgeMenu()); })); }
+  if (!tight) tool(gameVolume() > 0 ? 'volume' : 'volumeOff', tr('Son du jeu'), (e) => openMenu(e, (m) => m.node(gameVolumeRow())));
   tool('minimize', tr('Revoir le lobby, la partie continue'), hideGame);
   tickGame();
 }
@@ -412,7 +414,7 @@ function tickTimer() {
   const name = timerSound(t, before, secs);
   if (name && (stageOf(t) === 'Poker' || (G.shown && !document.hidden))) playEffects(kindOf(t), [name]);
 }
-setInterval(() => { tickTimer(); if (!document.hidden) tickGame(); }, 200);
+setInterval(() => { tickTimer(); nudgeTick(); if (!document.hidden) tickGame(); }, 200);
 
 // --- La pause -------------------------------------------------------------------------------------
 // Comme dans l'application (`gui/recess.rs`) : le gérant décide, un autre joueur propose et on vote.

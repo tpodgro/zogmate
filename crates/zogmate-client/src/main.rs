@@ -106,6 +106,8 @@ mod motion;
 mod moves;
 #[path = "gui/murmur.rs"]
 mod murmur;
+#[path = "gui/nudge.rs"]
+mod nudge;
 #[path = "gui/overlay.rs"]
 mod overlay;
 #[path = "gui/pace.rs"]
@@ -2992,6 +2994,7 @@ impl eframe::App for App {
         self.calls_tick(ctx);
         self.extras_tick(ctx);
         self.timer_tick(ctx);
+        self.nudge_tick(ctx);
         if self.page == Page::Server && self.view.is_none() {
             self.page = Page::Home;
         }

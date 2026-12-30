@@ -7,8 +7,8 @@ use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{
-    App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, pace,
-    poker, profile, recess, refuge, sketch, sparks, tosses, village, wolves,
+    App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, nudge,
+    pace, poker, profile, recess, refuge, sketch, sparks, tosses, village, wolves,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -100,6 +100,7 @@ pub struct Play {
     pub(super) history: bool,
     /// La dernière seconde qu'on a entendue passer.
     ticked: u32,
+    pub(super) nudge: nudge::Nudge,
     pub(super) log: hands::Log,
     /// Le serveur connaît les recaves et le cashgame (protocole 34).
     pub(super) recent: bool,
@@ -144,7 +145,7 @@ impl Play {
     }
 
     /// Millisecondes qui restent.
-    fn remaining(&self) -> u32 {
+    pub(super) fn remaining(&self) -> u32 {
         let left = self.table.as_ref().map_or(0, |t| t.left);
         left.saturating_sub(self.age())
     }
@@ -982,7 +983,12 @@ impl App {
                 _ if paused => self.ui_recess(ui, room, &table, &seats),
                 Stage::Waiting => self.ui_waiting(ui, &table, &seats),
                 Stage::Draw(d) => self.ui_sketch(ui, d, &seats),
-                Stage::Poker(p) => self.ui_poker(ui, p, &seats, &table),
+                Stage::Poker(p) => {
+                    let shaken = room.translate(self.play.nudge.push());
+                    let inside = egui::UiBuilder::new().id_salt("poker").max_rect(shaken);
+                    self.ui_poker(&mut ui.new_child(inside), p, &seats, &table);
+                    self.ui_countdown(ui, room, &table, &seats);
+                }
                 Stage::Over(order) => self.ui_over(ui, &table, order, &seats),
                 Stage::Refuge(r) => {
                     let room = self.ui_drill(ui, room, &table, &seats);
@@ -1050,7 +1056,7 @@ impl App {
         let left = egui::Align2::LEFT_CENTER;
         let mut tools = 2.0;
         let bar = rect
-            .with_min_x(rect.right() - 382.0)
+            .with_min_x(rect.right() - 424.0)
             .shrink2(vec2(12.0, 8.0));
         let line = egui::Layout::right_to_left(egui::Align::Center);
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(line));
@@ -1059,15 +1065,21 @@ impl App {
         if icons::button_with(&mut row, icons::MINIMIZE, tip, 40.0, None, false).clicked() {
             self.play.shown = false;
         }
-        let glyph = if self.controls.effects_muted() {
-            icons::VOLUME_OFF
+        // À l'étroit, le son rejoint les options du poker : le nom du jeu garde sa place.
+        let tight = kind == Kind::Poker && rect.width() < 600.0;
+        if tight {
+            tools -= 1.0;
         } else {
-            icons::VOLUME
-        };
-        let r = icons::button_with(&mut row, glyph, tr("Son du jeu"), 40.0, None, false);
-        egui::Popup::menu(&r)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| self.ui_loudness(ui));
+            let glyph = if self.controls.effects_muted() {
+                icons::VOLUME_OFF
+            } else {
+                icons::VOLUME
+            };
+            let r = icons::button_with(&mut row, glyph, tr("Son du jeu"), 40.0, None, false);
+            egui::Popup::menu(&r)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| self.ui_loudness(ui));
+        }
         if self.play.far {
             tools += 2.0;
             let tip = tr("Arrêter de regarder");
@@ -1150,7 +1162,17 @@ impl App {
             }
         }
         if kind == Kind::Poker {
-            tools += 2.0;
+            tools += 3.0;
+            let tip = tr("Options du poker");
+            let r = icons::button_with(&mut row, icons::TUNE, tip, 40.0, None, false);
+            egui::Popup::menu(&r)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    if tight {
+                        self.ui_loudness(ui);
+                    }
+                    self.ui_nudge(ui);
+                });
             let tip = tr("Historique des mains");
             let on = self.play.history;
             if icons::button_with(&mut row, icons::RECENT, tip, 40.0, None, on).clicked() {
