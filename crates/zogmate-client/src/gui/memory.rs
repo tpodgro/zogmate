@@ -145,6 +145,9 @@ mod tests {
 
     #[test]
     fn measures_this_program() {
-        assert!(cfg!(target_os = "macos") || measure() > 0);
+        // Au moins 8 Mo : lancé seul, ce test en réserve moins d'un.
+        let kept = std::hint::black_box(vec![1u8; 8 << 20]);
+        assert!(cfg!(target_os = "macos") || measure() >= 8);
+        drop(kept);
     }
 }
