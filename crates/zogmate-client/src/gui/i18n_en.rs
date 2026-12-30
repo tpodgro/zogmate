@@ -4,6 +4,15 @@
 
 #[rustfmt::skip]
 pub static EN: &[(&str, &str)] = &[
+    ("Économie", "Resource saver"),
+    ("Ménager ta connexion et ton ordinateur", "Go easy on your connection and your computer"),
+    ("Économiser le réseau", "Save network"),
+    ("Voix à 24 kbit/s, partage d'écran en 720p et 15 images par seconde, fichiers envoyés doucement. Les images du tchat s'affichent d'un clic, et les mises à jour ne se téléchargent que si tu le demandes", "Voice at 24 kbit/s, screen share at 720p and 15 frames per second, files sent slowly. Chat pictures show on click, and updates only download when you ask"),
+    ("Économiser le processeur", "Save processor"),
+    ("Animations réduites, 30 images par seconde au plus, flammes sans 3D", "Fewer animations, 30 frames per second at most, no 3D flames"),
+    ("Économiser la mémoire", "Save memory"),
+    ("Décor du lobby et images du tchat moins détaillés, flammes sans 3D", "Less detailed lobby scene and chat pictures, no 3D flames"),
+    ("Tes autres réglages ne changent pas : ils reviennent dès que tu coupes l'économie. Un partage d'écran déjà lancé garde sa qualité.", "Your other settings don't change: they come back as soon as you turn this off. A screen share already running keeps its quality."),
     ("Indique l'adresse du serveur.", "Enter the server address."),
     ("Choisis un pseudo.", "Choose a nickname."),
     ("Nouveau serveur : son identité a été enregistrée.", "New server: its identity has been saved."),

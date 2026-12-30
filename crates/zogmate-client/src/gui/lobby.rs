@@ -1630,7 +1630,7 @@ impl App {
         let wanted = self.lobby.screen.get_or_insert(goal);
         // Mon coin suit la souris ; chez les autres, l'écran le rejoint.
         let dragging = pulling && ctx.input(|i| i.pointer.any_down());
-        if self.settings.calm || dragging {
+        if self.settings.still() || dragging {
             *wanted = goal;
         } else if (goal - *wanted).abs() > 0.0005 {
             ease(wanted, goal, 12.0, tick);
@@ -1641,12 +1641,15 @@ impl App {
         let size = egui::lerp(wanted.min(0.5)..=wanted, grow);
         let ratio = shape.map_or(16.0 / 9.0, |(ratio, _)| ratio);
         let full = (area.width() - 48.0).min((high - head).max(110.0) * ratio);
-        let calm = self.settings.calm;
+        let calm = self.settings.still();
         let pixel = 1.0 / ctx.pixels_per_point();
         let lobby = &mut self.lobby;
         let turning = lobby.turn(&ctx, area, &scenery, calm, dragging);
         let view = View::cover(area, foot, grow, lobby.look, plan);
-        let useful = (view.width / pixel / 160.0).ceil() as u32 * 160;
+        let mut useful = (view.width / pixel / 160.0).ceil() as u32 * 160;
+        if self.settings.saver.memory {
+            useful = useful.min(1280);
+        }
         lobby.prepare(
             &ctx,
             Want {
@@ -1890,7 +1893,7 @@ impl App {
             depth(a).total_cmp(&depth(b))
         });
         let solids = lobby.solids.clone();
-        let solid = self.settings.solid_flames && !solids.broken();
+        let solid = self.settings.solid() && !solids.broken();
         let own_fire = solid.then_some((&painter, &solids));
         let mut fire_done = false;
         let mut names: Vec<(ClientId, Pos2, f32)> = Vec::new();

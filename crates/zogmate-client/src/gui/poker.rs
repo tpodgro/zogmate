@@ -329,7 +329,7 @@ impl App {
             seed: c.seat as u32 * 977 + 13,
         };
         let foot = c.flame + vec2(0.0, c.r * FOOT) + self.play.tosses.jolt(seats, c.seat) * c.r;
-        let solid = self.settings.solid_flames;
+        let solid = self.settings.solid();
         self.lobby.sit(p, &who, foot, c.r / 0.42, solid);
     }
 
@@ -542,7 +542,7 @@ impl App {
                 seed: 5,
             };
             let foot = at + vec2(0.0, r * FOOT) + self.play.tosses.jolt(seats, i) * r;
-            let solid = self.settings.solid_flames;
+            let solid = self.settings.solid();
             self.lobby.sit(p, &who, foot, r / 0.42, solid);
         }
         // Mes jetons, et ce que valent mes cartes.

@@ -973,6 +973,7 @@ impl App {
             o.input_options.max_click_dist = 10.0;
         });
         let settings = Settings::load();
+        settings.saver.apply();
         i18n::set(&settings.language);
         theme::apply(ctx, &settings.theme);
         let mut settings = settings;
@@ -2567,7 +2568,7 @@ impl App {
                 self.ensure_image(f);
             }
         }
-        if self.settings.auto_download_images {
+        if self.settings.shows_images() {
             for f in new_files {
                 if f.is_image() && f.size <= AUTO_IMAGE_MAX {
                     self.ensure_image(&f);
@@ -2928,7 +2929,7 @@ impl eframe::App for App {
         if self.update_at_start(ctx) {
             return;
         }
-        motion::set_calm(ctx, self.settings.calm);
+        motion::set_calm(ctx, self.settings.still());
         tools::tidy(ctx);
         self.offer_calibration();
         // Le calibrage passe avant un lien d'invitation : on arrive bien réglé.

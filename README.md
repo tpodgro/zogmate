@@ -135,6 +135,10 @@ complémentaires* puis *Exécuter quand même*.
   est là, sauf s'il répond.
 - **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un stream).
+- **Économie de ressources** : dans Réglages, « Économie », trois interrupteurs au
+  choix. Le réseau (voix à 24 kbit/s, partages plus légers, fichiers envoyés
+  doucement), le processeur (moins d'animations) et la mémoire (décor moins
+  détaillé). Tes autres réglages reviennent dès que tu les coupes.
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
   l'application revient toute seule dans le canal où tu étais.
 - **Casque débranché** : rebranche-le ou rallume-le, le son et le micro

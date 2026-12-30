@@ -227,7 +227,7 @@ impl App {
     }
 
     fn tour_step(&mut self, ctx: &egui::Context) {
-        let calm = self.settings.calm;
+        let calm = self.settings.still();
         let Some(tour) = &mut self.tour else { return };
         let all = steps(tour.owner);
         let last = tour.step + 1 == all.len();

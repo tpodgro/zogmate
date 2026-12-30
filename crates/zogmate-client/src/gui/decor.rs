@@ -240,8 +240,7 @@ impl App {
             fire: foot + vec2(0.0, size * 2.0),
             seed: i as u32 * 977 + 13,
         };
-        self.lobby
-            .sit(p, &who, foot, size, self.settings.solid_flames);
+        self.lobby.sit(p, &who, foot, size, self.settings.solid());
     }
 
     /// Le podium, ses trois gagnants et leurs noms. `lines` : ce qui s'écrit sous

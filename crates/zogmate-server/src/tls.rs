@@ -134,9 +134,19 @@ pub fn server_config(
         .max_concurrent_bidi_streams(8u32.into())
         .max_concurrent_uni_streams(0u32.into())
         .datagram_receive_buffer_size(Some(64 * 1024))
-        .datagram_send_buffer_size(64 * 1024);
+        .datagram_send_buffer_size(64 * 1024)
+        .ack_frequency_config(Some(fewer_acks()));
     cfg.transport_config(Arc::new(transport));
     Ok(cfg)
+}
+
+/// Combien d'accusés de réception l'autre côté doit renvoyer : un pour dix paquets
+/// au lieu d'un pour deux, et sans attendre plus de 25 ms. Regarder un partage
+/// d'écran coûte ainsi bien moins d'envoi, ce qui manque le plus sur l'ADSL.
+pub fn fewer_acks() -> quinn::AckFrequencyConfig {
+    let mut config = quinn::AckFrequencyConfig::default();
+    config.ack_eliciting_threshold(10u32.into());
+    config
 }
 
 /// Identité (empreinte du certificat) du client connecté.

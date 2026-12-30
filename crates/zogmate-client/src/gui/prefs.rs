@@ -31,6 +31,7 @@ pub const REPORT: usize = 11;
 pub const SPARKS: usize = 12;
 pub const FEEDBACK: usize = 13;
 pub const DEVELOPER: usize = 14;
+pub const SAVER: usize = 15;
 
 fn sections() -> Vec<Section<'static>> {
     let page = |id, icon, label, hint| Page {
@@ -119,6 +120,12 @@ fn sections() -> Vec<Section<'static>> {
                     icons::DOWNLOAD,
                     tr("Mises à jour"),
                     tr("Garder Zogmate à jour"),
+                ),
+                page(
+                    SAVER,
+                    icons::LEAF,
+                    tr("Économie"),
+                    tr("Ménager ta connexion et ton ordinateur"),
                 ),
                 page(
                     DEVELOPER,
@@ -215,6 +222,7 @@ impl App {
             self.controls.sample(sound);
         }
         if changed.any {
+            self.settings.saver.apply();
             self.controls.set_sfx_volume(if self.settings.sounds {
                 self.settings.sound_volume
             } else {
@@ -370,6 +378,7 @@ impl App {
             KEYS => self.ui_keys(ui),
             REPORT => self.ui_report(ui),
             DEVELOPER => self.developer_page(ui, changed),
+            SAVER => self.saver_page(ui, changed),
             FEEDBACK => self.ui_feedback(ui),
             SPARKS => self.ui_sparks(ui),
             UPDATES => {
@@ -983,6 +992,38 @@ impl App {
             });
         });
         form::note(ui, tr("La recherche de GIF passe par GIPHY."));
+    }
+
+    fn saver_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+        let s = &mut self.settings.saver;
+        form::group(ui, "", |ui| {
+            changed.any |= form::toggle(
+                ui,
+                &mut s.network,
+                tr("Économiser le réseau"),
+                tr(
+                    "Voix à 24 kbit/s, partage d'écran en 720p et 15 images par seconde, fichiers envoyés doucement. Les images du tchat s'affichent d'un clic, et les mises à jour ne se téléchargent que si tu le demandes",
+                ),
+            );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.cpu,
+                tr("Économiser le processeur"),
+                tr("Animations réduites, 30 images par seconde au plus, flammes sans 3D"),
+            );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.memory,
+                tr("Économiser la mémoire"),
+                tr("Décor du lobby et images du tchat moins détaillés, flammes sans 3D"),
+            );
+        });
+        form::note(
+            ui,
+            tr(
+                "Tes autres réglages ne changent pas : ils reviennent dès que tu coupes l'économie. Un partage d'écran déjà lancé garde sa qualité.",
+            ),
+        );
     }
 
     fn developer_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
