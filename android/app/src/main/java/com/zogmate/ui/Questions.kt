@@ -71,6 +71,19 @@ fun Questions(state: State) {
                 Button(tr("Rejoindre"), { close(); hands.join(q.address) }, main = true)
             }
         }
+        // Un lien peut venir de n'importe qui : rien ne change sans un oui.
+        is Ask.Link -> Sheet(close) {
+            val mine = state.account.nickname
+            SheetTitle(
+                tr("Ouvrir ton compte sur ce téléphone ?"),
+                if (mine.isBlank()) tr("Accepte seulement si tu viens toi-même d'afficher ce QR code sur ton autre appareil.")
+                else tr("Il remplacera le compte « {} » de ce téléphone. Accepte seulement si tu viens toi-même d'afficher ce QR code sur ton autre appareil.", mine),
+            )
+            Actions {
+                Button(tr("Annuler"), close)
+                Button(tr("Ouvrir ce compte"), { close(); store.link(q.code) }, main = true)
+            }
+        }
         is Ask.Release -> Sheet(close) {
             SheetTitle(tr("Zogmate {} est là", q.version), tr("Télécharge la nouvelle version, puis ouvre-la pour l'installer."))
             Actions {

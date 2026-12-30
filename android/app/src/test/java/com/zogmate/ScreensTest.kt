@@ -215,6 +215,48 @@ class ScreensTest {
         assertEquals("D93Q5C27G1Q3MJDC251T", engine.asked.toList().last { it.first == "claim" }.second.jsonObject["code"].text())
     }
 
+    /** Sur un téléphone avec appareil photo : scanner d'abord, taper reste possible. */
+    @Test
+    fun scanner() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.Shadows.shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY, true)
+        show(account = """{"language":"fr"}""")
+        tap("J'ai déjà Zogmate sur mon PC")
+        settle()
+        rule.onNodeWithText("Scanner le QR code").assertExists()
+        picture("148-reprendre")
+        rule.onNodeWithContentDescription("Code de ton PC").performTextInput("https://zogmate.com/appareil/#D93Q5-C27G1-Q3MJD-C251T")
+        settle()
+        assertEquals("D93Q5C27G1Q3MJDC251T", engine.asked.toList().last { it.first == "claim" }.second.jsonObject["code"].text())
+    }
+
+    /** Le QR code affiché par ce téléphone se relit tel quel, et un lien ne change rien sans mon accord. */
+    @Test
+    fun scan() {
+        val code = "D93Q5C27G1Q3MJDC251T"
+        assertEquals(code, com.zogmate.ui.deviceCode("https://zogmate.com/appareil/#D93Q5-C27G1-Q3MJD-C251T"))
+        assertEquals(code, com.zogmate.ui.deviceCode("zogmate://appareil/D93Q5-C27G1-Q3MJD-C251T"))
+        for (no in listOf("https://zogmate.com.pirate.fr/appareil/#D93Q5-C27G1-Q3MJD-C251T", "zogmate://Les-Copains#K7QF2M9XTB", "https://zogmate.com/appareil/#D93Q5")) assertEquals(null, com.zogmate.ui.deviceCode(no))
+        show()
+        tap("Toi")
+        rule.onAllNodesWithText("Mes appareils").onLast().performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("Afficher un code").performScrollTo().performClick()
+        settle()
+        picture("146-qr")
+        val image = android.graphics.BitmapFactory.decodeFile("build/ecrans/146-qr.png")
+        val pixels = IntArray(image.width * image.height).also { image.getPixels(it, 0, image.width, 0, 0, image.width, image.height) }
+        val read = com.zogmate.ui.readQr(com.google.zxing.RGBLuminanceSource(image.width, image.height, pixels))
+        assertEquals("https://zogmate.com/appareil/#D93Q5-C27G1-Q3MJD-C251T", read)
+        rule.runOnIdle { store.ask(com.zogmate.app.Ask.Link(code)) }
+        settle()
+        picture("147-lien")
+        assertEquals(0, engine.asked.toList().count { it.first == "claim" })
+        tap("Ouvrir ce compte")
+        settle()
+        assertEquals(code, engine.asked.toList().last { it.first == "claim" }.second.jsonObject["code"].text())
+    }
+
     private fun table(kind: String, setup: String, stage: String, seats: Int, left: Long = 48_000, total: Long = 80_000, robots: Int = 0, scores: Boolean = false): String {
         val ids = listOf(FakeEngine.ME) + (1..11).map(::id)
         val names = PEOPLE.map { it.first } + listOf("Nora", "Hugo", "Sacha", "Lou", "Max", "Inès")

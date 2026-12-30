@@ -181,6 +181,10 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra("chat")?.let { store.openChat(it) }
         val link = intent.data?.toString()
         if (intent.action == Intent.ACTION_VIEW && link != null) lifecycleScope.launch {
+            com.zogmate.ui.deviceCode(link)?.let { code ->
+                store.whenReady { store.ask(com.zogmate.app.Ask.Link(code)) }
+                return@launch
+            }
             val message = Regex("/m/[^-/]+-(\\d+)").find(link)?.groupValues?.get(1)?.toLongOrNull()
             val address = addressIn(link)
             store.whenReady {

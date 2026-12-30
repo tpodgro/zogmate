@@ -104,9 +104,16 @@ fun LinkSheet(close: () -> Unit) {
     Sheet(close) {
         SheetTitle(
             tr("Reprendre ton compte"),
-            tr("Sur ton PC, ouvre Réglages, « Mes appareils », puis « Ajouter un appareil ». Tape ici le code affiché."),
+            tr("Sur ton autre appareil, ouvre Réglages, « Mes appareils », puis « Ajouter un appareil »."),
         )
-        CodeField(code, { next ->
+        var scanning by rememberSaveable { mutableStateOf(false) }
+        if (canScan()) {
+            Button(tr("Scanner le QR code"), { scanning = true }, Modifier.fillMaxWidth(), icon = Icon.Camera, main = true, enabled = !busy)
+            Dim(tr("Ou tape le code affiché :"), Modifier.padding(start = 6.dp, top = 16.dp, bottom = 8.dp))
+        }
+        if (scanning) Scanner({ scanning = false }) { read -> scanning = false; code = read; go() }
+        // Avec un appareil photo, le clavier attend qu'on touche les cases : il cacherait le bouton.
+        CodeField(code, !canScan(), { next ->
             val full = next.length == CODE_LENGTH && next != code
             code = next
             // Le dernier caractère suffit : rien à valider.
@@ -114,7 +121,7 @@ fun LinkSheet(close: () -> Unit) {
         }, ::go)
         Actions {
             Button(tr("Annuler"), close)
-            Button(if (busy) tr("Un instant…") else tr("Reprendre"), ::go, main = true, enabled = code.length == CODE_LENGTH && !busy)
+            Button(if (busy) tr("Un instant…") else tr("Reprendre"), ::go, main = !canScan(), enabled = code.length == CODE_LENGTH && !busy)
         }
     }
 }

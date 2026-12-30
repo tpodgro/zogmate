@@ -43,14 +43,14 @@ fun codeIn(text: String): String = text.uppercase().filter { it in 'A'..'Z' || i
 
 /** Un code en quatre cases : on tape d'une traite, chaque case pleine passe à la suivante. */
 @Composable
-fun CodeField(code: String, change: (String) -> Unit, done: () -> Unit) {
-    val focus = remember { FocusRequester() }
+fun CodeField(code: String, focus: Boolean, change: (String) -> Unit, done: () -> Unit) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (focus) runCatching { first.requestFocus() } }
     var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val label = tr("Code de ton PC")
     BasicTextField(
-        TextFieldValue(code, TextRange(code.length)), { change(codeIn(it.text)) },
-        Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label },
+        TextFieldValue(code, TextRange(code.length)), { change(codeIn(it.text.substringAfterLast('#').substringAfterLast('/'))) },
+        Modifier.fillMaxWidth().focusRequester(first).onFocusChanged { focused = it.isFocused }.semantics { contentDescription = label },
         singleLine = true, textStyle = Type.body,
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Characters, autoCorrectEnabled = false, keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { done() }),

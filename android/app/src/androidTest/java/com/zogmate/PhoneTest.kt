@@ -3,6 +3,7 @@ package com.zogmate
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -93,13 +94,41 @@ class PhoneTest {
         device.takeScreenshot(File(dir, "${Build.VERSION.SDK_INT}-$name.png"))
     }
 
+    private fun touch(text: String) {
+        val button = device.wait(Until.findObject(By.text(text)), 20_000)
+        assertNotNull(text, button)
+        button.click()
+    }
+
+    /** L'appareil photo s'ouvre pour scanner, et le lien d'un QR code demande avant de changer le compte. */
+    private fun scan() {
+        if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            touch("J'ai déjà Zogmate sur mon PC")
+            touch("Scanner le QR code")
+            val aim = By.text("Vise le QR code affiché sur ton autre appareil.")
+            assertNotNull("le scan", device.wait(Until.findObject(aim), 20_000))
+            Thread.sleep(3000)
+            picture("1-scan")
+            assertNotNull("l'appareil photo reste ouvert", device.findObject(aim))
+            press("Fermer")
+            touch("Annuler")
+        }
+        val link = Intent(Intent.ACTION_VIEW, Uri.parse("zogmate://appareil/D93Q5-C27G1-Q3MJD-C251T"))
+        context.startActivity(link.setPackage(context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        assertNotNull("la confirmation", device.wait(Until.findObject(By.text("Ouvrir ce compte")), 20_000))
+        touch("Annuler")
+        until("la confirmation se ferme") { store.now.ask == null }
+    }
+
     @Test
     fun a_whole_evening() {
         context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         until("démarrage", 60) { store.now.ready }
         assertNotNull(device.wait(Until.findObject(By.pkg(context.packageName)), 20_000))
         picture("1-bienvenue")
-        onMain { store.patch { put("nickname", "Testeur"); put("language", "fr") } }
+        onMain { store.patch { put("language", "fr") } }
+        scan()
+        onMain { store.patch { put("nickname", "Testeur") } }
         assertNotNull("l'accueil", device.wait(Until.findObject(By.text("Rejoindre un serveur")), 20_000))
         picture("2-accueil")
         val server = InstrumentationRegistry.getArguments().getString("serveur") ?: return

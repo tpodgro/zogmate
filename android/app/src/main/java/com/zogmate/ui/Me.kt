@@ -451,8 +451,9 @@ private fun Devices(state: State) {
         val c = code
         if (c != null) {
             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Txt(c, style = Type.title, color = pal.strong)
-                Dim(tr("Sur l'autre appareil, choisis « J'ai déjà Zogmate » et tape ce code. Ne le donne à personne d'autre : il ouvre ton compte."), Modifier.padding(vertical = 10.dp), align = androidx.compose.ui.text.style.TextAlign.Center)
+                QrCode(deviceLink(c), 208.dp, tr("QR code pour ajouter un appareil"))
+                Txt(c, Modifier.padding(top = 14.dp), Type.head, pal.strong, align = androidx.compose.ui.text.style.TextAlign.Center)
+                Dim(tr("Avec un téléphone, scanne ce QR code. Sur un PC, choisis « J'ai déjà Zogmate » et tape le code. Ne le donne à personne d'autre : il ouvre ton compte."), Modifier.padding(vertical = 10.dp), align = androidx.compose.ui.text.style.TextAlign.Center)
                 Button(tr("Annuler ce code"), { store.withdraw(c); code = null })
             }
         } else Item(if (busy) tr("Un instant…") else tr("Afficher un code"), sub = tr("Pour ouvrir ton compte sur un autre appareil"), icon = Icon.Key, enabled = !busy, onClick = {
@@ -563,7 +564,7 @@ private fun About(state: State) {
     Section("") {
         Item(tr("Chercher une mise à jour"), icon = Icon.Update, onClick = { scope.launch { store.checkUpdate(told = true) } })
         Item(tr("Site de Zogmate"), icon = Icon.Global, onClick = { hands.link("https://zogmate.com/") })
-        Item(tr("Code source"), sub = "AGPL-3.0", icon = Icon.Code, onClick = { hands.link("https://github.com/tpodgro/zogmate") })
+        Item(tr("Code source"), sub = "PolyForm Strict 1.0.0", icon = Icon.Code, onClick = { hands.link("https://github.com/tpodgro/zogmate") })
         Item(tr("Vie privée"), sub = tr("Pas de compte, pas de publicité, rien de vendu."), icon = Icon.Shield, onClick = { hands.link("https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md") })
     }
 }

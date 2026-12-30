@@ -342,6 +342,9 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         return installed(doc)
     }
 
+    /** Ouvre ici le compte d'un autre appareil. */
+    fun link(code: String) = scope.launch { if (claim(code)) toast(tr("C'est fait : tes amis et tes serveurs sont là.")) }
+
     suspend fun import(path: String, password: String): Boolean {
         val doc = ask("import") { put("path", path); put("password", password) } ?: return false
         return installed(doc)

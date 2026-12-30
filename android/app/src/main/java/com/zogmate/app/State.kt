@@ -148,6 +148,8 @@ sealed interface Ask {
     /** Ce serveur n'est plus celui que je connaissais. */
     data class Changed(val address: String) : Ask
     data class Join(val address: String, val name: String) : Ask
+    /** Un lien demande d'ouvrir ici le compte d'un autre appareil. */
+    data class Link(val code: String) : Ask
     data class Release(val version: String, val url: String) : Ask
 }
 
