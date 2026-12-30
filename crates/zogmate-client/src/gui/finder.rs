@@ -148,6 +148,7 @@ pub const SPOTS: &[Spot] = &[
     at(KEYS, "Donner une touche à quelqu'un", "chuchoter raccourci whisper shortcut"),
     at(UPDATES, "Me prévenir quand une nouvelle version est disponible", "mise à jour update"),
     at(UPDATES, "L'installer automatiquement", "mise à jour update"),
+    at(UPDATES, "Limiter la vitesse de téléchargement", "frein vitesse ping lent mise à jour update speed slow"),
     at(UPDATES, "Installer les mises à jour dès qu'elles arrivent", "automatique update store"),
     at(UPDATES, "Vérifier maintenant", "mise à jour version update"),
 ];

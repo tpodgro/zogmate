@@ -1510,6 +1510,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Il s'installera dès que tu auras terminé.", "It will install as soon as you're done."),
     ("Installer les mises à jour dès qu'elles arrivent", "Install updates as soon as they arrive"),
     ("L'installer automatiquement", "Install it automatically"),
+    ("Limiter la vitesse de téléchargement", "Limit the download speed"),
+    ("Pour garder un bon ping sur une petite connexion. Un clic sur « Vérifier maintenant » va toujours à pleine vitesse.", "Keeps your ping steady on a small connection. \u{201c}Check now\u{201d} always runs at full speed."),
     ("La pièce est bruyante : un casque avec micro aiderait.", "The room is noisy: a headset with a microphone would help."),
     ("Maintenant", "Now"),
     ("Même quand Zogmate est ouvert, après un avertissement", "Even while Zogmate is open, after a warning"),

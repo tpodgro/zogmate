@@ -298,6 +298,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// L'installer aussi, sans rien demander.
     pub auto_update: bool,
+    /// Les télécharger lentement, pour laisser la connexion au reste.
+    pub limit_updates: bool,
     /// Version que cet appareil a déjà tenté d'installer tout seul.
     pub update_tried: String,
     /// On a déjà dit que la croix range Zogmate près de l'horloge.
@@ -508,6 +510,7 @@ impl Default for Settings {
             sync_devices: false,
             check_updates: true,
             auto_update: true,
+            limit_updates: false,
             update_tried: String::new(),
             tray_told: false,
             account_updated: 0,
@@ -789,6 +792,7 @@ impl Settings {
         s.folded = d.folded;
         s.language = d.language;
         s.saver = d.saver;
+        s.limit_updates = d.limit_updates;
         s.servers.retain(|b| !b.hosted);
         // « Vu pour la dernière fois » change sans cesse : chaque appareil
         // garde le sien.
@@ -843,6 +847,7 @@ impl Settings {
         r.media_volume = self.media_volume;
         r.language = self.language.clone();
         r.saver = self.saver;
+        r.limit_updates = self.limit_updates;
         r.sync_devices = self.sync_devices;
         r.account_updated = self.account_updated;
         r.update_tried = self.update_tried.clone();

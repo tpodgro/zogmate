@@ -471,7 +471,8 @@ complémentaires* puis *Exécuter quand même*.
   vont ou s'éteignent tout seuls. La liste se vide quand tu fermes Zogmate.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
-  désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour
+  désactivable). Le téléchargement va à pleine vitesse ; sur une petite connexion, « Limiter la
+  vitesse de téléchargement » protège le ping. S'il est déjà ouvert, il prévient, laisse quelques secondes pour
   repousser, puis se met à jour et se relance. La version du Microsoft Store
   fait pareil, par le Store. Si Windows refuse de le faire tout seul (mises à jour
   automatiques coupées dans le Store, connexion limitée), un bandeau propose
