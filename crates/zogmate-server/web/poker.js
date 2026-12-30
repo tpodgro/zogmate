@@ -513,14 +513,17 @@ function nudgeTick() {
 // Les secondes qui me restent, à gauche de ma flamme, ou au-dessus quand c'est étroit.
 function paintNudge(g, H) {
   const left = nudgeLeft(), me = parlor.mine; if (!left || !me || !nudgeOptions().count) return;
-  const secs = Math.ceil(left / 1000), r = clamp(H * 0.07, 36, 56), ring = me.r * 1.28 + 14 + r, beat = (secs * 1000 - left) / 350;
+  const secs = Math.ceil(left / 1000), r = clamp(H * 0.06, 32, 46), ring = me.r * 1.28 + 14 + r, beat = (secs * 1000 - left) / 350;
   let [x, y] = me.flame; x -= ring;
   if (x - r < 8) { x = Math.max(r + 8, me.flame[0]); y = me.flame[1] - ring; }
-  const wide = r * (still() || beat >= 1 ? 1 : 1 + 0.14 * Math.sin(beat * Math.PI));
-  const disc = (size, ink) => { g.fillStyle = ink; g.beginPath(); g.arc(x, y, size, 0, Math.PI * 2); g.fill(); };
-  disc(wide + 5, 'rgb(0 0 0 / .59)'); disc(wide + 1.5, '#fff'); disc(wide - 1.5, '#d9263a');
-  g.font = `800 ${r * 1.15}px Rubik, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillStyle = '#fff'; g.fillText(secs, x, y + r * 0.05); g.textAlign = 'left';
+  // Une plaque sombre et de l'or, comme les noms et les jetons. Le bord se vide avec le temps, et
+  // rougeoie à la fin.
+  const size = r * 1.05 * (still() || beat >= 1 ? 1 : 1 + 0.07 * Math.sin(beat * Math.PI)), ink = secs <= 3 ? '#ff502b' : GOLD;
+  const edge = (k, alpha) => { g.globalAlpha = alpha; g.beginPath(); g.arc(x, y, r - 4, -Math.PI / 2, Math.PI * (2 * k - 0.5)); g.stroke(); g.globalAlpha = 1; };
+  g.fillStyle = 'rgb(23 16 18 / .9)'; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = ink; g.lineWidth = 3; edge(1, 0.18); edge(left / nudgeFrom(G.table.total), 1);
+  g.font = `800 ${size}px Rubik, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = ink; g.fillText(secs, x, y + r * 0.05); g.textAlign = 'left';
 }
 function nudgeMenu() {
   const box = el('div', 'nudge-menu'), set = (change) => { S.settings.pokerNudge = { ...nudgeOptions(), ...change }; store.set('settings', S.settings); };

@@ -5,8 +5,8 @@
 use super::alerts::Go;
 use super::games::Seats;
 use super::i18n::tr;
-use super::{App, extras, form, motion, theme};
-use eframe::egui::{self, Color32, Rect, Stroke, Vec2, pos2, vec2};
+use super::{App, extras, form, games, motion, poker, theme};
+use eframe::egui::{self, Rect, Stroke, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use zogmate_proto::games::{Stage, Table};
@@ -15,6 +15,9 @@ use zogmate_proto::games::{Stage, Table};
 const SETTLE: Duration = Duration::from_millis(300);
 /// Restée réduite plus longtemps, elle ne tremblera pas.
 const GIVE_UP: Duration = Duration::from_secs(2);
+
+/// Les dernières secondes, où le décompte change de couleur.
+const HOT: u32 = 3;
 
 /// Ce que je veux quand il ne me reste plus que `seconds` secondes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -131,7 +134,7 @@ impl App {
             return;
         };
         let secs = left.div_ceil(1000);
-        let r = (room.height() * 0.07).clamp(36.0, 56.0);
+        let r = (room.height() * 0.06).clamp(32.0, 46.0);
         // À gauche de ma flamme et de son cercle, ou au-dessus quand c'est étroit.
         let ring = me.r * 1.28 + 14.0 + r;
         let mut at = me.center - vec2(ring, 0.0);
@@ -139,14 +142,22 @@ impl App {
             at = pos2(me.center.x.max(room.left() + r + 8.0), me.center.y - ring);
         }
         let beat = motion::changed(ui.ctx(), ui.id().with("décompte"), secs, 0.35);
-        let grown = motion::pop(beat, 0.14);
+        let size = r * 1.05 * motion::pop(beat, 0.07);
         let p = ui.painter().with_clip_rect(room);
-        p.circle_filled(at, r * grown + 5.0, Color32::from_black_alpha(150));
-        p.circle_filled(at, r * grown, Color32::from_rgb(0xd9, 0x26, 0x3a));
-        p.circle_stroke(at, r * grown, Stroke::new(3.0_f32, Color32::WHITE));
+        // Une plaque sombre et de l'or, comme les noms et les jetons. Le bord se vide avec
+        // le temps, et rougeoie à la fin.
+        let ink = if secs <= HOT {
+            theme::ORANGE
+        } else {
+            theme::HEART
+        };
+        p.circle_filled(at, r, poker::PLATE.gamma_multiply(0.9));
+        let edge = r - 4.0;
+        p.circle_stroke(at, edge, Stroke::new(3.0_f32, ink.gamma_multiply(0.18)));
+        let k = left as f32 / options.from(t.total) as f32;
+        games::arc(&p, at, edge, k, Stroke::new(3.0_f32, ink));
         let middle = egui::Align2::CENTER_CENTER;
-        let font = theme::title_font(r * 1.15);
-        p.text(at, middle, secs, font, Color32::WHITE);
+        p.text(at, middle, secs, theme::title_font(size), ink);
     }
 
     /// Les options, sous le bouton du bandeau.
