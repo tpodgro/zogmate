@@ -34,7 +34,7 @@ def sound(where, key):
     return keep
 
 
-# --- Zogmate : du bois chaud, un peu de feu, et le geste de chaque action ------------------
+# --- Zogmate : à chaque action, un bruit qu'on reconnaît sans l'avoir appris ------------------
 ours = lambda key: sound("zogmate", key)
 KALIMBA = [(1, 1, 1), (2.0, 0.16, 0.6), (5.4, 0.14, 0.18), (8.9, 0.05, 0.1)]
 def bar(note, long=0.5, hold=0.16):
@@ -53,37 +53,60 @@ def crackle(secs, count):
     """Quelques braises."""
     return mix(secs, *[(m.rng.uniform(0, secs * 0.8), m.rng.uniform(0.2, 1), struck(0.03, m.rng.uniform(1500, 4200), WOOD, 0.004)) for _ in range(count)])
 
+def vowel(secs, a, b, formants, breath=0.02):
+    """Une voix, de la note `a` à la note `b` (Hz) : la gorge, puis la bouche."""
+    n = int(secs * RATE)
+    phase = np.cumsum(np.linspace(a, b, n) * (1 + 0.012 * np.sin(TAU * 6 * clock(secs)[:n]))) / RATE % 1
+    x = 1 - 2 * phase + breath * hiss(secs, 200, 6000)
+    return sum(g * filtered(x, f * 0.86, f * 1.16, 3) for f, g in formants)
+def whistle(secs, a, b, curve=1.0):
+    """Quelqu'un siffle : presque pur, avec du souffle."""
+    n = int(secs * RATE)
+    f = a * (b / a) ** (np.linspace(0, 1, n) ** curve) * (1 + 0.006 * np.sin(TAU * 7 * clock(secs)[:n]))
+    air = filtered(hiss(secs, 800, 5000), min(a, b) * 0.8, max(a, b) * 1.3)
+    return (np.sin(TAU * np.cumsum(f) / RATE) + 0.10 * air) * np.minimum(1, np.linspace(0, 1, n) / 0.12) * np.minimum(1, np.linspace(1, 0, n) / 0.25)
+def bubbles(secs, count, low=250, high=900):
+    return mix(secs, *[(m.rng.uniform(0, secs * 0.8), m.rng.uniform(0.3, 1), (lambda f: tone(0.07, f, f * 1.7, 0.025))(m.rng.uniform(low, high))) for _ in range(count)])
+def clapping(secs, count):
+    clap = lambda: hiss(0.05, m.rng.uniform(700, 1100), m.rng.uniform(2300, 4200)) * np.exp(-clock(0.05) / 0.009)
+    return mix(secs, *[(m.rng.uniform(0, secs * 0.93), m.rng.uniform(0.3, 1), clap()) for _ in range(count)]) * np.linspace(1, 0.1, int(secs * RATE))
+
 @ours("connect")
-def _():  # Le feu prend, et trois lames montent.
-    return room(mix(1.1, (0, 0.17, puff(0.5, 350, 2200, 0.5, 5)), (0.05, 0.16, crackle(0.5, 9)), (0.12, 1, bars(0.95, (0, 62, 0.8), (0.1, 69, 0.8), (0.2, 74, 1), (0.2, 78, 0.5), hold=0.22))), 0.22, 0.7)
+def _():  # Une allumette qu'on craque : le feu prend, et l'accord chauffe.
+    scratch = hiss(0.17, 2200, 8500) * (0.35 + 0.65 * np.clip(np.abs(hiss(0.17, 40, 160)), 0, 1.3)) * swell(int(0.17 * RATE), 0.75, 4)
+    return room(mix(1.15, (0, 0.30, scratch), (0.15, 0.55, puff(0.5, 420, 1500, 0.12, 5)), (0.2, 0.35, crackle(0.8, 26)), (0.3, 0.30, pad(0.8, (NOTE(50), NOTE(57), NOTE(62), NOTE(66)), 0.3, 1300) * swell(int(0.8 * RATE), 0.25, 5))), 0.2, 0.6)
 
 @ours("disconnect")
-def _():  # On souffle dessus.
-    return room(mix(1.0, (0, 1, bars(0.8, (0, 74, 0.9), (0.11, 69, 0.85), (0.22, 62, 0.9))), (0.22, 0.24, puff(0.45, 2400, 300, 0.08, 5))), 0.22, 0.7)
+def _():  # Un seau d'eau sur le feu : « pshhh ».
+    steam = hiss(0.95, 2600, 9500) * np.exp(-clock(0.95) / 0.26) * np.minimum(1, clock(0.95) / 0.02)
+    return room(mix(1.05, (0, 0.6, hiss(0.12, 300, 2200) * np.exp(-clock(0.12) / 0.03)), (0, 0.25, tone(0.2, 170, 70, 0.06)), (0.05, 0.6, steam), (0.1, 0.4, bubbles(0.5, 7, 180, 420))), 0.18, 0.5)
 
 @ours("join")
-def _():  # On toque, puis bonjour.
-    return room(mix(0.65, (0, 0.8, knock(55)), (0.08, 0.7, knock(57)), (0.17, 0.95, bar(76, 0.45, 0.15))), 0.2, 0.45)
+def _():  # La clochette au-dessus de la porte d'une boutique.
+    ding = lambda f, h: struck(0.8, f, [(1, 1, 1), (2.41, 0.5, 0.6), (3.9, 0.3, 0.35), (6.1, 0.12, 0.2)], h)
+    return room(mix(0.85, (0, 0.8, ding(1650, 0.10)), (0.07, 0.6, ding(1960, 0.08)), (0.15, 1, ding(1650, 0.18)), (0.24, 0.6, ding(1960, 0.16)), (0.35, 0.35, ding(1650, 0.14))), 0.2, 0.4)
 
 @ours("leave")
-def _():  # Au revoir, et la porte se referme doucement.
-    return room(mix(0.65, (0, 0.8, bar(71, 0.45, 0.11)), (0.12, 0.12, puff(0.16, 900, 350, 0.6, 3)), (0.24, 1, knock(45, 0.05))), 0.2, 0.45)
+def _():  # La porte grince et se referme.
+    return room(mix(0.75, (0, 0.30, creak(0.32, 115, 58)), (0.34, 1, slam(95)), (0.43, 0.35, lock(760))), 0.25, 0.5)
 
 @ours("moved")
-def _():  # Trois pas légers.
-    return room(mix(0.5, (0, 0.6, knock(52, 0.02)), (0.1, 0.7, knock(55, 0.02)), (0.2, 0.9, knock(59, 0.025)), (0, 0.10, puff(0.32, 500, 2400, 0.7, 4))), 0.16, 0.35)
+def _():  # Des pas qui changent de pièce.
+    foot = lambda f: mix(0.12, (0, 1, struck(0.12, f, WOOD, 0.024)), (0.012, 0.22, hiss(0.06, 500, 2400) * np.exp(-clock(0.06) / 0.014)))
+    return room(mix(0.7, (0, 1, foot(165)), (0.14, 0.8, foot(205)), (0.28, 0.9, foot(165)), (0.42, 0.7, foot(205))), 0.25, 0.4)
 
 @ours("message")
-def _():  # Une bulle.
-    return room(mix(0.3, (0, 1, tone(0.12, 480, 980, 0.05)), (0.055, 0.5, bar(83, 0.24, 0.05))), 0.14, 0.3)
+def _():  # Une bulle qui éclate.
+    return room(mix(0.2, (0, 1, tone(0.1, 420, 1150, 0.04)), (0.075, 0.35, hiss(0.02, 1500, 7000) * np.exp(-clock(0.02) / 0.004))), 0.12, 0.25)
 
 @ours("private")
-def _():  # La même bulle, plus près de l'oreille : deux notes tout bas.
-    return room(mix(0.55, (0, 0.9, tone(0.12, 260, 520, 0.05)), (0.08, 0.8, bar(69, 0.45, 0.12)), (0.2, 0.9, bar(72, 0.35, 0.15))), 0.2, 0.45)
+def _():  # Une lettre à la machine à écrire, jusqu'à la clochette du bout de ligne.
+    key = lambda f: mix(0.08, (0, 0.9, struck(0.08, f, IRON, 0.007)), (0, 0.8, struck(0.08, f * 0.22, WOOD, 0.012)))
+    return room(mix(0.9, (0, 0.9, key(1500)), (0.09, 0.7, key(1720)), (0.16, 0.9, key(1430)), (0.27, 0.8, key(1650)), (0.4, 0.42, struck(0.5, 2850, GLASS, 0.14))), 0.12, 0.3)
 
 @ours("mention")
-def _():  # On m'appelle : deux syllabes claires, la seconde haute.
-    return room(mix(0.8, (0, 0.7, tone(0.1, 480, 980, 0.04)), (0.07, 0.8, bar(79, 0.5, 0.1)), (0.18, 1, bar(86, 0.6, 0.2)), (0.18, 0.18, struck(0.6, NOTE(98), GLASS, 0.14))), 0.2, 0.5)
+def _():  # On me siffle : « fuit-fuiiit ! »
+    return room(mix(0.65, (0, 0.8, whistle(0.15, 1250, 2150)), (0.22, 1, whistle(0.36, 1300, 2500, 0.6))), 0.25, 0.5)
 
 @ours("mute")
 def _():  # Le bouton s'enfonce : grave.
@@ -93,74 +116,84 @@ def _():  # Le bouton s'enfonce : grave.
 def _():  # Il ressort : aigu.
     return mix(0.22, (0, 0.6, click(2600)), (0.012, 0.7, struck(0.2, NOTE(76), KALIMBA, 0.05)))
 
-def cover(opening):
-    """Une note qu'on couvre avec les mains, ou qu'on découvre."""
-    secs = 0.42
-    x = pad(secs, (NOTE(57), NOTE(64)), 0.4, 2600) + 0.35 * hiss(secs, 300, 5000)
-    k = np.linspace(0, 1, len(x)) if opening else np.linspace(1, 0, len(x))
-    k = k ** 0.7
-    return (filtered(x, 80, 260) * (1 - k) + x * k * 0.55) * swell(len(x), 0.55 if opening else 0.03, 4 if opening else 2.4)
-
 @ours("deafen")
-def _():
-    return mix(0.5, (0, 0.5, cover(False)), (0.16, 0.9, tone(0.25, 150, 80, 0.07)))
+def _():  # La tête sous l'eau.
+    n = int(0.45 * RATE)
+    under = filtered(hiss(0.45, 60, 420), 60, 420) * swell(n, 0.1, 3)
+    return mix(0.5, (0, 0.5, hiss(0.07, 500, 4500) * np.exp(-clock(0.07) / 0.02)), (0.01, 0.55, under), (0.07, 0.8, bubbles(0.4, 8, 160, 420)))
 
 @ours("undeafen")
-def _():
-    return mix(0.6, (0, 0.5, cover(True)), (0.2, 0.7, bar(76, 0.35, 0.09)))
+def _():  # On sort de l'eau, l'air revient.
+    n = int(0.3 * RATE)
+    return mix(0.5, (0, 0.7, bubbles(0.18, 5, 350, 800)), (0.14, 0.45, hiss(0.3, 900, 8500) * swell(n, 0.12, 5)), (0.26, 0.35, tone(0.06, 1300, 2100, 0.015)), (0.36, 0.3, tone(0.06, 1600, 2500, 0.015)))
 
 @ours("share")
-def _():  # Un écran qui s'allume.
-    return room(mix(0.95, (0, 0.8, click(1900, 0.3)), (0.04, 0.22, pad(0.8, (NOTE(57), NOTE(64), NOTE(69)), 0.3, 1500) * swell(int(0.8 * RATE), 0.35, 5)), (0.12, 0.7, bar(69, 0.6, 0.15)), (0.22, 0.9, bar(76, 0.6, 0.2))), 0.18, 0.5)
+def _():  # Un vieux téléviseur qui s'allume : « bwoong », et la neige.
+    gong = sum(np.sin(TAU * 55 * k * clock(0.7)) / k ** 0.6 for k in range(1, 9)) * np.exp(-clock(0.7) / 0.16)
+    n = int(0.6 * RATE)
+    return room(mix(0.8, (0, 0.8, click(1500, 0.8)), (0.03, 0.5, gong), (0.1, 0.22, hiss(0.6, 1500, 9000) * swell(n, 0.25, 5))), 0.1, 0.3)
 
 @ours("shareend")
-def _():
-    return room(mix(0.7, (0, 0.7, bar(76, 0.4, 0.09)), (0.1, 0.8, bar(69, 0.4, 0.09)), (0.16, 0.4, tone(0.35, 440, 110, 0.12)), (0.36, 0.7, click(1500, 0.5))), 0.16, 0.4)
+def _():  # Le même qui s'éteint : l'image se ferme en un point.
+    return room(mix(0.5, (0, 0.8, click(1300, 0.9)), (0.02, 0.22, hiss(0.06, 1500, 9000)), (0.05, 0.6, tone(0.36, 3200, 70, 0.16)), (0.36, 0.3, struck(0.1, 2600, GLASS, 0.02))), 0.1, 0.25)
 
 @ours("live")
-def _():  # « À l'antenne » : le voyant s'allume, puis trois notes.
-    return room(mix(1.1, (0, 0.5, click(2300, 0.3)), (0.06, 0.8, bar(72, 0.4, 0.08)), (0.16, 0.8, bar(72, 0.4, 0.08)), (0.30, 1, bar(79, 0.7, 0.24)), (0.30, 0.5, bar(84, 0.7, 0.24)), (0.26, 0.10, puff(0.6, 1200, 4200, 0.3, 5))), 0.22, 0.6)
+def _():  # Le décompte avant l'antenne : trois, deux, un, direct.
+    pip = lambda secs, f: np.sin(TAU * f * clock(secs)) * np.minimum(1, np.minimum(clock(secs) / 0.004, clock(secs)[::-1] / 0.01))
+    return mix(1.15, (0, 0.8, pip(0.07, 1000)), (0.25, 0.8, pip(0.07, 1000)), (0.5, 0.8, pip(0.07, 1000)), (0.75, 1, pip(0.38, 2000)))
 
 @ours("request")
-def _():  # Une main tendue : ça reste en suspens.
-    return room(mix(0.95, (0, 0.8, bar(69, 0.6, 0.14)), (0.16, 0.8, bar(74, 0.6, 0.14)), (0.32, 1, bar(80, 0.6, 0.24))), 0.24, 0.6)
+def _():  # Quelqu'un sonne à la porte : « ding, dong ».
+    chime = lambda n: struck(1.1, NOTE(n), [(1, 1, 1), (2, 0.4, 0.7), (3.0, 0.2, 0.5), (4.2, 0.12, 0.3)], 0.32)
+    return room(mix(1.35, (0, 1, chime(76)), (0.38, 1, chime(72))), 0.25, 0.7)
 
 @ours("accepted")
-def _():  # La réponse qui manquait.
-    return room(mix(1.05, (0, 0.8, bar(69, 0.5, 0.12)), (0.09, 0.8, bar(74, 0.5, 0.12)), (0.2, 1, bar(81, 0.8, 0.26)), (0.2, 0.6, bar(78, 0.8, 0.26)), (0.2, 0.2, crackle(0.4, 8))), 0.24, 0.7)
+def _():  # Tope là, et on trinque.
+    slap = hiss(0.1, 600, 5500) * np.exp(-clock(0.1) / 0.014)
+    clink = lambda f: struck(0.7, f, GLASS, 0.17)
+    return room(mix(0.95, (0, 1, slap), (0, 0.6, tone(0.1, 260, 130, 0.02)), (0.24, 0.32, clink(2350)), (0.25, 0.32, clink(2790)), (0.33, 0.14, clink(3520))), 0.25, 0.5)
 
 def tear(secs):
     n = int(secs * RATE)
     return hiss(secs, 1600, 7500) * (0.2 + 0.8 * np.clip(np.abs(hiss(secs, 15, 90)), 0, 1.4)) * swell(n, 0.6, 3)
 
 @ours("gift")
-def _():  # Le ruban, le papier, et ce qui brille dedans.
-    shine = [(0.36 + 0.065 * i, 0.55 + 0.1 * i, struck(0.7, NOTE(n), GLASS, 0.2)) for i, n in enumerate((81, 86, 90, 93))]
-    return room(mix(1.3, (0, 0.28, tear(0.2)), (0.17, 0.32, tear(0.2)), *shine, (0.36, 0.6, bar(69, 0.6, 0.2))), 0.26, 0.7)
+def _():  # Le papier qu'on arrache, puis une boîte à musique.
+    comb = lambda n: struck(0.5, NOTE(n), [(1, 1, 1), (6.27, 0.25, 0.2), (2, 0.12, 0.6)], 0.16)
+    return room(mix(1.45, (0, 0.45, tear(0.18)), (0.15, 0.5, tear(0.2)), *[(0.42 + 0.115 * i, 0.55, comb(n)) for i, n in enumerate((88, 84, 88, 91, 96))]), 0.25, 0.6)
 
 @ours("lost")
-def _():  # La flamme vacille et baisse.
-    flick = lambda at, note, f: (at, f, bar(note, 0.45, 0.10))
-    return room(mix(1.05, flick(0, 69, 0.9), flick(0.15, 68, 0.75), flick(0.34, 62, 0.9), (0.34, 0.8, tone(0.55, 220, 62, 0.2)), (0.02, 0.13, puff(0.8, 1700, 260, 0.1, 3))), 0.2, 0.6)
+def _():  # Un court-circuit, puis le courant tombe.
+    zap = lambda secs: filtered(np.sign(np.sin(TAU * 100 * clock(secs))) * hiss(secs, 1500, 8000), 900, 8000) * np.exp(-clock(secs) / (secs * 0.5))
+    return room(mix(1.0, (0, 0.40, zap(0.07)), (0.12, 0.45, zap(0.12)), (0.24, 0.6, hum(0.7, 230, 32, 0.02, 1.8))), 0.14, 0.4)
 
 @ours("back")
-def _():  # Elle repart.
-    return room(mix(1.0, (0, 0.20, puff(0.35, 260, 2000, 0.6, 5)), (0.04, 0.8, tone(0.3, 70, 200, 0.14)), (0.2, 0.8, bar(62, 0.5, 0.12)), (0.3, 0.9, bar(69, 0.6, 0.2)), (0.3, 0.6, bar(74, 0.6, 0.22)), (0.1, 0.16, crackle(0.4, 8))), 0.2, 0.6)
+def _():  # La prise rentre, et le courant remonte.
+    return room(mix(0.95, (0, 1, click(1500, 0.9)), (0.07, 0.8, click(1900, 0.6)), (0.12, 0.55, hum(0.55, 45, 330, 0.85, 8)), (0.62, 0.30, np.sin(TAU * 1320 * clock(0.09)) * swell(int(0.09 * RATE), 0.1, 2)), (0.74, 0.34, np.sin(TAU * 1760 * clock(0.14)) * swell(int(0.14 * RATE), 0.1, 2))), 0.12, 0.3)
 
 def slam(body=105):
     return warm(mix(0.6, (0, 1, tone(0.4, body * 1.5, body * 0.5, 0.09)), (0, 0.8, struck(0.5, body * 1.7, WOOD, 0.09)), (0, 0.35, hiss(0.1, 300, 3500) * np.exp(-clock(0.1) / 0.02)), (0.05, 0.25, struck(0.3, 640, IRON, 0.05))), 1.8)
 
 @ours("kicked")
-def _():  # La porte claque.
-    return room(mix(0.9, (0, 0.18, puff(0.13, 400, 1500, 0.85, 3)), (0.11, 1, slam()), (0.42, 0.45, bar(50, 0.4, 0.12)), (0.42, 0.45, bar(51, 0.4, 0.12))), 0.3, 0.8)
+def _():  # Un coup de pied, le vol plané, et la chute au loin.
+    crash = mix(0.45, *[(m.rng.uniform(0, 0.16), m.rng.uniform(0.3, 1), struck(0.25, m.rng.uniform(500, 2600), IRON, 0.035)) for _ in range(9)])
+    return room(mix(1.35, (0, 1, slam(120)), (0.12, 0.55, whistle(0.62, 1900, 420, 1.3)), (0.8, 0.5, slam(90)), (0.8, 0.22, crash)), 0.25, 0.6)
+
+def scotch(secs):
+    """Du ruban adhésif qu'on tire d'un coup."""
+    n = int(secs * RATE)
+    teeth = 0.15 + 0.85 * (np.sin(TAU * np.cumsum(np.linspace(70, 190, n)) / RATE) > 0.2)
+    return hiss(secs, 900, 7500) * teeth * swell(n, 0.8, 6)
 
 @ours("micblocked")
-def _():  # Le bouton s'enfonce, et un verrou se ferme dessus.
-    return room(mix(0.5, (0, 0.8, click(1500, 0.6)), (0.12, 0.8, struck(0.2, 720, IRON, 0.03)), (0.17, 1, struck(0.25, 420, IRON, 0.04)), (0.17, 0.7, bar(50, 0.3, 0.08))), 0.14, 0.35)
+def _():  # Du scotch sur la bouche : « mmh ! mmh ! »
+    mmh = lambda f: vowel(0.15, f, f * 0.9, ((260, 1), (900, 0.05))) * swell(int(0.15 * RATE), 0.2, 3)
+    return mix(0.75, (0, 0.40, scotch(0.22)), (0.23, 0.6, struck(0.1, 200, WOOD, 0.02)), (0.34, 1, mmh(150)), (0.53, 1, mmh(172)))
 
 @ours("micfreed")
-def _():  # Le verrou s'ouvre, et le bouton ressort.
-    return room(mix(0.55, (0, 0.8, struck(0.2, 420, IRON, 0.03)), (0.06, 0.8, struck(0.2, 840, IRON, 0.03)), (0.17, 0.5, click(2600)), (0.18, 0.9, bar(76, 0.35, 0.1))), 0.14, 0.35)
+def _():  # On l'arrache : « ah ! »
+    ah = vowel(0.3, 215, 175, ((760, 1), (1220, 0.6), (2600, 0.2)), 0.08) * swell(int(0.3 * RATE), 0.12, 4)
+    return room(mix(0.55, (0, 0.55, scotch(0.13)), (0.17, 1, ah)), 0.12, 0.3)
 
 def squelch(secs, low=700, high=3300):
     """Le souffle d'une radio, entre deux voix."""
@@ -178,9 +211,13 @@ def _():  # Le même talkie, qui n'accroche pas.
     return mix(0.6, (0, 1, beeps / np.max(np.abs(beeps))), (0.14, 0.4, burst), (0.23, 0.9, bar(55, 0.3, 0.07)), (0.35, 1, bar(51, 0.24, 0.09)))
 
 @ours("poke")
-def _():  # Un doigt sur l'épaule, deux fois, puis « hé ! ».
-    boing = tone(0.28, 300, 760, 0.12) + 0.3 * tone(0.28, 600, 1520, 0.08)
-    return room(mix(0.75, (0, 1, knock(58, 0.03)), (0.11, 1, knock(58, 0.03)), (0.25, 0.8, boing), (0.36, 0.6, bar(81, 0.35, 0.12))), 0.16, 0.4)
+def _():  # Un jouet qui couine sous le doigt : « pouic, pouic ! »
+    def squeak(secs, a, b, c):
+        n = int(secs * RATE)
+        f = np.interp(np.linspace(0, 1, n), (0, 0.35, 1), (a, b, c))
+        turn = TAU * np.cumsum(f) / RATE
+        return (np.sin(turn) + 0.6 * np.sin(2 * turn) + 0.4 * np.sin(3 * turn) + 0.10 * hiss(secs, 1000, 6000)) * swell(n, 0.12, 1.5)
+    return room(mix(0.55, (0, 1, squeak(0.13, 700, 1250, 850)), (0.2, 1, squeak(0.2, 750, 1550, 800))), 0.1, 0.25)
 
 @ours("ring")
 def _():  # Une ritournelle à la kalimba, qui se répète.
@@ -189,50 +226,50 @@ def _():  # Une ritournelle à la kalimba, qui se répète.
     return room(mix(1.75, *[(t, 0.9, bar(n, 0.7, 0.2)) for t, n in tune], *[(t, 0.55, bar(n, 0.7, 0.24)) for t, n in low]), 0.22, 0.6)
 
 @ours("callend")
-def _():  # On repose le combiné.
-    return room(mix(0.7, (0, 0.8, bar(74, 0.35, 0.09)), (0.13, 0.8, bar(66, 0.4, 0.11)), (0.33, 0.9, click(1100, 0.9)), (0.40, 0.5, click(900, 0.5))), 0.18, 0.4)
+def _():  # On raccroche : la ligne sonne occupé.
+    busy = lambda: (np.sin(TAU * 440 * clock(0.17)) + 0.5 * np.sin(TAU * 480 * clock(0.17))) * np.minimum(1, np.minimum(clock(0.17), clock(0.17)[::-1]) / 0.008)
+    return mix(0.95, (0, 1, click(900, 1)), (0.04, 0.6, struck(0.12, 240, WOOD, 0.025)), (0.24, 0.45, busy()), (0.54, 0.42, busy()))
 
 @ours("missed")
-def _():  # Le début de la sonnerie, qui retombe.
-    return room(mix(1.1, *[(t, f, bar(n, 0.6, 0.15)) for t, n, f in ((0, 74, 0.8), (0.14, 78, 0.8), (0.28, 81, 0.8), (0.52, 77, 0.8), (0.72, 70, 0.9))]), 0.24, 0.6)
-
-def dice(secs, count):
-    """Des dés qui roulent, de moins en moins vite."""
-    at, hits = 0.0, []
-    for i in range(count):
-        hits.append((at, 1 - 0.5 * i / count, struck(0.05, m.rng.uniform(900, 1700), WOOD, 0.008)))
-        at += secs / count * (0.5 + i / count)
-    return mix(secs + 0.1, *hits)
+def _():  # Le téléphone vibre sur la table, puis le bip du répondeur.
+    def vibrate(secs):
+        t = clock(secs)
+        return filtered(np.sign(np.sin(TAU * 148 * t)) * (0.7 + 0.3 * np.sin(TAU * 23 * t)), 120, 1500) * swell(len(t), 0.08, 0.3)
+    return mix(1.35, (0, 0.55, vibrate(0.28)), (0.4, 0.55, vibrate(0.28)), (0.86, 0.40, np.sin(TAU * 1400 * clock(0.36)) * swell(int(0.36 * RATE), 0.03, 0.4)))
 
 @ours("gamenew")
-def _():  # Les dés roulent : tu joues ?
-    return room(mix(0.95, (0, 0.8, dice(0.32, 7)), (0.36, 0.8, bar(74, 0.5, 0.12)), (0.47, 1, bar(81, 0.5, 0.17))), 0.2, 0.5)
+def _():  # Une pièce dans la borne d'arcade, puis « start ».
+    coin = mix(0.4, (0, 1, square(0.07, 83, duty=0.5, fall=3)), (0.07, 1, square(0.3, 88, duty=0.5, fall=9)))
+    return mix(1.25, (0, 1, coin), (0.42, 1, run(0.065, 60, 64, 67, 72, 76, 79, 84, last=0.32, duty=0.25)))
 
 @ours("gameturn")
-def _():  # Un pion posé devant moi, puis une note qui insiste.
-    return room(mix(0.75, (0, 1, knock(64, 0.025)), (0.13, 0.9, bar(81, 0.5, 0.1)), (0.25, 1, bar(81, 0.5, 0.17))), 0.18, 0.45)
+def _():  # La cloche du ring : à toi !
+    gong = lambda h: struck(0.8, 880, [(1, 1, 1), (1.51, 0.7, 0.8), (2.32, 0.6, 0.6), (3.6, 0.4, 0.4), (5.2, 0.25, 0.2)], h)
+    return room(mix(0.9, (0, 0.9, gong(0.09)), (0.14, 1, gong(0.24)), (0, 0.4, click(2300)), (0.14, 0.4, click(2300))), 0.2, 0.5)
 
 def stroke(secs, up):
     grain = 0.35 + 0.65 * np.clip(np.abs(hiss(secs, 40, 160)), 0, 1.3)
     return hiss(secs, 1300 if up else 900, 5200 if up else 3300) * grain * swell(int(secs * RATE), 0.45, 4)
 
 @ours("gamedraw")
-def _():  # Trois coups de crayon.
-    return room(mix(0.8, (0, 0.30, stroke(0.13, True)), (0.13, 0.30, stroke(0.12, False)), (0.25, 0.34, stroke(0.17, True)), (0.44, 0.9, bar(79, 0.34, 0.13))), 0.14, 0.4)
+def _():  # Un crayon qui gribouille.
+    return room(mix(0.85, *[(0.105 * i, 0.4 + 0.05 * (i % 3), stroke(0.12 - 0.008 * (i % 2), i % 2 == 0)) for i in range(7)]), 0.08, 0.25)
 
 @ours("gamefound")
-def _():  # Le bouchon saute : trouvé !
-    return room(mix(0.65, (0, 1, tone(0.09, 280, 1150, 0.035)), (0.08, 0.7, bar(79, 0.4, 0.08)), (0.15, 1, bar(88, 0.45, 0.14))), 0.2, 0.45)
+def _():  # Le bouchon saute, et la harpe s'envole.
+    harp = [(0.1 + 0.032 * i, 0.4 + 0.06 * i, string(0.6, NOTE(n), 0.35, 0.3)) for i, n in enumerate((72, 74, 76, 79, 81, 84, 86, 88, 91))]
+    return room(mix(0.95, (0, 1.6, tone(0.09, 260, 1100, 0.03)), *harp), 0.25, 0.5)
 
 @ours("gameover")
-def _():  # Une petite fanfare de bois.
-    run = ((0, 69, 0.8), (0.11, 69, 0.6), (0.22, 74, 0.9), (0.38, 78, 0.9), (0.54, 81, 1), (0.54, 74, 0.7), (0.54, 62, 0.8))
-    return room(mix(1.4, *[(t, f, bar(n, 0.7, 0.22)) for t, n, f in run], (0.54, 0.2, crackle(0.5, 12))), 0.26, 0.8)
+def _():  # La musique de fin de niveau, et le public.
+    brass = run(0.11, 67, 67, 67, 72, 0, 70, 72, last=0.5, duty=0.25)
+    return room(mix(1.5, (0, 0.8, brass), (0.55, 0.45, clapping(0.95, 60))), 0.12, 0.35)
 
 @ours("error")
-def _():  # Deux coups sourds : non.
-    dull = lambda n: mix(0.3, (0, 1, struck(0.3, NOTE(n), MARIMBA, 0.07)), (0, 0.8, struck(0.3, NOTE(n + 1), MARIMBA, 0.06)))
-    return room(mix(0.45, (0, 0.9, dull(50)), (0.14, 1, dull(46))), 0.12, 0.3)
+def _():  # Le buzzer des mauvaises réponses.
+    t = clock(0.42)
+    buzz = sum(np.sign(np.sin(TAU * f * t)) for f in (98, 104, 147))
+    return mix(0.45, (0, 1, filtered(buzz, 80, 2600) * np.minimum(1, np.minimum(t, t[::-1]) / 0.012)))
 
 
 # --- Bruitages : de vrais gestes, presque sans note ------------------------------------------
@@ -242,6 +279,13 @@ def lock(high=900):
 def creak(secs, a, b):
     saw = np.sign(np.sin(TAU * np.cumsum(np.linspace(a, b, int(secs * RATE))) / RATE))
     return filtered(saw, 450, 2600) * swell(int(secs * RATE), 0.6, 2)
+def dice(secs, count):
+    """Des dés qui roulent, de moins en moins vite."""
+    at, hits = 0.0, []
+    for i in range(count):
+        hits.append((at, 1 - 0.5 * i / count, struck(0.05, m.rng.uniform(900, 1700), WOOD, 0.008)))
+        at += secs / count * (0.5 + i / count)
+    return mix(secs + 0.1, *hits)
 def droplet(a, b, secs=0.14):
     return mix(secs, (0, 1, tone(secs, a, b, 0.045)), (0, 0.18, hiss(0.02, 1500, 7000) * np.exp(-clock(0.02) / 0.004)))
 def hum(secs, a, b, rise=0.3, fall=2.0):
@@ -257,8 +301,11 @@ def bell_old(secs):
 def _():
     return room(mix(0.95, (0, 0.8, lock(760)), (0.2, 0.12, creak(0.28, 60, 130)), (0.42, 0.12, puff(0.3, 500, 1800, 0.4, 4)), (0.5, 0.4, struck(0.4, NOTE(86), GLASS, 0.12))), 0.3, 0.7)
 @real("disconnect")
-def _():
-    return room(mix(0.95, (0, 0.10, creak(0.26, 120, 55)), (0.27, 0.9, slam(120)), (0.52, 0.7, lock(620))), 0.3, 0.7)
+def _():  # La fermeture d'une veste, puis les clés.
+    n = int(0.36 * RATE)
+    teeth = np.clip(np.sin(TAU * np.cumsum(np.linspace(55, 150, n)) / RATE) * 3, 0, 1)
+    keys = [(0.42 + m.rng.uniform(0, 0.3), m.rng.uniform(0.3, 1), struck(0.2, m.rng.uniform(2600, 5200), IRON, 0.03)) for _ in range(8)]
+    return room(mix(0.95, (0, 0.40, hiss(0.36, 1400, 6000) * teeth * swell(n, 0.8, 5)), *[(t, g * 0.5, x) for t, g, x in keys]), 0.18, 0.4)
 @real("join")
 def _():
     return room(mix(0.7, (0, 1, knock(50, 0.04)), (0.14, 0.9, knock(50, 0.04)), (0.32, 0.6, lock(980))), 0.25, 0.5)
@@ -330,8 +377,9 @@ def _():
 def _():  # « Psst ».
     return mix(0.2, (0, 0.5, tone(0.02, 300, 120, 0.006)), (0.008, 0.5, hiss(0.18, 3800, 9500) * swell(int(0.18 * RATE), 0.12, 3)))
 @real("whisperfailed")
-def _():
-    return mix(0.45, (0, 0.5, hiss(0.13, 3600, 9000) * swell(int(0.13 * RATE), 0.12, 2)), (0.17, 1, struck(0.25, 165, WOOD, 0.04)), (0.17, 0.5, tone(0.2, 120, 70, 0.05)))
+def _():  # « Psst », puis on se racle la gorge.
+    rasp = filtered(np.sign(np.sin(TAU * 92 * clock(0.2))) * (0.5 + 0.5 * hiss(0.2, 200, 1500)), 250, 1300) * swell(int(0.2 * RATE), 0.2, 3)
+    return mix(0.6, (0, 0.5, hiss(0.13, 3600, 9000) * swell(int(0.13 * RATE), 0.12, 2)), (0.2, 0.6, rasp), (0.38, 0.45, rasp))
 @real("poke")
 def _():  # Trois coups francs sur la porte.
     return room(mix(0.7, *[(0.13 * i, 0.85 + 0.07 * i, knock(47, 0.05)) for i in range(3)]), 0.3, 0.5)
@@ -364,20 +412,22 @@ def _():  # On applaudit.
     hands = [(max(0.0, t + m.rng.uniform(-0.03, 0.03)), m.rng.uniform(0.3, 0.8) * min(1, (1.25 - t) * 1.6), clap()) for t in np.linspace(0, 1.15, 70)]
     return room(mix(1.3, *hands), 0.3, 0.6)
 @real("error")
-def _():  # Un tiroir qui coince.
-    return room(mix(0.4, (0, 0.9, struck(0.2, 240, IRON, 0.02)), (0, 0.8, struck(0.2, 130, WOOD, 0.04)), (0.13, 1, struck(0.2, 210, IRON, 0.02)), (0.13, 0.9, struck(0.2, 112, WOOD, 0.05))), 0.14, 0.3)
+def _():  # L'aiguille qui dérape sur le disque.
+    n = int(0.3 * RATE)
+    f = 900 + 700 * np.sin(np.linspace(0, 9, n)) * np.linspace(1, 0.4, n)
+    return mix(0.42, (0, 0.7, np.sign(np.sin(TAU * np.cumsum(f) / RATE)) * swell(n, 0.1, 2) * 0.5 + 0.25 * hiss(0.3, 1200, 6000) * swell(n, 0.1, 3)), (0.3, 0.7, struck(0.1, 180, WOOD, 0.02)))
 
 
-# --- Doux et Cristal : les mêmes airs, sur deux instruments -----------------------------------
+# --- Doux et Cristal : les mêmes airs, chaque famille d'actions a son instrument ----------------
 # (début, note, force). Une note grave retombe, une aiguë ouvre.
 AIRS = {
     "connect": [(0, 60, 0.7), (0.11, 64, 0.8), (0.22, 67, 0.8), (0.35, 72, 1)],
     "disconnect": [(0, 72, 0.9), (0.13, 67, 0.8), (0.28, 60, 0.9), (0.28, 48, 0.6)],
     "join": [(0, 67, 0.9), (0.12, 72, 1)],
     "leave": [(0, 72, 0.9), (0.12, 65, 1)],
-    "moved": [(0, 62, 0.6), (0.06, 66, 0.7), (0.12, 69, 0.8), (0.18, 74, 0.9)],
+    "moved": [(0, 79, 0.7), (0.2, 74, 0.9)],
     "message": [(0, 76, 1)],
-    "private": [(0, 69, 0.8), (0.15, 69, 1)],
+    "private": [(0, 74, 0.8), (0.16, 67, 0.7), (0.32, 74, 1)],
     "mention": [(0, 79, 0.8), (0.1, 79, 0.8), (0.21, 84, 1)],
     "mute": [(0, 57, 1)],
     "unmute": [(0, 69, 0.8), (0.06, 81, 1)],
@@ -387,23 +437,23 @@ AIRS = {
     "shareend": [(0, 76, 0.7), (0, 67, 0.7), (0.2, 64, 0.8), (0.2, 55, 0.8)],
     "live": [(0, 72, 0.8), (0.1, 72, 0.6), (0.2, 72, 0.8), (0.33, 77, 1), (0.33, 81, 0.6)],
     "request": [(0, 74, 0.9), (0.22, 81, 1)],
-    "accepted": [(0, 69, 0.8), (0.09, 73, 0.8), (0.18, 76, 0.8), (0.29, 81, 1), (0.29, 69, 0.6)],
+    "accepted": [(0, 81, 0.8), (0.1, 81, 0.8), (0.24, 86, 1), (0.24, 78, 0.7), (0.24, 62, 0.6)],
     "gift": [(0.055 * i, n, 0.6 + 0.06 * i) for i, n in enumerate((79, 83, 86, 91, 95, 98))],
     "lost": [(0, 64, 1), (0.2, 63, 0.8), (0.42, 57, 0.9)],
-    "back": [(0, 57, 0.8), (0.17, 64, 0.9), (0.34, 69, 1), (0.34, 73, 0.6)],
+    "back": [(0, 57, 0.8), (0.3, 81, 1), (0.42, 81, 0.8)],
     "kicked": [(0, 67, 0.8), (0.07, 61, 0.8), (0.14, 55, 0.9), (0.23, 43, 1), (0.23, 49, 0.8)],
     "micblocked": [(0, 57, 0.9), (0.13, 52, 0.8), (0.13, 53, 0.8)],
     "micfreed": [(0, 52, 0.8), (0.12, 76, 0.7), (0.18, 81, 1)],
     "whisper": [(0, 86, 0.7), (0.05, 93, 0.6)],
     "whisperfailed": [(0, 86, 0.6), (0.1, 63, 0.9), (0.22, 58, 1)],
-    "poke": [(0, 70, 1), (0.1, 70, 1), (0.2, 70, 1), (0.36, 78, 1)],
+    "poke": [(0.09 * i, 57 + 12 * (i % 2), 1) for i in range(6)],
     "ring": [(t, n, 0.9) for t, n in ((0, 72), (0.18, 79), (0.36, 76), (0.54, 84), (0.9, 72), (1.08, 79), (1.26, 76), (1.44, 81))] + [(0, 60, 0.6), (0.9, 57, 0.6)],
     "callend": [(0, 69, 0.9), (0.2, 69, 0.8), (0.4, 64, 0.9)],
     "missed": [(0, 79, 0.8), (0.18, 76, 0.8), (0.36, 72, 0.8), (0.6, 68, 1)],
     "gamenew": [(0, 74, 0.8), (0.08, 71, 0.8), (0.16, 74, 0.8), (0.24, 78, 1)],
     "gameturn": [(0, 83, 1), (0.12, 78, 1)],
     "gamedraw": [(0, 64, 0.8), (0.12, 71, 0.8), (0.24, 64, 0.8), (0.36, 74, 1)],
-    "gamefound": [(0, 76, 0.8), (0.07, 88, 1)],
+    "gamefound": [(0.045 * i, 67 + 4 * i, 0.6 + 0.08 * i) for i in range(6)],
     "gameover": [(0, 67, 0.8), (0.12, 67, 0.6), (0.24, 72, 0.9), (0.4, 76, 0.9), (0.56, 79, 1), (0.56, 72, 0.7), (0.56, 60, 0.7)],
     "error": [(0, 51, 1), (0, 52, 0.7), (0.15, 46, 1), (0.15, 47, 0.7)],
 }
@@ -423,20 +473,68 @@ def glass(note, hold):
     long = hold * 3.6
     return struck(long, NOTE(note), GLASS, hold * 1.3) + 0.35 * struck(long, NOTE(note) * 1.004, GLASS, hold)
 
-def play(key, voice, hold):
-    hold = 0.05 if key in BRISK else hold
+FAMILIES = {
+    "people": "join leave request accepted gift",
+    "words": "message private mention whisper whisperfailed poke",
+    "calls": "ring callend missed",
+    "stage": "share shareend live",
+    "games": "gamenew gameturn gamedraw gamefound gameover",
+    "mine": "mute unmute deafen undeafen micblocked micfreed",
+    "line": "connect disconnect moved lost back kicked error",
+}
+def hush(note, hold):
+    """Un chœur bouche fermée, qui enfle."""
+    long = hold * 3.4
+    return filtered(pad(long, (NOTE(note),), 0.5, 700), 100, 1100) * swell(int(long * RATE), 0.22, 4) * 0.7
+def nylon(note, hold):
+    return filtered(string(hold * 4, NOTE(note), 0.45, hold * 2), 100, 2600)
+def mallet(note, hold):
+    return struck(hold * 3, NOTE(note), MARIMBA, hold * 0.6)
+def palm(note, hold):
+    """Du bout des doigts, sur du bois."""
+    return mix(0.2, (0, 1, struck(0.2, NOTE(note), WOOD, 0.03)), (0, 0.5, tone(0.15, NOTE(note) * 0.7, NOTE(note) * 0.5, 0.03)))
+def thumb(note, hold):
+    """Un piano à pouces."""
+    return struck(hold * 3, NOTE(note), KALIMBA, hold * 0.7) + 0.12 * struck(hold * 3, 900, WOOD, 0.008)
+def flute(note, hold):
+    long, f = hold * 2.2, NOTE(note)
+    t = clock(long)
+    return (np.sin(TAU * f * t + 0.5 * np.sin(TAU * 5.5 * t)) + 0.15 * np.sin(TAU * 2 * f * t) + 0.12 * hiss(long, f, f * 3)) * swell(len(t), 0.18, 3)
+def bowed(note, hold):
+    """Le doigt mouillé sur le bord d'un verre."""
+    long, f = hold * 3, NOTE(note + 12)
+    t = clock(long)
+    return (np.sin(TAU * f * t) + 0.5 * np.sin(TAU * f * 1.005 * t) + 0.1 * np.sin(TAU * 3 * f * t)) * swell(len(t), 0.35, 4)
+def carillon(note, hold):
+    return struck(hold * 4, NOTE(note), BELL, hold * 1.4)
+def musicbox(note, hold):
+    return struck(hold * 2.5, NOTE(note + 12), [(1, 1, 1), (6.27, 0.3, 0.2), (2, 0.15, 0.6)], hold * 0.6) + 0.1 * struck(hold * 2.5, 3100, WOOD, 0.004)
+def dewdrop(note, hold):
+    f = NOTE(note)
+    return mix(0.14, (0, 1, tone(0.14, f, f * 2.1, 0.035)))
+def triangle(note, hold):
+    return struck(hold * 4, NOTE(note + 12), IRON, hold)
+def shard(note, hold):
+    return struck(0.2, NOTE(note + 19), GLASS, 0.03) + 0.4 * hiss(0.2, 5000, 11000) * np.exp(-clock(0.2) / 0.012)
+VOICES = {
+    "doux": {"people": nylon, "words": felt, "calls": mallet, "stage": flute, "games": thumb, "mine": palm, "line": hush},
+    "cristal": {"people": carillon, "words": dewdrop, "calls": musicbox, "stage": bowed, "games": triangle, "mine": shard, "line": glass},
+}
+def play(where, key, hold):
+    family = next(f for f, keys in FAMILIES.items() if key in keys.split())
+    voice, hold = VOICES[where][family], 0.05 if key in BRISK else hold
     parts = [(t, f, voice(n, hold)) for t, n, f in AIRS[key]]
     return mix(max(t + len(x) / RATE for t, _, x in parts), *parts)
 
 for key in KEYS:
     @sound("doux", key)
     def _(key=key):
-        x = play(key, felt, 0.17)
-        return x if key in BRISK else room(x, 0.28, 0.7, 1500, early=False)
+        x = play("doux", key, 0.17)
+        return x if key in BRISK else room(x, 0.2, 0.6, 1500, early=False)
     @sound("cristal", key)
     def _(key=key):
-        x = play(key, glass, 0.15)
-        return x if key in BRISK else room(x, 0.3, 0.8, 5000, early=False)
+        x = play("cristal", key, 0.15)
+        return x if key in BRISK else room(x, 0.22, 0.6, 5000, early=False)
 
 
 # --- Arcade : une vieille console ---------------------------------------------------------------

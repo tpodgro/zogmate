@@ -420,60 +420,47 @@ fn cut(tape: &[f32], [at, long]: [f32; 2]) -> Option<Arc<[f32]>> {
     Some(part[from..].into())
 }
 
-/// Les sons choisis. Un ensemble est lu quand on a besoin d'un des siens.
+/// Les sons choisis, chacun avec son ensemble. Vide tant que [`SoundBank::choose`]
+/// n'a rien préparé.
 #[derive(Default)]
-pub struct SoundBank(Mutex<Shelf>);
+pub struct SoundBank(Mutex<HashMap<Sound, Kept>>);
 
-#[derive(Default)]
-struct Shelf {
-    /// L'ensemble de chaque son. Sans choix : le premier.
-    sets: HashMap<Sound, &'static str>,
-    sounds: HashMap<Sound, Arc<[f32]>>,
-}
-
-impl Shelf {
-    fn set(&self, sound: Sound) -> &'static Set {
-        chimes::chosen(self.sets.get(&sound).copied().unwrap_or_default())
-    }
-
-    /// Range ce son, et tous ceux du même ensemble qu'on n'a pas encore.
-    fn fetch(&mut self, sound: Sound) {
-        if self.sounds.contains_key(&sound) {
-            return;
-        }
-        let set = self.set(sound);
-        let missing: Vec<_> = Sound::ALL
-            .into_iter()
-            .filter(|s| self.set(*s).id == set.id && !self.sounds.contains_key(s))
-            .collect();
-        self.sounds.extend(read(set, missing.into_iter()));
-    }
-}
+/// Un son gardé : l'ensemble d'où il vient, et ses échantillons.
+type Kept = (&'static str, Arc<[f32]>);
 
 impl SoundBank {
-    /// Dit dans quel ensemble prendre chaque son, et prépare ceux qui changent.
+    /// Prépare chaque son dans l'ensemble que donne `set`. Lire un ensemble prend
+    /// du temps : c'est fait ici, sans retenir ceux qui jouent, et jamais au moment
+    /// de jouer, qui peut être celui de la voix.
     pub fn choose(&self, set: impl Fn(Sound) -> &'static Set) {
-        let Ok(mut shelf) = self.0.lock() else { return };
-        let known = |s: &Sound| shelf.sets.get(s) == Some(&set(*s).id);
-        if Sound::ALL.iter().all(known) {
-            return;
-        }
-        for sound in Sound::ALL {
-            let id = set(sound).id;
-            if shelf.set(sound).id != id {
-                shelf.sounds.remove(&sound);
+        let Ok(shelf) = self.0.lock() else { return };
+        let ready = |s: &Sound| shelf.get(s).is_some_and(|(id, _)| *id == set(*s).id);
+        let missing: Vec<_> = Sound::ALL.into_iter().filter(|s| !ready(s)).collect();
+        drop(shelf);
+        for from in &chimes::SETS {
+            let wanted: Vec<_> = missing
+                .iter()
+                .copied()
+                .filter(|s| set(*s).id == from.id)
+                .collect();
+            if wanted.is_empty() {
+                continue;
             }
-            shelf.sets.insert(sound, id);
+            let mut found: HashMap<_, _> = read(from, wanted.iter().copied()).into_iter().collect();
+            let Ok(mut shelf) = self.0.lock() else { return };
+            // Un son illisible devient muet : on ne le relit pas à chaque image.
+            shelf.extend(wanted.into_iter().map(|s| {
+                let data = found.remove(&s).unwrap_or_default();
+                (s, (from.id, data))
+            }));
         }
-        Sound::ALL.into_iter().for_each(|s| shelf.fetch(s));
     }
 
     pub fn get(&self, sound: Sound) -> Arc<[f32]> {
-        let Ok(mut shelf) = self.0.lock() else {
-            return Arc::default();
-        };
-        shelf.fetch(sound);
-        shelf.sounds.get(&sound).cloned().unwrap_or_default()
+        let shelf = self.0.lock().ok();
+        shelf
+            .and_then(|s| Some(s.get(&sound)?.1.clone()))
+            .unwrap_or_default()
     }
 }
 
@@ -514,6 +501,8 @@ mod tests {
     #[test]
     fn each_sound_comes_from_its_set() {
         let bank = SoundBank::default();
+        assert!(bank.get(Sound::Join).is_empty());
+        bank.choose(|_| chimes::chosen(""));
         let (join, leave) = (bank.get(Sound::Join), bank.get(Sound::Leave));
         let arcade = |s| chimes::chosen(if s == Sound::Join { "arcade" } else { "" });
         bank.choose(arcade);

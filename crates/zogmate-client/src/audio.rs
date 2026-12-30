@@ -2362,6 +2362,7 @@ mod tests {
     fn each_notice_is_heard_the_chosen_way() {
         let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
         c.mix_sounds(true);
+        c.set_sfx_sets(|_| zogmate_server::chimes::chosen(""));
         c.set_sfx_voice(true, "", false);
         let heard = |sound| {
             c.sfx.lock().unwrap().clear();
@@ -2552,6 +2553,7 @@ mod tests {
     fn quick_actions_keep_to_the_voice() {
         let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
         c.mix_sounds(true);
+        c.set_sfx_sets(|_| zogmate_server::chimes::chosen(""));
         c.set_sfx_voice(true, "", false);
         c.set_sfx_ways(|_| Notice::Voice);
         let phrase = |s| c.ringtone(s);
