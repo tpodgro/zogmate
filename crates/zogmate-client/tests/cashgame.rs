@@ -218,6 +218,7 @@ fn sparks_follow_the_chips() {
     let balances = players.map(|p| p.ask(Action::Open).state.balance);
     assert_eq!(balances.iter().sum::<u32>(), 1000);
     assert!(balances.contains(&560) && balances.contains(&440));
+    changes_the_stakes(&ana, &bob);
     joins_a_paid_tournament(&ana, &bob, &zoe);
     drop(running);
     let _ = std::fs::remove_dir_all(&dir);
@@ -279,4 +280,87 @@ fn joins_a_paid_tournament(ana: &Player, bob: &Player, zoe: &Player) {
     zoe.table("partie", |t, f| {
         (t.me.is_none() && f.rebuy == Rebuy::No).then_some(())
     });
+}
+
+/// Le gérant change la mise alors que tout le monde a misé : chacun reste assis,
+/// retrouve ses Sparks et mise à nouveau.
+fn changes_the_stakes(ana: &Player, bob: &Player) {
+    let setup = |stake| {
+        Setup::Poker(PokerSetup {
+            stake,
+            ..Default::default()
+        })
+    };
+    let balances = || [ana, bob].map(|p| p.ask(Action::Open).state.balance);
+    let before = balances();
+    ana.act(Act::Open(setup(50)));
+    let old = ana.table("tournoi", |t, _| {
+        (t.setup.stake() == 50).then(|| t.id.clone())
+    });
+    bob.act(Act::Join);
+    ana.table("deux joueurs", |t, _| (t.seats.len() == 2).then_some(()));
+    let ticket = ana.stake(&old, 50);
+    bob.stake(&old, 50);
+    let all_paid = |t: &Table| t.seats.iter().all(|s| s.paid);
+    ana.table("deux mises", |t, _| all_paid(t).then_some(()));
+
+    // La recave change sans toucher aux mises.
+    let house = House { rebuy: 4, cash: 0 };
+    ana.act(Act::House(house));
+    ana.table("recave", |t, f| {
+        (f.house == house).then(|| assert!(t.id == old && all_paid(t)))
+    });
+
+    // La mise, elle, repart de zéro sur une nouvelle table.
+    ana.act(Act::Setup(setup(80)));
+    let changed = |t: &Table, f: &Felt| {
+        (t.setup.stake() == 80).then(|| {
+            assert_ne!(t.id, old);
+            assert_eq!((t.seats.len(), f.house), (2, house));
+            assert!(t.seats.iter().all(|s| !s.paid));
+            t.id.clone()
+        })
+    };
+    let id = ana.table("nouvelle mise", changed);
+    assert_eq!(bob.table("nouvelle mise", changed), id);
+    for p in [ana, bob] {
+        p.ask(Action::Unstake { table: old.clone() });
+    }
+    assert_eq!(balances(), before);
+    // L'ancienne preuve ne vaut plus rien.
+    ana.act(ticket);
+    bob.stake(&id, 80);
+    ana.table("la mise de Bob", |t, _| {
+        t.seats[1].paid.then(|| assert!(!t.seats[0].paid))
+    });
+    ana.stake(&id, 80);
+    ana.table("deux mises", |t, _| all_paid(t).then_some(()));
+
+    // Passer en cashgame rend aussi les mises, et changer les blindes les jetons.
+    ana.act(Act::House(House { rebuy: 0, cash: 1 }));
+    let cash = ana.table("cashgame", |t, f| {
+        f.house.is_cash().then(|| {
+            assert!(t.id != id && t.setup.stake() == 0);
+            t.id.clone()
+        })
+    });
+    for p in [ana, bob] {
+        p.ask(Action::Unstake { table: id.clone() });
+    }
+    bob.bring(&cash, 100, 0);
+    bob.table("jetons", |_, f| (f.brought == 100).then_some(()));
+    ana.act(Act::House(House { rebuy: 0, cash: 2 }));
+    bob.table("nouvelles blindes", |t, f| {
+        (f.house.cash == 2).then(|| {
+            assert_ne!(t.id, cash);
+            assert_eq!((f.brought, f.coming[1], t.seats[1].paid), (0, 0, false));
+        })
+    });
+    bob.ask(Action::CashOut {
+        table: cash,
+        hand: 0,
+        nets: vec![],
+    });
+    assert_eq!(balances(), before);
+    ana.act(Act::Close);
 }
