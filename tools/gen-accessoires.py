@@ -1614,14 +1614,15 @@ def bord(y):
     return 199 - sum(w * p[0] for w, p in zip(((1 - lo) ** 3, 3 * lo * (1 - lo) ** 2, 3 * lo * lo * (1 - lo), lo ** 3), CORPS))
 
 
-def brillant():
-    """Un diamant rouge taillé en brillant, vu de dessus : une table à huit côtés derrière le
+def brillant(nuit, grenat, rubis, vif, rose, pale, feux=()):
+    """Une pierre taillée en brillant, vu de dessus : une table à huit côtés derrière le
     visage, puis des étoiles, des losanges et des demi-facettes jusqu'au bord du corps.
     Au-dessus, des éclats montent dans les mèches. Chaque facette a sa teinte ; deux voisines
     ne se ressemblent pas, c'est ce qui fait la pierre. La table reste calme : on y lit le
-    visage. Tout dépasse un peu : la flamme coupe ses facettes à son bord."""
+    visage. Tout dépasse un peu : la flamme coupe ses facettes à son bord.
+    Six teintes, de la plus sombre à la plus claire. `feux` : les couleurs de l'arc-en-ciel
+    qu'une pierre incolore renvoie, sur quelques facettes loin du visage."""
     cx, cy = 200, 250
-    nuit, grenat, rubis, vif, rose, pale = "#4a0218", "#7d0526", "#b30d35", "#e3204c", "#ff5c7e", "#ffb3c2"
 
     def rayon(i, rx, ry):
         a = math.radians(i * 22.5)
@@ -1673,12 +1674,23 @@ def brillant():
     fond = {0: vif, 2: rubis, 4: vif, 6: grenat, 8: rubis, 10: grenat, 12: vif, 14: rose}
     for i in range(0, 16, 2):
         out.append(face(fond[i], (cx, cy), table[(i - 1) % 16], table[i + 1], alpha=0.45))
+    for i, feu in enumerate(feux):
+        n = 4 + i * 7
+        out[n] = [*out[n][:1], feu, *out[n][2:]]
     # Les arêtes accrochent la lumière.
     aretes = [line(pale, 2, [*table[i], *table[i], *table[(i + 2) % 16], *table[(i + 2) % 16]], "xl") for i in (13, 15)]
     return out + [[f, c, 0.8, w, d] for f, c, _, w, d in aretes] + [
         spark(*etoile[14], 17), spark(292, 176, 11), spark(*table[5], 9), spark(84, 312, 10), eclat(*etoile[2], 24), eclat(*etoile[12], 20), eclat(306, 306, 18)]
 
 
+# Les teintes de chaque pierre, de la nuit au plus clair.
+PIERRES = {
+    "Rubis": ("#4a0218", "#7d0526", "#b30d35", "#e3204c", "#ff5c7e", "#ffb3c2"),
+    "Diamant": ("#7387a8", "#9db1cd", "#c3d3e7", "#dfeaf7", "#f2f8ff", "#ffffff"),
+    "Saphir": ("#050f4a", "#0a2088", "#1238b8", "#285cf0", "#6c98ff", "#bed3ff"),
+    "Émeraude": ("#02321f", "#055c37", "#0a8a50", "#17b86b", "#5fe3a2", "#baf8d8"),
+    "Topaze": ("#5e2503", "#a04c05", "#d97a0a", "#f9a51a", "#ffca58", "#ffecb6"),
+}
 MATIERES = [
     ("Dorée", [
         fill("#fff6cf", SHEEN, "", 0.75), fill("#fff6cf", "M 128 172 C 134 160 144 152 156 148 C 144 160 138 170 134 182 Z", "", 0.6),
@@ -1782,7 +1794,7 @@ MATIERES = [
         *[line(c, 11, demi(200, 286, 128 - i * 9.5, 124 - i * 9.5)) for i, c in enumerate(("#ff4a5e", "#ff9a2e", "#ffe04a", "#5fd06a", "#3fa8f0", "#8a5cf0"))],
         *[fill(WHITE, oval(x, y, rx, ry), "", 0.92) for x, y, rx, ry in ((92, 312, 32, 19), (124, 328, 32, 17), (86, 334, 24, 14), (308, 312, 32, 19), (276, 328, 32, 17), (314, 334, 24, 14))],
     ]),
-    ("Rubis", brillant()),
+    ("Rubis", brillant(*PIERRES["Rubis"])),
     ("Circuit", [
         *[line("#5affb0", 5, d, "ml") for d in ("M 62 226 L 92 226 L 108 206 L 108 178", "M 70 292 L 92 292 L 108 310 L 108 338", "M 156 362 L 156 344 L 138 328", "M 164 140 L 164 164 L 148 180")],
         *[fill("#d8ffea", oval(x, y, 7.5), "mlc") for x, y in ((108, 176), (108, 340), (136, 326), (146, 182))], fill("#0a1f18", box(178, 142, 44, 34, 6)), line("#5affb0", 4, box(178, 142, 44, 34, 6), "ol"), fill("#5affb0", box(191, 152, 18, 14, 3), "lc"), line("#5affb0", 4, "M 200 344 L 200 366", "l"),
@@ -1836,6 +1848,10 @@ MATIERES = [
         fill(WHITE, SHEEN, "l", 0.8), *vit((200, 246), fill("#ffc4e0", "M 150 150 C 200 138 262 150 296 196 C 262 178 220 176 186 184 C 164 188 148 172 150 150 Z", "l", 0.5), fill("#b0e8ff", "M 76 280 C 92 312 122 330 160 334 C 200 338 244 344 282 330 C 252 362 160 372 118 344 C 92 328 78 306 76 280 Z", "l", 0.55), fill("#d9c4ff", "M 316 226 C 328 262 318 304 290 328 C 300 296 302 262 316 226 Z", "l", 0.6), fill("#c4ffe4", "M 214 142 C 244 146 270 158 288 178 C 262 168 236 164 212 164 C 204 156 206 146 214 142 Z", "l", 0.5), dx=5, dy=2, gonfle=0.012, vite=1.3),
         fill(WHITE, oval(134, 172, 13, 8, -38), "l", 0.95), fill(WHITE, oval(114, 196, 5, 4), "l", 0.9), spark(284, 172, 14), spark(100, 316, 12), spark(300, 306, 12),
     ]),
+    ("Diamant", brillant(*PIERRES["Diamant"], feux=("#ffc9dc", "#bfe4ff", "#ffe9b0", "#c9f5dc", "#d9ccff", "#ffd3c2", "#bdf0f5"))),
+    ("Saphir", brillant(*PIERRES["Saphir"])),
+    ("Émeraude", brillant(*PIERRES["Émeraude"])),
+    ("Topaze", brillant(*PIERRES["Topaze"])),
 ]
 
 # --- Barbes : sous la bouche ---------------------------------------------------------------------
@@ -2883,6 +2899,10 @@ TEINTES = {
     "Paillettes": ["#f0509c", 0.94, "#ffb0dc", 0.92, "#b01f78", 0.88],
     "Licorne": ["#f7a8e0", 0.93, "#a8d4ff", 0.95, "#c79bff", 0.92],
     "Nacre": ["#f2e6ee", 0.95, "#ffffff", 0.95, "#c4cdea", 0.88],
+    "Diamant": ["#cfddec", 0.95, "#f0f8ff", 0.9, "#7f94b4", 0.8],
+    "Saphir": ["#1440c8", 0.95, "#3470f4", 0.9, "#06186e", 0.8],
+    "Émeraude": ["#0a9450", 0.95, "#20c474", 0.9, "#034a2a", 0.8],
+    "Topaze": ["#ee8c0c", 0.95, "#ffbc30", 0.9, "#8c4e06", 0.8],
 }
 
 # Les packs : une tenue entière, vendue moins cher que ses objets un par un. Le
@@ -2988,7 +3008,7 @@ NIVEAUX = {
     "parure": [0, 1, 1, 1, 0, 0, 0, 1, 3, 2, 3, 3, 4, 5, 5, 0, 1, 2, 0, 1, 0, 0, 0, 2, 3, 3, 3, 4, 5, 1, 2, 1, 0, 2, 1, 2, 0, 1, 0, 2, 3, 1, 0, 2, 3, 4, 4, 3, 1, 2, 4, 5, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 3, 4, 1, 0, 1, 2, 2, 3, 2, 4],
     "outil": [0, 1, 0, 1, 1, 1, 2, 2, 3, 1, 3, 3, 4, 4, 5, 5, 1, 1, 0, 0, 1, 1, 2, 1, 0, 2, 3, 4, 5, 1, 1, 1, 1, 2, 1, 1, 2, 4, 0, 1, 2, 0, 1, 2, 3, 4, 5, 4],
     "meches": [0, 0, 0, 0, 0],
-    "matiere": [0, 1, 2, 2, 2, 3, 3, 4, 4, 5, 1, 1, 1, 0, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 2, 3, 4],
+    "matiere": [0, 1, 2, 2, 2, 3, 3, 4, 4, 5, 1, 1, 1, 0, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 2, 3, 4, 4, 3, 3, 3],
     "barbe": [0, 0, 1, 1, 1, 1, 2, 2, 3, 0, 1, 0, 0, 0, 1, 0, 1, 2, 2, 1, 3, 3, 4, 0, 1, 0, 0, 1, 2, 2, 1, 2, 2, 3, 3, 3, 5],
     "coupe": [0] * len(COUPES),
     "tatouage": [0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 4, 4, 5],
@@ -3293,8 +3313,9 @@ def milieu(nom, layers):
     return [haut, 10, *[round(v, 1) for v in m]]
 
 
-# Ce que `flamme.glsl` fait lui-même : un rubis taillé, de la glace, de la nacre, de l'or.
-ECLATS = {"Rubis": 1, "Givrée": 2, "Nacre": 3, "Dorée": 4}
+# Ce que `flamme.glsl` fait lui-même : une pierre taillée, de la glace, de la nacre, de l'or.
+# Il tire les reflets d'une pierre de ses `TEINTES` ; incolore, elle lance des feux.
+ECLATS = {**{nom: 1 for nom in PIERRES}, "Givrée": 2, "Nacre": 3, "Dorée": 4}
 
 
 def tidy(slot, items):

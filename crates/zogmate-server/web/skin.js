@@ -98,7 +98,7 @@ function matterBase(color, matter) {
   const tints = WARDROBE.teintes[matter - 1];
   return tints ? blend(color, tints[0], tints[1]) : color;
 }
-// Ce que `flamme.glsl` taille ou fait luire lui-même : 1, un rubis ; 2, de la glace ; 3, de la
+// Ce que `flamme.glsl` taille ou fait luire lui-même : 1, une pierre ; 2, de la glace ; 3, de la
 // nacre ; 4, de l'or. Zéro : une matière simple.
 const gemCut = (matter) => WARDROBE.eclats[matter - 1] || 0;
 // Couleur du corps à la hauteur `y` de son repère.
