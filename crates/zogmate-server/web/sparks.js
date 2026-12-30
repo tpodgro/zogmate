@@ -31,7 +31,7 @@ const pokeStyle = (from, style) => (!sparksLive() || ownsPoke(S.clients.get(from
 function earnedSkin(identity) {
   const sent = S.skins.get(identity) || '';
   if (!sent || !sparksLive()) return sent;
-  const kept = sent.split(',').map((n, i) => (mayWear(identity, SLOTS[i], +n) ? +n : 0));
+  const kept = sent.split(',').map((n, i) => (mayWear(identity, familyAt(i), +n) ? +n : 0));
   while (kept.length && !kept[kept.length - 1]) kept.pop();
   return String(kept);
 }

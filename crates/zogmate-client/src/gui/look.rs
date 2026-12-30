@@ -91,7 +91,7 @@ pub fn paint_flame(
     level: f32,
 ) {
     let voice = (level > 0.0).then_some(level);
-    paint_moving(ui, (center, radius), name, face, mood, voice);
+    paint_moving(ui, (center, radius), name, face, mood, voice, 0.0);
 }
 
 /// Ce qui la fait bouger en dehors de la voix. Par défaut, rien.
@@ -181,7 +181,8 @@ pub fn paint_stirred(
     paint_with(ui, place, name, face, mood, voice, stir);
 }
 
-/// `voice` l'anime, même à zéro ; sans elle, la flamme ne bouge pas.
+/// `voice` l'anime, même à zéro ; sans elle, la flamme ne bouge pas. `turned` : 0, de
+/// face ; 1, de dos.
 fn paint_moving(
     ui: &egui::Ui,
     place: (Pos2, f32),
@@ -189,8 +190,15 @@ fn paint_moving(
     face: Face,
     mood: Mood,
     voice: Option<f32>,
+    turned: f32,
 ) {
-    paint_with(ui, place, name, face, mood, voice, Stir::default());
+    // Un tour de plus, comme celui d'un poke.
+    let startle = (turned != 0.0).then(|| Startle::turned(turned * std::f32::consts::PI));
+    let stir = Stir {
+        startle,
+        ..Default::default()
+    };
+    paint_with(ui, place, name, face, mood, voice, stir);
 }
 
 /// La mascotte, pour une attente ou une page vide : ce n'est personne.
@@ -329,6 +337,7 @@ pub fn paint_with(
         face.skin,
         mood,
         color.to_array(),
+        startle.spin.to_bits(),
     )
         .hash(&mut key);
     (radius.to_bits(), pixel.to_bits()).hash(&mut key);
@@ -357,12 +366,15 @@ pub fn paint_with(
 
 /// Ce qu'une flamme habillée occupe autour de son centre, en rayons : de chaque
 /// côté et au-dessus, puis en dessous. Le plus grand objet du catalogue y tient.
-const REACH: egui::Vec2 = egui::vec2(2.05, 1.75);
+const REACH: egui::Vec2 = egui::vec2(2.22, 1.75);
 const BELOW: f32 = 1.55;
 /// Rayon le plus grand de ma flamme dans l'atelier.
 const BIG: f32 = 100.0;
 /// Quand j'ai choisi ou essayé quelque chose pour la dernière fois.
 const CHOSEN: &str = "atelier-choix";
+/// Ma flamme en grand est-elle de dos ? Et le tatouage se choisit-il pour le dos ?
+const TURNED: &str = "atelier-dos";
+const TATTOO_BACK: &str = "atelier-tatouage-dos";
 
 /// Ma flamme telle que l'atelier la montre : silhouette et visage, puis tenue.
 pub(super) type Outfit = (u8, Vec<u8>);
@@ -379,6 +391,7 @@ pub(super) struct Dressed {
 enum Part {
     Color,
     Shape,
+    /// Une place : une famille, ou la seconde place d'une famille.
     Slot(usize),
     BeardColor,
     Pack,
@@ -422,17 +435,26 @@ fn item_in(skin: &[u8], slot: usize) -> u8 {
 /// Les objets de `skin` à débloquer avant de la porter. Ce que je porte déjà ne
 /// compte pas : mon reçu n'est peut-être pas encore arrivé.
 fn lacking(skin: &[u8], worn: &[u8], locked: impl Fn(usize, u8) -> bool) -> Vec<(usize, u8)> {
-    (0..slots::SLOTS.len())
-        .map(|slot| (slot, item_in(skin, slot)))
-        .filter(|(slot, n)| *n != 0 && *n != item_in(worn, *slot) && locked(*slot, *n))
-        .collect()
+    let mut all: Vec<(usize, u8)> = Vec::new();
+    for place in 0..slots::PLACES {
+        let item = (slots::family(place), item_in(skin, place));
+        // Le même tatouage devant et derrière ne se débloque qu'une fois.
+        let (slot, n) = item;
+        if n != 0 && !slots::wears(worn, slot, n) && locked(slot, n) && !all.contains(&item) {
+            all.push(item);
+        }
+    }
+    all
 }
 
 /// Ce qu'il faut débloquer d'abord : l'objet en main, sinon un pack porté en
 /// entier, moins cher, sinon le premier objet venu.
 fn to_unlock(skin: &[u8], lacking: &[(usize, u8)], held: Option<Part>) -> Option<Trying> {
     let first = lacking.first()?;
-    if let Some((slot, n)) = (lacking.iter()).find(|(slot, _)| held == Some(Part::Slot(*slot))) {
+    if let Some((slot, n)) = (lacking.iter()).find(|(slot, n)| match held {
+        Some(Part::Slot(place)) => slots::family(place) == *slot && item_in(skin, place) == *n,
+        _ => false,
+    }) {
         return Some(Trying::Item(*slot, *n));
     }
     let whole = |pack: &[u8]| {
@@ -454,6 +476,8 @@ pub(super) struct Model<'a> {
     /// Mes objets favoris, et celui dont je viens de cliquer le cœur.
     favorites: &'a BTreeSet<Item>,
     flipped: Cell<Option<Item>>,
+    /// Les objets se montrent de dos.
+    back: Cell<bool>,
 }
 
 /// La plus petite largeur d'une case de l'atelier : « écaille de tortue » y tient sur une ligne.
@@ -495,7 +519,7 @@ fn pick_flame(
     ui: &mut egui::Ui,
     me: &Model,
     choices: impl Iterator<Item = Choice>,
-    current: u8,
+    current: impl Fn(u8) -> bool,
     make: impl Fn(u8) -> Outfit,
     item: impl Fn(u8) -> Option<Item>,
 ) -> Option<u8> {
@@ -522,7 +546,7 @@ fn pick_flame(
             if !ui.is_rect_visible(rect) {
                 continue;
             }
-            let on = n == current;
+            let on = current(n);
             let fill = if on || r.hovered() { p.hover } else { p.raised };
             ui.painter().rect_filled(rect, 12.0, fill);
             if on {
@@ -542,7 +566,8 @@ fn pick_flame(
                 (Mood::Calm, on.then_some(0.0))
             };
             let at = rect.center() - egui::vec2(0.0, 6.0 + (foot + more) / 2.0);
-            paint_moving(ui, (at, 28.0), me.nick, face, mood, voice);
+            let turned = if me.back.get() { 1.0 } else { 0.0 };
+            paint_moving(ui, (at, 28.0), me.nick, face, mood, voice, turned);
             let ink = if on { p.strong } else { p.text };
             let text = label(ui, name, ink);
             let name = tr(name);
@@ -730,10 +755,72 @@ fn nothing(slot: usize) -> &'static str {
 
 /// `skin` avec cet objet dans cette famille.
 pub fn wearing(skin: &[u8], slot: usize, item: u8) -> Vec<u8> {
-    let mut skin = skin.to_vec();
-    skin.resize(skin.len().max(slot + 1), 0);
-    skin[slot] = item;
-    slots::tidy(skin).unwrap_or_default()
+    slots::placed(skin, slot, item)
+}
+
+/// Ce que l'atelier dit d'une famille qui se porte à deux.
+struct Doubles {
+    note: &'static str,
+    /// Le titre de ceux qui se portent seuls.
+    alone: &'static str,
+    /// Ce qui suit un objet qui se porte seul, puis une place libre.
+    only: &'static str,
+    free: &'static str,
+}
+
+fn doubles(slot: usize) -> Doubles {
+    if slot == slots::TOOL {
+        Doubles {
+            note: "Tu peux tenir deux outils, un dans chaque main. Ceux rangés sous « À porter seuls », tout en bas, prennent les deux mains.",
+            alone: "À porter seuls",
+            only: "Se porte seul",
+            free: "Un outil de plus",
+        }
+    } else {
+        Doubles {
+            note: "Tu peux porter deux parures si elles vont à des endroits différents : des ailes et un collier, par exemple. Celles rangées sous « À porter seules », tout en bas, n'en acceptent pas d'autre.",
+            alone: "À porter seules",
+            only: "Se porte seule",
+            free: "Une parure de plus",
+        }
+    }
+}
+
+/// Les deux places d'une famille : ce qui y est, et ce qui reste libre. Rend l'objet
+/// qu'on enlève.
+fn worn_row(ui: &mut egui::Ui, slot: usize, skin: &[u8]) -> Option<u8> {
+    let (p, said) = (pal(), doubles(slot));
+    form::note(ui, tr(said.note));
+    ui.add_space(4.0);
+    let places = [Some(slot), slots::second(slot)].into_iter().flatten();
+    let worn: Vec<u8> = places
+        .map(|at| item_in(skin, at))
+        .filter(|n| *n != 0)
+        .collect();
+    let mut gone = None;
+    ui.horizontal_wrapped(|ui| {
+        for n in &worn {
+            let name = tr(skin::item_name(slot, *n));
+            let b = form::Btn::main(name).icon(icons::CLOSE).small().ui(ui);
+            if b.on_hover_text(tf!("Enlever {}", name)).clicked() {
+                gone = Some(*n);
+            }
+        }
+        if worn.len() < 2 {
+            let alone = worn.first().is_some_and(|n| slots::spot(slot, *n) == 0);
+            let text = tr(if alone { said.only } else { said.free });
+            let font = egui::FontId::proportional(14.0);
+            let text = ui.painter().layout_no_wrap(text.into(), font, p.dim);
+            let size = egui::vec2(text.size().x + 28.0, 34.0);
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let line = egui::Stroke::new(1.5_f32, p.hover);
+            (ui.painter()).rect_stroke(rect, 17.0, line, egui::StrokeKind::Inside);
+            ui.painter()
+                .galley(rect.center() - text.size() / 2.0, text, p.dim);
+        }
+    });
+    ui.add_space(6.0);
+    gone
 }
 
 /// Un visage d'avant, défait en éléments séparés : ses yeux, sa bouche, et ses joues
@@ -785,14 +872,14 @@ pub(super) fn trying_on(face: Face, what: Trying) -> Outfit {
             } else {
                 now
             };
-            (shape, wearing(&skin, slot, n))
+            (shape, slots::put_on(&skin, slot, n).0)
         }
     }
 }
 
 /// Une tenue au hasard : toujours un visage, pas toujours un accessoire.
 fn surprise(mine: impl Fn(usize, u8) -> bool) -> Outfit {
-    let mut dice = [0u8; 4 + 2 * slots::SLOTS.len()];
+    let mut dice = [0u8; 4 + 2 * slots::PLACES];
     let _ = getrandom::fill(&mut dice);
     let one = |throw: u8, n: u8| throw % n.max(1) + 1;
     let (shape, face) = (
@@ -800,11 +887,17 @@ fn surprise(mine: impl Fn(usize, u8) -> bool) -> Outfit {
         one(dice[1], zogmate_proto::FACES),
     );
     let mut skin = Vec::new();
-    for (slot, throws) in dice[4..].as_chunks::<2>().0.iter().enumerate() {
+    for (place, throws) in dice[4..].as_chunks::<2>().0.iter().enumerate() {
+        let slot = slots::family(place);
         let item = one(throws[0], slots::count(slot));
+        // Un second objet va avec le premier.
+        let first = item_in(&skin, slot);
+        if place != slot && (first == 0 || !slots::paired(slot, first, item)) {
+            continue;
+        }
         // Trois objets portés en moyenne : au-delà, la flamme disparaît dessous.
         if slots::offered(slot, item) && mine(slot, item) && throws[1] % 8 < 3 {
-            skin = wearing(&skin, slot, item);
+            skin = wearing(&skin, place, item);
         }
     }
     // Une barbe sur deux est teinte.
@@ -1196,7 +1289,12 @@ impl App {
                 (Mood::Calm, 0.0)
             };
             let at = rect.center_top() + egui::vec2(0.0, REACH.y * radius);
-            paint_moving(ui, (at, radius), &nick, face, mood, Some(level));
+            // Pour choisir le tatouage du dos, elle se retourne.
+            let back = ui
+                .data(|d| d.get_temp(egui::Id::new(TURNED)))
+                .unwrap_or(false);
+            let turned = motion::toward(ui.ctx(), egui::Id::new(TURNED).with("tour"), back, 0.4);
+            paint_moving(ui, (at, radius), &nick, face, mood, Some(level), turned);
             ui.vertical_centered(|ui| emoji::title(ui, &nick, 19.0));
             // Toujours une ligne : les boutons ne bougent pas quand on essaie.
             let state = match (fitting, ready) {
@@ -1319,7 +1417,13 @@ impl App {
     pub(super) fn take_off(&mut self, what: Trying) {
         let held = (self.profile.fitting.as_ref()).and_then(|f| f.held.as_ref());
         let in_hand = held.is_some_and(|(part, _)| match what {
-            Trying::Item(slot, _) => *part == Part::Slot(slot),
+            Trying::Item(slot, n) => match *part {
+                Part::Slot(place) => {
+                    let now = self.fitted().outfit.1;
+                    slots::family(place) == slot && item_in(&now, place) == n
+                }
+                _ => false,
+            },
             Trying::Pack(_) => *part == Part::Pack,
         });
         if in_hand {
@@ -1332,8 +1436,25 @@ impl App {
         if let Some(mut fitting) = self.profile.fitting.take() {
             for (slot, n) in lacking {
                 if matches!(what, Trying::Pack(_)) || what == Trying::Item(slot, n) {
-                    let own = item_in(&worn.outfit.1, slot);
-                    fitting.now.outfit.1 = wearing(&fitting.now.outfit.1, slot, own);
+                    let skin = &mut fitting.now.outfit.1;
+                    if slots::spots(slot).is_empty() {
+                        for place in [Some(slot), slots::second(slot)].into_iter().flatten() {
+                            if item_in(skin, place) == n {
+                                *skin = wearing(skin, place, item_in(&worn.outfit.1, place));
+                            }
+                        }
+                        continue;
+                    }
+                    *skin = slots::take_off(skin, slot, n);
+                    // Ce que je porte revient s'il y a de nouveau la place.
+                    for place in [Some(slot), slots::second(slot)].into_iter().flatten() {
+                        let own = item_in(&worn.outfit.1, place);
+                        let first = item_in(skin, slot);
+                        let room = slots::second(slot).is_some_and(|p| item_in(skin, p) == 0);
+                        if own != 0 && (first == 0 || room && slots::paired(slot, first, own)) {
+                            *skin = slots::put_on(skin, slot, own).0;
+                        }
+                    }
                 }
             }
             fitting.held = None;
@@ -1483,6 +1604,7 @@ impl App {
             coin: self.coin(),
             favorites: &favorites,
             flipped: Cell::new(None),
+            back: Cell::new(false),
         };
         for (kind, family) in PAGES[shown].iter().copied() {
             // Ce qui correspond, sous le nom de sa famille quand on cherche partout.
@@ -1540,7 +1662,7 @@ impl App {
                         } else {
                             now.clone()
                         };
-                        (shape, wearing(&skin, slot, n))
+                        (shape, slots::put_on(&skin, slot, n).0)
                     };
                     let row = |ui: &mut egui::Ui, salt: &str, items: &[(usize, u8)]| {
                         let choices = (1..).zip(items).map(|(i, (slot, n))| {
@@ -1549,7 +1671,7 @@ impl App {
                             (i, name, slots::level(*slot, *n), price)
                         });
                         // Plusieurs peuvent être à l'essai : d'abord le dernier cliqué.
-                        let worn = |(s, n): &&(usize, u8)| item_in(&now.1, *s) == *n;
+                        let worn = |(s, n): &&(usize, u8)| slots::wears(&now.1, *s, *n);
                         let last = |(s, n): &&(usize, u8)| {
                             self.profile.pointed == Some(Trying::Item(*s, *n))
                         };
@@ -1562,8 +1684,9 @@ impl App {
                             let (slot, n) = items[usize::from(i) - 1];
                             Some((slot as u8, n))
                         };
-                        let picked =
-                            ui.push_id(salt, |ui| pick_flame(ui, &me, choices, on, make, item));
+                        let picked = ui.push_id(salt, |ui| {
+                            pick_flame(ui, &me, choices, |i| i == on, make, item)
+                        });
                         picked.inner.map(|i| items[usize::from(i) - 1])
                     };
                     let mut picked = row(ui, "vitrine", &shown);
@@ -1580,8 +1703,9 @@ impl App {
                         picked = row(ui, "envies", &wishes).or(picked);
                     }
                     if let Some((slot, n)) = picked {
-                        part = Part::Slot(slot);
                         now = dress((slot, n));
+                        let second = slots::second(slot).filter(|p| item_in(&now.1, *p) == n);
+                        part = Part::Slot(second.unwrap_or(slot));
                     }
                     found = true;
                 }
@@ -1614,7 +1738,8 @@ impl App {
                         .find(|(n, _)| worn(*n) == skin)
                         .map_or(0, |(n, _)| n);
                     let make = |n| (now.0, worn(n));
-                    if let Some(n) = pick_flame(ui, &me, packs.into_iter(), on, make, item) {
+                    if let Some(n) = pick_flame(ui, &me, packs.into_iter(), |n| n == on, make, item)
+                    {
                         part = Part::Pack;
                         now.1 = worn(n);
                     }
@@ -1642,7 +1767,8 @@ impl App {
                         Some(cut) => Some((slots::CUT as u8, cut)),
                     };
                     let all = sift(ui, all.chain(cuts).collect(), &item);
-                    if let Some(n) = pick_flame(ui, &me, all.into_iter(), worn, make, item) {
+                    if let Some(n) = pick_flame(ui, &me, all.into_iter(), |n| n == worn, make, item)
+                    {
                         part = Part::Shape;
                         now = made(n, face);
                     }
@@ -1663,7 +1789,8 @@ impl App {
                     let item = |n| (n != 0).then_some((slot as u8, n));
                     let all = sift(ui, all.collect(), &item);
                     let make = |n| (now.0, wearing(&skin, slot, n));
-                    if let Some(n) = pick_flame(ui, &me, all.into_iter(), worn, make, item) {
+                    if let Some(n) = pick_flame(ui, &me, all.into_iter(), |n| n == worn, make, item)
+                    {
                         part = Part::Slot(slot);
                         now.1 = wearing(&skin, slot, n);
                     }
@@ -1692,7 +1819,28 @@ impl App {
                     } else {
                         now.clone()
                     };
-                    let worn = skin.get(slot).copied().unwrap_or(0);
+                    // Un tatouage se choisit pour le visage ou pour le dos.
+                    let mut place = slot;
+                    if !everywhere && slot == slots::TATTOO {
+                        let id = egui::Id::new(TATTOO_BACK);
+                        let mut back = ui.data(|d| d.get_temp(id)).unwrap_or(false);
+                        form::note(
+                            ui,
+                            tr(
+                                "Tu peux porter deux tatouages, un sur le visage et un dans le dos. Choisis d'abord l'endroit.",
+                            ),
+                        );
+                        ui.add_space(4.0);
+                        let sides = [(false, tr("Visage")), (true, tr("Dos"))];
+                        form::segments(ui, &mut back, &sides);
+                        ui.add_space(6.0);
+                        ui.data_mut(|d| d.insert_temp(id, back));
+                        if back {
+                            place = slots::TATTOO_BACK;
+                        }
+                        me.back.set(back);
+                    }
+                    let worn = item_in(&skin, place);
                     let items = (1..=slots::count(slot)).filter(|n| slots::offered(slot, *n));
                     let price = |n| self.trying_price(Trying::Item(slot, n));
                     // Du plus commun au plus rare.
@@ -1700,17 +1848,72 @@ impl App {
                     items.sort_by_key(|n| slots::level(slot, *n));
                     let items = (items.into_iter())
                         .map(|n| (n, skin::item_name(slot, n), slots::level(slot, n), price(n)));
+                    // Deux parures, deux outils : un clic met l'objet, un autre l'enlève.
+                    if !slots::spots(slot).is_empty() {
+                        let item = |n| Some((slot as u8, n));
+                        let items = sift(ui, items.collect(), &item);
+                        let gone = (!everywhere).then(|| worn_row(ui, slot, &skin)).flatten();
+                        let mut picked = gone;
+                        let make = |n| (shape, slots::put_on(&skin, slot, n).0);
+                        let on = |n| slots::wears(&skin, slot, n);
+                        // Rangés par endroit ; ceux qui se portent seuls, à la fin.
+                        let ends = slots::spots(slot).len() as u8;
+                        let shelves = match everywhere {
+                            true => vec![None],
+                            false => (1..=ends).chain([0]).map(Some).collect(),
+                        };
+                        for shelf in shelves {
+                            let here =
+                                |c: &&Choice| shelf.is_none_or(|s| slots::spot(slot, c.0) == s);
+                            let here: Vec<Choice> = items.iter().filter(here).copied().collect();
+                            if let Some(spot) = shelf.filter(|_| !here.is_empty()) {
+                                let spots = slots::spots(slot);
+                                let title = usize::from(spot).checked_sub(1).map(|at| &*spots[at]);
+                                let title = title.unwrap_or(doubles(slot).alone);
+                                ui.add_space(4.0);
+                                ui.label(theme::bold(tr(title), 15.0));
+                            }
+                            let here = here.into_iter();
+                            let row = ui.push_id(("endroit", shelf), |ui| {
+                                pick_flame(ui, &me, here, on, make, item)
+                            });
+                            picked = picked.or(row.inner);
+                        }
+                        if let Some(n) = picked {
+                            if on(n) {
+                                part = Part::Whole;
+                                self.profile.pointed = None;
+                                now = (shape, slots::take_off(&skin, slot, n));
+                            } else {
+                                let (skin, place) = slots::put_on(&skin, slot, n);
+                                part = Part::Slot(place);
+                                now = (shape, skin);
+                            }
+                        }
+                        continue;
+                    }
                     // Une flamme a toujours des yeux et une bouche.
                     let none = (!sieve.narrow() && !matches!(slot, slots::EYES | slots::MOUTH))
                         .then(|| (0, nothing(slot), Some(u8::MAX), None));
                     let all = none.into_iter().chain(items);
                     let item = |n| (n != 0).then_some((slot as u8, n));
                     let all = sift(ui, all.collect(), &item);
-                    let make = |n| (shape, wearing(&skin, slot, n));
-                    if let Some(n) = pick_flame(ui, &me, all.into_iter(), worn, make, item) {
-                        part = Part::Slot(slot);
-                        now = (shape, wearing(&skin, slot, n));
+                    let make = |n| {
+                        let mut skin = wearing(&skin, place, n);
+                        if place == slots::TATTOO_BACK {
+                            // Des ailes et des outils cacheraient les tatouages à choisir.
+                            for over in [slots::TRIM, slots::TRIM_2, slots::TOOL, slots::TOOL_2] {
+                                skin = wearing(&skin, over, 0);
+                            }
+                        }
+                        (shape, skin)
+                    };
+                    let on = |n| n == worn;
+                    if let Some(n) = pick_flame(ui, &me, all.into_iter(), on, make, item) {
+                        part = Part::Slot(place);
+                        now = (shape, wearing(&skin, place, n));
                     }
+                    me.back.set(false);
                 }
             }
         }
@@ -1728,6 +1931,20 @@ impl App {
             );
         }
         let flipped = me.flipped.get();
+        // Ma flamme en grand se retourne tant qu'on choisit le tatouage du dos.
+        let tattoo = !everywhere && PAGES[page].0 == Page::Slot(slots::TATTOO);
+        ui.data_mut(|d| {
+            let back = tattoo && d.get_temp(egui::Id::new(TATTOO_BACK)).unwrap_or(false);
+            d.insert_temp(egui::Id::new(TURNED), back);
+        });
+        let old =
+            (self.view.as_ref()).is_some_and(|v| v.has_skins && v.protocol < slots::SECONDS_SINCE);
+        if old && now.1.len() > slots::SLOTS.len() {
+            form::note(
+                ui,
+                tr("Ce serveur est trop ancien : les autres n'y voient pas tes seconds objets."),
+            );
+        }
         if self.view.as_ref().is_some_and(|v| !v.has_skins) && !now.1.is_empty() {
             form::note(
                 ui,
@@ -1735,9 +1952,10 @@ impl App {
             );
         }
         match part {
-            Part::Slot(slot) => {
-                let n = item_in(&now.1, slot);
-                self.profile.pointed = (n != 0).then_some(Trying::Item(slot, n));
+            Part::Slot(place) => {
+                let n = item_in(&now.1, place);
+                let item = Trying::Item(slots::family(place), n);
+                self.profile.pointed = (n != 0).then_some(item);
             }
             Part::Pack => {
                 let packs = (1..).take(slots::packs().len());
@@ -1789,7 +2007,9 @@ impl App {
         if let Some(shape) = shape {
             self.send(ClientMsg::SetShape(shape));
         }
-        let skin = &self.settings.skin;
+        // Un serveur d'avant refuserait les seconds objets.
+        let protocol = self.view.as_ref().map_or(0, |v| v.protocol);
+        let skin = &slots::for_protocol(&self.settings.skin, protocol);
         // Une tenue jamais choisie ici n'efface pas celle d'un autre appareil.
         let known = self.view.as_ref().filter(|v| v.has_skins);
         let known = known.map(|v| v.sent_skins.get(&self.my_identity));
@@ -1987,6 +2207,28 @@ mod tests {
         assert_eq!(to_unlock(&skin, &[], held), None);
     }
 
+    /// Un second objet se débloque comme le premier, et le même tatouage devant et
+    /// derrière une seule fois.
+    #[test]
+    fn second_items_must_be_unlocked_too() {
+        let (sword, shield) = (9, 26);
+        let armed = dressed(&[(slots::TOOL, sword), (slots::TOOL_2, shield)])
+            .outfit
+            .1;
+        let all = lacking(&armed, &[], |_, _| true);
+        assert_eq!(all, [(slots::TOOL, sword), (slots::TOOL, shield)]);
+        let held = Some(Part::Slot(slots::TOOL_2));
+        let first = Some(Trying::Item(slots::TOOL, shield));
+        assert_eq!(to_unlock(&armed, &all, held), first);
+        // Changer de main un outil que je porte ne coûte rien.
+        let worn = dressed(&[(slots::TOOL, shield)]).outfit.1;
+        assert_eq!(lacking(&armed, &worn, |_, _| true), [(slots::TOOL, sword)]);
+        let inked = dressed(&[(slots::TATTOO, 9), (slots::TATTOO_BACK, 9)])
+            .outfit
+            .1;
+        assert_eq!(lacking(&inked, &[], |_, _| true), [(slots::TATTOO, 9)]);
+    }
+
     /// Un pack porté en entier s'achète comme un pack, moins cher.
     #[test]
     fn a_whole_pack_is_unlocked_as_a_pack() {
@@ -2078,7 +2320,12 @@ mod tests {
     #[test]
     fn every_item_fits_the_preview() {
         let check = |shape: u8, slot: usize, item: u8| {
-            let form = Form::new("moi", shape).dressed(&wearing(&[], slot, item));
+            let mut skin = wearing(&[], slot, item);
+            // Deux outils s'écartent un peu.
+            if slot == slots::TOOL_2 && item != 2 {
+                skin = wearing(&skin, slots::TOOL, 2);
+            }
+            let form = Form::new("moi", shape).dressed(&skin);
             for step in 0..8 {
                 let now = Now {
                     t: step as f32 * 0.73,
@@ -2100,7 +2347,7 @@ mod tests {
                 for v in art.vertices().filter(|v| v.color.a() > 20) {
                     let at = v.pos / 180.0;
                     let inside = at.x.abs() <= REACH.x && -at.y <= REACH.y && at.y <= BELOW;
-                    let name = skin::item_name(slot, item);
+                    let name = skin::item_name(slots::family(slot), item);
                     assert!(inside, "{name} sur la silhouette {shape} : {at:?}");
                 }
             }
@@ -2112,6 +2359,10 @@ mod tests {
             for item in 1..=slots::count(slot) {
                 for shape in [1, 8, 9] {
                     check(shape, slot, item);
+                    // Dans l'autre main, ou avec une autre parure.
+                    if let Some(place) = slots::second(slot) {
+                        check(shape, place, item);
+                    }
                 }
             }
         }

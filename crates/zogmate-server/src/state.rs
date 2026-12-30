@@ -1260,7 +1260,11 @@ impl Server {
         Self::take_chat_token(c)?;
         let identity = c.info.identity.clone();
         if st.store.set_skin(&identity, skin.clone()) {
-            Self::broadcast_since(&st, V25, &ServerMsg::Skins(vec![(identity, skin)]));
+            // Une version d'avant ne sait pas lire les seconds objets.
+            for c in st.clients.values().filter(|c| c.protocol >= V25) {
+                let skin = zogmate_proto::skin::for_protocol(&skin, c.protocol);
+                Self::send_to(c, &ServerMsg::Skins(vec![(identity.clone(), skin)]));
+            }
         }
         Ok(())
     }
@@ -1987,7 +1991,7 @@ impl Server {
             let skins: Vec<(String, Vec<u8>)> = st
                 .store
                 .skins()
-                .map(|(i, s)| (i.into(), s.into()))
+                .map(|(i, s)| (i.into(), zogmate_proto::skin::for_protocol(s, protocol)))
                 .collect();
             out.extend(skins.chunks(500).map(|l| ServerMsg::Skins(l.to_vec())));
         }

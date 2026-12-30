@@ -205,6 +205,14 @@ impl Startle {
         v.axes = v.axes.map(|axis| self.bent(axis));
     }
 
+    /// Rien d'autre qu'un tour sur elle-même, en radians.
+    pub fn turned(spin: f32) -> Self {
+        Self {
+            spin,
+            ..Default::default()
+        }
+    }
+
     /// Ajoute son tour à celui de la flamme : de dos la moitié du temps.
     pub fn turn(&self, flame: &mut Flame) {
         if self.spin == 0.0 {

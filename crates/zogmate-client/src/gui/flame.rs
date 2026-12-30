@@ -1098,6 +1098,15 @@ fn handed(points: &[Pos2], sin: f32, cos: f32) -> Vec<Pos2> {
     points.iter().map(put).collect()
 }
 
+/// Ce que tient l'autre main : le reflet de la première.
+fn other_handed(points: &[Pos2], sin: f32, cos: f32) -> Vec<Pos2> {
+    let mirrored = |points: &[Pos2]| -> Vec<Pos2> {
+        let put = |p: &Pos2| pos2(400.0 - p.x, p.y);
+        points.iter().map(put).collect()
+    };
+    mirrored(&handed(&mirrored(points), -sin, cos))
+}
+
 impl Flame<'_> {
     /// Agrandissement et tremblement d'un cri.
     fn shaken(&self, at: Pos2, size: f32) -> (Pos2, f32) {
@@ -1273,6 +1282,7 @@ impl Flame<'_> {
         match hold {
             Hold::Still => vec![points.to_vec()],
             Hold::Hand => vec![handed(points, sin, cos)],
+            Hold::OtherHand => vec![other_handed(points, sin, cos)],
             // Une cravate reste droite, sous l'avant du menton.
             Hold::Neck if side == Side::Chin => {
                 vec![flat(cos.abs().max(0.2).copysign(cos), 38.0 * sin)]
@@ -1419,6 +1429,10 @@ impl Flame<'_> {
             vec![match hold {
                 Hold::Hand => {
                     let points = handed(points, 0.0, self.facing().cos());
+                    points.into_iter().map(up).collect()
+                }
+                Hold::OtherHand => {
+                    let points = other_handed(points, 0.0, self.facing().cos());
                     points.into_iter().map(up).collect()
                 }
                 Hold::Still => points.iter().map(|p| up(*p)).collect(),
@@ -2342,9 +2356,14 @@ mod tests {
         let items = (0..SLOTS.len()).flat_map(|s| (1..=count(s)).map(move |n| (s, n)));
         // Un outil est tenu à côté du corps, ou tourne autour, et une
         // longue barbe pend sous lui ; le reste s'en éloigne peu.
-        for (slot, item) in items {
-            let mut skin = [0; SLOTS.len()];
-            skin[slot] = item;
+        let twice = |(slot, item)| {
+            let second = zogmate_proto::skin::second(slot).map(|place| (place, item));
+            std::iter::once((slot, item)).chain(second)
+        };
+        for (place, item) in items.flat_map(twice) {
+            let slot = zogmate_proto::skin::family(place);
+            let mut skin = [0; zogmate_proto::skin::PLACES];
+            skin[place] = item;
             for face in [1, 8] {
                 let shape = zogmate_proto::join_shape(1 + item % 9, face);
                 let form = Form::new("abc", shape).dressed(&skin);
@@ -2393,7 +2412,7 @@ mod tests {
                         flame.over(&mut art, Pos2::ZERO, 400.0, 1.0);
                         for p in art.vertices().map(|v| v.pos) {
                             let far = if slot == zogmate_proto::skin::TOOL {
-                                470.0
+                                500.0
                             } else {
                                 350.0
                             };

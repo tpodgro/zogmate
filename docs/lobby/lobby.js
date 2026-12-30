@@ -9,7 +9,7 @@ const myChannel = () => 1, textOnly = () => false, layScreen = () => {}, chosenS
 const peopleIn = (canal) => [...S.clients.values()].filter((c) => c.channel === canal);
 const earnedSkin = (qui) => [...S.clients.values()].find((c) => c.identity === qui).skin;
 const lookOf = (qui) => qui, badgeColor = (nom) => BANDE.find((p) => p[1] === nom)[2];
-const EN = {"Toi":"You","Te retourner":"Turn around","Ma flamme":"My flame","Annuler":"Cancel","Valider":"Confirm","Sa couleur est aussi celle de ton pseudo.":"Its color is also your nickname's color.","Ta tenue du moment":"Your current outfit","À l'essai : valide pour la porter":"Trying on: confirm to wear it","Une tenue entière, 30 % moins chère que ses objets un par un. Ta silhouette ne change pas.":"A whole outfit, 30% cheaper than its items one by one. Your shape stays the same.","Copain":"Buddy","Samouraï":"Samurai","Cosmonaute":"Cosmonaut","Sorcier":"Wizard","Ange":"Angel","Banquise":"Ice floe","Noël":"Santa","Cuistot":"Cook","Shérif":"Sheriff","Féerique":"Fairy tale","Phénix":"Phoenix","Étudiant":"Student","Pêcheur":"Angler","Peintre":"Painter","Plage":"Beach","Bricoleur":"Handyman","Inventeur":"Inventor","Alchimiste":"Alchemist","Pharaon":"Pharaoh","Sylvestre":"Woodland","Tempête":"Storm","Céleste":"Celestial","Princesse":"Princess","Sirène":"Mermaid","Licorne":"Unicorn","Mariée":"Bride","Fée des fleurs":"Flower fairy","Soirée pyjama":"Pajama party","Bal":"Ball","Cupidon":"Cupid","Minou":"Kitty","Bûcheron":"Lumberjack","Détective":"Detective","Cinéma":"Movie night","Singularité":"Singularity","Nébuleux":"Nebula","Ardents":"Burning","Diamants":"Diamonds","Lunes":"Moons","K.O.":"Knocked out","Pièces":"Coins","Boutons":"Buttons","Arc-en-ciel":"Rainbow","Larmoyants":"Teary","Fleuris":"Blossoms","Biche":"Doe eyes","Rêveuse":"Dreamy","Chewing-gum":"Bubblegum","Sucette":"Lollipop","Dent en or":"Gold tooth","Bagues":"Braces","Rose aux dents":"Rose in teeth","Brin de blé":"Wheat stalk","Moustache de lait":"Milk moustache","Cousue":"Stitched","Bec":"Beak","Tétine":"Pacifier","Gothique":"Gothic","Bisou":"Kiss","Cerises":"Cherries","Fraise":"Strawberry","Brosse à dents":"Toothbrush","Pipe à bulles":"Bubble pipe","Sifflet":"Whistle","Sourire de diamant":"Diamond smile","Dent perdue":"Missing tooth","Langue fourchue":"Forked tongue","Égaliseur":"Equalizer","Masque kawaii":"Kawaii mask","Os":"Bone","Filet de bave":"Drool","Défenses":"Tusks","Souffle de feu":"Fire breath","Cascade arc-en-ciel":"Rainbow waterfall","Bouche cosmique":"Cosmic mouth","Rondes":"Round","Noires":"Black","Aviateur":"Aviator","Carrées":"Square","Cœurs":"Hearts","Étoiles":"Stars","Visière":"Visor","Flammèches":"Blaze","Nébuleuse":"Nebula","Œil de chat":"Cat eye","Stores":"Shutter shades","Demi-lune":"Half-moon","Natation":"Swimming","Loup":"Masquerade","Casque VR":"VR headset","Marguerites":"Daisies","Bandeau ninja":"Ninja mask","Cristal":"Crystal","Éclipse":"Eclipse","Papillons":"Butterflies","Fraises":"Strawberries","Perles":"Beads","Petits cœurs":"Little hearts","Rétro":"Retro","Écaille":"Tortoiseshell","Farceuses":"Prankster","Hypnose":"Hypnosis","Plongée":"Scuba","Éclairs":"Lightning bolts","Œufs au plat":"Fried eggs","Matrice":"Matrix","Arcs-en-ciel":"Rainbows","Masque de nuit":"Sleep mask","Séraphin":"Seraph","Trou noir":"Black hole","Rondes marron":"Brown round","Rondes beiges":"Beige round","Rondes noires":"Black round","Rondes argentées":"Silver round","Rondes dorées":"Gold round","Rectangles marron":"Brown rectangles","Rectangles beiges":"Beige rectangles","Rectangles noirs":"Black rectangles","Rectangles argentés":"Silver rectangles","Rectangles dorés":"Gold rectangles","Rondes argent brillant":"Shiny silver round frames","Rondes or brillant":"Shiny gold round frames","Rondes or rose":"Rose gold round frames","Rondes écaille de tortue":"Tortoiseshell round frames","Rondes en bois":"Wooden round frames","Rondes en marbre":"Marble round frames","Rondes léopard":"Leopard round frames","Rondes en nacre":"Pearl round frames","Rectangles argent brillant":"Shiny silver rectangles","Rectangles or brillant":"Shiny gold rectangles","Rectangles or rose":"Rose gold rectangles","Rectangles écaille de tortue":"Tortoiseshell rectangles","Rectangles en bois":"Wooden rectangles","Rectangles en marbre":"Marble rectangles","Rectangles léopard":"Leopard rectangles","Rectangles en nacre":"Pearl rectangles","Casquette":"Cap","Bonnet":"Beanie","Couronne":"Crown","Gibus":"Top hat","Fête":"Party","Cornes":"Horns","Oreilles":"Cat ears","Auréole":"Halo","Casque":"Headset","Sorcière":"Witch","Fleurs":"Flowers","Nœud":"Bow","Cow-boy":"Cowboy","Astronaute":"Astronaut","Soleil":"Sun","Béret":"Beret","Canotier":"Boater","Chantier":"Hard hat","Canard":"Duck","Antennes":"Antennae","Oreilles de lapin":"Bunny ears","Bois de cerf":"Antlers","Champignon":"Mushroom","Mortier":"Mortarboard","Diadème":"Tiara","Orage":"Thunderstorm","Planète":"Planet","Chapka":"Trapper hat","Nid":"Nest","Ananas":"Pineapple","Citrouille":"Pumpkin","Capeline":"Sun hat","Barrettes":"Hair clips","Couronne de roses":"Rose crown","Bigoudis":"Hair curlers","Oreilles de panda":"Panda ears","Couronne de papillons":"Butterfly crown","Voile":"Veil","Barbe":"Beard","Papillon":"Bow tie","Écharpe":"Scarf","Pansement":"Bandage","Rousseur":"Freckles","Joues roses":"Rosy cheeks","Peintures":"War paint","Chaîne en or":"Gold chain","Hawaï":"Lei","Monarque":"Monarch","Ailes d'ange":"Angel wings","Ailes de feu":"Fire wings","Anneau astral":"Astral ring","Cravate":"Tie","Collier de perles":"Pearl necklace","Médaille":"Medal","Grelot":"Bell collar","Collier à pointes":"Spiked collar","Cicatrice":"Scar","Joues étoilées":"Starry cheeks","Joues en cœur":"Heart cheeks","Bouée":"Rubber ring","Lucioles":"Fireflies","Ailes de chauve-souris":"Bat wings","Ailes de fée":"Fairy wings","Ailes cosmiques":"Cosmic wings","Créoles":"Hoop earrings","Pendants":"Drop earrings","Pendentif cœur":"Heart pendant","Ras-de-cou":"Choker","Boa":"Feather boa","Nœud de satin":"Satin bow","Paillettes":"Glitter","Papillon posé":"Resting butterfly","Moustaches de chat":"Cat whiskers","Queue de renard":"Fox tail","Queue de sirène":"Mermaid tail","Sac à dos":"Backpack","Guirlande lumineuse":"String lights","Collier de diamants":"Diamond necklace","Ailes mécaniques":"Mechanical wings","Ailes arc-en-ciel":"Rainbow wings","Tourbillon de pétales":"Petal swirl","Bulles de savon":"Soap bubbles","Cœurs flottants":"Floating hearts","Tentacules":"Tentacles","Cravate rouge":"Red tie","Cravate noire":"Black tie","Cravate à rayures":"Striped tie","Cravate à pois":"Polka dot tie","Cravate à damier":"Checkered tie","Cravate à fleurs":"Floral tie","Cravate à cœurs":"Heart tie","Cravate écossaise":"Tartan tie","Cravate à canards":"Duck tie","Cravate arc-en-ciel":"Rainbow tie","Cravate dorée":"Golden tie","Cravate galaxie":"Galaxy tie","Guimauve":"Marshmallow","Micro":"Mic","Tasse":"Mug","Manette":"Gamepad","Marteau":"Hammer","Clé à molette":"Wrench","Baguette":"Wand","Guitare":"Guitar","Épée":"Sword","Ballon":"Balloon","Faux":"Scythe","Sabre néon":"Neon saber","Sceptre":"Scepter","Galaxie":"Galaxy","Dragonnet":"Baby dragon","Parapluie":"Umbrella","Canne à pêche":"Fishing rod","Livre":"Book","Glace":"Ice cream","Lanterne":"Lantern","Appareil photo":"Camera","Pinceau":"Paintbrush","Drapeau":"Flag","Bouclier":"Shield","Foudre":"Lightning","Comète":"Comet","Miroir":"Mirror","Sac à main":"Handbag","Rouge à lèvres":"Lipstick","Éventail":"Folding fan","Barbe à papa":"Cotton candy","Nounours":"Teddy bear","Rose éternelle":"Eternal rose","Pop-corn":"Popcorn","Hache":"Axe","Arc":"Archer's bow","Loupe":"Magnifying glass","Téléphone":"Phone","Radio":"Boombox","Trophée":"Trophy","Chaton":"Kitten","Fée":"Fairy","Trident des enfers":"Hellfire trident","Dorée":"Golden","Givrée":"Frosted","Crépuscule":"Twilight","Toxique":"Toxic","Nocturne":"Nocturnal","Néon":"Neon","Abysses":"Abyss","Bonbon":"Candy","Tigrée":"Tiger","Léopard":"Leopard","Pastèque":"Watermelon","Mousse":"Moss","Marbre":"Marble","Rubis":"Ruby","Fantôme":"Ghost","Aurore":"Aurora","Boule à neige":"Snow globe","Coquelicots":"Poppies","Lagon":"Lagoon","Érable":"Maple","Nacre":"Mother-of-pearl","Barbe de 3 jours":"Stubble","Bouc":"Goatee","Bouc et moustache":"Goatee and moustache","Barbe courte":"Short beard","Barbe mi-longue":"Medium beard","Barbe longue":"Long beard","Moustache guidon":"Handlebar moustache","Barbe viking":"Viking beard","Favoris":"Sideburns","Barbe blanche":"White beard","Mouche":"Soul patch","Moustache fine":"Thin moustache","Moustache brosse":"Brush moustache","Moustache morse":"Walrus moustache","Collier":"Chinstrap","Barbe fourchue":"Forked beard","Barbe à tresses":"Braided beard","Barbe de nain":"Dwarf beard","Barbe bouclée":"Curly beard","Barbe postiche":"Pharaoh's beard","Barbe de feu":"Fire beard","Moustache gauloise":"Gaulish moustache","Moustache en pointes":"Pointed moustache","Bouc pointu":"Pointed goatee","Rouflaquettes":"Sideburns","Barbe hipster":"Hipster beard","Barbe fleurie":"Flower beard","Barbe de druide":"Druid beard","Barbe de mousse":"Foam beard","Barbe arc-en-ciel":"Rainbow beard","Barbe en pixels":"Pixel beard","Barbe de glace":"Ice beard","Barbe d'abeilles":"Bee beard","Barbe de pieuvre":"Octopus beard","Barbe étoilée":"Starry beard","Pointe":"Spike","Cornue":"Horned","Tulipe":"Tulip","Huppe":"Crest","Hérisson":"Hedgehog","Bourrasque":"Gust","Volute":"Curl","Fontaine":"Fountain","Torche":"Torch","Couettes":"Pigtails","Mohican":"Mohawk","Flammette":"Little flame","Ancre marine":"Ship's anchor","Cœur Zog":"Zog heart","Étoile nautique":"Nautical star","Hirondelles":"Swallows","Griffes":"Claw marks","Code-barres":"Barcode","Rose rouge":"Red rose","Toile d'araignée":"Spider web","Flammes hot rod":"Hot rod flames","As de pique":"Ace of spades","Fil barbelé":"Barbed wire","Pattes de chat":"Cat paws","Grue en papier":"Paper crane","Montagnes":"Mountains","Boussole":"Compass","Crâne aux roses":"Skull and roses","Serpent":"Snake","Grande vague":"Great wave","Glyphes":"Glyphs","Soleil et lune":"Sun and moon","Phalène":"Moth","Cerisier":"Cherry blossom","Carpe koï":"Koi carp","Loup polaire":"Arctic wolf","Carte du ciel":"Star chart","Dragon d'Orient":"Eastern dragon","Phénix ardent":"Blazing phoenix","Troisième œil":"Third eye","Fard rose":"Pink eyeshadow","Fard bleu":"Blue eyeshadow","Trait de chat":"Cat-eye liner","Blush pêche":"Peach blush","Points fluo":"Neon dots","Smoky charbon":"Charcoal smoky","Coucher de soleil":"Sunset","Mascara qui coule":"Runny mascara","Cœurs peints":"Painted hearts","Chaton peint":"Painted kitten","Vampire de minuit":"Midnight vampire","Tigre":"Tiger","Renard":"Fox","Papillon peint":"Painted butterfly","Arlequin":"Harlequin","Cléopâtre":"Cleopatra","Strass":"Rhinestones","Arc-en-ciel peint":"Painted rainbow","Éclair glam":"Glam bolt","Écailles de sirène":"Mermaid scales","Cygne noir":"Black swan","Reine des glaces":"Ice queen","Jardin secret":"Secret garden","Voie lactée":"Milky Way","Porcelaine dorée":"Golden porcelain","Déesse solaire":"Sun goddess","Commun":"Common","Peu commun":"Uncommon","Épique":"Epic","Légendaire":"Legendary","Mythique":"Mythic","Billes":"Marbles","Rieurs":"Laughing","Malicieux":"Mischievous","Doux":"Gentle","Écarquillés":"Wide","Blasés":"Unimpressed","Rêveurs":"Dreamy","Grognons":"Grumpy","Pétillants":"Sparkling","Spirales":"Spirals","Félins":"Feline","Cils":"Lashes","Cyclope":"Cyclops","Gourmands":"Greedy","Sourire":"Smile","Grand rire":"Big laugh","En coin":"Smirk","Petite":"Small","Oh !":"Oh!","Blasée":"Meh","Langue tirée":"Tongue out","Crocs":"Fangs","Boudeuse":"Pout","Lapin":"Bunny","Toutes dents":"All teeth","Une mèche":"One lock","Chercher un objet":"Search items","Toutes les raretés":"All rarities","Rareté":"Rarity","Aucun objet trouvé. Essaie un autre mot ou une autre rareté.":"No item found. Try another word or another rarity.","Couleur personnalisée":"Custom color","Mèches":"Locks","Forme":"Shape","Nombre":"Number","Matière":"Material","Yeux":"Eyes","Bouche":"Mouth","Lunettes":"Glasses","Chapeau":"Hat","Parure":"Extras","Outil":"Tool","Tatouage":"Tattoo","Maquillage":"Makeup","D'origine":"Original","Couleur de la barbe":"Beard color","Toutes les couleurs sont gratuites":"All colors are free","Une matière remplace la couleur de ta flamme : la changer n'a plus d'effet sur elle. Cette couleur reste celle de ton pseudo et de la bannière de ton profil.":"A material replaces your flame's color: changing it no longer affects the flame. That color is still used for your nickname and your profile banner.","Naturel":"Natural","Unie":"Plain","Rien":"None","Au hasard":"Surprise me","Tout enlever":"Take everything off"};
+const EN = {"Toi":"You","Te retourner":"Turn around","Ma flamme":"My flame","Annuler":"Cancel","Valider":"Confirm","Sa couleur est aussi celle de ton pseudo.":"Its color is also your nickname's color.","Ta tenue du moment":"Your current outfit","À l'essai : valide pour la porter":"Trying on: confirm to wear it","Une tenue entière, 30 % moins chère que ses objets un par un. Ta silhouette ne change pas.":"A whole outfit, 30% cheaper than its items one by one. Your shape stays the same.","Copain":"Buddy","Samouraï":"Samurai","Cosmonaute":"Cosmonaut","Sorcier":"Wizard","Ange":"Angel","Banquise":"Ice floe","Noël":"Santa","Cuistot":"Cook","Shérif":"Sheriff","Féerique":"Fairy tale","Phénix":"Phoenix","Étudiant":"Student","Pêcheur":"Angler","Peintre":"Painter","Plage":"Beach","Bricoleur":"Handyman","Inventeur":"Inventor","Alchimiste":"Alchemist","Pharaon":"Pharaoh","Sylvestre":"Woodland","Tempête":"Storm","Céleste":"Celestial","Princesse":"Princess","Sirène":"Mermaid","Licorne":"Unicorn","Mariée":"Bride","Fée des fleurs":"Flower fairy","Soirée pyjama":"Pajama party","Bal":"Ball","Cupidon":"Cupid","Minou":"Kitty","Bûcheron":"Lumberjack","Détective":"Detective","Cinéma":"Movie night","Singularité":"Singularity","Nébuleux":"Nebula","Ardents":"Burning","Diamants":"Diamonds","Lunes":"Moons","K.O.":"Knocked out","Pièces":"Coins","Boutons":"Buttons","Arc-en-ciel":"Rainbow","Larmoyants":"Teary","Fleuris":"Blossoms","Biche":"Doe eyes","Rêveuse":"Dreamy","Chewing-gum":"Bubblegum","Sucette":"Lollipop","Dent en or":"Gold tooth","Bagues":"Braces","Rose aux dents":"Rose in teeth","Brin de blé":"Wheat stalk","Moustache de lait":"Milk moustache","Cousue":"Stitched","Bec":"Beak","Tétine":"Pacifier","Gothique":"Gothic","Bisou":"Kiss","Cerises":"Cherries","Fraise":"Strawberry","Brosse à dents":"Toothbrush","Pipe à bulles":"Bubble pipe","Sifflet":"Whistle","Sourire de diamant":"Diamond smile","Dent perdue":"Missing tooth","Langue fourchue":"Forked tongue","Égaliseur":"Equalizer","Masque kawaii":"Kawaii mask","Os":"Bone","Filet de bave":"Drool","Défenses":"Tusks","Souffle de feu":"Fire breath","Cascade arc-en-ciel":"Rainbow waterfall","Bouche cosmique":"Cosmic mouth","Rondes":"Round","Noires":"Black","Aviateur":"Aviator","Carrées":"Square","Cœurs":"Hearts","Étoiles":"Stars","Visière":"Visor","Flammèches":"Blaze","Nébuleuse":"Nebula","Œil de chat":"Cat eye","Stores":"Shutter shades","Demi-lune":"Half-moon","Natation":"Swimming","Loup":"Masquerade","Casque VR":"VR headset","Marguerites":"Daisies","Bandeau ninja":"Ninja mask","Cristal":"Crystal","Éclipse":"Eclipse","Papillons":"Butterflies","Fraises":"Strawberries","Perles":"Beads","Petits cœurs":"Little hearts","Rétro":"Retro","Écaille":"Tortoiseshell","Farceuses":"Prankster","Hypnose":"Hypnosis","Plongée":"Scuba","Éclairs":"Lightning bolts","Œufs au plat":"Fried eggs","Matrice":"Matrix","Arcs-en-ciel":"Rainbows","Masque de nuit":"Sleep mask","Séraphin":"Seraph","Trou noir":"Black hole","Rondes marron":"Brown round","Rondes beiges":"Beige round","Rondes noires":"Black round","Rondes argentées":"Silver round","Rondes dorées":"Gold round","Rectangles marron":"Brown rectangles","Rectangles beiges":"Beige rectangles","Rectangles noirs":"Black rectangles","Rectangles argentés":"Silver rectangles","Rectangles dorés":"Gold rectangles","Rondes argent brillant":"Shiny silver round frames","Rondes or brillant":"Shiny gold round frames","Rondes or rose":"Rose gold round frames","Rondes écaille de tortue":"Tortoiseshell round frames","Rondes en bois":"Wooden round frames","Rondes en marbre":"Marble round frames","Rondes léopard":"Leopard round frames","Rondes en nacre":"Pearl round frames","Rectangles argent brillant":"Shiny silver rectangles","Rectangles or brillant":"Shiny gold rectangles","Rectangles or rose":"Rose gold rectangles","Rectangles écaille de tortue":"Tortoiseshell rectangles","Rectangles en bois":"Wooden rectangles","Rectangles en marbre":"Marble rectangles","Rectangles léopard":"Leopard rectangles","Rectangles en nacre":"Pearl rectangles","Casquette":"Cap","Bonnet":"Beanie","Couronne":"Crown","Gibus":"Top hat","Fête":"Party","Cornes":"Horns","Oreilles":"Cat ears","Auréole":"Halo","Casque":"Headset","Sorcière":"Witch","Fleurs":"Flowers","Nœud":"Bow","Cow-boy":"Cowboy","Astronaute":"Astronaut","Soleil":"Sun","Béret":"Beret","Canotier":"Boater","Chantier":"Hard hat","Canard":"Duck","Antennes":"Antennae","Oreilles de lapin":"Bunny ears","Bois de cerf":"Antlers","Champignon":"Mushroom","Mortier":"Mortarboard","Diadème":"Tiara","Orage":"Thunderstorm","Planète":"Planet","Chapka":"Trapper hat","Nid":"Nest","Ananas":"Pineapple","Citrouille":"Pumpkin","Capeline":"Sun hat","Barrettes":"Hair clips","Couronne de roses":"Rose crown","Bigoudis":"Hair curlers","Oreilles de panda":"Panda ears","Couronne de papillons":"Butterfly crown","Voile":"Veil","Barbe":"Beard","Papillon":"Bow tie","Écharpe":"Scarf","Pansement":"Bandage","Rousseur":"Freckles","Joues roses":"Rosy cheeks","Peintures":"War paint","Chaîne en or":"Gold chain","Hawaï":"Lei","Monarque":"Monarch","Ailes d'ange":"Angel wings","Ailes de feu":"Fire wings","Anneau astral":"Astral ring","Cravate":"Tie","Collier de perles":"Pearl necklace","Médaille":"Medal","Grelot":"Bell collar","Collier à pointes":"Spiked collar","Cicatrice":"Scar","Joues étoilées":"Starry cheeks","Joues en cœur":"Heart cheeks","Bouée":"Rubber ring","Lucioles":"Fireflies","Ailes de chauve-souris":"Bat wings","Ailes de fée":"Fairy wings","Ailes cosmiques":"Cosmic wings","Créoles":"Hoop earrings","Pendants":"Drop earrings","Pendentif cœur":"Heart pendant","Ras-de-cou":"Choker","Boa":"Feather boa","Nœud de satin":"Satin bow","Paillettes":"Glitter","Papillon posé":"Resting butterfly","Moustaches de chat":"Cat whiskers","Queue de renard":"Fox tail","Queue de sirène":"Mermaid tail","Sac à dos":"Backpack","Guirlande lumineuse":"String lights","Collier de diamants":"Diamond necklace","Ailes mécaniques":"Mechanical wings","Ailes arc-en-ciel":"Rainbow wings","Tourbillon de pétales":"Petal swirl","Bulles de savon":"Soap bubbles","Cœurs flottants":"Floating hearts","Tentacules":"Tentacles","Cravate rouge":"Red tie","Cravate noire":"Black tie","Cravate à rayures":"Striped tie","Cravate à pois":"Polka dot tie","Cravate à damier":"Checkered tie","Cravate à fleurs":"Floral tie","Cravate à cœurs":"Heart tie","Cravate écossaise":"Tartan tie","Cravate à canards":"Duck tie","Cravate arc-en-ciel":"Rainbow tie","Cravate dorée":"Golden tie","Cravate galaxie":"Galaxy tie","Guimauve":"Marshmallow","Micro":"Mic","Tasse":"Mug","Manette":"Gamepad","Marteau":"Hammer","Clé à molette":"Wrench","Baguette":"Wand","Guitare":"Guitar","Épée":"Sword","Ballon":"Balloon","Faux":"Scythe","Sabre néon":"Neon saber","Sceptre":"Scepter","Galaxie":"Galaxy","Dragonnet":"Baby dragon","Parapluie":"Umbrella","Canne à pêche":"Fishing rod","Livre":"Book","Glace":"Ice cream","Lanterne":"Lantern","Appareil photo":"Camera","Pinceau":"Paintbrush","Drapeau":"Flag","Bouclier":"Shield","Foudre":"Lightning","Comète":"Comet","Miroir":"Mirror","Sac à main":"Handbag","Rouge à lèvres":"Lipstick","Éventail":"Folding fan","Barbe à papa":"Cotton candy","Nounours":"Teddy bear","Rose éternelle":"Eternal rose","Pop-corn":"Popcorn","Hache":"Axe","Arc":"Archer's bow","Loupe":"Magnifying glass","Téléphone":"Phone","Radio":"Boombox","Trophée":"Trophy","Chaton":"Kitten","Fée":"Fairy","Trident des enfers":"Hellfire trident","Dorée":"Golden","Givrée":"Frosted","Crépuscule":"Twilight","Toxique":"Toxic","Nocturne":"Nocturnal","Néon":"Neon","Abysses":"Abyss","Bonbon":"Candy","Tigrée":"Tiger","Léopard":"Leopard","Pastèque":"Watermelon","Mousse":"Moss","Marbre":"Marble","Rubis":"Ruby","Fantôme":"Ghost","Aurore":"Aurora","Boule à neige":"Snow globe","Coquelicots":"Poppies","Lagon":"Lagoon","Érable":"Maple","Nacre":"Mother-of-pearl","Barbe de 3 jours":"Stubble","Bouc":"Goatee","Bouc et moustache":"Goatee and moustache","Barbe courte":"Short beard","Barbe mi-longue":"Medium beard","Barbe longue":"Long beard","Moustache guidon":"Handlebar moustache","Barbe viking":"Viking beard","Favoris":"Sideburns","Barbe blanche":"White beard","Mouche":"Soul patch","Moustache fine":"Thin moustache","Moustache brosse":"Brush moustache","Moustache morse":"Walrus moustache","Collier":"Chinstrap","Barbe fourchue":"Forked beard","Barbe à tresses":"Braided beard","Barbe de nain":"Dwarf beard","Barbe bouclée":"Curly beard","Barbe postiche":"Pharaoh's beard","Barbe de feu":"Fire beard","Moustache gauloise":"Gaulish moustache","Moustache en pointes":"Pointed moustache","Bouc pointu":"Pointed goatee","Rouflaquettes":"Sideburns","Barbe hipster":"Hipster beard","Barbe fleurie":"Flower beard","Barbe de druide":"Druid beard","Barbe de mousse":"Foam beard","Barbe arc-en-ciel":"Rainbow beard","Barbe en pixels":"Pixel beard","Barbe de glace":"Ice beard","Barbe d'abeilles":"Bee beard","Barbe de pieuvre":"Octopus beard","Barbe étoilée":"Starry beard","Pointe":"Spike","Cornue":"Horned","Tulipe":"Tulip","Huppe":"Crest","Hérisson":"Hedgehog","Bourrasque":"Gust","Volute":"Curl","Fontaine":"Fountain","Torche":"Torch","Couettes":"Pigtails","Mohican":"Mohawk","Flammette":"Little flame","Ancre marine":"Ship's anchor","Cœur Zog":"Zog heart","Étoile nautique":"Nautical star","Hirondelles":"Swallows","Griffes":"Claw marks","Code-barres":"Barcode","Rose rouge":"Red rose","Toile d'araignée":"Spider web","Flammes hot rod":"Hot rod flames","As de pique":"Ace of spades","Fil barbelé":"Barbed wire","Pattes de chat":"Cat paws","Grue en papier":"Paper crane","Montagnes":"Mountains","Boussole":"Compass","Crâne aux roses":"Skull and roses","Serpent":"Snake","Grande vague":"Great wave","Glyphes":"Glyphs","Soleil et lune":"Sun and moon","Phalène":"Moth","Cerisier":"Cherry blossom","Carpe koï":"Koi carp","Loup polaire":"Arctic wolf","Carte du ciel":"Star chart","Dragon d'Orient":"Eastern dragon","Phénix ardent":"Blazing phoenix","Troisième œil":"Third eye","Fard rose":"Pink eyeshadow","Fard bleu":"Blue eyeshadow","Trait de chat":"Cat-eye liner","Blush pêche":"Peach blush","Points fluo":"Neon dots","Smoky charbon":"Charcoal smoky","Coucher de soleil":"Sunset","Mascara qui coule":"Runny mascara","Cœurs peints":"Painted hearts","Chaton peint":"Painted kitten","Vampire de minuit":"Midnight vampire","Tigre":"Tiger","Renard":"Fox","Papillon peint":"Painted butterfly","Arlequin":"Harlequin","Cléopâtre":"Cleopatra","Strass":"Rhinestones","Arc-en-ciel peint":"Painted rainbow","Éclair glam":"Glam bolt","Écailles de sirène":"Mermaid scales","Cygne noir":"Black swan","Reine des glaces":"Ice queen","Jardin secret":"Secret garden","Voie lactée":"Milky Way","Porcelaine dorée":"Golden porcelain","Déesse solaire":"Sun goddess","Commun":"Common","Peu commun":"Uncommon","Épique":"Epic","Légendaire":"Legendary","Mythique":"Mythic","Dos":"Back","Queue":"Tail","Visage":"Face","Cou":"Neck","Autour":"All around","À porter par deux":"Held in pairs","Billes":"Marbles","Rieurs":"Laughing","Malicieux":"Mischievous","Doux":"Gentle","Écarquillés":"Wide","Blasés":"Unimpressed","Rêveurs":"Dreamy","Grognons":"Grumpy","Pétillants":"Sparkling","Spirales":"Spirals","Félins":"Feline","Cils":"Lashes","Cyclope":"Cyclops","Gourmands":"Greedy","Sourire":"Smile","Grand rire":"Big laugh","En coin":"Smirk","Petite":"Small","Oh !":"Oh!","Blasée":"Meh","Langue tirée":"Tongue out","Crocs":"Fangs","Boudeuse":"Pout","Lapin":"Bunny","Toutes dents":"All teeth","Une mèche":"One lock","Chercher un objet":"Search items","Toutes les raretés":"All rarities","Rareté":"Rarity","Aucun objet trouvé. Essaie un autre mot ou une autre rareté.":"No item found. Try another word or another rarity.","Couleur personnalisée":"Custom color","Mèches":"Locks","Forme":"Shape","Nombre":"Number","Matière":"Material","Yeux":"Eyes","Bouche":"Mouth","Lunettes":"Glasses","Chapeau":"Hat","Parure":"Extras","Outil":"Tool","Tatouage":"Tattoo","Tu peux porter deux parures si elles vont à des endroits différents : des ailes et un collier, par exemple. Celles rangées sous « À porter seules », tout en bas, n'en acceptent pas d'autre.":"You can wear two accessories if they go in different places: wings and a necklace, for example. Those listed under “Worn alone”, at the very bottom, can't be combined with another one.","À porter seules":"Worn alone","Se porte seule":"Worn alone","Une parure de plus":"One more accessory","Tu peux tenir deux outils, un dans chaque main. Ceux rangés sous « À porter seuls », tout en bas, prennent les deux mains.":"You can hold two tools, one in each hand. Those listed under “Held alone”, at the very bottom, take both hands.","À porter seuls":"Held alone","Se porte seul":"Held alone","Un outil de plus":"One more tool","Enlever":"Take off","Tu peux porter deux tatouages, un sur le visage et un dans le dos. Choisis d'abord l'endroit.":"You can wear two tattoos, one on the face and one on the back. Pick the place first.","Endroit du tatouage":"Tattoo placement","Ce serveur est trop ancien : les autres n'y voient pas tes seconds objets.":"This server is too old: others can't see your second items on it.","Maquillage":"Makeup","D'origine":"Original","Couleur de la barbe":"Beard color","Toutes les couleurs sont gratuites":"All colors are free","Une matière remplace la couleur de ta flamme : la changer n'a plus d'effet sur elle. Cette couleur reste celle de ton pseudo et de la bannière de ton profil.":"A material replaces your flame's color: changing it no longer affects the flame. That color is still used for your nickname and your profile banner.","Naturel":"Natural","Unie":"Plain","Rien":"None","Au hasard":"Surprise me","Tout enlever":"Take everything off"};
 const ICONS = {
   micOff: 'M778 -77 771 -83 118 -793 112 -802 108 -809 107 -819 106 -828 108 -837 110 -847 115 -854 122 -861 130 -867 137 -871 147 -873 156 -874 165 -872 175 -869 182 -864 189 -858 842 -148 847 -141 852 -132 853 -123 854 -114 852 -99 848 -90 842 -83 835 -77 827 -72 819 -69 809 -67H801L791 -70ZM713 -404 728 -431 743 -468 749 -478 756 -485 763 -489 772 -492 780 -492 788 -492 797 -490 804 -486 811 -481 816 -474 822 -465 824 -455V-444L822 -435L814 -413L796 -375L783 -353L773 -340L767 -338L762 -341L713 -394L711 -398ZM562 -827 570 -835 576 -843 582 -852 588 -867 593 -873 597 -875 605 -876 612 -875 617 -872 623 -866 639 -844 661 -804 680 -762 689 -732 700 -684 705 -652 707 -617V-577L704 -557L700 -537L694 -516L686 -497L678 -480L665 -462L660 -458H656L652 -461L360 -779L357 -782V-787L359 -790L390 -825L404 -850L410 -864L415 -881L416 -895L415 -912L416 -917L421 -925L426 -929L431 -930L436 -931L444 -930L457 -924L474 -915L496 -899L510 -887L527 -868L540 -848L549 -827L556 -824ZM429 -191 392 -198 368 -205 346 -213 308 -231 286 -244 267 -257 234 -284 218 -300 202 -319 177 -353 164 -375 154 -395 145 -416 137 -438 135 -452 137 -461 139 -468 144 -474 149 -481 160 -489 169 -492 178 -492 185 -492 194 -490 202 -486 207 -482 216 -471 232 -430 249 -401 259 -386 280 -360 293 -348 319 -326 334 -316 348 -307 379 -293 412 -282 446 -276 463 -275 494 -274 499 -272 557 -209 560 -204 559 -200 555 -196 530 -191 526 -189 524 -185 523 -129 525 -123 531 -120H624L633 -119L641 -116L662 -94L665 -90L667 -82V-72L665 -63L661 -56L654 -46L645 -39L636 -36L624 -34H336L323 -36L315 -39L309 -43L302 -50L297 -60L294 -69L293 -81L295 -90L300 -100L305 -107L313 -113L323 -118L332 -120H428L431 -121L435 -123L437 -129V-183L434 -188ZM285 -506 369 -415 370 -408 367 -402 363 -401H358L341 -412L326 -421L313 -434L300 -447L290 -462L280 -475L270 -497L271 -503L275 -508H280Z',
   headsetOff: 'M335 -854 359 -864 388 -872 419 -878 447 -882 478 -883 509 -882 539 -878 567 -873 597 -865 625 -854 653 -842 680 -828 705 -811 728 -792 751 -772 771 -750 790 -726 806 -701 822 -675 834 -648 846 -616 853 -587 859 -557 863 -531 864 -503 866 -500 881 -486 887 -477 895 -463 900 -445 902 -427V-245L900 -227L897 -213L895 -209L888 -207L885 -208L882 -210L711 -397V-437L714 -453L718 -463L726 -478L736 -492L751 -503L765 -512L767 -515V-521L764 -544L760 -566L754 -588L746 -609L736 -630L726 -650L712 -669L699 -686L684 -703L667 -718L650 -732L631 -745L611 -756L590 -765L569 -773L547 -780L525 -783L503 -786L480 -787L458 -786L435 -783L413 -780L392 -773L376 -768H371L311 -832L309 -835V-839L311 -843ZM778 -77 771 -83 118 -793 112 -802 108 -809 107 -819 106 -828 108 -837 110 -847 115 -854 122 -861 130 -867 137 -871 147 -873 156 -874 165 -872 175 -869 182 -864 189 -858 842 -148 847 -141 852 -132 853 -123 854 -114 852 -99 848 -90 842 -83 835 -77 827 -72 819 -69 809 -67H801L791 -70ZM96 -506 97 -531 101 -557 108 -591 115 -620 130 -657 134 -660 140 -661 144 -659 204 -591 205 -587 200 -566 196 -544 193 -522V-515L196 -511L208 -503L217 -497L228 -486L234 -478L243 -462L248 -445L250 -436V-245L249 -235L246 -219L238 -202L229 -187L223 -180L216 -174L202 -165L193 -160L177 -156L158 -154H140L132 -156L114 -160L99 -169L84 -180L73 -194L65 -209L60 -227L58 -245L59 -437L61 -454L69 -470L79 -486L94 -501Z',
@@ -21,6 +21,8 @@ const WARDROBE = {"niveau_max":5,
 "niveaux":{"yeux":[0,0,0,0,0,0,0,0,0,1,2,2,1,3,1,1,0,0,3,4,2,1,0,2,2,1,2,1,0,1,3,1,1,2,3,2],"bouche":[0,0,0,0,0,0,0,0,0,1,1,2,1,0,1,1,3,1,2,3,0,1,0,0,1,2,2,1,1,1,1,0,0,2,1,3,0,2,3,1,0,0,0,2,4,4,5],"lunettes":[0,1,1,0,1,2,3,1,2,2,2,3,4,5,1,0,1,0,1,3,2,3,1,2,3,4,5,2,1,1,2,0,1,0,2,2,2,2,1,2,3,3,2,1,4,4,5,0,0,0,1,1,0,0,0,1,1,2,2,2,1,1,2,2,3,2,2,2,1,1,2,2,3],"tete":[0,0,3,2,1,2,1,3,1,2,1,1,1,1,2,2,3,4,4,4,5,5,0,1,2,0,1,2,1,1,2,2,1,3,4,5,3,3,3,3,1,0,2,1,1,4,3],"parure":[0,1,1,1,0,0,0,1,3,2,3,3,4,5,5,0,1,2,0,1,0,0,0,2,3,3,3,4,5,1,2,1,0,2,1,2,0,1,0,2,3,1,0,2,3,4,4,3,1,2,4,5,0,0,1,1,1,1,1,2,2,2,3,4],"outil":[0,1,0,1,1,1,2,2,3,1,3,3,4,4,5,5,1,1,0,0,1,1,2,1,0,2,3,4,5,1,1,1,1,2,1,1,2,4,0,1,2,0,1,2,3,4,5,4],"meches":[0,0,0,0,0],"matiere":[0,1,2,2,2,3,3,4,4,5,1,1,1,0,2,2,2,3,3,3,4,4,4,4,4,4,2,3,4],"barbe":[0,0,1,1,1,1,2,2,3,0,1,0,0,0,1,0,1,2,2,1,3,3,4,0,1,0,0,1,2,2,1,2,2,3,3,3,5],"coupe":[0,0,0,0,0,0,0,0,0,0,0,0],"tatouage":[0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,3,3,3,3,3,3,4,4,5],"maquillage":[0,0,0,0,0,0,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,3,3,3,3,3,3,4,4,5]},
 "retires":{"parure":[1,2]},
 "saisons":{"tete":[37,38,39,40],"matiere":[23,24,25,26]},
+"endroits":{"parure":["Dos","Queue","Visage","Oreilles","Cou","Autour"],"outil":["À porter par deux"]},
+"paires":{"parure":[3,3,5,5,3,3,3,3,5,5,0,1,1,1,0,5,5,5,5,5,3,3,3,0,6,1,1,1,1,4,4,5,5,5,5,0,3,3,3,2,2,1,5,5,5,1,1,6,6,6,1,0,5,5,5,5,5,5,5,5,5,5,5,5],"outil":[1,1,1,0,1,1,1,0,1,1,1,0,1,1,1,1,1,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1,1,1,1,1,1,1]},
 "couvre":[1,2,4,5,10,11,12,15,16,17,19,23,24,25,26,27,32,33,28,35,36,37,38,39,40,41,44],
 "cache":[2,3,5,6,7,8,9,12,13,14,15,17,19,20,21,22,23,24,26,27,28,29,31,33,36,38,39,41,42,43,44,45,46,47],
 "cache_gauche":[11],
@@ -473,11 +475,27 @@ const WARDROBE = {"niveau_max":5,
 // sans objet portent la couleur de la barbe : rouge, vert et bleu, trois zéros sans choix.
 const SLOTS = ['yeux', 'bouche', 'lunettes', 'tete', 'parure', 'outil', 'meches', 'matiere', 'barbe', 'coupe', '', '', '', 'tatouage', 'maquillage'];
 const BEARD_COLOR = 10;
+// Après les familles, une seconde place pour trois d'entre elles : une autre parure, l'outil
+// de l'autre main et le tatouage du dos. Un serveur d'avant le protocole 48 n'accepte que les
+// `OLD_PLACES` premières.
+const SECOND = { parure: 15, outil: 16, tatouage: 17 }, OLD_PLACES = 15;
+const familyAt = (i) => SLOTS[i] || Object.keys(SECOND).find((slot) => SECOND[slot] === i) || '';
+// L'endroit où va un objet, à partir de 1 ; zéro s'il se porte seul.
+const spotOf = (slot, item) => WARDROBE.paires[slot]?.[item - 1] || 0;
+// Ces deux objets d'une même famille se portent-ils ensemble ?
+function pairs(slot, a, b) {
+  if (slot === 'tatouage' || !a || !b) return true;
+  const [p, q] = [spotOf(slot, a), spotOf(slot, b)];
+  return a !== b && p > 0 && q > 0 && (slot === 'outil' || p !== q);
+}
+const trimmed = (skin) => { const next = [...skin]; while (next.length && !next[next.length - 1]) next.pop(); return next; };
+const olderSkin = (skin) => trimmed(skin.slice(0, OLD_PLACES));
 // `skin` : une liste, ou la même en texte. Un objet inconnu ici ne se voit pas.
 function skinOf(skin) {
   const list = String(skin || '').split(',').map(Number);
   const worn = Object.fromEntries(SLOTS.map((slot, i) => [slot, list[i] > 0 && list[i] <= WARDROBE.niveaux[slot]?.length ? list[i] : 0]));
-  return Object.assign(worn, { poil: beardColor(list) });
+  const second = (slot) => { const n = list[SECOND[slot]]; return n > 0 && n <= WARDROBE.niveaux[slot].length && pairs(slot, worn[slot], n) ? n : 0; };
+  return Object.assign(worn, { poil: beardColor(list), parure2: second('parure'), outil2: second('outil'), dos: second('tatouage') });
 }
 // La couleur choisie pour la barbe, ou rien. Le noir pur ne voyage pas : il dirait
 // « sans choix ».
@@ -488,8 +506,7 @@ function beardColor(list) {
 function withBeardColor(skin, color) {
   const next = Array.from({ length: Math.max(skin.length, BEARD_COLOR + 3) }, (_, i) => skin[i] || 0);
   next.splice(BEARD_COLOR, 3, ...(color ? channels(color === '#000000' ? '#010101' : color) : [0, 0, 0]));
-  while (next.length && !next[next.length - 1]) next.pop();
-  return next;
+  return trimmed(next);
 }
 
 // Yeux : un nom, puis un œil de `FACES` par côté, ou le nom d'un dessin à part.
@@ -587,10 +604,10 @@ function layersOf(slot, n) {
 
 // Ce qui dépasse du pied de la flamme quand elle porte une cravate ou une longue
 // barbe, en part de sa taille. `sag` : une flamme qui s'endort s'affaisse.
-const HANGING = ['barbe', 'parure'], LOWEST = new Map();
+const HANGING = [['barbe', 'barbe'], ['parure', 'parure'], ['parure', 'parure2']], LOWEST = new Map();
 function hangOf(skin, sag = 0) {
-  const id = HANGING.map((slot) => skin[slot]).join();
-  if (!LOWEST.has(id)) LOWEST.set(id, Math.max(0, ...HANGING.flatMap((slot) => (skin[slot] ? layersOf(slot, skin[slot]).flatMap((l) => l.points.map(([, y]) => y + l.width / 2)) : []))));
+  const id = HANGING.map(([, place]) => skin[place]).join();
+  if (!LOWEST.has(id)) LOWEST.set(id, Math.max(0, ...HANGING.flatMap(([slot, place]) => (skin[place] ? layersOf(slot, skin[place]).flatMap((l) => l.points.map(([, y]) => y + l.width / 2)) : []))));
   return Math.max(0, LOWEST.get(id) + sag * 150 - FLAME_BASE) / 400;
 }
 
@@ -648,9 +665,11 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
   const sides = skin.barbe ? flameSides(form, { t, level: voice, pose, shout: cry }, solid) : [143, 143];
   const wide = form.wide * (1 + pose.sag * 0.4), wave = (speed, more = 0) => Math.sin(t * speed + form.phase + more);
   // De dos, la barbe est devant la cravate.
-  for (const slot of ['matiere', 'tatouage', 'maquillage', ...(back && when === 'behind' ? ['parure', 'barbe'] : ['barbe', 'parure']), 'lunettes', 'tete', 'outil']) {
-    if (!skin[slot]) continue;
-    let layers = layersOf(slot, skin[slot]), dx = 0, dy = 0, angle = 0, about = [200, 170], size = 1, turn = 'ball', held = [0, 0], early = false;
+  // Deux parures se peignent de la plus loin à la plus proche.
+  const trims = [['parure', skin.parure], ['parure', skin.parure2]].sort((a, b) => spotOf(...a) - spotOf(...b)), beard = ['barbe', skin.barbe];
+  for (const [slot, item, other] of [['matiere', skin.matiere], ['tatouage', skin.tatouage], ['tatouage', skin.dos, true], ['maquillage', skin.maquillage], ...(back && when === 'behind' ? [...trims, beard] : [beard, ...trims]), ['lunettes', skin.lunettes], ['tete', skin.tete], ['outil', skin.outil], ['outil', skin.outil2, true]]) {
+    if (!item) continue;
+    let layers = layersOf(slot, item), dx = 0, dy = 0, angle = 0, about = [200, 170], size = 1, turn = 'ball', held = [0, 0], early = false;
     if (slot === 'tete') {
       // Un chapeau suit la tête, frémit avec la voix et saute quand on crie.
       turn = 'rigid'; dx = x * aim * 8;
@@ -658,13 +677,14 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
       angle = lean * 0.25 + on * (0.026 * Math.sin(t * 1.7 + form.phase) + 0.03 * level * Math.sin(t * 9.4 + form.phase)) + 0.07 * shout * Math.sin(t * 21);
     } else if (slot === 'outil') {
       // Tenu par une main au bord du corps ; chaque outil a son geste.
-      const [sway, swayAt, hit, hitAt, ox, oy, moveAt, orbit] = WARDROBE.gestes[skin.outil - 1];
+      const [sway, swayAt, hit, hitAt, ox, oy, moveAt, orbit] = WARDROBE.gestes[item - 1], wave = (speed) => Math.sin(t * speed + form.phase + (other ? 1.9 : 0));
       turn = ''; about = [334, 318];
       angle = on * (sway * wave(swayAt) * (1 + level) + hit * Math.max(0, wave(hitAt)) ** 6 + 0.04 * level * Math.sin(t * 8)) + 0.08 * shout * Math.sin(t * 25);
-      dx = 134 * (wide - 1) + on * ox * wave(moveAt / 2); dy = pose.sag * 60 - on * oy * wave(moveAt) - 10 * shout;
+      // Deux outils s'écartent un peu : on voit encore ses yeux.
+      dx = 134 * (wide - 1) + (skin.outil && skin.outil2 ? 8 : 0) + on * ox * wave(moveAt / 2); dy = pose.sag * 60 - on * oy * wave(moveAt) - 10 * shout;
       if (orbit) {
         // Il tourne autour de la flamme, et passe derrière elle.
-        const a = 0.5 + t * 1.1, near = Math.sin(a);
+        const a = 0.5 + t * 1.1 + (other ? Math.PI : 0), near = Math.sin(a);
         dx = 200 + orbit * wide * Math.cos(a) - about[0]; dy += 262 + 62 * near - about[1];
         size = 0.72 + 0.12 * near; early = near < 0; angle = -0.35;
       }
@@ -678,13 +698,18 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
     }
     const c = Math.cos(angle) * size, s = Math.sin(angle) * size, hair = slot === 'barbe' && skin.poil && layers.find((l) => l.flags.includes('w'));
     // Une main et son outil passent d'un côté à l'autre avec le corps : de dos, derrière lui.
-    const orbits = slot === 'outil' && WARDROBE.gestes[skin.outil - 1][7] > 0, hand = (deep) => (deep * Math.cos(facing) - HAND * Math.sin(facing) < 0 ? 'behind' : 'over');
-    if (slot === 'outil' && when === (orbits ? (early ? 'behind' : 'over') : hand(WARDROBE.images[skin.outil - 1][0].includes('b') ? -HAND_Z : HAND_Z))) out.push(toolImage(skin.outil, t, orbits ? '' : 'tool', ([a, b]) => {
+    // Le second est dans l'autre main : c'est le reflet du premier.
+    const orbits = slot === 'outil' && WARDROBE.gestes[item - 1][7] > 0, reflected = slot === 'outil' && other && !orbits, grip = orbits ? '' : other ? 'other' : 'tool';
+    const hand = (deep) => (deep * Math.cos(facing) - (reflected ? -HAND : HAND) * Math.sin(facing) < 0 ? 'behind' : 'over'), across = ([a, b]) => [reflected ? 400 - a : a, b];
+    if (slot === 'outil' && when === (orbits ? (early ? 'behind' : 'over') : hand(WARDROBE.images[item - 1][0].includes('b') ? -HAND_Z : HAND_Z))) out.push(toolImage(item, t, grip, ([a, b]) => {
       a -= about[0]; b -= about[1];
-      return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
+      return across([about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy]);
     }));
     for (const l of layers) {
-      const has = (f) => l.flags.includes(f), far = (slot === 'barbe' || has('i')) && (has('b') || (back && when === 'behind'));
+      const has = (f) => l.flags.includes(f);
+      // Un tatouage est sur le visage ou dans le dos, jamais des deux côtés à la fois.
+      if (slot === 'tatouage' && has(other ? 'f' : 'q')) continue;
+      const far = (slot === 'barbe' || has('i')) && (has('b') || (back && when === 'behind'));
       const time = far && !has('b') ? 'behind' : slot === 'outil' && !orbits ? hand(HAND_Z) : early || (has('b') && !(back && has('k')) && !(above && has('i'))) ? 'behind' : has('u') || ['matiere', 'tatouage', 'maquillage'].includes(slot) ? 'under' : 'over';
       // Pendant un demi-tour, ce qui est devant glisse hors de vue pendant que le dos arrive.
       if (time !== when || (!far && has(back ? 'f' : 'q') && !(solid && spin && !has('b') && !has('k')))) continue;
@@ -717,7 +742,7 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
         return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
       };
       const side = far ? 3 : has('b') ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = far && !has('b') ? clamp(-3 * Math.cos(facing)) : Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
-      const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), hair: slot === 'barbe' && has('w'), closed: !l.width || has('o'), side, turn: slot === 'outil' ? (orbits ? '' : 'tool') : fixed ? (has('k') ? 'back' : 'neck') : slot === 'barbe' ? 'beard' : turn, points: points.map(put) });
+      const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), hair: slot === 'barbe' && has('w'), closed: !l.width || has('o'), side, turn: slot === 'outil' ? grip : fixed ? (has('k') ? 'back' : 'neck') : slot === 'barbe' ? 'beard' : turn, points: points.map(put).map(slot === 'outil' ? across : (p) => p) });
       let points = alive(l, t, form.phase, level);
       if (has('e')) points = flashed(points, spark);
       add(points);
@@ -807,10 +832,13 @@ function handTurn(points, cos, sin) {
   const x = 200 + HAND * cos - 7 * (1 - cos) + HAND_Z * sin, wide = Math.max(0.2, Math.abs(cos)) * (cos < 0 ? -1 : 1);
   return points.map(([a, b]) => [x + (a - 200 - HAND) * wide, b]);
 }
+// Son autre main : le reflet de la première.
+const mirrored = (points) => points.map(([a, b]) => [400 - a, b]);
+const otherTurn = (points, cos, sin) => mirrored(handTurn(mirrored(points), cos, -sin));
 // Une flamme à plat se retourne comme une carte.
 function turnCard(back, spin) {
   const cos = Math.cos(spin + (back ? Math.PI : 0)), thin = Math.max(0.05, Math.abs(cos));
-  return (points, how, side) => [how === 'tool' ? handTurn(points, cos, 0) : how ? points.map(([a, b]) => [200 + (a - 200) * thin * (back && (side === 3 || (how === 'rigid' && !side)) ? -1 : 1), b]) : points];
+  return (points, how, side) => [how === 'tool' ? handTurn(points, cos, 0) : how === 'other' ? otherTurn(points, cos, 0) : how ? points.map(([a, b]) => [200 + (a - 200) * thin * (back && (side === 3 || (how === 'rigid' && !side)) ? -1 : 1), b]) : points];
 }
 // Peint des accessoires dans le repère de la flamme. `turned` place une forme quand
 // la tête tourne : elle peut disparaître, ou se voir des deux côtés.
@@ -2483,7 +2511,7 @@ function flameVolume(x, y, size, { form, now, gaze, back, spin = 0 }) {
 // Où va une forme quand la tête tourne : rien si elle est passée de l'autre côté, deux
 // fois si un motif est peint devant et derrière. `how` : 'ball', posé sur le visage ;
 // 'beard', une barbe : son milieu suit le regard, ses bords restent sur ceux du corps ;
-// 'rigid', un chapeau ; 'neck', au cou ; 'back', dans le dos ; 'tool', dans sa main ;
+// 'rigid', un chapeau ; 'neck', au cou ; 'back', dans le dos ; 'tool', dans sa main ; 'other', dans l'autre ;
 // rien, au sol. `side` : 1, devant seulement ; -1, dans le dos seulement ; 2, devant,
 // mais dessiné vu de dos ; 3, sous le menton : la flamme le cache, pas le tour.
 function turnHead(gaze, middle, back, spin = 0) {
@@ -2508,6 +2536,7 @@ function turnHead(gaze, middle, back, spin = 0) {
   return (points, how = 'ball', side = 1) => {
     if (!how) return [points];
     if (how === 'tool') return [handTurn(points, cos, sin)];
+    if (how === 'other') return [otherTurn(points, cos, sin)];
     // Une cravate reste droite, sous l'avant du menton.
     if (side === 3 && how === 'neck') return [flat(points, Math.max(0.2, Math.abs(cos)) * (cos < 0 ? -1 : 1), 38 * sin)];
     if (side === 3) return [points.map(([a, b]) => [200 + (a - 200) * cos + Math.sqrt(Math.max(0.05, ball((a - 200) / R, (b - middle) / R))) * R * sin, b])];
@@ -2607,12 +2636,28 @@ const WARDROBE_PAGES = [['packs', 'Packs'], ['meches', 'Mèches'], ['matiere', '
 const NOTHING = { meches: 'Naturel', matiere: 'Unie' };
 // Une fois les Sparks allumés, seulement ce que j'ai le droit de porter.
 const offered = (slot, item) => !WARDROBE.retires[slot]?.includes(item) && WARDROBE.niveaux[slot][item - 1] <= WARDROBE.niveau_max && mayWear(S.clients.get(S.me)?.identity, slot, item);
-function wearing(skin, slot, item) {
-  const next = SLOTS.map((_, i) => skin[i] || 0).concat(skin.slice(SLOTS.length));
-  next[SLOTS.indexOf(slot)] = item;
-  while (next.length && !next[next.length - 1]) next.pop();
-  return next;
+function placed(skin, at, item) {
+  const next = Array.from({ length: Math.max(skin.length, SLOTS.length, at + 1) }, (_, i) => skin[i] || 0);
+  next[at] = item;
+  return trimmed(next);
 }
+const wearing = (skin, slot, item) => placed(skin, SLOTS.indexOf(slot), item);
+// Les parures et les outils se portent à deux : ce que `skin` en porte, dans l'ordre.
+const DOUBLE = ['parure', 'outil'];
+const wornOf = (skin, slot) => [skin[SLOTS.indexOf(slot)], skin[SECOND[slot]]].filter(Boolean);
+const wearingAll = (skin, slot, items) => placed(wearing(skin, slot, items[0] || 0), SECOND[slot], items[1] || 0);
+const takingOff = (skin, slot, item) => wearingAll(skin, slot, wornOf(skin, slot).filter((n) => n !== item));
+// Met cet objet avec ce qui va avec lui. Un troisième prend la place du dernier.
+function puttingOn(skin, slot, item) {
+  if (!DOUBLE.includes(slot)) return wearing(skin, slot, item);
+  const worn = wornOf(skin, slot);
+  return worn.includes(item) ? skin : wearingAll(skin, slot, [...worn.filter((n) => pairs(slot, n, item)).slice(0, 1), item]);
+}
+// Ce que l'atelier dit de ces deux familles.
+const DOUBLES = {
+  parure: { note: "Tu peux porter deux parures si elles vont à des endroits différents : des ailes et un collier, par exemple. Celles rangées sous « À porter seules », tout en bas, n'en acceptent pas d'autre.", alone: 'À porter seules', only: 'Se porte seule', free: 'Une parure de plus' },
+  outil: { note: "Tu peux tenir deux outils, un dans chaque main. Ceux rangés sous « À porter seuls », tout en bas, prennent les deux mains.", alone: 'À porter seuls', only: 'Se porte seul', free: 'Un outil de plus' },
+};
 // `skin` habillée par un pack : il laisse mes mèches, la couleur de ma barbe, et mes
 // yeux et ma bouche s'il n'en a pas.
 const wearingPack = (skin, pack) => withBeardColor(['yeux', 'bouche', 'meches', 'coupe'].reduce((worn, slot) => {
@@ -2629,18 +2674,22 @@ function separated(form, choice, skin) {
 }
 // La page ouverte, ce qu'on y cherche, et la rareté à montrer (`null` : toutes).
 let wardrobeAt = 'packs', wardrobeQuery = '', wardrobeRarity = null, chosenAt = -9;
+// Le tatouage se choisit pour le visage ou pour le dos ; ma flamme se retourne alors, de
+// `turnedBy` : 0, de face ; 1, de dos.
+let tattooBack = false, turnedBy = 0;
 // Une flamme vivante, tant que son dessin est à l'écran. `talks` dit si elle parle.
-function livingFlame(key, look, color, skin, talks) {
+// `turn` dit où elle en est de son demi-tour.
+function livingFlame(key, look, color, skin, talks, turn = () => 0) {
   const canvas = el('canvas'), form = flameForm(key, look, skin), g = canvas.getContext('2d');
   canvas.setAttribute('aria-hidden', 'true');
   const draw = () => {
     if (!canvas.isConnected) return;
     if (!garde.vue) { setTimeout(draw, 300); return; }
-    const wide = canvas.clientWidth, dots = Math.min(2, devicePixelRatio || 1), calm = still(), t = calm ? 0 : performance.now() / 1000, mood = !calm && talks(t) ? 'talking' : 'calm';
+    const half = turn(), back = half > 0.5, wide = canvas.clientWidth, dots = Math.min(2, devicePixelRatio || 1), calm = still(), t = calm ? 0 : performance.now() / 1000, mood = !calm && talks(t) ? 'talking' : 'calm';
     if (canvas.width !== Math.round(wide * dots)) canvas.width = canvas.height = Math.round(wide * dots);
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.scale(dots, dots);
     // Le même cadre que `flameSvg`, avec de la place autour pour ce qui dépasse.
-    paintFlame(g, wide / 2, wide * 0.84, wide * 0.72, { form, now: { t, life: 1, level: mood === 'talking' ? 0.6 : 0, pose: POSES[mood] }, mood, color, gaze: {} });
+    paintFlame(g, wide / 2, wide * 0.84, wide * 0.72, { form, now: { t, life: 1, level: mood === 'talking' ? 0.6 : 0, pose: POSES[mood] }, mood, color, gaze: {}, back, spin: (half - back) * Math.PI });
     if (!calm) requestAnimationFrame(draw);
   };
   requestAnimationFrame(draw);
@@ -2674,13 +2723,19 @@ function wardrobePage(g, me, nick, color) {
   };
   const top = el('div', 'atelier'), big = el('div', 'big'), side = el('div', 'side');
   // Elle vit toujours ; elle parle un moment après un choix, ou survolée.
-  big.append(livingFlame(key, choice, color, skin, (t) => t - chosenAt < 3 || big.matches(':hover')));
+  big.append(livingFlame(key, choice, color, skin, (t) => t - chosenAt < 3 || big.matches(':hover'), () => {
+    const to = tattooBack && wardrobeAt === 'tatouage' && !wardrobeQuery ? 1 : 0;
+    turnedBy = still() || Math.abs(to - turnedBy) < 0.02 ? to : turnedBy + (to - turnedBy) * 0.14;
+    return turnedBy;
+  }));
   if (S.wardrobe) {
     side.append(deskButton(tr('Au hasard'), '', () => {
       const one = (n) => 1 + Math.floor(Math.random() * n);
       let dress = [];
       // Trois objets portés en moyenne : au-delà, la flamme disparaît dessous.
       for (const slot of SLOTS.filter(Boolean)) { const item = one(WARDROBE.niveaux[slot].length); if (offered(slot, item) && Math.random() < 0.375) dress = wearing(dress, slot, item); }
+      // De temps en temps, un second objet.
+      for (const slot of Object.keys(SECOND)) { const item = one(WARDROBE.niveaux[slot].length), first = dress[SLOTS.indexOf(slot)]; if (first && offered(slot, item) && pairs(slot, first, item) && Math.random() < 0.3) dress = placed(dress, SECOND[slot], item); }
       if (dress[SLOTS.indexOf('barbe')] && Math.random() < 0.5) dress = withBeardColor(dress, WARDROBE.poils[one(WARDROBE.poils.length) - 1][1]);
       choose(joinShape(one(HAIRS.length - 1), GIVEN[one(GIVEN.length) - 1]), dress);
     }));
@@ -2719,12 +2774,12 @@ function wardrobePage(g, me, nick, color) {
   // Un objet se trouve par son nom, sa famille ou sa rareté.
   const kept = (name, level) => (rarity === null || rarity === level) && allWithin(wanted, searchWords([name, family, WARDROBE.raretes[level]?.[0] || ''].map((text) => text && tr(text)).join(' ')));
   const shelf = (title) => { if (title) stock.append(el('h4', 'shelf', tr(title))); stock.append(list = el('div', 'shapes')); };
-  const tile = (name, on, look, dress, pick, level) => {
+  const tile = (name, on, look, dress, pick, level, back = false) => {
     if (!kept(name, level)) return;
     // Quand on cherche partout, chaque famille a son titre.
     if (wanted.length && !titled) { titled = true; shelf(family); }
     const b = el('button', on ? 'on' : ''), label = el('span', '', tr(name)); b.type = 'button'; b.title = tr(name); b.setAttribute('aria-pressed', on);
-    if (on) b.append(livingFlame(key, look, color, dress, () => b.matches(':hover'))); else b.innerHTML = flameSvg(key, look, color, 'calm', dress);
+    if (on || back) b.append(livingFlame(key, look, color, dress, () => b.matches(':hover'), () => +back)); else b.innerHTML = flameSvg(key, look, color, 'calm', dress);
     b.append(label); prix(b, family, name, level); b.onclick = pick; list.append(b);
     if (level === undefined) return;
     list.classList.add('ranked');
@@ -2732,12 +2787,38 @@ function wardrobePage(g, me, nick, color) {
   };
   const slotPage = (slot) => {
     // Un visage d'avant se défait en éléments séparés dès qu'on en touche un.
-    const part = ['yeux', 'bouche', 'parure'].includes(slot), [base, own] = part ? separated(form, choice, skin) : [choice, skin];
-    const worn = own[SLOTS.indexOf(slot)] || 0, put = (name, item, level) => { const dress = wearing(own, slot, item); tile(name, worn === item, base, dress, () => choose(base, dress), level); };
-    if (slot !== 'yeux' && slot !== 'bouche' && !wanted.length && rarity === null) put(NOTHING[slot] || 'Rien', 0);
+    const part = ['yeux', 'bouche', 'parure'].includes(slot), [base, own] = part ? separated(form, choice, skin) : [choice, skin], open = !wanted.length;
     // Du plus commun au plus rare. Le nombre de mèches n'a pas de rareté.
-    const levels = WARDROBE.niveaux[slot], plain = slot === 'meches';
-    slotNames(slot).map((name, i) => [name, i + 1, levels[i]]).filter(([, n]) => offered(slot, n)).sort((a, b) => a[2] - b[2]).forEach(([name, n, level]) => put(name, n, plain ? undefined : level));
+    const levels = WARDROBE.niveaux[slot], plain = slot === 'meches', items = slotNames(slot).map((name, i) => [name, i + 1, levels[i]]).filter(([, n]) => offered(slot, n)).sort((a, b) => a[2] - b[2]);
+    if (DOUBLE.includes(slot)) {
+      // Un clic met l'objet, un autre l'enlève.
+      const worn = wornOf(own, slot), put = ([name, n, level]) => { const on = worn.includes(n), dress = puttingOn(own, slot, n); tile(name, on, base, dress, () => choose(base, on ? takingOff(own, slot, n) : dress), level); };
+      if (!open) { items.forEach(put); return; }
+      wornRow(slot, worn, (n) => choose(base, takingOff(own, slot, n)));
+      [...WARDROBE.endroits[slot], DOUBLES[slot].alone].forEach((where, i, all) => {
+        const here = items.filter(([name, n, level]) => spotOf(slot, n) === (i + 1) % all.length && kept(name, level));
+        if (here.length) { shelf(where); here.forEach(put); }
+      });
+      return;
+    }
+    // Des ailes et des outils cacheraient les tatouages du dos.
+    const bare = (dress) => DOUBLE.reduce((d, s) => wearingAll(d, s, []), dress);
+    const at = slot === 'tatouage' && tattooBack && open ? SECOND.tatouage : SLOTS.indexOf(slot), back = at === SECOND.tatouage;
+    const put = (name, item, level) => { const dress = placed(own, at, item), shown = back ? bare(dress) : dress; tile(name, (own[at] || 0) === item, base, shown, () => choose(base, dress), level, back); };
+    if (slot !== 'yeux' && slot !== 'bouche' && open && rarity === null) put(NOTHING[slot] || 'Rien', 0);
+    items.forEach(([name, n, level]) => put(name, n, plain ? undefined : level));
+  };
+  // Les deux places d'une famille qui se porte à deux : ce qui y est, et ce qui reste libre.
+  const wornRow = (slot, worn, remove) => {
+    const said = DOUBLES[slot], row = el('div', 'atelier-worn');
+    deskNote(stock, tr(said.note));
+    for (const n of worn) {
+      const name = tr(slotNames(slot)[n - 1]), b = el('button', '', name); b.type = 'button'; b.title = tr('Enlever') + ' ' + name; b.setAttribute('aria-label', b.title);
+      b.append(icon('close', 16)); b.onclick = () => remove(n); row.append(b);
+    }
+    const alone = worn.length === 1 && !spotOf(slot, worn[0]);
+    if (worn.length < 2) row.append(el('span', '', tr(alone ? said.only : said.free)));
+    stock.append(row);
   };
   const page = (id) => {
     const open = !wanted.length;
@@ -2757,7 +2838,16 @@ function wardrobePage(g, me, nick, color) {
     } else {
       if (open && id === 'barbe') beardColors(stock, skin, (dress) => choose(choice, dress));
       if (open && id === 'matiere') deskNote(stock, tr("Une matière remplace la couleur de ta flamme : la changer n'a plus d'effet sur elle. Cette couleur reste celle de ton pseudo et de la bannière de ton profil."));
-      if (open) shelf();
+      if (open && id === 'tatouage') {
+        deskNote(stock, tr("Tu peux porter deux tatouages, un sur le visage et un dans le dos. Choisis d'abord l'endroit."));
+        const sides = el('div', 'segments'); sides.setAttribute('role', 'radiogroup'); sides.setAttribute('aria-label', tr('Endroit du tatouage'));
+        for (const [back, name] of [[false, 'Visage'], [true, 'Dos']]) {
+          const b = el('button', tattooBack === back ? 'on' : '', tr(name)); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', tattooBack === back);
+          b.onclick = () => { tattooBack = back; fill(); }; sides.append(b);
+        }
+        stock.append(sides);
+      }
+      if (open && !DOUBLE.includes(id)) shelf();
       slotPage(id);
     }
   };
@@ -2770,6 +2860,7 @@ function wardrobePage(g, me, nick, color) {
     for (const b of tabs.children) { const on = !wanted.length && b.dataset.page === wardrobeAt; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     stock.replaceChildren();
     for (const [id, name] of pages) if (wanted.length || id === wardrobeAt) { family = name; titled = false; page(id); }
+    if (S.protocol < 48 && skin.length > OLD_PLACES) deskNote(stock, tr("Ce serveur est trop ancien : les autres n'y voient pas tes seconds objets."));
     if (!stock.querySelector('.shapes > button')) deskNote(stock, tr('Aucun objet trouvé. Essaie un autre mot ou une autre rareté.'));
   }
   fill();
