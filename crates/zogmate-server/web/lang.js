@@ -197,6 +197,8 @@ const EN = new Map([
   ["Historique des mains", "Hand history"],
   ["Règles de la partie", "Game rules"],
   ["Options du poker", "Poker options"],
+  ["Pendant mon tour", "During my turn"],
+  ["Celui de « À moi de jouer »", "The one for “My turn to play”"],
   ["Quand mon temps s'achève", "When my time runs out"],
   ["Me prévenir à", "Warn me at"],
   ["Revenir à la table", "Go back to the table"],
