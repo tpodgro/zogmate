@@ -10,7 +10,7 @@ use crate::visitor::Origin;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -97,21 +97,44 @@ enum Ask {
     DeleteChannel {
         channel: ChannelId,
     },
+    /// Répond à un message reçu : seul son auteur voit la réponse.
+    Answer {
+        message: u64,
+        text: String,
+    },
+    /// Ses commandes : le serveur ne les montre qu'à la personne et au bot.
+    Commands {
+        names: Vec<String>,
+    },
     /// Le texte de sa fiche, celle qui s'ouvre quand on clique sur lui.
     Profile {
         about: String,
     },
 }
 
-impl From<Ask> for ClientMsg {
-    fn from(ask: Ask) -> Self {
-        match ask {
-            Ask::Send { place, text } => ClientMsg::ChatMarked {
-                target: place.into(),
-                text,
-                file: None,
-                marks: Marks::default(),
-            },
+fn chat(place: Place, text: String) -> ClientMsg {
+    ClientMsg::ChatMarked {
+        target: place.into(),
+        text,
+        file: None,
+        marks: Marks::default(),
+    }
+}
+
+impl Ask {
+    /// Fait ce que le bot demande.
+    fn run(self, server: &Arc<Server>, ears: &Ears) -> Result<(), String> {
+        let msg = match self {
+            Ask::Commands { names } => return server.set_bot_commands(ears.me, &names),
+            Ask::Answer { message, text } => {
+                let known = ears.known.get(&message);
+                let &(place, author) = known.ok_or("message inconnu de ce bot")?;
+                if !matches!(place, Place::Member(_)) {
+                    return server.answer(ears.me, place.into(), author, &text);
+                }
+                chat(place, text)
+            }
+            Ask::Send { place, text } => chat(place, text),
             Ask::Edit { message, text } => ClientMsg::EditMessage { id: message, text },
             Ask::Delete { message } => ClientMsg::DeleteMessage { id: message },
             Ask::React { message, emoji } => ClientMsg::React { id: message, emoji },
@@ -144,7 +167,8 @@ impl From<Ask> for ClientMsg {
                 avatar: None,
                 about,
             },
-        }
+        };
+        dispatch(server, ears.me, msg)
     }
 }
 
@@ -166,8 +190,8 @@ struct Ears<'a> {
     name: String,
     reads_all: bool,
     names: HashMap<ClientId, String>,
-    /// Messages qu'il a reçus : lui seul en apprend la suite.
-    known: HashSet<u64>,
+    /// Messages qu'il a reçus, où et de qui : lui seul en apprend la suite.
+    known: HashMap<u64, (Place, ClientId)>,
     order: VecDeque<u64>,
 }
 
@@ -195,8 +219,8 @@ impl Ears<'_> {
             || !find_mentions(&m.text, &[self.name.as_str()]).is_empty()
     }
 
-    fn remember(&mut self, id: u64) {
-        if self.known.insert(id) {
+    fn remember(&mut self, id: u64, place: Place, author: ClientId) {
+        if self.known.insert(id, (place, author)).is_none() {
             self.order.push_back(id);
         }
         if self.order.len() > KNOWN_MESSAGES
@@ -210,7 +234,6 @@ impl Ears<'_> {
         if !self.concerns(&m) {
             return None;
         }
-        self.remember(m.id);
         let mine = m.from == self.me;
         let place = match m.target {
             ChatTarget::Server => Place::Global,
@@ -219,6 +242,7 @@ impl Ears<'_> {
             // Répondre là, c'est répondre à son auteur.
             ChatTarget::Client(_) => Place::Member(m.from),
         };
+        self.remember(m.id, place, m.from);
         let file = m
             .file
             .map(|f| json!({ "name": f.name, "size": f.size, "mime": f.mime }));
@@ -276,13 +300,13 @@ impl Ears<'_> {
             ServerMsg::Chat(m) => self.chat(m),
             ServerMsg::MessageEdited { id, text } => self
                 .known
-                .contains(&id)
+                .contains_key(&id)
                 .then(|| json!({ "type": "message_edited", "id": id, "text": text })),
             ServerMsg::MessageDeleted { id } => self
                 .known
-                .contains(&id)
+                .contains_key(&id)
                 .then(|| json!({ "type": "message_deleted", "id": id })),
-            ServerMsg::Reactions { id, reactions } => self.known.contains(&id).then(|| {
+            ServerMsg::Reactions { id, reactions } => self.known.contains_key(&id).then(|| {
                 let list = reactions.iter();
                 let list: Vec<Value> = list
                     .map(|r| json!({ "emoji": r.emoji, "names": r.names }))
@@ -401,7 +425,7 @@ pub async fn session<S: AsyncRead + AsyncWrite + Unpin>(
         name: bot.name,
         reads_all: bot.reads_all,
         names: HashMap::new(),
-        known: HashSet::new(),
+        known: HashMap::new(),
         order: VecDeque::new(),
     };
     let result: Result<&str, String> = async {
@@ -432,7 +456,7 @@ pub async fn session<S: AsyncRead + AsyncWrite + Unpin>(
                     match incoming {
                         Some(Ok(Message::Text(text))) => {
                             let (reference, ask) = read_ask(&text);
-                            let done = ask.and_then(|a| dispatch(&server, id, a.into()));
+                            let done = ask.and_then(|a| a.run(&server, &ears));
                             let answer = match done {
                                 Ok(()) if reference.is_none() => continue,
                                 Ok(()) => json!({ "type": "ok", "ref": reference }),

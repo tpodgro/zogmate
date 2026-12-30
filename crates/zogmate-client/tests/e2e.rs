@@ -7250,6 +7250,98 @@ fn a_bot_answers_and_hears_only_its_share() {
     assert!(!saved.contains("zogbot_"));
 }
 
+/// Une commande que le bot a déclarée, et sa réponse, ne se montrent qu'à la
+/// personne qui l'écrit, et ne restent pas dans l'historique.
+#[test]
+fn bot_commands_are_between_the_bot_and_who_asks() {
+    use serde_json::json;
+    let srv = server("bot-commandes", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    become_admin(&srv, &alice);
+    let (_, token) = create_bot(&alice, "Robot");
+    let (_, spy) = create_bot(&alice, "Autre");
+    let send = |c: &Client, target: ChatTarget, text: &str| {
+        c.s.msg(ClientMsg::Chat {
+            target,
+            text: text.into(),
+            file: None,
+        });
+    };
+    let texts = |c: &Client, last: &str| {
+        let mut seen = Vec::new();
+        hear(c, last, |m| {
+            match m {
+                ServerMsg::Chat(m) => seen.push(m.text),
+                ServerMsg::MessageEdited { text, .. } => seen.push(text),
+                _ => {}
+            }
+            seen.last().is_some_and(|t| t == last).then_some(())
+        });
+        seen
+    };
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let mut bot = TestBot::open(&srv, &token).await;
+        let mut other = TestBot::open(&srv, &spy).await;
+        let id = bot.next().await["bot"]["id"].as_u64().unwrap() as ClientId;
+        bot.ask(json!({ "type": "commands", "names": ["Club", "!stats"], "ref": 1 }))
+            .await;
+        assert_eq!(bot.until("ok").await.0["ref"], 1);
+
+        let home = ChatTarget::Channel(alice.channel);
+        for (target, end) in [(home, "fini"), (ChatTarget::Server, "fini partout")] {
+            send(&alice, target.clone(), "!CLUB  tous");
+            let (event, _) = bot.until("message").await;
+            assert_eq!(event["text"], "!CLUB  tous");
+            bot.ask(
+                json!({ "type": "answer", "message": event["id"], "text": "réponse", "ref": 2 }),
+            )
+            .await;
+            assert_eq!(bot.until("ok").await.0["ref"], 2);
+            let (sent, _) = bot.until("sent").await;
+            assert_eq!(sent["place"], event["place"]);
+            bot.ask(json!({ "type": "edit", "message": sent["id"], "text": "corrigée" }))
+                .await;
+            bot.until("message_edited").await;
+            // Une commande que personne n'a déclarée reste un message ordinaire.
+            send(&alice, target.clone(), "!bravo");
+            assert_eq!(bot.until("message").await.0["text"], "!bravo");
+            send(&alice, target, end);
+            assert_eq!(
+                texts(&alice, end),
+                ["!CLUB  tous", "réponse", "corrigée", "!bravo", end]
+            );
+            assert_eq!(texts(&bob, end), ["!bravo", end]);
+            assert_eq!(other.until("message").await.0["text"], "!bravo");
+        }
+
+        // En privé, « answer » répond en privé ; à un message inconnu, à personne.
+        // Par Bob : Alice a écrit autant de messages d'affilée qu'il est permis.
+        send(&bob, ChatTarget::Client(id), "!club");
+        let (event, _) = bot.until("message").await;
+        assert_eq!(event["place"], json!({ "member": bob.me }));
+        bot.ask(json!({ "type": "answer", "message": event["id"], "text": "en privé" }))
+            .await;
+        texts(&bob, "en privé");
+        bot.ask(json!({ "type": "answer", "message": 999_999, "text": "non", "ref": 3 }))
+            .await;
+        assert_eq!(bot.until("error").await.0["ref"], 3);
+    });
+    // L'historique donné à un nouveau venu ne les contient pas.
+    let zoe = join(&srv, "Zoé");
+    let old = hear(&zoe, "historique", |m| match m {
+        ServerMsg::History { messages, .. } if !messages.is_empty() => Some(messages),
+        _ => None,
+    });
+    let old: Vec<_> = old.iter().map(|m| m.text.as_str()).collect();
+    assert!(old.contains(&"!bravo"), "{old:?}");
+    assert!(
+        !old.iter()
+            .any(|t| ["!CLUB  tous", "réponse", "corrigée"].contains(t))
+    );
+}
+
 /// Un canal privé n'existe pas pour un bot, même s'il lit tout, tant qu'on ne
 /// l'y invite pas. Il n'en reçoit que ce qu'on lui dit, et peut y répondre.
 #[test]
