@@ -763,12 +763,13 @@ def station(plan, lueurs):
         d, r = Vector((math.sin(t) * math.cos(p), math.cos(t) * math.cos(p), math.sin(p))) * 200, alea.uniform(0.1, 0.32)
         etoiles.pave(mat("#ffffff" if alea.random() < 0.75 else "#a8c8ff", 0.5, glow=4), *d, r, r, r, rx=0.6, rz=0.7)
     etoiles.pose(0)
-    # Le sol : des plaques, et sous la table un disque cerclé de lumière.
+    # Le sol : des plaques, et sous la table un disque cerclé de lumière. Le fond s'arrête
+    # au mur de la baie : au-delà, c'est le vide.
     blanc, gris, noir = mat("#c4cddb", 0.35, 0.1, bump=0.03, grain=20), mat("#5a657c", 0.35, 0.5, bump=0.05, grain=20), mat("#1a2236", 0.4, 0.4)
     cyan, violet, chaud = mat("#36dcff", 0.4, glow=6), mat("#9a6aff", 0.4, glow=5), mat("#ff8a3a", 0.4, glow=6)
     plaques = [mat(c, 0.3, 0.55, bump=0.05, grain=9, autre=d) for c, d in (("#39435c", "#424d68"), ("#333c54", "#3c4660"), ("#404b66", "#38425a"))]
+    tour([(11.8, -0.4), (11.8, -0.1)], mat("#0b1020", 0.7), None, 96, lisse=False)
     lot = Lot()
-    lot.pave(mat("#0b1020", 0.7), 0, 0, -0.4, 34, 22, 0.3)
     for i in range(-8, 8):
         for j in range(-5, 8):
             if math.hypot(i * 1.8 + 0.9, max(0, j * 1.8 - 0.4)) > 12.4:
@@ -1050,10 +1051,12 @@ def eteint():
         bpy.data.objects.remove(l)
     for m in bpy.data.materials:
         for n in m.node_tree.nodes if m.node_tree else []:
-            if n.type == "BSDF_PRINCIPLED":
-                n.inputs["Emission Strength"].default_value = 0
-            elif n.type == "EMISSION":
-                n.inputs["Strength"].default_value = 0
+            force = {"BSDF_PRINCIPLED": "Emission Strength", "EMISSION": "Strength"}.get(n.type)
+            if force:
+                # Une force calculée par d'autres nœuds (les fenêtres de la ville) s'éteint aussi.
+                for lien in list(n.inputs[force].links):
+                    m.node_tree.links.remove(lien)
+                n.inputs[force].default_value = 0
     for n in bpy.context.scene.world.node_tree.nodes:
         if n.type == "BACKGROUND":
             n.inputs[1].default_value = 0
