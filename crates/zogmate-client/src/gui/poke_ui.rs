@@ -94,6 +94,7 @@ impl App {
                 painter.text(middle, Align2::CENTER_CENTER, label, font, ink);
                 if r.clicked() {
                     *chosen = Chosen::new(n);
+                    self.controls.sample_poke(n);
                 }
                 continue;
             };
@@ -111,6 +112,7 @@ impl App {
             painter.galley(at, text, p.dim);
             if r.clicked() {
                 *chosen = Chosen::new(n);
+                self.controls.sample_poke(n);
             }
         }
         // Toujours là : la boîte ne change pas de taille quand on en essaie une.

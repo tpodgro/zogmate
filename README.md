@@ -362,7 +362,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui tremble).
   Le petit mot peut être **lu à voix haute** chez lui, avec la voix que tu choisis.
   Sa flamme réagit avec l'**animation** que tu choisis (sursaut, salto, crêpe, fusée,
-  coup de foudre…) : deux sont gratuites, les autres se débloquent avec des Sparks.
+  coup de foudre…), et chacune s'entend avec son propre bruit : deux sont gratuites,
+  les autres se débloquent avec des Sparks.
   Réglable par rôle, et chacun peut refuser les pokes ou la lecture. Pas de poke
   vers quelqu'un qui partage son écran.
 - **Bloquer** : un clic droit sur quelqu'un bloque ses pokes, ses chuchotements, ou
@@ -434,6 +435,10 @@ complémentaires* puis *Exécuter quand même*.
   appels, jeux, micro, connexion), dans Réglages, « Sons et alertes ». Un bouton fait
   écouter chacune. Au départ, seules les plus importantes sont actives ; « Ne garder
   que l'important » y revient.
+- **Six styles de sons** : Zogmate (au départ), Bruitages, Doux, Cristal, Arcade et
+  Classique, chacun avec un son par notification. On en prend un pour tout, ou un
+  différent pour chacune, comme les sonneries d'un téléphone. Ils sont calculés d'avance
+  par `tools/gen-notifs.py`, sans aucun enregistrement, dans `assets/sons`.
 - **Alertes à l'écran** : une bulle pour chaque évènement (message privé, mention,
   poke, demande d'ami, appel, nouvelle partie, ton tour de jouer). Un clic mène à ce
   qu'elle annonce, et on choisit lesquelles au même endroit (aussi : arrivées, partages

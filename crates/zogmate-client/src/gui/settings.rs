@@ -6,6 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use zogmate_client::audio::TransmitMode;
 use zogmate_client::sounds::{Notice, Sound};
+use zogmate_server::chimes::{self, Set};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Bookmark {
@@ -238,6 +239,10 @@ pub struct Settings {
     /// Voix, son ou rien, pour chaque notification (`Sound::key`). Celles qui
     /// n'y sont pas suivent les réglages d'avant : voir [`Settings::notice`].
     pub notices: BTreeMap<String, Notice>,
+    /// L'ensemble où prendre les sons (vide : celui de départ), et ceux pris
+    /// ailleurs, un par un (`Sound::key`). Voir `zogmate_server::chimes`.
+    pub sound_set: String,
+    pub sound_choices: BTreeMap<String, String>,
     /// Les bruitages des jeux : crayon, cartes, jetons.
     pub game_sounds: bool,
     /// Leur volume, à part de celui des sons. Gardé quand on les coupe.
@@ -469,6 +474,8 @@ impl Default for Settings {
             game_volume: 1.0,
             sound_volume: 0.8,
             notices: BTreeMap::new(),
+            sound_set: String::new(),
+            sound_choices: BTreeMap::new(),
             alerts: true,
             alerts_outside: true,
             alerts_full: false,
@@ -856,6 +863,25 @@ impl Settings {
         }
     }
 
+    /// L'ensemble où prendre le son de cette notification.
+    pub fn sound_set(&self, sound: Sound) -> &'static Set {
+        let own = self.sound_choices.get(sound.key());
+        chimes::chosen(own.unwrap_or(&self.sound_set))
+    }
+
+    /// L'ensemble de toutes les notifications, si c'est le même.
+    pub fn common_set(&self) -> Option<&'static Set> {
+        let first = self.sound_set(Sound::ALL[0]);
+        let same = |s: Sound| self.sound_set(s).id == first.id;
+        Sound::ALL.into_iter().all(same).then_some(first)
+    }
+
+    /// Prend tous les sons dans cet ensemble.
+    pub fn use_set(&mut self, set: &Set) {
+        self.sound_set = set.id.into();
+        self.sound_choices.clear();
+    }
+
     pub fn some_voice(&self) -> bool {
         let mut all = Sound::ALL.iter();
         all.any(|s| self.notice(*s) == Notice::Voice)
@@ -885,6 +911,7 @@ impl Settings {
         let spoken = self.common_notice() == Some(Notice::Voice);
         self.notices.clear();
         self.alert_choices.clear();
+        self.use_set(chimes::chosen(""));
         (self.sound_presence, self.sound_messages) = (true, true);
         if spoken {
             self.set_notices(Notice::Voice);
@@ -1482,6 +1509,23 @@ mod tests {
         s.use_emoji("👍");
         s.use_emoji("😀");
         assert_eq!(s.recent_emojis, ["😀", "👍"]);
+    }
+
+    /// Un ensemble pour tout, puis un son pris ailleurs.
+    #[test]
+    fn each_sound_can_come_from_another_set() {
+        let mut s = Settings::default();
+        assert_eq!(s.common_set().unwrap().id, "zogmate");
+        s.use_set(chimes::chosen("doux"));
+        s.sound_choices
+            .insert(Sound::Ring.key().into(), "arcade".into());
+        let text = toml::to_string_pretty(&s).unwrap();
+        let mut s: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(s.sound_set(Sound::Join).id, "doux");
+        assert_eq!(s.sound_set(Sound::Ring).id, "arcade");
+        assert!(s.common_set().is_none());
+        s.usual_notices();
+        assert_eq!(s.common_set().unwrap().id, "zogmate");
     }
 
     /// Mes choix d'avant valent toujours, tant que je n'ai pas choisi mieux.
