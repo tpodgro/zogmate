@@ -473,7 +473,8 @@ fn site_file(root: &Path, request_path: &str) -> Option<PathBuf> {
     for part in decoded.split('/') {
         match part {
             "" | "." => {}
-            // Android y cherche l'application qui ouvre les liens du site.
+            // Le seul dossier caché public, à la racine : Android y lit
+            // `assetlinks.json` pour ouvrir l'application depuis un lien.
             ".well-known" if path == root => path.push(part),
             // Ni remontée de dossier, ni fichiers cachés, ni séparateur Windows.
             p if p.starts_with('.') || p.contains('\\') || p.contains(':') => return None,
@@ -1241,9 +1242,9 @@ mod tests {
             site_file(root, "/.well-known/assetlinks.json"),
             Some(root.join(".well-known/assetlinks.json"))
         );
-        assert_eq!(site_file(root, "/.well-known/../../secret"), None);
+        assert_eq!(site_file(root, "/.well-known/../secret"), None);
         assert_eq!(site_file(root, "/.well-known/.env"), None);
-        assert_eq!(site_file(root, "/img/.well-known/x"), None);
+        assert_eq!(site_file(root, "/img/.well-known/a"), None);
         assert_eq!(site_file(root, "/a\\..\\b"), None);
     }
 }
