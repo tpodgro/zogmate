@@ -313,8 +313,38 @@ impl App {
         self.play.rules = open;
     }
 
+    /// Entrer dans un tournoi en cours, tant qu'on peut s'y recaver.
+    pub(super) fn ui_enter(&mut self, ui: &mut egui::Ui, stake: u32) {
+        let limited = stake > 0 && self.played_enough(stake);
+        let rich = sparks::live() && self.sparks_balance().is_some_and(|b| b >= stake);
+        if stake > 0 && (limited || !rich) {
+            let text = if limited {
+                tr(sparks::PLAYED).to_string()
+            } else {
+                tf!("Il faut {} Sparks pour rejoindre la partie.", amount(stake))
+            };
+            let font = egui::FontId::proportional(15.5);
+            let laid = (ui.painter()).layout(text, font, theme::ON_SCENE, ui.max_rect().width());
+            let at = ui.max_rect().center() - laid.size() / 2.0;
+            ui.painter().galley(at, laid, theme::ON_SCENE);
+            return;
+        }
+        let label = match stake {
+            0 => tr("Rejoindre la partie").to_string(),
+            n => tf!("Rejoindre : {} Sparks", amount(n)),
+        };
+        if Btn::main(&label).wide().show(ui) {
+            self.act(Act::Join);
+        }
+    }
+
     /// Me recaver en tournoi, si c'est permis.
     pub(super) fn ui_rebuy(&mut self, ui: &mut egui::Ui, stake: u32) {
+        let me = (self.play.table.as_ref())
+            .and_then(|t| t.me)
+            .map(usize::from);
+        // Je suis arrivé en cours de partie sans avoir encore misé.
+        let first = me.is_some_and(|i| self.play.felt.entries.get(i) == Some(&0));
         match self.play.felt.rebuy {
             Rebuy::No => {}
             Rebuy::Asked => {
@@ -326,6 +356,7 @@ impl App {
                 let able = stake == 0 || rich && !limited;
                 let label = match stake {
                     0 => tr("Se recaver").to_string(),
+                    n if first => tf!("Miser {} Sparks", amount(n)),
                     n => tf!("Se recaver : {} Sparks", amount(n)),
                 };
                 if Btn::main(&label).enabled(able).show(ui) {

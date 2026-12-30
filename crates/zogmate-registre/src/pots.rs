@@ -5,6 +5,11 @@
 //! qui reste. Si quelqu'un réclame alors qu'un autre joue encore, tout le monde
 //! retrouve sa mise. Tricher peut donc annuler une mise, jamais prendre celle
 //! d'un autre.
+//!
+//! Un tournoi qui permet la recave accueille aussi des joueurs en cours de route.
+//! Le registre ne sait pas qui est assis : une mise arrivée après le début reste à
+//! part tant qu'un joueur du départ ne l'a pas comptée dans ses nouvelles. Sans
+//! cela elle est rendue, et ne pèse pas sur le pot des autres.
 
 use crate::ledger::{Event, Refusal};
 use crate::rules;
@@ -20,6 +25,8 @@ const DISPUTE: u64 = 900;
 const FORGOTTEN: u64 = 600;
 const DESERTED: u64 = 900;
 const LONGEST: u64 = 12 * 3600;
+/// Le temps laissé aux autres joueurs pour compter une mise arrivée après le début.
+const UNKNOWN: u64 = 180;
 /// Le sort d'une partie finie se sait encore quelque temps.
 const REMEMBERED: u64 = rules::DAY;
 /// Places autour d'une table.
@@ -61,6 +68,8 @@ struct Player {
     conceded: bool,
     last: u64,
     claimed: Option<u64>,
+    /// Arrivé en cours de partie à cette heure, et pas encore compté par les autres.
+    late: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -72,7 +81,8 @@ struct Pot {
 
 impl Pot {
     fn total(&self) -> u32 {
-        let entries = self.players.iter().map(|p| u32::from(p.entries));
+        let sure = self.players.iter().filter(|p| p.late.is_none());
+        let entries = sure.map(|p| u32::from(p.entries));
         self.stake * entries.sum::<u32>()
     }
 
@@ -84,23 +94,32 @@ impl Pot {
     fn settle(&self, table: &str, now: u64) -> Vec<Event> {
         let table = table.to_string();
         let quiet = |p: &&Player, time| now.saturating_sub(p.last) >= time;
+        let back = |p: &Player| Event::Unstaked {
+            id: p.id.clone(),
+            table: table.clone(),
+        };
         let Some(started) = self.started else {
             let gone = self.players.iter().filter(|p| quiet(p, FORGOTTEN));
-            let back = |p: &Player| Event::Unstaked {
-                id: p.id.clone(),
-                table: table.clone(),
-            };
             return gone.map(back).collect();
         };
-        let active: Vec<&Player> = self.players.iter().filter(|p| !p.conceded).collect();
+        let active: Vec<&Player> = (self.players.iter())
+            .filter(|p| !p.conceded && p.late.is_none())
+            .collect();
+        let late = || self.players.iter().filter(|p| p.late.is_some());
+        // Personne n'a compté ces mises : elles reviennent à leur propriétaire.
         let pay = |p: &Player| {
-            vec![Event::PotPaid {
+            let mut events: Vec<Event> = late().map(back).collect();
+            events.push(Event::PotPaid {
                 table: table.clone(),
                 to: p.id.clone(),
                 amount: self.total(),
-            }]
+            });
+            events
         };
-        if let [last] = active[..] {
+        // Quelqu'un vient d'arriver : la partie continue peut-être contre lui.
+        if let [last] = active[..]
+            && (last.claimed.is_some() || late().next().is_none())
+        {
             return pay(last);
         }
         let mut claims = active.iter().filter_map(|p| Some((*p, p.claimed?)));
@@ -116,7 +135,8 @@ impl Pot {
         if disputed || deserted || now.saturating_sub(started) >= LONGEST {
             return vec![Event::PotRefunded { table }];
         }
-        vec![]
+        let unknown = |p: &&Player| p.late.is_some_and(|at| now.saturating_sub(at) >= UNKNOWN);
+        late().filter(unknown).map(back).collect()
     }
 }
 
@@ -155,6 +175,8 @@ impl Pots {
                     conceded: id.is_empty(),
                     last: at,
                     claimed: None,
+                    // Effacé depuis, il ne peut plus rien reprendre.
+                    late: pot.started.filter(|_| !id.is_empty()).map(|_| at),
                 });
                 vec![(id.clone(), -i64::from(*amount))]
             }
@@ -184,6 +206,14 @@ impl Pots {
             Event::PotStarted { table } => {
                 if let Some(pot) = self.live.get_mut(table) {
                     pot.started = Some(at);
+                }
+                vec![]
+            }
+            Event::Admitted { table } => {
+                if let Some(pot) = self.live.get_mut(table) {
+                    for p in &mut pot.players {
+                        p.late = None;
+                    }
                 }
                 vec![]
             }
@@ -263,10 +293,15 @@ impl Pots {
         }
         if let Some(pot) = self.live.get(table) {
             // Il redemande la preuve d'une mise déjà déposée.
-            if pot.players.iter().any(|p| p.id == id) && pot.stake == amount {
-                return Ok(None);
+            if let Some(me) = pot.players.iter().find(|p| p.id == id) {
+                let same = pot.stake == amount && !me.conceded;
+                return if same {
+                    Ok(None)
+                } else {
+                    Err(Refusal::PotClosed)
+                };
             }
-            if pot.started.is_some() || pot.stake != amount || pot.players.len() >= SEATS {
+            if pot.stake != amount || pot.players.len() >= SEATS {
                 return Err(Refusal::PotClosed);
             }
         }
@@ -282,7 +317,10 @@ impl Pots {
     pub fn rebuy(&self, id: &str, table: &str, entry: u8) -> Result<Option<Event>, Refusal> {
         let pot = self.live.get(table).filter(|p| p.started.is_some());
         let pot = pot.ok_or(Refusal::PotClosed)?;
-        let me = pot.players.iter().find(|p| p.id == id && !p.conceded);
+        let me = pot
+            .players
+            .iter()
+            .find(|p| p.id == id && !p.conceded && p.late.is_none());
         let me = me.ok_or(Refusal::PotClosed)?;
         if entry >= 2 && entry == me.entries {
             return Ok(None);
@@ -302,10 +340,12 @@ impl Pots {
         self.live.get(table).map_or(0, |p| p.stake)
     }
 
-    /// Reprend sa mise avant le début.
+    /// Reprend sa mise avant le début, ou avant que les autres l'aient comptée.
     pub fn unstake(&self, id: &str, table: &str) -> Vec<Event> {
-        let pot = self.live.get(table).filter(|p| p.started.is_none());
-        let mine = pot.is_some_and(|p| p.players.iter().any(|p| p.id == id));
+        let mine = self.live.get(table).is_some_and(|pot| {
+            let free = |p: &Player| pot.started.is_none() || p.late.is_some();
+            pot.players.iter().any(|p| p.id == id && free(p))
+        });
         let event = Event::Unstaked {
             id: id.to_string(),
             table: table.to_string(),
@@ -314,7 +354,8 @@ impl Pots {
     }
 
     /// Des nouvelles d'un joueur. `players` : combien jouent, une fois la partie
-    /// commencée. S'il manque une mise, quelqu'un a repris la sienne.
+    /// commencée. S'il manque une mise, quelqu'un a repris la sienne. Un joueur qui
+    /// compte tout le monde confirme ceux qui sont arrivés en cours de route.
     pub fn playing(&mut self, id: &str, table: &str, players: u8, now: u64) -> Vec<Event> {
         let Some(pot) = self.live.get_mut(table) else {
             return vec![];
@@ -323,8 +364,14 @@ impl Pots {
             return vec![];
         };
         me.last = now;
+        let known = !me.conceded && me.late.is_none();
         let table = table.to_string();
-        if players == 0 || pot.started.is_some() {
+        if pot.started.is_some() {
+            let late = pot.players.iter().any(|p| p.late.is_some());
+            let all = usize::from(players) >= pot.players.len();
+            return Vec::from_iter((known && late && all).then_some(Event::Admitted { table }));
+        }
+        if players == 0 {
             return vec![];
         }
         if pot.players.len() < 2 || pot.players.len() != usize::from(players) {
@@ -337,7 +384,7 @@ impl Pots {
         let Some(pot) = self.live.get_mut(table) else {
             return vec![];
         };
-        if pot.started.is_none() {
+        if pot.started.is_none() || pot.player(id).is_some_and(|p| p.late.is_some()) {
             return self.unstake(id, table);
         }
         let open = pot.player(id).is_some_and(|p| !p.conceded);

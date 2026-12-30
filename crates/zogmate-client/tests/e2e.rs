@@ -3584,6 +3584,33 @@ fn private_messages_are_kept_by_agreement() {
     }
 }
 
+/// Un bot n'a personne pour répondre : le serveur accepte la durée à sa place.
+#[test]
+fn a_bot_agrees_to_keep_private_messages() {
+    let srv = server("garde-bot", |_| {});
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    let (_, token) = create_bot(&alice, "Robot");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let mut bot = TestBot::open(&srv, &token).await;
+        let ready = bot.next().await;
+        let id = ready["bot"]["id"].as_u64().unwrap() as ClientId;
+        for days in [7, 30, 0] {
+            alice.s.msg(ClientMsg::KeepPrivate {
+                client: id,
+                days,
+                forget: vec![1],
+            });
+            let told = hear(&alice, "accord du bot", |m| match m {
+                ServerMsg::KeepPrivate { from, days, forget } => Some((from, days, forget)),
+                _ => None,
+            });
+            assert_eq!(told, (id, days, Vec::new()));
+        }
+    });
+}
+
 /// Un partage se regarde depuis un autre canal, et survit aux déplacements de
 /// celui qui regarde, tant que le canal du partage lui reste ouvert.
 #[test]
@@ -5257,6 +5284,13 @@ fn skins_are_shared() {
     worn(&alice, &[]);
     bob.s.msg(ClientMsg::SetSkin(vec![0, 0, 0, 250]));
     worn(&alice, &[0, 0, 0, 250]);
+    // Un second outil et un tatouage dans le dos, à leurs places.
+    let mut two = vec![0; zogmate_proto::skin::PLACES];
+    (two[5], two[16], two[17]) = (9, 26, 3);
+    bob.s.msg(ClientMsg::SetSkin(two.clone()));
+    worn(&alice, &two);
+    bob.s.msg(ClientMsg::SetSkin(vec![0, 0, 0, 250]));
+    worn(&alice, &[0, 0, 0, 250]);
 
     drop((alice.s, bob.s));
     std::thread::sleep(Duration::from_millis(300));
@@ -6718,6 +6752,75 @@ fn a_player_rebuys() {
     }
 }
 
+/// Tant qu'on peut se recaver, qui ne joue pas entre dans la partie en cours.
+#[test]
+fn someone_joins_a_running_tournament() {
+    let srv = server("arrivee", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoé"));
+    let begin = |rebuy: u8| {
+        play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+        table(&bob, "table", |t| (t.stage == Stage::Waiting).then_some(()));
+        play(&bob, Act::Join);
+        table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+        play(&ana, Act::House(House { rebuy, cash: 0 }));
+        play(&ana, Act::Start);
+    };
+    let started = |t: &Table| matches!(t.stage, Stage::Poker(_));
+    // Sans recave, la table est fermée.
+    begin(0);
+    felt(&zoe, "partie fermée", |t, f| {
+        assert_eq!(f.rebuy, Rebuy::No);
+        started(t).then_some(())
+    });
+    play(&zoe, Act::Join);
+    assert!(refusal(&zoe).contains("déjà commencé"));
+    play(&ana, Act::Close);
+    table(&bob, "fin", |_| Some(()));
+    std::thread::sleep(Duration::from_millis(300));
+    // Rien de la première partie ne doit passer pour la seconde.
+    for c in [&ana, &bob] {
+        while c.s.events.try_recv().is_ok() {}
+    }
+    begin(2);
+    felt(&zoe, "partie ouverte", |t, f| {
+        (started(t) && f.rebuy == Rebuy::Open).then_some(())
+    });
+    play(&zoe, Act::Join);
+    // Il attend le prochain coup, avec les jetons de départ.
+    let turn = felt(&zoe, "assis", |t, f| {
+        let Stage::Poker(p) = &t.stage else {
+            return None;
+        };
+        assert!(t.me.is_none_or(|i| i == 2));
+        t.me?;
+        assert_eq!((f.coming[2], f.entries[2]), (games::CHIPS, 1));
+        p.turn
+    });
+    let players = [&ana, &bob];
+    play(players[usize::from(turn)], Act::Play(Move::Fold));
+    let chips = |t: &Table| match &t.stage {
+        Stage::Poker(p) if p.number == 2 => {
+            assert_eq!(p.hands[2].cards.len(), 2);
+            Some(p.hands.iter().map(|h| h.chips).sum::<u32>() + p.pot)
+        }
+        _ => None,
+    };
+    assert_eq!(table(&zoe, "coup suivant", chips), 3 * games::CHIPS);
+    // Parti, il peut encore revenir, à la même place.
+    play(&zoe, Act::Leave);
+    let turn = table(&zoe, "parti", |t| match &t.stage {
+        Stage::Poker(p) if t.me.is_none() => p.turn,
+        _ => None,
+    });
+    // Ses jetons quittent la table à la fin du coup.
+    play(players[usize::from(turn)], Act::Play(Move::Fold));
+    felt(&zoe, "place libre", |_, f| {
+        (f.rebuy == Rebuy::Open).then_some(())
+    });
+    play(&zoe, Act::Join);
+    table(&zoe, "revenu", |t| (t.me == Some(2)).then_some(()));
+}
+
 /// Une connexion perdue garde sa place, avec ses cartes, pour qui revient.
 #[test]
 fn a_seat_waits_for_its_player() {
@@ -7250,6 +7353,98 @@ fn a_bot_answers_and_hears_only_its_share() {
     assert!(!saved.contains("zogbot_"));
 }
 
+/// Une commande que le bot a déclarée, et sa réponse, ne se montrent qu'à la
+/// personne qui l'écrit, et ne restent pas dans l'historique.
+#[test]
+fn bot_commands_are_between_the_bot_and_who_asks() {
+    use serde_json::json;
+    let srv = server("bot-commandes", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    become_admin(&srv, &alice);
+    let (_, token) = create_bot(&alice, "Robot");
+    let (_, spy) = create_bot(&alice, "Autre");
+    let send = |c: &Client, target: ChatTarget, text: &str| {
+        c.s.msg(ClientMsg::Chat {
+            target,
+            text: text.into(),
+            file: None,
+        });
+    };
+    let texts = |c: &Client, last: &str| {
+        let mut seen = Vec::new();
+        hear(c, last, |m| {
+            match m {
+                ServerMsg::Chat(m) => seen.push(m.text),
+                ServerMsg::MessageEdited { text, .. } => seen.push(text),
+                _ => {}
+            }
+            seen.last().is_some_and(|t| t == last).then_some(())
+        });
+        seen
+    };
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let mut bot = TestBot::open(&srv, &token).await;
+        let mut other = TestBot::open(&srv, &spy).await;
+        let id = bot.next().await["bot"]["id"].as_u64().unwrap() as ClientId;
+        bot.ask(json!({ "type": "commands", "names": ["Club", "!stats"], "ref": 1 }))
+            .await;
+        assert_eq!(bot.until("ok").await.0["ref"], 1);
+
+        let home = ChatTarget::Channel(alice.channel);
+        for (target, end) in [(home, "fini"), (ChatTarget::Server, "fini partout")] {
+            send(&alice, target.clone(), "!CLUB  tous");
+            let (event, _) = bot.until("message").await;
+            assert_eq!(event["text"], "!CLUB  tous");
+            bot.ask(
+                json!({ "type": "answer", "message": event["id"], "text": "réponse", "ref": 2 }),
+            )
+            .await;
+            assert_eq!(bot.until("ok").await.0["ref"], 2);
+            let (sent, _) = bot.until("sent").await;
+            assert_eq!(sent["place"], event["place"]);
+            bot.ask(json!({ "type": "edit", "message": sent["id"], "text": "corrigée" }))
+                .await;
+            bot.until("message_edited").await;
+            // Une commande que personne n'a déclarée reste un message ordinaire.
+            send(&alice, target.clone(), "!bravo");
+            assert_eq!(bot.until("message").await.0["text"], "!bravo");
+            send(&alice, target, end);
+            assert_eq!(
+                texts(&alice, end),
+                ["!CLUB  tous", "réponse", "corrigée", "!bravo", end]
+            );
+            assert_eq!(texts(&bob, end), ["!bravo", end]);
+            assert_eq!(other.until("message").await.0["text"], "!bravo");
+        }
+
+        // En privé, « answer » répond en privé ; à un message inconnu, à personne.
+        // Par Bob : Alice a écrit autant de messages d'affilée qu'il est permis.
+        send(&bob, ChatTarget::Client(id), "!club");
+        let (event, _) = bot.until("message").await;
+        assert_eq!(event["place"], json!({ "member": bob.me }));
+        bot.ask(json!({ "type": "answer", "message": event["id"], "text": "en privé" }))
+            .await;
+        texts(&bob, "en privé");
+        bot.ask(json!({ "type": "answer", "message": 999_999, "text": "non", "ref": 3 }))
+            .await;
+        assert_eq!(bot.until("error").await.0["ref"], 3);
+    });
+    // L'historique donné à un nouveau venu ne les contient pas.
+    let zoe = join(&srv, "Zoé");
+    let old = hear(&zoe, "historique", |m| match m {
+        ServerMsg::History { messages, .. } if !messages.is_empty() => Some(messages),
+        _ => None,
+    });
+    let old: Vec<_> = old.iter().map(|m| m.text.as_str()).collect();
+    assert!(old.contains(&"!bravo"), "{old:?}");
+    assert!(
+        !old.iter()
+            .any(|t| ["!CLUB  tous", "réponse", "corrigée"].contains(t))
+    );
+}
+
 /// Un canal privé n'existe pas pour un bot, même s'il lit tout, tant qu'on ne
 /// l'y invite pas. Il n'en reçoit que ce qu'on lui dit, et peut y répondre.
 #[test]
@@ -7717,6 +7912,11 @@ fn channel_bans_last_as_long_as_chosen() {
             ..Access::default()
         },
     }));
+    // Sans attendre, Bob pourrait agir avant d'en avoir le droit.
+    hear(&bob, "accès", |m| match m {
+        ServerMsg::ChannelAccesses(l) => l.iter().any(|a| a.channel == room).then_some(()),
+        _ => None,
+    });
     enter(&carol);
     assert_eq!(arrives(&carol), room);
 
@@ -7726,7 +7926,8 @@ fn channel_bans_last_as_long_as_chosen() {
     carol.s.msg(ClientMsg::ListChannelBans { channel: room });
     refusal(&carol);
     ban(&bob, who(&alice, "Alice"), None);
-    assert!(refusal(&bob).contains("intouchable"));
+    let told = refusal(&bob);
+    assert!(told.contains("intouchable"), "{told}");
     ban(&bob, who(&bob, "Bob"), None);
     assert!(refusal(&bob).contains("toi-même"));
 

@@ -22,7 +22,7 @@ use crate::scenes;
 use crate::state::{CLIENT_QUEUE, Server};
 use crate::store;
 use crate::visitor::{self, Gateways, Origin};
-use crate::voices;
+use crate::{chimes, voices};
 use bytes::{Bytes, BytesMut};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -46,7 +46,13 @@ use zogmate_proto::{
 };
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
-const APP_JS: &str = include_str!("../web/app.js");
+const APP_JS: &str = concat!(
+    include_str!("../web/app.js"),
+    // Où est chaque son de notification dans son enregistrement.
+    "\nconst SOUND_PLACES = ",
+    include_str!("../../../assets/sons/sons.json"),
+    ";\n",
+);
 /// Table des émojis du sélecteur (fabriquée par `tools/gen-emoji.py`).
 const EMOJI_JS: &str = include_str!("../web/emoji.js");
 /// Clé GIPHY fournie avec le serveur, fixée à la compilation. Sans elle, le
@@ -207,12 +213,15 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
                 ),
                 Some(tape) if tape.ends_with(".mp3") => ("audio/mpeg", DAY, scenes::game(tape)?),
                 Some(image) => ("image/webp", DAY, scenes::game(image)?),
-                None => match name.strip_prefix("outils/") {
-                    Some(tool) => ("image/webp", DAY, scenes::tool(tool)?),
-                    None => {
-                        let image = scenes::image(name.strip_prefix("lieux/")?)?;
-                        ("image/webp", MONTH, image)
-                    }
+                None => match name.strip_prefix("sons/") {
+                    Some(set) => ("audio/mpeg", MONTH, chimes::file(set)?),
+                    None => match name.strip_prefix("outils/") {
+                        Some(tool) => ("image/webp", DAY, scenes::tool(tool)?),
+                        None => {
+                            let image = scenes::image(name.strip_prefix("lieux/")?)?;
+                            ("image/webp", MONTH, image)
+                        }
+                    },
                 },
             },
         },

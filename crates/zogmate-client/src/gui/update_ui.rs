@@ -8,7 +8,7 @@ use super::theme::{bold, pal};
 use super::{App, tinted};
 use eframe::egui::{self, RichText};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use zogmate_client::update::store::{self, Found, Offer};
@@ -25,6 +25,16 @@ const SNOOZE: Duration = Duration::from_secs(2 * 3600);
 
 /// Au lancement, on n'attend pas la réponse de GitHub plus longtemps.
 const START_WAIT: Duration = Duration::from_secs(3);
+
+/// Au lancement toujours, un téléchargement plus long que ça continue doucement
+/// pendant qu'on se sert de Zogmate. On le devine au bout de `START_GUESS`.
+const START_MOST: Duration = Duration::from_secs(12);
+const START_GUESS: Duration = Duration::from_secs(3);
+
+/// Allure d'un téléchargement que personne n'a demandé, en octets par seconde : une
+/// petite connexion garde l'essentiel pour le reste, surtout pendant un jeu.
+const GENTLE: u64 = 120_000;
+const GENTLE_GAMING: u64 = 40_000;
 
 /// Windows ne rouvre après une mise à jour qu'une application ouverte depuis une
 /// minute.
@@ -78,6 +88,10 @@ pub(super) struct UpdateUi {
     startup: Startup,
     /// Le téléchargement en cours a été lancé tout seul, sans clic.
     quiet: bool,
+    /// Il laisse la connexion au reste. Un clic lui rend toute sa vitesse.
+    gentle: Arc<AtomicBool>,
+    /// Quand il a commencé.
+    began: Instant,
     /// Quand l'application redémarrera, une fois l'avertissement affiché.
     restart_at: Option<Instant>,
     snoozed: Option<Instant>,
@@ -121,6 +135,8 @@ impl Default for UpdateUi {
             later: false,
             startup: Startup::Pending,
             quiet: false,
+            gentle: Arc::default(),
+            began: Instant::now(),
             restart_at: None,
             snoozed: None,
             note: None,
@@ -195,7 +211,11 @@ impl UpdateUi {
             .ok();
     }
 
-    fn download(&mut self, release: Release, ctx: &egui::Context) {
+    /// `gentle` : sans gêner ce qui se sert de la connexion.
+    fn download(&mut self, release: Release, ctx: &egui::Context, gentle: bool) {
+        self.gentle = Arc::new(AtomicBool::new(gentle));
+        self.began = Instant::now();
+        let slow = self.gentle.clone();
         let received = Arc::new(AtomicU64::new(0));
         self.state = State::Downloading(release.clone(), received.clone());
         let (tx, rx) = mpsc::channel();
@@ -204,7 +224,12 @@ impl UpdateUi {
         std::thread::Builder::new()
             .name("zog-maj".into())
             .spawn(move || {
-                let result = update::download(&release, |n| {
+                let rate = || match slow.load(Ordering::Relaxed) {
+                    false => 0,
+                    true if zogmate_client::front::busy() => GENTLE_GAMING,
+                    true => GENTLE,
+                };
+                let result = update::download(&release, rate, |n| {
                     received.store(n, Ordering::Relaxed);
                     ctx.request_repaint();
                 })
@@ -226,14 +251,17 @@ impl App {
             Kind::Store => self.settings.auto_update,
             _ => self.settings.check_updates,
         };
+        // Le Store télécharge à sa vitesse : jamais pendant un jeu.
+        let fetch = self.settings.fetches_updates()
+            && !(due && u.kind == Kind::Store && zogmate_client::front::busy());
         if wanted && due {
-            u.check(ctx, self.settings.auto_update);
+            u.check(ctx, fetch);
         }
         self.update_poll(ctx);
         let u = &mut self.updates;
         // L'application est ouverte : la nouvelle version arrive en silence.
         if let State::Available(r) = &u.state
-            && self.settings.auto_update
+            && self.settings.fetches_updates()
             && u.kind == Kind::Installed
             && r.installer.is_some()
             && r.version != self.settings.update_tried
@@ -241,7 +269,7 @@ impl App {
         {
             let release = r.clone();
             u.quiet = true;
-            u.download(release, ctx);
+            u.download(release, ctx, true);
         }
         if std::mem::take(&mut self.updates.clicked) {
             self.update_go(ctx);
@@ -275,6 +303,7 @@ impl App {
             return;
         }
         u.go = true;
+        u.gentle.store(false, Ordering::Relaxed);
         // Une version connue est peut-être déjà dépassée : on redemande.
         if !matches!(u.state, State::Downloading(..) | State::Ready(..)) {
             u.note = None;
@@ -298,7 +327,7 @@ impl App {
             State::Available(r) if kind == Kind::Installed && r.installer.is_some() => {
                 let release = r.clone();
                 u.quiet = true;
-                u.download(release, ctx);
+                u.download(release, ctx, false);
             }
             State::Downloading(..) => {}
             State::Ready(..) => {
@@ -450,7 +479,7 @@ impl App {
                 // Ouverte par un lien d'invitation : on rejoint d'abord.
                 if self.updates.kind != Kind::Installed
                     || !self.settings.check_updates
-                    || !self.settings.auto_update
+                    || !self.settings.fetches_updates()
                     || self.auto_connect
                     || self.resume.is_some()
                 {
@@ -474,8 +503,17 @@ impl App {
             }
             State::Available(r) => {
                 let release = r.clone();
-                u.download(release, ctx);
+                u.download(release, ctx, false);
                 false
+            }
+            // Trop long pour faire attendre : la suite arrive en silence.
+            State::Downloading(r, received)
+                if too_long(u.began.elapsed(), received.load(Ordering::Relaxed), r.size)
+                    || zogmate_client::front::busy() =>
+            {
+                u.quiet = true;
+                u.gentle.store(true, Ordering::Relaxed);
+                true
             }
             State::Downloading(..) | State::Installing => false,
             State::Failed(..) | State::Ready(..) => true,
@@ -624,7 +662,7 @@ impl App {
         }
         if let Some(release) = start {
             u.quiet = false;
-            u.download(release, ctx);
+            u.download(release, ctx, false);
         }
         if now {
             self.install_ready(ctx);
@@ -835,6 +873,15 @@ impl App {
     }
 }
 
+/// Le téléchargement du lancement ferait-il trop attendre ? `spent` depuis son
+/// début, `received` octets sur `size`.
+fn too_long(spent: Duration, received: u64, size: u64) -> bool {
+    let left = size.saturating_sub(received) as f64;
+    let speed = received as f64 / spent.as_secs_f64().max(0.001);
+    spent >= START_MOST
+        || spent >= START_GUESS && left > speed * (START_MOST - START_GUESS).as_secs_f64()
+}
+
 /// L'écran du lancement : le logo, ce qui se passe, l'avancement. Renvoie vrai
 /// si « Plus tard » a été cliqué.
 fn splash(ctx: &egui::Context, logo: egui::TextureId, state: &State) -> bool {
@@ -941,4 +988,21 @@ pub(super) fn settings_section(
         );
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_line_does_not_wait_for_the_update() {
+        const SIZE: u64 = 57_000_000;
+        let s = Duration::from_secs;
+        // Trop tôt pour savoir, puis 1 Mo/s : la suite se fera en silence.
+        assert!(!too_long(s(1), 1_000_000, SIZE));
+        assert!(too_long(s(3), 3_000_000, SIZE));
+        // La fibre finit avant, et rien ne dure plus de douze secondes.
+        assert!(!too_long(s(3), 30_000_000, SIZE));
+        assert!(too_long(s(12), 50_000_000, SIZE));
+    }
 }

@@ -205,19 +205,21 @@ impl Startle {
         v.axes = v.axes.map(|axis| self.bent(axis));
     }
 
+    /// Rien d'autre qu'un tour sur elle-même, en radians.
+    pub fn turned(spin: f32) -> Self {
+        Self {
+            spin,
+            ..Default::default()
+        }
+    }
+
     /// Ajoute son tour à celui de la flamme : de dos la moitié du temps.
     pub fn turn(&self, flame: &mut Flame) {
         if self.spin == 0.0 {
             return;
         }
         let own = flame.spin + if flame.back { PI } else { 0.0 };
-        let angle = (own + self.spin + PI).rem_euclid(TAU) - PI;
-        flame.back = angle.abs() > PI / 2.0;
-        flame.spin = if flame.back {
-            angle - PI * angle.signum()
-        } else {
-            angle
-        };
+        (flame.back, flame.spin) = super::flame::turned_by(own + self.spin);
     }
 
     /// Ce qui jaillit : place depuis le pied, rayon, couleur et force. En parts de

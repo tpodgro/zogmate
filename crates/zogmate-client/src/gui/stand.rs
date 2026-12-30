@@ -17,7 +17,7 @@ pub(super) const SMALLEST: f32 = 0.35;
 const NARROWEST: f32 = 240.0;
 
 /// La matière de l'écran dans chaque lieu, et son liseré s'il brille.
-const LOOKS: [(u32, Option<u32>); 10] = [
+const LOOKS: [(u32, Option<u32>); zogmate_proto::PLACES as usize] = [
     (0x7a5238, None),
     (0x343842, None),
     (0xc99a5a, None),
@@ -28,6 +28,7 @@ const LOOKS: [(u32, Option<u32>); 10] = [
     (0xb23a2c, None),
     (0x805c38, None),
     (0xcdd6e2, Some(0x6fe3ff)),
+    (0xb98a44, Some(0x6fe8dc)),
 ];
 
 fn color(rgb: u32) -> Color32 {
@@ -100,7 +101,7 @@ pub(super) fn paint_leg(painter: &egui::Painter, screen: Rect, foot: Pos2, place
     if foot.y <= top.y {
         return;
     }
-    let (paint, _) = LOOKS[usize::from(place.clamp(1, 10)) - 1];
+    let (paint, _) = LOOKS[usize::from(place.clamp(1, zogmate_proto::PLACES)) - 1];
     let paint = lit(color(paint), ambient(night, 0.82));
     post(painter, top, foot, leg_width(screen), paint);
 }
@@ -115,7 +116,7 @@ pub(super) fn paint_frame(
     light: Color32,
     on: f32,
 ) {
-    let (paint, neon) = LOOKS[usize::from(place.clamp(1, 10)) - 1];
+    let (paint, neon) = LOOKS[usize::from(place.clamp(1, zogmate_proto::PLACES)) - 1];
     let paint = lit(color(paint), ambient(night, 1.0));
     let frame = screen.expand(FRAME);
     let round = ROUND + FRAME;

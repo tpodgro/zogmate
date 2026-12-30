@@ -82,7 +82,8 @@ complémentaires* puis *Exécuter quand même*.
   crie, et ses yeux disent si la personne écoute, a coupé son micro ou son son, ou
   est inactive.
 - **Une garde-robe** : dans le profil, chacun habille sa flamme. Lunettes,
-  chapeaux, barbes, parures, outils animés, yeux, bouche, mèches et matière, en six
+  chapeaux, barbes, parures, maquillage, tatouages, outils animés, yeux, bouche, mèches
+  et matière, en six
   raretés, du commun au mythique. Des packs donnent une tenue entière pour moins
   cher. La barbe se teint de la couleur qu'on veut, gratuitement. Tout le monde voit la
   tenue, dans l'application comme dans le navigateur.
@@ -90,7 +91,7 @@ complémentaires* puis *Exécuter quand même*.
   possédés » trient le reste, et **Mes tenues** garde des tenues complètes sous un nom.
 - **Profils** : une flamme et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Un clic sur sa
-  flamme la montre en grand. Ton pseudo prend la couleur de ta flamme, et chaque rôle a son icône.
+  flamme la montre en grand : clique dessus ou glisse pour la faire tourner. Ton pseudo prend la couleur de ta flamme, et chaque rôle a son icône.
 - **Apparence** : sombre, claire, ou comme Windows.
 - **Visite guidée** : elle démarre quand tu crées ton premier serveur, et se
   propose à tes invités.
@@ -134,6 +135,10 @@ complémentaires* puis *Exécuter quand même*.
   est là, sauf s'il répond.
 - **Écoute ouverte** : un canal marqué « Écoute ouverte » s'écoute depuis un
   autre canal, sans le rejoindre ni y être entendu (pratique pendant un stream).
+- **Économie de ressources** : dans Réglages, « Économie », trois interrupteurs au
+  choix. Le réseau (voix à 24 kbit/s, partages plus légers, fichiers envoyés
+  doucement), le processeur (moins d'animations) et la mémoire (décor moins
+  détaillé). Tes autres réglages reviennent dès que tu les coupes.
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
   l'application revient toute seule dans le canal où tu étais.
 - **Casque débranché** : rebranche-le ou rallume-le, le son et le micro
@@ -226,10 +231,13 @@ complémentaires* puis *Exécuter quand même*.
   la gère. **Gribouille** : chacun dessine un mot à son tour, les autres le devinent
   (12 joueurs, mots en français ou en anglais, et les tiens). **Poker** (8 joueurs) :
   du Texas hold'em en tournoi, gratuit ou en misant des Sparks, où le dernier en jeu
-  emporte tout ; qui le propose peut permettre la recave jusqu'à un niveau de blindes.
+  emporte tout ; qui le propose peut permettre la recave jusqu'à un niveau de blindes,
+  et jusque-là on peut aussi rejoindre la partie en cours.
   Ou en cashgame : un jeton vaut un Spark, les blindes ne montent pas, chacun arrive et
   repart quand il veut avec ses jetons. Les règles de la partie et l'historique des
   mains restent à portée de clic, et le gagnant montre sa main s'il le veut.
+  On peut choisir son coup d'avance (se coucher, parole ou suivre, suivre toute mise,
+  relance minimale) : il part quand vient son tour, sauf si une mise ou une carte l'a annulé.
   **Qui a soufflé ?** : une nuit dans un refuge, un phare ou une gare (4 à 12 joueurs, le
   gérant choisit la carte). Chaque corvée est un mini-jeu ; il y en a vingt, plus un pour
   rallumer les lanternes. Les flammes font leurs
@@ -254,6 +262,9 @@ complémentaires* puis *Exécuter quand même*.
   flamme : une réaction toutes les deux secondes, parmi douze. Il peut aussi **lancer un
   objet** sur un autre joueur (peau de banane, tomate, seau d'eau, bombe, rose…), depuis le
   même bouton ou, au poker, d'un clic sur sa flamme : un objet toutes les trois secondes.
+  Au **poker**, quand il ne te reste que dix secondes pour jouer, Zogmate passe au premier plan, tremble
+  comme pour un poke et une mèche brûle autour de la table jusqu'à toi, avec les secondes qui
+  restent ; tout se règle ou se coupe avec le bouton des options, en haut de la table.
   Une partie se met en **pause** : le gérant le décide seul, un autre joueur le propose et
   les joueurs présents votent (plus de la moitié des voix, en 30 secondes). La reprise
   marche pareil. Tout s'arrête pendant ce temps, et le jeu est caché.
@@ -359,7 +370,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui tremble).
   Le petit mot peut être **lu à voix haute** chez lui, avec la voix que tu choisis.
   Sa flamme réagit avec l'**animation** que tu choisis (sursaut, salto, crêpe, fusée,
-  coup de foudre…) : deux sont gratuites, les autres se débloquent avec des Sparks.
+  coup de foudre…), et chacune s'entend avec son propre bruit : deux sont gratuites,
+  les autres se débloquent avec des Sparks.
   Réglable par rôle, et chacun peut refuser les pokes ou la lecture. Pas de poke
   vers quelqu'un qui partage son écran.
 - **Bloquer** : un clic droit sur quelqu'un bloque ses pokes, ses chuchotements, ou
@@ -388,10 +400,12 @@ complémentaires* puis *Exécuter quand même*.
   mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
-  codes cadeaux, corrige un compte et lit les feedbacks (`deploy/install-admin.sh`). Il s'installe comme une app depuis le
+  codes cadeaux, corrige un compte, lit les feedbacks et garde l'historique de ce que
+  l'administrateur a fait (`deploy/install-admin.sh`). Il s'installe comme une app depuis le
   navigateur, avec sa propre icône.
 - **Feedback** (Réglages) : envoie une idée ou un problème au créateur de Zogmate et
-  suis ce qu'il devient. Retenu, il rapporte 50 Sparks ; traité, 100 de plus. Depuis
+  suis ce qu'il devient. Tu peux y joindre une capture d'écran, choisie, collée ou
+  déposée. Retenu, il rapporte 50 Sparks ; traité, 100 de plus. Depuis
   l'application seulement, avec un compte Sparks.
 - **La même identité sur tous tes appareils** : sans mot de passe à retenir, un QR code
   ou un code d'appairage à usage unique (ou un fichier protégé par mot de passe) transporte
@@ -429,6 +443,10 @@ complémentaires* puis *Exécuter quand même*.
   appels, jeux, micro, connexion), dans Réglages, « Sons et alertes ». Un bouton fait
   écouter chacune. Au départ, seules les plus importantes sont actives ; « Ne garder
   que l'important » y revient.
+- **Six styles de sons** : Zogmate (au départ), Bruitages, Doux, Cristal, Arcade et
+  Classique, chacun avec un son par notification. On en prend un pour tout, ou un
+  différent pour chacune, comme les sonneries d'un téléphone. Ils sont calculés d'avance
+  par `tools/gen-notifs.py`, sans aucun enregistrement, dans `assets/sons`.
 - **Alertes à l'écran** : une bulle pour chaque évènement (message privé, mention,
   poke, demande d'ami, appel, nouvelle partie, ton tour de jouer). Un clic mène à ce
   qu'elle annonce, et on choisit lesquelles au même endroit (aussi : arrivées, partages

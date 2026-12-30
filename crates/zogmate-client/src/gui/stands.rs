@@ -1,19 +1,21 @@
 //! Les spectateurs d'une partie : ceux qui la regardent sans jouer, de son
 //! canal ou d'un autre, s'assoient dans une tribune à part. Elle a sa section dans la salle d'attente,
-//! puis une bande sous le jeu.
+//! puis une bande sous le jeu. Au poker, ils sont aussi dans la salle, sur des gradins.
 
 use super::form::Btn;
 use super::games::Seats;
 use super::i18n::tr;
 use super::theme::{self, pal};
-use super::{App, emoji, icons, look, motion};
-use eframe::egui::{self, Rect, Stroke, pos2, vec2};
+use super::{App, emoji, icons, lobby, look, motion, parlor, poker};
+use eframe::egui::{self, Pos2, Rect, Stroke, pos2, vec2};
 use zogmate_client::styles;
 use zogmate_proto::games::{Act, Kind, Table};
 use zogmate_proto::{ClientId, ClientInfo};
 
 /// Hauteur de la bande sous le jeu.
 const BAND: f32 = 48.0;
+/// Les places que toutes les salles ont sur leurs gradins.
+pub const BENCH: usize = 12;
 /// Une place de la tribune.
 const PLACE: egui::Vec2 = vec2(84.0, 82.0);
 
@@ -23,6 +25,24 @@ enum Mine {
     Sit,
     Rise,
     Nothing,
+}
+
+/// Donne sa place à chacun sur les gradins. Qui était assis ne bouge pas ; les autres
+/// prennent la première place libre, et ceux du fond en trop avancent dès qu'il y en a une.
+pub fn settle(bench: &mut Vec<Option<ClientId>>, all: &[ClientId]) {
+    bench.truncate(BENCH);
+    for place in bench.iter_mut() {
+        *place = place.filter(|id| all.contains(id));
+    }
+    for id in all {
+        if bench.contains(&Some(*id)) {
+            continue;
+        }
+        match bench.iter_mut().find(|place| place.is_none()) {
+            Some(free) => *free = Some(*id),
+            None => bench.push(Some(*id)),
+        }
+    }
 }
 
 /// `known` : le serveur connaît les places des spectateurs (protocole 44, et 47 d'un
@@ -49,14 +69,14 @@ fn fitting(all: usize, room: f32, step: f32) -> usize {
 }
 
 impl App {
+    /// Un serveur d'avant n'a pas de tribune.
+    fn has_stands(&self, seats: &Seats) -> bool {
+        seats.view.protocol >= if self.play.far { 47 } else { 44 }
+    }
+
     fn my_stand(&self, t: &Table, seats: &Seats) -> Mine {
-        let v = seats.view;
-        mine(
-            v.protocol >= if self.play.far { 47 } else { 44 },
-            t.me.is_some(),
-            &self.play.stands,
-            v.me,
-        )
+        let known = self.has_stands(seats);
+        mine(known, t.me.is_some(), &self.play.stands, seats.view.me)
     }
 
     fn onlookers<'a>(&self, seats: &Seats<'a>) -> Vec<&'a ClientInfo> {
@@ -67,8 +87,8 @@ impl App {
     /// La tribune de la salle d'attente.
     pub(super) fn ui_stands(&self, ui: &mut egui::Ui, t: &Table, seats: &Seats) {
         let (all, mine) = (self.onlookers(seats), self.my_stand(t, seats));
-        // Un joueur ne la voit que si quelqu'un regarde.
-        if all.is_empty() && mine != Mine::Sit {
+        // Toujours là, même vide : la page ne saute pas quand quelqu'un s'assoit ou se lève.
+        if !self.has_stands(seats) {
             return;
         }
         let p = pal();
@@ -84,13 +104,19 @@ impl App {
                 });
             }
         });
-        let shown = all.len() + usize::from(mine == Mine::Sit);
+        let shown = (all.len() + usize::from(mine == Mine::Sit)).max(1);
         let wide = ui.available_width();
         let per = ((wide - 20.0) / PLACE.x).floor().max(1.0) as usize;
         let rows = shown.div_ceil(per);
         let high = 14.0 + rows as f32 * PLACE.y;
         let (rect, _) = ui.allocate_exact_size(vec2(wide, high), egui::Sense::hover());
         ui.painter().rect_filled(rect, 16.0, p.panel);
+        if all.is_empty() && mine != Mine::Sit {
+            let (middle, font) = (egui::Align2::CENTER_CENTER, theme::bold_font(13.5));
+            let text = tr("Personne n'est assis");
+            ui.painter().text(rect.center(), middle, text, font, p.dim);
+            return;
+        }
         for row in 0..rows {
             // Le banc, derrière les flammes d'un même rang.
             let y = rect.top() + 7.0 + row as f32 * PLACE.y;
@@ -136,12 +162,86 @@ impl App {
         }
     }
 
-    /// La bande des spectateurs, sous le jeu. Rien si personne ne regarde.
+    /// Les spectateurs dans la salle de poker, assis sur les gradins. `looks` : ce qu'ils
+    /// regardent. Une place libre se prend d'un clic.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn ui_bleachers(
+        &self,
+        ui: &egui::Ui,
+        p: &egui::Painter,
+        view: &parlor::View,
+        tall: bool,
+        t: &Table,
+        seats: &Seats,
+        looks: Pos2,
+    ) {
+        let (plan, mine) = (parlor::bleachers(tall), self.my_stand(t, seats));
+        let mut places: Vec<_> = (0..).map_while(|n| Some((n, plan.seat(n)?))).collect();
+        // On s'assoit toujours à la première place libre : c'est elle qui s'éclaire.
+        let bench = &self.play.bench;
+        let free = bench.iter().position(Option::is_none);
+        let next = plan.seat(free.unwrap_or(bench.len()));
+        // Le rang du fond d'abord : celui de devant passe par-dessus.
+        places.sort_by(|a, b| b.1[1].total_cmp(&a.1[1]));
+        for (n, at) in places {
+            let (foot, r) = (view.at(at), view.unit(at) * parlor::GUEST);
+            let id = bench.get(n).copied().flatten();
+            let Some(c) = id.and_then(|id| seats.view.clients.get(&id)) else {
+                if mine == Mine::Sit {
+                    let next =
+                        next.map_or((foot, r), |at| (view.at(at), view.unit(at) * parlor::GUEST));
+                    self.ui_free_cushion(ui, p, cushion(foot, r), cushion(next.0, next.1), n);
+                }
+                continue;
+            };
+            let key = ui.id().with(("sur les gradins", c.id));
+            let born = motion::appears(ui.ctx(), key, motion::AMPLE);
+            let k = born.map_or(1.0, motion::bounce).max(0.05);
+            let (form, color, mood, level) = seats.guest(c);
+            let who = lobby::Sitter {
+                form: &form,
+                color,
+                mood,
+                level,
+                looks,
+                fire: view.at(view.room.fire),
+                seed: c.id.wrapping_mul(977) + 13,
+            };
+            let solid = self.settings.solid_flames;
+            self.lobby.sit(p, &who, foot, r * k / 0.42, solid);
+            let body =
+                Rect::from_center_size(foot - vec2(0.0, r * poker::FOOT), vec2(2.0, 2.2) * r);
+            ui.interact(body, key, egui::Sense::hover())
+                .on_hover_text(&c.nickname);
+        }
+    }
+
+    /// Un coussin libre des gradins. Sous la souris, la place que j'aurai s'éclaire.
+    fn ui_free_cushion(&self, ui: &egui::Ui, p: &egui::Painter, zone: Rect, next: Rect, n: usize) {
+        let r = ui.interact(zone, ui.id().with(("coussin", n)), egui::Sense::click());
+        if r.hovered() || r.has_focus() {
+            let line = Stroke::new(2.0_f32, theme::HEART);
+            p.add(egui::epaint::EllipseShape::stroke(
+                next.center(),
+                next.size() * vec2(0.5, 0.42),
+                line,
+            ));
+        }
+        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if r.on_hover_text(tr("S'asseoir avec les spectateurs"))
+            .clicked()
+        {
+            self.act(Act::Watch(true));
+        }
+    }
+
+    /// La bande des spectateurs, sous le jeu. Toujours là, même vide : le jeu garde sa
+    /// taille quand quelqu'un s'assoit ou se lève.
     pub(super) fn ui_stands_band(&self, ui: &mut egui::Ui, t: &Table, seats: &Seats) {
-        let (all, mine) = (self.onlookers(seats), self.my_stand(t, seats));
-        if all.is_empty() && mine != Mine::Sit {
+        if !self.has_stands(seats) {
             return;
         }
+        let (all, mine) = (self.onlookers(seats), self.my_stand(t, seats));
         let p = pal();
         let kind: Kind = t.setup.kind();
         let fill = look::rgb(styles::of(kind).color("strip", p.dark));
@@ -200,6 +300,11 @@ impl App {
     }
 }
 
+/// Le coussin sous un pied, sur les gradins.
+fn cushion(foot: Pos2, r: f32) -> Rect {
+    Rect::from_center_size(foot, vec2(2.1, 1.4) * r)
+}
+
 /// Quelqu'un assis sur le banc, et son nom dessous.
 fn sitting(ui: &mut egui::Ui, c: &ClientInfo, seats: &Seats, place: Rect) {
     let p = pal();
@@ -231,6 +336,26 @@ mod tests {
         assert_eq!(mine(true, true, &[1], 3), Mine::Nothing);
         // Un serveur d'avant n'a pas de tribune.
         assert_eq!(mine(false, false, &[], 3), Mine::Nothing);
+    }
+
+    #[test]
+    fn everyone_keeps_their_place_on_the_bleachers() {
+        let mut bench = vec![];
+        settle(&mut bench, &[7, 8, 9]);
+        assert_eq!(bench, [Some(7), Some(8), Some(9)]);
+        settle(&mut bench, &[7, 9]);
+        assert_eq!(bench, [Some(7), None, Some(9)]);
+        settle(&mut bench, &[7, 9, 4, 5]);
+        assert_eq!(bench, [Some(7), Some(4), Some(9), Some(5)]);
+        // En trop, on attend au fond ; la première place libérée est pour lui.
+        let many: Vec<ClientId> = (1..=BENCH as ClientId + 1).collect();
+        settle(&mut bench, &many);
+        assert_eq!(bench.len(), BENCH + 1);
+        let late = bench[BENCH].unwrap();
+        let rest: Vec<_> = many.into_iter().filter(|id| *id != 1).collect();
+        settle(&mut bench, &rest);
+        assert_eq!(bench.len(), BENCH);
+        assert!(bench.contains(&Some(late)));
     }
 
     #[test]

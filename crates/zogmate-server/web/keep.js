@@ -354,14 +354,31 @@ const keep = {
       return [...keep.cut(x, (l) => !l.mine && forget.includes(l.id)), ...keep.expire(x)];
     });
     if (before !== days) {
-      const text = days && r.mine ? tr`Vos messages privés avec ${c.nickname} sont sauvegardés ${daySpan(agreedDays(r.mine, days))}`
-        : days ? tr`${c.nickname} propose de sauvegarder vos messages privés ${daySpan(days)}. Rien n'est gardé sans ton accord.`
-          : r.mine ? tr`${c.nickname} ne veut plus garder vos messages : ils sont effacés des deux côtés` : '';
-      const key = 'd' + from;
-      if (text && S.dms.includes(key)) sys(key, text); else if (text) toast(text, { long: true, ...toPerson(from) });
+      const text = !days ? (r.mine ? tr`${name} ne veut plus garder vos messages : ils sont effacés des deux côtés` : '')
+        : !r.mine ? tr`${name} propose de sauvegarder vos messages privés ${daySpan(days)}. Rien n'est gardé sans ton accord.`
+          : days > r.mine ? tr`${name} propose de sauvegarder vos messages privés ${daySpan(days)}. Sans ton accord, ça reste ${daySpan(r.mine)}.`
+            : tr`Vos messages privés avec ${name} sont sauvegardés ${daySpan(days)}`;
+      if (text) keep.notice('d' + from, text);
     }
     for (const id of gone) dropMessage(id);
     renderKeep();
+  },
+  // Annoncé comme un message privé : dans la conversation si elle est ouverte,
+  // et par une alerte si on ne l'a pas sous les yeux.
+  notice(key, text) {
+    const open = S.dms.includes(key), away = key !== S.tab || chatHidden();
+    const unseen = away || !lookingAtEnd();
+    if (open) sys(key, text);
+    if (unseen) {
+      if (open) S.unread.set(key, (S.unread.get(key) || 0) + 1);
+      beep('private');
+    }
+    if (away) {
+      const to = { long: true, tab: key, go: () => openDm(+key.slice(1)) };
+      // Sans alerte ni conversation ouverte, rien d'autre ne le dirait.
+      if (open || alerting('private')) alertOf('private', key, text, to); else toast(text, to);
+    }
+    renderTabs();
   },
   choose(key, days) {
     const who = keep.person(key);
@@ -402,7 +419,8 @@ function renderKeep() {
   if (!who) return;
   const r = keep.read(who.identity) || keep.blank(who.identity, who.name);
   const theirs = who.here ? keep.live.get(+S.tab.slice(1)) || 0 : r.theirs, days = agreedDays(r.mine, theirs);
-  const text = days ? tr`Sauvegardés ${daySpan(days)}`
+  const text = days && theirs > r.mine ? tr`Sauvegardés ${daySpan(days)}. ${who.name} propose ${daySpan(theirs)}`
+    : days ? tr`Sauvegardés ${daySpan(days)}`
     : r.mine ? tr`En attente de l'accord de ${who.name}`
       : theirs ? tr`${who.name} propose ${daySpan(theirs)}` : tr('Messages non sauvegardés');
   box.classList.toggle('on', !!(days || theirs));

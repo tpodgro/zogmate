@@ -41,6 +41,7 @@ fn site(registre_key: &str) -> Site {
         topic: Topic::Idea,
         text: "Un thème violet".into(),
         version: "0.30.0".into(),
+        picture: Some(zogmate_registre::feedback::pack(b"\xFF\xD8\xFFcapture")),
     };
     ledger
         .act("ab12", feedback, zogmate_registre::now())
@@ -126,7 +127,14 @@ fn nothing_works_from_outside() {
     assert_eq!(s.send("GET /acces.json", "", "").0, 404);
     assert_eq!(s.send("GET /../acces.json", "", "").0, 404);
     assert_eq!(s.send("GET /", "Host: autre.exemple.org\r\n", "").0, 421);
-    for path in ["registre", "securite", "services", "confirmer", "sortir"] {
+    for path in [
+        "registre",
+        "securite",
+        "historique",
+        "services",
+        "confirmer",
+        "sortir",
+    ] {
         let path = format!("POST /api/{path}");
         assert_eq!(s.send(&path, SAME, "{}").0, 401, "{path}");
     }
@@ -168,10 +176,13 @@ fn orders_reach_the_registry_and_the_journal() {
     ] {
         assert_eq!(s.order(&signed, bad).0, 400, "{bad}");
     }
-    let (_, seen) = s.send("POST /api/securite", &signed, "");
+    let (_, seen) = s.send("POST /api/historique", &signed, "");
     assert!(seen.contains("Code VIP créé") && seen.contains("+50 Sparks"));
     assert!(seen.contains("Code de 750 Sparks créé, 3 utilisation(s) (Concours)"));
     assert!(!seen.contains(&code) && !seen.contains("51 Sparks"));
+    assert!(seen.contains(r#""kind":"sparks""#) && !seen.contains("Connexion"));
+    let (_, doors) = s.send("POST /api/securite", &signed, "");
+    assert!(doors.contains("Connexion depuis") && !doors.contains("Sparks"));
     let (_, services) = s.send("POST /api/services", &signed, "");
     assert!(services.contains(r#""up":true"#));
 }
@@ -198,13 +209,13 @@ fn every_item_for_sale_has_a_name() {
     let signed = s.enter();
     let give = r#"{"give":{"id":"ab12","item":[0,28]}}"#;
     assert_eq!(s.order(&signed, give).0, 200);
-    let (_, seen) = s.send("POST /api/securite", &signed, "");
+    let (_, seen) = s.send("POST /api/historique", &signed, "");
     assert!(seen.contains("Yeux « Manga » donné"), "{seen}");
     let give = r#"{"give_pack":{"id":"ab12","pack":3}}"#;
     let (status, sheet) = s.order(&signed, give);
     assert!(status == 200 && sheet.contains("[3,16]"), "{sheet}");
     assert_eq!(s.order(&signed, give).0, 422);
-    let (_, seen) = s.send("POST /api/securite", &signed, "");
+    let (_, seen) = s.send("POST /api/historique", &signed, "");
     assert!(seen.contains("Pack « Viking » donné"), "{seen}");
 }
 
@@ -215,6 +226,13 @@ fn feedbacks_are_read_and_judged() {
     let signed = s.enter();
     let (_, new) = s.order(&signed, r#"{"feedbacks":"new"}"#);
     assert!(new.contains("Un thème violet") && new.contains(r#""counts":{"new":1}"#));
+    // La capture ne voyage que si on la demande.
+    assert!(new.contains(r#""picture":true"#) && !new.contains("/9j/"));
+    assert_eq!(s.order(SAME, r#"{"picture":1}"#).0, 401);
+    let (_, picture) = s.order(&signed, r#"{"picture":1}"#);
+    assert!(picture.contains(r#"{"jpeg":"/9j/"#), "{picture}");
+    let missing = s.order(&signed, r#"{"picture":9}"#);
+    assert!(missing.1.contains("unknown_picture"), "{}", missing.1);
     let (_, judged) = s.order(&signed, r#"{"judge":{"n":1,"status":"accepted"}}"#);
     assert!(judged.contains(r#""paid":50"#), "{judged}");
     let twice = s.order(&signed, r#"{"judge":{"n":1,"status":"accepted"}}"#);
@@ -223,7 +241,7 @@ fn feedbacks_are_read_and_judged() {
     assert!(missing.1.contains("unknown_feedback"), "{}", missing.1);
     let (_, account) = s.order(&signed, r#"{"find":"ab12"}"#);
     assert!(account.contains(r#""balance":50"#), "{account}");
-    let (_, seen) = s.send("POST /api/securite", &signed, "");
+    let (_, seen) = s.send("POST /api/historique", &signed, "");
     assert!(seen.contains("Feedback n° 1 accepté") && !seen.contains("violet"));
 }
 
@@ -246,7 +264,7 @@ fn sending_limits_are_read_and_changed() {
     ] {
         assert_eq!(s.order(&signed, bad).0, 400, "{bad}");
     }
-    let (_, seen) = s.send("POST /api/securite", &signed, "");
+    let (_, seen) = s.send("POST /api/historique", &signed, "");
     assert!(seen.contains("Limites de dons par jour : 800 envoyés au départ, 2000 reçus"));
     assert!(seen.contains("envoi plafonné à 5000 Sparks par jour"));
 }

@@ -9,7 +9,7 @@
 //! la demi-heure en cours, jamais un gain déjà versé.
 
 use crate::cash::{Nets, Tables};
-use crate::feedback::{Board, Feedbacks, Mine, Sheet as FeedbackSheet};
+use crate::feedback::{self, Board, Feedbacks, Mine, Sheet as FeedbackSheet};
 use crate::moves::{self, Move, What};
 use crate::pots::{Pots, Stake};
 use crate::rules::{
@@ -195,6 +195,10 @@ pub(crate) enum Event {
         id: String,
         table: String,
     },
+    /// Les mises arrivées après le début comptent dans le pot.
+    Admitted {
+        table: String,
+    },
     /// Sparks apportés à un cashgame (voir `cash`), comptes confirmés par tous, et
     /// ce que quelqu'un a repris en partant.
     Caved {
@@ -219,6 +223,9 @@ pub(crate) enum Event {
         topic: Topic,
         text: String,
         version: String,
+        /// Une capture est jointe, dans un fichier à part (voir `picture_path`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        picture: bool,
     },
     FeedbackJudged {
         id: String,
@@ -276,6 +283,7 @@ impl Event {
             | Event::Staked { .. }
             | Event::Unstaked { .. }
             | Event::PotStarted { .. }
+            | Event::Admitted { .. }
             | Event::Conceded { .. }
             | Event::PotPaid { .. }
             | Event::PotRefunded { .. }
@@ -363,6 +371,7 @@ impl Event {
                 topic,
                 text: String::new(),
                 version: String::new(),
+                picture: false,
             }),
             Event::Opened { ref id, .. }
             | Event::Earned { ref id, .. }
@@ -386,6 +395,7 @@ impl Event {
             | Event::Staked { .. }
             | Event::Unstaked { .. }
             | Event::PotStarted { .. }
+            | Event::Admitted { .. }
             | Event::PotPaid { .. }
             | Event::PotRefunded { .. }
             | Event::Restaked { .. }
@@ -761,6 +771,8 @@ pub enum Refusal {
     PotClosed,
     /// Ce feedback n'existe pas, ou plus.
     UnknownFeedback,
+    /// Ce feedback n'a pas de capture, ou elle n'est plus gardée.
+    UnknownPicture,
     /// Ma liste d'envies est pleine.
     WishesFull,
     /// La vitrine a changé : cet objet coûte plus que le prix affiché.
@@ -932,6 +944,9 @@ pub struct State {
     /// ce registre ne les connaît pas.
     #[serde(default)]
     pub feedbacks: Option<Vec<Mine>>,
+    /// Ce registre accepte une capture avec un feedback.
+    #[serde(default)]
+    pub pictures: bool,
     /// Rien avant la première saison, ou si ce registre ne les connaît pas.
     #[serde(default)]
     pub season: Option<Season>,
@@ -1033,6 +1048,7 @@ impl Ledger {
             }
         }
         ledger.changed.clear();
+        ledger.sweep_pictures();
         Ok(ledger)
     }
 
@@ -1285,6 +1301,7 @@ impl Ledger {
             Event::Staked { .. }
             | Event::Unstaked { .. }
             | Event::PotStarted { .. }
+            | Event::Admitted { .. }
             | Event::Conceded { .. }
             | Event::PotPaid { .. }
             | Event::PotRefunded { .. }
@@ -1321,7 +1338,13 @@ impl Ledger {
                 topic,
                 text,
                 version,
-            } => self.board.add(at, id, *n, *topic, text, version),
+                picture,
+            } => {
+                self.board.add(at, id, *n, *topic, text, version);
+                if *picture {
+                    self.board.illustrate(*n);
+                }
+            }
             Event::FeedbackJudged {
                 id,
                 n,
@@ -1420,6 +1443,13 @@ impl Ledger {
         };
         let history = action == Action::History;
         let old = matches!(action, Action::Beat { people: 0, .. });
+        let illustrated = matches!(
+            action,
+            Action::Feedback {
+                picture: Some(_),
+                ..
+            }
+        );
         let events = match action {
             Action::Open => self.open_account(id),
             Action::Follow | Action::History => vec![],
@@ -1479,7 +1509,8 @@ impl Ledger {
                 topic,
                 text,
                 version,
-            } => self.feedback(id, topic, &text, version, now)?,
+                picture,
+            } => self.feedback(id, topic, &text, version, picture.as_deref(), now)?,
             Action::Erase => vec![],
         };
         let gains = events
@@ -1496,7 +1527,11 @@ impl Ledger {
                 _ => None,
             })
             .collect();
-        self.commit(now, events)?;
+        let done = self.commit(now, events);
+        if illustrated {
+            self.sweep_pictures();
+        }
+        done?;
         // Si le disque refuse, ce sera pour la prochaine demande.
         let _ = self.commit(now, self.season_gains(id, now));
         self.settle_pots(now);
@@ -1533,6 +1568,7 @@ impl Ledger {
             }),
             stake: table.and_then(|t| self.pots.view(id, &t).or_else(|| self.tables.view(id, &t))),
             feedbacks: Some(self.board.mine(id)),
+            pictures: true,
             season: self.season(id, now),
             shop: Some(self.shop(now)),
             history: true,
@@ -2148,6 +2184,7 @@ impl Ledger {
         topic: Topic,
         text: &str,
         version: String,
+        picture: Option<&str>,
         now: u64,
     ) -> Result<Vec<Event>, Refusal> {
         let text = text.trim();
@@ -2159,20 +2196,74 @@ impl Ledger {
         {
             return Err(Refusal::BadRequest);
         }
+        let picture = match picture.map(feedback::unpack) {
+            Some(None) => return Err(Refusal::BadRequest),
+            jpeg => jpeg.flatten(),
+        };
         // Renvoyé faute de réponse : il est déjà là.
-        if self.board.has(id, text) {
+        if self.board.has(id, text, picture.is_some()) {
             return Ok(vec![]);
         }
         if self.board.sent_on(id, now / DAY) >= rules::FEEDBACK_DAILY {
             return Err(Refusal::FeedbackEnough);
         }
+        let n = self.board.next();
+        if let Some(jpeg) = &picture {
+            self.keep_picture(n, jpeg).map_err(|e| {
+                tracing::error!("capture non gardée : {e:#}");
+                Refusal::Unavailable
+            })?;
+        }
         Ok(vec![Event::FeedbackSent {
             id: id.to_string(),
-            n: self.board.next(),
+            n,
             topic,
             text: text.to_string(),
             version,
+            picture: picture.is_some(),
         }])
+    }
+
+    /// Les captures sont à côté du journal, une par fichier : il est relu en
+    /// entier au démarrage, elles l'alourdiraient trop.
+    fn pictures_dir(&self) -> PathBuf {
+        self.path.with_file_name("captures")
+    }
+
+    fn picture_path(&self, n: u32) -> PathBuf {
+        self.pictures_dir().join(format!("{n}.jpg"))
+    }
+
+    fn keep_picture(&self, n: u32, jpeg: &[u8]) -> Result<()> {
+        std::fs::create_dir_all(self.pictures_dir())?;
+        let path = self.picture_path(n);
+        let _ = std::fs::remove_file(&path);
+        crate::signed::write_private(&path, jpeg)
+    }
+
+    /// Efface les captures dont aucun feedback ne parle : son auteur a effacé son
+    /// compte, elle est trop ancienne, ou l'envoi n'a pas abouti.
+    fn sweep_pictures(&self) {
+        let Ok(files) = std::fs::read_dir(self.pictures_dir()) else {
+            return;
+        };
+        for path in files.flatten().map(|f| f.path()) {
+            let n = path.file_stem().and_then(|n| n.to_str()?.parse().ok());
+            if n.is_some_and(|n| self.board.has_picture(n)) {
+                continue;
+            }
+            if let Err(e) = std::fs::remove_file(&path) {
+                tracing::error!("capture non effacée : {e}");
+            }
+        }
+    }
+
+    /// La capture jointe à un feedback, pour l'administrateur (voir `feedback::pack`).
+    pub fn picture(&self, n: u32) -> Result<String, Refusal> {
+        let kept = self.board.has_picture(n).then(|| self.picture_path(n));
+        let jpeg = kept.and_then(|path| std::fs::read(path).ok());
+        jpeg.map(|j| feedback::pack(&j))
+            .ok_or(Refusal::UnknownPicture)
     }
 
     pub fn feedbacks(&self, status: Status) -> Feedbacks {

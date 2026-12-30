@@ -1,0 +1,14 @@
+# Réglages de « cargo nextest run », qui lance les tests sur GitHub (voir ci.yml).
+[profile.default]
+# La plupart des tests attendent le réseau plus qu'ils ne calculent : huit à la
+# fois tiennent sur les quatre cœurs des machines de GitHub.
+test-threads = 8
+
+# Les plus longs partent en premier, pour ne pas finir seuls.
+[[profile.default.overrides]]
+filter = """
+test(=connects_with_a_server_name) | test(=mailbox::tests::strangers_become_friends)
+| test(=courier::tests::a_code_is_enough_to_become_friends)
+| test(=a_call_goes_through_two_closed_routers) | test(=web_client_joins_talks_and_chats)
+"""
+priority = 50

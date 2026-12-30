@@ -17,7 +17,7 @@ use zogmate_client::net;
 use zogmate_client::screen::Source;
 use zogmate_client::share_audio::Hearing;
 use zogmate_client::sounds::{Notice, Sound};
-use zogmate_proto::{ClientId, ClientInfo, Reach};
+use zogmate_proto::{ClientId, ClientInfo, Reach, pokes};
 
 struct PokeBanner {
     /// Rien si le poke vient d'un autre serveur.
@@ -38,6 +38,17 @@ impl PokeBanner {
 
 /// Le temps de lire un poke.
 const POKE_LIFE: Duration = Duration::from_secs(12);
+
+/// Où pousse un tremblement, `t` secondes après son début. Rien : il est fini.
+pub(super) fn tremor(t: f32) -> Option<egui::Vec2> {
+    let strength = 12.0 * (1.0 - t / 0.7);
+    (t <= 0.7).then(|| {
+        egui::vec2(
+            (t * 95.0).sin() * strength,
+            (t * 71.0).cos() * strength * 0.6,
+        )
+    })
+}
 
 #[derive(Default)]
 pub struct Extras {
@@ -150,18 +161,12 @@ impl App {
 
         // Tremblement de la fenêtre après un poke.
         if let Some((start, origin)) = self.extras.shake {
-            let t = start.elapsed().as_secs_f32();
-            if t > 0.7 {
-                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
-                self.extras.shake = None;
-            } else {
-                let strength = 12.0 * (1.0 - t / 0.7);
-                let offset = egui::vec2(
-                    (t * 95.0).sin() * strength,
-                    (t * 71.0).cos() * strength * 0.6,
-                );
+            if let Some(offset) = tremor(start.elapsed().as_secs_f32()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin + offset));
                 ctx.request_repaint();
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(origin));
+                self.extras.shake = None;
             }
         }
 
@@ -210,6 +215,8 @@ impl App {
         self.extras.paste_down = down;
         if pressed && in_chat && self.focused {
             self.paste_clipboard();
+        } else if pressed && self.focused && self.takes_picture() {
+            self.paste_picture(false);
         }
     }
 
@@ -273,21 +280,37 @@ impl App {
     // Poke
     // -----------------------------------------------------------------------
 
+    /// Fait trembler la fenêtre. Faux si elle ne peut pas bouger : réduite, agrandie ou
+    /// en plein écran.
+    pub(super) fn shake_window(&mut self, ctx: &egui::Context) -> bool {
+        if self.extras.shake.is_some() {
+            return true;
+        }
+        let free = ctx.input(|i| {
+            let v = i.viewport();
+            v.maximized != Some(true) && v.fullscreen != Some(true) && v.minimized != Some(true)
+        });
+        let place = ctx.input(|i| i.viewport().outer_rect).filter(|_| free);
+        self.extras.shake = place.map(|rect| (Instant::now(), rect.min));
+        place.is_some()
+    }
+
     pub(super) fn receive_poke(
         &mut self,
         who: Option<ClientId>,
         from: String,
         message: String,
         voice: u8,
+        style: u8,
     ) {
         if !self.settings.accept_pokes {
             return;
         }
-        self.controls.play(Sound::Poke);
-        // Laisse finir la phrase, plus longue que le son.
+        self.controls.play_poke(style);
+        // Laisse finir la phrase, plus longue que le son, ou l'animation.
         let wait = match self.controls.sfx_way(Sound::Poke) {
             Notice::Voice => 1600,
-            Notice::Sound => 900,
+            Notice::Sound => u64::from(pokes::style(style).2).max(900),
             Notice::Off => 0,
         };
         // Le petit mot est lu juste après le son, si l'expéditeur l'a demandé.
@@ -309,14 +332,8 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
             egui::UserAttentionType::Critical,
         ));
-        if self.settings.poke_shake && self.extras.shake.is_none() {
-            let free = ctx.input(|i| {
-                let v = i.viewport();
-                v.maximized != Some(true) && v.fullscreen != Some(true) && v.minimized != Some(true)
-            });
-            if let (true, Some(rect)) = (free, ctx.input(|i| i.viewport().outer_rect)) {
-                self.extras.shake = Some((Instant::now(), rect.min));
-            }
+        if self.settings.poke_shake {
+            self.shake_window(&ctx);
         }
         let banner = PokeBanner {
             who,

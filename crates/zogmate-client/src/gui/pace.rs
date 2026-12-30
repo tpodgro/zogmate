@@ -8,7 +8,7 @@
 use eframe::egui;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
-use zogmate_client::front;
+use zogmate_client::{front, saver};
 
 /// Ce qui réagit : une voix, un geste, un jeu. 120 images par seconde.
 pub const LIVELY: Duration = Duration::from_micros(8_333);
@@ -195,6 +195,10 @@ pub fn animate(ctx: &egui::Context, every: Duration) {
         return;
     }
     let around = around();
+    let every = match saver::cpu() {
+        true => every.max(GAMING),
+        false => every,
+    };
     let every = wanted(every, here, around).as_secs_f64();
     let spent =
         (FRAME.get().filter(|(t, _)| *t == time)).map_or(0.0, |(_, at)| at.elapsed().as_secs_f64());

@@ -6,6 +6,7 @@
 //! [`VOICE_FLAG_SHARE`], que le serveur ne relaie qu'aux spectateurs.
 
 use crate::opus::Encoder;
+use crate::saver;
 use anyhow::Result;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -145,6 +146,7 @@ pub fn run(
         Err(e) => Capture::reopen(target, &stop, e)?,
     };
     let mut encoder = Encoder::music(BITRATE)?;
+    let mut tuned = None;
     let mut pending: Vec<f32> = Vec::with_capacity(FRAME * 8);
     let mut pcm = [0i16; FRAME];
     let mut packet = [0u8; MAX_OPUS_PACKET];
@@ -205,6 +207,11 @@ pub fn run(
             }
             let send = silent < SILENCE_FRAMES;
             if send || sending {
+                let tune = saver::share_sound(BITRATE);
+                if tuned != Some(tune) {
+                    tuned = Some(tune);
+                    encoder.tune(tune.0, tune.1)?;
+                }
                 let n = encoder.encode(&pcm, &mut packet)?;
                 let flags = VOICE_FLAG_SHARE | if send { 0 } else { VOICE_FLAG_END };
                 let _ = conn.send_datagram(

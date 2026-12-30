@@ -91,6 +91,21 @@ impl Encoder {
         Ok(enc)
     }
 
+    /// Change le débit et l'effort (de 0 à 10) en cours de route.
+    pub fn tune(&mut self, bitrate: i32, complexity: i32) -> Result<()> {
+        unsafe {
+            check(
+                ffi::opus_encoder_ctl!(self.st, ffi::OPUS_SET_BITRATE_REQUEST, bitrate),
+                "bitrate",
+            )?;
+            check(
+                ffi::opus_encoder_ctl!(self.st, ffi::OPUS_SET_COMPLEXITY_REQUEST, complexity),
+                "complexity",
+            )?;
+        }
+        Ok(())
+    }
+
     /// Encode exactement une trame de 20 ms (canaux entrelacés).
     pub fn encode(&mut self, pcm: &[i16], out: &mut [u8; MAX_OPUS_PACKET]) -> Result<usize> {
         assert_eq!(pcm.len(), FRAME_SAMPLES * self.channels);

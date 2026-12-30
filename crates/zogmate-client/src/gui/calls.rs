@@ -1295,7 +1295,7 @@ impl App {
                     // Deux ondes qui s'éloignent : ça sonne.
                     let t = pace::clock(ui.ctx());
                     for k in [0.0, 0.5] {
-                        let a = if self.settings.calm {
+                        let a = if self.settings.still() {
                             k
                         } else {
                             (t * 0.6 + k).fract()

@@ -4,7 +4,7 @@ members = ["crates/zogmate-proto", "crates/zogmate-server", "crates/zogmate-clie
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.38.0"
+version = "0.39.0"
 edition = "2024"
 # PolyForm Strict n'a pas d'identifiant SPDX : on donne le fichier.
 license-file = "LICENSE"
@@ -40,3 +40,6 @@ unsafe-libopus = { path = "vendor/unsafe-libopus" }
 # Copie corrigée : l'originale ferme l'application dès que Windows refuse une
 # image, par exemple quand un jeu change la définition de l'écran.
 eframe = { path = "vendor/eframe" }
+# Copie corrigée : l'originale envoie ses demandes par rafales, qui figent une
+# connexion lente pendant une demi-seconde.
+mainline = { path = "vendor/mainline" }

@@ -600,7 +600,7 @@ pub struct PokerView {
     pub best: Vec<Card>,
 }
 
-/// Puis-je me recaver ?
+/// Puis-je me recaver ? Pour qui n'est pas assis : puis-je entrer dans ce tournoi ?
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Rebuy {
     #[default]

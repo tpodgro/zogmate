@@ -5,10 +5,11 @@ use super::alerts::{Alert, Go};
 use super::flame::{Form, Mood};
 use super::form::{self, Btn};
 use super::i18n::tr;
+use super::premove::{Outcome, Premove};
 use super::theme::{self, pal};
 use super::{
-    App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, pace,
-    poker, profile, recess, refuge, sketch, sparks, tosses, village, wolves,
+    App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, nudge,
+    pace, poker, profile, recess, refuge, sketch, sparks, tosses, village, wolves,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -78,6 +79,10 @@ pub struct Play {
     pub(super) turn: Option<(u8, u8, bool)>,
     /// Relance préparée, et le tour auquel elle appartient.
     pub(super) raise: ((u32, usize, u32, u32), u32),
+    /// Mon coup de poker choisi d'avance. À confirmer : je voulais me coucher, mais
+    /// parole est gratuite.
+    pub(super) premove: Option<Premove>,
+    pub(super) confirm: bool,
     /// Mots ajoutés, pendant qu'ils s'écrivent.
     words: Option<String>,
     /// Durée d'un tour, pendant qu'elle s'écrit.
@@ -98,8 +103,12 @@ pub struct Play {
     pub(super) caving: bool,
     pub(super) rules: bool,
     pub(super) history: bool,
+    /// Le dernier coup que l'historique a mis sous les yeux, et les images pendant
+    /// lesquelles il descend encore tout en bas.
+    pub(super) followed: (Option<u32>, u8),
     /// La dernière seconde qu'on a entendue passer.
     ticked: u32,
+    pub(super) nudge: nudge::Nudge,
     pub(super) log: hands::Log,
     /// Le serveur connaît les recaves et le cashgame (protocole 34).
     pub(super) recent: bool,
@@ -118,6 +127,8 @@ pub struct Play {
     pub(super) drill: bool,
     /// Les spectateurs assis, dans l'ordre d'arrivée.
     pub(super) stands: Vec<ClientId>,
+    /// La place de chacun sur les gradins : il la garde tant qu'il reste assis.
+    pub(super) bench: Vec<Option<ClientId>>,
     /// Le canal que j'administre, si c'est le mien.
     manages: Option<ChannelId>,
     /// Cette table est celle d'un autre canal : je la regarde sans y être.
@@ -144,7 +155,7 @@ impl Play {
     }
 
     /// Millisecondes qui restent.
-    fn remaining(&self) -> u32 {
+    pub(super) fn remaining(&self) -> u32 {
         let left = self.table.as_ref().map_or(0, |t| t.left);
         left.saturating_sub(self.age())
     }
@@ -247,10 +258,24 @@ impl Seats<'_> {
         Some((form, color, mood, voice.unwrap_or(0.0)))
     }
 
+    /// L'humeur d'un spectateur et sa voix.
+    fn mood(&self, c: &ClientInfo) -> (Mood, Option<f32>) {
+        let voice = self.voices.get(c.identity.as_str()).copied();
+        let away = self.view.away(c, voice.is_some());
+        (lobby::mood_of(c, away, voice.is_some()), voice)
+    }
+
+    /// Un spectateur assis dans le décor : comme `sitter`.
+    pub fn guest(&self, c: &ClientInfo) -> (Form, Color32, Mood, f32) {
+        let (mood, voice) = self.mood(c);
+        let form = look::form_of(&c.nickname, self.view.face(&c.identity));
+        let color = look::badge_color(&c.nickname, self.view.look(&c.identity));
+        (form, color, mood, voice.unwrap_or(0.0))
+    }
+
     /// Un spectateur : sa flamme, son humeur et sa voix.
     pub fn onlooker(&self, ui: &egui::Ui, c: &ClientInfo, center: Pos2, r: f32) {
-        let voice = self.voices.get(c.identity.as_str()).copied();
-        let mood = lobby::mood_of(c, self.view.away(c, voice.is_some()), voice.is_some());
+        let (mood, voice) = self.mood(c);
         let face = self.view.face(&c.identity);
         look::paint_flame(ui, center, r, &c.nickname, face, mood, voice.unwrap_or(0.0));
     }
@@ -532,7 +557,10 @@ impl App {
                 self.see_table(Some(table), *felt);
             }
             ServerMsg::Recess(now) => self.play.halt.hear(now),
-            ServerMsg::Stands(all) => self.play.stands = all,
+            ServerMsg::Stands(all) => {
+                super::stands::settle(&mut self.play.bench, &all);
+                self.play.stands = all;
+            }
             ServerMsg::Steps(steps) => self.play.night.follow(steps),
             ServerMsg::Inked { fresh, strokes } => {
                 if fresh {
@@ -649,6 +677,7 @@ impl App {
             (play.rules, play.caving) = (false, false);
             play.halt = recess::Halt::default();
             play.stands.clear();
+            play.bench.clear();
             self.controls.forget_effects();
             self.drop_alerts(|(sound, _)| about_game(sound));
             return;
@@ -662,6 +691,7 @@ impl App {
             play.sheet.clear();
             play.turn = None;
             play.log = Default::default();
+            (play.premove, play.confirm) = (None, false);
             play.cave = None;
             (play.rules, play.caving) = (false, false);
             play.night = refuge::Night::default();
@@ -691,6 +721,8 @@ impl App {
         }
         // Ce qui m'appelle : une notification, ou le bruitage du jeu à sa place.
         let mut call = None;
+        // Le coup choisi d'avance, à jouer maintenant.
+        let mut chosen = None;
         match (&table.stage, before.as_ref().map(|b| &b.stage)) {
             (Stage::Draw(now), then) => {
                 let phase = match then {
@@ -728,6 +760,28 @@ impl App {
                     call = Some(Sound::GameTurn);
                     let text = tf!("{} : à toi de jouer", name(kind));
                     news = Some((Sound::GameTurn, text));
+                }
+                let at = me.filter(|m| now.hands.get(*m).is_some());
+                if at.is_none() || now.turn != table.me {
+                    play.confirm = false;
+                    (play.premove).take_if(|w| at.is_none_or(|m| !w.stands(now, m)));
+                } else if let Some(m) = at
+                    && !play.halt.on()
+                    && let Some(wish) = play.premove.take()
+                {
+                    match wish.settle(now, m) {
+                        // Rien à me demander : ça ne sonne pas.
+                        Outcome::Play(does) => {
+                            chosen = Some(does);
+                            (call, news) = (None, None);
+                        }
+                        Outcome::Confirm => {
+                            play.confirm = true;
+                            let text = tr("Poker : parole est gratuite, te coucher quand même ?");
+                            news = Some((Sound::GameTurn, text.to_string()));
+                        }
+                        Outcome::Lapsed => {}
+                    }
                 }
             }
             (Stage::Refuge(now), then) => {
@@ -780,9 +834,13 @@ impl App {
             _ => {}
         }
         let same = before.as_ref().filter(|b| b.id == table.id);
-        let cues = same.map_or(vec![], |b| {
+        let mut cues = same.map_or(vec![], |b| {
             cues::heard((b, &then), (&table, &self.play.felt))
         });
+        if let Some(does) = chosen {
+            cues.retain(|c| *c != "a_toi");
+            self.act(Act::Play(does));
+        }
         // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
         let (turn, draw) = match &table.stage {
             Stage::Poker(p) => (p.turn.is_some() && p.turn == table.me, false),
@@ -982,7 +1040,11 @@ impl App {
                 _ if paused => self.ui_recess(ui, room, &table, &seats),
                 Stage::Waiting => self.ui_waiting(ui, &table, &seats),
                 Stage::Draw(d) => self.ui_sketch(ui, d, &seats),
-                Stage::Poker(p) => self.ui_poker(ui, p, &seats, &table),
+                Stage::Poker(p) => {
+                    let shaken = room.translate(self.play.nudge.push());
+                    let inside = egui::UiBuilder::new().id_salt("poker").max_rect(shaken);
+                    self.ui_poker(&mut ui.new_child(inside), p, &seats, &table);
+                }
                 Stage::Over(order) => self.ui_over(ui, &table, order, &seats),
                 Stage::Refuge(r) => {
                     let room = self.ui_drill(ui, room, &table, &seats);
@@ -1050,7 +1112,7 @@ impl App {
         let left = egui::Align2::LEFT_CENTER;
         let mut tools = 2.0;
         let bar = rect
-            .with_min_x(rect.right() - 382.0)
+            .with_min_x(rect.right() - 424.0)
             .shrink2(vec2(12.0, 8.0));
         let line = egui::Layout::right_to_left(egui::Align::Center);
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(line));
@@ -1059,15 +1121,21 @@ impl App {
         if icons::button_with(&mut row, icons::MINIMIZE, tip, 40.0, None, false).clicked() {
             self.play.shown = false;
         }
-        let glyph = if self.controls.effects_muted() {
-            icons::VOLUME_OFF
+        // À l'étroit, le son rejoint les options du poker : le nom du jeu garde sa place.
+        let tight = kind == Kind::Poker && rect.width() < 600.0;
+        if tight {
+            tools -= 1.0;
         } else {
-            icons::VOLUME
-        };
-        let r = icons::button_with(&mut row, glyph, tr("Son du jeu"), 40.0, None, false);
-        egui::Popup::menu(&r)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| self.ui_loudness(ui));
+            let glyph = if self.controls.effects_muted() {
+                icons::VOLUME_OFF
+            } else {
+                icons::VOLUME
+            };
+            let r = icons::button_with(&mut row, glyph, tr("Son du jeu"), 40.0, None, false);
+            egui::Popup::menu(&r)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| self.ui_loudness(ui));
+        }
         if self.play.far {
             tools += 2.0;
             let tip = tr("Arrêter de regarder");
@@ -1150,7 +1218,17 @@ impl App {
             }
         }
         if kind == Kind::Poker {
-            tools += 2.0;
+            tools += 3.0;
+            let tip = tr("Options du poker");
+            let r = icons::button_with(&mut row, icons::TUNE, tip, 40.0, None, false);
+            egui::Popup::menu(&r)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    if tight {
+                        self.ui_loudness(ui);
+                    }
+                    self.ui_nudge(ui);
+                });
             let tip = tr("Historique des mains");
             let on = self.play.history;
             if icons::button_with(&mut row, icons::RECENT, tip, 40.0, None, on).clicked() {
@@ -1715,7 +1793,7 @@ impl App {
                 let hint = match house.rebuy {
                     0 => tr("Éliminé, on ne revient pas.").to_string(),
                     n => tf!(
-                        "Éliminé, on peut remettre sa mise pendant les {} premières minutes environ",
+                        "On peut remettre sa mise, ou rejoindre la partie, pendant les {} premières minutes environ",
                         u32::from(n) * u32::from(new.level)
                     ),
                 };
@@ -1858,6 +1936,11 @@ impl App {
         })
     }
 
+    /// Cette mise est-elle celle d'une partie que je rejoins en cours de route ?
+    pub(super) fn enters_with(&self, table: &str) -> bool {
+        self.play.wager.as_ref().is_some_and(|w| w.table == table)
+    }
+
     // -- Les mises -----------------------------------------------------------
 
     /// Tient le registre au courant de la partie où j'ai misé.
@@ -1871,14 +1954,19 @@ impl App {
             }
         }
         let table = self.play.table.as_deref();
+        // Assis à un tournoi en cours, qui attend ma mise.
+        let entering = self.play.felt.rebuy == Rebuy::Asked
+            && table.is_some_and(|t| t.me.is_some_and(|i| !t.seats[usize::from(i)].paid));
         if self.play.wager.is_none()
             && let Some(t) = table
             && t.setup.stake() > 0
-            && t.me.is_some_and(|i| t.seats[usize::from(i)].paid)
-            && self.play.settled.as_ref() != Some(&t.id)
+            && (entering
+                || t.me.is_some_and(|i| t.seats[usize::from(i)].paid)
+                    && self.play.settled.as_ref() != Some(&t.id))
             && !matches!(t.stage, Stage::Over(_))
         {
-            // Zogmate a redémarré en pleine partie : ma mise y est toujours.
+            // Ou Zogmate a redémarré en pleine partie : ma mise y est toujours.
+            self.play.settled = None;
             self.play.wager = Some(Wager {
                 table: t.id.clone(),
                 pot: 0,
@@ -1915,6 +2003,13 @@ impl App {
                         w.started = true;
                         let coming = felt.coming.get(me).is_some_and(|n| *n > 0);
                         match p.hands.get(me).map(|h| h.status) {
+                            // J'arrive en cours de partie : ma place m'attend.
+                            _ if entering => {
+                                let amount = t.setup.stake();
+                                (Action::Stake { table: id, amount }, RETRY)
+                            }
+                            // Trop tard : si ma mise est partie, elle me revient.
+                            _ if !t.seats[me].paid => (Action::Concede { table: id }, BEAT),
                             // Je me recave : la table m'attend.
                             Some(Status::Out) if felt.rebuy == Rebuy::Asked => {
                                 let entry = felt.entries.get(me).map_or(1, |n| *n) + 1;
@@ -1969,7 +2064,9 @@ impl App {
             Some(ticket),
         ) = (action, ticket)
         {
-            if matches!(action, Action::Stake { .. }) {
+            // En cours de partie, elle est déjà suivie.
+            let followed = self.play.wager.as_ref().is_some_and(|w| w.table == *table);
+            if matches!(action, Action::Stake { .. }) && !followed {
                 self.play.wager = Some(Wager {
                     table: table.clone(),
                     pot: 0,
