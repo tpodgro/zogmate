@@ -1996,6 +1996,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Jardin", "Garden"),
     ("Cabane", "Treehouse"),
     ("Orbite", "Orbit"),
+    ("Sous l'océan", "Under the sea"),
     ("Sombre", "Dark"),
     ("Mascotte", "Mascot"),
     ("Trident", "Trident"),

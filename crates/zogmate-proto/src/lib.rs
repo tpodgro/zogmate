@@ -67,7 +67,7 @@ pub fn join_shape(shape: u8, face: u8) -> u8 {
     shape & 15 | face << 4
 }
 /// Lieux où un canal peut se retrouver.
-pub const PLACES: u8 = 10;
+pub const PLACES: u8 = 11;
 /// Plus petite taille de l'écran du lobby, en pour cent de la plus grande.
 pub const SMALLEST_SCREEN: u8 = 35;
 /// Nombre maximal d'émojis différents en réaction à un même message.

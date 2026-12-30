@@ -152,6 +152,8 @@ mod report;
 mod resume;
 #[path = "gui/rules.rs"]
 mod rules;
+#[path = "gui/sea.rs"]
+mod sea;
 #[path = "gui/season.rs"]
 mod season;
 #[path = "gui/seniority.rs"]

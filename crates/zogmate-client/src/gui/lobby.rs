@@ -6,6 +6,7 @@ use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
 use super::parlor::Slot;
 use super::perch::Head;
+use super::sea::Sea;
 use super::startle::{self, Startle};
 use super::theme::{self, INK, ORANGE, bold_font, mix};
 use super::tools::Art;
@@ -38,6 +39,7 @@ pub const NAMES: [(&str, &str); PLACES as usize] = [
     ("jardin", "Jardin"),
     ("cabane", "Cabane"),
     ("orbite", "Orbite"),
+    ("ocean", "Sous l'océan"),
 ];
 
 /// Où sont les places et le feu, en parts de l'image.
@@ -63,6 +65,9 @@ struct Plan {
     /// Un lieu dans l'espace n'a ni nuages ni oiseaux.
     #[serde(rename = "espace", default)]
     space: bool,
+    /// Un lieu au fond de l'eau : ce qui nage derrière ses vitres.
+    #[serde(rename = "mer", default)]
+    sea: Option<Sea>,
     /// Cadre du lointain : gauche, haut, droite et bas.
     #[serde(rename = "loin", default)]
     far: [f32; 4],
@@ -177,6 +182,8 @@ struct Scene {
     /// Ce qu'on voit au loin, et la lumière du feu.
     far: Option<egui::TextureHandle>,
     glow: Option<egui::TextureHandle>,
+    /// Les bêtes qui nagent autour, s'il y en a.
+    beasts: Option<egui::TextureHandle>,
     /// Ce qui passe devant l'écran : préparé au premier partage.
     front: Slot<egui::TextureHandle>,
 }
@@ -302,6 +309,10 @@ fn bake(ctx: &egui::Context, want: Want) -> Option<Scene> {
             |p: &image::Rgba<u8>| Color32::from_rgba_premultiplied(p.0[0], p.0[1], p.0[2], 0);
         egui::ColorImage::new(size_of(&all), all.pixels().map(light).collect())
     });
+    let beasts = plan.sea.as_ref().and_then(|sea| {
+        let all = image::load_from_memory(scenes::beasts(want.place)?).ok()?;
+        Some(load(ctx, sea.tinted(all.into_rgba8(), want.light)))
+    });
     Some(Scene {
         want,
         tones,
@@ -309,6 +320,7 @@ fn bake(ctx: &egui::Context, want: Want) -> Option<Scene> {
         seats: (load(ctx, seats), part),
         far: whole(2).map(|image| load(ctx, image)),
         glow: glow.map(|image| load(ctx, image)),
+        beasts,
         front: Slot::Empty,
     })
 }
@@ -1000,7 +1012,8 @@ fn sky(painter: &egui::Painter, rect: Rect, space: bool, hour: f32, t: f32) {
 
 /// Les petites lumières de la pièce : guirlandes qui scintillent, tasses qui
 /// fument, poussières dans le jour.
-fn small_lights(view: &View, night: f32, t: f32) -> Mesh {
+fn small_lights(view: &View, hour: f32, t: f32) -> Mesh {
+    let night = darkness(hour);
     let mut mesh = Mesh::default();
     let (plan, unit) = (view.plan, view.width);
     let bulb = Color32::from_rgb(0xff, 0xc0, 0x70);
@@ -1020,6 +1033,11 @@ fn small_lights(view: &View, night: f32, t: f32) -> Mesh {
             let size = vec2(0.005 + 0.008 * k, 0.008 + 0.010 * k) * unit;
             glow(&mut mesh, spot, size, steam, 0.16 * (k * PI).sin());
         }
+    }
+    if let Some(sea) = &plan.sea {
+        // Le dôme laisse entrer un peu de la lumière de l'eau.
+        let rect = Rect::from_min_max(view.at(0.0, -0.05), view.at(1.0, 0.95));
+        sea.rays(&mut mesh, rect, light(hour), 4, 0.45, t);
     }
     drift(&mut mesh, view, night, t);
     mesh
@@ -1156,7 +1174,7 @@ fn petal(mesh: &mut Mesh, at: Pos2, size: egui::Vec2, angle: f32, color: Color32
 }
 
 /// Une lueur ronde qui s'ajoute à ce qu'il y a dessous.
-fn glow(mesh: &mut Mesh, at: Pos2, size: egui::Vec2, color: Color32, strength: f32) {
+pub(super) fn glow(mesh: &mut Mesh, at: Pos2, size: egui::Vec2, color: Color32, strength: f32) {
     let k = strength.clamp(0.0, 1.0);
     let add = |part: f32| {
         let f = |c: u8| (f32::from(c) * k * part) as u8;
@@ -1757,8 +1775,13 @@ impl App {
                 let rect = Rect::from_min_max(view.flat(x0, y0), view.flat(x1, y1));
                 paint(sheet(far.id(), rect.translate(slide), tint, cut));
                 // Un seul ciel : celui de l'ancien lieu en voyage, sinon le nouveau.
-                if *old == travelling {
-                    sky(&painter, rect.translate(slide), plan.space, hour, time);
+                let rect = rect.translate(slide);
+                match &plan.sea {
+                    _ if *old != travelling => {}
+                    Some(sea) => {
+                        sea.paint(&painter, scene.beasts.as_ref(), rect, light(hour), time);
+                    }
+                    None => sky(&painter, rect, plan.space, hour, time),
                 }
             }
             if !close {
@@ -1787,7 +1810,7 @@ impl App {
             }
             painter.add(mesh);
         } else {
-            painter.add(small_lights(&view, darkness(hour), time));
+            painter.add(small_lights(&view, hour, time));
         }
 
         // L'écran du lieu, debout derrière le banc.

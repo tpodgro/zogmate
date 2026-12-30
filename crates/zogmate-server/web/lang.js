@@ -2233,6 +2233,7 @@ const EN = new Map([
   ["Jardin", "Garden"],
   ["Cabane", "Treehouse"],
   ["Orbite", "Orbit"],
+  ["Sous l'océan", "Under the sea"],
   ["Toi", "You"],
   ["Partage de {}", "{}'s share"],
   ["Lumière", "Light"],
