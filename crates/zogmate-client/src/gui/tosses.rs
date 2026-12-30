@@ -6,12 +6,14 @@
 use super::cheers::{self, Spot};
 use super::games::Seats;
 use super::i18n::tr;
+use super::settings::Blocked;
 use super::theme::{self, pal};
-use super::{ServerView, emoji, motion, pace};
+use super::{ServerView, emoji, icons, motion, pace};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2, pos2, vec2};
+use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 use std::time::{Duration, Instant};
-use zogmate_proto::games::{Stage, THROW_EVERY, THROWS, Table};
+use zogmate_proto::games::{Felt, Stage, THROW_EVERY, THROWS, Table};
 use zogmate_proto::refuge::RefugePhase;
 use zogmate_proto::wolves::WolfPhase;
 
@@ -95,9 +97,26 @@ pub struct Tosses {
     held: Option<&'static str>,
 }
 
-/// Peut-on lancer ici, en ce moment ? Comme pour une réaction.
-pub fn allowed(v: &ServerView, t: &Table) -> bool {
-    v.protocol >= 45 && t.me.is_some() && cheers::allowed(v) && cheers::fair(t)
+/// Ce qu'on choisit sur la flamme d'un joueur.
+pub enum Aimed {
+    Throw(usize, &'static str),
+    /// Ignorer ses objets, ou les revoir.
+    Ignore(usize),
+}
+
+/// Peut-on lancer ici, en ce moment ? Comme pour une réaction, sauf qui a perdu.
+pub fn allowed(v: &ServerView, t: &Table, felt: &Felt) -> bool {
+    let plays = t.me.is_some_and(|me| !t.lost(felt, me.into()));
+    v.protocol >= 45 && plays && cheers::allowed(v) && cheers::fair(t)
+}
+
+/// La ligne d'un menu qui ignore les objets de quelqu'un. Vrai si cliquée.
+pub fn ignore_item(ui: &mut egui::Ui, on: bool) -> bool {
+    icons::check(ui, icons::BLOCK, tr("Ignorer ses objets"), on)
+        .on_hover_text(tr(
+            "Pendant les jeux, tu ne verras ni n'entendras plus ce que cette personne lance",
+        ))
+        .clicked()
 }
 
 /// Ceux que je peux viser.
@@ -137,7 +156,10 @@ impl Tosses {
     fn grid(&self, ui: &mut egui::Ui) -> Option<&'static str> {
         let wait = self.sent.map(|at| at.elapsed()).filter(|t| *t < EVERY);
         if let Some(since) = wait {
-            ui.ctx().request_repaint_after(EVERY - since);
+            let left = (EVERY - since).as_secs_f32().ceil();
+            let text = tf!("Prochain objet dans {} s", left);
+            ui.label(egui::RichText::new(text).size(13.0).color(pal().dim));
+            ui.ctx().request_repaint_after(Duration::from_millis(200));
         }
         let mut chosen = None;
         ui.add_enabled_ui(wait.is_none(), |ui| {
@@ -189,35 +211,56 @@ impl Tosses {
         self.held = None;
     }
 
-    /// Un clic sur la flamme d'un joueur propose les objets.
+    /// Un clic sur la flamme d'un joueur propose les objets, si je `may` lancer ; un
+    /// clic droit, d'ignorer les siens.
     pub fn aim(
         &mut self,
         ui: &egui::Ui,
         t: &Table,
         seats: &Seats,
-    ) -> Option<(usize, &'static str)> {
-        let all = targets(t);
+        may: bool,
+        blocked: &BTreeMap<String, Blocked>,
+    ) -> Option<Aimed> {
+        let all = if may { targets(t) } else { vec![] };
+        let me = t.me.map(usize::from);
+        let someone = |i: usize| Some(i) != me && t.seats.get(i).is_some_and(|s| !s.robot());
         let mut chosen = None;
         for spot in seats
             .spots
             .borrow()
             .iter()
-            .filter(|s| all.contains(&s.seat))
+            .filter(|s| all.contains(&s.seat) || someone(s.seat))
         {
             let rect = Rect::from_center_size(spot.center, Vec2::splat(spot.r * 2.0));
             let id = ui.id().with(("viser", spot.seat));
             let r = ui.interact(rect, id, egui::Sense::click());
+            let name = seats.name(spot.seat);
+            if someone(spot.seat) {
+                let on = blocked.get(&t.seats[spot.seat].identity);
+                let on = on.is_some_and(|b| b.tosses);
+                egui::Popup::context_menu(&r)
+                    .id(id.with("ignorer"))
+                    .show(|ui| {
+                        emoji::title(ui, &name, 14.5);
+                        if ignore_item(ui, on) {
+                            chosen = Some(Aimed::Ignore(spot.seat));
+                            ui.close();
+                        }
+                    });
+            }
+            if !all.contains(&spot.seat) {
+                continue;
+            }
             let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
             if r.hovered() {
                 let ink = Color32::WHITE.gamma_multiply(0.45);
                 let ring = Stroke::new(2.0_f32, ink);
                 ui.painter().circle_stroke(spot.center, spot.r * 1.12, ring);
             }
-            let name = seats.name(spot.seat);
             egui::Popup::menu(&r).show(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::splat(2.0);
                 if let Some(item) = self.grid(ui) {
-                    chosen = Some((spot.seat, item));
+                    chosen = Some(Aimed::Throw(spot.seat, item));
                     ui.close();
                 }
             });

@@ -71,6 +71,9 @@ const ACTION_PER_SEC: f32 = 25.0;
 const RECENT_MESSAGES: usize = 5000;
 /// Paquets voix max par seconde et par client (50 en usage normal).
 const VOICE_PER_SEC: u32 = 120;
+/// Taille d'un paquet de voix, au plus. Opus reste sous 1275 octets, comme un
+/// datagramme QUIC, mais un navigateur passe par un WebSocket.
+const MAX_VOICE: usize = 4096;
 
 struct Viewer {
     tx: mpsc::Sender<Bytes>,
@@ -169,6 +172,8 @@ struct Client {
     share: Option<Share>,
     /// Son partage emporte les voix de son canal.
     share_voices: bool,
+    /// Pas de chuchotements pendant que cette personne partage son écran.
+    share_no_whispers: bool,
     leave_reason: Option<String>,
     accept_pokes: bool,
     /// Ma limite de pokes, à la place de celle du serveur (0 = sans limite).
@@ -228,6 +233,11 @@ impl Client {
             return "";
         }
         &self.info.identity
+    }
+
+    /// Partage-t-il son écran sans vouloir qu'on lui chuchote ?
+    fn refuses_whispers(&self) -> bool {
+        self.share_no_whispers && self.info.sharing
     }
 
     /// Montre-t-il son écran à tout le serveur ?
@@ -302,6 +312,10 @@ const V44: u32 = 44;
 const V45: u32 = 45;
 /// Protocole des salles de poker.
 const V49: u32 = 49;
+/// Protocole des places payées d'un tournoi.
+const V50: u32 = 50;
+/// Protocole des chuchotements refusés pendant un partage.
+const V51: u32 = 51;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -473,12 +487,15 @@ struct Inner {
     /// Essais de mot de passe ratés par adresse IP (serveur et canaux), pour
     /// ralentir le forçage. Voir [`Server::gate_locked`].
     guesses: HashMap<Door, Guess>,
+    /// Octets envoyés en fichiers aujourd'hui par chaque foyer, et quel jour.
+    sent_today: (u64, HashMap<IpAddr, u64>),
     /// La partie de chaque canal, et la dernière liste envoyée.
     games: BTreeMap<ChannelId, table::Game>,
     games_told: Option<ServerMsg>,
 }
 
-/// Un mot de passe vu d'une adresse : celui d'un canal, ou celui du serveur.
+/// Un mot de passe vu d'un foyer (voir [`crate::visitor::home`]) : celui d'un
+/// canal, ou celui du serveur.
 type Door = (IpAddr, Option<ChannelId>);
 
 /// Essais de mot de passe ratés récents depuis une adresse.
@@ -617,6 +634,7 @@ impl Server {
             muzzled: HashSet::new(),
             twitch_live: Vec::new(),
             guesses: HashMap::new(),
+            sent_today: Default::default(),
             games: BTreeMap::new(),
             games_told: None,
         };
@@ -1890,6 +1908,7 @@ impl Server {
                 h264: false,
                 share: None,
                 share_voices: false,
+                share_no_whispers: false,
                 leave_reason: None,
                 accept_pokes: true,
                 poke_limit: None,
@@ -2567,12 +2586,13 @@ impl Server {
 
     /// Refuse l'entrée d'une adresse qui force le mot de passe du serveur.
     pub fn password_gate(&self, ip: IpAddr) -> Res {
-        Self::gate_locked(&self.lock(), (ip, None))
+        Self::gate_locked(&self.lock(), (crate::visitor::home(ip), None))
     }
 
     /// Note un essai de mot de passe serveur depuis `ip`.
     pub fn note_password(&self, ip: IpAddr, ok: bool) {
-        Self::note_password_locked(&mut self.lock(), (ip, None), ok);
+        let door = (crate::visitor::home(ip), None);
+        Self::note_password_locked(&mut self.lock(), door, ok);
     }
 
     /// Vérifie le mot de passe d'un canal, avec ralentissement du forçage par
@@ -2587,7 +2607,7 @@ impl Server {
         let Some(pw) = st.channels.get(&channel).and_then(|c| c.password.clone()) else {
             return Ok(());
         };
-        let ip = st.clients.get(&id).map(|c| c.origin.ip);
+        let ip = (st.clients.get(&id)).map(|c| crate::visitor::home(c.origin.ip));
         if let Some(ip) = ip {
             Self::gate_locked(st, (ip, Some(channel)))?;
         }
@@ -3648,7 +3668,12 @@ impl Server {
         let Some((msg, seen)) = Self::find_locked(&st, id) else {
             return Err("message introuvable (trop ancien)".into());
         };
-        let may_all = st.rights_at(a, &seen) & rights::DELETE != 0;
+        // On ne modère que ce qu'on peut lire.
+        let reads = match &seen {
+            Seen::Channel(ch) => Self::may_read(&st, a, *ch),
+            seen => seen.by(a),
+        };
+        let may_all = reads && st.rights_at(a, &seen) & rights::DELETE != 0;
         if msg.from_identity != identity && !may_all {
             return Err("tu ne peux supprimer que tes propres messages".into());
         }
@@ -4600,6 +4625,9 @@ impl Server {
     /// Relaie un paquet voix vers les autres membres du canal.
     /// Appelé pour chaque datagramme : doit rester très rapide.
     pub fn relay_voice(&self, from: ClientId, datagram: &[u8]) {
+        if datagram.len() > MAX_VOICE {
+            return;
+        }
         let Some(up) = VoiceUp::decode(datagram) else {
             return;
         };
@@ -5288,17 +5316,34 @@ impl Server {
     /// Nombre d'envois de fichiers simultanés autorisés par personne.
     const MAX_UPLOADS: u32 = 3;
 
+    /// Fichiers de la taille maximale qu'un même foyer peut envoyer en un jour.
+    /// Sans taille maximale, l'hôte n'a pas voulu de limite.
+    const UPLOADS_PER_DAY: u64 = 50;
+
     /// Réserve un créneau d'envoi (borne les envois simultanés d'une même
-    /// personne). À appairer
+    /// personne, et ce qu'un foyer envoie en un jour). À appairer
     /// avec [`Server::end_upload`].
-    pub fn begin_upload(&self, id: ClientId) -> Res {
+    pub fn begin_upload(&self, id: ClientId, size: u64) -> Res {
+        let max = self.settings().max_file_mb.saturating_mul(1024 * 1024);
         let mut st = self.lock();
+        let st = &mut *st;
         let Some(c) = st.clients.get_mut(&id) else {
             return Err("client inconnu".into());
         };
         if c.uploads >= Self::MAX_UPLOADS {
             return Err("trop d'envois en même temps : attends qu'ils finissent".into());
         }
+        let today = now() / 86_400;
+        if st.sent_today.0 != today {
+            st.sent_today = (today, HashMap::new());
+        }
+        let home = crate::visitor::home(c.origin.ip);
+        let sent = st.sent_today.1.entry(home).or_default();
+        let total = sent.saturating_add(size);
+        if max > 0 && total > max.saturating_mul(Self::UPLOADS_PER_DAY) {
+            return Err("tu as envoyé beaucoup de fichiers aujourd'hui : reviens demain".into());
+        }
+        *sent = total;
         c.uploads += 1;
         Ok(())
     }
@@ -5356,10 +5401,14 @@ impl Server {
         }
         let old = c.share.replace(share);
         c.info.sharing = true;
+        let refuses = c.share_no_whispers;
         let info = c.info.clone();
         // Avant l'annonce du partage : chacun sait alors s'il peut le regarder.
         if asked.is_some() || old.is_some_and(|s| s.reach.is_some()) {
             Self::tell_reaches(&st);
+        }
+        if refuses {
+            Self::tell_share_no_whispers(&st);
         }
         Self::broadcast_locked(&st, &ServerMsg::ClientUpdated(info));
         Self::tell_viewers(&st, id);
@@ -5395,8 +5444,12 @@ impl Server {
         };
         if let Some(share) = c.share.take() {
             c.info.sharing = false;
+            let refused = c.share_no_whispers;
             let info = c.info.clone();
             Self::broadcast_locked(st, &ServerMsg::ClientUpdated(info));
+            if refused {
+                Self::tell_share_no_whispers(st);
+            }
             if share.reach.is_some() {
                 Self::tell_reaches(st);
             }
@@ -5516,6 +5569,28 @@ impl Server {
             Self::broadcast_since(&st, V18, &Self::voiced_shares_msg(&st));
         }
         Ok(())
+    }
+
+    fn share_no_whispers_msg(st: &Inner) -> ServerMsg {
+        let shut = st.clients.values().filter(|c| c.refuses_whispers());
+        ServerMsg::ShareNoWhispers(shut.map(|c| c.info.id).collect())
+    }
+
+    fn tell_share_no_whispers(st: &Inner) {
+        Self::broadcast_since(st, V51, &Self::share_no_whispers_msg(st));
+    }
+
+    /// Accepte ou non qu'on chuchote à `id` pendant ses partages.
+    pub fn set_share_whispers(&self, id: ClientId, on: bool) {
+        let mut st = self.lock();
+        if let Some(c) = st.clients.get_mut(&id)
+            && c.share_no_whispers == on
+        {
+            c.share_no_whispers = !on;
+            if c.info.sharing {
+                Self::tell_share_no_whispers(&st);
+            }
+        }
     }
 
     /// Dit à tous qui regarde maintenant ce partage.

@@ -414,6 +414,10 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
             forget,
         } => server.keep_private(id, client, days, forget),
         ClientMsg::ShareVoices(on) => server.set_share_voices(id, on),
+        ClientMsg::ShareWhispers(on) => {
+            server.set_share_whispers(id, on);
+            Ok(())
+        }
         ClientMsg::SetShareReach { reach, channel } => server.set_share_reach(id, reach, channel),
         ClientMsg::SetAfk { minutes, channel } => server.set_afk(id, minutes, channel),
         ClientMsg::SetIdleKick(minutes) => server.set_idle_kick(id, minutes),
@@ -497,7 +501,7 @@ async fn upload(
 ) -> Result<(), String> {
     server.check_upload(id, size)?;
     // Réserve un créneau d'envoi, libéré quoi qu'il arrive à la fin.
-    server.begin_upload(id)?;
+    server.begin_upload(id, size)?;
     let result = upload_inner(server, id, send, recv, name, size, mime).await;
     server.end_upload(id);
     result

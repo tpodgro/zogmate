@@ -12,6 +12,8 @@ const G = {
   felt: null, hands: [], history: false,
   // La salle de ce poker : le serveur la dit juste avant sa table (protocole 49).
   room: 0,
+  // Places payées de ce tournoi, dites elles aussi juste avant (protocole 50).
+  winners: 1,
   // Mon coup de poker choisi d'avance, et s'il faut confirmer que je me couche.
   pre: null, confirm: false,
   // La pause et son vote, leur arrivée, et l'état d'avant tant que la table n'a pas suivi.
@@ -45,6 +47,18 @@ const stakeOf = (t) => setupOf(t).stake || 0;
 const inCash = () => !!G.felt && G.felt.house.cash > 0;
 // Mises déposées pour ce tournoi, recaves comprises.
 const entriesOf = (t) => t.seats.reduce((n, s, i) => n + (s.paid ? Math.max(1, (G.felt && G.felt.entries[i]) || 1) : 0), 0);
+// Le partage du pot selon les places payées, comme `PRIZES` et `prizes` dans `zogmate-proto`.
+const PRIZES = [[100], [65, 35], [50, 30, 20], [40, 30, 20, 10]];
+const splitText = (places) => `${PRIZES[places - 1].join(' / ')} %`;
+const winnersLabel = (n) => (n > 1 ? tr`Les ${n} premiers` : tr('Le 1er'));
+function prizesOf(t) {
+  const pot = stakeOf(t) * entriesOf(t);
+  if (!pot) return [];
+  const paid = t.seats.filter((s) => s.paid).length, places = Math.max(1, Math.min(G.winners, paid - 1, PRIZES.length));
+  const won = PRIZES[places - 1].map((part) => Math.floor(pot * part / 100));
+  won[0] += pot - won.reduce((sum, n) => sum + n, 0);
+  return won;
+}
 // Les jetons d'une place, avec ceux qui arrivent.
 const stackOf = (t, i) => (stageOf(t) === 'Poker' ? t.stage.Poker.hands[i].chips : 0) + (G.felt ? G.felt.coming[i] || 0 : 0);
 const seatName = (i) => (G.table.seats[i] || {}).name || '';
@@ -196,7 +210,7 @@ function onTable(table, felt = null) {
   let before = G.table, chosen = null;
   const feltBefore = G.felt, wasFar = G.far;
   G.far = !!table && table.channel !== myChannel();
-  G.felt = felt; if (!table) G.room = 0;
+  G.felt = felt; if (!table) { G.room = 0; G.winners = 1; }
   G.table = table; G.at = performance.now();
   // Une nouvelle partie part d'une carte vide.
   if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
@@ -670,7 +684,7 @@ function renderWaiting() {
       : cash ? [G.room ? roomName(G.room) : '', tr('Cashgame'), tr`Blindes ${G.felt.house.cash} / ${G.felt.house.cash * 2}`, tr`${s.seconds} s pour jouer`]
       : kind === 'Refuge' ? [PLACE_NAMES[nightPlace(s)], { Near: tr('Voix de près'), Meetings: tr('Voix aux réunions'), Always: tr('Voix toujours ouvertes') }[s.voices], tr`Souffleurs : ${blowersFor(s, Math.max(4, t.seats.length))}`, tr`${choresEach(s)} corvées chacun`, tr`${s.talk} s pour voter`]
       : kind === 'Wolves' ? [castText(villageCast(s, Math.max(least, t.seats.length)), Math.max(least, t.seats.length)), s.mayor ? tr('Avec un maire') : '', s.reveal ? '' : tr('Rôles secrets'), tr`${turnLabel(s.talk)} de débat`]
-      : [G.room ? roomName(G.room) : '', G.felt && G.felt.house.rebuy ? tr`Recave jusqu'au niveau ${G.felt.house.rebuy}` : '', stake ? tr`Mise : ${stake} Sparks` : tr('Gratuit'), tr`${s.seconds} s pour jouer`, tr`Blindes toutes les ${s.level} min`];
+      : [G.room ? roomName(G.room) : '', G.felt && G.felt.house.rebuy ? tr`Recave jusqu'au niveau ${G.felt.house.rebuy}` : '', stake ? tr`Mise : ${stake} Sparks` : tr('Gratuit'), stake && G.winners > 1 ? winnersLabel(G.winners) : '', tr`${s.seconds} s pour jouer`, tr`Blindes toutes les ${s.level} min`];
     for (const text of all) if (text) tags.append(el('span', '', text));
     page.append(tags);
   }
@@ -730,6 +744,10 @@ function gameSetup(t, kind) {
     if (S.protocol >= 49) box.append(el('b', '', tr('Salle')), roomChoice());
     pills(tr('Temps pour jouer'), '', 'seconds', secs([15, 30, 60]));
     if (inCash()) return box;
+    if (S.protocol >= 50 && s.stake) {
+      const n = G.winners;
+      pills(tr('Places payées'), n > 1 ? tr`Le pot se partage : ${splitText(n)}. Il y a toujours moins de gagnants que de joueurs.` : tr('Le gagnant emporte tout.'), '', PRIZES.map((_, i) => [i + 1, winnersLabel(i + 1)]), n, (v) => act({ Winners: v }));
+    }
     pills(tr('Partie'), tr`Les blindes montent toutes les ${s.level} minutes`, 'level', [[2, tr('Courte')], [4, tr('Normale')], [8, tr('Longue')]]);
     if (G.felt) {
       const n = G.felt.house.rebuy;
@@ -917,6 +935,8 @@ addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey
 // --- La fin ------------------------------------------------------------------------------------------
 function renderOver() {
   const t = G.table, { body } = G.nodes, order = t.stage.Over, kind = kindOf(t), pot = stakeOf(t) * entriesOf(t);
+  // Un seul gagnant : le pot, sous le titre, dit déjà tout.
+  const prizes = prizesOf(t), prize = (place) => (prizes.length > 1 && prizes[place] ? tr`${amount(prizes[place])} Sparks` : '');
   if (!order.length) { body.textContent = ''; return; }
   // Le décor reste en place : lui seul sait où en sont les flammes.
   let scene = body.querySelector('.decor');
@@ -927,10 +947,10 @@ function renderOver() {
   if (pot) head.append(el('p', 'pot', tr`Pot : ${pot} Sparks`));
   order.slice(0, 3).forEach((i, place) => {
     const one = el('li', 'podium-name'); one.dataset.place = place;
-    one.append(el('b', 'clip', seatName(i))); if (kind === 'Draw') one.append(el('span', '', tr`${t.seats[i].score} points`));
+    one.append(el('b', 'clip', seatName(i))); if (kind === 'Draw') one.append(el('span', '', tr`${t.seats[i].score} points`)); else if (prize(place)) one.append(el('span', '', prize(place)));
     names.append(one);
   });
-  if (order.length > 3) foot.append(el('p', 'rest', order.slice(3).map((i, n) => `${n + 4}. ${seatName(i)}${kind === 'Draw' ? ` (${t.seats[i].score})` : ''}`).join('   ')));
+  if (order.length > 3) foot.append(el('p', 'rest', order.slice(3).map((i, n) => `${n + 4}. ${seatName(i)}${kind === 'Draw' ? ` (${t.seats[i].score})` : prize(n + 3) ? ` (${prize(n + 3)})` : ''}`).join('   ')));
   if (hosting()) { const b = el('button', 'primary big with-icon', ''); b.type = 'button'; b.append(icon('refresh', 20), tr('Rejouer')); b.onclick = () => act('Again'); foot.append(b); }
   else foot.append(el('p', '', tr('Le gérant de la partie peut en relancer une.')));
   body.append(head, names, foot);

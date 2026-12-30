@@ -357,7 +357,11 @@ impl App {
                 "Installer les mises à jour dès qu'elles arrivent" | "Vérifier maintenant",
             ) if store => there(true, ""),
             (UPDATES, _) if store => return None,
-            (_, "L'installer automatiquement") if !self.updates.installed() => return None,
+            (_, "L'installer automatiquement" | "Limiter la vitesse de téléchargement")
+                if !self.updates.installed() =>
+            {
+                return None;
+            }
             _ => there(true, ""),
         })
     }
@@ -387,6 +391,7 @@ impl App {
                     ui,
                     &mut s.check_updates,
                     &mut s.auto_update,
+                    &mut s.limit_updates,
                     &mut self.updates,
                 );
             }
@@ -439,6 +444,12 @@ impl App {
                 &mut s.share_stretched,
                 tr("Étirer l'image"),
                 tr("Un jeu en 4/3 remplit l'image, sans bandes noires"),
+            );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.share_whispers,
+                tr("Accepter les chuchotements"),
+                tr("On peut te chuchoter pendant que tu partages ton écran"),
             );
             if !s.sparks_off {
                 changed.any |= form::toggle(

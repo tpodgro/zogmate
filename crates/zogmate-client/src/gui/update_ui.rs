@@ -31,10 +31,21 @@ const START_WAIT: Duration = Duration::from_secs(3);
 const START_MOST: Duration = Duration::from_secs(12);
 const START_GUESS: Duration = Duration::from_secs(3);
 
-/// Allure d'un téléchargement que personne n'a demandé, en octets par seconde : une
+/// Allure d'un téléchargement que personne n'a demandé, en octets par seconde, quand le
+/// réglage « Limiter la vitesse de téléchargement » est activé : une
 /// petite connexion garde l'essentiel pour le reste, surtout pendant un jeu.
 const GENTLE: u64 = 120_000;
 const GENTLE_GAMING: u64 = 40_000;
+
+/// L'allure du moment, zéro pour toute la vitesse. `limited` : c'est le réglage.
+/// `gentle` : personne n'a cliqué.
+fn pace(limited: bool, gentle: bool, gaming: impl Fn() -> bool) -> u64 {
+    match limited && gentle {
+        false => 0,
+        true if gaming() => GENTLE_GAMING,
+        true => GENTLE,
+    }
+}
 
 /// Windows ne rouvre après une mise à jour qu'une application ouverte depuis une
 /// minute.
@@ -90,6 +101,8 @@ pub(super) struct UpdateUi {
     quiet: bool,
     /// Il laisse la connexion au reste. Un clic lui rend toute sa vitesse.
     gentle: Arc<AtomicBool>,
+    /// Le réglage « Limiter la vitesse de téléchargement ».
+    limited: Arc<AtomicBool>,
     /// Quand il a commencé.
     began: Instant,
     /// Quand l'application redémarrera, une fois l'avertissement affiché.
@@ -136,6 +149,7 @@ impl Default for UpdateUi {
             startup: Startup::Pending,
             quiet: false,
             gentle: Arc::default(),
+            limited: Arc::default(),
             began: Instant::now(),
             restart_at: None,
             snoozed: None,
@@ -216,6 +230,7 @@ impl UpdateUi {
         self.gentle = Arc::new(AtomicBool::new(gentle));
         self.began = Instant::now();
         let slow = self.gentle.clone();
+        let limited = self.limited.clone();
         let received = Arc::new(AtomicU64::new(0));
         self.state = State::Downloading(release.clone(), received.clone());
         let (tx, rx) = mpsc::channel();
@@ -224,10 +239,12 @@ impl UpdateUi {
         std::thread::Builder::new()
             .name("zog-maj".into())
             .spawn(move || {
-                let rate = || match slow.load(Ordering::Relaxed) {
-                    false => 0,
-                    true if zogmate_client::front::busy() => GENTLE_GAMING,
-                    true => GENTLE,
+                let rate = || {
+                    pace(
+                        limited.load(Ordering::Relaxed),
+                        slow.load(Ordering::Relaxed),
+                        zogmate_client::front::busy,
+                    )
                 };
                 let result = update::download(&release, rate, |n| {
                     received.store(n, Ordering::Relaxed);
@@ -246,6 +263,8 @@ impl App {
     /// en temps, suit le téléchargement et affiche le bandeau.
     pub(super) fn update_tick(&mut self, ctx: &egui::Context) {
         let u = &mut self.updates;
+        u.limited
+            .store(self.settings.limit_updates, Ordering::Relaxed);
         let due = u.last_check.is_none_or(|t| t.elapsed() >= CHECK_EVERY);
         let wanted = match u.kind {
             Kind::Store => self.settings.auto_update,
@@ -929,6 +948,7 @@ pub(super) fn settings_section(
     ui: &mut egui::Ui,
     check: &mut bool,
     auto: &mut bool,
+    limit: &mut bool,
     u: &mut UpdateUi,
 ) -> bool {
     let p = pal();
@@ -952,6 +972,12 @@ pub(super) fn settings_section(
                 ui.add_enabled_ui(*check, |ui| {
                     let hint = tr("Même quand Zogmate est ouvert, après un avertissement");
                     changed |= form::toggle(ui, auto, tr("L'installer automatiquement"), hint);
+                });
+                // Un clic va déjà à pleine vitesse : seul l'automatique est limité.
+                ui.add_enabled_ui(*check && *auto, |ui| {
+                    let label = tr("Limiter la vitesse de téléchargement");
+                    let hint = tr("Pour garder un bon ping sur une petite connexion. Un clic sur « Vérifier maintenant » va toujours à pleine vitesse.");
+                    changed |= form::toggle(ui, limit, label, hint);
                 });
             }
             changed
@@ -993,6 +1019,16 @@ pub(super) fn settings_section(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_update_only_slows_down_when_asked_to() {
+        assert_eq!(pace(false, true, || true), 0);
+        assert_eq!(pace(true, true, || false), GENTLE);
+        assert_eq!(pace(true, true, || true), GENTLE_GAMING);
+        // Un clic : toute la vitesse, malgré le réglage.
+        assert_eq!(pace(true, false, || true), 0);
+        assert!(!super::super::settings::Settings::default().limit_updates);
+    }
 
     #[test]
     fn a_slow_line_does_not_wait_for_the_update() {

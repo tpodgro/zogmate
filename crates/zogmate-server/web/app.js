@@ -108,12 +108,12 @@ const S = {
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
   guards: null, entryPowers: new Map(), rights: new Map(), access: new Map(), muzzled: new Set(), botIds: new Set(), staff: null,
   friendRequests: [], sentRequests: new Set(), talking: new Set(),
-  silences: new Map(), wall: [], watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null, channelBans: new Map(),
+  silences: new Map(), wall: [], watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, picked: new Set(), bans: null, channelBans: new Map(),
   reactions: new Map(),
   // Écoute ouverte : canaux ouverts, et qui écoute quoi. Chuchotement : à qui.
   openChannels: new Set(), listening: new Map(), whispersIn: new Map(), lastWhisper: 0, aside: new Set(), keys: new Map(),
   // Apparence de chacun (`null` : serveur d'avant la 0.19), icônes des rôles,
-  // et ce que je bloque : identité -> { name, pokes, whispers }.
+  // et ce que je bloque : identité -> { name, pokes, whispers, tosses }.
   looks: null, roleIcons: new Map(), look: Object.assign({ set: false, name: null, badge: null, mark: '' }, store.get('look', {})), blocked: store.get('blocked', {}),
 };
 if (S.settings.micMethod !== 3) S.settings.micChecked = false; // le réglage en direct est proposé à tous, une fois
@@ -812,6 +812,7 @@ const isHidden = (id) => !!S.hidden && S.hidden.has(id);
 // Pourquoi je ne peux pas chuchoter à cette personne (vide : je peux). Un serveur
 // d'avant le protocole 36 laisse tout passer.
 const noWhisper = (u) => (u.deafened ? tr`${u.nickname} a coupé son son et ne t'entend pas`
+  : S.shareNoWhispers && S.shareNoWhispers.has(u.id) ? tr`${u.nickname} partage son écran et n'accepte pas les chuchotements`
   : !S.noWhispers || u.channel === myChannel() ? ''
   : isQuiet(u.channel) ? tr`${u.nickname} est dans un canal « Ne pas déranger »`
   : S.noWhispers.has(u.channel) ? tr`${u.nickname} est dans un canal sans chuchotements` : '');
@@ -1004,6 +1005,12 @@ function onControl(m) {
     case 'ChannelGuards': S.guards = new Map(v); renderTree(); renderInfo(); break;
     case 'EntryPowers': S.entryPowers = new Map(v); renderTree(); renderInfo(); break;
     case 'NoWhispers': S.noWhispers = new Set(v); renderTree(); renderInfo(); renderVoiceStatus(); break;
+    case 'ShareNoWhispers': {
+      const first = !S.shareNoWhispers;
+      S.shareNoWhispers = new Set(v);
+      if (first && !takesWhispers()) send({ ShareWhispers: false });
+      renderVoiceStatus(); break;
+    }
     case 'HiddenChannels': S.hidden = new Set(v); renderTree(); renderInfo(); break;
     case 'Asleep': S.asleep = new Set(v); renderTree(); renderMe(); break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
@@ -1046,7 +1053,7 @@ function onControl(m) {
       const c = S.clients.get(v.id);
       const left = !S.reaches || !showsAll(v.id); // sinon son partage se regarde sans le voir
       if (left && S.wall.includes(v.id)) missedShare([v.id]);
-      S.clients.delete(v.id);
+      S.clients.delete(v.id); S.picked.delete(v.id);
       if (c) {
         departed(c);
         dropAlert('share', v.id);
@@ -1222,6 +1229,7 @@ function onControl(m) {
     case 'Steps': onSteps(v); break;
     case 'Recess': onRecess(v); break;
     case 'Room': G.room = v; break;
+    case 'Winners': G.winners = v; break;
     case 'Stands': onStands(v); break;
     case 'Bans': S.bans = v; deskNews('bans'); break;
     case 'ChannelBans': S.channelBans.set(v.channel, v.bans); if (!desk || !desk.banning) deskNews('access'); break;
@@ -1344,7 +1352,7 @@ function onWelcome(v) {
   const rulesDue = !S.resume && !!v.rules && store.get('rules', '') !== v.rules;
   S.held = rulesDue;
   S.channels = new Map(v.channels.map((c) => [c.id, c]));
-  S.clients = new Map(v.clients.map((c) => [c.id, c]));
+  S.clients = new Map(v.clients.map((c) => [c.id, c])); S.picked.clear();
   S.perms = v.permissions;
   S.roles = v.roles || [];
   S.icon = v.icon || null;
@@ -1363,7 +1371,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.guards = null; S.entryPowers = new Map(); S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.botIds = new Set(); S.staff = null;
-  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null;
+  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.shareNoWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
   hideAlerts(() => true); // chacun a un nouvel identifiant
@@ -1479,6 +1487,7 @@ let treeDirty = false;
 function renderTree() {
   // Pas de reconstruction pendant un glisser-déposer : elle l'interromprait.
   if (S.dragUser || S.dragChannel) { treeDirty = true; return; }
+  renderPicked();
   const tree = $('tree');
   const scroll = tree.scrollTop, refocus = keepFocus(tree), before = chosen(tree, '.chan.read');
   tree.textContent = '';
@@ -1627,7 +1636,7 @@ function unseenRow(u) {
 function userRow(u, c, current) {
   const isMe = u.id === S.me;
   const bot = isBot(u), movable = isMe || (!bot && canMove(u));
-  const line = el('div', 'user' + (isMe ? ' me' : '') + (S.aside.has(u.id) ? ' aside' : ''));
+  const line = el('div', 'user' + (isMe ? ' me' : '') + (S.aside.has(u.id) ? ' aside' : '') + (S.picked.has(u.id) ? ' picked' : ''));
   const av = avatar(u.nickname, 26, u.identity, u);
   av.id = 'av-' + u.id;
   line.append(av, el('span', 'name grow clip', u.nickname));
@@ -1662,12 +1671,14 @@ function userRow(u, c, current) {
   line.title = `${u.nickname}#${tagOf(u.identity)}` + (u.sharing && !isMe
     ? (maySee(u) ? tr('\nClique sur ÉCRAN pour regarder son partage') : tr('\nEntre dans son canal pour regarder son écran'))
     : isMe ? tr('\nClic : ton profil · glisse-toi sur un canal pour y entrer')
-      : tr('\nClic : profil · double-clic : message privé') + (movable ? tr(' · glisse cette personne sur un canal pour la déplacer') : ''));
+      : tr('\nClic : profil · double-clic : message privé') + (movable ? tr(' · glisse cette personne sur un canal pour la déplacer') : ''))
+    + (bot ? '' : '\n' + tr('Maj + clic : en sélectionner plusieurs'));
   onPerson(line, u);
   if (!isMe) {
     line.oncontextmenu = (ev) => { ev.preventDefault(); userMenu(u, ev); };
   } else line.oncontextmenu = (ev) => {
     ev.preventDefault();
+    if (grouped(u.id)) return groupMenu(ev);
     openMenu(ev, (m) => {
       m.item(tr('Modifier mon profil…'), () => openSettings('profile'), { icon: 'person' });
       m.item(tr('Changer de pseudo…'), renameDialog, { icon: 'edit' });
@@ -1677,6 +1688,108 @@ function userRow(u, c, current) {
   arrival(line, u.id, moodOf(u));
   return line;
 }
+
+// --- Plusieurs personnes à la fois ----------------------------------------------------
+// Maj + clic les choisit, puis on agit sur toutes. Mêmes règles que `pick.rs` dans
+// l'application.
+const pickedOnes = (may = () => true) => [...S.picked].map((id) => S.clients.get(id)).filter((u) => u && may(u)).sort((a, b) => a.nickname.toLowerCase().localeCompare(b.nickname.toLowerCase()));
+const grouped = (id) => S.picked.size > 1 && S.picked.has(id);
+const isMovable = (u) => u.id === S.me || canMove(u);
+// Qui l'on emporte en faisant glisser cette personne : elle, ou tout le groupe.
+const carried = (id) => (grouped(id) ? pickedOnes(isMovable) : [S.clients.get(id)].filter(Boolean));
+const elsewhere = (list, channel) => list.filter((u) => u.channel !== channel);
+const crowd = (list) => (list.length === 1 ? list[0].nickname : tr`${list.length} personnes`);
+const namesOf = (list) => list.map((u) => u.nickname).join(', ');
+const stillHere = (list) => list.filter((u) => S.clients.has(u.id));
+function pick(u) {
+  if (!S.picked.delete(u.id)) S.picked.add(u.id);
+  closeCard(); renderTree(); renderPeople();
+}
+function unpick() {
+  if (!S.picked.size) return;
+  S.picked.clear(); renderTree(); renderPeople();
+}
+// M'envoyer dans un canal, c'est y entrer.
+function moveAll(list, c) {
+  for (const u of list) {
+    S.picked.delete(u.id);
+    if (u.id !== S.me) send({ Move: { client: u.id, channel: c.id } });
+  }
+  if (list.some((u) => u.id === S.me)) joinChannel(c);
+  renderTree(); renderPeople();
+}
+function moveItems(m, list) {
+  for (const c of [...S.channels.values()].sort(byPosition)) {
+    const going = elsewhere(list, c.id);
+    if (going.length && !textOnly(c.id) && !lockedOut(c.id)) m.item(c.name, () => moveAll(going, c), { icon: 'volume' });
+  }
+}
+// Chaque ligne dit combien de personnes elle touche : je n'ai pas forcément les
+// mêmes droits sur toutes.
+function groupMenu(ev) {
+  openMenu(ev, (m) => {
+    const all = pickedOnes(), others = pickedOnes((u) => u.id !== S.me);
+    m.title(crowd(all), all.length > 1 ? namesOf(all) : '');
+    m.sep();
+    const going = pickedOnes(isMovable);
+    if (going.length) m.sub(tr`Déplacer ${crowd(going)} vers`, (s) => moveItems(s, going), { icon: 'move' });
+    const quiet = pickedOnes(canMuzzle);
+    if (quiet.length) {
+      const on = quiet.every((u) => S.muzzled.has(u.id));
+      m.item(on ? tr`Rendre la parole à ${crowd(quiet)}` : tr`Couper le micro de ${crowd(quiet)} pour tous`, () => {
+        for (const u of quiet) if (S.muzzled.has(u.id) === on) send({ Muzzle: { client: u.id, on: !on } });
+      }, { icon: on ? 'mic' : 'micOff' });
+    }
+    const ranked = others.filter((u) => mayAssign(keyOf(u))), given = roleOrder().reverse().filter(mayAssign);
+    if (ranked.length && given.length) {
+      m.sub(tr`Rôle de ${crowd(ranked)}`, (s) => {
+        const base = ['Member', 'Moderator', 'Admin'];
+        for (const key of given) s.item(roleName(key), () => {
+          for (const u of ranked) if (keyOf(u) !== key) send(S.social ? { AssignRole: { client: u.id, role: key } } : { SetRole: { client: u.id, role: base[key] } });
+        }, { checked: ranked.every((u) => keyOf(u) === key) });
+      }, { icon: 'shield' });
+    }
+    // Sans aucun droit sur le serveur, il reste au moins mes propres oreilles.
+    if (others.length) {
+      const volume = (u) => S.userVolume[u.identity] ?? 100, off = others.every((u) => volume(u) <= 0);
+      m.item(off ? tr('Réactiver le son') : tr('Couper pour toi seulement'), () => {
+        for (const u of others) if (off) setUserVolume(u, S.mutedVolume[u.identity] || 100); else if (volume(u) > 0) setUserVolume(u, 0, volume(u));
+      }, { icon: off ? 'volume' : 'volumeOff' });
+    }
+    const kicked = others.filter(canKick), banned = others.filter(canBan);
+    if (kicked.length || banned.length) m.sep();
+    if (kicked.length) m.item(tr`Expulser ${crowd(kicked)}`, () => kickDialog(kicked), { icon: 'leave', cls: 'danger' });
+    if (banned.length) m.item(tr`Bannir ${crowd(banned)}`, () => banDialog(crowd(banned), { clients: banned }), { icon: 'block', cls: 'danger' });
+    m.sep();
+    m.item(tr('Tout désélectionner'), unpick, { icon: 'close' });
+  });
+}
+// La barre sous les canaux, tant que quelqu'un est choisi.
+function renderPicked() {
+  const box = $('picked'), n = S.picked.size;
+  box.hidden = !n; box.textContent = '';
+  if (!n) return;
+  const count = el('span', 'grow count-picked');
+  count.append(icon('people', 18), String(n));
+  count.title = namesOf(pickedOnes());
+  const act = (glyph, tip, fn, cls = '') => {
+    const b = el('button', 'ghost sq ' + cls); b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip);
+    setIcon(b, glyph, 18);
+    b.onclick = (ev) => { ev.stopPropagation(); fn(ev); };
+    box.append(b);
+  };
+  box.append(count);
+  const going = pickedOnes(isMovable), kicked = pickedOnes((u) => u.id !== S.me && canKick(u)), banned = pickedOnes((u) => u.id !== S.me && canBan(u));
+  if (going.length) act('move', tr`Déplacer ${crowd(going)} vers`, (ev) => openMenu(ev, (m) => moveItems(m, going)));
+  if (kicked.length) act('leave', tr`Expulser ${crowd(kicked)}`, () => kickDialog(kicked), 'danger');
+  if (banned.length) act('block', tr`Bannir ${crowd(banned)}`, () => banDialog(crowd(banned), { clients: banned }), 'danger');
+  act('more', tr('Autres actions'), groupMenu);
+  act('close', tr('Tout désélectionner'), unpick);
+}
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !e.defaultPrevented && !typing() && $('menu').hidden && $('card').hidden && $('modal').hidden) unpick();
+}, true);
+$('tree').addEventListener('click', (ev) => { if (ev.target === $('tree')) unpick(); });
 
 // --- Glisser-déposer d'un utilisateur vers un canal ----------------------------------
 function makeDraggable(node, u) {
@@ -1691,11 +1804,13 @@ function startUserDrag(ev, node, u) {
   const ghost = $('drag-ghost');
   ghost.textContent = '';
   const text = el('div');
-  text.append(el('div', 'clip', u.nickname), el('div', 'muted small', u.id === S.me ? tr('Dépose-toi sur un canal') : tr('Dépose sur un canal')));
+  const group = carried(u.id);
+  text.append(el('div', 'clip', crowd(group)), el('div', 'muted small', u.id === S.me && group.length === 1 ? tr('Dépose-toi sur un canal') : tr('Dépose sur un canal')));
   ghost.append(avatar(u.nickname, 24), text);
   ghost.hidden = false;
   ev.dataTransfer.setDragImage(ghost, -14, -10);
   node.classList.add('dragging');
+  if (group.length > 1) for (const n of document.querySelectorAll('.user.picked, .person.picked')) n.classList.add('dragging');
   $('app').classList.add('moving');
 }
 // Fin d'un déplacement, réussi ou non. L'écoute est sur la page : la ligne
@@ -1716,7 +1831,7 @@ function dropChannel(ev) {
   const node = ev.target.closest && ev.target.closest('.chan-block');
   if (!u || !node) return null;
   const c = S.channels.get(+node.dataset.ch);
-  return c && c.id !== u.channel && !textOnly(c.id) ? c : null;
+  return c && !textOnly(c.id) && elsewhere(carried(u.id), c.id).length ? c : null;
 }
 $('tree').addEventListener('dragover', (ev) => {
   if (!S.dragUser) return;
@@ -1734,9 +1849,7 @@ $('tree').addEventListener('drop', (ev) => {
   ev.preventDefault();
   const c = dropChannel(ev), id = S.dragUser;
   endDrag();
-  if (!c) return;
-  if (id === S.me) joinChannel(c);
-  else send({ Move: { client: id, channel: c.id } });
+  if (c) moveAll(elsewhere(carried(id), c.id), c);
 });
 
 // --- Glisser-déposer d'un canal pour le changer de place (administrateur) -------------
@@ -2058,11 +2171,13 @@ function channelItems(m, u) {
 }
 const blocks = (u, what) => !!(u && (S.blocked[u.identity] || {})[what]);
 function setBlock(identity, name, change) {
-  const b = { pokes: false, whispers: false, ...S.blocked[identity], name, ...change };
-  if (b.pokes || b.whispers) S.blocked[identity] = b; else delete S.blocked[identity];
+  const b = { pokes: false, whispers: false, tosses: false, ...S.blocked[identity], name, ...change };
+  if (b.pokes || b.whispers || b.tosses) S.blocked[identity] = b; else delete S.blocked[identity];
   store.set('blocked', S.blocked);
 }
 function userMenu(u, ev) {
+  // Un clic droit sur l'une des personnes choisies vaut pour toutes.
+  if (grouped(u.id)) return groupMenu(ev);
   openMenu(ev, (m) => {
     m.title(u.nickname, '#' + tagOf(u.identity));
     m.sep();
@@ -2074,6 +2189,7 @@ function userMenu(u, ev) {
     for (const [what, label, glyph, tip] of [['pokes', tr('Bloquer ses pokes'), 'poke', tr("Tu ne verras ni n'entendras plus ses pokes")], ['whispers', tr('Bloquer ses chuchotements'), 'whisper', tr("Tu n'entendras plus ce que cette personne te chuchote")]]) {
       m.item(label, () => setBlock(u.identity, u.nickname, { [what]: !blocks(u, what) }), { checked: blocks(u, what), icon: glyph }).title = tip;
     }
+    ignoreItem(m, u.identity, u.nickname);
     if (S.friends[u.identity]) m.item(tr('Retirer des amis'), () => removeFriend(u.identity), { icon: 'heart' });
     else if (S.sentRequests.has(u.id)) m.item(tr("Demande d'ami envoyée"), () => {}, { disabled: true, icon: 'check' });
     else m.item(tr('Ajouter en ami'), () => askFriend(u), { icon: 'personAdd' });
@@ -2098,8 +2214,8 @@ function userMenu(u, ev) {
       const on = S.muzzled.has(u.id);
       m.item(on ? tr('Rendre la parole') : tr('Rendre muet'), () => send({ Muzzle: { client: u.id, on: !on } }), { icon: on ? 'mic' : 'micOff' }).title = tr("Plus personne ne l'entend, sur tout le serveur");
     }
-    if (canKick(u)) m.item(tr('Expulser…'), () => kickDialog(u), { icon: 'leave', cls: 'danger' });
-    if (canBan(u)) m.item(tr('Bannir du serveur…'), () => banDialog(u.nickname, { client: u.id }), { icon: 'block', cls: 'danger' });
+    if (canKick(u)) m.item(tr('Expulser…'), () => kickDialog([u]), { icon: 'leave', cls: 'danger' });
+    if (canBan(u)) m.item(tr('Bannir du serveur…'), () => banDialog(u.nickname, { clients: [u] }), { icon: 'block', cls: 'danger' });
     channelItems(m, u);
   });
 }
@@ -2397,12 +2513,13 @@ function createChannel(parent) {
   });
 }
 
-function kickDialog(u) {
-  dialog(tr`Expulser ${u.nickname}`, (card, ok) => {
+function kickDialog(list) {
+  dialog(tr`Expulser ${crowd(list)}`, (card, ok) => {
+    if (list.length > 1) card.append(el('div', 'muted', namesOf(list)));
     const reason = el('input'); reason.maxLength = 200;
     const l = el('label', '', tr('Motif')); l.append(emojiField(reason));
     card.append(l);
-    ok(tr('Expulser'), () => send({ Kick: { client: u.id, reason: reason.value } }));
+    ok(tr('Expulser'), () => { for (const u of stillHere(list)) send({ Kick: { client: u.id, reason: reason.value } }); });
     return reason;
   });
 }
@@ -2421,9 +2538,10 @@ function banTime() {
   }
   return { row, seconds: () => (unit ? Math.max(1, Math.min(9999, Math.round(+count.value) || 1)) * unit : null) };
 }
-// Bannir du serveur (`client`) ou d'un canal (`channel` et `identity`).
-function banDialog(name, { client, channel, identity }) {
+// Bannir du serveur (`clients`) ou d'un canal (`channel` et `identity`).
+function banDialog(name, { clients = [], channel, identity }) {
   dialog(channel ? tr`Bannir ${name} de « ${channelName(channel)} »` : tr`Bannir ${name}`, (card, ok) => {
+    if (clients.length > 1) card.append(el('div', 'muted', namesOf(clients)));
     const reason = el('input'); reason.maxLength = 200;
     const l = el('label', '', tr('Motif')); l.append(emojiField(reason));
     const time = banTime();
@@ -2432,7 +2550,7 @@ function banDialog(name, { client, channel, identity }) {
       const seconds = time.seconds(), why = reason.value;
       if (channel) return void send({ BanFromChannel: { channel, person: { identity, name }, reason: why, seconds } });
       // Un serveur plus ancien compte en minutes.
-      send(bansFromChannels() ? { BanFor: { client, reason: why, seconds } } : { Ban: { client, reason: why, minutes: seconds && Math.ceil(seconds / 60) } });
+      for (const { id: client } of stillHere(clients)) send(bansFromChannels() ? { BanFor: { client, reason: why, seconds } } : { Ban: { client, reason: why, minutes: seconds && Math.ceil(seconds / 60) } });
     });
     return reason;
   });
@@ -2535,7 +2653,8 @@ function renderPeople() {
         if (role) row.querySelector('.name').style.color = roleColor(role);
         row.title = `${c.nickname}#${tagOf(c.identity)}`;
         onPerson(row, c);
-        if (c.id !== S.me) {
+        row.classList.toggle('picked', S.picked.has(c.id));
+        if (c.id !== S.me || grouped(c.id)) {
           row.oncontextmenu = (ev) => { ev.preventDefault(); userMenu(c, ev); };
         } else row.oncontextmenu = (ev) => ev.preventDefault();
         if (c.id === S.me || (!isBot(c) && canMove(c))) makeDraggable(row, c);
@@ -5969,6 +6088,8 @@ function onPerson(node, u) {
   node.onclick = (e) => {
     if (Date.now() - longPressed < 700) return;
     e.stopPropagation();
+    // Maj : choisir plusieurs personnes au lieu d'ouvrir un profil.
+    if (e.shiftKey) { if (!isBot(u)) pick(u); return; }
     // Je viens de changer de canal : la liste a bougé sous la souris.
     if (Date.now() - movedAt < DOUBLE_CLICK) return;
     const twice = lastPerson.id === u.id && Date.now() - lastPerson.at < DOUBLE_CLICK;
@@ -6634,6 +6755,7 @@ function shareMenu(ev) {
       }, { checked: carries(), icon: 'hearing' }).title = S.reaches && isClosed(myChannel()) ? tr("Ceux qui ne peuvent pas entrer ici n'entendent que toi") : tr("Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.");
     }
     if (!S.noOnAir) m.item(tr("Mes spectateurs m'entendent toujours"), () => { S.settings.streamVoice = S.settings.streamVoice === false; store.set('settings', S.settings); renderButtons(); }, { checked: S.settings.streamVoice !== false, icon: 'mic' }).title = tr('Même quand mon micro est coupé dans le canal');
+    if (S.shareNoWhispers) m.item(tr('Accepter les chuchotements'), () => setShareWhispers(!takesWhispers()), { checked: takesWhispers(), icon: 'whisper' }).title = tr('On peut te chuchoter pendant que tu partages ton écran');
     const set = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (share) share.worker.postMessage({ opts: shareOpts() }); };
     m.sep();
     for (const [h, name] of [[720, tr('720p, légère')], [1080, '1080p'], [1440, '1440p'], [0, tr("Taille réelle de l'écran")]]) m.item(name, () => set('shareHeight', h), { checked: S.settings.shareHeight === h });
@@ -6893,6 +7015,13 @@ setInterval(() => {
 // Dans mon canal, chacun sait que sa voix part avec le partage de quelqu'un.
 // Mon partage emporte les voix de mon canal, sauf si je l'ai refusé.
 const carries = () => S.settings.shareRoom !== false;
+// On peut me chuchoter pendant que je partage mon écran (protocole 51).
+const takesWhispers = () => S.settings.shareWhispers !== false;
+function setShareWhispers(on) {
+  S.settings.shareWhispers = on;
+  store.set('settings', S.settings);
+  if (S.shareNoWhispers) send({ ShareWhispers: on });
+}
 // Un stream emporte aussi ma voix ailleurs : on me le dit, même sans alertes. La
 // bulle prend la place de celle du partage, et part avec lui.
 const carriedBy = (id) => tr`Les spectateurs de ${nick(id)} t'entendent aussi.`;

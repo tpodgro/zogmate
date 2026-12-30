@@ -158,6 +158,7 @@ pub fn order(at: SocketAddr, key: &str, order: &Admin) -> anyhow::Result<Reply> 
 #[derive(Default)]
 struct Limits {
     minute: u64,
+    /// Par foyer (voir [`crate::census::home`]).
     asked: HashMap<IpAddr, u32>,
     day: u64,
     opened: HashMap<IpAddr, u32>,
@@ -214,7 +215,7 @@ impl Service {
                 limits.asked.clear();
                 limits.seen.retain(|_, until| *until >= now);
             }
-            let asked = limits.asked.entry(from).or_default();
+            let asked = limits.asked.entry(crate::census::home(from)).or_default();
             *asked += 1;
             if *asked > PER_MINUTE {
                 return Err(refuse(429, "too_many"));
@@ -269,18 +270,20 @@ impl Service {
                 limits.day = now / crate::rules::DAY;
                 limits.opened.clear();
             }
-            let opened = limits.opened.entry(from).or_default();
+            let opened = limits.opened.entry(crate::census::home(from)).or_default();
             if *opened >= OPENED_PER_DAY {
                 return refuse(429, "too_many");
             }
             *opened += 1;
         }
         let ticket = match &checked.action {
-            Action::Stake { table, amount } => Some(Ticket {
-                table: table.clone(),
-                identity: id.clone(),
-                amount: *amount,
-            }),
+            Action::Stake { table, amount } | Action::StakeShared { table, amount, .. } => {
+                Some(Ticket {
+                    table: table.clone(),
+                    identity: id.clone(),
+                    amount: *amount,
+                })
+            }
             _ => None,
         };
         let cave = match &checked.action {

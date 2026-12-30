@@ -104,6 +104,13 @@ pub enum Action {
         table: String,
         amount: u32,
     },
+    /// Pareil, pour une partie où plusieurs places sont payées. À part de `Stake` : un
+    /// registre qui ne sait pas partager un pot refuse, au lieu de prendre la mise.
+    StakeShared {
+        table: String,
+        amount: u32,
+        places: u8,
+    },
     /// La reprend, avant le début.
     Unstake {
         table: String,
@@ -121,6 +128,11 @@ pub enum Action {
     /// J'ai gagné.
     Claim {
         table: String,
+    },
+    /// La partie est finie : les identités des places payées, dans l'ordre.
+    Ranking {
+        table: String,
+        order: Vec<String>,
     },
     /// Remet ma mise dans un tournoi qui permet la recave. `entry` : la deuxième,
     /// la troisième...

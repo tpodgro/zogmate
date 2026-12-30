@@ -185,6 +185,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Ta voix reste dans ton stream** : micro coupé pendant un partage, le canal ne
   t'entend plus, mais ceux qui regardent ton stream dans ce canal, si. Un bandeau
   le rappelle, avec un bouton pour couper aussi ta voix pour eux.
+- **Chuchotements en stream** : « Accepter les chuchotements », dans les options du
+  partage, choisit si on peut te chuchoter pendant ce temps. Si tu refuses, celui
+  qui essaie en est prévenu.
 - **Halo en plein écran** : un contour lumineux rappelle que tu regardes l'écran
   de quelqu'un d'autre. Un bouton du stream l'éteint.
 - **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on glisse
@@ -231,7 +234,8 @@ complémentaires* puis *Exécuter quand même*.
   la gère. **Gribouille** : chacun dessine un mot à son tour, les autres le devinent
   (12 joueurs, mots en français ou en anglais, et les tiens). **Poker** (8 joueurs) :
   du Texas hold'em en tournoi, gratuit ou en misant des Sparks, où le dernier en jeu
-  emporte tout ; qui le propose peut permettre la recave jusqu'à un niveau de blindes,
+  emporte tout, ou partage le pot avec les deux, trois ou quatre premiers, au choix de
+  qui le propose ; il peut aussi permettre la recave jusqu'à un niveau de blindes,
   et jusque-là on peut aussi rejoindre la partie en cours.
   Ou en cashgame : un jeton vaut un Spark, les blindes ne montent pas, chacun arrive et
   repart quand il veut avec ses jetons. Les règles de la partie et l'historique des
@@ -346,6 +350,10 @@ complémentaires* puis *Exécuter quand même*.
   son rôle. [Écrire son premier bot](bots/README.md).
 - **Déplacer quelqu'un** : un modérateur le fait glisser sur un canal ; se glisser
   soi-même revient à changer de canal.
+- **Agir sur plusieurs personnes** : Maj + clic les sélectionne au lieu d'ouvrir leur
+  profil. Fais ensuite glisser le groupe sur un canal, ou passe par la barre sous les
+  canaux ou un clic droit pour les déplacer, les rendre muettes, changer leur rôle, les
+  expulser ou les bannir d'un seul coup. Échap annule la sélection.
 - **Qui a fait quoi** : le tchat du canal dit qui a déplacé, expulsé, banni ou rendu
   muet quelqu'un. Celui qu'on déplace voit qui l'a fait, d'où il vient et où il est.
 
@@ -402,7 +410,8 @@ complémentaires* puis *Exécuter quand même*.
   mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
-  codes cadeaux, corrige un compte, lit les feedbacks et garde l'historique de ce que
+  codes cadeaux, corrige un compte, lit les feedbacks, classe qui en envoie
+  d'utiles, et garde l'historique de ce que
   l'administrateur a fait (`deploy/install-admin.sh`). Il s'installe comme une app depuis le
   navigateur, avec sa propre icône.
 - **Codes créateur** : un créateur partage son code, ou son lien `zogmate.com/?code=NOM`. Qui
@@ -471,7 +480,8 @@ complémentaires* puis *Exécuter quand même*.
   vont ou s'éteignent tout seuls. La liste se vide quand tu fermes Zogmate.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
-  désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour
+  désactivable). Le téléchargement va à pleine vitesse ; sur une petite connexion, « Limiter la
+  vitesse de téléchargement » protège le ping. S'il est déjà ouvert, il prévient, laisse quelques secondes pour
   repousser, puis se met à jour et se relance. La version du Microsoft Store
   fait pareil, par le Store. Si Windows refuse de le faire tout seul (mises à jour
   automatiques coupées dans le Store, connexion limitée), un bandeau propose

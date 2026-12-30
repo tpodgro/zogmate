@@ -9,8 +9,8 @@ use zogmate_registre::ledger::{Gain, Ledger, Refusal, Reward, State};
 use zogmate_registre::moves::What;
 use zogmate_registre::pots::Fate;
 use zogmate_registre::rules::{
-    self, Catalogue, DAY, FEEDBACK_MAX, First, PICTURE_MAX, PICTURES_KEPT, Prize, Quest,
-    SEND_AT_ONCE_BEFORE, SendLimits, Status, Tier, Topic, Weekly,
+    self, Catalogue, DAY, FEEDBACK_DAILY, FEEDBACK_MAX, First, PICTURE_MAX, PICTURES_KEPT, Prize,
+    Quest, SEND_AT_ONCE_BEFORE, SendLimits, Status, Tier, Topic, Weekly,
 };
 use zogmate_registre::signed::{Action, Request, Seal};
 
@@ -1258,6 +1258,16 @@ fn one_address_cannot_open_accounts_forever() {
     assert!((0..20).all(|_| open(MONDAY) == 200));
     assert_eq!(open(MONDAY), 429);
     assert_eq!(open(MONDAY + DAY), 200);
+
+    // En IPv6, changer d'adresse chez soi n'y fait rien.
+    let from = |n: u32| {
+        let request = Person::new().sign(MONDAY + DAY, Action::Open);
+        let body = serde_json::to_vec(&request).unwrap();
+        let home = std::net::Ipv6Addr::from_bits((0x2001_0db8 << 96) + u128::from(n));
+        s.ask(&body, home.into(), MONDAY + DAY).0
+    };
+    assert!((0..20).all(|n| from(n) == 200));
+    assert_eq!(from(20), 429);
 }
 
 #[test]
@@ -1412,6 +1422,144 @@ fn stakes_come_back_when_the_game_does_not_happen() {
     assert_eq!(balance(&mut l, "a"), 50);
     open(&mut l, "b", now + 600);
     assert_eq!(balance(&mut l, "a"), 100);
+}
+
+/// Une partie à 50 Sparks la place, dont les `places` premiers se partagent le pot.
+fn shared(dir: &Dir, ids: &[&str], places: u8) -> Ledger {
+    let mut l = dir.ledger();
+    for id in ids {
+        open(&mut l, id, MONDAY - 7 * DAY);
+        l.adjust(id, 100, "", MONDAY).unwrap();
+        let stake = stake_for(places);
+        assert_eq!(fate(&mut l, id, stake, MONDAY), Some(Fate::Open));
+    }
+    l.act(ids[0], playing(ids.len() as u8), MONDAY).unwrap();
+    l
+}
+
+fn stake_for(places: u8) -> Action {
+    Action::StakeShared {
+        table: TABLE.into(),
+        amount: 50,
+        places,
+    }
+}
+
+fn ranking(order: &[&str]) -> Action {
+    Action::Ranking {
+        table: TABLE.into(),
+        order: order.iter().map(|id| id.to_string()).collect(),
+    }
+}
+
+#[test]
+fn the_first_three_share_the_pot() {
+    let dir = Dir::new();
+    let mut l = shared(&dir, &["a", "b", "c", "d"], 3);
+    l.act("d", concede(), MONDAY + 60).unwrap();
+    let order = ["a", "b", "c"];
+    assert_eq!(
+        fate(&mut l, "a", ranking(&order), MONDAY + 90),
+        Some(Fate::Playing)
+    );
+    l.act("b", ranking(&order), MONDAY + 91).unwrap();
+    // « c » regarde encore : on attend son avis.
+    assert_eq!(balance(&mut l, "a"), 50);
+    let won = l.act("c", ranking(&order), MONDAY + 92).unwrap();
+    let won = won.stake.unwrap();
+    assert_eq!((won.fate, won.pot, won.won), (Fate::Won, 200, 40));
+    assert_eq!(fate(&mut l, "d", concede(), MONDAY + 93), Some(Fate::Lost));
+    // Relu au démarrage, le partage est le même.
+    drop(l);
+    let mut l = dir.ledger();
+    for (id, has) in [("a", 150), ("b", 110), ("c", 90), ("d", 50)] {
+        assert_eq!(balance(&mut l, id), has, "{id}");
+    }
+}
+
+#[test]
+fn a_paid_player_who_left_still_gets_a_share() {
+    let dir = Dir::new();
+    let mut l = shared(&dir, &["a", "b", "c", "d"], 3);
+    // « c » et « d » s'en vont, « b » ne donne plus de nouvelles.
+    l.act("b", playing(4), MONDAY + 1).unwrap();
+    l.act("c", concede(), MONDAY + 60).unwrap();
+    l.act("d", concede(), MONDAY + 60).unwrap();
+    let order = ["a", "b", "c"];
+    let mut at = |s| fate(&mut l, "a", ranking(&order), MONDAY + s);
+    assert_eq!(at(120), Some(Fate::Playing));
+    assert_eq!(at(301), Some(Fate::Won));
+    for (id, has) in [("a", 150), ("b", 110), ("c", 90), ("d", 50)] {
+        assert_eq!(balance(&mut l, id), has, "{id}");
+    }
+}
+
+#[test]
+fn a_disputed_ranking_returns_every_stake() {
+    let dir = Dir::new();
+    let mut l = shared(&dir, &["a", "b", "c", "d"], 2);
+    for s in [0, 300, 600, 899] {
+        l.act("a", ranking(&["a", "b"]), MONDAY + s).unwrap();
+        l.act("b", ranking(&["a", "b"]), MONDAY + s).unwrap();
+        l.act("c", concede(), MONDAY + s).unwrap();
+        // « d » a perdu, et se met à la place de « b ».
+        l.act("d", ranking(&["a", "d"]), MONDAY + s).unwrap();
+        assert_eq!(balance(&mut l, "a"), 50);
+    }
+    let end = l.act("a", ranking(&["a", "b"]), MONDAY + 900).unwrap();
+    assert_eq!(end.stake.unwrap().fate, Fate::Refunded);
+    for id in ["a", "b", "c", "d"] {
+        assert_eq!(balance(&mut l, id), 100, "{id}");
+    }
+}
+
+#[test]
+fn a_false_ranking_pays_nobody() {
+    let dir = Dir::new();
+    let mut l = shared(&dir, &["a", "b", "c"], 2);
+    l.act("b", concede(), MONDAY).unwrap();
+    l.act("c", concede(), MONDAY).unwrap();
+    // Trop court, deux fois le même, un inconnu.
+    for order in [&["a"][..], &["a", "a"], &["a", "z"], &[]] {
+        l.act("a", ranking(order), MONDAY + 1).unwrap();
+        assert_eq!(balance(&mut l, "a"), 50, "{order:?}");
+    }
+    // Réclamer tout le pot non plus : il était à partager.
+    l.act("a", claim(), MONDAY + 2).unwrap();
+    assert_eq!(balance(&mut l, "a"), 50);
+    l.act("a", ranking(&["a", "b"]), MONDAY + 3).unwrap();
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (148, 102));
+}
+
+#[test]
+fn everyone_stakes_for_the_same_split() {
+    let dir = Dir::new();
+    let mut l = shared(&dir, &["a", "b"], 3);
+    open(&mut l, "c", MONDAY - 7 * DAY);
+    l.adjust("c", 100, "", MONDAY).unwrap();
+    for wrong in [stake(TABLE, 50), stake_for(2)] {
+        let answer = l.act("c", wrong, MONDAY + 1);
+        assert_eq!(answer, Err(Refusal::PotClosed));
+    }
+    let wrong = l.act("c", stake_for(5), MONDAY + 1);
+    assert_eq!(wrong, Err(Refusal::BadRequest));
+    assert_eq!(balance(&mut l, "c"), 100);
+    // À deux, un seul gagne, même avec trois places payées.
+    l.act("b", concede(), MONDAY + 2).unwrap();
+    l.act("a", ranking(&["a", "b"]), MONDAY + 3).unwrap();
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (150, 50));
+}
+
+#[test]
+fn an_erased_account_leaves_its_share() {
+    let dir = Dir::new();
+    let mut l = shared(&dir, &["a", "b", "c"], 2);
+    l.act("c", concede(), MONDAY).unwrap();
+    l.act("b", Action::Erase, MONDAY + 1).unwrap();
+    l.act("a", ranking(&["a", "b"]), MONDAY + 2).unwrap();
+    assert_eq!(balance(&mut l, "a"), 148);
+    drop(l);
+    assert_eq!(balance(&mut dir.ledger(), "a"), 148);
 }
 
 fn rebuy(entry: u8) -> Action {
@@ -1858,16 +2006,60 @@ fn feedbacks_are_limited_and_never_counted_twice() {
     for bad in ["", "   court   ", "avec un \u{7} caractère", &long] {
         assert_eq!(l.act("a", feedback(bad), MONDAY), Err(Refusal::BadRequest));
     }
-    for i in 0..5 {
+    for i in 0..FEEDBACK_DAILY {
         l.act("a", feedback(&format!("Mon idée n° {i}")), MONDAY)
             .unwrap();
     }
     // Le même, renvoyé faute de réponse.
     let state = l.act("a", feedback("Mon idée n° 0"), MONDAY).unwrap();
-    assert_eq!(state.feedbacks.unwrap().len(), 5);
+    assert_eq!(state.feedbacks.unwrap().len(), 10);
+    assert_eq!(l.feedbacks(Status::New).list.len(), FEEDBACK_DAILY);
     let more = l.act("a", feedback("Une de trop"), MONDAY);
     assert_eq!(more, Err(Refusal::FeedbackEnough));
     l.act("a", feedback("Une de trop"), MONDAY + DAY).unwrap();
+}
+
+#[test]
+fn the_top_ranks_useful_feedbacks_before_many() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    assert!(l.feedbacks(Status::New).top.is_empty());
+    for id in ["a", "b", "c"] {
+        open(&mut l, id, MONDAY);
+    }
+    // 1 à 3 : a. 4 et 5 : b. 6 : c.
+    for (id, n) in [("a", 3), ("b", 2), ("c", 1)] {
+        for i in 0..n {
+            l.act(id, feedback(&format!("Mon idée n° {i}")), MONDAY)
+                .unwrap();
+        }
+    }
+    l.judge(1, Status::Ignored, MONDAY).unwrap();
+    l.judge(4, Status::Accepted, MONDAY).unwrap();
+    l.judge(6, Status::Done, MONDAY).unwrap();
+    // Le même classement sur chaque onglet.
+    for status in [Status::New, Status::Done] {
+        let top = l.feedbacks(status).top;
+        let seen: Vec<_> = top
+            .iter()
+            .map(|p| (p.id.as_str(), p.sent, p.kept, p.done, p.paid))
+            .collect();
+        assert_eq!(
+            seen,
+            [("c", 1, 1, 1, 150), ("b", 2, 1, 0, 50), ("a", 3, 0, 0, 0)]
+        );
+    }
+    // Qui efface son compte quitte le classement.
+    l.act("c", Action::Erase, MONDAY).unwrap();
+    let top = l.feedbacks(Status::New).top;
+    assert_eq!((top.len(), top[0].id.as_str()), (2, "b"));
+    // Dix personnes au plus.
+    for i in 0..12 {
+        let id = format!("d{i}");
+        open(&mut l, &id, MONDAY);
+        l.act(&id, feedback("Une idée de plus"), MONDAY).unwrap();
+    }
+    assert_eq!(l.feedbacks(Status::New).top.len(), 10);
 }
 
 #[test]

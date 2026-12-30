@@ -595,9 +595,9 @@ function pokerRules() {
       const nets = felt.nets.map(([id, n]) => [t.seats.find((x) => x.identity === id), n]).filter(([seat]) => seat).sort((a, b) => b[1] - a[1]);
       if (nets.length) facts(tr('Depuis son arrivée'), nets.map(([seat, n]) => [seat.name, (n > 0 ? '+' : '−') + amount(Math.abs(n))]));
     } else {
-      const won = s.stake ? [[tr('Pour le vainqueur'), tr`${amount(s.stake * entriesOf(t))} Sparks`], [tr('Mise de chacun'), tr`${amount(s.stake)} Sparks`]] : [[tr('Mise'), tr('Gratuit')]];
+      const won = s.stake ? [...prizesOf(t).map((n, i) => [i ? tr`Pour la place ${i + 1}` : tr('Pour le vainqueur'), tr`${amount(n)} Sparks`]), [tr('Mise de chacun'), tr`${amount(s.stake)} Sparks`]] : [[tr('Mise'), tr('Gratuit')]];
       facts(tr("Ce qu'on gagne"), [...won, [tr('Jetons de départ'), amount(1500)], [tr('Recave'), rebuy ? tr`Jusqu'au niveau ${rebuy}` : tr('Non')], [tr('Temps pour jouer'), `${s.seconds} s`]]);
-      card.append(el('p', 'muted', tr('Le dernier en jeu emporte tout.')));
+      card.append(el('p', 'muted', s.stake && G.winners > 1 ? tr`Les derniers en jeu se partagent le pot : ${splitText(G.winners)}. Il y a toujours moins de gagnants que de joueurs.` : tr('Le dernier en jeu emporte tout.')));
       const level = stageOf(t) === 'Poker' ? Math.min(felt.level, BLINDS.length - 1) : -1;
       facts(tr('Blindes'), [[tr('Elles montent toutes les'), tr`${s.level} min`], ...BLINDS.map(([a, b], i) => [tr`Niveau ${i + 1}`, `${amount(a)} / ${amount(b)}`, i === level])]);
     }

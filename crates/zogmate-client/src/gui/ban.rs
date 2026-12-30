@@ -10,7 +10,7 @@ use zogmate_proto::{BanInfo, ChannelId, ClientId, ClientMsg};
 /// D'où l'on bannit.
 #[derive(Clone)]
 pub enum Target {
-    Server(ClientId),
+    Server(Vec<ClientId>),
     Channel(ChannelId, Person),
 }
 
@@ -72,7 +72,7 @@ impl ServerView {
 impl App {
     pub(crate) fn ban_nick(&self, who: &Target) -> String {
         match who {
-            Target::Server(id) => self.nick_of(*id),
+            Target::Server(ids) => self.crowd_of(ids),
             Target::Channel(_, p) => p.name.clone(),
         }
     }
@@ -82,6 +82,18 @@ impl App {
         let nick = self.ban_nick(who);
         let forever = time.seconds().is_none();
         match who {
+            Target::Server(ids) if ids.len() > 1 => {
+                let names = self.names_of(ids);
+                let hint = if forever {
+                    tf!("{} quittent le serveur et ne peuvent plus revenir.", names)
+                } else {
+                    tf!(
+                        "{} quittent le serveur et ne peuvent pas revenir avant la fin.",
+                        names
+                    )
+                };
+                (tf!("Bannir {} ?", nick), hint)
+            }
             Target::Server(_) => {
                 let hint = if forever {
                     tf!("{} quitte le serveur et ne peut plus revenir.", nick)
@@ -112,25 +124,34 @@ impl App {
     pub(crate) fn send_ban(&self, who: &Target, reason: &str, time: Span) {
         let (reason, seconds) = (reason.to_string(), time.seconds());
         let exact = self.view.as_ref().is_some_and(|v| v.bans_from_channels());
-        self.send(match who.clone() {
-            Target::Server(client) if exact => ClientMsg::BanFor {
-                client,
-                reason,
-                seconds,
-            },
-            // Un serveur plus ancien compte en minutes.
-            Target::Server(client) => ClientMsg::Ban {
-                client,
-                reason,
-                minutes: seconds.map(|s| s.div_ceil(60)),
-            },
-            Target::Channel(channel, person) => ClientMsg::BanFromChannel {
-                channel,
-                person,
-                reason,
-                seconds,
-            },
-        });
+        let ids = match who {
+            Target::Server(ids) => self.still_here(ids),
+            Target::Channel(channel, person) => {
+                return self.send(ClientMsg::BanFromChannel {
+                    channel: *channel,
+                    person: person.clone(),
+                    reason,
+                    seconds,
+                });
+            }
+        };
+        for client in ids {
+            let reason = reason.clone();
+            self.send(if exact {
+                ClientMsg::BanFor {
+                    client,
+                    reason,
+                    seconds,
+                }
+            } else {
+                // Un serveur plus ancien compte en minutes.
+                ClientMsg::Ban {
+                    client,
+                    reason,
+                    minutes: seconds.map(|s| s.div_ceil(60)),
+                }
+            });
+        }
     }
 }
 

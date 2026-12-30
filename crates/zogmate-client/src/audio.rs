@@ -222,6 +222,21 @@ fn takes_turn<T>(line: &mut Vec<T>, phrase: impl Fn(&T) -> Option<bool>) -> bool
     current != Some(true)
 }
 
+/// Ce que je ne veux plus recevoir de quelqu'un.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Blocks {
+    pub pokes: bool,
+    pub whispers: bool,
+    /// Les objets qu'il lance pendant les jeux.
+    pub tosses: bool,
+}
+
+impl Blocks {
+    pub fn any(self) -> bool {
+        self != Self::default()
+    }
+}
+
 /// Réglages partagés entre l'interface et les threads audio.
 pub struct Controls {
     pub muted: AtomicBool,
@@ -252,8 +267,8 @@ pub struct Controls {
     pub whispering: AtomicBool,
     /// Qui me chuchote, et quand pour la dernière fois.
     pub whispers_in: Mutex<HashMap<ClientId, Instant>>,
-    /// De qui je bloque les pokes et les chuchotements.
-    blocked: Mutex<HashMap<ClientId, (bool, bool)>>,
+    /// Ce que je bloque de chacun.
+    blocked: Mutex<HashMap<ClientId, Blocks>>,
     /// Niveau du micro en dBFS (pour l'indicateur des réglages).
     pub input_level_db: AtomicI32,
     /// Volume par utilisateur (1.0 par défaut, 0.0 = muet localement).
@@ -262,6 +277,8 @@ pub struct Controls {
     pub muted_volume: Mutex<HashMap<ClientId, f32>>,
     /// Volume du son de chaque partage d'écran regardé (1.0 par défaut).
     pub share_volume: Mutex<HashMap<ClientId, f32>>,
+    /// Volume à rendre aux partages que j'ai coupés d'un clic.
+    pub muted_share: Mutex<HashMap<ClientId, f32>>,
     /// Partages qu'on entend : les autres se taisent, même regardés.
     pub heard_shares: Mutex<HashSet<ClientId>>,
     /// Partages d'écran dont on reçoit du son en ce moment.
@@ -363,6 +380,7 @@ impl Controls {
             user_volume: Mutex::new(HashMap::new()),
             muted_volume: Mutex::default(),
             share_volume: Mutex::new(HashMap::new()),
+            muted_share: Mutex::default(),
             heard_shares: Mutex::default(),
             share_sound: Mutex::new(HashSet::new()),
             vad_db: AtomicI32::new(vad_db),
@@ -814,11 +832,11 @@ impl Controls {
         }
     }
 
-    /// Bloque les pokes et les chuchotements de quelqu'un.
-    pub fn set_blocked(&self, id: ClientId, pokes: bool, whispers: bool) {
+    /// Retient ce que je bloque de quelqu'un.
+    pub fn set_blocked(&self, id: ClientId, what: Blocks) {
         if let Ok(mut all) = self.blocked.lock() {
-            if pokes || whispers {
-                all.insert(id, (pokes, whispers));
+            if what.any() {
+                all.insert(id, what);
             } else {
                 all.remove(&id);
             }
@@ -850,10 +868,12 @@ impl Controls {
         all
     }
 
-    /// Ses pokes, ses chuchotements : bloqués ou non.
-    pub fn blocked(&self, id: ClientId) -> (bool, bool) {
+    /// Ce que je bloque de cette personne.
+    pub fn blocked(&self, id: ClientId) -> Blocks {
         let all = self.blocked.lock();
-        all.map_or((false, false), |b| b.get(&id).copied().unwrap_or_default())
+        all.map_or(Blocks::default(), |b| {
+            b.get(&id).copied().unwrap_or_default()
+        })
     }
 
     /// Ajoute les sons en cours à une trame de sortie (stéréo).
@@ -903,6 +923,36 @@ impl Controls {
             }
         } else {
             self.set_user_volume(id, self.muted_volume(id).unwrap_or(1.0));
+        }
+    }
+    /// Volume que j'ai choisi pour le partage de cette personne.
+    pub fn share_volume(&self, id: ClientId) -> f32 {
+        let volumes = self.share_volume.lock();
+        volumes.map_or(1.0, |v| v.get(&id).copied().unwrap_or(1.0))
+    }
+    pub fn set_share_volume(&self, id: ClientId, volume: f32) {
+        if let Ok(mut v) = self.share_volume.lock() {
+            v.insert(id, volume);
+        }
+        // Réglé à la main : il n'y a plus rien à rendre.
+        if let Ok(mut m) = self.muted_share.lock() {
+            m.remove(&id);
+        }
+    }
+    /// Volume que ce partage retrouvera, si je l'ai coupé d'un clic.
+    pub fn muted_share(&self, id: ClientId) -> Option<f32> {
+        self.muted_share.lock().ok()?.get(&id).copied()
+    }
+    /// Coupe ce partage pour moi seul, ou lui rend le volume qu'il avait.
+    pub fn toggle_share_mute(&self, id: ClientId) {
+        let now = self.share_volume(id);
+        if now > 0.0 {
+            self.set_share_volume(id, 0.0);
+            if let Ok(mut m) = self.muted_share.lock() {
+                m.insert(id, now);
+            }
+        } else {
+            self.set_share_volume(id, self.muted_share(id).unwrap_or(1.0));
         }
     }
     pub fn voice_volume(&self) -> f32 {
@@ -976,7 +1026,7 @@ impl VoiceRx {
             return;
         };
         self.controls.rx_packets.fetch_add(1, Ordering::Relaxed);
-        if pkt.flags & VOICE_FLAG_WHISPER != 0 && self.controls.blocked(pkt.sender).1 {
+        if pkt.flags & VOICE_FLAG_WHISPER != 0 && self.controls.blocked(pkt.sender).whispers {
             return;
         }
         if pkt.flags & VOICE_FLAG_WHISPER != 0
@@ -2279,6 +2329,25 @@ mod tests {
         let mut frame = hiss();
         level.process(&mut frame, true);
         assert!((rms_db(&frame) + 60.0).abs() < 3.0, "{}", rms_db(&frame));
+    }
+
+    /// Un stream réglé à 25 % puis coupé revient à 25 %, pas à 100 %.
+    #[test]
+    fn a_muted_share_gets_its_volume_back() {
+        let c = Controls::new(TransmitMode::Continuous, -45, 1.0);
+        c.set_share_volume(7, 0.25);
+        c.toggle_share_mute(7);
+        assert_eq!((c.share_volume(7), c.muted_share(7)), (0.0, Some(0.25)));
+        c.toggle_share_mute(7);
+        assert_eq!((c.share_volume(7), c.muted_share(7)), (0.25, None));
+        // Remonté au curseur pendant la coupure : c'est ce réglage qui compte.
+        c.toggle_share_mute(7);
+        c.set_share_volume(7, 0.6);
+        c.toggle_share_mute(7);
+        c.toggle_share_mute(7);
+        assert_eq!(c.share_volume(7), 0.6);
+        // La voix de la même personne n'est pas touchée.
+        assert_eq!((c.user_volume(7), c.muted_volume(7)), (1.0, None));
     }
 
     #[test]

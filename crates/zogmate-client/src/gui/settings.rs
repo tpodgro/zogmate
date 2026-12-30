@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use zogmate_client::audio::TransmitMode;
+use zogmate_client::audio::{Blocks, TransmitMode};
 use zogmate_client::saver::Saver;
 use zogmate_client::sounds::{Notice, Sound};
 use zogmate_server::chimes::{self, Set};
@@ -211,6 +211,8 @@ pub struct Settings {
     pub developer: bool,
     /// Mes spectateurs m'entendent même quand mon micro est coupé.
     pub stream_voice: bool,
+    /// On peut me chuchoter pendant que je partage mon écran.
+    pub share_whispers: bool,
     /// Disposition des partages regardés en même temps.
     pub stage_layout: super::stage::Layout,
     /// Place de la fenêtre des partages : gauche, haut, largeur, hauteur.
@@ -298,6 +300,8 @@ pub struct Settings {
     pub check_updates: bool,
     /// L'installer aussi, sans rien demander.
     pub auto_update: bool,
+    /// Les télécharger lentement, pour laisser la connexion au reste.
+    pub limit_updates: bool,
     /// Version que cet appareil a déjà tenté d'installer tout seul.
     pub update_tried: String,
     /// On a déjà dit que la croix range Zogmate près de l'horloge.
@@ -328,6 +332,8 @@ pub struct Settings {
     /// Volume à rendre à ceux qui ont été coupés d'un clic.
     pub muted_volumes: BTreeMap<String, f32>,
     pub share_volumes: BTreeMap<String, f32>,
+    /// Volume à rendre aux partages qui ont été coupés d'un clic.
+    pub muted_shares: BTreeMap<String, f32>,
     /// Le panneau de droite montre la description du canal, pas les membres.
     /// Onglet du panneau de droite : 0 tchat, 1 membres, 2 infos.
     pub side_tab: u8,
@@ -400,7 +406,7 @@ pub struct Settings {
     pub backed_up: bool,
     /// Dernier rappel de sauvegarder mon compte (secondes Unix).
     pub backup_told: u64,
-    /// Personnes dont je bloque les pokes ou les chuchotements, par identité.
+    /// Personnes dont je bloque quelque chose, par identité.
     pub blocked: BTreeMap<String, Blocked>,
 }
 
@@ -412,6 +418,17 @@ pub struct Blocked {
     pub name: String,
     pub pokes: bool,
     pub whispers: bool,
+    pub tosses: bool,
+}
+
+impl Blocked {
+    pub fn what(&self) -> Blocks {
+        Blocks {
+            pokes: self.pokes,
+            whispers: self.whispers,
+            tosses: self.tosses,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -462,6 +479,7 @@ impl Default for Settings {
             share_to_channel: false,
             developer: false,
             stream_voice: true,
+            share_whispers: true,
             stage_layout: Default::default(),
             stage_rect: None,
             stage_apart: false,
@@ -508,6 +526,7 @@ impl Default for Settings {
             sync_devices: false,
             check_updates: true,
             auto_update: true,
+            limit_updates: false,
             update_tried: String::new(),
             tray_told: false,
             account_updated: 0,
@@ -524,6 +543,7 @@ impl Default for Settings {
             user_volumes: BTreeMap::new(),
             muted_volumes: BTreeMap::new(),
             share_volumes: BTreeMap::new(),
+            muted_shares: BTreeMap::new(),
             side_tab: 0,
             lobby_place: 0,
             lobby_light: 0,
@@ -776,6 +796,7 @@ impl Settings {
         s.user_volumes = d.user_volumes;
         s.muted_volumes = d.muted_volumes;
         s.share_volumes = d.share_volumes;
+        s.muted_shares = d.muted_shares;
         s.stage_layout = d.stage_layout;
         s.stage_rect = d.stage_rect;
         s.stage_apart = d.stage_apart;
@@ -789,6 +810,7 @@ impl Settings {
         s.folded = d.folded;
         s.language = d.language;
         s.saver = d.saver;
+        s.limit_updates = d.limit_updates;
         s.servers.retain(|b| !b.hosted);
         // « Vu pour la dernière fois » change sans cesse : chaque appareil
         // garde le sien.
@@ -836,6 +858,7 @@ impl Settings {
         r.user_volumes = self.user_volumes.clone();
         r.muted_volumes = self.muted_volumes.clone();
         r.share_volumes = self.share_volumes.clone();
+        r.muted_shares = self.muted_shares.clone();
         r.stage_layout = self.stage_layout;
         r.stage_rect = self.stage_rect;
         r.stage_apart = self.stage_apart;
@@ -843,6 +866,7 @@ impl Settings {
         r.media_volume = self.media_volume;
         r.language = self.language.clone();
         r.saver = self.saver;
+        r.limit_updates = self.limit_updates;
         r.sync_devices = self.sync_devices;
         r.account_updated = self.account_updated;
         r.update_tried = self.update_tried.clone();

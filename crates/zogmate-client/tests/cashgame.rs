@@ -220,8 +220,104 @@ fn sparks_follow_the_chips() {
     assert!(balances.contains(&560) && balances.contains(&440));
     changes_the_stakes(&ana, &bob);
     joins_a_paid_tournament(&ana, &bob, &zoe);
+    ana.act(Act::Close);
+    shares_the_pot([&ana, &bob, &zoe]);
     drop(running);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Le pot partagé entre les deux premiers : le serveur dit qui ils sont, et le registre
+/// donne sa part à chacun.
+fn shares_the_pot(players: [&Player; 3]) {
+    let [ana, bob, zoe] = players;
+    let before = players.map(|p| p.ask(Action::Open).state.balance);
+    let stake = 100;
+    let setup = Setup::Poker(PokerSetup {
+        stake,
+        ..Default::default()
+    });
+    ana.act(Act::Open(setup));
+    let old = ana.table("tournoi", |t, _| {
+        let new = t.setup.stake() == stake && t.stage == Stage::Waiting;
+        new.then(|| t.id.clone())
+    });
+    bob.act(Act::Join);
+    ana.table("deux joueurs", |t, _| (t.seats.len() == 2).then_some(()));
+    // Un seul gagnant au départ. En changer après une mise la rend.
+    bob.stake(&old, stake);
+    ana.table("la mise de Bob", |t, _| t.seats[1].paid.then_some(()));
+    bob.act(Act::Winners(3));
+    ana.act(Act::Winners(2));
+    let id = ana.table("deux places payées", |t, _| {
+        (t.id != old).then(|| {
+            assert!(t.seats.iter().all(|s| !s.paid));
+            t.id.clone()
+        })
+    });
+    bob.ask(Action::Unstake { table: old });
+    zoe.act(Act::Join);
+    ana.table("trois joueurs", |t, _| (t.seats.len() == 3).then_some(()));
+    for p in players {
+        let answer = p.ask(Action::StakeShared {
+            table: id.clone(),
+            amount: stake,
+            places: 2,
+        });
+        let ticket = answer.ticket.expect("une preuve");
+        p.act(Act::Ticket {
+            body: ticket.body,
+            signature: ticket.signature,
+        });
+    }
+    ana.table("trois mises", |t, _| {
+        t.seats.iter().all(|s| s.paid).then_some(())
+    });
+    ana.act(Act::Start);
+    ana.ask(Action::Playing {
+        table: id.clone(),
+        players: 3,
+    });
+
+    // Zoé s'en va la première ; les deux autres jouent leur tapis jusqu'au bout.
+    zoe.act(Act::Leave);
+    zoe.ask(Action::Concede { table: id.clone() });
+    let end = Instant::now() + Duration::from_secs(60);
+    let mut orders = [None, None];
+    while orders.iter().any(Option::is_none) {
+        assert!(Instant::now() < end, "partie sans fin");
+        for (i, p) in [ana, bob].iter().enumerate() {
+            while let Ok(ev) = p.s.events.try_recv() {
+                let Event::Server(ServerMsg::Poker(t, _)) = ev else {
+                    continue;
+                };
+                match &t.stage {
+                    Stage::Poker(v) if v.turn == Some(i as u8) => {
+                        let all = Move::Raise(v.raise.1);
+                        p.act(Act::Play(if v.raise.1 > 0 { all } else { Move::Call }));
+                    }
+                    Stage::Over(order) if t.id == id => {
+                        let of = |i: &u8| t.seats[usize::from(*i)].identity.clone();
+                        orders[i] = Some((order.clone(), order.iter().map(of).collect()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (order, names): (Vec<u8>, Vec<String>) = orders[0].clone().unwrap();
+    assert_eq!(orders[0], orders[1]);
+    assert_eq!((order.len(), order[2]), (3, 2));
+    for p in [ana, bob] {
+        p.ask(Action::Ranking {
+            table: id.clone(),
+            order: names[..2].to_vec(),
+        });
+    }
+    let after = players.map(|p| p.ask(Action::Open).state.balance);
+    let won = |seat: u8| after[usize::from(seat)] + stake - before[usize::from(seat)];
+    assert_eq!([won(order[0]), won(order[1]), won(2)], [195, 105, 0]);
+    ana.act(Act::Close);
 }
 
 /// Tant qu'on peut se recaver, quelqu'un entre dans la partie en déposant sa mise.

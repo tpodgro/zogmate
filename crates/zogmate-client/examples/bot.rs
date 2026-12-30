@@ -62,6 +62,7 @@ fn main() {
     let mut channel = 0;
     let mut me = String::new();
     let mut night: Option<Night> = None;
+    let mut winners = 1;
     loop {
         match s.events.recv_timeout(Duration::from_secs(3600)) {
             Ok(Event::Server(ServerMsg::Welcome {
@@ -282,6 +283,7 @@ fn main() {
                     }
                 }
             }
+            Ok(Event::Server(ServerMsg::Winners(n))) => winners = n,
             // Il s'assoit avec les spectateurs.
             Ok(Event::Server(ServerMsg::Table(Some(_)) | ServerMsg::Poker(..)))
                 if flag("--sit") =>
@@ -299,7 +301,7 @@ fn main() {
             {
                 let seats = value("--seats").and_then(|v| v.parse().ok()).unwrap_or(2);
                 if flag("--stake") {
-                    stake(&s, &nick, &t);
+                    stake(&s, &nick, &t, winners);
                 }
                 play(&s, &t, seats, flag("--bold"));
                 if let Stage::Refuge(v) = &t.stage {
@@ -406,14 +408,29 @@ fn ask(nick: &str, action: Action) -> Option<Answer> {
 }
 
 /// Dépose sa mise, puis dit au registre comment la partie se passe.
-fn stake(s: &Session, nick: &str, t: &Table) {
+fn stake(s: &Session, nick: &str, t: &Table, winners: u8) {
     let Some(seat) = t.me.map(usize::from) else {
         return;
     };
     let table = t.id.clone();
     let amount = t.setup.stake();
     let action = match &t.stage {
-        Stage::Waiting if amount > 0 && !t.seats[seat].paid => Action::Stake { table, amount },
+        Stage::Waiting if amount > 0 && !t.seats[seat].paid => match winners {
+            1 => Action::Stake { table, amount },
+            places => Action::StakeShared {
+                table,
+                amount,
+                places,
+            },
+        },
+        Stage::Over(order) if winners > 1 => {
+            let first = order.iter().take(winners.into());
+            let name = |i: &u8| t.seats[usize::from(*i)].identity.clone();
+            Action::Ranking {
+                table,
+                order: first.map(name).collect(),
+            }
+        }
         Stage::Over(order) if order.first() == Some(&(seat as u8)) => Action::Claim { table },
         Stage::Over(_) => Action::Concede { table },
         _ => return,

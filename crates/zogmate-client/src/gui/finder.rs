@@ -87,6 +87,7 @@ pub const SPOTS: &[Spot] = &[
     inside(VOICE, ADVANCED, "Qualité de la voix", "débit kbit bitrate opus"),
     at(SCREEN, "Partager aussi le son", "audio stream"),
     at(SCREEN, "Étirer l'image", "4/3 bandes noires stretched black bars"),
+    at(SCREEN, "Accepter les chuchotements", "stream chuchoter whisper partage"),
     at(SCREEN, "Cacher mon solde de Sparks", "masquer stream points hide balance"),
     inside(SCREEN, QUALITY, "Résolution", "qualité 720p 1080p native quality"),
     inside(SCREEN, QUALITY, "Images par seconde", "fps fluide qualité ips smooth quality"),
@@ -148,6 +149,7 @@ pub const SPOTS: &[Spot] = &[
     at(KEYS, "Donner une touche à quelqu'un", "chuchoter raccourci whisper shortcut"),
     at(UPDATES, "Me prévenir quand une nouvelle version est disponible", "mise à jour update"),
     at(UPDATES, "L'installer automatiquement", "mise à jour update"),
+    at(UPDATES, "Limiter la vitesse de téléchargement", "frein vitesse ping lent mise à jour update speed slow"),
     at(UPDATES, "Installer les mises à jour dès qu'elles arrivent", "automatique update store"),
     at(UPDATES, "Vérifier maintenant", "mise à jour version update"),
 ];

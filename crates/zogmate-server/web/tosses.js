@@ -11,11 +11,19 @@ const THROWS = {
 const TOSS_SOUNDS = { Splat: 'splash', Slip: 'choc', Bounce: 'choc', Pour: 'eau', Boom: 'boum', Gift: 'tendre' };
 // Où il touche, en rayons depuis le milieu de la flamme.
 const TOSS_HITS = { Slip: -0.85, Pour: -1.3 };
-const THROW_EVERY = 3000, TOSS_FLIGHT = 0.7, TOSS_AFTER = 1.9, TOSS_MOST = 16;
+const THROW_EVERY = 15000, TOSS_FLIGHT = 0.7, TOSS_AFTER = 1.9, TOSS_MOST = 16;
 const tosses = { live: [], sent: -THROW_EVERY, canvas: null, running: false };
 
 // --- Choisir l'objet et le joueur -------------------------------------------------------------------
-const mayThrow = (t) => !!t && S.protocol >= 45 && t.me !== null && mayHere(R.REACT) && mayCheer(t) && tossTargets(t).length > 0;
+const mayThrow = (t) => !!t && S.protocol >= 45 && t.me !== null && mayHere(R.REACT) && mayCheer(t) && !pokerLost(t, t.me) && tossTargets(t).length > 0;
+// Cette place a perdu au poker : comme `Table::lost`, dans `games.rs`.
+function pokerLost(t, seat) {
+  if (t.stage.Over) return 'Poker' in t.setup && t.stage.Over[0] !== seat;
+  const hand = t.stage.Poker && t.stage.Poker.hands[seat], f = G.felt;
+  if (!hand || hand.status !== 'Out') return false;
+  return !(f && (f.coming[seat] > 0 || (!inCash() && f.entries[seat] === 0)));
+}
+
 function tossTargets(t) {
   const v = t.stage.Refuge || t.stage.Wolves, gone = v && v.phase !== 'Over' ? v.gone || v.dead : [];
   return t.seats.map((s, i) => i).filter((i) => i !== t.me && t.seats[i].here && !gone.includes(i));
@@ -26,10 +34,18 @@ function throwAt(seat, item) {
   send({ Throw: { seat, item } });
 }
 function tossGrid(pick) {
-  const grid = el('div', 'cheer-grid'), left = THROW_EVERY - (performance.now() - tosses.sent);
-  for (const e of Object.keys(THROWS)) { const one = el('button', '', e); one.type = 'button'; one.disabled = left > 0; one.onclick = () => pick(e); grid.append(one); }
-  if (left > 0) setTimeout(() => { for (const b of grid.children) b.disabled = false; }, left);
-  return grid;
+  const box = el('div'), grid = el('div', 'cheer-grid'), wait = el('div', 'toss-title'), left = () => THROW_EVERY - (performance.now() - tosses.sent);
+  for (const e of Object.keys(THROWS)) { const one = el('button', '', e); one.type = 'button'; one.disabled = left() > 0; one.onclick = () => pick(e); grid.append(one); }
+  box.append(wait, grid);
+  const tick = () => {
+    const ms = left();
+    wait.hidden = ms <= 0;
+    if (ms <= 0) { for (const b of grid.children) b.disabled = false; return; }
+    wait.textContent = tr`Prochain objet dans ${Math.ceil(ms / 1000)} s`;
+    setTimeout(() => { if (box.isConnected) tick(); }, ms % 1000 + 5);
+  };
+  tick();
+  return box;
 }
 // Sous les réactions : un objet, puis sur qui. À deux, la cible est toute trouvée.
 function tossMenu(menu) {
@@ -44,17 +60,24 @@ function tossMenu(menu) {
     menu.style.top = `${Math.max(8, Math.min(menu.offsetTop, innerHeight - menu.offsetHeight - 8))}px`;
   }), who);
 }
-// Au poker, un clic sur la flamme d'un joueur propose les objets.
+// Au poker, un clic sur la flamme d'un joueur propose les objets, un clic droit d'ignorer les siens.
 function aimTosses(canvas) {
-  const under = (ev) => {
-    if (!mayThrow(G.table)) return null;
+  const someone = (t) => t.seats.map((s, i) => i).filter((i) => i !== t.me && !t.seats[i].identity.startsWith('robot:'));
+  const under = (ev, among = mayThrow(G.table) ? tossTargets(G.table) : []) => {
     const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
-    const seat = tossTargets(G.table).find((i) => { const s = cheers.spots.get(i); return s && Math.hypot(s.x - x, s.y - y) < s.r; });
+    const seat = among.find((i) => { const s = cheers.spots.get(i); return s && Math.hypot(s.x - x, s.y - y) < s.r; });
     return seat === undefined ? null : { seat, left: r.left, top: r.top };
   };
   canvas.addEventListener('pointermove', (ev) => {
     const on = under(ev);
     canvas.style.cursor = on ? 'pointer' : ''; canvas.title = on ? tr`Lancer un objet sur ${seatName(on.seat)}` : '';
+  });
+  canvas.addEventListener('contextmenu', (ev) => {
+    const on = G.table && under(ev, someone(G.table));
+    if (!on) return;
+    ev.preventDefault();
+    const { identity, name } = G.table.seats[on.seat];
+    openMenu(ev, (m) => { m.title(name); m.sep(); ignoreItem(m, identity, name); });
   });
   canvas.addEventListener('click', (ev) => {
     const on = under(ev);
@@ -66,10 +89,16 @@ function aimTosses(canvas) {
   });
 }
 
+// La ligne d'un menu qui ignore les objets de quelqu'un, chez moi seulement.
+function ignoreItem(m, identity, name) {
+  const on = blocks({ identity }, 'tosses');
+  m.item(tr('Ignorer ses objets'), () => setBlock(identity, name, { tosses: !on }), { checked: on, icon: 'block' }).title = tr("Pendant les jeux, tu ne verras ni n'entendras plus ce que cette personne lance");
+}
+
 // --- Le vol et le choc ------------------------------------------------------------------------------
 function onThrown({ from, to, item }) {
   const a = G.table && G.table.seats[from], b = G.table && G.table.seats[to];
-  if (!a || !b) return;
+  if (!a || !b || blocks(a, 'tosses')) return;
   if (tosses.live.length >= TOSS_MOST) tosses.live.shift();
   tosses.live.push({ from: a.identity, to: b.identity, item, crash: THROWS[item] || ['Bounce'], at: performance.now(), landed: false });
   gameEffect('lance');

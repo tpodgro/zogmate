@@ -348,6 +348,28 @@ fn file_size_limit() {
     assert!(err.contains("trop volumineux"), "{err}");
 }
 
+/// Un foyer IPv6 a des milliards d'adresses : elles comptent pour une.
+#[test]
+fn a_household_shares_its_limits() {
+    let srv = server("foyer", |cfg| cfg.max_file_mb = 1);
+    let ip = |text: &str| text.parse::<std::net::IpAddr>().unwrap();
+    for n in 1..=3 {
+        srv.server
+            .note_password(ip(&format!("2001:db8:0:1::{n}")), false);
+    }
+    assert!(srv.server.password_gate(ip("2001:db8:0:1::99")).is_err());
+    assert!(srv.server.password_gate(ip("2001:db8:0:2::1")).is_ok());
+
+    let alice = join(&srv, "Alice");
+    let mb = 1024 * 1024;
+    for _ in 0..50 {
+        srv.server.begin_upload(alice.me, mb).unwrap();
+        srv.server.end_upload(alice.me);
+    }
+    let refused = srv.server.begin_upload(alice.me, mb).unwrap_err();
+    assert!(refused.contains("reviens demain"), "{refused}");
+}
+
 #[test]
 fn roles_kick_ban() {
     let srv = server("roles", |_| {});
@@ -1342,6 +1364,13 @@ fn deleting_messages() {
     become_admin(&srv, &alice);
     alice.s.msg(ClientMsg::DeleteMessage { id: his });
     assert_eq!(deleted(&bob, "modération"), his);
+
+    // Qui ne voit pas un message privé n'y touche pas, même administrateur.
+    let dan = join(&srv, "Dan");
+    let private = say_in(&bob, ChatTarget::Client(dan.me), "entre nous");
+    alice.s.msg(ClientMsg::DeleteMessage { id: private });
+    assert!(refusal(&alice).contains("tes propres messages"));
+    drop(dan);
 
     // Un message supprimé disparaît aussi de l'historique.
     drop(bob);
@@ -4537,7 +4566,9 @@ fn hidden_channels_and_the_people_inside() {
         muted: true,
         deafened: false,
     });
-    say_in(&bob, ChatTarget::Channel(den), "ici Cachette");
+    let inside = say_in(&bob, ChatTarget::Channel(den), "ici Cachette");
+    mia.s.msg(ClientMsg::DeleteMessage { id: inside });
+    assert!(refusal(&mia).contains("tes propres messages"));
     hear(&alice, "du nouveau", |m| match m {
         ServerMsg::Activity { channel } => {
             assert_eq!(channel, den);
@@ -4911,6 +4942,69 @@ fn whispers_reach_a_hidden_channel_unless_it_refuses() {
     };
     assert_eq!(list("Bob"), 1);
     assert_eq!(list("Carol"), 0, "elle ne sait rien du canal");
+}
+
+/// Pendant son partage, chacun choisit si on peut lui chuchoter : oui au départ.
+#[test]
+fn a_sharer_may_refuse_whispers() {
+    let srv = server("chuchote-stream", |_| {});
+    let alice = join(&srv, "Alice");
+    let mut bob = join(&srv, "Bob");
+    alice.s.controls.muted.store(true, Ordering::Relaxed);
+    let home = alice.channel;
+    move_to(&mut bob, home + 1);
+    let refusing = |what: &str, wanted: &[ClientId]| {
+        hear(&bob, what, |m| match m {
+            ServerMsg::ShareNoWhispers(l) => (l == wanted).then_some(()),
+            _ => None,
+        });
+    };
+    let press = |id| {
+        session::whisper(&bob.s.controls, &bob.s.sender(), Some(id));
+        bob.s.controls.whisper.want(id);
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    let heard = || received_during(&alice, 400) > 5;
+    let share = || {
+        alice.s.send(Command::StartShare(ShareOptions {
+            source: Source::Pattern,
+            fps: 10,
+            ..Default::default()
+        }))
+    };
+
+    share();
+    hear(&bob, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == alice.me && c.sharing => Some(()),
+        _ => None,
+    });
+    press(alice.me);
+    assert!(heard(), "accepté au départ");
+
+    // Refusé au milieu d'un chuchotement, puis de nouveau accepté.
+    alice.s.msg(ClientMsg::ShareWhispers(false));
+    refusing("refus", &[alice.me]);
+    assert_eq!(received_during(&alice, 400), 0, "elle refuse");
+    press(audio::NOBODY);
+    press(alice.me);
+    assert!(!bob.s.controls.whispering.load(Ordering::Relaxed));
+    alice.s.msg(ClientMsg::ShareWhispers(true));
+    refusing("accord", &[]);
+    press(audio::NOBODY);
+    press(alice.me);
+    assert!(heard(), "elle accepte");
+
+    // Le refus ne vaut que le temps du partage, et tient pour le suivant.
+    alice.s.msg(ClientMsg::ShareWhispers(false));
+    refusing("nouveau refus", &[alice.me]);
+    alice.s.send(Command::StopShare);
+    refusing("fin du partage", &[]);
+    press(audio::NOBODY);
+    press(alice.me);
+    assert!(heard(), "plus de partage");
+    share();
+    refusing("partage suivant", &[alice.me]);
+    assert_eq!(received_during(&alice, 400), 0, "toujours refusé");
 }
 
 /// Chaque droit retiré à un rôle est refusé par le serveur, pas seulement
@@ -6661,6 +6755,56 @@ fn players_throw_things_at_each_other() {
     std::thread::sleep(Duration::from_millis(games::THROW_EVERY));
     throw(&bob, 0, "🍅");
     assert_eq!(thrown(&zoe), (1, 0, "🍅".to_string()));
+}
+
+/// Au poker, qui a perdu ne lance plus rien ; le gagnant, si.
+#[test]
+fn a_beaten_player_throws_nothing() {
+    let srv = server("battu", |_| {});
+    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&ana, Act::Start);
+    let players = [&ana, &bob];
+    let end = Instant::now() + Duration::from_secs(90);
+    let mut loser = None;
+    while loser.is_none() {
+        assert!(Instant::now() < end, "personne n'a perdu");
+        for (i, c) in players.into_iter().enumerate() {
+            while let Ok(ev) = c.s.events.try_recv() {
+                let Event::Server(ServerMsg::Poker(t, f)) = ev else {
+                    continue;
+                };
+                loser = loser.or((0..2).find(|seat| t.lost(&f, *seat)));
+                let Stage::Poker(p) = &t.stage else { continue };
+                if p.turn == Some(i as u8) {
+                    let all = Move::Raise(p.raise.1);
+                    play(c, Act::Play(if p.raise.1 > 0 { all } else { Move::Call }));
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let loser = loser.unwrap();
+    let throw = |from: usize| {
+        let (seat, item) = (1 - from as u8, "🍅".to_string());
+        players[from].s.msg(ClientMsg::Throw { seat, item });
+    };
+    throw(loser);
+    wait(&players[loser].s, "refus", |ev| match ev {
+        Event::Server(ServerMsg::Error { message }) => {
+            message.contains("tu as perdu").then_some(())
+        }
+        _ => None,
+    });
+    throw(1 - loser);
+    let from = wait(&players[loser].s, "objet", |ev| match ev {
+        Event::Server(ServerMsg::Thrown { from, .. }) => Some(from),
+        _ => None,
+    });
+    assert_eq!(usize::from(from), 1 - loser);
 }
 
 /// La table de poker, avec ce qu'elle a en plus des autres jeux.

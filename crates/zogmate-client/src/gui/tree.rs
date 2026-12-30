@@ -5,7 +5,7 @@ use super::lobby::Lobby;
 use super::look::Stir;
 use super::theme::{self, pal};
 use super::twitch;
-use super::{Action, DragUser, ServerView, can_move, chat, emoji, icons, profile, user_menu};
+use super::{Action, DragUser, ServerView, can_move, chat, emoji, icons, pick, profile, user_menu};
 use super::{blaze, motion, pace};
 use eframe::egui::{self, Color32, FontFamily, FontId};
 use std::collections::{BTreeSet, HashSet};
@@ -140,9 +140,13 @@ impl<'a> Tree<'a> {
             || v.listening.values().any(|l| *l == ch)
     }
 
-    /// Peut-on déposer cette personne dans ce canal ?
-    fn accepts(&self, user: ClientId, ch: ChannelId) -> bool {
-        !self.v.text_only(ch) && self.v.clients.get(&user).is_some_and(|c| c.channel != ch)
+    /// Qui irait dans ce canal si on y déposait cette personne : elle, et avec
+    /// elle le groupe choisi dont elle fait partie.
+    fn accepts(&self, user: ClientId, ch: ChannelId) -> Vec<ClientId> {
+        if self.v.text_only(ch) {
+            return Vec::new();
+        }
+        self.v.elsewhere(&self.v.carried(user), ch)
     }
 
     /// Les canaux et leurs occupants, puis les partages venus de canaux que je ne
@@ -245,7 +249,8 @@ impl<'a> Tree<'a> {
         if !over {
             return;
         }
-        if !self.accepts(user.0, ch.id) {
+        let going = self.accepts(user.0, ch.id);
+        if going.is_empty() {
             if self.v.text_only(ch.id) {
                 ctx.set_cursor_icon(egui::CursorIcon::NotAllowed);
             }
@@ -264,11 +269,7 @@ impl<'a> Tree<'a> {
         );
         if ctx.input(|i| i.pointer.any_released()) {
             egui::DragAndDrop::clear_payload(ctx);
-            actions.push(if user.0 == self.v.me {
-                Action::Join(ch.id)
-            } else {
-                Action::Move(user.0, ch.id)
-            });
+            actions.push(Action::Move(going, ch.id));
         }
     }
 
@@ -759,7 +760,8 @@ impl<'a> Tree<'a> {
         if movable {
             r.dnd_set_drag_payload(DragUser(c.id));
         }
-        let carried = egui::DragAndDrop::payload::<DragUser>(ui.ctx()).is_some_and(|d| d.0 == c.id);
+        let carried = egui::DragAndDrop::payload::<DragUser>(ui.ctx())
+            .is_some_and(|d| d.0 == c.id || v.grouped(d.0) && v.carried(d.0).contains(&c.id));
         let dragging = egui::DragAndDrop::has_any_payload(ui.ctx());
         let shown = came.map_or(1.0, |k| ((k - 0.25) / 0.5).clamp(0.0, 1.0));
         let fade = if carried { 0.35 } else { shown };
@@ -771,6 +773,13 @@ impl<'a> Tree<'a> {
         }
         let y = row.center().y;
         let center = egui::pos2(row.left() + 18.0, y);
+        let picked = v.picked.contains(&c.id);
+        if picked {
+            let fill = theme::mix(p.panel, p.accent, 0.18).gamma_multiply(fade);
+            let line = egui::Stroke::new(1.5_f32, p.accent.gamma_multiply(fade));
+            let inside = egui::StrokeKind::Inside;
+            ui.painter().rect(row, 12.0, fill, line, inside);
+        }
         // Un chuchotement en cours : la ligne des deux personnes se teinte.
         let aside = self.aside.contains(&c.id);
         if aside {
@@ -802,6 +811,9 @@ impl<'a> Tree<'a> {
         }
         if carried {
             painter.circle_filled(center, 13.0, p.panel.gamma_multiply(0.65));
+        }
+        if picked {
+            pick::badge(painter, center + egui::vec2(9.0, -8.0), 6.5);
         }
         // États à droite : micro et son d'abord, toujours à la même place.
         let mut right = row.right() - 9.0;
@@ -969,6 +981,10 @@ impl<'a> Tree<'a> {
         } else {
             tr("Clic : profil. Double-clic : message privé")
         });
+        if !bot {
+            tip.push('\n');
+            tip.push_str(tr("Maj + clic : en sélectionner plusieurs"));
+        }
         // Sur « ÉCRAN », la liste de ceux qui regardent ; ailleurs, la personne.
         let on_live = live.is_some_and(|w| ui.rect_contains_pointer(w));
         let watched = v.public(c.id).is_some_and(|a| !a.is_empty());
@@ -984,6 +1000,9 @@ impl<'a> Tree<'a> {
             .is_some_and(|at| at.elapsed() < chat::DOUBLE_CLICK)
             && r.clicked()
         {
+            return;
+        }
+        if pick::clicked(&r, v, c, actions) {
             return;
         }
         let card = || {
@@ -1007,7 +1026,7 @@ impl<'a> Tree<'a> {
             actions.push(Action::WatchTwitch(c.id));
             return;
         }
-        if is_me {
+        if is_me && !v.grouped(c.id) {
             if r.clicked() {
                 actions.push(card());
             }
@@ -1021,7 +1040,7 @@ impl<'a> Tree<'a> {
         }
         if r.clicked() && on(live) && can_watch {
             actions.push(Action::Watch(c.id));
-        } else if r.double_clicked() {
+        } else if r.double_clicked() && !is_me {
             actions.push(Action::OpenDm(c.id));
         } else if r.clicked() {
             actions.push(card());
@@ -1198,13 +1217,15 @@ pub fn user_ghost(ctx: &egui::Context, v: &ServerView) {
     if let Some(d) = egui::DragAndDrop::payload::<DragUser>(ctx)
         && let Some(c) = v.clients.get(&d.0)
     {
-        let hint = if c.id == v.me {
+        let group = v.carried(c.id);
+        let names = v.crowd(&group);
+        let hint = if c.id == v.me && group.len() == 1 {
             tr("Dépose-toi sur un canal")
         } else {
             tr("Dépose sur un canal")
         };
         let face = v.face(&c.identity);
-        ghost(ctx, "drag_user", None, face, &c.nickname, hint);
+        ghost(ctx, "drag_user", None, face, &names, hint);
     }
 }
 

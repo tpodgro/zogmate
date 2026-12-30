@@ -378,6 +378,17 @@ impl App {
         self.send(ClientMsg::ShareVoices(on));
     }
 
+    /// Dit au serveur si on peut me chuchoter pendant mes partages, dès que ce
+    /// choix change, d'où qu'il vienne.
+    pub(super) fn share_whispers_tick(&mut self) {
+        let on = self.settings.share_whispers;
+        let Some(v) = self.view.as_mut() else { return };
+        if v.share_no_whispers.is_some() && v.whispers_told != on {
+            v.whispers_told = on;
+            self.send(ClientMsg::ShareWhispers(on));
+        }
+    }
+
     pub(super) fn can_voice_share(&self) -> bool {
         self.view.as_ref().is_some_and(|v| v.voiced.is_some())
     }
@@ -2171,13 +2182,7 @@ impl App {
             .share_sound
             .lock()
             .is_ok_and(|s| s.contains(&id));
-        let volume = self
-            .controls
-            .share_volume
-            .lock()
-            .ok()
-            .and_then(|m| m.get(&id).copied())
-            .unwrap_or(1.0);
+        let volume = self.controls.share_volume(id);
 
         let audience = self
             .view
@@ -2187,6 +2192,7 @@ impl App {
             .map_or(0, |a| a.len());
 
         let mut new_volume = None;
+        let mut sound_clicked = false;
         // Le nom en haut à gauche, qui regarde en haut à droite.
         let plate = |right: bool, icon: &str, tint: Color32, text: &str, room: f32| {
             let mut job = icons::text_sized(icon, text, 15.0, Some(tint));
@@ -2399,20 +2405,19 @@ impl App {
                     },
                 )
             {
-                new_volume = Some(match (muted, hushed && volume > 0.0) {
-                    (_, true) => volume,
-                    (true, _) => 1.0,
-                    (false, _) => 0.0,
-                });
+                sound_clicked = true;
             }
         }
-        if let Some(vol) = new_volume {
+        if new_volume.is_some() || sound_clicked {
             // On règle le son de celui qu'on veut entendre.
             if hushed {
                 act = TileAct::Choose;
             }
-            if let Ok(mut m) = self.controls.share_volume.lock() {
-                m.insert(id, vol);
+            if let Some(vol) = new_volume {
+                self.controls.set_share_volume(id, vol);
+            } else if !hushed || volume <= 0.0 {
+                // Un stream tu par le multiplex garde son volume : le choisir suffit.
+                self.controls.toggle_share_mute(id);
             }
             let identity = self
                 .view
@@ -2420,7 +2425,9 @@ impl App {
                 .and_then(|v| v.clients.get(&id))
                 .map(|c| c.identity.clone())
                 .unwrap_or_default();
-            self.remember_volume(&identity, vol, true);
+            let vol = self.controls.share_volume(id);
+            let before = self.controls.muted_share(id);
+            self.remember_volume(&identity, vol, before, true);
         }
 
         if matches!(act, TileAct::None) {

@@ -219,6 +219,21 @@ pub async fn resolve(server: &str) -> Result<(String, SocketAddr)> {
     Ok((with_port, addr))
 }
 
+/// Écrit un fichier que seul ce compte de l'ordinateur peut lire. Sous Windows, le
+/// dossier de l'application n'est déjà ouvert qu'à son propriétaire.
+pub fn write_secret(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    // Le fichier existait peut-être déjà, ouvert à tous.
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    file.write_all(data)
+}
+
 /// Identité de l'utilisateur : un certificat auto-signé créé au premier
 /// lancement. Son empreinte identifie l'utilisateur auprès des serveurs
 /// (rôles, bannissements) sans compte ni mot de passe.
@@ -229,6 +244,11 @@ pub fn load_or_create_identity(
     let cert_path = dir.join("identity-cert.der");
     let key_path = dir.join("identity-key.der");
     if let (Ok(cert), Ok(key)) = (std::fs::read(&cert_path), std::fs::read(&key_path)) {
+        #[cfg(unix)]
+        {
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o600);
+            let _ = std::fs::set_permissions(&key_path, mode);
+        }
         return Ok((
             CertificateDer::from(cert),
             PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
@@ -238,7 +258,7 @@ pub fn load_or_create_identity(
     let cert = ck.cert.der().to_vec();
     let key = ck.signing_key.serialize_der();
     std::fs::write(&cert_path, &cert)?;
-    std::fs::write(&key_path, &key)?;
+    write_secret(&key_path, &key)?;
     Ok((
         CertificateDer::from(cert),
         PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
