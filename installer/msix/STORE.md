@@ -139,7 +139,7 @@ nouvelle note, réponds comme ci-dessus.
 **What's new in this version**
 
 > TATTOOS, MAKE-UP AND SUITS: more than 70 new items for your flame, and the Ruby is now a real cut gem. Wear two items at once, such as a tool in each hand. Click your flame to turn it around.
-> UNDER THE SEA: an eleventh lobby, under a glass dome, with fish, a turtle and a whale.
+> UNDER THE SEA: an eleventh lobby, under a glass dome facing Atlantis, with fish, sharks and a whale.
 > NOTIFICATION SOUNDS: six styles, for everything or one by one.
 > POKER: join a tournament while rebuys are open, pick your move in advance, get an alert when ten seconds are left, and watch from the stands.
 > SLOW CONNECTIONS: Zogmate sends much less data when it starts and updates. The new Saver page in Settings lightens the network, the processor or the memory.
@@ -214,7 +214,7 @@ voice server, team chat
 **Nouveautés de cette version**
 
 > TATOUAGES, MAQUILLAGE ET COSTUMES : plus de 70 nouveaux objets pour ta flamme, et le Rubis devient une vraie pierre taillée. Porte deux objets à la fois, comme un outil dans chaque main. Clique sur ta flamme pour la retourner.
-> SOUS L'OCÉAN : un onzième lieu, sous un dôme de verre, avec des poissons, une tortue et une baleine.
+> SOUS L'OCÉAN : un onzième lieu, sous une coupole de verre face à l'Atlantide, avec des poissons, des requins et une baleine.
 > SONS DE NOTIFICATION : six styles, pour tout ou un par un.
 > POKER : rejoins un tournoi tant que la recave est ouverte, choisis ton coup d'avance, sois prévenu quand il reste dix secondes, et regarde depuis les gradins.
 > CONNEXIONS LENTES : Zogmate envoie beaucoup moins de données au lancement et pendant les mises à jour. La nouvelle page Économie des réglages allège le réseau, le processeur ou la mémoire.
