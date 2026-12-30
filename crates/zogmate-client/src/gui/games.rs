@@ -5,6 +5,7 @@ use super::alerts::{Alert, Go};
 use super::flame::{Form, Mood};
 use super::form::{self, Btn};
 use super::i18n::tr;
+use super::premove::{Outcome, Premove};
 use super::theme::{self, pal};
 use super::{
     App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, pace,
@@ -78,6 +79,10 @@ pub struct Play {
     pub(super) turn: Option<(u8, u8, bool)>,
     /// Relance préparée, et le tour auquel elle appartient.
     pub(super) raise: ((u32, usize, u32, u32), u32),
+    /// Mon coup de poker choisi d'avance. À confirmer : je voulais me coucher, mais
+    /// parole est gratuite.
+    pub(super) premove: Option<Premove>,
+    pub(super) confirm: bool,
     /// Mots ajoutés, pendant qu'ils s'écrivent.
     words: Option<String>,
     /// Durée d'un tour, pendant qu'elle s'écrit.
@@ -98,6 +103,9 @@ pub struct Play {
     pub(super) caving: bool,
     pub(super) rules: bool,
     pub(super) history: bool,
+    /// Le dernier coup que l'historique a mis sous les yeux, et les images pendant
+    /// lesquelles il descend encore tout en bas.
+    pub(super) followed: (Option<u32>, u8),
     /// La dernière seconde qu'on a entendue passer.
     ticked: u32,
     pub(super) log: hands::Log,
@@ -662,6 +670,7 @@ impl App {
             play.sheet.clear();
             play.turn = None;
             play.log = Default::default();
+            (play.premove, play.confirm) = (None, false);
             play.cave = None;
             (play.rules, play.caving) = (false, false);
             play.night = refuge::Night::default();
@@ -691,6 +700,8 @@ impl App {
         }
         // Ce qui m'appelle : une notification, ou le bruitage du jeu à sa place.
         let mut call = None;
+        // Le coup choisi d'avance, à jouer maintenant.
+        let mut chosen = None;
         match (&table.stage, before.as_ref().map(|b| &b.stage)) {
             (Stage::Draw(now), then) => {
                 let phase = match then {
@@ -728,6 +739,28 @@ impl App {
                     call = Some(Sound::GameTurn);
                     let text = tf!("{} : à toi de jouer", name(kind));
                     news = Some((Sound::GameTurn, text));
+                }
+                let at = me.filter(|m| now.hands.get(*m).is_some());
+                if at.is_none() || now.turn != table.me {
+                    play.confirm = false;
+                    (play.premove).take_if(|w| at.is_none_or(|m| !w.stands(now, m)));
+                } else if let Some(m) = at
+                    && !play.halt.on()
+                    && let Some(wish) = play.premove.take()
+                {
+                    match wish.settle(now, m) {
+                        // Rien à me demander : ça ne sonne pas.
+                        Outcome::Play(does) => {
+                            chosen = Some(does);
+                            (call, news) = (None, None);
+                        }
+                        Outcome::Confirm => {
+                            play.confirm = true;
+                            let text = tr("Poker : parole est gratuite, te coucher quand même ?");
+                            news = Some((Sound::GameTurn, text.to_string()));
+                        }
+                        Outcome::Lapsed => {}
+                    }
                 }
             }
             (Stage::Refuge(now), then) => {
@@ -780,9 +813,13 @@ impl App {
             _ => {}
         }
         let same = before.as_ref().filter(|b| b.id == table.id);
-        let cues = same.map_or(vec![], |b| {
+        let mut cues = same.map_or(vec![], |b| {
             cues::heard((b, &then), (&table, &self.play.felt))
         });
+        if let Some(does) = chosen {
+            cues.retain(|c| *c != "a_toi");
+            self.act(Act::Play(does));
+        }
         // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
         let (turn, draw) = match &table.stage {
             Stage::Poker(p) => (p.turn.is_some() && p.turn == table.me, false),

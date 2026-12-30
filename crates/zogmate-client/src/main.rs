@@ -128,6 +128,8 @@ mod poker;
 mod portrait;
 #[path = "gui/prefs.rs"]
 mod prefs;
+#[path = "gui/premove.rs"]
+mod premove;
 #[path = "gui/profile.rs"]
 mod profile;
 #[path = "gui/ptt.rs"]

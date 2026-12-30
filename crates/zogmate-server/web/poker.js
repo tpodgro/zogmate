@@ -116,15 +116,27 @@ function paintTag(g, w, x, y, text, size, fill, ink, pad = size, [low, top] = [0
   pill(g, cx - half, y - high / 2, half * 2, high, fill);
   g.fillStyle = ink; g.textAlign = 'center'; g.fillText(text, cx, y + size * 0.06); g.textAlign = 'left';
 }
-function paintBet(g, w, view, at, n, big) {
+// Où se posent les cinq cartes de la table.
+function tableauBox(view) {
+  const [cw, gap, y] = view.room.tableau, wide = cw * 2.5 + gap * 2, high = cw * CARD_HIGH, sin = Math.sin(TILT), cos = Math.cos(TILT);
+  return [...view.at([-wide, y + high * cos / 2, FELT + high * sin]), ...view.at([wide, y - high * cos / 2, FELT])];
+}
+// `board` : des cartes sont posées. Rend de quoi écrire la somme, par-dessus tous les jetons.
+function paintBet(g, w, view, at, n, big, board = false) {
   const unit = view.unit([0, 0, FELT]), k = big ? 1.15 : 1, r = clamp(unit * 0.19, 6.5, 17) * k, size = clamp(unit * 0.2, 11.5, 17) * k;
-  const tag = (x, y) => paintTag(g, w, x, y, amount(n), size, 'rgb(23 16 18 / .82)', '#fff');
-  if (!big) { paintStacks(g, at, r, n); return tag(at[0], at[1] + r * 0.75 + size * 0.75); }
+  const tag = (x, y) => () => paintTag(g, w, x, y, amount(n), size, 'rgb(23 16 18 / .82)', '#fff');
+  if (!big) {
+    paintStacks(g, at, r, n);
+    // Dessous, il cacherait une carte de la table : au-dessus des jetons.
+    g.font = bold(size);
+    const under = at[1] + r * 0.75 + size * 0.75, half = (g.measureText(amount(n)).width + size) / 2, [x0, y0, x1, y1] = tableauBox(view), hides = board && at[0] + half > x0 && at[0] - half < x1 && under + size * 0.78 > y0 && under - size * 0.78 < y1;
+    return tag(at[0], hides ? at[1] - r * (0.8 + 0.245 * 4) - size * 0.8 : under);
+  }
   // Le pot écrit sa somme à côté : dessous, il y a les cartes.
   g.font = bold(size);
   const chips = chipPiles(n).length * r * 1.04, half = (g.measureText(amount(n)).width + size) / 2;
   paintStacks(g, [at[0] - half - 2, at[1]], r, n);
-  tag(at[0] + chips + 2, at[1] - r * 0.2);
+  return tag(at[0] + chips + 2, at[1] - r * 0.2);
 }
 function paintCountdown(g, [x, y], r, k) {
   g.lineWidth = 5;
@@ -239,7 +251,8 @@ function paintTable(g, W, H, ratio, room, stamp) {
     const k = parlorSeen(`${v.number} tableau ${n}`, 0.38, stamp), best = v.over && v.best.includes(c);
     laidCard(g, view, flight(deck, [(n - 2) * (cw + gap), line, FELT + (best ? 0.16 : 0)], k), cw, (1 - k) * 0.9, TILT, c, best);
   });
-  if (v.pot > 0 && !v.over) paintBet(g, W, view, pot, v.pot, true);
+  const sums = [];
+  if (v.pot > 0 && !v.over) sums.push(paintBet(g, W, view, pot, v.pot, true));
   // Les mises glissent du joueur vers le tapis, ou du pot vers le gagnant.
   for (const [i, n] of [...chairs.map((c) => [c.seat, c.place]), ...(self ? [[me, 0]] : [])]) {
     const h = v.hands[i], place = room.places[n], spot = view.felt(place.mise);
@@ -247,8 +260,9 @@ function paintTable(g, W, H, ratio, room, stamp) {
     const won = h.won > 0, sum = won ? h.won : v.over ? 0 : h.bet; if (!sum) continue;
     const from = won ? pot : view.felt(place.cartes), to = won ? view.felt(place.cartes) : spot, k = parlorSeen(`${v.number} jetons ${v.board.length} ${i} ${won ? 'gain' : sum}`, won ? 0.9 : 0.34, stamp);
     // Le gain rejoint son joueur, puis laisse voir les cartes.
-    if (!won || k < 0.99) paintBet(g, W, view, to.map((s, j) => mixed(from[j], s, k)), sum, won);
+    if (!won || k < 0.99) sums.push(paintBet(g, W, view, to.map((s, j) => mixed(from[j], s, k)), sum, won, v.board.length > 0));
   }
+  for (const write of sums) write();
   const tags = chairs.map((c) => paintPlate(g, W, c, v, tall));
   for (const tag of tags) tag();
   if (self) paintMine(g, W, H, view, foot, self, { mine, mw, high }, flame, stamp);
@@ -325,10 +339,59 @@ function renderPoker() {
   renderHands();
   tickGame();
 }
+// --- Le coup choisi d'avance -------------------------------------------------------------------------
+// Il part tout seul quand mon tour arrive, s'il vaut encore. Mêmes règles que `premove.rs`.
+// `Follow` : parole, ou suivre ce qui est demandé maintenant ; `Any` : suivre toute mise.
+const EARLY = 300; // au début de mon tour, un clic visait encore un choix d'avance
+// Ce qu'il me faudrait ajouter pour suivre, même hors de mon tour.
+function owedBy(v, me) {
+  if (v.turn === me) return v.call;
+  // Une grosse blinde à tapis peut valoir moins que ce qu'il faut suivre.
+  const h = v.hands[me], most = Math.max(v.board.length ? 0 : v.blinds[1], ...v.hands.map((o) => o.bet));
+  return Math.min(h.chips, Math.max(0, most - h.bet));
+}
+function preOffers(v, me) {
+  const h = v.hands[me];
+  if (v.turn === null || v.turn === me || v.over || h.away || h.status !== 'Playing') return [];
+  const owed = owedBy(v, me);
+  // J'ai déjà joué : mon tour ne revient que si quelqu'un relance.
+  if (h.last && !owed) return ['Fold', 'Any'];
+  const rival = v.hands.some((o, i) => i !== me && o.status === 'Playing');
+  return ['Fold', 'Follow', 'Any', ...(rival && h.chips > owed ? ['Raise'] : [])];
+}
+const makePre = (wish, v, me) => ({ wish, number: v.number, street: v.board.length, owed: owedBy(v, me) });
+// Une carte de plus l'annule, et une mise de plus aussi, sauf pour qui se couche ou suit tout.
+function preStands(pre, v, me) {
+  const h = v.hands[me];
+  return pre.number === v.number && pre.street === v.board.length && !v.over && !h.away && h.status === 'Playing' && (pre.wish === 'Fold' || pre.wish === 'Any' || owedBy(v, me) === pre.owed);
+}
+// Mon tour est là : le coup à jouer, `Confirm`, ou rien si le choix ne vaut plus.
+function settlePre(pre, v, me) {
+  if (!preStands(pre, v, me)) return null;
+  if (pre.wish === 'Fold') return v.call ? 'Fold' : 'Confirm';
+  if (pre.wish === 'Raise') return v.raise[1] ? { Raise: v.raise[0] } : null;
+  return v.call ? 'Call' : 'Check';
+}
+function renderPre(box, v, me, offers) {
+  const h = v.hands[me], owed = owedBy(v, me), row = el('div', 'pk-pre');
+  const labels = {
+    Fold: tr('Se coucher'), Any: tr('Suivre toute mise'), Raise: v.hands.some((o) => o.bet) ? tr('Relance min') : tr('Mise min'),
+    Follow: !owed ? tr('Parole') : owed >= h.chips ? tr`Suivre à tapis : ${amount(owed)}` : tr`Suivre ${amount(owed)}`,
+  };
+  for (const wish of offers) {
+    const on = !!G.pre && G.pre.wish === wish, b = el('button', on ? 'on' : '', labels[wish]);
+    b.type = 'button'; b.dataset.wish = wish; b.setAttribute('role', 'checkbox'); b.setAttribute('aria-checked', on);
+    // Le même une seconde fois : je change d'avis.
+    b.onclick = () => { G.pre = on ? null : makePre(wish, v, me); renderPoker(); const again = document.querySelector(`.pk-pre [data-wish="${wish}"]`); if (again) again.focus(); };
+    row.append(b);
+  }
+  box.append(row);
+}
 function renderMoves(v, me, narrow) {
   const box = G.nodes.body.querySelector('.pk-moves'), h = me === null ? null : v.hands[me], mine = me !== null && v.turn === me;
   const enters = me === null && !G.far && !!G.felt && G.felt.rebuy === 'Open';
-  const [min, max] = v.raise, key = mine && !h.away ? `${v.number} ${v.board.length} ${v.call} ${min} ${narrow}` : '';
+  const [min, max] = v.raise, offers = me === null || (G.felt && G.felt.leaving) ? [] : preOffers(v, me);
+  const key = mine && !h.away ? `${v.number} ${v.board.length} ${v.call} ${min} ${narrow} ${G.confirm}` : offers.length ? `avance ${v.number} ${offers} ${owedBy(v, me)} ${v.hands.some((o) => o.bet)} ${G.pre && G.pre.wish} ${narrow}` : '';
   if (key && G.raise.key === key && box.childElementCount) return;
   if (!key || G.raise.key !== key) G.raise = { key, to: min };
   box.textContent = ''; box.className = 'pk-moves' + (narrow ? ' narrow' : ''); box.hidden = me === null && !enters;
@@ -340,7 +403,7 @@ function renderMoves(v, me, narrow) {
     return;
   }
   const note = (text) => box.append(el('p', '', text));
-  const button = (row, label, cls, what) => { const b = el('button', cls, label); b.type = 'button'; if (what) b.onclick = () => act({ Play: typeof what === 'function' ? what() : what }); row.append(b); return b; };
+  const button = (row, label, cls, what) => { const b = el('button', cls, label); b.type = 'button'; if (what) b.onclick = () => { if (tableAge() >= EARLY) act({ Play: typeof what === 'function' ? what() : what }); }; row.append(b); return b; };
   const felt = G.felt || {};
   if (felt.may_show) return void button(box, tr('Montrer ma main'), 'primary').addEventListener('click', () => act('Show'));
   if (felt.leaving) return note(tr('Tu quittes la table à la fin du coup.'));
@@ -353,8 +416,16 @@ function renderMoves(v, me, narrow) {
   }
   if (felt.last_call) return note(tr('On attend une dernière recave avant de finir.'));
   if (h.away) return void button(box, tr('Je suis de retour'), 'primary', 'Check');
+  if (offers.length) return renderPre(box, v, me, offers);
   if (!mine) { if (v.turn !== null) note(tr`C'est à ${seatName(v.turn)} de jouer`); else if (h.status === 'Folded') note(tr("Tu t'es couché.")); return; }
   const row = el('div', 'pk-buttons');
+  if (G.confirm) {
+    const ask = el('p', 'pk-ask', tr('Parole est gratuite : te coucher quand même ?')); ask.setAttribute('role', 'alert');
+    button(row, tr('Me coucher'), '', 'Fold'); button(row, tr('Parole'), 'primary', 'Check');
+    button(row, tr('Autre choix'), '').onclick = () => { if (tableAge() >= EARLY) { G.confirm = false; renderPoker(); } };
+    if (narrow) box.append(ask, row); else { row.prepend(ask); box.append(row); }
+    return;
+  }
   button(row, tr('Se coucher'), '', 'Fold');
   button(row, !v.call ? tr('Parole') : v.call >= h.chips ? tr`Suivre à tapis : ${amount(v.call)}` : tr`Suivre ${amount(v.call)}`, 'primary', v.call ? 'Call' : 'Check');
   if (max > 0) {
@@ -445,8 +516,9 @@ function renderHands() {
   }
   const list = box.lastChild, key = JSON.stringify(G.hands);
   if (list.dataset.key === key) return;
-  const low = !list.dataset.key || list.scrollHeight - list.scrollTop - list.clientHeight < 60, top = list.scrollTop;
-  list.dataset.key = key; list.textContent = '';
+  // À l'ouverture et à chaque nouveau coup, on repart tout en bas.
+  const last = String((G.hands[G.hands.length - 1] || {}).number), low = list.dataset.last !== last || list.scrollHeight - list.scrollTop - list.clientHeight < 60, top = list.scrollTop;
+  list.dataset.key = key; list.dataset.last = last; list.textContent = '';
   if (!G.hands.length) list.append(el('p', 'muted', tr("Les coups joués s'affichent ici.")));
   for (const h of G.hands) list.append(handCard(h));
   list.scrollTop = low ? list.scrollHeight : top;
