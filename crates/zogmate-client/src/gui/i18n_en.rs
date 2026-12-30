@@ -1757,6 +1757,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Même ceux qui ne peuvent pas entrer dans ce canal", "Even people who can't enter this channel"),
     ("Tous voient ton pseudo et ton partage, jamais le nom du canal", "Everyone sees your nickname and your share, never the channel's name"),
     ("Ceux qui ne peuvent pas entrer ici n'entendent que toi", "People who can't enter this channel only hear you"),
+    ("Ce stream est réservé à son canal.", "This stream is only for its channel."),
+    ("Tu n'as plus accès au canal de ce partage.", "You no longer have access to the channel of this share."),
     ("Ce canal est fermé : ton partage ne se voit plus que d'ici.", "This channel is closed: your share can now only be seen from here."),
     ("{} montre son écran à tout le serveur. Ceux qui ne peuvent pas entrer ici n'entendent pas ta voix.", "{} is showing their screen to the whole server. People who can't enter this channel can't hear your voice."),
     ("Partages pour tous", "Shares for everyone"),
