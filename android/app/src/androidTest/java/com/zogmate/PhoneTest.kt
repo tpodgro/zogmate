@@ -94,9 +94,12 @@ class PhoneTest {
         device.takeScreenshot(File(dir, "${Build.VERSION.SDK_INT}-$name.png"))
     }
 
+    private fun onScreen() = java.io.ByteArrayOutputStream().also(device::dumpWindowHierarchy).toString()
+        .let { Regex("(?:text|content-desc)=\"([^\"]+)\"").findAll(it).joinToString(" | ") { m -> m.groupValues[1] } }
+
     private fun touch(text: String) {
         val button = device.wait(Until.findObject(By.text(text)), 20_000)
-        assertNotNull(text, button)
+        if (button == null) throw AssertionError("« $text » absent, à l'écran : ${onScreen()}")
         button.click()
     }
 
@@ -124,9 +127,10 @@ class PhoneTest {
     fun a_whole_evening() {
         context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         until("démarrage", 60) { store.now.ready }
+        // Avant de lire l'écran : Android 7 garde en mémoire les textes déjà lus.
+        onMain { store.patch { put("language", "fr") } }
         assertNotNull(device.wait(Until.findObject(By.pkg(context.packageName)), 20_000))
         picture("1-bienvenue")
-        onMain { store.patch { put("language", "fr") } }
         scan()
         onMain { store.patch { put("nickname", "Testeur") } }
         assertNotNull("l'accueil", device.wait(Until.findObject(By.text("Rejoindre un serveur")), 20_000))
