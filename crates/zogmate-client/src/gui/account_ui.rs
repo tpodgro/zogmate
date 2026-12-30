@@ -112,7 +112,7 @@ pub struct AccountUi {
 }
 
 /// Côté du QR code à l'écran, au plus.
-const QR_SIDE: f32 = 200.0;
+const QR_SIDE: f32 = 210.0;
 /// Bord blanc autour du QR code, en carreaux : sans lui, il ne se lit pas.
 const QR_EDGE: usize = 4;
 
