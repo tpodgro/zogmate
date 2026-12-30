@@ -150,7 +150,7 @@ function flameVolume(x, y, size, { form, now, gaze, back, spin = 0 }) {
 // Où va une forme quand la tête tourne : rien si elle est passée de l'autre côté, deux
 // fois si un motif est peint devant et derrière. `how` : 'ball', posé sur le visage ;
 // 'beard', une barbe : son milieu suit le regard, ses bords restent sur ceux du corps ;
-// 'rigid', un chapeau ; 'neck', au cou ; 'back', dans le dos ; 'tool', dans sa main ;
+// 'rigid', un chapeau ; 'neck', au cou ; 'suit', un costume, sous la tête ; 'back', dans le dos ; 'tool', dans sa main ;
 // rien, au sol. `side` : 1, devant seulement ; -1, dans le dos seulement ; 2, devant,
 // mais dessiné vu de dos ; 3, sous le menton : la flamme le cache, pas le tour.
 function turnHead(gaze, middle, back, spin = 0) {
@@ -169,7 +169,7 @@ function turnHead(gaze, middle, back, spin = 0) {
     });
     return seen ? [out] : [];
   };
-  const ball = (X, Y) => 1 - X * X - Y * Y, hat = (X) => 0.3 - X * X, neck = (X) => 0.8 - X * X;
+  const ball = (X, Y) => 1 - X * X - Y * Y, hat = (X) => 0.3 - X * X, neck = (X) => 0.8 - X * X, chest = (X) => 0.5 - X * X;
   const nod = ([a, b]) => { const X = (a - 200) / R, Y = (b - middle) / R; return [200 + (X * Math.cos(yaw) + 0.35 * Math.sin(yaw)) * R, middle + (Y * Math.cos(pitch) + (0.35 * Math.cos(yaw) - X * Math.sin(yaw)) * Math.sin(pitch)) * R]; };
   const flat = (points, wide, by = 0) => points.map(([a, b]) => [200 + (a - 200) * wide + by, b]);
   return (points, how = 'ball', side = 1) => {
@@ -181,6 +181,7 @@ function turnHead(gaze, middle, back, spin = 0) {
     // Une cape ou des ailes gardent leur épaisseur de profil, du côté du dos.
     if (how === 'back') return [flat(points, Math.max(0.34, Math.abs(cos)), -93 * sin)];
     const from = side < 0 ? facing + Math.PI : facing;
+    if (how === 'suit') return !side || !spin ? [points] : around(points, from, chest);
     if (how === 'neck') return !side || !spin ? [points] : around(points, from, neck);
     // Un chapeau est rond : de profil, il est à peine plus étroit. De dos, c'est son reflet.
     if (how === 'rigid') return (side === 2 ? [points.map(([a, b]) => [200 - (a - 200) * cos + 82 * sin, b])] : side ? (spin ? around(points, from, hat, 0, 0.15) : [points]) : [flat(points, (0.75 + 0.25 * Math.abs(cos)) * (cos < 0 ? -1 : 1))]).map((shape) => shape.map(nod));

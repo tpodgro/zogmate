@@ -82,7 +82,8 @@ vec4 flame() {
     if (d < 0.006 || z < -1.2) break;
     z -= d;
   }
-  float cover = d < 0.02 ? 1.0 : clamp(1.0 - near / (u_pixel * 1.4), 0.0, 1.0);
+  // Le bord se fond sur un peu plus d'un pixel, quelle que soit sa taille à l'écran.
+  float edge = clamp(u_pixel * 0.6, 0.006, 0.02), cover = clamp(1.0 - (near - edge) / (u_pixel * 1.4), 0.0, 1.0);
   if (cover <= 0.0) return vec4(0.0);
   vec2 e = vec2(0.012, 0.0);
   vec3 n = normalize(vec3(map(p + e.xyy) - map(p - e.xyy), map(p + e.yxy) - map(p - e.yxy), max(0.02, map(p + e.yyx) - map(p - e.yyx))));

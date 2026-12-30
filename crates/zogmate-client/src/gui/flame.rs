@@ -1374,6 +1374,10 @@ impl Flame<'_> {
             Hold::Neck if still || matches!(side, Side::Both | Side::Beyond) => {
                 vec![points.to_vec()]
             }
+            Hold::Suit if still || side == Side::Both => vec![points.to_vec()],
+            Hold::Suit => around(from, &|x, _| 0.5 - x * x, 0.0, 0.0)
+                .into_iter()
+                .collect(),
             Hold::Neck => around(from, &|x, _| 0.8 - x * x, 0.0, 0.0)
                 .into_iter()
                 .collect(),
@@ -2577,6 +2581,7 @@ mod tests {
             (Hold::Back, 210.0),
             (Hold::Ball, 210.0),
             (Hold::Neck, 210.0),
+            (Hold::Suit, 210.0),
         ] {
             let sides = [&before, &after].map(|f| at(f, x, hold, Side::Front));
             let [a, b] = sides.map(|s| s.first().map(|p| p[0].x));

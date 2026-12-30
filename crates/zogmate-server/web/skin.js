@@ -220,9 +220,11 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
     for (const l of layers) {
       const has = (f) => l.flags.includes(f), far = (slot === 'barbe' || has('i')) && (has('b') || (back && when === 'behind'));
       const time = far && !has('b') ? 'behind' : slot === 'outil' && !orbits ? hand(HAND_Z) : early || (has('b') && !(back && has('k')) && !(above && has('i'))) ? 'behind' : has('u') || slot === 'matiere' ? 'under' : 'over';
+      // Un costume dépasse sous la tête, et tourne avec le corps.
+      const fixed = has('s') && slot !== 'outil', suit = has('z');
       // Pendant un demi-tour, ce qui est devant glisse hors de vue pendant que le dos arrive.
-      if (time !== when || (!far && has(back ? 'f' : 'q') && !(solid && spin && !has('b') && !has('k')))) continue;
-      const fixed = has('s') && slot !== 'outil', broad = has('k') ? 1 + (wide - 1) * 0.4 : fixed || slot === 'tete' || slot === 'matiere' ? wide : 1; // Des ailes ne grandissent qu'un peu.
+      if (time !== when || (!far && has(back ? 'f' : 'q') && !(solid && spin && (!has('b') || suit) && !has('k')))) continue;
+      const broad = has('k') ? 1 + (wide - 1) * 0.4 : fixed || slot === 'tete' || slot === 'matiere' ? wide : 1; // Des ailes ne grandissent qu'un peu.
       // Une aile bat, une étoile flotte et scintille : voir `gen-accessoires.py`.
       const flap = has('a') ? 1 + on * (0.13 * Math.sin(t * 2.6 + form.phase) + 0.06 * level * Math.sin(t * 9)) : 1, hover = has('d') ? on * 6 * Math.sin(t * 1.7 + form.phase) : 0;
       // Une bulle monte et s'efface ; un disque tourne à plat, vu de biais.
@@ -245,8 +247,8 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
         if (has('t')) [a, b] = [a * Math.cos(whirl) - b * Math.sin(whirl), (a * Math.sin(whirl) + b * Math.cos(whirl)) * 0.5];
         return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
       };
-      const side = far ? 3 : has('b') ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = far && !has('b') ? clamp(-3 * Math.cos(facing)) : Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
-      const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), cut: has('x'), hair: slot === 'barbe' && has('w'), closed: !l.width || has('o'), side, turn: slot === 'outil' ? (orbits ? '' : 'tool') : fixed ? (has('k') ? 'back' : 'neck') : slot === 'barbe' ? 'beard' : turn, points: points.map(put) });
+      const side = far ? 3 : has('b') && !suit ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = far && !has('b') ? clamp(-3 * Math.cos(facing)) : Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
+      const add = (points) => out.push({ color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), cut: has('x'), hair: suit || (slot === 'barbe' && has('w')), closed: !l.width || has('o'), side, turn: slot === 'outil' ? (orbits ? '' : 'tool') : fixed ? (has('k') ? 'back' : suit ? 'suit' : 'neck') : slot === 'barbe' ? 'beard' : turn, points: points.map(put) });
       let points = alive(l, t, form.phase, level);
       if (has('e')) points = flashed(points, spark);
       add(points);
@@ -350,7 +352,7 @@ function paintParts(g, parts, { color, light, now, form, mood }, open, turned = 
     let ink = p.color === 'F' ? own(p) : p.color;
     if (light && !p.glow) {
       const lit = litAt(ink, light, partMiddle(points), now.pose.sag * 150);
-      // Une barbe est au pied, dans l'ombre : elle garde l'essentiel de sa couleur.
+      // Une barbe ou un costume est au pied, dans l'ombre : il garde l'essentiel de sa couleur.
       ink = p.hair ? blend(lit, ink, 0.85) : lit;
     }
     // Un outil a déjà son relief : le lieu le teinte à moitié.

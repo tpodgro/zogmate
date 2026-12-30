@@ -542,7 +542,11 @@ fn pick_flame(
                 (Mood::Calm, on.then_some(0.0))
             };
             let at = rect.center() - egui::vec2(0.0, 6.0 + (foot + more) / 2.0);
-            paint_moving(ui, (at, 28.0), me.nick, face, mood, voice);
+            // Une cravate ou un costume dépasse du pied : plus petite, elle laisse voir
+            // l'objet au-dessus de son nom.
+            let radius = 28.0 / (1.0 + skin::hang(skin::Skin::new(&skin), 0.0));
+            let at = at - egui::vec2(0.0, 28.0 - radius);
+            paint_moving(ui, (at, radius), me.nick, face, mood, voice);
             let ink = if on { p.strong } else { p.text };
             let text = label(ui, name, ink);
             let name = tr(name);
