@@ -54,6 +54,11 @@ function trPage() {
 }
 
 const EN = new Map([
+  ["Notifications", "Notifications"],
+  ["Notifications ({})", "Notifications ({})"],
+  ["Vider la liste", "Clear list"],
+  ["Rien de neuf", "Nothing new"],
+  ["Ce que tu manques t'attend ici.", "What you miss waits for you here."],
   ["Gribouille", "Scribble"],
   ["Chacun dessine un mot à son tour. Les autres le devinent, le plus vite possible.", "Everyone draws a word in turn. The others guess it, as fast as they can."],
   ["À quoi on joue ?", "What are we playing?"],

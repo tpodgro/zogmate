@@ -147,8 +147,16 @@ fn make_room(toasts: &mut Vec<Toast>, key: Key) {
 impl App {
     /// Affiche une alerte, si elle est voulue.
     pub(super) fn alert(&mut self, a: Alert) {
-        let late = self.controls.catching_up.load(Ordering::Relaxed);
-        if !late && self.settings.alert(a.key.0) {
+        if self.controls.catching_up.load(Ordering::Relaxed) {
+            return;
+        }
+        self.note_alert(&a);
+        self.show_if_wanted(a);
+    }
+
+    /// Sa bulle seulement : la cloche la connaît déjà.
+    pub(super) fn show_if_wanted(&mut self, a: Alert) {
+        if self.settings.alert(a.key.0) {
             self.show_alert(a);
         }
     }
@@ -198,13 +206,22 @@ impl App {
 
     /// Ce que ces alertes annonçaient n'est plus vrai.
     pub(super) fn drop_alerts(&mut self, stale: impl Fn(Key) -> bool) {
-        self.toasts.retain(|t| !t.alert.is_some_and(&stale));
+        self.hide_alerts(&stale);
+        let address = self.view.as_ref().map(|v| v.address.as_str());
+        self.bell.drop_stale(address, stale);
+    }
+
+    /// Enlève ces bulles, sans rien changer à la cloche.
+    pub(super) fn hide_alerts(&mut self, which: impl Fn(Key) -> bool) {
+        self.toasts.retain(|t| !t.alert.is_some_and(&which));
     }
 
     /// Ce message est effacé : son texte ne reste pas dans une bulle.
     pub(super) fn drop_message_alert(&mut self, id: u64) {
         self.toasts
             .retain(|t| !matches!(t.go, Some(Go::Talk(_, m)) if m == id && id != 0));
+        let address = self.view.as_ref().map(|v| v.address.as_str());
+        self.bell.drop_message(address, id);
     }
 
     /// On lit déjà cette conversation : inutile de l'annoncer encore.

@@ -172,6 +172,19 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .rail-item { position: relative; width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 15px; }
 .rail-item.active::before { content: ""; position: absolute; left: -11px; top: 6px; bottom: 6px; width: 4px; border-radius: 0 4px 4px 0; background: var(--strong); }
 
+#btn-bell { position: relative; width: 44px; height: 44px; min-height: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; background: var(--raised); color: var(--text); }
+#btn-bell:hover, #btn-bell[aria-expanded=true] { background: var(--strongest); color: var(--strong); }
+#btn-bell .badge { position: absolute; right: -3px; bottom: -3px; min-width: 19px; padding: 0 5px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 12px; line-height: 19px; font-weight: 700; text-align: center; box-shadow: 0 0 0 2px var(--rail); }
+.menu.bell-menu { width: 370px; max-width: 94vw; max-height: min(540px, 80vh); }
+.bell-head { display: flex; align-items: center; min-height: 40px; padding: 0 4px 0 11px; font-size: 16px; color: var(--strong); }
+.menu .bell-head button { width: auto; color: var(--dim); } .menu .bell-head button:hover { color: var(--strong); }
+.menu .bell-row { display: flex; align-items: flex-start; gap: 11px; min-height: 0; padding: 8px 11px; border-radius: 12px; color: var(--text); line-height: 1.35; }
+.bell-row > .ic { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--raised); color: var(--dim); }
+.bell-row .grow { min-width: 0; overflow-wrap: anywhere; } .bell-row .grow > span { display: block; }
+.bell-row.fresh { color: var(--strong); } .menu .bell-row.fresh > .ic { color: var(--accent-text); } .menu .bell-row.error > .ic { color: var(--red); }
+.bell-row.fresh::after { content: ""; flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.bell-none { display: grid; justify-items: center; gap: 6px; padding: 22px 11px 28px; color: var(--strong); } .bell-none .ic { color: var(--dim); }
+
 #side { background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
 #side header { display: flex; gap: 6px; align-items: center; height: 56px; padding: 0 8px 0 16px; }
 #server-name { font-size: 16px; font-weight: 700; line-height: 1.25; }

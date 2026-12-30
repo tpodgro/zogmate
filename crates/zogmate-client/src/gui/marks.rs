@@ -89,6 +89,11 @@ impl ServerView {
         }
     }
 
+    /// Ce message va-t-il s'effacer ?
+    pub fn passing(&self, id: u64) -> bool {
+        self.marks.get(&id).is_some_and(|k| k.until.is_some())
+    }
+
     /// Le contenu de ce message est-il caché en ce moment ?
     pub fn veiled(&self, id: u64) -> bool {
         self.marks.get(&id).is_some_and(|k| k.sensitive && !k.shown)
