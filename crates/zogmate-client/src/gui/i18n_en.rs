@@ -2162,6 +2162,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Saphir", "Sapphire"),
     ("Émeraude", "Emerald"),
     ("Topaze", "Topaz"),
+    ("Améthyste", "Amethyst"),
     ("Fantôme", "Ghost"),
     ("Aurore", "Aurora"),
     ("Mouche", "Soul patch"),

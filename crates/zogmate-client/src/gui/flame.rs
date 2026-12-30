@@ -2761,7 +2761,15 @@ mod tests {
     #[test]
     fn a_gem_is_cut_to_the_shape_of_its_flame() {
         use zogmate_proto::skin::{MATTER, SLOTS, count, name};
-        let gems = ["Rubis", "Diamant", "Saphir", "Émeraude", "Topaze"].map(|gem| {
+        let gems = [
+            "Rubis",
+            "Diamant",
+            "Saphir",
+            "Émeraude",
+            "Topaze",
+            "Améthyste",
+        ]
+        .map(|gem| {
             let item = (1..=count(MATTER)).find(|n| name(MATTER, *n) == Some(gem));
             let mut skin = [0; SLOTS.len()];
             skin[MATTER] = item.unwrap();

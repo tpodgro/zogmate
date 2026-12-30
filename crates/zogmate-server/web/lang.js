@@ -1850,6 +1850,7 @@ const EN = new Map([
   ["Saphir", "Sapphire"],
   ["Émeraude", "Emerald"],
   ["Topaze", "Topaz"],
+  ["Améthyste", "Amethyst"],
   ["Fantôme", "Ghost"],
   ["Mouche", "Soul patch"],
   ["Moustache fine", "Thin moustache"],
