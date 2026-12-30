@@ -24,6 +24,7 @@ pub mod feedback;
 pub mod follow;
 pub mod http;
 pub mod ledger;
+pub mod moves;
 pub mod pots;
 pub mod rules;
 pub mod signed;

@@ -48,6 +48,8 @@ pub const SPONSOR: u32 = 150;
 pub const SPONSORED: u32 = 100;
 pub const SPONSOR_DAYS: usize = 3;
 pub const SPONSOR_SECS: u64 = 600;
+/// Longueur d'un code de parrainage.
+pub const SPONSOR_CODE: usize = 8;
 /// Délai pour donner le code de son parrain après son arrivée.
 pub const SPONSOR_DELAY: u64 = 7 * DAY;
 /// Parrainages récompensés par mois, pour le parrain.

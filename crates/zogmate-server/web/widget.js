@@ -15,7 +15,7 @@
 //
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 TOMAZKI (tpodgro) et les contributeurs de Zogmate
-// Contrairement au reste de Zogmate (AGPL-3.0), ce fichier est sous licence MIT :
+// Contrairement au reste de Zogmate (PolyForm Strict), ce fichier est sous licence MIT :
 // https://github.com/tpodgro/zogmate/blob/main/bots/LICENSE
 (() => {
   "use strict";

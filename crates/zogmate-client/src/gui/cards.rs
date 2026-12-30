@@ -42,12 +42,12 @@ fn now() -> u64 {
     Local::now().timestamp().max(0) as u64
 }
 
-fn local(secs: u64) -> Option<DateTime<Local>> {
+pub(super) fn local(secs: u64) -> Option<DateTime<Local>> {
     Local.timestamp_opt(secs as i64, 0).single()
 }
 
 /// « jeu. 24 décembre » ; l'année seulement si ce n'est pas la nôtre.
-fn day_name(day: NaiveDate) -> String {
+pub(super) fn day_name(day: NaiveDate) -> String {
     let week = tr(DAYS[day.weekday().num_days_from_monday() as usize]);
     let month = tr(MONTHS[day.month0() as usize]);
     if day.year() == Local::now().year() {

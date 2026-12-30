@@ -360,8 +360,14 @@ pub struct Settings {
     /// déjà réglée.
     pub skin: Vec<u8>,
     pub skin_set: bool,
+    /// Mes tenues enregistrées, et mes objets favoris de l'atelier.
+    pub outfits: Vec<super::closet::Kept>,
+    pub favorites: BTreeSet<super::closet::Item>,
     /// Je refuse les Sparks : plus rien ne part vers le registre.
     pub sparks_off: bool,
+    /// Code de parrainage donné au premier lancement, tant que le registre n'a pas
+    /// répondu.
+    pub sponsor_code: String,
     /// Le registre n'a plus de compte à mon nom, je l'ai effacé.
     pub sparks_erased: bool,
     /// Dernier reçu du registre : ce que j'ai débloqué, signé.
@@ -513,7 +519,10 @@ impl Default for Settings {
             shape: 0,
             skin: Vec::new(),
             skin_set: false,
+            outfits: Vec::new(),
+            favorites: BTreeSet::new(),
             sparks_off: false,
+            sponsor_code: String::new(),
             sparks_erased: false,
             sparks_receipt: None,
             sparks_gift_seen: 0,

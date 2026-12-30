@@ -864,6 +864,11 @@ function maySee(u) {
   if (showsHere(u.id) || showsAll(u.id)) return near && mayIn(u.channel, R.WATCH);
   return mayWatch(u.channel);
 }
+// Pourquoi le serveur vient de me retirer ce partage.
+function endedText(id) {
+  const near = S.clients.get(id)?.channel === myChannel();
+  return !near && showsHere(id) ? tr('Ce stream est réservé à son canal.') : tr("Tu n'as plus accès au canal de ce partage.");
+}
 // Partages montrés à tous depuis un canal que je ne vois pas.
 const unseenShares = () => (S.reaches && may(R.WATCH) ? S.reaches.open : []).filter((s) => s.sharer !== S.me && !S.clients.has(s.sharer))
   .map((s) => ({ id: s.sharer, nickname: s.nickname, identity: s.identity, channel: 0, sharing: true, unseen: true }));
@@ -987,7 +992,7 @@ function onControl(m) {
     case 'ChannelRules': S.channelRules = new Map(v.map((r) => [r.channel, r])); renderTree(); renderInfo(); renderVoiceStatus(); break;
     case 'ChannelSilences': S.silences = new Map(v.map((x) => [x.channel, x])); renderNext(); renderTree(); renderInfo(); renderTabs(); refreshTools(); break;
     case 'Viewers': S.viewers.set(v.sharer, v.viewers); if (v.sharer === S.me) shareWatched(); renderAudience(); renderTree(); break;
-    case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(tr("Tu n'as plus accès au canal de ce partage."), toHere); } break;
+    case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(endedText(v.sharer), toHere); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'IdleKick': S.idleKick = v; break;
     case 'PokeLimit': {
