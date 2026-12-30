@@ -732,8 +732,8 @@ impl App {
             }
         }
         let b = self.settings.blocked.get(identity);
-        let (pokes, whispers) = b.map_or((false, false), |b| (b.pokes, b.whispers));
-        self.controls.set_blocked(id, pokes, whispers);
+        let what = b.map(|b| b.what()).unwrap_or_default();
+        self.controls.set_blocked(id, what);
     }
 
     /// `muted` : le volume à rendre, si on vient de couper d'un clic.

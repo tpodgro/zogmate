@@ -622,7 +622,8 @@ impl App {
                     let seat = seats.and_then(|s| s.get(usize::from(i)));
                     seat.map(|s| s.identity.clone())
                 };
-                if let (Some(from), Some(to)) = (who(from), who(to)) {
+                let ignored = |who: &String| self.ignores(who);
+                if let (Some(from), Some(to)) = (who(from).filter(|f| !ignored(f)), who(to)) {
                     self.play.tosses.hear(from, to, item);
                     self.effects(&["lance"]);
                 }
@@ -1078,11 +1079,14 @@ impl App {
             }
             let kind = table.setup.kind();
             let on_felt = matches!(table.stage, Stage::Poker(_)) && !paused;
-            if on_felt
-                && tosses::allowed(v, &table)
-                && let Some((seat, item)) = self.play.tosses.aim(ui, &table, &seats)
-            {
-                self.throw(seat, item);
+            if on_felt {
+                let may = tosses::allowed(v, &table, &self.play.felt);
+                let blocked = &self.settings.blocked;
+                match self.play.tosses.aim(ui, &table, &seats, may, blocked) {
+                    Some(tosses::Aimed::Throw(seat, item)) => self.throw(seat, item),
+                    Some(tosses::Aimed::Ignore(seat)) => self.ignore(&table.seats[seat]),
+                    None => {}
+                }
             }
             let (lines, landed) = self.play.tosses.show(ui, room, &seats);
             for sound in landed {
@@ -1221,7 +1225,7 @@ impl App {
             let tosses = &mut self.play.tosses;
             let emoji = self.play.cheers.button(&mut row, |ui| {
                 open = true;
-                if tosses::allowed(v, t) {
+                if tosses::allowed(v, t, &self.play.felt) {
                     thrown = tosses.menu(ui, t);
                 }
                 thrown.is_some()
@@ -1324,6 +1328,20 @@ impl App {
             let center = pos2((from + end) / 2.0, y - 4.0);
             sketch::word(ui, center, end - from - 10.0, &d.word, p.strong);
         }
+    }
+
+    /// Est-ce que j'ignore les objets que lance cette personne ?
+    fn ignores(&self, identity: &str) -> bool {
+        let b = self.settings.blocked.get(identity);
+        b.is_some_and(|b| b.tosses)
+    }
+
+    /// Ignore les objets de ce joueur, ou les revoit.
+    fn ignore(&mut self, seat: &Seat) {
+        let b = self.settings.blocked.get(&seat.identity);
+        let mut what = b.map(|b| b.what()).unwrap_or_default();
+        what.tosses = !what.tosses;
+        self.block(&seat.identity, &seat.name, what);
     }
 
     /// Lance un objet sur le joueur de cette place.
