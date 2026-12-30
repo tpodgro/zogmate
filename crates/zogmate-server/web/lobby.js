@@ -355,7 +355,7 @@ const voiceOf = (id) => (S.talking.has(id) ? S.levels.get(id) || 0 : null);
 const still = () => !!S.settings.calm || matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // --- Le lieu -------------------------------------------------------------------------
-const PLACES = [['salon', tr('Salon')], ['toit', tr('Toit')], ['plage', tr('Plage')], ['chalet', tr('Chalet')], ['crete', tr('Crête')], ['arcade', tr('Arcade')], ['desert', tr('Désert')], ['jardin', tr('Jardin')], ['cabane', tr('Cabane')], ['orbite', tr('Orbite')]];
+const PLACES = [['salon', tr('Salon')], ['toit', tr('Toit')], ['plage', tr('Plage')], ['chalet', tr('Chalet')], ['crete', tr('Crête')], ['arcade', tr('Arcade')], ['desert', tr('Désert')], ['jardin', tr('Jardin')], ['cabane', tr('Cabane')], ['orbite', tr('Orbite')], ['ocean', tr("Sous l'océan")]];
 const HOURS = ['matin', 'jour', 'coucher', 'nuit'];
 const RATIO = 1.5, KEEP_TOP = 0.13, KEEP_BOTTOM = 0.86, MINE = 8;
 let plans = null;
@@ -373,7 +373,9 @@ const placeLocked = (id) => !!S.lockedPlaces?.has(id);
 function placeOf(id) {
   const own = S.settings.lobbyPlace || 0;
   if (own >= 1 && own <= PLACES.length && !placeLocked(id)) return own;
-  return (S.places && S.places.get(id)) || naturalPlace(id);
+  // Un serveur plus récent peut avoir des lieux que cette page ne connaît pas.
+  const given = S.places && S.places.get(id);
+  return given && given <= PLACES.length ? given : naturalPlace(id);
 }
 function lobbyHour() {
   if (S.settings.lobbyLight === 1) return 14;
@@ -502,7 +504,7 @@ function paintJourney(g, now, j, w, h) {
 // derrière le banc, et la lumière de l'image autour. Mêmes règles que `stand.rs`.
 // `ROUND` : arrondi de l'image (`#viewer.inscene`) ; le cadre tourne autour du même centre.
 const FRAME = 8, ROUND = 10, SCREEN_SIZE = 0.7, SMALLEST = 0.35, NARROWEST = 240;
-const FRAMES = [['#7a5238'], ['#343842'], ['#c99a5a'], ['#91603a'], ['#74502f'], ['#241a3d', '#ff4fa3'], ['#b06a40'], ['#b23a2c'], ['#805c38'], ['#cdd6e2', '#6fe3ff']];
+const FRAMES = [['#7a5238'], ['#343842'], ['#c99a5a'], ['#91603a'], ['#74502f'], ['#241a3d', '#ff4fa3'], ['#b06a40'], ['#b23a2c'], ['#805c38'], ['#cdd6e2', '#6fe3ff'], ['#b98a44', '#6fe8dc']];
 const FRONT_OF = [0.1, 0.28, 0.8, 0.36];
 const inked = (color, by) => `rgb(${channels(color).map((v, i) => Math.round(clamp(v * by[i], 0, 255))).join(' ')})`;
 const ambient = (night, k) => [0.56, 0.56, 0.4].map((loss) => k * (1 - loss * night));
@@ -990,6 +992,93 @@ function paintSky(g, x0, y0, unit, high, space, night, t) {
     g.beginPath(); g.moveTo(x - w, y - flap); g.lineTo(x, y); g.lineTo(x + w, y - flap); g.stroke();
   }
 }
+// --- Sous l'océan ------------------------------------------------------------------
+// Ce qui vit derrière le dôme : les bêtes de `tools/gen-mer.py`, des bulles et des
+// rayons. Mêmes chemins que `sea.rs`, lus dans `places.json`.
+const part1 = (v) => v - Math.floor(v);
+const hourly = (of, [a, b, k]) => of[a].map((v, i) => Math.round(mixed(v, of[b][i], k)));
+// Les bêtes dans l'eau de cette heure : les plus lointaines s'y perdent.
+function beastSheet(place, light, sea) {
+  const key = [place, ...light].join(), kept = lobby.extras.betes;
+  if (kept && kept.key === key) return kept.image;
+  const all = picture(place, 'betes');
+  if (!loaded(all)) return null;
+  const image = document.createElement('canvas'), g = image.getContext('2d'), [w, h] = sea.feuille, [a, b, k] = light, day = mixed(sea.clarte[a], sea.clarte[b], k);
+  image.width = w; image.height = h; g.drawImage(all, 0, 0);
+  g.globalCompositeOperation = 'source-atop';
+  for (const s of Object.values(sea.betes)) {
+    const tall = Math.ceil(s.images / s.rang) * s.taille[1];
+    if (!s.luit) { g.fillStyle = `rgb(0 0 0 / ${1 - day})`; g.fillRect(0, s.y, w, tall); }
+    g.fillStyle = `rgb(${hourly(sea.eau, light).join(' ')} / ${s.voile})`; g.fillRect(0, s.y, w, tall);
+  }
+  lobby.extras.betes = { key, image };
+  return image;
+}
+// Une bête, au milieu de (x, y). Entre deux images, la suivante se fond sur la première.
+function putBeast(g, sheet, s, x, y, wide, way, tilt, beat) {
+  const [w, h] = s.taille, tall = wide * h / w, step = beat * s.images, one = Math.floor(step) % s.images;
+  g.save(); g.translate(x, y); g.rotate(tilt); g.scale(way < 0 ? -1 : 1, 1);
+  for (const [n, k] of [[one, 1], [(one + 1) % s.images, step % 1]]) {
+    g.globalAlpha = k;
+    g.drawImage(sheet, n % s.rang * w + 0.5, s.y + Math.floor(n / s.rang) * h + 0.5, w - 1, h - 1, -wide / 2, -tall / 2, wide, tall);
+  }
+  g.restore();
+}
+function paintSea(g, frame, sea, sheet, light, t) {
+  const [x0, y0, wide, high] = frame, sin = Math.sin, at = (x, y) => [x0 + x * wide, y0 + y * high];
+  const push = (s, beat) => s.elan * sin((beat - 0.3) * TAU);
+  paintRays(g, frame, sea, light, 7, 1, t);
+  if (sheet) {
+    for (const [kind, size, level, climb, secs, start, way, many, gap] of sea.passants) {
+      const s = sea.betes[kind], k = part1(start + t / secs), tilt = Math.atan(climb * high / (1.5 * wide)) * 2.5 * way;
+      for (let i = 0; i < many; i++) {
+        const beat = part1(t * (1 + 0.06 * (i % 5)) * s.rythme + start * 5 + i * 0.37);
+        const dx = many > 1 ? (part1(i * 0.618 + 0.5) - 0.5) * gap + 0.006 * sin(t * 0.5 + i * 2.1) : 0, dy = many > 1 ? (part1(i * 0.377 + 0.5) - 0.5) * gap * 0.9 + 0.006 * sin(t * 0.7 + i * 1.3) : 0;
+        const x = 1.5 * k - 0.25 + dx + push(s, beat), y = level + climb * (k - 0.5) + 0.008 * sin(t * 0.35 + start * 20) + dy;
+        putBeast(g, sheet, s, ...at(way < 0 ? 1 - x : x, y), size * wide, way, tilt, beat);
+      }
+    }
+    for (const [kind, size, x, secs, start] of sea.montants) {
+      const s = sea.betes[kind], beat = part1(t * s.rythme + start * 5), sway = sin(t * 0.11 + start * 20);
+      putBeast(g, sheet, s, ...at(x + 0.02 * sway, 1.05 - 1.3 * part1(start + t / secs) - push(s, beat)), size * wide, 1, 0.1 * sway, beat);
+    }
+  }
+  const shine = hourly(sea.lueur, light).join(' ');
+  sea.bulles.forEach((spring, s) => {
+    for (let i = 0; i < 8; i++) {
+      const k = part1(i * 0.618 + s * 0.23 + t * (0.045 + 0.006 * (i % 3))), force = 0.6 * Math.sqrt(Math.max(0, sin(k * Math.PI)));
+      const [x, y] = at(spring + 0.016 * (part1(i * 0.377) - 0.5) + 0.005 * sin(k * 26 + i * 2), 0.82 - 0.86 * k), r = wide * (0.0013 + 0.0026 * part1(i * 0.73)) * (0.7 + 0.6 * k);
+      g.beginPath(); g.arc(x, y, r * 0.92, 0, TAU);
+      g.fillStyle = `rgb(${shine} / ${0.12 * force})`; g.fill();
+      g.strokeStyle = `rgb(${shine} / ${0.75 * force})`; g.lineWidth = r * 0.25; g.stroke();
+      glow(g, x - r * 0.36, y - r * 0.36, r * 0.42, r * 0.42, '#ffffff', force);
+    }
+  });
+}
+// Des rayons qui descendent de la surface et balancent avec la houle. Le même trait de
+// lumière, préparé une fois par heure, est penché et étiré pour chacun.
+function paintRays(g, [x0, y0, wide, high], sea, light, many, force, t) {
+  const key = light.join();
+  if (!lobby.extras.rai || lobby.extras.rai.key !== key) {
+    const image = document.createElement('canvas'), c = image.getContext('2d'), shine = hourly(sea.lueur, light).join(' '), n = 32;
+    image.width = 64; image.height = 256;
+    // Il s'élargit en descendant, et s'efface sur les bords comme vers le fond.
+    for (let y = 0; y < 256; y++) {
+      const v = y / 256, half = n * (1 + 2.4 * v) / 3.4, k = (1 - v) ** 1.3, fan = c.createLinearGradient(n - half, 0, n + half, 0);
+      fan.addColorStop(0, `rgb(${shine} / 0)`); fan.addColorStop(0.5, `rgb(${shine} / ${k})`); fan.addColorStop(1, `rgb(${shine} / 0)`);
+      c.fillStyle = fan; c.fillRect(n - half, y, half * 2, 1);
+    }
+    lobby.extras.rai = { key, image };
+  }
+  g.save(); g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < many; i++) {
+    const top = 0.06 + 0.88 * (i + 0.5) / many + 0.025 * Math.sin(t * 0.07 + i * 1.9), lean = 0.1 + 0.035 * Math.sin(t * 0.05 + i), half = (0.016 + 0.016 * part1(i * 0.618)) * 3.4 * wide, pulse = 0.5 + 0.5 * Math.sin(t * 0.23 + i * 2.4), tall = 0.9 * high;
+    g.save(); g.globalAlpha = (0.05 + 0.2 * pulse * pulse) * force;
+    g.transform(1, 0, lean * wide / tall, 1, x0 + top * wide, y0 - 0.01 * high);
+    g.drawImage(lobby.extras.rai.image, -half, 0, half * 2, tall); g.restore();
+  }
+  g.restore();
+}
 // Guirlandes qui scintillent, tasses qui fument, poussières dans la lumière.
 function paintSmallLights(g, view, night, t) {
   const { plan, width: unit } = view;
@@ -1043,7 +1132,8 @@ function paintScene(g, w, h, ratio, view, plan, place, light, night, t, fade) {
     const [x0, y0, x1, y1] = plan.loin, [ax, ay] = view.still(x0, y0, PAN_FAR), [bx, by] = view.still(x1, y1, PAN_FAR);
     if (was && was.loin) { g.drawImage(was.loin, ax, ay, bx - ax, by - ay); g.globalAlpha = fade; }
     g.drawImage(far, ax, ay, bx - ax, by - ay); g.globalAlpha = 1;
-    paintSky(g, ax, ay, bx - ax, by - ay, plan.espace, night, t);
+    if (plan.mer) paintSea(g, [ax, ay, bx - ax, by - ay], plan.mer, beastSheet(place, light, plan.mer), light, t);
+    else paintSky(g, ax, ay, bx - ax, by - ay, plan.espace, night, t);
   }
   const flicker = 0.9 + 0.06 * Math.sin(t * 9.1) * Math.sin(t * 3.3) + 0.05 * Math.sin(t * 5.7 + 1), force = Math.min(1, (0.25 + 1.1 * lobby.fire) * flicker);
   if (stage3d.ready()) {
@@ -1061,6 +1151,11 @@ function paintScene(g, w, h, ratio, view, plan, place, light, night, t, fade) {
     if (fire || was) { g.globalCompositeOperation = 'lighter'; if (was && was.feu) { g.globalAlpha = force * (1 - fade); g.drawImage(was.feu, x, y, wide, tall); } g.globalAlpha = force * fade; if (fire) g.drawImage(fire, x, y, wide, tall); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; }
   }
   paintSmallLights(g, view, night, t);
+  if (plan.mer) {
+    // Le dôme laisse entrer un peu de la lumière de l'eau.
+    const [x0, y0] = view.at(0, -0.05), [x1, y1] = view.at(1, 0.95);
+    paintRays(g, [x0, y0, x1 - x0, y1 - y0], plan.mer, light, 4, 0.45, t);
+  }
 }
 // La vue suit à peine la souris, pour ne pas gêner, et on la fait glisser pour voir plus loin.
 const SWAY = 0.06;
