@@ -2384,7 +2384,7 @@ internal val ENGLISH: Map<String, String> = mapOf(
     "Ouvrir le vocal" to "Open voice",
     "Voir tout le monde" to "See everyone",
     "Quitter le vocal" to "Leave voice",
-    "Coupe ton micro ou change la sortie du son d'un doigt. Touche ton canal ici pour voir tout le monde en grand, comme un appel ou autour du feu." to "Mute your mic or change the sound output with one tap. Tap your channel here to see everyone up close, like a call or around the fire.",
+    "Coupe ton micro ou change la sortie du son d'un doigt. Touche ton canal ici pour voir tout le monde en grand, comme dans un appel." to "Mute your mic or change the sound output with one tap. Tap your channel here to see everyone up close, like in a call.",
     "La bulle à droite d'un canal ouvre sa discussion. Les messages privés sont dans l'onglet Messages." to "The bubble to the right of a channel opens its chat. Private messages are in the Messages tab.",
     "Une minute, quatre étapes." to "One minute, four steps.",
     "Revenir aux canaux" to "Back to channels",
@@ -2393,5 +2393,6 @@ internal val ENGLISH: Map<String, String> = mapOf(
     "Passer sur le haut-parleur" to "Switch to the speaker",
     "Écouteur" to "Earpiece",
     "Son" to "Sound",
+    "Appel vocal" to "Voice call",
     "Taille d'un fichier au plus, en Mo" to "Maximum file size, in MB",
 )

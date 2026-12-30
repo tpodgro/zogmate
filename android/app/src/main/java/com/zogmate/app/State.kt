@@ -187,6 +187,8 @@ data class State(
     val lowered: Boolean = false,
     /** L'écran du vocal est ouvert, par-dessus les canaux. */
     val raised: Boolean = false,
+    /** L'heure où je suis entré dans ce canal. */
+    val vocalSince: Long = 0,
     val back: Back? = null,
     /** L'app tient dans un coin de l'écran, par-dessus une autre. */
     val small: Boolean = false,

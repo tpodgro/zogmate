@@ -184,6 +184,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         }
         scope.launch {
             state.map { it.server?.myChannel ?: 0 }.distinctUntilChanged().collect { id ->
+                set { it.copy(vocalSince = if (id == 0L) 0 else System.currentTimeMillis()) }
                 if (id != 0L && id == heading) raise(true)
                 heading = 0
             }

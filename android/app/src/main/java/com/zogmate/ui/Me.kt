@@ -383,11 +383,11 @@ private fun AppSettings(state: State) {
     }
     Section(tr("Écran et données")) {
         Toggle(tr("Garder l'écran allumé en vocal"), prefs.awake, icon = Icon.Glow) { on -> Local.set { it.copy(awake = on) } }
+        Toggle(tr("Réduire les animations"), state.account.calm, icon = Icon.Moon) { store.patch { put("calm", it) } }
         Toggle(tr("Afficher les images dans les discussions"), state.account.showImages, tr("Sinon, touche-les pour les télécharger."), Icon.Image) { store.patch { put("auto_download_images", it) } }
         Toggle(tr("Prévenir des nouvelles versions"), state.account.checkUpdates, icon = Icon.Update) { store.patch { put("check_updates", it) } }
     }
-    Section(tr("Lobby")) {
-        Toggle(tr("Réduire les animations"), state.account.calm, icon = Icon.Moon) { store.patch { put("calm", it) } }
+    if (roomy() && state.online && state.server?.myChannel != 0L) Section(tr("Lobby")) {
         state.server?.takeIf { state.online && it.myChannel != 0L }?.let { s ->
             var scene by remember { mutableStateOf(false) }
             Item(tr("Lieu et lumière"), icon = Icon.Glow, onClick = { scene = true }, after = { Glyph(Icon.Next) })

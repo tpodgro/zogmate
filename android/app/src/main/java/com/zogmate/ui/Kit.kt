@@ -125,7 +125,7 @@ fun RoundButton(
         .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
         .semantics { contentDescription = label },
     contentAlignment = Alignment.Center,
-) { Glyph(icon, size = 23.dp, tint = tint.takeOrElse { pal.text }.copy(alpha = if (enabled) 1f else 0.4f)) }
+) { Glyph(icon, size = maxOf(23.dp, size * 0.42f), tint = tint.takeOrElse { pal.text }.copy(alpha = if (enabled) 1f else 0.4f)) }
 
 @Composable
 fun Field(

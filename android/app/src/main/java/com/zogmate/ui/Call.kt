@@ -50,7 +50,7 @@ import kotlinx.coroutines.delay
 /** Un ami qu'on peut appeler : son application a déjà parlé à la mienne. */
 val Friend.callable get() = rendezvous.isNotEmpty() && !awaited
 
-private fun clock(ms: Long): String {
+fun clock(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     return if (s < 3600) "%d:%02d".format(s / 60, s % 60) else "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60)
 }
@@ -95,7 +95,7 @@ fun CallScreen(state: State, voices: Voices) {
     val s = state.server ?: return
     val lower = { hands.unlocked { store.lower(true) } }
     BackHandler { lower() }
-    BoxWithConstraints(Modifier.fillMaxSize().background(pal.page).clickable(remember { MutableInteractionSource() }, null) {}) {
+    BoxWithConstraints(Modifier.fillMaxSize().callGlow().clickable(remember { MutableInteractionSource() }, null) {}) {
         val flat = maxHeight < 480.dp
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
@@ -112,7 +112,7 @@ fun CallScreen(state: State, voices: Voices) {
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), Arrangement.Center, Alignment.CenterHorizontally) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     for (p in others) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        PersonFlame(s, p, size, talking = p.id in voices.speaking)
+                        Box(Modifier.waves(p.id in voices.speaking, calm(state))) { PersonFlame(s, p, size, talking = p.id in voices.speaking) }
                         if (count > 1) Txt(p.nickname, Modifier.widthIn(max = size + 24.dp), Type.label, pal.strong, 1)
                         if (p.muted) Dim(tr("Micro coupé"), style = Type.tiny)
                         if (p.sharing) Box(Modifier.padding(top = 8.dp)) { Live(s, p) }
@@ -129,7 +129,7 @@ fun CallScreen(state: State, voices: Voices) {
             }
             Column(Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
                 state.showing?.let { Showing(state, it) }
-                VoiceControls(state, voices, flat)
+                VoiceControls(state, voices)
             }
         }
     }
@@ -151,7 +151,7 @@ fun Ringing(state: State, caller: Caller) {
     val store = LocalStore.current
     val hands = LocalHands.current
     BackHandler { }
-    BoxWithConstraints(Modifier.fillMaxSize().background(pal.page).clickable(remember { MutableInteractionSource() }, null) {}) {
+    BoxWithConstraints(Modifier.fillMaxSize().callGlow().clickable(remember { MutableInteractionSource() }, null) {}) {
         val flat = maxHeight < 480.dp
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(Modifier.weight(1f), Arrangement.Center, Alignment.CenterHorizontally) {

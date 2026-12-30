@@ -148,6 +148,7 @@ class ScreensTest {
 
     /** Le lobby de chaque lieu, le jour et la nuit, puis ses réglages. */
     @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi")
     fun lobby() {
         show(account = ACCOUNT.dropLast(1) + ""","lobby_place":1,"lobby_light":2}""")
         rule.runOnIdle { store.party() }
@@ -165,7 +166,7 @@ class ScreensTest {
         picture("31-scene")
     }
 
-    /** Mon canal comme un appel : à quatre, puis à douze, autour du feu, et réduit. */
+    /** Mon canal comme un appel : à quatre, puis à douze, et réduit. */
     @Test
     fun vocal() {
         show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
@@ -177,11 +178,9 @@ class ScreensTest {
         picture("142-vocal")
         rule.runOnIdle { for (i in 20..27) store.says("""{"ClientJoined":{"id":$i,"nickname":"${listOf("KiraCHou", "Razed", "Sasa", "Xande", "Karim", "ippo", "1uk4s", "killou")[i - 20]}","channel":1,"identity":"zz$i","sharing":${i == 20}}}""") }
         settle()
+        tells("""{"on":"voices","speaking":[20,2],"whisperers":[],"me":false,"whispering":false}""")
+        settle()
         picture("143-vocal-plein")
-        tap("Lobby")
-        images()
-        picture("144-vocal-lobby")
-        tap("Appel")
         rule.onNodeWithContentDescription("Écrire").performClick()
         settle()
         assertEquals("c1", store.now.chat)

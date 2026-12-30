@@ -66,7 +66,7 @@ private class Step(val mark: String, val title: String, val text: String)
 
 private fun steps() = listOf(
     Step("canal", tr("Les canaux"), tr("Chaque canal est une pièce. Touche-le pour y entrer : on s'entend entre personnes du même canal.")),
-    Step("voix", tr("Ta voix"), tr("Coupe ton micro ou change la sortie du son d'un doigt. Touche ton canal ici pour voir tout le monde en grand, comme un appel ou autour du feu.")),
+    Step("voix", tr("Ta voix"), tr("Coupe ton micro ou change la sortie du son d'un doigt. Touche ton canal ici pour voir tout le monde en grand, comme dans un appel.")),
     Step("gens", tr("Les autres"), tr("Touche quelqu'un pour régler son volume, lui chuchoter ou lui écrire.")),
     Step("canal", tr("Le tchat"), tr("La bulle à droite d'un canal ouvre sa discussion. Les messages privés sont dans l'onglet Messages.")),
 ).filter { it.mark in Tour.marks }
