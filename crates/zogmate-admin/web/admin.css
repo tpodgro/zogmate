@@ -151,3 +151,13 @@ dialog .fin { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8p
   .annonce { left: 16px; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.etapes { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 16px; }
+.etapes > div { display: grid; align-content: start; }
+.etapes b { font-size: 26px; font-weight: 700; color: var(--texte-fort); line-height: 1.2; }
+.etapes small { color: var(--texte-discret); font-size: 13px; }
+.tableau { overflow-x: auto; }
+.tableau table { max-width: none; margin-top: 0; }
+.tableau td, .tableau tbody th { white-space: nowrap; }
+.tableau thead th { vertical-align: bottom; }
+.tableau tfoot { color: var(--texte-fort); font-weight: 600; }

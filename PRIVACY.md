@@ -124,6 +124,10 @@ demandes :
   affichée sur ton profil avec ton badge d'ancienneté. Elle contient aussi ta liste
   d'envies, si tu en fais une : les membres de ces serveurs la voient sur ton profil. Le
   registre la garde tant que tu n'en retires pas les objets.
+  Si tu donnes le **code d'un créateur** en arrivant, le registre retient que ton compte est
+  venu avec ce code, et si ton application vient du Microsoft Store, de l'installeur ou
+  d'ailleurs. Il en tire des totaux par code et par mois : combien d'inscrits, combien sont
+  restés trois jours. Le créateur et l'administrateur voient ces totaux, jamais qui s'est inscrit.
   Si tu mises des Sparks au poker, le registre reçoit aussi le numéro de la partie,
   tiré au hasard, ta mise, et si tu as gagné ou perdu : il sait donc quels comptes
   ont misé dans la même partie. En cashgame, il reçoit après chaque coup ce que chaque
@@ -148,6 +152,14 @@ demandes :
   sans ton identité. Ton compte reste dans les sauvegardes du registre, gardées trente
   jours. Si l'administrateur a corrigé ton compte, ton tag reste dans son
   journal. Les serveurs oublient tes objets à ta prochaine connexion.
+- **Lien d'un créateur** (`zogmate.com/?code=…`) : sur cette adresse seulement, le site
+  prévient le registre de la visite et des clics vers le Microsoft Store, l'installeur ou la
+  version web. Il n'y a ni cookie ni identifiant. Pour ne compter chacun qu'une fois par jour,
+  le registre garde en mémoire une empreinte de l'adresse IP et du nom du navigateur, avec le
+  nombre de clics de chaque adresse, et oublie tout au premier clic du lendemain ou à son
+  redémarrage. Seuls les totaux du mois sont
+  écrits. Le lien vers le Store porte le nom du code : Microsoft compte à son tour les
+  installations qui en viennent.
 - **Signaler un problème** : l'application tient un petit journal technique
   (`zogmate.log`, à côté de tes réglages) et la page web en garde un en mémoire. Le
   rapport est préparé sur ton appareil, sans message, adresse IP ni mot de passe, et

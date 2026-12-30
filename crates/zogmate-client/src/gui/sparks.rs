@@ -17,12 +17,15 @@ use zogmate_client::net;
 use zogmate_client::sounds::Sound;
 use zogmate_proto::sparks::{Proof, earned};
 use zogmate_proto::{ClientId, ClientMsg, pokes, skin as slots, voices};
+use zogmate_registre::creators::Origin;
 use zogmate_registre::http::Answer;
 use zogmate_registre::ledger::{Daily, Gain, Present, Received, State};
 use zogmate_registre::rules::{self, First, Item, Quest, Tier};
 use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
 
 const URL: &str = "https://api.zogmate.com/sparks/v1";
+/// La page du site qui montre un code créateur, et compte ses visites.
+const CREATOR_LINK: &str = "https://zogmate.com/?code=";
 /// Une nouvelle par minute passée en vocal à plusieurs.
 const BEAT: Duration = Duration::from_secs(60);
 /// Au-delà, en octets, une demande a plus de temps pour partir.
@@ -211,6 +214,7 @@ fn refusal(code: &str) -> &'static str {
         "code_expired" => tr("Ce code n'est plus valable."),
         "code_spent" => tr("Ce code a déjà été utilisé."),
         "tier_reached" => tr("Tu as déjà cet avantage, ou un plus grand. Le code n'est pas perdu."),
+        "already_invited" => tr("Tu as déjà donné un code créateur."),
         "already_sponsored" => tr("Tu as déjà un parrain."),
         "too_late_for_sponsor" => {
             tr("Le code d'un parrain se donne dans la semaine qui suit ton arrivée.")
@@ -243,6 +247,8 @@ pub(super) fn reason(gain: Gain) -> &'static str {
         Gain::First(first) => first_name(first),
         Gain::Sponsor => tr("ton filleul est resté"),
         Gain::Sponsored => tr("tu as été parrainé"),
+        Gain::Creator => tr("un nouveau venu avec ton code est resté"),
+        Gain::Welcome => tr("bienvenue de la part d'un créateur"),
         Gain::Code(_) => tr("code cadeau"),
         Gain::Game => tr("tu as joué avec quelqu'un"),
         Gain::Crowd => tr("du vocal à cinq ou plus"),
@@ -836,21 +842,46 @@ impl App {
             return;
         }
         let code = self.settings.sponsor_code.trim().to_string();
-        if state.sponsored || code.is_empty() {
+        let done = state.sponsored && (state.invited.is_some() || !state.invites);
+        if done || code.is_empty() {
             self.settings.sponsor_code.clear();
             self.settings.save();
             return;
         }
-        self.click_sparks(Action::Sponsor(code));
+        self.click_sparks(self.invite(code));
+    }
+
+    /// Le code d'un ami ou d'un créateur : le registre sait lequel c'est.
+    fn invite(&self, code: String) -> Action {
+        // Un registre d'avant les codes créateur ne lirait pas `Invite`.
+        if !self.sparks.state.as_ref().is_some_and(|s| s.invites) {
+            return Action::Sponsor(code);
+        }
+        let from = match crate::update::kind() {
+            crate::update::Kind::Store => Origin::Store,
+            crate::update::Kind::Installed => Origin::Direct,
+            crate::update::Kind::Manual => Origin::Other,
+        };
+        Action::Invite { code, from }
     }
 
     /// La réponse au code du premier lancement. Je ne suis pas sur la page Sparks :
     /// elle se dit dans une bulle.
-    fn sponsor_answer(&mut self, refused: Option<&str>) {
+    /// `creator` : le code était celui de ce créateur.
+    fn sponsor_answer(&mut self, refused: Option<&str>, creator: Option<&str>) {
         if self.settings.sponsor_code.is_empty() {
             return;
         }
         match refused {
+            None if creator.is_some() => {
+                let text = tf!(
+                    "Code {} enregistré ! Un objet est à toi, et {} Sparks arrivent après {} jours de vocal.",
+                    creator.unwrap_or_default(),
+                    rules::WELCOMED,
+                    rules::CREATOR_DAYS
+                );
+                self.toast_to(text, false, Go::Sparks);
+            }
             None => {
                 let text = tf!(
                     "Parrainage enregistré ! Après {} jours de vocal avec ton parrain, tu gagnes {} Sparks.",
@@ -859,12 +890,18 @@ impl App {
                 );
                 self.toast_to(text, false, Go::Sparks);
             }
-            Some(code @ ("unknown_code" | "already_sponsored" | "too_late_for_sponsor")) => {
+            Some(
+                code @ ("unknown_code"
+                | "already_sponsored"
+                | "already_invited"
+                | "code_expired"
+                | "too_late_for_sponsor"),
+            ) => {
                 if code == "unknown_code" {
                     // À corriger sur la page Sparks, sans tout retaper.
                     self.sparks.sponsor = self.settings.sponsor_code.clone();
                     let text =
-                        tr("Ton code de parrainage n'existe pas. Clique ici pour le corriger.");
+                        tr("Ton code d'invitation n'existe pas. Clique ici pour le corriger.");
                     self.toast_to(text, true, Go::Sparks);
                 } else {
                     self.toast_to(refusal(code), true, Go::Sparks);
@@ -964,6 +1001,7 @@ impl App {
                 | Action::Pack(_)
                 | Action::Redeem(_)
                 | Action::Sponsor(_)
+                | Action::Invite { .. }
                 | Action::Send { .. }
                 | Action::Gift { .. }
                 | Action::GiftPack { .. }
@@ -990,8 +1028,8 @@ impl App {
                 if code == "not_opened" && !clicked {
                     self.sparks.state = None;
                 }
-                if matches!(action, Action::Sponsor(_)) {
-                    self.sponsor_answer(Some(&code));
+                if matches!(action, Action::Sponsor(_) | Action::Invite { .. }) {
+                    self.sponsor_answer(Some(&code), None);
                 }
                 if action == Action::History {
                     self.sparks.history.fail();
@@ -1082,9 +1120,12 @@ impl App {
                     self.sparks.message = Some((all.into(), false));
                 }
             }
-            Action::Sponsor(_) => {
+            Action::Sponsor(_) | Action::Invite { .. } => {
                 self.sparks.sponsor.clear();
-                self.sponsor_answer(None);
+                let before = self.sparks.state.as_ref();
+                let known = before.is_some_and(|s| s.invited.is_some());
+                let creator = answer.state.invited.as_ref().filter(|_| !known);
+                self.sponsor_answer(None, creator.map(|c| c.name.as_str()));
             }
             Action::Feedback { .. } => self.sparks.feedback.sent(),
             Action::Send { to, amount } => {
@@ -1736,6 +1777,7 @@ impl App {
         self.ui_daily(ui, state.as_ref());
         self.ui_once(ui, state.as_ref());
         if let Some(state) = state {
+            self.ui_creator(ui, &state);
             self.ui_sponsor(ui, &state);
             self.ui_gift(ui, &state);
             if !self.sparks.send.spoke {
@@ -1966,7 +2008,55 @@ impl App {
         }
     }
 
+    /// Mes codes créateur, et ce qu'ils ont rapporté. Jamais qui les a donnés.
+    fn ui_creator(&self, ui: &mut egui::Ui, state: &State) {
+        for code in &state.creator {
+            form::group(ui, tr("Code créateur"), |ui| {
+                let hint = if code.open {
+                    tr("Il se tape au premier lancement. Le lien l'affiche à qui le suit.")
+                } else {
+                    tr("Fermé aux nouveaux")
+                };
+                form::row(ui, &code.name, hint, 230.0, |ui| {
+                    let link = Btn::plain(tr("Copier le lien")).enabled(code.open);
+                    if link.small().copies().show(ui) {
+                        ui.ctx().copy_text(format!("{CREATOR_LINK}{}", code.name));
+                    }
+                });
+                let count = |n: u32| {
+                    move |ui: &mut egui::Ui| {
+                        ui.label(RichText::new(n.to_string()).size(16.0).color(pal().strong));
+                    }
+                };
+                form::row(
+                    ui,
+                    tr("Inscrits avec ton code"),
+                    "",
+                    100.0,
+                    count(code.total.joined),
+                );
+                let hint = tf!("{} jours de vocal chacun", rules::CREATOR_DAYS);
+                form::row(ui, tr("Restés"), &hint, 100.0, count(code.total.stayed));
+                let hint = tf!(
+                    "{} nouveaux récompensés sur {} au plus",
+                    code.month.rewarded,
+                    code.monthly
+                );
+                form::row(
+                    ui,
+                    tr("Sparks gagnés ce mois-ci"),
+                    &hint,
+                    100.0,
+                    count(code.month.creator),
+                );
+            });
+        }
+    }
+
     fn ui_sponsor(&mut self, ui: &mut egui::Ui, state: &State) {
+        let since = self.sparks.owned.as_ref().and_then(|o| o.since);
+        let week = rules::SPONSOR_DELAY / rules::DAY;
+        let new = since.is_some_and(|d| today().saturating_sub(d) <= week);
         let mut send = false;
         let ready = !self.sparks.busy;
         form::group(ui, tr("Parrainage"), |ui| {
@@ -1994,7 +2084,24 @@ impl App {
                     tr("Vous avez tous les deux reçu vos Sparks.").to_string()
                 };
                 form::row(ui, tr("Tu as un parrain"), &hint, 0.0, |_| {});
-            } else {
+            }
+            if let Some(creator) = &state.invited {
+                let hint = if creator.paid {
+                    tf!("Tu as reçu tes {} Sparks.", rules::WELCOMED)
+                } else {
+                    tf!(
+                        "{} jours de vocal sur {}, puis {} Sparks",
+                        creator.days,
+                        rules::CREATOR_DAYS,
+                        rules::WELCOMED
+                    )
+                };
+                let title = tf!("Venu avec le code {}", creator.name);
+                form::row(ui, &title, &hint, 0.0, |_| {});
+            }
+            // Un code de chaque sorte. Le second ne se propose qu'à l'arrivée.
+            let both = state.invites && state.invited.is_none() && new;
+            if !state.sponsored || both {
                 let hint = tr("À donner dans la semaine, une seule fois");
                 form::row(ui, tr("On t'a invité ?"), hint, 300.0, |ui| {
                     let filled = !self.sparks.sponsor.trim().is_empty();
@@ -2002,7 +2109,7 @@ impl App {
                     send = button.small().show(ui);
                     ui.add(form::text(
                         &mut self.sparks.sponsor,
-                        tr("Code du parrain"),
+                        tr("Code d'invitation"),
                         150.0,
                     ));
                 });
@@ -2010,7 +2117,7 @@ impl App {
         });
         if send {
             let code = self.sparks.sponsor.clone();
-            self.click_sparks(Action::Sponsor(code));
+            self.click_sparks(self.invite(code));
         }
     }
 

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 use zogmate_proto::{pokes, skin, voices};
+use zogmate_registre::creators::Door;
 use zogmate_registre::http::{self, Admin, Incoming, Reply, Response};
 use zogmate_registre::rules::{DAY, Status, Tier};
 
@@ -162,7 +163,9 @@ impl Line {
             return match done {
                 _ if done.starts_with(['+', '-']) => Kind::Sparks,
                 _ if done.starts_with("envoi ") || done.starts_with("choisit ") => Kind::Limits,
-                _ if done.starts_with("palier ") => Kind::Codes,
+                _ if done.starts_with("palier ") || done.starts_with("Code créateur ") => {
+                    Kind::Codes
+                }
                 _ => Kind::Items,
             };
         }
@@ -329,6 +332,25 @@ fn change(order: &Admin) -> Option<String> {
             "Code de {amount} Sparks créé, {uses} utilisation(s){}",
             because(note.trim())
         ),
+        Admin::MakeCreator {
+            name, id, monthly, ..
+        } => format!(
+            "#{} : Code créateur {} créé, {monthly} nouveaux récompensés par mois au plus",
+            who(id),
+            name.trim().to_ascii_uppercase()
+        ),
+        Admin::SetCreator {
+            name,
+            door,
+            monthly,
+        } => {
+            let door = match door {
+                Door::Open => "ouvert",
+                Door::Closed => "fermé aux nouveaux",
+                Door::Stopped => "arrêté, plus aucun versement",
+            };
+            format!("Code créateur {name} {door}, {monthly} nouveaux récompensés par mois au plus")
+        }
         Admin::Revoke(id) => format!("Code {id} annulé"),
         Admin::Adjust { id, change, note } => {
             format!("#{} : {change:+} Sparks{}", who(id), because(note.trim()))
@@ -354,6 +376,7 @@ fn change(order: &Admin) -> Option<String> {
         Admin::List
         | Admin::Overview
         | Admin::Prices
+        | Admin::Creators
         | Admin::Redeemers(_)
         | Admin::Find(_)
         | Admin::Limits
@@ -627,6 +650,23 @@ mod tests {
             ),
             (Admin::Revoke(id()), Kind::Codes),
             (Admin::ClearTier(id()), Kind::Codes),
+            (
+                Admin::MakeCreator {
+                    name: "Pack".into(),
+                    id: id(),
+                    item,
+                    monthly: 100,
+                },
+                Kind::Codes,
+            ),
+            (
+                Admin::SetCreator {
+                    name: "LIMITES".into(),
+                    door: Door::Closed,
+                    monthly: 100,
+                },
+                Kind::Codes,
+            ),
             (
                 Admin::Adjust {
                     id: id(),
