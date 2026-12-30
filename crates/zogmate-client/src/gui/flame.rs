@@ -910,6 +910,74 @@ pub fn fill(mesh: &mut Mesh, points: &[Pos2], color: Color32, feather: f32) {
     }
 }
 
+/// Ce qui reste d'un contour du bon côté d'une ligne, où `inside` est positif. Un
+/// contour creux peut y laisser plusieurs morceaux.
+fn halved(points: &[Pos2], along: egui::Vec2, inside: impl Fn(Pos2) -> f32) -> Vec<Vec<Pos2>> {
+    let n = points.len();
+    let within = |i: usize| inside(points[i % n]) >= 0.0;
+    let Some(first) = (0..n).find(|&i| !within(i) && within(i + 1)) else {
+        return if n > 0 && within(0) {
+            vec![points.to_vec()]
+        } else {
+            Vec::new()
+        };
+    };
+    let crossing = |i: usize| {
+        let (p, q) = (points[i % n], points[(i + 1) % n]);
+        let (from, to) = (inside(p), inside(q));
+        p.lerp(q, from / (from - to))
+    };
+    // Chaque passage du bon côté, de la ligne à la ligne.
+    let mut chains: Vec<Vec<Pos2>> = Vec::new();
+    for i in first..first + n {
+        match (within(i), within(i + 1)) {
+            (false, true) => chains.push(vec![crossing(i), points[(i + 1) % n]]),
+            (true, true) => chains.last_mut().unwrap().push(points[(i + 1) % n]),
+            (true, false) => chains.last_mut().unwrap().push(crossing(i)),
+            _ => {}
+        }
+    }
+    // Le long de la ligne, le contour est plein entre deux passages, une fois sur deux.
+    let mut ends: Vec<(f32, usize, bool)> = (chains.iter().enumerate())
+        .flat_map(|(i, c)| [(c[0], i, true), (c[c.len() - 1], i, false)])
+        .map(|(p, i, start)| (p.to_vec2().dot(along), i, start))
+        .collect();
+    ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let next = |chain: usize| {
+        let at = ends.iter().position(|e| (e.1, e.2) == (chain, false))?;
+        let (_, other, start) = ends[at ^ 1];
+        start.then_some(other)
+    };
+    let mut out = Vec::new();
+    for start in 0..chains.len() {
+        let (mut whole, mut at) = (Vec::new(), start);
+        while !chains[at].is_empty() {
+            whole.append(&mut chains[at]);
+            at = next(at).unwrap_or(start);
+        }
+        if whole.len() > 2 {
+            out.push(whole);
+        }
+    }
+    out
+}
+
+/// Ce qu'une facette garde d'un contour : `facet` n'a pas de creux, `outline` peut en
+/// avoir.
+fn clipped(outline: &[Pos2], facet: &[Pos2]) -> Vec<Vec<Pos2>> {
+    let sides = || facet.iter().zip(facet.iter().cycle().skip(1));
+    let area: f32 = sides().map(|(a, b)| a.x * b.y - b.x * a.y).sum();
+    let mut left = vec![outline.to_vec()];
+    for (a, b) in sides() {
+        let side = (*b - *a) * area.signum();
+        let inside = |p: Pos2| side.x * (p - *a).y - side.y * (p - *a).x;
+        left = (left.iter())
+            .flat_map(|points| halved(points, side, inside))
+            .collect();
+    }
+    left
+}
+
 /// Ce qui éclaire une flamme dans un lieu. Le relief vient de là : le corps est
 /// traité comme un volume rond, que le ciel éclaire par le haut et le feu de
 /// camp par le côté.
@@ -1079,6 +1147,8 @@ pub struct Volume {
     /// leur force.
     pub color: Color32,
     pub ends: [[f32; 4]; 2],
+    /// Pierre taillée : sinus et cosinus de son tour, et 1 si elle l'est.
+    pub cut: [f32; 3],
 }
 
 /// Tournée de `angle` depuis la face : de dos ou non, et ce qu'il reste (voir `Flame`).
@@ -1146,6 +1216,7 @@ impl Flame<'_> {
             around: [-1.2, floor - 0.05, 1.2, 1.0],
             color: skin::base_color(self.color, self.form.skin),
             ends: skin::ends(self.form.skin),
+            cut: [sin, cos, f32::from(u8::from(skin::gem(self.form.skin)))],
             ..Default::default()
         };
         for (i, m) in bones.tips.iter().take(5).enumerate() {
@@ -1197,7 +1268,7 @@ impl Flame<'_> {
             all.iter_mut().flatten().for_each(|p| *p = place(*p));
             all
         };
-        self.dress(art, When::Under, &on, true, u, feather);
+        self.dress(art, When::Under, &on, None, u, feather);
         let open = cl((self.now.life - 0.5) * 2.6);
         // De profil, un œil se voit encore un peu après le quart de tour.
         if !(self.back && self.spin == 0.0) && open > 0.02 {
@@ -1210,7 +1281,7 @@ impl Flame<'_> {
                 true,
             );
         }
-        self.dress(art, When::Over, &on, true, u, feather);
+        self.dress(art, When::Over, &on, None, u, feather);
         self.snore(&mut art.mesh, &place, u, feather);
     }
 
@@ -1224,7 +1295,7 @@ impl Flame<'_> {
             all.iter_mut().flatten().for_each(|p| *p = place(*p));
             all
         };
-        self.dress(art, When::Behind, &on, true, u, pixel * 0.6);
+        self.dress(art, When::Behind, &on, None, u, pixel * 0.6);
     }
 
     /// De combien elle est tournée : zéro de face, un demi-tour de dos.
@@ -1349,16 +1420,18 @@ impl Flame<'_> {
         }
     }
 
-    /// Les accessoires qui se peignent à ce moment.
+    /// Les accessoires qui se peignent à ce moment. `outline` : le contour à l'écran
+    /// d'une flamme à plat, où s'arrêtent ses facettes ; rien, si elle est en volume.
     fn dress(
         &self,
         art: &mut Art,
         when: When,
         place: &impl Fn(&[Pos2], Hold, Side) -> Vec<Vec<Pos2>>,
-        solid: bool,
+        outline: Option<&[Pos2]>,
         u: f32,
         feather: f32,
     ) {
+        let solid = outline.is_none();
         let open = cl((self.now.life - 0.5) * 2.6);
         if open <= 0.02 || self.form.skin == Skin::default() {
             return;
@@ -1401,12 +1474,18 @@ impl Flame<'_> {
                 }
                 // Le catalogue est dessiné pour une grande flamme.
                 let line = p.width > 0.0;
-                let points = thinned(points, p.closed || !line, feather * 0.2);
-                let mesh = &mut art.mesh;
-                if line {
-                    ribbon(mesh, &points, p.width * u * open, color, feather, p.closed);
-                } else {
-                    fill(mesh, &points, color, feather);
+                let shapes = match outline {
+                    Some(outline) if p.cut && !line => clipped(outline, &points),
+                    _ => vec![points],
+                };
+                for points in shapes {
+                    let points = thinned(points, p.closed || !line, feather * 0.2);
+                    let mesh = &mut art.mesh;
+                    if line {
+                        ribbon(mesh, &points, p.width * u * open, color, feather, p.closed);
+                    } else {
+                        fill(mesh, &points, color, feather);
+                    }
                 }
             }
         }
@@ -1440,16 +1519,21 @@ impl Flame<'_> {
                 _ => points.iter().map(|p| place(*p)).collect(),
             }]
         };
-        self.dress(art, When::Behind, &flat, false, u, feather);
+        self.dress(art, When::Behind, &flat, Some(&[]), u, feather);
         let color = self.color.gamma_multiply(shown);
         let matter = self.form.skin.get(zogmate_proto::skin::MATTER) != 0;
         let from = |p: Pos2| pos2(200.0 + (p.x - at.x) / (u * across), BASE + (p.y - at.y) / u);
         let mut points = Vec::new();
+        let mut body = Vec::new();
         for curve in trace(self.form, self.now) {
             flatten(&curve, steps, &mut points);
             points.iter_mut().for_each(|p| *p = outline(*p));
             if self.back {
                 points.reverse();
+            }
+            // Le corps d'abord, puis ses flammèches.
+            if body.is_empty() {
+                body.clone_from(&points);
             }
             if let Some(light) = &self.light {
                 let low = self.now.pose.sag * 150.0;
@@ -1470,13 +1554,13 @@ impl Flame<'_> {
                 fill(&mut art.mesh, &points, color, feather);
             }
         }
-        self.dress(art, When::Under, &flat, false, u, feather);
+        self.dress(art, When::Under, &flat, Some(&body), u, feather);
         let open = cl((self.now.life - 0.5) * 2.6);
         if !self.back && open > 0.02 {
             let face = |points: &[Pos2]| Some(points.iter().map(|p| place(*p)).collect());
             self.face(&mut art.mesh, &face, u, feather, open, false);
         }
-        self.dress(art, When::Over, &flat, false, u, feather);
+        self.dress(art, When::Over, &flat, Some(&[]), u, feather);
         self.snore(&mut art.mesh, &place, u, feather);
     }
 
@@ -2344,6 +2428,53 @@ mod tests {
                     assert!(inside, "{face} {mood:?} {step} : {p:?}");
                 }
             }
+        }
+    }
+
+    /// Taillées dans une flamme, ses facettes la couvrent toute, sans en dépasser.
+    #[test]
+    fn a_gem_is_cut_to_the_shape_of_its_flame() {
+        use zogmate_proto::skin::{MATTER, SLOTS, count, name};
+        let ruby = (1..=count(MATTER)).find(|n| name(MATTER, *n) == Some("Rubis"));
+        let mut skin = [0; SLOTS.len()];
+        skin[MATTER] = ruby.unwrap();
+        for shape in 1..=zogmate_proto::SHAPES {
+            let form = Form::new("abc", shape).dressed(&skin);
+            assert!(skin::gem(form.skin));
+            let now = Now::default();
+            let mut outline = Vec::new();
+            flatten(&trace(&form, now)[0], 8, &mut outline);
+            let wearer = skin::Wearer {
+                skin: form.skin,
+                one: false,
+                wide: form.wide,
+                phase: form.phase,
+                mood: Mood::Calm,
+                back: false,
+                spin: 0.0,
+                solid: false,
+            };
+            let size = |points: &[Pos2]| {
+                let next = points.iter().cycle().skip(1);
+                let twice: f32 = points
+                    .iter()
+                    .zip(next)
+                    .map(|(a, b)| a.x * b.y - b.x * a.y)
+                    .sum();
+                twice.abs() / 2.0
+            };
+            let facets = skin::pieces(wearer, When::Under, now, Gaze::default());
+            // Le fond de la pierre se devine au travers de sa table : il ne compte pas.
+            let covered: f32 = (facets.iter())
+                .filter(|p| p.cut && p.width == 0.0 && p.alpha == 1.0)
+                .flat_map(|p| clipped(&outline, &p.points))
+                .map(|points| size(&points))
+                .sum();
+            let whole = size(&outline);
+            assert!(
+                (covered / whole - 1.0).abs() < 0.01,
+                "{shape}: {covered} / {whole}"
+            );
         }
     }
 

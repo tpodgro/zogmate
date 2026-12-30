@@ -22,7 +22,8 @@ n'assombrit pas. Trois font vivre un objet : c, il scintille ; d, il flotte ; a,
 il bat comme une aile ; r, il monte et s'efface, comme une bulle ; t, il tourne
 sur lui-même ; e, il lance un éclat de temps en temps. Enfin : q, il ne se voit que de
 dos ; h, il suit la main ; n, une ombre, qui s'efface quand un cri soulève le chapeau ;
-j, au cou, il descend quand la bouche s'ouvre en grand ; p et y, des yeux dessinés sur
+j, au cou, il descend quand la bouche s'ouvre en grand ; x, une facette, coupée au bord de la flamme :
+en volume, `flamme.glsl` taille la pierre lui-même ; p et y, des yeux dessinés sur
 des lunettes, qui suivent le regard et se ferment. Le générateur ajoute w aux poils
 d'une barbe : ils prennent la couleur choisie ; et i à une barbe qui descend sous le
 menton : une cravate, qui porte aussi i, passe alors devant elle au lieu de derrière.
@@ -1513,6 +1514,86 @@ def spark(x, y, r, color=WHITE, flags="lc"):
 
 SHEEN = "M 92 262 C 84 210 106 164 146 146 C 122 178 110 214 112 262 C 112 284 96 284 92 262 Z"
 
+# Le bord du corps au repos, large de 143 de chaque côté : `flameCurves` et `grow`.
+CORPS = [(56, 236), (56, 312.6), (113, 368), (199, 368)]
+
+
+def bord(y):
+    """La demi-largeur du corps à cette hauteur."""
+    if y <= 236:
+        return 143
+    lo, hi = 0, 1
+    for _ in range(30):
+        t = (lo + hi) / 2
+        lo, hi = (t, hi) if sum(w * p[1] for w, p in zip(((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3), CORPS)) < y else (lo, t)
+    return 199 - sum(w * p[0] for w, p in zip(((1 - lo) ** 3, 3 * lo * (1 - lo) ** 2, 3 * lo * lo * (1 - lo), lo ** 3), CORPS))
+
+
+def brillant():
+    """Un diamant rouge taillé en brillant, vu de dessus : une table à huit côtés derrière le
+    visage, puis des étoiles, des losanges et des demi-facettes jusqu'au bord du corps.
+    Au-dessus, des éclats montent dans les mèches. Chaque facette a sa teinte ; deux voisines
+    ne se ressemblent pas, c'est ce qui fait la pierre. La table reste calme : on y lit le
+    visage. Tout dépasse un peu : la flamme coupe ses facettes à son bord."""
+    cx, cy = 200, 250
+    nuit, grenat, rubis, vif, rose, pale = "#4a0218", "#7d0526", "#b30d35", "#e3204c", "#ff5c7e", "#ffb3c2"
+
+    def rayon(i, rx, ry):
+        a = math.radians(i * 22.5)
+        return cx + math.sin(a) * rx, cy - math.cos(a) * ry
+
+    def ceinture(i):
+        """Le bord de la pierre dans cette direction, juste au-delà du corps."""
+        a = math.radians(i * 22.5)
+        dx, dy, r = math.sin(a), -math.cos(a), 60
+        while True:
+            x, y = abs(dx) * r, cy + dy * r
+            large = bord(y) if y > 216 else 143 * math.sqrt(max(0, 1 - ((216 - y) / 94) ** 2))
+            if y >= 368 or x > large or y < 128:
+                return cx + dx * r * 1.1, cy + dy * r * (1.1 if dy > 0 else 1)
+            r += 0.5
+
+    # Seize directions : les sommets de la table sont aux impaires, les étoiles aux paires.
+    table = {i: rayon(i, 98, 88) for i in range(1, 17, 2)}
+    etoile = {i: rayon(i, 117, 101) for i in range(0, 16, 2)}
+    bout = {i: ceinture(i) for i in range(16)}
+    face = lambda c, *p, alpha=1: fill(c, "M " + " L ".join(f"{x:.1f} {y:.1f}" for x, y in p) + " Z", "x", alpha)
+    out = []
+    # Les éclats des mèches : des triangles entre des lignes brisées, de plus en plus clairs.
+    lignes = [[bout[i % 16] for i in range(12, 21)],
+              [(10, 96), (62, 74), (112, 100), (158, 62), (204, 96), (250, 60), (296, 98), (342, 70), (392, 98)],
+              [(6, 6), (70, 22), (124, -4), (176, 24), (228, -6), (282, 20), (336, -4), (396, 16)],
+              [(0, -90), (100, -70), (200, -90), (300, -70), (400, -90)]]
+    teintes = [(vif, rubis, rose, grenat, rose, vif, rubis), (rose, vif, pale, rubis, rose, vif, grenat), (pale, vif, rose, pale, rose)]
+    for bas, haut, tons in zip(lignes, lignes[1:], teintes):
+        a = b = n = 0
+        while a < len(bas) - 1 or b < len(haut) - 1:
+            monte = a == len(bas) - 1 or b < len(haut) - 1 and haut[b + 1][0] - bas[a][0] < bas[a + 1][0] - haut[b][0]
+            suite = haut[b + 1] if monte else bas[a + 1]
+            out.append(face(tons[n % len(tons)], bas[a], haut[b], suite))
+            a, b, n = a + (not monte), b + monte, n + 1
+    # La lumière vient d'en haut à gauche ; à l'opposé, une pierre la renvoie aussi.
+    losanges = {1: vif, 3: grenat, 5: rubis, 7: grenat, 9: rubis, 11: grenat, 13: vif, 15: pale}
+    demies = {0: (rose, vif), 2: (grenat, rubis), 4: (nuit, vif), 6: (rubis, nuit), 8: (grenat, nuit), 10: (nuit, rubis), 12: (rubis, rose), 14: (rose, rubis)}
+    etoiles = {0: rubis, 2: rose, 4: rubis, 6: rubis, 8: nuit, 10: rubis, 12: grenat, 14: vif}
+    for i in range(0, 16, 2):
+        avant, apres = (i - 1) % 16, i + 1
+        out += [face(demies[i][0], etoile[i], bout[avant], bout[i]), face(demies[i][1], etoile[i], bout[i], bout[apres])]
+    for i in range(1, 17, 2):
+        out.append(face(losanges[i], table[i], etoile[i - 1], bout[i], etoile[(i + 1) % 16]))
+    for i in range(0, 16, 2):
+        out.append(face(etoiles[i], table[(i - 1) % 16], etoile[i], table[i + 1]))
+    # La table, et le fond de la pierre qu'on devine au travers.
+    out.append(face(rubis, *table.values()))
+    fond = {0: vif, 2: rubis, 4: vif, 6: grenat, 8: rubis, 10: grenat, 12: vif, 14: rose}
+    for i in range(0, 16, 2):
+        out.append(face(fond[i], (cx, cy), table[(i - 1) % 16], table[i + 1], alpha=0.45))
+    # Les arêtes accrochent la lumière.
+    aretes = [line(pale, 2, [*table[i], *table[i], *table[(i + 2) % 16], *table[(i + 2) % 16]], "xl") for i in (13, 15)]
+    return out + [[f, c, 0.8, w, d] for f, c, _, w, d in aretes] + [
+        spark(*etoile[14], 17), spark(292, 176, 11), spark(*table[5], 9), spark(84, 312, 10), eclat(*etoile[2], 24), eclat(*etoile[12], 20), eclat(306, 306, 18)]
+
+
 MATIERES = [
     ("Dorée", [
         fill("#fff6cf", SHEEN, "", 0.75), fill("#fff6cf", "M 128 172 C 134 160 144 152 156 148 C 144 160 138 170 134 182 Z", "", 0.6),
@@ -1616,13 +1697,7 @@ MATIERES = [
         *[line(c, 11, demi(200, 286, 128 - i * 9.5, 124 - i * 9.5)) for i, c in enumerate(("#ff4a5e", "#ff9a2e", "#ffe04a", "#5fd06a", "#3fa8f0", "#8a5cf0"))],
         *[fill(WHITE, oval(x, y, rx, ry), "", 0.92) for x, y, rx, ry in ((92, 312, 32, 19), (124, 328, 32, 17), (86, 334, 24, 14), (308, 312, 32, 19), (276, 328, 32, 17), (314, 334, 24, 14))],
     ]),
-    ("Rubis", [
-        fill("#ff9ab0", "M 96 236 L 118 176 L 152 150 L 138 196 Z", "l", 0.7), fill("#ff5a7a", "M 152 150 L 206 140 L 186 178 L 138 196 Z", "l", 0.8), fill("#8f0a2e", "M 206 140 L 262 156 L 236 188 L 186 178 Z", "", 0.7), fill("#ff5a7a", "M 262 156 L 300 214 L 268 200 L 236 188 Z", "l", 0.7),
-        # Rien sous la bouche : des facettes à cet endroit passaient pour une barbe.
-        fill("#ff5a7a", "M 64 236 L 66 268 L 92 290 L 84 256 Z", "", 0.6), fill("#6a0424", "M 66 268 L 86 308 L 112 322 L 92 290 Z", "", 0.6),
-        fill("#6a0424", "M 335 236 L 334 268 L 308 290 L 316 256 Z", "", 0.6), fill("#e02a54", "M 334 268 L 314 308 L 288 322 L 308 290 Z", "", 0.7),
-        spark(126, 168, 18), spark(292, 184, 13), spark(92, 290, 11), spark(300, 304, 10),
-    ]),
+    ("Rubis", brillant()),
     ("Circuit", [
         *[line("#5affb0", 5, d, "ml") for d in ("M 62 226 L 92 226 L 108 206 L 108 178", "M 70 292 L 92 292 L 108 310 L 108 338", "M 156 362 L 156 344 L 138 328", "M 164 140 L 164 164 L 148 180")],
         *[fill("#d8ffea", oval(x, y, 7.5), "mlc") for x, y in ((108, 176), (108, 340), (136, 326), (146, 182))], fill("#0a1f18", box(178, 142, 44, 34, 6)), line("#5affb0", 4, box(178, 142, 44, 34, 6), "ol"), fill("#5affb0", box(191, 152, 18, 14, 3), "lc"), line("#5affb0", 4, "M 200 344 L 200 366", "l"),
@@ -2070,7 +2145,7 @@ TEINTES = {
     "Sakura": ["#f7b6cc", 0.92, "#fff2f6", 0.95, "#d9688c", 0.8],
     "Marbre": ["#e4e7ee", 0.95, "#ffffff", 0.9, "#a9b0c0", 0.7],
     "Arc-en-ciel": ["#7fb8f0", 0.92, "#d4ecff", 0.95, "#4a86d8", 0.75],
-    "Rubis": ["#d0143c", 0.95, "#ff6a86", 0.9, "#5c0420", 0.9],
+    "Rubis": ["#c8103a", 0.95, "#ee2f56", 0.9, "#6e0628", 0.8],
     "Circuit": ["#12402f", 0.95, "#2f9a6a", 0.9, "#071c14", 0.9],
     "Fantôme": ["#c9d8ff", 0.92, "#ffffff", 0.95, "#6a7fd0", 0.85],
     "Aurore": ["#123a5c", 0.95, "#2fd8a0", 0.9, "#4a1f7a", 0.92],
@@ -2199,21 +2274,6 @@ SAISONS = {
     "tete": ["Chapka", "Nid", "Ananas", "Citrouille"],
     "matiere": ["Boule à neige", "Coquelicots", "Lagon", "Érable"],
 }
-
-
-# Le bord du corps au repos, large de 143 de chaque côté : `flameCurves` et `grow`.
-CORPS = [(56, 236), (56, 312.6), (113, 368), (199, 368)]
-
-
-def bord(y):
-    """La demi-largeur du corps à cette hauteur."""
-    if y <= 236:
-        return 143
-    lo, hi = 0, 1
-    for _ in range(30):
-        t = (lo + hi) / 2
-        lo, hi = (t, hi) if sum(w * p[1] for w, p in zip(((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3), CORPS)) < y else (lo, t)
-    return 199 - sum(w * p[0] for w, p in zip(((1 - lo) ** 3, 3 * lo * (1 - lo) ** 2, 3 * lo * lo * (1 - lo), lo ** 3), CORPS))
 
 
 def etendue(layers, cote):

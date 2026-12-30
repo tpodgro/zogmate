@@ -330,14 +330,18 @@ function blend(a, b, k) {
 
 // Une flamme au repos, en image vectorielle : pastilles, listes, tchat.
 const STILLS = new Map();
+let cuts = 0;
 function flameSvg(key, shape, color, mood = 'calm', skin = '') {
   const id = [key, shape, color, mood, skin].join('|');
   let svg = STILLS.get(id);
   if (!svg) {
     const form = flameForm(key, shape, skin), now = { pose: POSES[mood] }, { matiere } = form.skin, parts = (when) => partsSvg(skinParts(form, when, mood, {}, now), flameInk(color, matiere));
     const fade = `matiere-${matiere}-${mood}-${color.slice(1)}`, stops = MATTER_STOPS.map((y) => `<stop offset="${((y - MATTER_STOPS[0]) / (FLAME_BASE - MATTER_STOPS[0])).toFixed(3)}" stop-color="${matterAt(color, matiere, y)}"/>`);
+    // Des facettes s'arrêtent au bord de la flamme.
+    const outline = flamePath(form, now), under = skinParts(form, 'under', mood, {}, now), facets = under.filter((p) => p.cut), edge = `taille-${++cuts}`, ink = flameInk(color, matiere);
+    const gem = facets.length ? `<clipPath id="${edge}"><path class="body" d="${outline}"/></clipPath><g clip-path="url(#${edge})">${partsSvg(facets, ink)}</g>` : '';
     svg = '<svg viewBox="20 4 360 360" aria-hidden="true">' + (matiere ? `<linearGradient id="${fade}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${MATTER_STOPS[0]}" y2="${FLAME_BASE}">${stops.join('')}</linearGradient>` : '')
-      + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : color}" d="${flamePath(form, now)}"/>` + parts('under') + faceSvg(flameFace(form, mood, {}, now)) + parts('over') + snoresSvg(now) + '</svg>';
+      + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : color}" d="${outline}"/>` + gem + partsSvg(under.filter((p) => !p.cut), ink) + faceSvg(flameFace(form, mood, {}, now)) + parts('over') + snoresSvg(now) + '</svg>';
     if (STILLS.size > 600) STILLS.clear();
     STILLS.set(id, svg);
   }
@@ -667,15 +671,22 @@ function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, spin = 
   const thin = Math.max(0.05, Math.cos(spin)), card = turnCard(back, spin);
   const open = clamp((now.life - 0.5) * 2.6), parts = (when) => {
     if (open <= 0.02) return;
-    g.save(); g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
-    paintParts(g, skinParts(form, when, mood, gaze, now, back, spin), { color, light, now, form, mood }, open, card); g.restore();
+    const all = skinParts(form, when, mood, gaze, now, back, spin), some = (cut) => {
+      const own = all.filter((p) => !!p.cut === cut);
+      if (!own.length) return;
+      // Des facettes s'arrêtent au bord de la flamme.
+      g.save(); if (cut) g.clip(shape);
+      g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
+      paintParts(g, own, { color, light, now, form, mood }, open, card); g.restore();
+    };
+    some(true); some(false);
   };
-  parts('behind');
-  g.globalAlpha = shown;
-  g.fillStyle = bodyFill(g, color, form.skin.matiere);
   // De dos, sa silhouette est le reflet de celle de face.
   const shape = new Path2D(), across = back ? -thin : thin;
   shape.addPath(new Path2D(flamePath(form, now)), new DOMMatrix([across, 0, 0, 1, 200 - 200 * across, 0]));
+  parts('behind');
+  g.globalAlpha = shown;
+  g.fillStyle = bodyFill(g, color, form.skin.matiere);
   g.fill(shape);
   if (light) { g.save(); g.clip(shape); paintRelief(g, light, 368 * now.pose.sag * 0.35); g.restore(); }
   parts('under');
@@ -1476,10 +1487,11 @@ function stirBadges(stamp) {
   if (stamp - stirred < 33 || still()) return;
   stirred = stamp;
   for (const a of document.querySelectorAll('.avatar.talk[data-who]')) {
-    const body = a.querySelector('.body'), id = +a.dataset.who, level = Math.max(0.12, S.levels.get(id) || 0);
-    if (!body) continue;
+    const body = a.querySelectorAll('.body'), id = +a.dataset.who, level = Math.max(0.12, S.levels.get(id) || 0);
+    if (!body.length) continue;
     a.level = ease(a.level || 0, level, 14, 0.033);
-    body.setAttribute('d', flamePath(flameForm(a.dataset.key, +a.dataset.shape, a.dataset.skin), { t: stamp / 1000 + 1, level: a.level }));
+    const outline = flamePath(flameForm(a.dataset.key, +a.dataset.shape, a.dataset.skin), { t: stamp / 1000 + 1, level: a.level });
+    for (const one of body) one.setAttribute('d', outline); // Le corps, et le bord de ses facettes.
   }
   paintDots(stamp / 1000);
 }
