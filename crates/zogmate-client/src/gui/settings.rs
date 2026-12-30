@@ -330,6 +330,8 @@ pub struct Settings {
     /// Volume à rendre à ceux qui ont été coupés d'un clic.
     pub muted_volumes: BTreeMap<String, f32>,
     pub share_volumes: BTreeMap<String, f32>,
+    /// Volume à rendre aux partages qui ont été coupés d'un clic.
+    pub muted_shares: BTreeMap<String, f32>,
     /// Le panneau de droite montre la description du canal, pas les membres.
     /// Onglet du panneau de droite : 0 tchat, 1 membres, 2 infos.
     pub side_tab: u8,
@@ -527,6 +529,7 @@ impl Default for Settings {
             user_volumes: BTreeMap::new(),
             muted_volumes: BTreeMap::new(),
             share_volumes: BTreeMap::new(),
+            muted_shares: BTreeMap::new(),
             side_tab: 0,
             lobby_place: 0,
             lobby_light: 0,
@@ -779,6 +782,7 @@ impl Settings {
         s.user_volumes = d.user_volumes;
         s.muted_volumes = d.muted_volumes;
         s.share_volumes = d.share_volumes;
+        s.muted_shares = d.muted_shares;
         s.stage_layout = d.stage_layout;
         s.stage_rect = d.stage_rect;
         s.stage_apart = d.stage_apart;
@@ -840,6 +844,7 @@ impl Settings {
         r.user_volumes = self.user_volumes.clone();
         r.muted_volumes = self.muted_volumes.clone();
         r.share_volumes = self.share_volumes.clone();
+        r.muted_shares = self.muted_shares.clone();
         r.stage_layout = self.stage_layout;
         r.stage_rect = self.stage_rect;
         r.stage_apart = self.stage_apart;
