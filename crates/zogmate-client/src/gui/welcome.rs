@@ -1111,11 +1111,19 @@ mod tests {
     /// L'invitation copiée se recolle telle quelle dans le champ d'adresse.
     #[test]
     fn invitation_round_trip() {
-        for address in ["Les-Copains#K7QF2M9XTB", "82.64.1.2", "82.64.1.2:9988"] {
-            let text = invitation_text("Les Copains", address, true);
-            assert_eq!(plain::find_address(&text), address);
-            // Un champ d'une ligne remplace les retours par des espaces.
-            assert_eq!(plain::find_address(&text.replace('\n', " ")), address);
+        for address in [
+            "Les-Copains#K7QF2M9XTB",
+            "82.64.1.2",
+            "82.64.1.2:9988",
+            "zm.zogma.club:9988",
+            "vocal.exemple.fr",
+        ] {
+            for (name, password) in [("Les Copains", true), ("zogma.club", false)] {
+                let text = invitation_text(name, address, password);
+                assert_eq!(target(&text), address);
+                // Un champ d'une ligne remplace les retours par des espaces.
+                assert_eq!(target(&text.replace('\n', " ")), address);
+            }
         }
     }
 }

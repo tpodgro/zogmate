@@ -49,11 +49,39 @@ pub fn find_address(pasted: &str) -> String {
     {
         return ip.to_string();
     }
+    // Ou un nom de domaine. Le dernier : celui du serveur, cité avant, peut
+    // aussi en avoir l'air.
+    if let Some(host) = pasted
+        .split_whitespace()
+        .map(|w| {
+            w.trim_matches(edges)
+                .trim_start_matches("zogmate://")
+                .trim_end_matches('/')
+        })
+        .rfind(|w| is_domain(w))
+    {
+        return host.to_string();
+    }
     pasted
         .trim()
         .trim_start_matches("zogmate://")
         .trim_end_matches('/')
         .to_string()
+}
+
+/// Un nom de domaine, avec ou sans port : « vocal.exemple.fr:9988 ». Un lien
+/// vers un site n'en est pas un.
+fn is_domain(word: &str) -> bool {
+    let (host, port) = match word.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (word, None),
+    };
+    let label = |l: &str| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-');
+    port.is_none_or(|p| p.parse::<u16>().is_ok())
+        && host.split('.').all(label)
+        && host
+            .rsplit_once('.')
+            .is_some_and(|(_, end)| end.chars().any(char::is_alphabetic))
 }
 
 /// L'adresse est-elle entière, à coup sûr ? Un nom avec son code, ou une
@@ -172,6 +200,10 @@ mod tests {
         }
         assert_eq!(find_address(" 192.168.1.4:9988 "), "192.168.1.4:9988");
         assert_eq!(find_address("zogmate://a.fr/"), "a.fr");
+        // Le lien du site n'est pas l'adresse, et un port seul ne suffit pas.
+        let old = "Colle ceci : vocal.exemple.fr\nPour l'installer : https://zogmate.com/";
+        assert_eq!(find_address(old), "vocal.exemple.fr");
+        assert_eq!(find_address("monpc:9988"), "monpc:9988");
     }
 
     #[test]
