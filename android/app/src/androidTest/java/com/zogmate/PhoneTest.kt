@@ -127,6 +127,13 @@ class PhoneTest {
         onMain { store.openChat(null) }
         assertTrue("la discussion se ferme", device.wait(Until.gone(By.textContains("Bonjour depuis Android")), 10_000))
         device.waitForIdle(3000)
+        // L'écran d'appel s'ouvre depuis la barre du bas.
+        val bar = device.wait(Until.findObject(By.text("Voir tout le monde")), 10_000)
+        assertNotNull("la barre du vocal", bar)
+        bar.click()
+        until("l'écran d'appel") { store.now.inVocal }
+        device.waitForIdle(3000)
+        picture("9-appel")
         if (context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
             press("Partager")
             device.wait(Until.findObject(By.text("Ma caméra")), 10_000).click()
@@ -165,7 +172,8 @@ class PhoneTest {
         picture("5-notification")
         device.pressBack()
 
-        onMain { store.leave() }
+        // Balayer l'app des apps récentes la ferme : le vocal s'arrête avec elle.
+        context.getSystemService(android.app.ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() }
         until("départ") { store.now.phase == Phase.Off }
     }
 
