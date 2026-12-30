@@ -1951,6 +1951,8 @@ impl App {
             if !fire_done && y > fy {
                 fire_done = true;
                 paint_fire(&mut mesh, hearth, unit, lobby.fire, time, pixel, own_fire);
+                // Tout de suite : ceux qui sont devant le feu se peignent par-dessus.
+                painter.add(std::mem::take(&mut mesh));
             }
             let (foot, size) = (view.at(x, y), size * view.width);
             let rate = if p.level > p.smooth { 14.0 } else { 6.0 };
