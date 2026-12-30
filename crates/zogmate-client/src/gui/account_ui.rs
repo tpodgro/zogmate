@@ -69,6 +69,7 @@ enum OfferState {
 
 struct Offer {
     code: String,
+    qr: Option<egui::TextureHandle>,
     started: Instant,
     state: Arc<Mutex<OfferState>>,
     stop: Arc<AtomicBool>,
@@ -108,6 +109,37 @@ pub struct AccountUi {
     checked: Option<Instant>,
     /// Le rappel de sauvegarde a été examiné depuis le lancement.
     reminded: bool,
+}
+
+/// Côté du QR code à l'écran, au plus.
+const QR_SIDE: f32 = 210.0;
+/// Bord blanc autour du QR code, en carreaux : sans lui, il ne se lit pas.
+const QR_EDGE: usize = 4;
+
+/// Le QR code du lien d'appairage, un pixel par carreau.
+fn qr_image(link: &str) -> Option<egui::ColorImage> {
+    let qr = qrcode::QrCode::new(link).ok()?;
+    let (width, colors) = (qr.width(), qr.to_colors());
+    let side = width + 2 * QR_EDGE;
+    let mut image = egui::ColorImage::filled([side, side], egui::Color32::WHITE);
+    for (i, _) in colors
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| **c == qrcode::Color::Dark)
+    {
+        image[(QR_EDGE + i % width, QR_EDGE + i / width)] = egui::Color32::BLACK;
+    }
+    Some(image)
+}
+
+/// Noir sur blanc quel que soit le thème : c'est ce que lisent les téléphones.
+fn show_qr(ui: &mut egui::Ui, qr: &egui::TextureHandle) {
+    // Un nombre entier de pixels par carreau, pour des bords nets.
+    let (side, scale) = (qr.size()[0] as f32, ui.ctx().pixels_per_point());
+    let size = (QR_SIDE * scale / side).floor().max(1.0) * side / scale;
+    let image = egui::Image::new((qr.id(), egui::Vec2::splat(size)));
+    ui.add(image.corner_radius(8.0))
+        .on_hover_text(tr("QR code pour ton téléphone"));
 }
 
 fn now() -> u64 {
@@ -299,8 +331,11 @@ impl App {
                 let _ = rt.block_on(account::withdraw(&code));
             });
         }
+        let qr = qr_image(&account::pair_link(&code))
+            .map(|i| (self.ctx).load_texture("appairage", i, egui::TextureOptions::NEAREST));
         self.account.offer = Some(Offer {
             code,
+            qr,
             started: Instant::now(),
             state,
             stop,
@@ -370,8 +405,8 @@ impl App {
         match &self.account.offer {
             None => {
                 ui.label(dim(tr(
-                    "Sur cet appareil, crée un code. Sur le nouvel appareil, ouvre Réglages, \
-                     Mes appareils, puis saisis-le.",
+                    "Zogmate affiche un QR code à scanner avec ton téléphone, et un code à \
+                     taper sur un autre ordinateur.",
                 )));
                 if Btn::main(tr("Créer un code d'appairage")).small().show(ui) {
                     self.start_offer();
@@ -396,6 +431,18 @@ impl App {
                     // Le code s'affiche tout de suite : le dépôt se termine
                     // pendant qu'on le recopie sur l'autre appareil.
                     OfferState::Publishing | OfferState::Ready => {
+                        ui.add_space(6.0);
+                        if let Some(qr) = &offer.qr {
+                            ui.label(bold(tr("Sur ton téléphone"), 14.0));
+                            ui.label(dim(tr("Scanne ce QR code avec l'appareil photo.")));
+                            show_qr(ui, qr);
+                            ui.add_space(10.0);
+                        }
+                        ui.label(bold(tr("Sur un autre ordinateur"), 14.0));
+                        ui.label(dim(tr(
+                            "Ouvre Réglages, Mes appareils, puis tape ce code. Il marche aussi \
+                             sur un téléphone.",
+                        )));
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(&offer.code)
@@ -411,13 +458,13 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 ui.label(tr(
-                                    "Envoi du compte en cours : tu peux déjà recopier le code.",
+                                    "Envoi du compte en cours : tu peux déjà scanner ou recopier.",
                                 ));
                             });
                         }
                         ui.label(dim(&tf!(
-                            "Valable encore {} min {} s, pour un seul appairage. Ne le donne à \
-                             personne : il donne accès à ton compte.",
+                            "Valables encore {} min {} s, pour un seul appairage. Ne montre ni le \
+                             QR code ni le code : ils donnent accès à ton compte.",
                             left.as_secs() / 60,
                             format!("{:02}", left.as_secs() % 60)
                         )));
@@ -473,7 +520,7 @@ impl App {
                     egui::TextEdit::singleline(&mut self.account.join_code)
                         .hint_text("XXXXX-XXXXX-XXXXX-XXXXX")
                         .font(egui::TextStyle::Monospace)
-                        .char_limit(32)
+                        .char_limit(64)
                         .margin(egui::vec2(12.0, 9.0))
                         .desired_width(250.0),
                 );
@@ -622,6 +669,22 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_qr_code_has_its_white_edge() {
+        let image = qr_image(&account::pair_link(&account::new_code())).unwrap();
+        let [w, h] = image.size;
+        assert_eq!(w, h);
+        // Le coin du premier repère est noir, tout le bord est blanc.
+        assert_eq!(image[(QR_EDGE, QR_EDGE)], egui::Color32::BLACK);
+        for i in 0..w {
+            for e in 0..QR_EDGE {
+                for at in [(i, e), (e, i), (i, h - 1 - e), (w - 1 - e, i)] {
+                    assert_eq!(image[at], egui::Color32::WHITE);
+                }
+            }
+        }
+    }
 
     #[test]
     fn reminds_only_who_has_something_to_lose() {
