@@ -310,12 +310,16 @@ impl Sound {
                 Layer(Bell, 587.33, 587.33, 240, 200, 0.7),
                 Layer(Bell, 440.0, 440.0, 460, 440, 0.8),
             ],
-            // « Psst » : un souffle bref, puis une note. Court, car la voix l'attend.
+            // Un talkie-walkie qui s'ouvre : trois bips qui montent, puis la friture.
+            // Court, car la voix l'attend.
             Sound::Whisper => &[
-                Layer(Air, 4200.0, 2400.0, 0, 110, 1.2),
-                Layer(Bell, 1396.9, 1396.9, 80, 140, 0.8),
+                Layer(Radio, 796.0, 796.0, 0, 52, 1.5),
+                Layer(Radio, 988.0, 988.0, 50, 52, 1.3),
+                Layer(Radio, 1174.0, 1174.0, 100, 54, 1.1),
+                Layer(Paper, 1400.0, 1700.0, 146, 74, 2.6),
+                Layer(Paper, 560.0, 700.0, 146, 74, 2.6),
             ],
-            // Le « psst » qui se cogne : le souffle retombe, puis deux notes sourdes.
+            // Un « psst » qui se cogne : le souffle retombe, puis deux notes sourdes.
             Sound::WhisperFailed => &[
                 Layer(Air, 3600.0, 700.0, 0, 150, 1.2),
                 Layer(Soft, 311.13, 293.66, 140, 110, 1.1),
@@ -547,6 +551,8 @@ pub(crate) enum Timbre {
     Brass,
     /// Papier ou crayon : un souffle qui gratte.
     Paper,
+    /// Bip de talkie-walkie : nasillard, tenu, coupé net.
+    Radio,
 }
 
 impl Timbre {
@@ -585,6 +591,7 @@ impl Timbre {
                 0.7,
             ),
             Timbre::Paper => (&[], 2.0, 0.8),
+            Timbre::Radio => (&[(1.0, 1.0), (3.0, 0.25), (5.0, 0.09)], 4.0, 0.2),
         }
     }
 }
