@@ -17,7 +17,7 @@ use zogmate_client::net;
 use zogmate_client::screen::Source;
 use zogmate_client::share_audio::Hearing;
 use zogmate_client::sounds::{Notice, Sound};
-use zogmate_proto::{ClientId, ClientInfo, Reach};
+use zogmate_proto::{ClientId, ClientInfo, Reach, pokes};
 
 struct PokeBanner {
     /// Rien si le poke vient d'un autre serveur.
@@ -279,15 +279,16 @@ impl App {
         from: String,
         message: String,
         voice: u8,
+        style: u8,
     ) {
         if !self.settings.accept_pokes {
             return;
         }
-        self.controls.play(Sound::Poke);
-        // Laisse finir la phrase, plus longue que le son.
+        self.controls.play_poke(style);
+        // Laisse finir la phrase, plus longue que le son, ou l'animation.
         let wait = match self.controls.sfx_way(Sound::Poke) {
             Notice::Voice => 1600,
-            Notice::Sound => 900,
+            Notice::Sound => u64::from(pokes::style(style).2).max(900),
             Notice::Off => 0,
         };
         // Le petit mot est lu juste après le son, si l'expéditeur l'a demandé.

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use zogmate_proto::SAMPLE_RATE;
+use zogmate_proto::{SAMPLE_RATE, pokes};
 use zogmate_server::chimes::{self, Set};
 
 /// Comment une notification se fait entendre.
@@ -400,14 +400,15 @@ fn places() -> &'static Places {
     PLACES.get_or_init(|| serde_json::from_str(chimes::PLACES).expect("place des sons"))
 }
 
-/// Les sons voulus d'un ensemble (mono, 48 kHz). Quelques centièmes de seconde.
-fn read(set: &Set, wanted: impl Iterator<Item = Sound>) -> Vec<(Sound, Arc<[f32]>)> {
+/// Les sons voulus d'un ensemble (mono, 48 kHz), avec leurs noms dans `sons.json`.
+/// Quelques centièmes de seconde.
+fn read<T>(set: &Set, wanted: impl Iterator<Item = (T, String)>) -> Vec<(T, Arc<[f32]>)> {
     let (Some(places), Some(tape)) = (places().get(set.id), decode(set.recording)) else {
         tracing::warn!("sons illisibles : {}", set.id);
         return Vec::new();
     };
     wanted
-        .filter_map(|sound| Some((sound, cut(&tape, *places.get(sound.key())?)?)))
+        .filter_map(|(sound, key)| Some((sound, cut(&tape, *places.get(&key)?)?)))
         .collect()
 }
 
@@ -420,10 +421,20 @@ fn cut(tape: &[f32], [at, long]: [f32; 2]) -> Option<Arc<[f32]>> {
     Some(part[from..].into())
 }
 
+/// Les bruits des animations de poke, par numéro : toutes sauf la première.
+fn read_animations() -> HashMap<u8, Arc<[f32]>> {
+    let styles = (1..).zip(&pokes::STYLES[1..]);
+    let wanted = styles.map(|(n, _): (u8, _)| (n, n.to_string()));
+    read(&chimes::ANIMATIONS, wanted).into_iter().collect()
+}
+
 /// Les sons choisis, chacun avec son ensemble. Vide tant que [`SoundBank::choose`]
 /// n'a rien préparé.
 #[derive(Default)]
-pub struct SoundBank(Mutex<HashMap<Sound, Kept>>);
+pub struct SoundBank {
+    chosen: Mutex<HashMap<Sound, Kept>>,
+    animations: OnceLock<HashMap<u8, Arc<[f32]>>>,
+}
 
 /// Un son gardé : l'ensemble d'où il vient, et ses échantillons.
 type Kept = (&'static str, Arc<[f32]>);
@@ -433,7 +444,10 @@ impl SoundBank {
     /// du temps : c'est fait ici, sans retenir ceux qui jouent, et jamais au moment
     /// de jouer, qui peut être celui de la voix.
     pub fn choose(&self, set: impl Fn(Sound) -> &'static Set) {
-        let Ok(shelf) = self.0.lock() else { return };
+        self.animations.get_or_init(read_animations);
+        let Ok(shelf) = self.chosen.lock() else {
+            return;
+        };
         let ready = |s: &Sound| shelf.get(s).is_some_and(|(id, _)| *id == set(*s).id);
         let missing: Vec<_> = Sound::ALL.into_iter().filter(|s| !ready(s)).collect();
         drop(shelf);
@@ -446,8 +460,11 @@ impl SoundBank {
             if wanted.is_empty() {
                 continue;
             }
-            let mut found: HashMap<_, _> = read(from, wanted.iter().copied()).into_iter().collect();
-            let Ok(mut shelf) = self.0.lock() else { return };
+            let named = wanted.iter().map(|s| (*s, s.key().to_string()));
+            let mut found: HashMap<_, _> = read(from, named).into_iter().collect();
+            let Ok(mut shelf) = self.chosen.lock() else {
+                return;
+            };
             // Un son illisible devient muet : on ne le relit pas à chaque image.
             shelf.extend(wanted.into_iter().map(|s| {
                 let data = found.remove(&s).unwrap_or_default();
@@ -457,10 +474,16 @@ impl SoundBank {
     }
 
     pub fn get(&self, sound: Sound) -> Arc<[f32]> {
-        let shelf = self.0.lock().ok();
+        let shelf = self.chosen.lock().ok();
         shelf
             .and_then(|s| Some(s.get(&sound)?.1.clone()))
             .unwrap_or_default()
+    }
+
+    /// Le son d'un poke : celui de son animation si elle en a un, sinon le son choisi.
+    pub fn poke(&self, style: u8) -> Arc<[f32]> {
+        let own = self.animations.get().and_then(|all| all.get(&style));
+        own.cloned().unwrap_or_else(|| self.get(Sound::Poke))
     }
 }
 
@@ -474,7 +497,7 @@ mod tests {
     #[test]
     fn every_set_has_every_sound() {
         for set in &SETS {
-            let all = read(set, Sound::ALL.into_iter());
+            let all = read(set, Sound::ALL.map(|s| (s, s.key().into())).into_iter());
             assert_eq!(all.len(), Sound::ALL.len(), "{}", set.id);
             for (s, data) in all {
                 let secs = data.len() as f32 / SAMPLE_RATE as f32;
@@ -497,6 +520,25 @@ mod tests {
         }
     }
 
+    /// Chaque animation de poke a son bruit, qui ne dure pas plus qu'elle ou presque.
+    /// La première, et un numéro inconnu, prennent le son choisi.
+    #[test]
+    fn every_poke_animation_has_its_sound() {
+        let bank = SoundBank::default();
+        bank.choose(|_| chimes::chosen(""));
+        let own = bank.get(Sound::Poke);
+        assert!(!own.is_empty());
+        assert_eq!((bank.poke(0), bank.poke(200)), (own.clone(), own.clone()));
+        for (n, (name, _, ms)) in (1..).zip(&pokes::STYLES[1..]) {
+            let data = bank.poke(n);
+            assert_ne!(data, own, "{name}");
+            let late = data.len() as f32 / SAMPLE_RATE as f32 - f32::from(*ms) / 1000.0;
+            assert!(late.abs() < 0.4, "{name} {late} s");
+            let peak = data.iter().fold(0f32, |m, v| m.max(v.abs()));
+            assert!((0.05..0.45).contains(&peak), "{name} {peak}");
+        }
+    }
+
     /// Un son choisi remplace le sien, et laisse les autres.
     #[test]
     fn each_sound_comes_from_its_set() {
@@ -516,7 +558,10 @@ mod tests {
     /// compare leur contenu en fréquences, tranche par tranche.
     #[test]
     fn sounds_do_not_look_alike() {
-        let all = read(&SETS[0], Sound::ALL.into_iter());
+        let all = read(
+            &SETS[0],
+            Sound::ALL.map(|s| (s, s.key().into())).into_iter(),
+        );
         let prints: Vec<_> = all.iter().map(|(s, data)| (*s, print(data))).collect();
         for (i, (a, x)) in prints.iter().enumerate() {
             for (b, y) in &prints[i + 1..] {

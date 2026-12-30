@@ -401,6 +401,8 @@ struct ServerView {
     /// Les mêmes telles qu'elles ont été envoyées, et ce que chacun a débloqué
     /// d'après son reçu (voir `sparks.rs`).
     sent_skins: HashMap<String, Vec<u8>>,
+    /// Un poke reçu, dont l'animation arrive juste après (`Poked`).
+    poke_due: Option<(ClientId, String, String, u8)>,
     proofs: HashMap<String, (String, zogmate_registre::signed::Unlocked)>,
     has_skins: bool,
     places: Option<HashMap<ChannelId, u8>>,
@@ -1672,6 +1674,7 @@ impl App {
                 shapes: HashMap::new(),
                 skins: HashMap::new(),
                 sent_skins: HashMap::new(),
+                poke_due: None,
                 proofs: HashMap::new(),
                 has_skins: protocol >= 25,
                 places: None,
@@ -1791,7 +1794,7 @@ impl App {
         let mut answer: Option<ClientId> = None;
         let mut server_settings: Option<ServerSettings> = None;
         let mut new_icon: Option<Option<FileInfo>> = None;
-        let mut poke: Option<(ClientId, String, String, u8)> = None;
+        let mut poke = None;
         // Canal lu d'un double clic : y être suffit, l'onglet se referme.
         let mut close_reading = false;
         let mut renamed: Option<String> = None;
@@ -2419,10 +2422,13 @@ impl App {
                 if let Some(c) = v.clients.get(&from)
                     && !controls.blocked(from).0
                 {
-                    poke = Some((from, c.nickname.clone(), message, voice));
+                    let due = (from, c.nickname.clone(), message, voice);
                     // Un serveur plus ancien n'envoie pas `Poked`.
                     if v.protocol < 32 {
                         self.lobby.poke(v.me, 0);
+                        poke = Some((due, 0));
+                    } else {
+                        v.poke_due = Some(due);
                     }
                 }
             }
@@ -2431,8 +2437,12 @@ impl App {
                 from,
                 style,
             } => {
+                let shown = v.poke_style(from, style);
                 if client != v.me || !controls.blocked(from).0 {
-                    self.lobby.poke(client, v.poke_style(from, style));
+                    self.lobby.poke(client, shown);
+                }
+                if client == v.me {
+                    poke = v.poke_due.take().map(|due| (due, shown));
                 }
             }
             ServerMsg::FriendRequest { from, rendezvous } => {
@@ -2525,8 +2535,8 @@ impl App {
         if let Some(icon) = new_icon {
             self.set_server_icon(icon);
         }
-        if let Some((who, name, message, voice)) = poke {
-            self.receive_poke(Some(who), name, message, voice);
+        if let Some(((who, name, message, voice), style)) = poke {
+            self.receive_poke(Some(who), name, message, voice, style);
         }
         if let Some((t, e, go)) = toast {
             self.toast(t, e);

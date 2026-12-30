@@ -9,6 +9,7 @@ Tout est calculé ici, sans aucun enregistrement : rien à créditer. Les matiè
 de `gen-sons.py`. L'application (`sounds.rs`) et le client web (`app.js`) lisent les mêmes
 fichiers. Chaque ensemble a un son pour chaque notification (`KEYS`, les noms de
 `Sound::key`) : on peut en prendre un ici et l'autre là. Le premier est celui de départ.
+Un enregistrement de plus, `animations.mp3`, a un bruit par animation de poke.
 """
 import importlib.util, json, subprocess, sys, zlib
 from pathlib import Path
@@ -100,9 +101,9 @@ def _():  # Une bulle qui éclate.
     return room(mix(0.2, (0, 1, tone(0.1, 420, 1150, 0.04)), (0.075, 0.35, hiss(0.02, 1500, 7000) * np.exp(-clock(0.02) / 0.004))), 0.12, 0.25)
 
 @ours("private")
-def _():  # Une lettre à la machine à écrire, jusqu'à la clochette du bout de ligne.
+def _():  # Deux touches de machine à écrire, et sa clochette.
     key = lambda f: mix(0.08, (0, 0.9, struck(0.08, f, IRON, 0.007)), (0, 0.8, struck(0.08, f * 0.22, WOOD, 0.012)))
-    return room(mix(0.9, (0, 0.9, key(1500)), (0.09, 0.7, key(1720)), (0.16, 0.9, key(1430)), (0.27, 0.8, key(1650)), (0.4, 0.42, struck(0.5, 2850, GLASS, 0.14))), 0.12, 0.3)
+    return room(mix(0.34, (0, 0.9, key(1500)), (0.07, 0.8, key(1720)), (0.14, 0.42, struck(0.2, 2850, GLASS, 0.06))), 0.08, 0.15)
 
 @ours("mention")
 def _():  # On me siffle : « fuit-fuiiit ! »
@@ -136,21 +137,29 @@ def brass(secs, *notes):
         out = out + sum(np.sin(turn * k) / k ** 0.7 * blow ** (1 + 0.45 * k) for k in range(1, 13) if NOTE(note) * k < 9000)
     return out / len(notes)
 
+def curtain(secs, tune):
+    """Un rideau de scène : l'étoffe qui file, et ses anneaux sur la tringle."""
+    cloth = hiss(secs, 500, 5000) * swell(int(secs * RATE), 0.6, 5)
+    rail = [(0.02 + (secs - 0.06) * (i / 13) ** 0.8, 0.12 + 0.012 * i, struck(0.05, 2600 + tune * i, IRON, 0.008)) for i in range(14)]
+    return cloth, rail
+
 @ours("share")
 def _():  # Le rideau s'ouvre sur la scène : « ta-daaa ! »
-    n = int(0.36 * RATE)
-    cloth = hiss(0.36, 500, 5000) * swell(n, 0.6, 5)
-    rail = [(0.02 + 0.3 * (i / 13) ** 0.8, 0.12 + 0.012 * i, struck(0.05, 2600 + 90 * i, IRON, 0.008)) for i in range(14)]
+    cloth, rail = curtain(0.36, 90)
     return room(mix(1.2, (0, 0.2, cloth), *rail, (0.34, 0.55, brass(0.11, 60, 67, 72, 76)), (0.48, 0.75, brass(0.6, 60, 67, 72, 76, 79))), 0.2, 0.5)
 
 @ours("shareend")
-def _():  # L'écran s'éteint : l'image se ferme en un point.
-    return room(mix(0.5, (0, 0.8, click(1300, 0.9)), (0.02, 0.22, hiss(0.06, 1500, 9000)), (0.05, 0.6, tone(0.36, 3200, 70, 0.16)), (0.36, 0.3, struck(0.1, 2600, GLASS, 0.02))), 0.1, 0.25)
+def _():  # Deux notes qui redescendent, et le rideau se referme.
+    cloth, rail = curtain(0.34, -70)
+    rail = [(0.24 + at, 1.3 * force, ring) for at, force, ring in rail]
+    return room(mix(0.85, (0, 0.5, brass(0.1, 60, 64, 67, 72)), (0.13, 0.5, brass(0.22, 55, 60, 64)), (0.24, 0.3, cloth), *rail, (0.56, 1, tone(0.22, 130, 62, 0.06))), 0.16, 0.4)
 
 @ours("live")
-def _():  # Le décompte avant l'antenne : trois, deux, un, direct.
-    pip = lambda secs, f: np.sin(TAU * f * clock(secs)) * np.minimum(1, np.minimum(clock(secs) / 0.004, clock(secs)[::-1] / 0.01))
-    return mix(1.15, (0, 0.8, pip(0.07, 1000)), (0.25, 0.8, pip(0.07, 1000)), (0.5, 0.8, pip(0.07, 1000)), (0.75, 1, pip(0.38, 2000)))
+def _():  # Le générique d'une émission : un roulement, et le jingle.
+    roll = [(0.021 * i, 0.12 + 0.03 * i, mix(0.06, (0, 1, hiss(0.05, 900, 6000) * np.exp(-clock(0.05) / 0.012)), (0, 0.5, tone(0.05, 240, 190, 0.02)))) for i in range(12)]
+    crash = hiss(0.7, 3500, 11000) * np.exp(-clock(0.7) / 0.16)
+    beat = lambda note, long: mix(long, (0, 1, string(long, NOTE(note), 0.9, 0.5)), (0, 0.6, string(long, NOTE(note + 12), 0.9, 0.4)), (0, 0.5, bar(note, long, 0.2)))
+    return room(mix(1.35, *roll, (0.27, 0.9, beat(74, 0.2)), (0.37, 0.8, beat(74, 0.2)), (0.47, 0.9, beat(79, 0.2)), (0.62, 1, beat(83, 0.6)), (0.62, 0.8, beat(86, 0.6)), (0.62, 0.8, tone(0.25, 150, 75, 0.08)), (0.62, 0.22, crash)), 0.2, 0.5)
 
 @ours("request")
 def _():  # Quelqu'un sonne à la porte : « ding, dong ».
@@ -221,13 +230,9 @@ def _():  # Le même talkie, qui n'accroche pas.
     return mix(0.6, (0, 1, beeps / np.max(np.abs(beeps))), (0.14, 0.4, burst), (0.23, 0.9, bar(55, 0.3, 0.07)), (0.35, 1, bar(51, 0.24, 0.09)))
 
 @ours("poke")
-def _():  # Un jouet qui couine sous le doigt : « pouic, pouic ! »
-    def squeak(secs, a, b, c):
-        n = int(secs * RATE)
-        f = np.interp(np.linspace(0, 1, n), (0, 0.35, 1), (a, b, c))
-        turn = TAU * np.cumsum(f) / RATE
-        return (np.sin(turn) + 0.6 * np.sin(2 * turn) + 0.4 * np.sin(3 * turn) + 0.10 * hiss(secs, 1000, 6000)) * swell(n, 0.12, 1.5)
-    return room(mix(0.55, (0, 1, squeak(0.13, 700, 1250, 850)), (0.2, 1, squeak(0.2, 750, 1550, 800))), 0.1, 0.25)
+def _():  # On frappe à la porte : « toc, toc, toc ! »
+    door = lambda f: mix(0.2, (0, 1, struck(0.2, f, [(1, 1, 1), (1.62, 0.8, 0.8), (2.41, 0.7, 0.6), (3.9, 0.35, 0.35)], 0.032)), (0, 0.3, tone(0.1, 230, 130, 0.025)), (0, 0.45, hiss(0.012, 900, 4500)))
+    return room(mix(0.72, (0, 0.9, door(520)), (0.17, 0.9, door(506)), (0.34, 1.1, door(540))), 0.16, 0.3, 4000)
 
 @ours("ring")
 def _():  # Une ritournelle à la kalimba, qui se répète.
@@ -391,8 +396,9 @@ def _():  # « Psst », puis on se racle la gorge.
     rasp = filtered(np.sign(np.sin(TAU * 92 * clock(0.2))) * (0.5 + 0.5 * hiss(0.2, 200, 1500)), 250, 1300) * swell(int(0.2 * RATE), 0.2, 3)
     return mix(0.6, (0, 0.5, hiss(0.13, 3600, 9000) * swell(int(0.13 * RATE), 0.12, 2)), (0.2, 0.6, rasp), (0.38, 0.45, rasp))
 @real("poke")
-def _():  # Trois coups francs sur la porte.
-    return room(mix(0.7, *[(0.13 * i, 0.85 + 0.07 * i, knock(47, 0.05)) for i in range(3)]), 0.3, 0.5)
+def _():  # Du bout de l'ongle, sur une vitre.
+    pane = lambda f: mix(0.2, (0, 1, struck(0.2, f, [(1, 1, 1), (1.87, 0.6, 0.7), (3.1, 0.35, 0.4)], 0.028)), (0, 0.4, struck(0.04, 3300, IRON, 0.005)))
+    return room(mix(0.6, *[(0.12 * i, 0.85 + 0.07 * i, pane(870 + 12 * i)) for i in range(4)]), 0.14, 0.3)
 @real("ring")
 def _():
     return room(mix(2.0, (0, 1, bell_old(0.62)), (0.95, 1, bell_old(0.62))), 0.15, 0.4)
@@ -682,6 +688,68 @@ for key, layers in CLASSIC.items():
     sound("classique", key)(lambda layers=layers: compose(layers))
 
 
+# --- Les pokes : à chaque animation son bruit, dans tous les ensembles ----------------------------
+# Les clés sont les numéros de `pokes.rs`, et chaque bruit suit le mouvement de `startle.rs`. La
+# première animation, le sursaut, garde le son de poke qu'on a choisi.
+move = lambda style: sound("animations", str(style))
+
+@move(1)
+def _():  # Tremblote : on claque des dents.
+    return room(mix(0.9, *[(0.043 * i, (0.6 + 0.4 * (i % 2)) * (1 - i / 22), struck(0.06, 1150 + 260 * (i % 2) + m.rng.uniform(-40, 40), WOOD, 0.011)) for i in range(20)]), 0.08, 0.2)
+
+@move(2)
+def _():  # Pirouette : deux tours qui sifflent, et une étincelle.
+    turn = lambda a, b: hiss(0.36, a, b) * swell(int(0.36 * RATE), 0.5, 5)
+    return room(mix(1.25, (0, 0.35, turn(500, 2200)), (0.36, 0.4, turn(700, 3200)), (0.04, 0.5, whistle(0.72, 620, 1750, 1.4)), (0.82, 0.5, struck(0.4, 2637, GLASS, 0.12)), (0.88, 0.4, struck(0.35, 3520, GLASS, 0.1))), 0.2, 0.4)
+
+def boing(secs, note, wide, speed):
+    """Un ressort : la note tremble de moins en moins."""
+    t = clock(secs)
+    f = note * (1 + wide * np.exp(-t / (secs * 0.4)) * np.sin(TAU * speed * t)) * (1 + 0.35 * t / secs)
+    turn = TAU * np.cumsum(f) / RATE
+    return sum(np.sin(turn * k) / k ** 0.8 for k in (1, 2, 3, 5)) * np.exp(-t / (secs * 0.35)) * np.minimum(1, t / 0.004)
+
+@move(3)
+def _():  # Salto : le ressort, le vol, la réception.
+    return room(mix(1.05, (0, 0.8, boing(0.45, 210, 0.3, 17)), (0.18, 0.4, whistle(0.5, 700, 1500, 0.6)), (0.74, 1.4, tone(0.16, 210, 75, 0.05)), (0.74, 0.5, hiss(0.07, 400, 2600) * np.exp(-clock(0.07) / 0.02))), 0.12, 0.3)
+
+@move(4)
+def _():  # Crêpe : « splatch », et elle se décolle en rebondissant.
+    splat = mix(0.25, (0, 1, hiss(0.2, 250, 3200) * np.exp(-clock(0.2) / 0.035)), (0, 1.2, tone(0.15, 260, 70, 0.04)), (0.02, 0.6, bubbles(0.2, 9, 300, 900)))
+    return room(mix(1.25, (0.02, 1.2, splat), (0.5, 0.7, boing(0.7, 150, 0.45, 9))), 0.1, 0.25)
+
+@move(5)
+def _():  # Ballon : trois souffles, puis il se dégonfle.
+    blow = lambda i: hiss(0.2, 700 + 250 * i, 3000 + 700 * i) * swell(int(0.2 * RATE), 0.55, 3)
+    creaks = [(0.27 * i + 0.1, 0.12, whistle(0.1, 520 + 160 * i, 760 + 200 * i)) for i in range(3)]
+    n = int(0.62 * RATE)
+    f = np.linspace(520, 150, n) * (1 + 0.12 * np.sin(TAU * 9 * clock(0.62)[:n]))
+    flap = np.maximum(0, np.sin(TAU * np.cumsum(f) / RATE)) ** 3 - 0.3
+    air = filtered(flap * (1 + 0.5 * hiss(0.62, 300, 5000)), 250, 4200) * np.minimum(1, clock(0.62) / 0.02) * np.linspace(1, 0.25, n)
+    return room(mix(1.75, *[(0.27 * i, 0.4 + 0.08 * i, blow(i)) for i in range(3)], *creaks, (1.05, 1, air)), 0.08, 0.2)
+
+@move(6)
+def _():  # Fusée : la mise à feu, la montée, et la retombée.
+    n = int(0.95 * RATE)
+    burn = hiss(0.95, 120, 2400) * np.minimum(1, clock(0.95) / 0.22) * np.minimum(1, clock(0.95)[::-1] / 0.45)
+    return room(mix(1.75, (0, 0.9, burn), (0.22, 0.35, whistle(0.7, 420, 2300, 0.8)), (1.02, 0.25, whistle(0.45, 1700, 480, 1.2)), (1.49, 1.6, tone(0.2, 180, 60, 0.06)), (1.49, 0.5, hiss(0.1, 300, 2000) * np.exp(-clock(0.1) / 0.03))), 0.16, 0.4)
+
+@move(7)
+def _():  # Coup de foudre : le claquement, et le tonnerre qui roule.
+    t = clock(1.25)
+    rumble = hiss(1.25, 60, 420) * np.exp(-t / 0.4) * (0.65 + 0.35 * np.sin(TAU * 5.3 * t + 2 * np.sin(TAU * 1.9 * t)))
+    zap = mix(0.15, *[(m.rng.uniform(0, 0.12), m.rng.uniform(0.3, 1), struck(0.02, m.rng.uniform(2000, 5000), IRON, 0.004)) for _ in range(12)])
+    crack = hiss(0.3, 700, 9000) * np.exp(-clock(0.3) / 0.045)
+    return room(mix(1.45, (0, 0.35, zap), (0.156, 1.1, crack), (0.2, 0.5, crack), (0.16, 1.6, rumble)), 0.22, 0.6)
+
+@move(8)
+def _():  # Feu d'artifice : trois gerbes, qui montent et crépitent.
+    def burst(high):
+        sparks = [(m.rng.uniform(0.08, 0.55), m.rng.uniform(0.1, 0.45), struck(0.03, m.rng.uniform(2500, 5500), WOOD, 0.004)) for _ in range(26)]
+        return mix(0.65, (0, 1.3, tone(0.25, 170 * high, 55, 0.07)), (0, 0.6, hiss(0.25, 400, 5000) * np.exp(-clock(0.25) / 0.05)), *sparks)
+    return room(mix(1.75, (0, 0.3, whistle(0.18, 900, 2300)), (0.19, 0.9, burst(1)), (0.37, 0.2, whistle(0.15, 1000, 2500)), (0.53, 0.8, burst(1.15)), (0.7, 0.2, whistle(0.16, 1100, 2800)), (0.87, 1, burst(0.9))), 0.2, 0.5)
+
+
 # --- Les fichiers --------------------------------------------------------------------------------
 LOUD, PEAK = 0.05, 0.34
 
@@ -698,7 +766,7 @@ def loudness(x):
 def finished(where, key):
     m.rng = np.random.default_rng(zlib.crc32(f"{where} {key}".encode()))
     x = filtered(SETS[where][key](), 50, 13000)
-    x *= min(LOUD * FORCE.get(key, 1) / loudness(x), PEAK / np.max(np.abs(x)))
+    x *= min(LOUD * FORCE.get("poke" if where == "animations" else key, 1) / loudness(x), PEAK / np.max(np.abs(x)))
     # Du silence devant ferait attendre ; derrière, la queue s'efface quand on ne l'entend plus.
     heard = np.nonzero(np.abs(x) > 0.0015)[0]
     x = x[heard[0] : heard[-1] + 1]
@@ -712,9 +780,10 @@ def main():
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     index = {}
     for where, sounds in SETS.items():
-        assert set(sounds) == set(KEYS), (where, set(KEYS) ^ set(sounds))
+        keys = KEYS if where != "animations" else list(sounds)
+        assert set(sounds) == set(keys), (where, set(keys) ^ set(sounds))
         tape, places, at = [np.zeros(int(GAP * RATE))], {}, GAP
-        for key in KEYS:
+        for key in keys:
             x = finished(where, key)
             places[key] = [round(at, 3), round(len(x) / RATE, 4)]
             if out:

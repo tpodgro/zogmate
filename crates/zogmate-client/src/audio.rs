@@ -543,6 +543,20 @@ impl Controls {
             self.play_at(data, None, spoken);
         }
     }
+    /// Un poke : le bruit de son animation, sauf si la voix l'annonce.
+    pub fn play_poke(&self, style: u8) {
+        if self.silent(Sound::Poke) {
+            return;
+        }
+        match self.voiced(Sound::Poke) {
+            (phrase, true) => self.play_at(phrase, None, true),
+            _ => self.sample_poke(style),
+        }
+    }
+    /// Fait écouter le bruit d'une animation de poke.
+    pub fn sample_poke(&self, style: u8) {
+        self.play_at(self.sfx_bank.poke(style), None, false);
+    }
     /// Annonce un chuchotement. Faux si on ne l'entendra pas : rien à attendre.
     fn announce_whisper(&self) -> bool {
         let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));

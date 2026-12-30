@@ -570,21 +570,24 @@ const soundTapes = {}; // ensemble -> enregistrement, ou sa promesse tant qu'il 
 function loadSounds(id) {
   if (!audio || !S.settings.sounds) return null;
   // La fin de l'adresse change avec les sons : jamais ceux d'avant avec les places de maintenant.
-  soundTapes[id] ||= fetch(`sons/${id}.mp3?${SOUND_PLACES[id].error.join('-')}`)
+  soundTapes[id] ||= fetch(`sons/${id}.mp3?${Object.values(SOUND_PLACES[id]).pop().join('-')}`)
     .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))).then((b) => audio.decodeAudioData(b))
     .then((b) => (soundTapes[id] = b)).catch((e) => { log('sons :', e); delete soundTapes[id]; });
   return soundTapes[id];
 }
 // Tous les ensembles dont je me sers.
-const loadMySounds = () => { for (const id of new Set(Object.keys(SOUND_PLACES[SOUND_SETS[0][0]]).map(soundSet))) loadSounds(id); };
+const loadMySounds = () => { for (const id of new Set([...Object.keys(SOUND_PLACES[SOUND_SETS[0][0]]).map(soundSet), 'animations'])) loadSounds(id); };
+// Un poke : le bruit de son animation, dans un enregistrement à part. La première n'en a
+// pas : c'est le son de poke qu'on a choisi.
+const playPoke = (style) => (SOUND_PLACES.animations[style] ? playSound(String(style), 'animations') : playSound('poke'));
 // Joue le son de cet évènement. Le décodage peut le décaler de quelques millièmes : on le
 // prend un peu large, sans le silence devant, qui le ferait attendre.
-function playSound(kind) {
-  const id = soundSet(kind), tape = loadSounds(id), place = SOUND_PLACES[id][kind];
+function playSound(kind, id = soundSet(kind)) {
+  const tape = loadSounds(id), place = SOUND_PLACES[id][kind];
   if (tape instanceof Promise) {
     // À peine arrivé, l'enregistrement charge encore : le son attend un peu, puis renonce.
     const asked = performance.now();
-    tape.then(() => { if (soundTapes[id] instanceof AudioBuffer && performance.now() - asked < 1500) playSound(kind); });
+    tape.then(() => { if (soundTapes[id] instanceof AudioBuffer && performance.now() - asked < 1500) playSound(kind, id); });
     return;
   }
   if (!tape || !place) return;
@@ -613,11 +616,11 @@ function tooSoon(kind) {
   beeped[kind] = now;
   return false;
 }
-function beep(kind, asked) {
+function beep(kind, asked, play = playSound) {
   const way = noticeWay(kind);
   if (!S.settings.sounds || (!asked && (way === 'off' || silent(kind) || tooSoon(kind)))) return;
   if (way === 'voice' && announce(kind, undefined, asked)) return;
-  if (audio) playSound(kind);
+  if (audio) play(kind);
 }
 
 function applyTheme() {
@@ -1254,22 +1257,14 @@ function onControl(m) {
       dropMessage(v.id);
       break;
     }
-    case 'Poke': {
-      const c = S.clients.get(v.from);
-      if (!c || !S.settings.pokes || blocks(c, 'pokes')) break;
-      beep('poke');
-      if (S.protocol < 32) lobby.poke(S.me); // Un serveur plus ancien n'envoie pas `Poked`.
-      if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), { voice: 1600, sound: 900, off: 0 }[noticeWay('poke')]);
-      const text = tr`${c.nickname} t'a poké` + (v.message ? ` : ${v.message}` : ' !');
-      alertOf('poke', c.id, text, { long: true, ...toPerson(c.id) });
-      sys(here(), text);
-      if (!still()) { document.body.classList.remove('wizz'); void document.body.offsetWidth; document.body.classList.add('wizz'); }
-      if (document.hidden) document.title = tr`${c.nickname} t'a poké`;
+    case 'Poke':
+      S.pokeDue = v; // Son animation arrive juste après.
+      if (S.protocol < 32) { lobby.poke(S.me); receivePoke(0); } // Un serveur plus ancien n'envoie pas `Poked`.
       break;
-    }
     // Quelqu'un s'est fait poker : moi, dans ce canal, ou par moi.
     case 'Poked':
       if (v.client !== S.me || (S.settings.pokes && !(v.from && blocks(S.clients.get(v.from), 'pokes')))) lobby.poke(v.client, pokeStyle(v.from, v.style));
+      if (v.client === S.me) receivePoke(pokeStyle(v.from, v.style));
       break;
     case 'Settings': break;
     case 'FriendRequest': {
@@ -2102,6 +2097,19 @@ function userMenu(u, ev) {
 
 // Voix proposées pour lire le petit mot d'un poke (mêmes numéros que l'application).
 const POKE_VOICES = [[tr('Non, sans voix'), 0], [tr('Voix féminine'), 1], [tr('Voix masculine'), 2], [tr('Voix grave'), 3], [tr('Voix aiguë'), 4]];
+// Le poke annoncé par `Poke`, avec l'animation que donne `Poked`.
+function receivePoke(style) {
+  const v = S.pokeDue, c = v && S.clients.get(v.from);
+  S.pokeDue = null;
+  if (!c || !S.settings.pokes || blocks(c, 'pokes')) return;
+  beep('poke', false, () => playPoke(style));
+  if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), { voice: 1600, sound: Math.max(900, (POKES[style] || POKES[0])[2]), off: 0 }[noticeWay('poke')]);
+  const text = tr`${c.nickname} t'a poké` + (v.message ? ` : ${v.message}` : ' !');
+  alertOf('poke', c.id, text, { long: true, ...toPerson(c.id) });
+  sys(here(), text);
+  if (!still()) { document.body.classList.remove('wizz'); void document.body.offsetWidth; document.body.classList.add('wizz'); }
+  if (document.hidden) document.title = tr`${c.nickname} t'a poké`;
+}
 function speakPoke(text, voice) {
   if (!voice || !text || !('speechSynthesis' in window)) return;
   const u = new SpeechSynthesisUtterance(String(text).slice(0, 200));
@@ -2151,7 +2159,7 @@ function pokePicker(card, u) {
     const b = el('button', mine(n) ? '' : 'locked', tr(name));
     b.type = 'button'; b.setAttribute('role', 'radio');
     if (!mine(n)) b.prepend(icon('lock', 14));
-    b.onclick = () => show(n);
+    b.onclick = () => { show(n); if (audio && S.settings.sounds) playPoke(n); };
     list.append(b);
   });
   card.append(stage, list, hint);

@@ -10,14 +10,17 @@ pub struct Set {
     pub recording: &'static [u8],
 }
 
-macro_rules! sets {
-    ($($id:literal $name:literal),*) => {
-        [$(Set {
+macro_rules! set {
+    ($id:literal $name:literal) => {
+        Set {
             id: $id,
             name: $name,
             recording: include_bytes!(concat!("../../../assets/sons/", $id, ".mp3")),
-        }),*]
+        }
     };
+}
+macro_rules! sets {
+    ($($id:literal $name:literal),*) => { [$(set!($id $name)),*] };
 }
 
 /// Le premier est celui qu'on entend sans avoir choisi.
@@ -30,6 +33,11 @@ pub static SETS: [Set; 6] = sets!(
     "classique" "Classique"
 );
 
+/// Le bruit de chaque animation de poke, sous son numéro (`zogmate_proto::pokes`).
+/// Il s'entend quel que soit l'ensemble choisi. La première animation n'en a pas :
+/// c'est le son de poke de l'ensemble.
+pub static ANIMATIONS: Set = set!("animations" "");
+
 /// Où commence chaque son de chaque ensemble, et combien il dure, en secondes.
 pub static PLACES: &str = include_str!("../../../assets/sons/sons.json");
 
@@ -41,7 +49,8 @@ pub fn chosen(id: &str) -> &'static Set {
 /// Le fichier demandé par le client web, par exemple `doux.mp3`.
 pub fn file(name: &str) -> Option<&'static [u8]> {
     let id = name.strip_suffix(".mp3")?;
-    SETS.iter().find(|s| s.id == id).map(|s| s.recording)
+    let mut all = SETS.iter().chain([&ANIMATIONS]);
+    all.find(|s| s.id == id).map(|s| s.recording)
 }
 
 #[cfg(test)]
@@ -51,6 +60,7 @@ mod tests {
     #[test]
     fn files_and_the_first_set() {
         assert_eq!(file("doux.mp3"), Some(chosen("doux").recording));
+        assert_eq!(file("animations.mp3"), Some(ANIMATIONS.recording));
         assert_eq!(file("doux"), None);
         assert_eq!(file("../sons/doux.mp3"), None);
         assert_eq!(chosen("").id, "zogmate");
