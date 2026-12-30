@@ -18,6 +18,8 @@ mod audience;
 mod ban;
 #[path = "gui/blaze.rs"]
 mod blaze;
+#[path = "gui/blazing.rs"]
+mod blazing;
 #[path = "gui/bubbles.rs"]
 mod bubbles;
 #[path = "gui/calibrate.rs"]

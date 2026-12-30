@@ -189,8 +189,8 @@ impl App {
             view.table(&p, &s.ground, Color32::WHITE);
             view.table(&p, &s.glow, warm);
         }
-        if let Some((part, secs)) = self.fuse(table) {
-            fuse::paint(&p, &view, part, secs, (!calm).then_some(time));
+        if let Some(burning) = self.fuse(table) {
+            fuse::paint(&p, &view, burning, (!calm).then_some(time));
             pace::animate(&ctx, if calm { pace::REST } else { pace::LIVELY });
         }
         for c in chairs.iter().filter(|c| !c.far()) {
