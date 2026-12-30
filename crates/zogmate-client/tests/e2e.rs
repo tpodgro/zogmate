@@ -923,7 +923,11 @@ fn connects_with_a_server_name() {
             account::offer(&code, &bundle).await.unwrap();
             // Le code se saisit sans tirets ni majuscules.
             let typed = code.to_lowercase().replace('-', "");
+            assert!(!account::claimed(&code).await.unwrap());
             assert_eq!(account::claim(&typed).await.unwrap(), bundle);
+            // Il ne sert qu'une fois, et l'appareil d'origine le voit.
+            assert!(account::claimed(&code).await.unwrap());
+            assert!(account::claim(&code).await.is_err());
             // Le code s'affiche avant la fin du dépôt : saisi trop tôt, il
             // attend le compte au lieu d'échouer.
             let early = account::new_code();
@@ -935,8 +939,9 @@ fn connects_with_a_server_name() {
             // Mauvais code : rien, avec un message clair.
             let err = account::claim(&account::new_code()).await.unwrap_err();
             assert!(format!("{err:#}").contains("aucun compte"), "{err:#}");
-            // Une fois l'appairage terminé, le code ne donne plus rien.
-            tokio::time::sleep(Duration::from_millis(1100)).await;
+            // Une fois l'appairage fermé, le code ne donne plus rien.
+            let code = account::new_code();
+            account::offer(&code, &bundle).await.unwrap();
             account::withdraw(&code).await.unwrap();
             assert!(account::claim(&code).await.is_err());
 

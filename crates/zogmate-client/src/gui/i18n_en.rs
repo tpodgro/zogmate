@@ -275,6 +275,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Envoi du compte en cours : tu peux déjà scanner ou recopier.", "Sending your account: you can already scan or copy."),
     ("Appairage impossible : {}", "Pairing failed: {}"),
     ("Sans accès à l'annuaire, utilise un fichier de compte (plus bas).", "Without access to the directory, use an account file (below)."),
+    ("Ton compte est arrivé sur l'autre appareil. Ce code ne marche plus.", "Your account has reached the other device. This code no longer works."),
     ("Ce code a expiré.", "This code has expired."),
     ("Copier", "Copy"),
     ("Copié", "Copied"),
