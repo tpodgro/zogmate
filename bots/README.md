@@ -45,6 +45,9 @@ S'il a fuité, « Nouveau jeton » rend l'ancien inutilisable.
   donne le reste, dans les canaux où il peut entrer et dans Global.
 - **Sauvegarde des messages privés** : le serveur accepte pour lui la durée que chacun
   choisit. Ces copies restent sur l'appareil de la personne.
+- **Commandes discrètes** : une commande que le bot a déclarée (`commands`) ne se
+  montre qu'à la personne qui l'écrit et au bot. Avec `answer`, sa réponse aussi. Ni
+  l'une ni l'autre ne reste dans l'historique du canal.
 - **Voix** : il n'entend rien et ne parle pas.
 - **Place** : il est affiché à part, sous les canaux, et ne prend pas de place dans un
   canal limité. Jusqu'à la 0.32.0, il apparaît, micro et son coupés, dans le canal
@@ -121,6 +124,8 @@ Ajoute un `ref` de ton choix pour recevoir `ok`, ou pour savoir quelle demande a
 | `type` | Champs |
 |---|---|
 | `send` | `place`, `text` |
+| `answer` | `message`, `text` : répond à un message reçu, là où il a été écrit ; seul son auteur voit la réponse (après la 0.38.0) |
+| `commands` | `names` : ses commandes, sans `!`, 100 au plus ; à redonner à chaque connexion (après la 0.38.0) |
 | `edit` | `message`, `text` |
 | `delete` | `message` |
 | `react` | `message`, `emoji` ; une deuxième fois, la réaction s'enlève |
@@ -135,6 +140,9 @@ Ajoute un `ref` de ton choix pour recevoir `ok`, ou pour savoir quelle demande a
 ```json
 { "type": "send", "place": { "channel": 3 }, "text": "Bonjour !", "ref": 1 }
 ```
+
+Un serveur plus ancien refuse `answer` et `commands` par une erreur : le bot peut alors
+répondre en privé, avec `{"member": …}`.
 
 Au clic droit sur un canal ou une personne, le mode Développeur ajoute « Copier
 l'identifiant ».

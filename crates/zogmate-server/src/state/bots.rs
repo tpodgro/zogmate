@@ -5,7 +5,7 @@
 use super::*;
 use sha2::{Digest, Sha256};
 use store::SavedBot;
-use zogmate_proto::bots::{BotInfo, MAX_BOTS};
+use zogmate_proto::bots::{BotInfo, COMMAND_PREFIX, MAX_BOTS};
 
 const ADMIN_ONLY: &str = "seul un administrateur peut gérer les bots";
 /// Une autre connexion a pris la place de celle-ci.
@@ -14,6 +14,16 @@ pub const ELSEWHERE: &str = "ce bot s'est connecté ailleurs";
 pub(super) const KEPT: &str =
     "un bot ne s'expulse pas : un administrateur peut le supprimer dans les réglages du serveur";
 const NO_BOT: &str = "ce bot n'existe plus";
+
+/// Commandes au plus qu'un bot peut déclarer.
+const MAX_COMMANDS: usize = 100;
+
+/// Le nom d'une commande : « ! De 20 » donne « de ».
+fn command_of(text: &str) -> Option<String> {
+    let text = text.strip_prefix(COMMAND_PREFIX).unwrap_or(text);
+    let name = text.split_whitespace().next()?;
+    Some(name.to_lowercase())
+}
 
 fn hash(token: &str) -> String {
     let digest = Sha256::digest(format!("zogmate-bot:{token}"));
@@ -227,10 +237,57 @@ impl Server {
         self.lock().clients.get(&id).is_some_and(|c| c.bot)
     }
 
+    /// Les commandes d'un bot. Remplace celles qu'il avait données.
+    pub fn set_bot_commands(&self, id: ClientId, names: &[String]) -> Res {
+        if names.len() > MAX_COMMANDS {
+            return Err(format!("{MAX_COMMANDS} commandes au plus"));
+        }
+        if let Some(c) = self.lock().clients.get_mut(&id).filter(|c| c.bot) {
+            c.commands = names.iter().filter_map(|n| command_of(n)).collect();
+        }
+        Ok(())
+    }
+
+    /// La réponse d'un bot à un message, que seul l'auteur de ce message voit.
+    pub fn answer(&self, bot: ClientId, target: ChatTarget, to: ClientId, text: &str) -> Res {
+        self.post(bot, target, text, None, Marks::default(), None, Some(to))
+    }
+
+    /// Les bots dont ce texte est une commande.
+    pub(super) fn asked_bots(st: &Inner, sender: &Client, text: &str) -> Vec<ClientId> {
+        if sender.bot || !text.starts_with(COMMAND_PREFIX) {
+            return Vec::new();
+        }
+        let Some(name) = command_of(text) else {
+            return Vec::new();
+        };
+        let bots = st.clients.values();
+        bots.filter(|c| c.bot && c.commands.contains(&name))
+            .map(|c| c.info.id)
+            .collect()
+    }
+
+    /// Montre un message à son auteur et à `to`, et à personne d'autre. Il n'est
+    /// pas gardé dans l'historique du canal.
+    pub(super) fn send_aside_locked(st: &mut Inner, to: &[ClientId], msg: &ChatMessage) {
+        for id in to {
+            if let ChatTarget::Channel(ch) = msg.target
+                && let Some(c) = st.clients.get_mut(id).filter(|c| c.bot)
+            {
+                c.called_in.insert(ch);
+            }
+        }
+        for c in to.iter().chain([&msg.from]) {
+            if let Some(c) = st.clients.get(c) {
+                Self::send_chat(st, c, msg);
+            }
+        }
+    }
+
     /// Un message de ce canal s'adresse peut-être à des bots, qui n'y sont pas
     /// toujours. Ils ne reçoivent que lui, et peuvent dès lors y répondre.
     pub(super) fn call_bots_locked(st: &mut Inner, channel: ChannelId, msg: &ChatMessage) {
-        let command = msg.text.starts_with(zogmate_proto::bots::COMMAND_PREFIX);
+        let command = msg.text.starts_with(COMMAND_PREFIX);
         let called = |c: &Client| {
             let name = c.info.nickname.as_str();
             c.bot

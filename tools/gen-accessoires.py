@@ -2139,21 +2139,6 @@ COUPES = [
 # reste le front, de y = 130 à 195, les joues, vers (110, 316), les tempes et le menton.
 # Rien ne dépasse du corps : voir `dedans`.
 
-# Le bord du corps au repos, large de 143 de chaque côté : `flameCurves` et `grow`.
-CORPS = [(56, 236), (56, 312.6), (113, 368), (199, 368)]
-
-
-def bord(y):
-    """La demi-largeur du corps à cette hauteur."""
-    if y <= 236:
-        return 143
-    lo, hi = 0, 1
-    for _ in range(30):
-        t = (lo + hi) / 2
-        lo, hi = (t, hi) if sum(w * p[1] for w, p in zip(((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3), CORPS)) < y else (lo, t)
-    return 199 - sum(w * p[0] for w, p in zip(((1 - lo) ** 3, 3 * lo * (1 - lo) ** 2, 3 * lo * lo * (1 - lo), lo ** 3), CORPS))
-
-
 def dedans(x, y, marge=8):
     """Ce point est-il sur le corps, quelle que soit la silhouette ? En haut, le crâne."""
     k = abs(x - 200) / 143
