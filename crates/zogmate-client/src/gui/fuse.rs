@@ -6,10 +6,12 @@ use super::{blazing, lobby, theme};
 use eframe::egui::epaint::{Mesh, Vertex, WHITE_UV};
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2, pos2, vec2};
 
-/// Où la mèche s'arrête, de chaque côté de mes cartes, en part du tour de la table.
-const GAP: f32 = 0.14;
-/// Où se pose le chiffre : entre le bout de la mèche et mes cartes.
-const COUNT: f32 = 0.105;
+/// Où la mèche s'arrête de chaque côté de mes cartes, et où brûlent les secondes, en
+/// part du tour de la table : entre le bout de la mèche et mes cartes.
+const WIDE: (f32, f32) = (0.14, 0.105);
+/// Dans la salle en hauteur, le bord tourne trop vite pour que les secondes le suivent :
+/// elles restent droites.
+const TALL: (f32, f32) = (0.13, 0.088);
 /// Les dernières millisecondes, où tout rougeoie.
 const HOT: u32 = 3000;
 
@@ -59,12 +61,14 @@ fn tongue(p: &egui::Painter, foot: Pos2, size: Vec2, lean: f32, t: f32, color: C
 /// le décor est calme : la mèche raccourcit, la flamme ne bouge pas.
 pub fn paint(p: &egui::Painter, view: &View, (left, from): (u32, u32), time: Option<f32>) {
     let rail = view.rail();
+    let wide = view.room.is_wide();
+    let (gap, count) = if wide { WIDE } else { TALL };
     let t = time.unwrap_or(0.6);
     let unit = view.unit([0.0, -3.0, FELT]);
     let hot = left <= HOT;
     let ink = if hot { theme::ORANGE } else { theme::HEART };
-    let end = 1.0 - GAP;
-    let tip = GAP + (end - GAP) * (left as f32 / from as f32).min(1.0);
+    let end = 1.0 - gap;
+    let tip = gap + (end - gap) * (left as f32 / from as f32).min(1.0);
     let at = rail.at(tip);
 
     let line = |from: f32, to: f32, wide: f32, color: Color32| {
@@ -78,9 +82,9 @@ pub fn paint(p: &egui::Painter, view: &View, (left, from): (u32, u32), time: Opt
     };
     // Un mince cordon doré, et sa cendre derrière.
     line(tip, end, 0.05, ASH.gamma_multiply(0.45));
-    line(GAP, tip, 0.05, ink);
-    p.circle_filled(rail.at(GAP), 0.025 * unit, ink);
-    line(GAP, tip, 0.016, WHITE_HOT.gamma_multiply(0.7));
+    line(gap, tip, 0.05, ink);
+    p.circle_filled(rail.at(gap), 0.025 * unit, ink);
+    line(gap, tip, 0.016, WHITE_HOT.gamma_multiply(0.7));
 
     // Ce qui vient de brûler refroidit.
     for n in 0..9 {
@@ -94,7 +98,7 @@ pub fn paint(p: &egui::Painter, view: &View, (left, from): (u32, u32), time: Opt
     }
 
     // Une flammèche, couchée à l'opposé de sa course.
-    let back = (rail.at(tip + 0.012) - rail.at(tip - 0.012)).normalized().x;
+    let back = rail.along(tip).x;
     let lean = back * 0.8 + 0.2 * (t * 3.1).sin();
     let breath = 1.0 + 0.16 * (t * 8.3).sin() + 0.1 * (t * 13.1).sin();
     let size = vec2(0.055, 0.27 * breath) * unit;
@@ -118,10 +122,12 @@ pub fn paint(p: &egui::Painter, view: &View, (left, from): (u32, u32), time: Opt
     }
     lobby::halo(p, at, vec2(0.11, 0.09) * unit, WHITE_HOT, 0.95);
 
-    // Les secondes brûlent sur le rebord. Dans la salle en hauteur, il tourne trop vite
-    // pour que le chiffre le suive tout à fait.
-    let along = (rail.at(COUNT + 0.012) - rail.at(COUNT - 0.012)).normalized();
-    let along = vec2(along.x, along.y.clamp(-0.3, 0.3)).normalized();
+    // Les secondes brûlent sur le rebord.
+    let along = if wide {
+        rail.along(count)
+    } else {
+        vec2(1.0, 0.0)
+    };
     let high = (unit * 0.74).clamp(24.0, 72.0);
-    blazing::paint(p, rail.at(COUNT), along, high, (left, from), time);
+    blazing::paint(p, rail.at(count), along, high, (left, from), time);
 }

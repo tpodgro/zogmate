@@ -197,7 +197,9 @@ impl App {
             number(ui, n, least, most);
         });
         let n = *n;
-        let busy = self.sparks_busy() || self.play.felt.leaving || t.me.is_none();
+        // Mes Sparks d'avant un changement de blindes reviennent d'abord.
+        let owed = self.play.cash.as_ref().is_some_and(|s| s.table != t.id);
+        let busy = self.sparks_busy() || self.play.felt.leaving || t.me.is_none() || owed;
         let label = tf!("Prendre {} jetons", amount(n));
         if Btn::main(&label).big().wide().enabled(!busy).show(ui) {
             self.click_sparks(Action::Bring {

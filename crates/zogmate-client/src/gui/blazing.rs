@@ -239,7 +239,7 @@ mod tests {
 
     #[test]
     fn every_number_keeps_its_strokes_inside() {
-        for n in 0..=15 {
+        for n in 0..=90 {
             let far = measure(n);
             assert!(far.iter().any(|d| *d < CELL), "{n}");
             // Le feu ne se coupe pas net sur les côtés ni en bas.
