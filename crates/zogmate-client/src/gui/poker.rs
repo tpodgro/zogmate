@@ -5,14 +5,14 @@ use super::i18n::tr;
 use super::premove::{self, Premove, Wish};
 use super::theme;
 use super::{App, blaze, cash, emoji, form, fuse, lobby, motion, pace, parlor};
-use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use form::Btn;
 use parlor::{FELT, Spot, View};
 use std::f32::consts::PI;
-use zogmate_proto::games::{Act, HIDDEN, MAX_POKER, Move, PokerView, RANKS, Rebuy, Status, Table};
+use zogmate_proto::games::{
+    Act, HIDDEN, MAX_POKER, Move, PokerView, RANKS, ROOMS, Rebuy, Status, Table,
+};
 
-/// Le tapis, sous les images de la salle le temps qu'elles arrivent.
-const DUSK: Color32 = Color32::from_rgb(0x24, 0x12, 0x16);
 /// Ce qui porte un texte dans la salle.
 const PLATE: Color32 = Color32::from_rgb(0x17, 0x10, 0x12);
 /// Du milieu d'une flamme à son pied, en rayons.
@@ -126,12 +126,15 @@ impl App {
             None => 10.0,
         };
         let p = ui.painter().with_clip_rect(all);
-        p.rect_filled(all, 0.0, DUSK);
+        let (which, files) = (self.play.room, parlor::files(self.play.room));
+        let room = parlor::room(which, tall);
+        // Sous les images de la salle, le temps qu'elles arrivent.
+        p.rect_filled(all, 0.0, room.dusk);
         // Mes cartes et mes boutons gardent le bas ; la salle passe dessous.
         let keep = if tall { foot * 0.75 } else { foot * 0.25 };
-        let view = View::cover(all.with_max_y(all.bottom() - keep), parlor::room(tall));
+        let view = View::cover(all.with_max_y(all.bottom() - keep), room);
         let ctx = ui.ctx().clone();
-        let scene = parlor::scene(&ctx, if tall { "salle-haut" } else { "salle-large" });
+        let scene = parlor::scene(&ctx, files.ground(tall));
         let time = pace::clock(ui.ctx());
         let calm = motion::calm();
         let t = if calm { 0.0 } else { time };
@@ -140,22 +143,18 @@ impl App {
         let warm = Color32::WHITE.gamma_multiply(flicker);
         if let Some(s) = &scene {
             view.ground(&p, &s.ground, Color32::WHITE);
-            let name = if tall {
-                "gradins-haut.webp"
-            } else {
-                "gradins-large.webp"
-            };
-            if let Some(wood) = parlor::ground(&ctx, name) {
-                view.stands(&p, &wood, parlor::bleachers(tall));
-            }
             let hearth = view.room.fire;
             lobby::chimney(&p, view.at(hearth), view.unit(hearth), 0.62, t);
             view.ground(&p, &s.glow, warm);
+            // Après le feu : son éclat ne connaît pas les gradins, et y dessinerait ce
+            // qu'ils cachent.
+            if let Some(wood) = parlor::ground(&ctx, files.stands(tall)) {
+                view.stands(&p, &wood, parlor::bleachers(tall));
+            }
             for (n, at) in view.room.lights.iter().enumerate() {
                 let beat = 0.30 + 0.10 * (t * 2.3 + n as f32 * 1.7).sin();
                 let size = Vec2::splat(view.unit(*at) * 0.55);
-                let gold = Color32::from_rgb(0xff, 0xb8, 0x66);
-                lobby::halo(&p, view.at(*at), size, gold, beat);
+                lobby::halo(&p, view.at(*at), size, view.room.halo, beat);
             }
             if !calm {
                 pace::animate(&ctx, pace::REST);
@@ -235,7 +234,8 @@ impl App {
             let low = view.image.bottom().min(all.bottom());
             let rise = low.min(all.bottom() - foot) - 70.0;
             let full = low < all.bottom();
-            dusk(&p, all.with_min_y(rise).with_max_y(low), full);
+            let shade = all.with_min_y(rise).with_max_y(low);
+            dusk(&p, shade, view.room.dusk, full);
             self.ui_mine(ui, &p, &view, (all, foot), i, v, seats);
             let low = all.with_min_y(all.bottom() - foot);
             ui.scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
@@ -504,7 +504,7 @@ impl App {
         if hand.status == Status::Folded && !hand.cards.is_empty() {
             let under = center + vec2(0.0, w * 0.2);
             let dark = Rect::from_center_size(under, vec2(w * 2.12, high * 1.08));
-            p.rect_filled(dark, w * 0.16, DUSK.gamma_multiply(0.66));
+            p.rect_filled(dark, w * 0.16, view.room.dusk.gamma_multiply(0.66));
         }
         let narrow = all.width() < 640.0;
         let r = w * if narrow { 0.38 } else { 0.46 };
@@ -897,9 +897,9 @@ fn flight(from: Spot, to: Spot, k: f32) -> Spot {
 }
 
 /// Un voile qui s'épaissit vers le bas.
-fn dusk(p: &egui::Painter, rect: Rect, full: bool) {
+fn dusk(p: &egui::Painter, rect: Rect, color: Color32, full: bool) {
     let mut mesh = egui::Mesh::default();
-    let low = DUSK.gamma_multiply(if full { 1.0 } else { 0.86 });
+    let low = color.gamma_multiply(if full { 1.0 } else { 0.86 });
     for (at, color) in [
         (rect.left_top(), Color32::TRANSPARENT),
         (rect.right_top(), Color32::TRANSPARENT),
@@ -913,12 +913,53 @@ fn dusk(p: &egui::Painter, rect: Rect, full: bool) {
     p.add(mesh);
 }
 
+/// Les salles au choix, chacune en petit avec son nom. Rend celle qu'on vient de
+/// choisir.
+pub fn ui_rooms(ui: &mut egui::Ui, now: u8) -> Option<u8> {
+    const GAP: f32 = 8.0;
+    let mut picked = None;
+    let pal = theme::pal();
+    let all = ui.available_width() + GAP;
+    let per = (all / 108.0).floor().clamp(2.0, f32::from(ROOMS));
+    let size = vec2(all / per - GAP - 0.1, 96.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(GAP);
+        for which in 0..ROOMS {
+            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+            let (name, on) = (parlor::room_name(which), which == now);
+            r.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, on, name)
+            });
+            let hot = r.hovered() || r.has_focus();
+            let p = ui.painter();
+            let view = rect.with_max_y(rect.bottom() - 26.0);
+            p.rect_filled(view, 12.0, parlor::room(which, false).dusk);
+            let tint = Color32::from_gray(if on || hot { 255 } else { 205 });
+            parlor::cover(p, view, 12.0, parlor::files(which).small, tint);
+            let (width, edge) = match (on, hot) {
+                (true, _) => (3.0_f32, theme::firm()),
+                (_, true) => (2.0, pal.dim),
+                _ => (1.0, pal.line),
+            };
+            let inside = egui::StrokeKind::Inside;
+            p.rect_stroke(view, 12.0, Stroke::new(width, edge), inside);
+            let ink = if on { pal.strong } else { pal.text };
+            let at = pos2(rect.center().x, rect.bottom() - 11.0);
+            p.text(at, Align2::CENTER_CENTER, name, theme::bold_font(13.0), ink);
+            if r.clicked() && !on {
+                picked = Some(which);
+            }
+        }
+    });
+    picked
+}
+
 /// Sur la carte du jeu : la salle, trois figures en éventail et des jetons.
-pub fn art(p: &egui::Painter, rect: Rect) {
+pub fn art(p: &egui::Painter, rect: Rect, room: u8) {
     let p = &p.with_clip_rect(rect.intersect(p.clip_rect()));
     let u = rect.height() / 150.0;
-    p.rect_filled(rect, 20.0, DUSK);
-    parlor::backdrop(p, rect, 20.0, "salle-mini.webp");
+    p.rect_filled(rect, 20.0, parlor::room(room, false).dusk);
+    parlor::backdrop(p, rect, 20.0, parlor::files(room).small);
     let at = rect.center() + vec2(0.0, 14.0 * u);
     // Le roi de cœur, la dame de trèfle et l'as de pique.
     for (x, y, angle, c) in [

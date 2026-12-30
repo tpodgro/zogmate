@@ -54,6 +54,11 @@ function trPage() {
 }
 
 const EN = new Map([
+  ["Notifications", "Notifications"],
+  ["Notifications ({})", "Notifications ({})"],
+  ["Vider la liste", "Clear list"],
+  ["Rien de neuf", "Nothing new"],
+  ["Ce que tu manques t'attend ici.", "What you miss waits for you here."],
   ["Gribouille", "Scribble"],
   ["Chacun dessine un mot à son tour. Les autres le devinent, le plus vite possible.", "Everyone draws a word in turn. The others guess it, as fast as they can."],
   ["À quoi on joue ?", "What are we playing?"],
@@ -214,6 +219,12 @@ const EN = new Map([
   ["Blindes {} / {}", "Blinds {} / {}"],
   ["Recave jusqu'au niveau {}", "Rebuys until level {}"],
   ["Recave", "Rebuy"],
+  ["Salle", "Room"],
+  ["Le salon", "The lounge"],
+  ["La plage", "The beach"],
+  ["Le toit", "The rooftop"],
+  ["La station", "The space station"],
+  ["Le coffre-fort", "The vault"],
   ["On peut remettre sa mise, ou rejoindre la partie, pendant les {} premières minutes environ", "You can stake again, or join the game, during about the first {} minutes"],
   ["Éliminé, on ne revient pas.", "Once out, there is no coming back."],
   ["{} niveaux", "{} levels"],

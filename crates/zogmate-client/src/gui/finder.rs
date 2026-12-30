@@ -56,7 +56,7 @@ pub const SPOTS: &[Spot] = &[
     at(DEVELOPER, "Mode Développeur", "bot bots api application identifiant développer developer"),
     at(SPARKS, "Historique de tes Sparks", "transactions mouvements reçus envoyés dépensés achats history received sent spent"),
     at(SPARKS, "Gagner des Sparks", "activer désactiver enable disable"),
-    at(SPARKS, "Parrainage", "code parrain inviter sponsor invite"),
+    at(SPARKS, "Parrainage", "code parrain inviter créateur influenceur sponsor invite creator"),
     at(SPARKS, "Code cadeau", "gift"),
     at(SPARKS, "Effacer ton compte Sparks", "supprimer données delete data"),
     at(DEVICES, "Ajouter un appareil", "code qr appairage téléphone scanner pair phone scan"),

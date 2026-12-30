@@ -478,12 +478,9 @@ impl App {
                 self.settings.save();
                 let percent = (self.settings.volume * 100.0).round() as i32;
                 self.toasts.retain(|t| !t.volume);
-                self.toast_to(
-                    tf!("Volume général : {} %", percent),
-                    false,
-                    Go::Settings(super::prefs::VOICE),
-                );
+                self.toast(tf!("Volume général : {} %", percent), false);
                 if let Some(t) = self.toasts.last_mut() {
+                    t.go = Some(Go::Settings(super::prefs::VOICE));
                     t.volume = true;
                 }
             }

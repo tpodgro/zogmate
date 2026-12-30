@@ -345,12 +345,13 @@ impl App {
         if let Some(v) = &mut self.view {
             v.info(text.clone());
         }
+        let mut alert = Alert::new(Sound::Poke, 0u64, text);
+        alert.go = who.map(Go::Person);
+        self.note_alert(&alert);
         if self.settings.alert(Sound::Poke) {
             // La carte, dans la fenêtre, permet de répondre.
             if self.alerts_go_out() {
-                let mut alert = Alert::new(Sound::Poke, 0u64, text);
-                alert.go = who.map(Go::Person);
-                self.alert(alert);
+                self.show_if_wanted(alert);
             }
             self.extras.poke = Some(banner);
         }

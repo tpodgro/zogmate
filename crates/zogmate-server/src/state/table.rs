@@ -3,6 +3,7 @@
 
 use super::{
     Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39, V42, V43, V44, V45,
+    V49,
 };
 use crate::games::holdem::{Holdem, Next};
 use crate::games::refuge::Refuge;
@@ -14,8 +15,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use zogmate_proto::games::{
     Act, BALLOT, Ballot, Brief, CHEER_EVERY, CHEERS, CHIPS, DrawPhase, DrawView, Felt, HIDDEN,
-    Hand, House, Ink, Kind, MAX_GUESS, Move, Paused, PokerSetup, PokerView, ROBOT, Rebuy, Recess,
-    Said, Seat, Setup, Stage, Status, THROW_EVERY, THROWS, Table, Test,
+    Hand, House, Ink, Kind, MAX_GUESS, Move, Paused, PokerSetup, PokerView, ROBOT, ROOMS, Rebuy,
+    Recess, Said, Seat, Setup, Stage, Status, THROW_EVERY, THROWS, Table, Test,
 };
 use zogmate_proto::refuge::{Place, RefugeAct};
 use zogmate_proto::{ClientId, ServerMsg, clean_message, rights, sparks};
@@ -151,6 +152,8 @@ pub(super) struct Game {
     id: String,
     setup: Setup,
     house: House,
+    /// La salle où se joue un poker.
+    room: u8,
     /// Les comptes d'un cashgame, et le nombre de coups qu'ils couvrent.
     books: BTreeMap<String, Account>,
     hand: u32,
@@ -184,6 +187,7 @@ impl Game {
             id: random_hex(32),
             setup,
             house: House::default(),
+            room: 0,
             books: BTreeMap::new(),
             hand: 0,
             rolling: false,
@@ -1319,6 +1323,12 @@ impl Server {
                 }
                 g.house = house;
             }
+            Act::Room(_) if !host => return Err(NOT_HOST.into()),
+            Act::Room(_) if !g.waiting() => return Err(STARTED.into()),
+            Act::Room(room) if room >= ROOMS || !matches!(g.setup, Setup::Poker(_)) => {
+                return Err(NO_GAME.into());
+            }
+            Act::Room(room) => g.room = room,
             Act::Start if !host => return Err(NOT_HOST.into()),
             Act::Start if !g.waiting() => return Err(STARTED.into()),
             Act::Start => g.start()?,
@@ -1749,6 +1759,13 @@ impl Server {
         Some(ServerMsg::Recess(g.recess(c.table_name())))
     }
 
+    /// La salle de son poker, à dire avant la table elle-même.
+    fn room_msg(st: &Inner, c: &Client) -> Option<ServerMsg> {
+        let g = st.games.get(&c.table_channel());
+        let g = g.filter(|g| c.protocol >= V49 && matches!(g.setup, Setup::Poker(_)))?;
+        Some(ServerMsg::Room(g.room))
+    }
+
     /// Les spectateurs assis à la partie que `c` a sous les yeux. Ceux qui regardent
     /// d'un canal qu'il ne voit pas n'y figurent pas.
     fn stands_msg(st: &Inner, c: &Client) -> ServerMsg {
@@ -1769,6 +1786,9 @@ impl Server {
         for c in Self::players_in(st, channel) {
             if let Some(recess) = Self::recess_msg(st, c) {
                 Self::send_to(c, &recess);
+            }
+            if let Some(room) = Self::room_msg(st, c) {
+                Self::send_to(c, &room);
             }
             Self::send_to(c, &Self::table_msg(st, c));
         }
@@ -1894,6 +1914,7 @@ impl Server {
             return vec![];
         };
         let mut out = Vec::from_iter(Self::recess_msg(st, c));
+        out.extend(Self::room_msg(st, c));
         if c.protocol >= V44 {
             out.push(Self::stands_msg(st, c));
         }

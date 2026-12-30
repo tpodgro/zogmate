@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 /// Places autour d'une table.
 pub const MAX_ARTISTS: usize = 12;
 pub const MAX_POKER: usize = 8;
+/// Salles où jouer au poker. La première, le salon, est celle de départ.
+pub const ROOMS: u8 = 5;
 
 /// La mise par joueur, en Sparks, est au choix du gérant. Zéro : partie gratuite.
 /// Cette borne ne sert qu'à garder des comptes justes : huit mises tiennent dans
@@ -424,6 +426,10 @@ pub enum Act {
     // ---- Protocole 44 ----
     /// Je m'assois avec les spectateurs, ou je me lève (`false`).
     Watch(bool),
+    // ---- Protocole 49 ----
+    /// La salle où l'on jouera au poker (gérant, avant le début). Elle ne change
+    /// que le décor : même avec des mises déposées, on peut en changer.
+    Room(u8),
 }
 
 /// S'entraîner avec des robots : ouvert à tout gérant. Le reste déclenche ce qu'on

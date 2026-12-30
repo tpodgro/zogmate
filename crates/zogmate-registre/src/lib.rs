@@ -8,6 +8,7 @@
 //! * `rules` : barème, prix, parrainage, codes cadeaux.
 //! * `ledger` : les comptes, reconstruits depuis un journal jamais réécrit.
 //! * `pots`, `cash` : les mises d'un tournoi, et les caves d'un cashgame.
+//! * `creators`, `clicks` : les codes créateur, et les clics sur leur lien.
 //! * `feedback` : les idées et les problèmes envoyés, et ce qu'ils deviennent.
 //! * `signed` : demandes signées par l'application, reçus signés par le registre.
 //! * `follow` : prévient l'application dès que son compte change.
@@ -20,6 +21,8 @@
 
 pub mod cash;
 pub mod census;
+pub mod clicks;
+pub mod creators;
 pub mod feedback;
 pub mod follow;
 pub mod http;

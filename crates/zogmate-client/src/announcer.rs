@@ -80,6 +80,9 @@ pub(crate) fn decode(mp3: &'static [u8]) -> Option<Vec<f32>> {
 mod tests {
     use super::*;
 
+    /// Les phrases qu'aucun évènement ne joue.
+    const UNUSED: std::ops::Range<usize> = 10..14;
+
     /// Chaque voix dit chaque phrase, entière et à un volume raisonnable.
     #[test]
     fn every_voice_says_every_phrase() {
@@ -88,6 +91,10 @@ mod tests {
             assert!(a.is(v.id, v.english) && !a.is(v.id, !v.english));
             assert_eq!(a.phrases.len(), PHRASES);
             for (n, p) in a.phrases.iter().enumerate() {
+                // Elles ne servent plus : un nouvel enregistrement s'en passe.
+                if UNUSED.contains(&n) && p.is_empty() {
+                    continue;
+                }
                 let secs = p.len() as f32 / SAMPLE_RATE as f32;
                 assert!((0.3..1.9).contains(&secs), "{} {n} dure {secs} s", v.id);
                 let peak = p.iter().fold(0f32, |m, v| m.max(v.abs()));
@@ -101,8 +108,7 @@ mod tests {
         let said = Sound::ALL.iter().filter(|s| s.is_spoken());
         let mut all: Vec<_> = said.map(|s| s.phrase()).collect();
         all.sort();
-        // Les phrases 10 à 13 sont enregistrées, mais ne servent plus.
-        let used = (0..PHRASES).filter(|n| !(10..14).contains(n));
+        let used = (0..PHRASES).filter(|n| !UNUSED.contains(n));
         assert_eq!(all, used.collect::<Vec<_>>());
         assert!(Sound::Whisper.phrase() >= PHRASES);
     }

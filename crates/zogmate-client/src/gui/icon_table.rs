@@ -286,3 +286,5 @@ pub const FILL: &str = "\u{e08c}";
 pub const UNDO: &str = "\u{e08d}";
 /// Icône : poker.
 pub const CARDS: &str = "\u{e08e}";
+/// Icône : centre de notifications.
+pub const BELL: &str = "\u{e08f}";

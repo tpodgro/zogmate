@@ -45,7 +45,7 @@ pub struct Census {
 }
 
 /// En IPv6, un foyer a tout un bloc d'adresses : on retient le bloc.
-fn home(from: IpAddr) -> IpAddr {
+pub(crate) fn home(from: IpAddr) -> IpAddr {
     match from.to_canonical() {
         IpAddr::V6(v6) => Ipv6Addr::from_bits(v6.to_bits() >> 64 << 64).into(),
         v4 => v4,

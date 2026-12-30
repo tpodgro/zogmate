@@ -32,6 +32,22 @@ pub fn paint(
     rect
 }
 
+/// Comme [`paint`], penchée de `angle` autour de son sommet, comme une cloche.
+pub fn paint_swung(
+    painter: &egui::Painter,
+    icon: &str,
+    center: egui::Pos2,
+    size: f32,
+    color: Color32,
+    angle: f32,
+) {
+    let galley = painter.layout_no_wrap(icon.to_string(), font(size), color);
+    let rect = Align2::CENTER_CENTER.anchor_size(center, galley.size());
+    let top = center - egui::vec2(0.0, size * 0.4);
+    let at = top + egui::emath::Rot2::from_angle(angle) * (rect.min - top);
+    painter.add(egui::epaint::TextShape::new(at, galley, color).with_angle(angle));
+}
+
 /// Comme [`paint`], plus grande ou plus petite le temps d'un mouvement. L'échelle
 /// s'applique au dessin : la police n'en garde pas une taille par image.
 pub fn paint_scaled(

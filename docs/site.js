@@ -11,6 +11,9 @@ if (/\.github\.io$/.test(location.hostname))
   try { saved = localStorage.getItem('lang'); } catch (e) {}
   var demande = new URLSearchParams(location.search).get('lang');
   // Un lien direct vers la version anglaise reste en anglais.
+  // Le code d'un créateur suit d'une langue à l'autre.
+  var createur = (new URLSearchParams(location.search).get('code') || '').toUpperCase();
+  if (/^[A-Z0-9]{3,16}$/.test(createur)) lien.href += '?code=' + createur;
   if ((demande || (ici === 'fr' && saved)) === autre) { garder(autre); location.replace(lien.href + location.hash); return; }
   lien.addEventListener('click', function () { garder(autre); });
   if (!saved && ici === 'fr' && (navigator.language || 'fr').toLowerCase().indexOf('fr') !== 0) {
@@ -50,6 +53,40 @@ if (/\.github\.io$/.test(location.hostname))
   var served = location.protocol.indexOf('http') === 0 && !/\.github\.io$/.test(location.hostname);
   if (!served) return;
   document.querySelectorAll('a.webapp').forEach(function (a) { a.href = '/app/'; });
+})();
+
+// Le lien d'un créateur (`?code=NOM`) : on montre son code, à taper dans
+// l'application, et on compte la visite et les clics. Sans cookie ni identifiant.
+(function () {
+  var code = (new URLSearchParams(location.search).get('code') || '').toUpperCase();
+  if (!/^[A-Z0-9]{3,16}$/.test(code) || !window.fetch) return;
+  var en = document.documentElement.lang === 'en';
+  // `keepalive` : le compte part même quand le clic quitte la page.
+  function compter(geste) {
+    return fetch('https://api.zogmate.com/sparks/clic', { method: 'POST', body: JSON.stringify({ code: code, to: geste }), keepalive: true, credentials: 'omit' });
+  }
+  document.querySelectorAll('a[href]').forEach(function (a) {
+    var geste = a.href.indexOf('https://apps.microsoft.com/') === 0 ? 'store' : /Zogmate-Setup\.exe$/.test(a.href) ? 'direct' : a.classList.contains('webapp') ? 'browser' : null;
+    if (!geste) return;
+    // Le Partner Center de Microsoft compte alors les installations de ce lien.
+    if (geste === 'store') a.href += '?cid=' + code;
+    a.addEventListener('click', function () { compter(geste).catch(function () {}); });
+  });
+  function montrer() {
+    var mot = document.createElement('p'), nom = document.createElement('b'), copier = document.createElement('button');
+    mot.className = 'offre createur';
+    nom.textContent = code;
+    copier.type = 'button'; copier.textContent = en ? 'Copy' : 'Copier';
+    copier.addEventListener('click', function () {
+      navigator.clipboard.writeText(code).then(function () { copier.textContent = en ? 'Copied' : 'Copié'; }).catch(function () { getSelection().selectAllChildren(nom); });
+    });
+    mot.append(en ? 'Your gift: type ' : 'Ton cadeau : tape ', nom, en ? ' when Zogmate first opens' : ' au premier lancement de Zogmate', copier);
+    var offre = document.querySelector('.offre');
+    if (offre) offre.remove();
+    document.body.append(mot);
+  }
+  // Un code fermé ou inventé ne promet rien.
+  compter('visit').then(function (r) { if (r.ok || r.status === 429) montrer(); }).catch(function () {});
 })();
 
 // Le partage du système s'il existe, sinon le presse-papiers. Rend « copie » ou « partage ».

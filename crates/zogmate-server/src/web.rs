@@ -122,6 +122,7 @@ const VILLAGE_JS: &str = include_str!("../web/village.js");
 const WOLVES_JS: &str = include_str!("../web/wolves.js");
 const DECOR_JS: &str = include_str!("../web/decor.js");
 const KEEP_JS: &str = include_str!("../web/keep.js");
+const BELL_JS: &str = include_str!("../web/bell.js");
 /// Le programme des flammes, le même que dans l'application.
 const FLAME_GLSL: &str = include_str!("../../../assets/flamme.glsl");
 /// Le feu de camp, partagé lui aussi.
@@ -176,6 +177,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "wolves.js" => (JS, FRESH, WOLVES_JS.as_bytes()),
         "decor.js" => (JS, FRESH, DECOR_JS.as_bytes()),
         "keep.js" => (JS, FRESH, KEEP_JS.as_bytes()),
+        "bell.js" => (JS, FRESH, BELL_JS.as_bytes()),
         "skin.js" => (JS, FRESH, SKIN_JS.as_bytes()),
         "sparks.js" => (JS, FRESH, SPARKS_JS.as_bytes()),
         "accessoires.js" => (JS, FRESH, WARDROBE_JS.as_bytes()),
@@ -960,8 +962,9 @@ mod tests {
         assert!(keys.len() > 800);
         let mut missing = Vec::new();
         for source in [
-            APP_JS, CHECK_JS, CLIP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS, MOTION_JS, GAMES_JS,
-            POKER_JS, CHEERS_JS, TOSSES_JS, CHORES_JS, REFUGE_JS, MURMUR_JS, VILLAGE_JS, WOLVES_JS,
+            APP_JS, CHECK_JS, CLIP_JS, DESK_JS, LOBBY_JS, TOUR_JS, KEEP_JS, BELL_JS, MOTION_JS,
+            GAMES_JS, POKER_JS, CHEERS_JS, TOSSES_JS, CHORES_JS, REFUGE_JS, MURMUR_JS, VILLAGE_JS,
+            WOLVES_JS,
         ] {
             let mut rest = source;
             while let Some(at) = rest.find("tr") {
@@ -1001,6 +1004,7 @@ mod tests {
             ("lobby", LOBBY_JS),
             ("tour", TOUR_JS),
             ("keep", KEEP_JS),
+            ("bell", BELL_JS),
             ("motion", MOTION_JS),
             ("games", GAMES_JS),
             ("poker", POKER_JS),

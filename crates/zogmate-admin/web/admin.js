@@ -39,6 +39,8 @@ const ERRORS = {
   unknown_feedback: 'Ce feedback est introuvable : son auteur a peut-être effacé son compte.',
   unknown_picture: "Cette capture n'est plus gardée.",
   unknown_code: 'Ce code est introuvable.',
+  name_taken: 'Ce nom est déjà pris. O et 0, I, L et 1, U et V comptent comme la même lettre.',
+  has_creator_code: 'Cette personne a déjà un code créateur ouvert. Ferme-le avant.',
   not_opened: "Ce compte n'existe pas.",
   unavailable: "Le registre n'a pas pu enregistrer. Le disque du VPS est peut-être plein.",
   network: 'Le panel ne répond pas. Vérifie ta connexion.',
@@ -258,6 +260,82 @@ async function pageCodes() {
   });
   return [head('Codes cadeaux', 'Le registre ne garde que leur empreinte : un code perdu se remplace, il ne se retrouve pas.'), make,
     card('Codes créés', rows.length ? el('ul', { className: 'lignes' }, rows) : el('p', { className: 'aide' }, 'Aucun code pour le moment.'))];
+}
+
+// --- Codes créateur
+
+// Même barème que `rules.rs`.
+const CREATOR = 150;
+const DOORS = { open: ['Ouvert', 'bon'], closed: ['Fermé', ''], stopped: ['Arrêté', 'mal'] };
+const percent = (part, all) => (all ? `${number(Math.round(part / all * 1000) / 10)} %` : '–');
+const linkOf = (c) => `https://zogmate.com/?code=${c.name}`;
+const other = (m) => m.joined - m.store - m.direct;
+// Les colonnes du suivi : leur nom, et le chiffre d'un mois.
+const TRACKED = [
+  ['Visites', (r) => r.clicks.visit], ['Clics Store', (r) => r.clicks.store], ['Clics installeur', (r) => r.clicks.direct], ['Clics navigateur', (r) => r.clicks.browser],
+  ['Inscrits', (r) => r.all.joined], ['par le Store', (r) => r.all.store], ["par l'installeur", (r) => r.all.direct], ['autrement', (r) => other(r.all)],
+  ['Restés 3 jours', (r) => r.all.stayed], ['Sparks au créateur', (r) => r.all.creator], ['Sparks aux nouveaux', (r) => r.all.welcome],
+];
+const totalOf = (c, of) => c.months.reduce((sum, r) => sum + of(r), 0);
+const monthName = (r) => new Date(Date.UTC(r.year, r.month - 1, 1)).toLocaleDateString('fr-FR', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+
+// Un fichier que les tableurs français ouvrent tel quel.
+function exportCreators(all) {
+  const rows = [['Code', 'Tag', 'Mois', ...TRACKED.map(([name]) => name)], ...all.flatMap((c) => c.months.map((r) => [c.name, c.tag && `#${c.tag}`, `${r.year}-${String(r.month).padStart(2, '0')}`, ...TRACKED.map(([, of]) => of(r))]))];
+  const url = URL.createObjectURL(new Blob([`\ufeff${rows.map((r) => r.join(';')).join('\r\n')}\r\n`], { type: 'text/csv' }));
+  el('a', { href: url, download: 'codes-createurs.csv' }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function creatorCard(c, item) {
+  const [visits, joined, stayed] = [0, 4, 8].map((i) => totalOf(c, TRACKED[i][1]));
+  const clicks = [1, 2, 3].reduce((sum, i) => sum + totalOf(c, TRACKED[i][1]), 0);
+  const set = async (door, monthly, done) => { await ask({ set_creator: { name: c.name, door, monthly } }); say(done); await open(); };
+  const most = el('input', { type: 'number', min: 0, max: 10000, required: true, value: c.monthly });
+  const step = (name, n, before) => el('div', {}, el('b', {}, number(n)), el('span', {}, name), before && el('small', {}, before));
+  const stop = async () => { if (await sure(`Arrêter les versements de ${c.name} ?`, "Ni le créateur, ni les nouveaux ne touchent plus rien. Si tu rouvres le code, les gains en attente seront versés au prochain vocal de chacun.", 'Arrêter')) await set('stopped', c.monthly, 'Versements arrêtés.'); };
+  return el('article', { className: 'carte' },
+    el('div', { className: 'rang entre' }, el('h2', {}, c.name), el('span', { className: `etat ${DOORS[c.door][1]}` }, DOORS[c.door][0])),
+    el('p', { className: 'aide' }, c.tag ? `#${c.tag}` : 'Compte effacé', `, créé le ${date(c.made)}, offre « ${item} »`),
+    el('div', { className: 'etapes' }, step('visites du lien', visits), step('clics pour installer ou essayer', clicks, `${percent(clicks, visits)} des visites`),
+      step('inscrits avec le code', joined, `${percent(joined, visits)} des visites`), step('restés 3 jours', stayed, `${percent(stayed, joined)} des inscrits`), step('actifs cette semaine', c.active)),
+    c.months.length > 0 && el('div', { className: 'tableau', tabIndex: 0, role: 'region', 'aria-label': `Suivi de ${c.name} par mois` }, el('table', {},
+      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'Mois'), TRACKED.map(([name]) => el('th', { scope: 'col' }, name)))),
+      el('tbody', {}, [...c.months].reverse().map((r) => el('tr', {}, el('th', { scope: 'row' }, monthName(r)), TRACKED.map(([, of]) => el('td', {}, number(of(r))))))),
+      el('tfoot', {}, el('tr', {}, el('th', { scope: 'row' }, 'Total'), TRACKED.map(([, of]) => el('td', {}, number(totalOf(c, of)))))))),
+    form({ className: 'rang bas' }, () => set(c.door, Number(most.value), 'Maximum changé.'), el('label', {}, 'Nouveaux récompensés par mois', most), el('button', {}, 'Changer')),
+    el('div', { className: 'rang' }, c.door === 'open' && button('Copier le lien', 'petit principal', async () => { await navigator.clipboard.writeText(linkOf(c)); say('Lien copié.'); }),
+      c.tag && button('Voir le compte', 'petit', () => { wanted = c.id; location.hash = 'comptes'; }),
+      c.door !== 'open' && c.tag && button('Rouvrir', 'petit', () => set('open', c.monthly, 'Code rouvert.')),
+      c.door === 'open' && button('Fermer aux nouveaux', 'petit', () => set('closed', c.monthly, 'Code fermé aux nouveaux.')),
+      c.door !== 'stopped' && button('Arrêter les versements', 'petit', stop)));
+}
+async function pageCreators() {
+  const all = await ask('creators');
+  const { name, family, prices } = await loadShop();
+  // Seuls les objets Peu commun : ce sont les moins chers.
+  const cheap = Math.min(...prices.map(([, price]) => price).filter(Boolean));
+  const gifts = prices.filter(([i, price]) => price === cheap && !name(i).startsWith('Objet inconnu'));
+  const families = [...new Set(gifts.map(([i]) => family(i)))];
+  const item = el('select', { required: true }, families.map((f) => el('optgroup', { label: f }, gifts.filter(([i]) => family(i) === f).map(([i]) => el('option', { value: JSON.stringify(i) }, name(i))))));
+  const code = el('input', { required: true, minLength: 3, maxLength: 16, pattern: '[A-Za-z0-9]+', autocomplete: 'off', placeholder: 'TOMAZKI', title: 'De 3 à 16 lettres sans accent ou chiffres' });
+  const who = el('input', { required: true, maxLength: 64, autocomplete: 'off', placeholder: '#8ZAWF' });
+  const most = el('input', { type: 'number', min: 0, max: 10000, required: true, value: 100 });
+  const make = form({ className: 'carte' }, async () => {
+    const found = await ask({ find: who.value });
+    if (!found.length) throw new Refusal('not_opened');
+    if (found.length > 1) return say('Plusieurs comptes ont ce tag : utilise le code de parrainage de cette personne.');
+    await ask({ make_creator: { name: code.value, id: found[0].id, item: JSON.parse(item.value), monthly: Number(most.value) } });
+    say(`Code ${code.value.toUpperCase()} créé.`);
+    await open();
+  }, el('h2', {}, 'Créer un code créateur'),
+  el('div', { className: 'grille' }, el('label', {}, 'Nom du code', code), el('label', {}, 'Tag ou code de parrainage du créateur', who), el('label', {}, 'Objet offert aux nouveaux', item), el('label', {}, 'Nouveaux récompensés par mois', most)),
+  el('p', { className: 'aide' }, `Un nouveau reçoit l'objet tout de suite, puis ${CREATOR} Sparks après 3 jours de vocal. Le créateur gagne alors ${CREATOR} Sparks, jusqu'au maximum du mois.`),
+  el('div', {}, el('button', { className: 'principal' }, 'Créer le code')));
+  all.sort((a, b) => (b.door === 'open') - (a.door === 'open') || b.made - a.made);
+  return [head('Codes créateur', 'Des chiffres seulement : personne ne voit qui s’est inscrit.'), make,
+    ...(all.length ? all.map((c) => creatorCard(c, name(c.item))) : [el('p', { className: 'carte aide' }, 'Aucun code créateur pour le moment.')]),
+    all.length > 0 && card('Lire ces chiffres', el('p', { className: 'aide' }, "Une même personne compte une fois par jour. Un inscrit est quelqu'un qui a tapé le code dans l'application : qui installe Zogmate sans le taper, ou reste dans le navigateur, n'y figure pas. Les installations du Store venues de chaque lien sont dans le Partner Center, rapport Acquisitions, par identifiant de campagne."),
+      el('div', {}, button('Exporter en CSV', '', async () => exportCreators(all))))].filter(Boolean);
 }
 
 // --- Comptes
@@ -509,7 +587,7 @@ async function pageSecurity() {
 
 // --- Navigation
 
-const PAGES = { vue: pageOverview, codes: pageCodes, comptes: pageAccounts, feedback: pageFeedback, historique: pageHistory, securite: pageSecurity };
+const PAGES = { vue: pageOverview, codes: pageCodes, createurs: pageCreators, comptes: pageAccounts, feedback: pageFeedback, historique: pageHistory, securite: pageSecurity };
 let turn = 0;
 async function open() {
   const key = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'vue';

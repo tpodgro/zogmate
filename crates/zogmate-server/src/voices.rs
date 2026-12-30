@@ -1,6 +1,6 @@
 //! Les voix qui annoncent les évènements, enregistrées d'avance avec Pocket TTS
-//! (`tools/gen-voix.py`) : l'application les joue, et le serveur les donne au
-//! client web.
+//! (`tools/gen-voix.py`), ou au micro pour Bruno : l'application les joue, et le
+//! serveur les donne au client web.
 
 /// Une voix : son identifiant dans les réglages, et le nom qu'on affiche. Elle ne
 /// parle que sa langue maternelle.
