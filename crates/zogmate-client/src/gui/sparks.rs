@@ -1021,6 +1021,12 @@ impl App {
                     self.ask_sparks(Action::Open);
                 } else if clicked || opening {
                     self.sparks.message = Some((refusal(&code).into(), true));
+                    if let Action::Stake { table, .. } = &action
+                        && self.enters_with(table)
+                    {
+                        // Assis à la table, je ne vois pas ce message.
+                        self.toast_to(refusal(&code), true, Go::Sparks);
+                    }
                     if code == "price_changed" {
                         self.ask_sparks(Action::Open);
                     }

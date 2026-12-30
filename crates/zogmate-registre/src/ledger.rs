@@ -195,6 +195,10 @@ pub(crate) enum Event {
         id: String,
         table: String,
     },
+    /// Les mises arrivées après le début comptent dans le pot.
+    Admitted {
+        table: String,
+    },
     /// Sparks apportés à un cashgame (voir `cash`), comptes confirmés par tous, et
     /// ce que quelqu'un a repris en partant.
     Caved {
@@ -279,6 +283,7 @@ impl Event {
             | Event::Staked { .. }
             | Event::Unstaked { .. }
             | Event::PotStarted { .. }
+            | Event::Admitted { .. }
             | Event::Conceded { .. }
             | Event::PotPaid { .. }
             | Event::PotRefunded { .. }
@@ -390,6 +395,7 @@ impl Event {
             | Event::Staked { .. }
             | Event::Unstaked { .. }
             | Event::PotStarted { .. }
+            | Event::Admitted { .. }
             | Event::PotPaid { .. }
             | Event::PotRefunded { .. }
             | Event::Restaked { .. }
@@ -1295,6 +1301,7 @@ impl Ledger {
             Event::Staked { .. }
             | Event::Unstaked { .. }
             | Event::PotStarted { .. }
+            | Event::Admitted { .. }
             | Event::Conceded { .. }
             | Event::PotPaid { .. }
             | Event::PotRefunded { .. }

@@ -106,11 +106,13 @@ impl App {
             && !self.play.far
             && self.play.felt.house.is_cash()
             && seats.all.len() < MAX_POKER;
+        // Un tournoi aussi, tant qu'on peut s'y recaver : le serveur le dit.
+        let enters = me.is_none() && !self.play.far && self.play.felt.rebuy == Rebuy::Open;
         let tall = parlor::is_tall(all.size());
         let foot = match me {
             Some(_) if narrow => 128.0,
             Some(_) => 84.0,
-            None if joins => 84.0,
+            None if joins || enters => 84.0,
             None => 10.0,
         };
         let p = ui.painter().with_clip_rect(all);
@@ -221,6 +223,13 @@ impl App {
                     self.act(Act::Join);
                     self.play.caving = true;
                 }
+            });
+        } else if enters {
+            let center = pos2(all.center().x, all.bottom() - 42.0);
+            let size = vec2((all.width() - 28.0).min(320.0), 48.0);
+            let low = Rect::from_center_size(center, size);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
+                self.ui_enter(ui, table.setup.stake());
             });
         }
     }
@@ -532,6 +541,8 @@ impl App {
         let coming = felt.coming.get(i).is_some_and(|n| *n > 0);
         match (coming, felt.house.is_cash()) {
             (true, _) => tr("Prochain coup"),
+            // Sa mise arrive.
+            _ if felt.entries.get(i) == Some(&0) && !felt.house.is_cash() => tr("Arrive"),
             (false, true) => tr("Sans jetons"),
             (false, false) => tr("Éliminé"),
         }

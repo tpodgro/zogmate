@@ -1715,7 +1715,7 @@ impl App {
                 let hint = match house.rebuy {
                     0 => tr("Éliminé, on ne revient pas.").to_string(),
                     n => tf!(
-                        "Éliminé, on peut remettre sa mise pendant les {} premières minutes environ",
+                        "On peut remettre sa mise, ou rejoindre la partie, pendant les {} premières minutes environ",
                         u32::from(n) * u32::from(new.level)
                     ),
                 };
@@ -1858,6 +1858,11 @@ impl App {
         })
     }
 
+    /// Cette mise est-elle celle d'une partie que je rejoins en cours de route ?
+    pub(super) fn enters_with(&self, table: &str) -> bool {
+        self.play.wager.as_ref().is_some_and(|w| w.table == table)
+    }
+
     // -- Les mises -----------------------------------------------------------
 
     /// Tient le registre au courant de la partie où j'ai misé.
@@ -1871,14 +1876,19 @@ impl App {
             }
         }
         let table = self.play.table.as_deref();
+        // Assis à un tournoi en cours, qui attend ma mise.
+        let entering = self.play.felt.rebuy == Rebuy::Asked
+            && table.is_some_and(|t| t.me.is_some_and(|i| !t.seats[usize::from(i)].paid));
         if self.play.wager.is_none()
             && let Some(t) = table
             && t.setup.stake() > 0
-            && t.me.is_some_and(|i| t.seats[usize::from(i)].paid)
-            && self.play.settled.as_ref() != Some(&t.id)
+            && (entering
+                || t.me.is_some_and(|i| t.seats[usize::from(i)].paid)
+                    && self.play.settled.as_ref() != Some(&t.id))
             && !matches!(t.stage, Stage::Over(_))
         {
-            // Zogmate a redémarré en pleine partie : ma mise y est toujours.
+            // Ou Zogmate a redémarré en pleine partie : ma mise y est toujours.
+            self.play.settled = None;
             self.play.wager = Some(Wager {
                 table: t.id.clone(),
                 pot: 0,
@@ -1915,6 +1925,13 @@ impl App {
                         w.started = true;
                         let coming = felt.coming.get(me).is_some_and(|n| *n > 0);
                         match p.hands.get(me).map(|h| h.status) {
+                            // J'arrive en cours de partie : ma place m'attend.
+                            _ if entering => {
+                                let amount = t.setup.stake();
+                                (Action::Stake { table: id, amount }, RETRY)
+                            }
+                            // Trop tard : si ma mise est partie, elle me revient.
+                            _ if !t.seats[me].paid => (Action::Concede { table: id }, BEAT),
                             // Je me recave : la table m'attend.
                             Some(Status::Out) if felt.rebuy == Rebuy::Asked => {
                                 let entry = felt.entries.get(me).map_or(1, |n| *n) + 1;
@@ -1969,7 +1986,9 @@ impl App {
             Some(ticket),
         ) = (action, ticket)
         {
-            if matches!(action, Action::Stake { .. }) {
+            // En cours de partie, elle est déjà suivie.
+            let followed = self.play.wager.as_ref().is_some_and(|w| w.table == *table);
+            if matches!(action, Action::Stake { .. }) && !followed {
                 self.play.wager = Some(Wager {
                     table: table.clone(),
                     pot: 0,

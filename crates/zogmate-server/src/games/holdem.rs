@@ -121,6 +121,14 @@ impl Holdem {
         self.players.push(one);
     }
 
+    /// Quelqu'un prend cette place, dont l'occupant est parti et ne joue plus. Les
+    /// cartes de l'ancien ne se voient pas.
+    pub fn reseat(&mut self, i: usize) {
+        let p = &mut self.players[i];
+        (p.gone, p.coming) = (false, 0);
+        p.cards.clear();
+    }
+
     /// Enlève une place vide, entre deux coups. Les suivantes se décalent.
     pub fn unseat(&mut self, i: usize) {
         self.players.remove(i);

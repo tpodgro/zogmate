@@ -226,7 +226,8 @@ complémentaires* puis *Exécuter quand même*.
   la gère. **Gribouille** : chacun dessine un mot à son tour, les autres le devinent
   (12 joueurs, mots en français ou en anglais, et les tiens). **Poker** (8 joueurs) :
   du Texas hold'em en tournoi, gratuit ou en misant des Sparks, où le dernier en jeu
-  emporte tout ; qui le propose peut permettre la recave jusqu'à un niveau de blindes.
+  emporte tout ; qui le propose peut permettre la recave jusqu'à un niveau de blindes,
+  et jusque-là on peut aussi rejoindre la partie en cours.
   Ou en cashgame : un jeton vaut un Spark, les blindes ne montent pas, chacun arrive et
   repart quand il veut avec ses jetons. Les règles de la partie et l'historique des
   mains restent à portée de clic, et le gagnant montre sa main s'il le veut.

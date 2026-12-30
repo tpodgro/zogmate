@@ -6745,6 +6745,75 @@ fn a_player_rebuys() {
     }
 }
 
+/// Tant qu'on peut se recaver, qui ne joue pas entre dans la partie en cours.
+#[test]
+fn someone_joins_a_running_tournament() {
+    let srv = server("arrivee", |_| {});
+    let (ana, bob, zoe) = (join(&srv, "Ana"), join(&srv, "Bob"), join(&srv, "Zoé"));
+    let begin = |rebuy: u8| {
+        play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+        table(&bob, "table", |t| (t.stage == Stage::Waiting).then_some(()));
+        play(&bob, Act::Join);
+        table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+        play(&ana, Act::House(House { rebuy, cash: 0 }));
+        play(&ana, Act::Start);
+    };
+    let started = |t: &Table| matches!(t.stage, Stage::Poker(_));
+    // Sans recave, la table est fermée.
+    begin(0);
+    felt(&zoe, "partie fermée", |t, f| {
+        assert_eq!(f.rebuy, Rebuy::No);
+        started(t).then_some(())
+    });
+    play(&zoe, Act::Join);
+    assert!(refusal(&zoe).contains("déjà commencé"));
+    play(&ana, Act::Close);
+    table(&bob, "fin", |_| Some(()));
+    std::thread::sleep(Duration::from_millis(300));
+    // Rien de la première partie ne doit passer pour la seconde.
+    for c in [&ana, &bob] {
+        while c.s.events.try_recv().is_ok() {}
+    }
+    begin(2);
+    felt(&zoe, "partie ouverte", |t, f| {
+        (started(t) && f.rebuy == Rebuy::Open).then_some(())
+    });
+    play(&zoe, Act::Join);
+    // Il attend le prochain coup, avec les jetons de départ.
+    let turn = felt(&zoe, "assis", |t, f| {
+        let Stage::Poker(p) = &t.stage else {
+            return None;
+        };
+        assert!(t.me.is_none_or(|i| i == 2));
+        t.me?;
+        assert_eq!((f.coming[2], f.entries[2]), (games::CHIPS, 1));
+        p.turn
+    });
+    let players = [&ana, &bob];
+    play(players[usize::from(turn)], Act::Play(Move::Fold));
+    let chips = |t: &Table| match &t.stage {
+        Stage::Poker(p) if p.number == 2 => {
+            assert_eq!(p.hands[2].cards.len(), 2);
+            Some(p.hands.iter().map(|h| h.chips).sum::<u32>() + p.pot)
+        }
+        _ => None,
+    };
+    assert_eq!(table(&zoe, "coup suivant", chips), 3 * games::CHIPS);
+    // Parti, il peut encore revenir, à la même place.
+    play(&zoe, Act::Leave);
+    let turn = table(&zoe, "parti", |t| match &t.stage {
+        Stage::Poker(p) if t.me.is_none() => p.turn,
+        _ => None,
+    });
+    // Ses jetons quittent la table à la fin du coup.
+    play(players[usize::from(turn)], Act::Play(Move::Fold));
+    felt(&zoe, "place libre", |_, f| {
+        (f.rebuy == Rebuy::Open).then_some(())
+    });
+    play(&zoe, Act::Join);
+    table(&zoe, "revenu", |t| (t.me == Some(2)).then_some(()));
+}
+
 /// Une connexion perdue garde sa place, avec ses cartes, pour qui revient.
 #[test]
 fn a_seat_waits_for_its_player() {

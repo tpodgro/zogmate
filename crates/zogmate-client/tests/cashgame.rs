@@ -1,4 +1,4 @@
-//! Un cashgame entier : un vrai serveur, de vrais clients et un vrai registre des
+//! Un cashgame entier, puis un tournoi rejoint en cours de route : un vrai serveur, de vrais clients et un vrai registre des
 //! Sparks. À part des autres tests, parce que la clé du registre vaut pour tout
 //! le processus.
 
@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
 use zogmate_client::net;
 use zogmate_client::session::{ConnectParams, Event, Session};
-use zogmate_proto::games::{Act, Felt, House, Kind, Move, Setup, Stage, Table};
+use zogmate_proto::games::{
+    Act, CHIPS, Felt, House, Kind, Move, PokerSetup, Rebuy, Setup, Stage, Table,
+};
 use zogmate_proto::{ClientMsg, ServerMsg};
 use zogmate_registre::http::{Answer, Service};
 use zogmate_registre::ledger::Ledger;
@@ -54,6 +56,21 @@ impl Player<'_> {
                 Err(_) => panic!("délai dépassé : {what}"),
             }
         }
+    }
+
+    /// Dépose la mise d'un tournoi. Rend la preuve donnée au serveur.
+    fn stake(&self, table: &str, amount: u32) -> Act {
+        let answer = self.ask(Action::Stake {
+            table: table.into(),
+            amount,
+        });
+        let ticket = answer.ticket.expect("une preuve");
+        let ticket = Act::Ticket {
+            body: ticket.body,
+            signature: ticket.signature,
+        };
+        self.act(ticket.clone());
+        ticket
     }
 
     /// Prend `amount` jetons. Rend la preuve donnée au serveur.
@@ -120,8 +137,9 @@ fn sparks_follow_the_chips() {
         .block_on(async { zogmate_server::start(&cfg, &dir.join("data")) })
         .unwrap();
     let server = running.addr.to_string();
-    let homes = ["Ana", "Bob"].map(|n| dir.join(n));
-    let [ana, bob] = [("Ana", 0), ("Bob", 1)].map(|(n, i)| connect(&server, n, &homes[i]));
+    let homes = ["Ana", "Bob", "Zoe"].map(|n| dir.join(n));
+    let [ana, bob, zoe] =
+        [("Ana", 0), ("Bob", 1), ("Zoe", 2)].map(|(n, i)| connect(&server, n, &homes[i]));
 
     // La table s'ouvre, et dit qui est qui.
     ana.msg(ClientMsg::Game(Act::Open(Setup::new(Kind::Poker))));
@@ -134,7 +152,7 @@ fn sparks_follow_the_chips() {
         ledger.adjust(&id, 500, "essai", now).unwrap();
     }
     let bank = Service::new(ledger, seal, "x".into());
-    let [ana, bob] = [(ana, 0), (bob, 1)].map(|(s, i)| Player {
+    let [ana, bob, zoe] = [(ana, 0), (bob, 1), (zoe, 2)].map(|(s, i)| Player {
         s,
         home: homes[i].clone(),
         bank: &bank,
@@ -200,6 +218,65 @@ fn sparks_follow_the_chips() {
     let balances = players.map(|p| p.ask(Action::Open).state.balance);
     assert_eq!(balances.iter().sum::<u32>(), 1000);
     assert!(balances.contains(&560) && balances.contains(&440));
+    joins_a_paid_tournament(&ana, &bob, &zoe);
     drop(running);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Tant qu'on peut se recaver, quelqu'un entre dans la partie en déposant sa mise.
+fn joins_a_paid_tournament(ana: &Player, bob: &Player, zoe: &Player) {
+    let stake = 50;
+    ana.act(Act::Open(Setup::Poker(PokerSetup {
+        stake,
+        ..Default::default()
+    })));
+    let id = ana.table("tournoi", |t, _| {
+        (t.setup.stake() == stake).then(|| t.id.clone())
+    });
+    ana.act(Act::House(House { rebuy: 2, cash: 0 }));
+    bob.act(Act::Join);
+    ana.table("deux joueurs", |t, _| (t.seats.len() == 2).then_some(()));
+    ana.stake(&id, stake);
+    bob.stake(&id, stake);
+    ana.table("deux mises", |t, _| {
+        t.seats.iter().all(|s| s.paid).then_some(())
+    });
+    ana.act(Act::Start);
+    let playing = |players| Action::Playing {
+        table: id.clone(),
+        players,
+    };
+    ana.ask(playing(2));
+
+    zoe.table("partie ouverte", |t, f| {
+        let started = matches!(t.stage, Stage::Poker(_));
+        (t.id == id && started && f.rebuy == Rebuy::Open).then_some(())
+    });
+    zoe.act(Act::Join);
+    // Sa place l'attend, sans jetons tant que sa mise n'est pas là.
+    zoe.table("une place", |t, f| {
+        (t.me == Some(2) && f.rebuy == Rebuy::Asked).then(|| {
+            assert!(!t.seats[2].paid);
+            assert_eq!((f.coming[2], f.entries[2]), (0, 0));
+        })
+    });
+    let ticket = zoe.stake(&id, stake);
+    zoe.table("des jetons", |t, f| {
+        t.seats[2].paid.then(|| {
+            assert_eq!((f.coming[2], f.entries[2]), (CHIPS, 1));
+        })
+    });
+    // La même preuve ne donne pas deux fois des jetons.
+    zoe.act(ticket);
+    let told = ana.table("trois mises", |t, _| {
+        let paid = t.seats.iter().filter(|s| s.paid).count();
+        (paid == 3).then_some(paid as u8)
+    });
+    let pot = ana.ask(playing(told)).state.stake.unwrap().pot;
+    assert_eq!(pot, 3 * stake);
+    // Partie, elle a perdu sa mise et ne revient pas.
+    zoe.act(Act::Leave);
+    zoe.table("partie", |t, f| {
+        (t.me.is_none() && f.rebuy == Rebuy::No).then_some(())
+    });
 }
