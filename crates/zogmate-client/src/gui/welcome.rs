@@ -22,7 +22,8 @@ const SITE: &str = "https://zogmate.com/";
 enum Step {
     Name,
     Way,
-    /// Coller une invitation.
+    /// Coller l'adresse d'un serveur. Un message d'invitation entier convient
+    /// aussi.
     Paste,
     /// Nommer son serveur, choisir ses canaux.
     Create,
@@ -151,7 +152,7 @@ impl Welcome {
         }
     }
 
-    /// Coller une invitation, depuis l'accueil.
+    /// Rejoindre un serveur, depuis l'accueil.
     pub fn paste() -> Self {
         Self {
             step: Step::Paste,
@@ -360,8 +361,8 @@ impl App {
                 if form::choice(
                     ui,
                     icons::PERSON_ADD,
-                    tr("J'ai une invitation"),
-                    tr("Colle le message que ton ami t'a envoyé."),
+                    tr("Rejoindre un serveur"),
+                    tr("Colle l'adresse du serveur."),
                     None,
                 ) {
                     pick = Some(Way::Join);
@@ -400,18 +401,20 @@ impl App {
             Step::Paste => {
                 form::subject(
                     ui,
-                    tr("Colle l'invitation"),
-                    tr("Le message entier convient, Zogmate trouve le code."),
+                    tr("Rejoindre un serveur"),
+                    tr("Colle l'adresse que ton ami t'a donnée."),
                     false,
                 );
                 let broken = plain::broken_code(&address);
                 let error = if broken {
-                    tr("Il manque la fin de l'invitation. Copie le message en entier.")
+                    tr("Il manque la fin de l'adresse. Copie-la en entier.")
                 } else {
                     ""
                 };
-                let edit = egui::TextEdit::singleline(&mut self.form_server).char_limit(400);
-                let r = form::field(ui, tr("Invitation"), error, edit);
+                let edit = egui::TextEdit::singleline(&mut self.form_server)
+                    .char_limit(400)
+                    .hint_text("MonServeur#K7QF2M9XTB");
+                let r = form::field(ui, tr("Adresse du serveur"), error, edit);
                 if first {
                     r.request_focus();
                 }

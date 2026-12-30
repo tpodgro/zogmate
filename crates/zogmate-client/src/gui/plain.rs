@@ -76,7 +76,7 @@ pub fn broken_code(server: &str) -> bool {
 }
 
 pub fn incomplete_code() -> Problem {
-    tr("Le code après le # n'est pas complet : il compte 10 lettres et chiffres. Recopie l'invitation en entier.").into()
+    tr("Le code après le # n'est pas complet : il compte 10 lettres et chiffres. Recopie l'adresse en entier.").into()
 }
 
 /// Explique pourquoi la connexion à `server` a échoué. `raw` : message du
