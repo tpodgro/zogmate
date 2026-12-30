@@ -7,9 +7,7 @@ use super::alerts::{self, Alert, Go, Key};
 use super::form::Btn;
 use super::i18n::tr;
 use super::theme::{self, pal};
-use super::{
-    App, ChatTab, Page, ServerView, blaze, emoji, fmt_time, icons, motion, pace, rail_badge,
-};
+use super::{App, ChatTab, Page, ServerView, blaze, emoji, fmt_time, icons, motion, pace};
 use eframe::egui::{self, Color32};
 use std::time::{Duration, Instant};
 use zogmate_client::sounds::Sound;
@@ -184,6 +182,31 @@ impl Bell {
     }
 }
 
+/// Le nombre de nouveautés, dans une étincelle : un rond jaune à la pointe levée, et un
+/// chiffre penché.
+fn spark(ui: &egui::Ui, center: egui::Pos2, text: &str) {
+    let painted = motion::painted(ui);
+    let drop = |radius: f32, color: Color32| {
+        let round = egui::CornerRadius {
+            ne: 2,
+            ..egui::CornerRadius::same(radius as u8)
+        };
+        let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(2.0 * radius));
+        ui.painter().rect_filled(rect, round, color);
+    };
+    drop(11.0, pal().rail);
+    drop(9.0, YELLOW);
+    let size = if text.len() > 1 { 10.5 } else { 13.0 };
+    let font = egui::FontId::new(size, egui::FontFamily::Name("bold".into()));
+    let galley = ui.painter().layout_no_wrap(text.into(), font, theme::INK);
+    let (angle, half) = (-0.16, galley.size() / 2.0);
+    let at = center - egui::emath::Rot2::from_angle(angle) * half;
+    ui.painter()
+        .add(egui::epaint::TextShape::new(at, galley, theme::INK).with_angle(angle));
+    let id = ui.id().with("etincelle");
+    painted.scale(ui, center, motion::badge(ui.ctx(), id, text));
+}
+
 impl App {
     fn note(&mut self, mut n: Note) {
         // Pendant l'entraînement, tout le monde est inventé.
@@ -251,7 +274,7 @@ impl App {
     }
 
     /// La cloche sonne quand quelque chose arrive, puis de temps en temps tant que je
-    /// ne l'ai pas ouverte. Entre deux, elle ne demande aucune image.
+    /// ne l'ai pas ouverte.
     fn swing(&mut self, ctx: &egui::Context, unseen: usize) -> f32 {
         let more = unseen > std::mem::replace(&mut self.bell.rung.1, unseen);
         if more {
@@ -292,12 +315,24 @@ impl App {
         let angle = self.swing(ui.ctx(), unseen);
         let k = motion::toward(ui.ctx(), r.id.with("feu"), unseen > 0, motion::KINDLE);
         let k = if unseen > 0 { motion::bounce(k) } else { k };
+        // Les mèches dansent tant qu'il y a du nouveau et que je suis là pour les voir.
+        let turn = (unseen > 0 && self.focused && !motion::calm()).then(|| {
+            // Une si petite flamme se contente de 30 images par seconde.
+            pace::animate(ui.ctx(), Duration::from_millis(33));
+            (ui.input(|i| i.time) % f64::from(blaze::TURN)) as f32 / blaze::TURN
+        });
         let painter = ui.painter();
-        blaze::licks(painter, rect.center(), 22.0, WARM * k, -0.5 * angle, fill);
+        blaze::licks(
+            painter,
+            (rect.center(), 22.0),
+            (WARM * k, -0.5 * angle),
+            turn,
+            fill,
+        );
         icons::paint_swung(painter, icons::BELL, rect.center(), 23.0, ink, angle);
         if unseen > 0 {
             let at = rect.center() + egui::vec2(16.0, 16.0);
-            rail_badge(ui, at, &unseen.min(99).to_string(), Color32::WHITE);
+            spark(ui, at, &unseen.min(99).to_string());
         }
         let name = tr("Notifications");
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
