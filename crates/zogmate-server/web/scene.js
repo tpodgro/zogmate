@@ -230,3 +230,39 @@ function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back, spi
   }
   g.restore();
 }
+
+// Une flamme seule, tournée de `f.back` et `f.spin` : en volume si la carte graphique le
+// veut, sinon à plat. Une lumière blanche, de face : sa couleur reste celle qu'on lui
+// connaît. Très grande, la carte la calcule un peu moins fin.
+const LONE_LIGHT = { sky: [1, 1, 1], day: 1, fx: 0, fy: 0, behind: false, warm: 0, own: 0.35 };
+const solidReady = () => S.settings.solid !== false && stage3d.ready() && !!stage3d.flames;
+function paintLone(g, x, y, size, f, dots) {
+  if (!solidReady()) { paintFlame(g, x, y, size, f); return; }
+  const sharp = Math.min(dots, 606 / size), v = flameVolume(x, y, size, f), [c] = stage3d.volumes([{ ...f, volume: v, light: LONE_LIGHT, shown: 1 }], sharp);
+  paintBehind(g, x, y, size, f);
+  g.drawImage(stage3d.canvas, c.x, c.y, c.w, c.h, v.x + v.around[0] * v.unit, v.y - v.around[3] * v.unit, c.w / sharp, c.h / sharp);
+  paintOver(g, x, y, size, f);
+}
+// Le tour d'une flamme, en radians : où elle en est (`at`), et où elle va (`goal`). Zéro : de face.
+const turnHalf = (turn, way = 1) => { turn.goal = (Math.round(turn.goal / Math.PI) + way) * Math.PI; };
+// De face ou de dos, par le plus court chemin.
+const turnTo = (turn, back) => { turn.goal = (Math.round((turn.goal / Math.PI - back) / 2) * 2 + +back) * Math.PI; };
+function turnStep(turn, secs) {
+  turn.at += (turn.goal - turn.at) * (1 - Math.exp(-7 * Math.min(0.05, secs)));
+  if (still() || Math.abs(turn.goal - turn.at) < 0.004) turn.at = turn.goal;
+}
+// Glisser `canvas` fait tourner sa flamme, et elle reste où on la lâche. Quelques pixels
+// de travers restent un clic, qui la retourne. `radius()` : son rayon à l'écran.
+function turnByHand(canvas, turn, radius) {
+  let held = null, dragged = false;
+  canvas.classList.add('turns');
+  canvas.onpointerdown = (e) => { if (e.button || held) return; held = { id: e.pointerId, from: e.clientX, x: e.clientX }; dragged = false; canvas.setPointerCapture(e.pointerId); };
+  canvas.onpointermove = (e) => {
+    if (!held || e.pointerId !== held.id) return;
+    if (!dragged && Math.abs(e.clientX - held.from) < 5) return;
+    dragged = true; canvas.classList.add('held');
+    turn.goal = turn.at += (e.clientX - held.x) / radius(); held.x = e.clientX;
+  };
+  canvas.onpointerup = canvas.onpointercancel = (e) => { if (held && e.pointerId === held.id) { held = null; canvas.classList.remove('held'); } };
+  canvas.onclick = () => { if (!dragged) turnHalf(turn); };
+}

@@ -956,21 +956,25 @@ function separated(form, choice, skin) {
 // La page ouverte, ce qu'on y cherche, et la rareté à montrer (`null` : toutes).
 let wardrobeAt = 'packs', wardrobeQuery = '', wardrobeRarity = null, chosenAt = -9;
 // Le tatouage se choisit pour le visage ou pour le dos ; ma flamme se retourne alors, de
-// `turnedBy` : 0, de face ; 1, de dos.
-let tattooBack = false, turnedBy = 0;
+// `myTurn` ; on peut aussi la tourner à la main.
+let tattooBack = false;
+const myTurn = { at: 0, goal: 0, back: false, seen: 0 };
 // Une flamme vivante, tant que son dessin est à l'écran. `talks` dit si elle parle.
-// `turn` dit où elle en est de son demi-tour ; `fit` la rapetisse, sans bouger le haut de son cadre.
-function livingFlame(key, look, color, skin, talks, { fit = 1, turn = () => 0 } = {}) {
+// `turn` dit de combien elle est tournée ; `lone` la montre en volume ; `fit` la rapetisse, sans bouger le haut de son cadre.
+function livingFlame(key, look, color, skin, talks, { fit = 1, turn = () => 0, lone = false } = {}) {
   const canvas = el('canvas'), form = flameForm(key, look, skin), g = canvas.getContext('2d');
   canvas.setAttribute('aria-hidden', 'true');
   const draw = () => {
     if (!canvas.isConnected) return;
-    const half = turn(), back = half > 0.5, wide = canvas.clientWidth, dots = Math.min(2, devicePixelRatio || 1), calm = still(), t = calm ? 0 : performance.now() / 1000, mood = !calm && talks(t) ? 'talking' : 'calm';
+    // Réglages fermés : elle attend.
+    if (!canvas.clientWidth) { requestAnimationFrame(draw); return; }
+    const wide = canvas.clientWidth, dots = Math.min(2, devicePixelRatio || 1), calm = still(), t = calm ? 0 : performance.now() / 1000, mood = !calm && talks(t) ? 'talking' : 'calm';
     if (canvas.width !== Math.round(wide * dots)) canvas.width = canvas.height = Math.round(wide * dots);
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.scale(dots, dots);
     // Le même cadre que `flameSvg`, avec de la place autour pour ce qui dépasse.
-    paintFlame(g, wide / 2, wide * (0.192 + 0.648 * fit), wide * 0.72 * fit, { form, now: { t, life: 1, level: mood === 'talking' ? 0.6 : 0, pose: POSES[mood] }, mood, color, gaze: {}, back, spin: (half - back) * Math.PI });
-    if (!calm) requestAnimationFrame(draw);
+    const x = wide / 2, y = wide * (0.192 + 0.648 * fit), size = wide * 0.72 * fit, f = { form, now: { t, life: 1, level: mood === 'talking' ? 0.6 : 0, pose: POSES[mood] }, mood, color, gaze: {}, ...startleTurn({ spin: turn() }) };
+    if (lone) paintLone(g, x, y, size, f, dots); else paintFlame(g, x, y, size, f);
+    if (!calm || lone) requestAnimationFrame(draw);
   };
   requestAnimationFrame(draw);
   return canvas;
@@ -1003,11 +1007,18 @@ function wardrobePage(g, me, nick, color) {
   };
   const top = el('div', 'atelier'), big = el('div', 'big'), side = el('div', 'side');
   // Elle vit toujours ; elle parle un moment après un choix, ou survolée.
-  big.append(livingFlame(key, choice, color, skin, (t) => t - chosenAt < 3 || big.matches(':hover'), () => {
-    const to = tattooBack && wardrobeAt === 'tatouage' && !wardrobeQuery ? 1 : 0;
-    turnedBy = still() || Math.abs(to - turnedBy) < 0.02 ? to : turnedBy + (to - turnedBy) * 0.14;
-    return turnedBy;
-  }));
+  const mine = livingFlame(key, choice, color, skin, (t) => t - chosenAt < 3 || big.matches(':hover'), { lone: true, turn: () => {
+    const now = performance.now(), back = tattooBack && wardrobeAt === 'tatouage' && !wardrobeQuery;
+    // Elle revient de face quand on rouvre la page.
+    if (now - myTurn.seen > 1000) Object.assign(myTurn, { at: 0, goal: 0, back: false });
+    if (back !== myTurn.back) { myTurn.back = back; turnTo(myTurn, back); }
+    turnStep(myTurn, (now - myTurn.seen) / 1000); myTurn.seen = now;
+    return myTurn.at;
+  } });
+  turnByHand(mine, myTurn, () => mine.clientWidth * 0.72 * 180 / 400);
+  big.tabIndex = 0; big.title = tr('Clique ou glisse pour la faire tourner'); big.setAttribute('role', 'button'); big.setAttribute('aria-label', big.title);
+  big.onkeydown = (e) => { const way = { ArrowLeft: -1, ArrowRight: 1, Enter: 1, ' ': 1 }[e.key]; if (way) { e.preventDefault(); e.stopPropagation(); turnHalf(myTurn, way); } };
+  big.append(mine);
   if (S.wardrobe) {
     side.append(deskButton(tr('Au hasard'), '', () => {
       const one = (n) => 1 + Math.floor(Math.random() * n);
@@ -1061,7 +1072,7 @@ function wardrobePage(g, me, nick, color) {
     const b = el('button', on ? 'on' : ''), label = el('span', '', tr(name)); b.type = 'button'; b.title = tr(name); b.setAttribute('aria-pressed', on);
     // Une cravate ou un costume dépasse du pied : plus petite, elle laisse voir l'objet au-dessus de son nom.
     const low = 400 * hangOf(skinOf(dress));
-    if (on || back) b.append(livingFlame(key, look, color, dress, () => b.matches(':hover'), { fit: 1 / (1 + low / 360), turn: () => +back }));
+    if (on || back) b.append(livingFlame(key, look, color, dress, () => b.matches(':hover'), { fit: 1 / (1 + low / 360), turn: () => +back * Math.PI }));
     else { b.innerHTML = flameSvg(key, look, color, 'calm', dress); b.firstChild.setAttribute('viewBox', `${20 - low / 2} 4 ${360 + low} ${360 + low}`); }
     b.append(label); b.onclick = pick; list.append(b);
     if (level === undefined) return;

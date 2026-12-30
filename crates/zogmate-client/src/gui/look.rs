@@ -4,6 +4,7 @@
 use super::closet::{self, Item};
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
+use super::portrait::Turn;
 use super::sparks::{Cost, Deed, Trying};
 use super::startle::{self, Startle};
 use super::theme::{self, pal};
@@ -1297,8 +1298,49 @@ impl App {
             let back = ui
                 .data(|d| d.get_temp(egui::Id::new(TURNED)))
                 .unwrap_or(false);
-            let turned = motion::toward(ui.ctx(), egui::Id::new(TURNED).with("tour"), back, 0.4);
-            paint_moving(ui, (at, radius), &nick, face, mood, Some(level), turned);
+            // Autour d'elle, un clic repose ce qu'on essaie.
+            let body = egui::Rect::from_min_max(
+                at - egui::vec2(1.25, 1.6) * radius,
+                at + egui::vec2(1.25, 1.15) * radius,
+            );
+            let id = egui::Id::new(TURNED).with("tour");
+            let hand = ui.interact(body, id, egui::Sense::click_and_drag());
+            // Où elle en était, et l'image d'alors : elle revient de face quand on
+            // rouvre la page.
+            let pass = ui.ctx().cumulative_pass_nr();
+            let (mut turn, asked, last): (Turn, bool, u64) =
+                ui.data(|d| d.get_temp(id)).unwrap_or_default();
+            let kept = pass.saturating_sub(last) < 3;
+            if !kept {
+                turn = Turn::default();
+            }
+            if back != (asked && kept) {
+                turn.show(back);
+            }
+            turn.held(&hand, radius);
+            let turning = turn.step(pace::dt(ui.ctx(), 0.05), motion::calm());
+            ui.data_mut(|d| d.insert_temp(id, (turn, back, pass)));
+            let (mood, level) = if hand.hovered() {
+                (Mood::Talking, 0.6)
+            } else {
+                (mood, level)
+            };
+            let moment = Now {
+                t: pace::clock(ui.ctx()),
+                level,
+                pose: Pose::of(mood),
+                ..Default::default()
+            };
+            let solid = (self.settings.solid_flames).then_some(&self.lobby);
+            let gaze = Gaze::default();
+            turn.paint(ui, solid, (at, radius), (&nick, face), mood, moment, gaze);
+            let every = if turning { pace::LIVELY } else { pace::REST };
+            pace::animate(ui.ctx(), every);
+            let tip = tr("Clique ou glisse pour la faire tourner");
+            hand.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+            if !hand.dragged() {
+                hand.on_hover_text(tip);
+            }
             ui.vertical_centered(|ui| emoji::title(ui, &nick, 19.0));
             // Toujours une ligne : les boutons ne bougent pas quand on essaie.
             let state = match (fitting, ready) {
