@@ -164,12 +164,14 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> A BELL FOR WHAT YOU MISSED: private messages, mentions, pokes, friend requests, calls, gifts and games stay in a list. One click takes you there.
-> FIVE POKER ROOMS: the lounge, the beach, the rooftop, the space station or the vault. The table host chooses, and everyone sees the same one.
-> POKER TIMER: the fuse burns during your whole turn, and a sound warns you at ten seconds. The host can change the stake until the game starts.
-> FIVE GEMS: Diamond, Sapphire, Emerald, Topaz and Amethyst join the Ruby.
-> BACK UP YOUR ACCOUNT: a quest takes you to the export, and a weekly reminder stops once it is done.
-> CREATOR CODES: enter a creator's code when you arrive to get an item, then Sparks after three days of voice chat.
+> FAST UPDATES: Zogmate downloads its updates at full speed. On a small connection, you can limit the download speed in Settings.
+> MORE ROOM AROUND THE FIRE: the circle grows when there are many of you, and names no longer cover the people next to you.
+> SEVERAL PEOPLE AT ONCE: Shift + click to select them, then move or moderate them together.
+> POKER TOURNAMENTS: the table host chooses how many players share the pot, from one to four.
+> THROWN OBJECTS: one every 15 seconds, and none once you are out. Right-click someone to ignore theirs.
+> SCREEN SHARES: the volume you chose comes back after a mute, even after a restart.
+> FEEDBACK: send up to 20 a day.
+> Security and stability are stronger too.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -238,12 +240,14 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> UNE CLOCHE POUR NE RIEN MANQUER : messages privés, mentions, pokes, demandes d'ami, appels, cadeaux et parties restent dans une liste. Un clic t'y emmène.
-> CINQ SALLES DE POKER : le salon, la plage, le toit, la station spatiale ou le coffre-fort. Le gérant choisit, et toute la table voit la même.
-> TON TOUR AU POKER : la mèche brûle pendant tout ton tour, et un son te prévient à dix secondes. Le gérant peut changer la mise jusqu'au début de la partie.
-> CINQ PIERRES : Diamant, Saphir, Émeraude, Topaze et Améthyste rejoignent le Rubis.
-> SAUVEGARDE TON COMPTE : une quête t'emmène à l'export, et un rappel chaque semaine s'arrête dès que c'est fait.
-> CODES CRÉATEUR : donne le code d'un créateur en arrivant pour recevoir un objet, puis des Sparks après trois jours de vocal.
+> MISES À JOUR RAPIDES : Zogmate les télécharge à pleine vitesse. Sur une petite connexion, tu peux limiter la vitesse dans les réglages.
+> PLUS DE PLACE AUTOUR DU FEU : le cercle s'agrandit quand vous êtes nombreux, et les noms ne cachent plus les voisins.
+> PLUSIEURS PERSONNES À LA FOIS : Maj + clic pour les sélectionner, puis déplace-les ou modère-les ensemble.
+> TOURNOI DE POKER : le gérant choisit combien de joueurs se partagent le pot, de un à quatre.
+> OBJETS LANCÉS : un toutes les 15 secondes, et plus aucun une fois éliminé. Un clic droit permet d'ignorer ceux de quelqu'un.
+> STREAMS : le volume choisi revient après une coupure, même après un redémarrage.
+> FEEDBACK : tu peux en envoyer 20 par jour.
+> La sécurité et la stabilité sont aussi renforcées.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**
