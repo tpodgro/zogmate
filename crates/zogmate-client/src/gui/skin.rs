@@ -181,7 +181,7 @@ pub fn ends(skin: Skin) -> [[f32; 4]; 2] {
     })
 }
 
-/// Ce que `flamme.glsl` taille ou fait luire lui-même : 1, un rubis ; 2, de la glace ; 3, de
+/// Ce que `flamme.glsl` taille ou fait luire lui-même : 1, une pierre ; 2, de la glace ; 3, de
 /// la nacre ; 4, de l'or. Zéro : une matière simple.
 pub fn gem(skin: Skin) -> u8 {
     let kind = pick(&WARDROBE.gems, skin.get(slots::MATTER));
