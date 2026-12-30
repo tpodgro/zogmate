@@ -136,6 +136,7 @@ pub struct Sparks {
     /// La fenêtre qui offre un objet, quand elle est ouverte.
     pub(super) giving: Option<super::giving::Giving>,
     pub(super) feedback: super::feedback::Draft,
+    pub(super) history: super::moves::History,
     /// Voix achetée à l'instant, à choisir tout de suite.
     bought_voice: Option<&'static str>,
     small: Option<egui::TextureHandle>,
@@ -220,7 +221,7 @@ fn refusal(code: &str) -> &'static str {
     }
 }
 
-fn reason(gain: Gain) -> &'static str {
+pub(super) fn reason(gain: Gain) -> &'static str {
     match gain {
         Gain::Voice => tr("premier vocal du jour"),
         Gain::Block => tr("une demi-heure de vocal"),
@@ -272,7 +273,7 @@ fn unseen(presents: &[Present], seen: u32, now: u64, owned: &Unlocked) -> Vec<Pr
 }
 
 /// Nom d'un objet offert, précédé de sa famille.
-fn present_name((family, n): Item) -> String {
+pub(super) fn present_name((family, n): Item) -> String {
     match family {
         voices::FAMILY => tf!("voix « {} »", voices::sold(n).map_or("", |v| v.1)),
         pokes::FAMILY => tf!("animation de poke « {} »", tr(pokes::style(n).0)),
@@ -791,6 +792,7 @@ impl App {
             self.ask_sparks(Action::Open);
         }
         self.follow_sparks();
+        self.sponsor_tick();
         if let Some(state) = &self.sparks.state {
             let missing = FIRSTS.into_iter().filter(|f| !state.did(*f));
             let new: Vec<First> = missing
@@ -810,6 +812,59 @@ impl App {
             self.ask_sparks(beat);
             ctx.request_repaint_after(BEAT);
         }
+    }
+
+    /// Donne le code de parrainage tapé au premier lancement.
+    fn sponsor_tick(&mut self) {
+        let Some(state) = &self.sparks.state else {
+            return;
+        };
+        if self.settings.sponsor_code.is_empty() || self.sparks.busy {
+            return;
+        }
+        let code = self.settings.sponsor_code.trim().to_string();
+        if state.sponsored || code.is_empty() {
+            self.settings.sponsor_code.clear();
+            self.settings.save();
+            return;
+        }
+        self.click_sparks(Action::Sponsor(code));
+    }
+
+    /// La réponse au code du premier lancement. Je ne suis pas sur la page Sparks :
+    /// elle se dit dans une bulle.
+    fn sponsor_answer(&mut self, refused: Option<&str>) {
+        if self.settings.sponsor_code.is_empty() {
+            return;
+        }
+        match refused {
+            None => {
+                let text = tf!(
+                    "Parrainage enregistré ! Après {} jours de vocal avec ton parrain, tu gagnes {} Sparks.",
+                    rules::SPONSOR_DAYS,
+                    rules::SPONSORED
+                );
+                self.toast_to(text, false, Go::Sparks);
+            }
+            Some(code @ ("unknown_code" | "already_sponsored" | "too_late_for_sponsor")) => {
+                if code == "unknown_code" {
+                    // À corriger sur la page Sparks, sans tout retaper.
+                    self.sparks.sponsor = self.settings.sponsor_code.clone();
+                    let text =
+                        tr("Ton code de parrainage n'existe pas. Clique ici pour le corriger.");
+                    self.toast_to(text, true, Go::Sparks);
+                } else {
+                    self.toast_to(refusal(code), true, Go::Sparks);
+                }
+            }
+            // Le registre n'a pas pu répondre : à refaire à sa prochaine ouverture.
+            Some(_) => {
+                self.sparks.state = None;
+                return;
+            }
+        }
+        self.settings.sponsor_code.clear();
+        self.settings.save();
     }
 
     /// Reste à l'écoute du registre, et redemande mon état dès qu'il a changé :
@@ -912,7 +967,7 @@ impl App {
         if clicked || opening {
             self.sparks.busy = false;
         }
-        let answer = match reply {
+        let mut answer = match reply {
             Ok(answer) => answer,
             Err(code) if action == Action::Erase && code == "not_opened" => {
                 self.sparks_erased();
@@ -922,7 +977,12 @@ impl App {
                 if code == "not_opened" && !clicked {
                     self.sparks.state = None;
                 }
-                if let Action::First(first) = action {
+                if matches!(action, Action::Sponsor(_)) {
+                    self.sponsor_answer(Some(&code));
+                }
+                if action == Action::History {
+                    self.sparks.history.fail();
+                } else if let Action::First(first) = action {
                     // À refaire quand le registre répondra.
                     if code == "network" {
                         self.sparks.state = None;
@@ -959,6 +1019,9 @@ impl App {
         };
         let Some(owned) = answer.receipt.check(key, &self.my_identity) else {
             self.sparks.message = Some((refusal("network").into(), true));
+            if action == Action::History {
+                self.sparks.history.fail();
+            }
             return;
         };
         let gains = answer.state.gains.iter();
@@ -1000,7 +1063,10 @@ impl App {
                     self.sparks.message = Some((all.into(), false));
                 }
             }
-            Action::Sponsor(_) => self.sparks.sponsor.clear(),
+            Action::Sponsor(_) => {
+                self.sparks.sponsor.clear();
+                self.sponsor_answer(None);
+            }
             Action::Feedback { .. } => self.sparks.feedback.sent(),
             Action::Send { to, amount } => {
                 let text = tf!("{} Sparks envoyés à {}.", amount, self.name_of(to));
@@ -1024,7 +1090,15 @@ impl App {
         let presents = self.new_presents(&answer.state.presents, &owned);
         self.new_medal(owned.since);
         self.sparks.owned = Some(owned);
+        let moves = std::mem::take(&mut answer.state.moves);
+        let before = self.sparks.state.as_ref().map(|s| s.balance);
+        let moved = before != Some(answer.state.balance);
         self.sparks.state = Some(answer.state);
+        if action == Action::History {
+            self.sparks.history.fill(moves);
+        } else if moved {
+            self.history_moved();
+        }
         self.sparks.fresh = true;
         if let (Action::Wish { .. }, Some(shop)) = (&action, self.sparks_shop_day()) {
             // Je viens de le choisir : je sais ce qu'il y a dans la vitrine.
@@ -1074,12 +1148,13 @@ impl App {
         self.sparks.follow = None;
         self.sparks.asked.clear();
         self.sparks.erasing = false;
+        self.sparks.history = Default::default();
         self.sparks.send = Draft::default();
         self.sparks.giving = None;
     }
 
     /// Le nom de quelqu'un, d'après mes amis puis le serveur où je suis.
-    fn name_of(&self, identity: &str) -> String {
+    pub(super) fn name_of(&self, identity: &str) -> String {
         if identity.is_empty() {
             return tr("un compte effacé").to_string();
         }
@@ -1611,6 +1686,10 @@ impl App {
         }
         if let Some(state) = &state {
             self.refresh_sparks();
+            // Un registre plus ancien ne saurait pas répondre.
+            if state.history {
+                self.ui_history_row(ui);
+            }
             if let Some(season) = &state.season {
                 self.ui_season(ui, season);
             }
@@ -1909,7 +1988,7 @@ impl App {
                 None => String::new(),
                 Some(tier) => tf!("Ton avantage : {}", tier_name(tier)),
             };
-            form::row(ui, tr("J'ai un code"), &hint, 330.0, |ui| {
+            form::row(ui, tr("J'ai un code cadeau"), &hint, 330.0, |ui| {
                 let filled = !self.sparks.gift.trim().is_empty();
                 let button = Btn::plain(tr("Valider")).enabled(filled && ready);
                 send = button.small().show(ui);

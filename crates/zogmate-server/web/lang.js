@@ -395,6 +395,7 @@ const EN = new Map([
   ["Cette personne partage son écran : pas de poke pendant un stream", "This person is sharing their screen: no pokes during a stream"],
   ["Cette personne est dans un canal « Ne pas déranger » : seuls ceux qui y sont peuvent la poker", "This person is in a \"Do not disturb\" channel: only those in it can poke them"],
   ["{} est en direct sur Twitch : clique sur « TWITCH » à côté de son nom pour regarder", "{} is live on Twitch: click “TWITCH” next to their name to watch"],
+  ["Ce stream est réservé à son canal.", "This stream is only for its channel."],
   ["Tu n'as plus accès au canal de ce partage.", "You no longer have access to the channel of this share."],
   ["Déconnecté : {}", "Disconnected: {}"],
   ["Déconnecté.", "Disconnected."],

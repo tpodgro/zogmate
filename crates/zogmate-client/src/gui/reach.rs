@@ -104,6 +104,17 @@ impl ServerView {
         }
     }
 
+    /// Pourquoi le serveur vient de me retirer ce partage.
+    pub fn ended_text(&self, sharer: ClientId) -> &'static str {
+        let mine = self.my_channel();
+        let near = self.clients.get(&sharer).is_some_and(|c| c.channel == mine);
+        if !near && self.reach_of(sharer) == Some(Reach::Channel) {
+            tr("Ce stream est réservé à son canal.")
+        } else {
+            tr("Tu n'as plus accès au canal de ce partage.")
+        }
+    }
+
     /// Partages montrés à tout le serveur par des personnes que je ne vois pas.
     pub fn unseen_shares(&self) -> impl Iterator<Item = &OpenShare> {
         let open = self.reaches.iter().flat_map(|r| &r.open);

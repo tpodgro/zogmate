@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <b>Chat vocal léger, 100 % libre et sans compte, écrit en Rust.</b><br>
+  <b>Chat vocal léger, gratuit et sans compte, écrit en Rust.</b><br>
   Ton PC devient le serveur, ta bande te rejoint, et chacun prend place autour du feu.
 </p>
 
@@ -19,7 +19,7 @@
 ## En bref
 
 - **Ton serveur en un clic.** Il tourne dans l'application, sur ton PC ou sur un
-  VPS Linux. Sans licence et sans limite de places.
+  VPS Linux. Sans licence à acheter et sans limite de places.
 - **Une invitation à coller.** Tes amis entrent avec un nom de serveur du type
   `TonServeur#K7QF2M9XTB`, jamais avec ton adresse IP.
 - **Un lobby autour du feu.** Chaque canal vocal est un lieu en 3D, parmi dix, et
@@ -86,6 +86,8 @@ complémentaires* puis *Exécuter quand même*.
   raretés, du commun au mythique. Des packs donnent une tenue entière pour moins
   cher. La barbe se teint de la couleur qu'on veut, gratuitement. Tout le monde voit la
   tenue, dans l'application comme dans le navigateur.
+  Dans l'application, un cœur range un objet dans tes **favoris**, « Possédés » et « Non
+  possédés » trient le reste, et **Mes tenues** garde des tenues complètes sous un nom.
 - **Profils** : une flamme et un petit texte par personne. Un clic sur quelqu'un
   ouvre sa carte, avec son temps de connexion et d'inactivité. Un clic sur sa
   flamme la montre en grand. Ton pseudo prend la couleur de ta flamme, et chaque rôle a son icône.
@@ -376,6 +378,8 @@ complémentaires* puis *Exécuter quand même*.
   La **vitrine du jour**, dans Réglages, Mon profil, montre six objets à −30 %, les mêmes
   pour tout le monde. Un objet qui te plaît se met dans ta **liste d'envies** (six au plus) :
   les personnes de ton serveur la voient sur ton profil et peuvent te l'offrir.
+  L'**historique**, en haut de Réglages, Sparks, montre ce que tu as gagné, reçu, envoyé,
+  dépensé et misé, jour par jour : les 200 derniers mouvements de chaque sorte.
   On peut aussi miser des Sparks au poker : celui
   qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
@@ -1058,33 +1062,40 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - La version du Microsoft Store est signée par Microsoft. L'installeur n'est
   pas signé ; GitHub affiche l'empreinte SHA-256 de
   chaque fichier sur la page des versions.
-- Toute contribution extérieure est relue avant d'être fusionnée.
 - Pas de statistiques sur ce que tu fais. L'application compte tes Sparks, et un serveur
   hébergé se signale comme allumé, sans son nom. Les deux se coupent, et
   [PRIVACY.md](PRIVACY.md) décrit tout ce qui est envoyé.
 
 ## Licence
 
-Copyright (C) 2026 TOMAZKI (tpodgro) et les contributeurs de Zogmate.
+Copyright (C) 2026 TOMAZKI (tpodgro).
 
-Zogmate est un logiciel libre, sous licence **GNU AGPL version 3**
-([LICENSE](LICENSE), `AGPL-3.0-only`). Tu peux l'utiliser, l'étudier, le modifier et
-le redistribuer. Si tu distribues une version modifiée, ou si tu laisses d'autres
-personnes s'en servir par le réseau, tu dois leur donner son code source sous la même
-licence. Mets alors l'adresse de ton code dans `repository`, dans `Cargo.toml` : le lien
-« Code source » de l'application et de la version web la suit. Héberger un serveur
-Zogmate sans le modifier ne demande rien de tout cela.
+À partir de la version 0.37.0, Zogmate est sous licence **PolyForm Strict 1.0.0**
+([LICENSE](LICENSE), en anglais, seul texte qui fait foi). Son code est public, mais ce
+n'est pas un logiciel libre.
 
+- **Tu peux** lire le code et utiliser Zogmate gratuitement pour un usage non
+  commercial : entre amis, dans une association, une école ou un service public. Tu
+  peux aussi compiler le code tel quel pour toi, et héberger un serveur non modifié pour
+  ta bande, version web comprise.
+- **Streamers et créateurs** : tu peux utiliser et montrer Zogmate dans tes lives, tes
+  vidéos et tes podcasts, même s'ils te rapportent de l'argent.
+- **Tu ne peux pas** vendre Zogmate, le redistribuer, ni le modifier ou en tirer un
+  autre logiciel. Pour le partager, donne le lien de téléchargement.
+- **Pour tout autre usage commercial**, dans une entreprise par exemple, demande
+  l'autorisation dans les [tickets](https://github.com/tpodgro/zogmate/issues).
+
+Ce qui suit d'autres règles :
+
+- **Les versions déjà publiées** gardent leur licence d'origine : MIT ou Apache 2.0 au
+  choix jusqu'à la 0.32.0, puis GNU AGPL version 3 jusqu'à la 0.36.0.
 - **Sous licence MIT**, à reprendre librement, même dans un projet fermé : le dossier
   [`bots`](bots) et le [widget](crates/zogmate-server/web/widget.js) à poser sur un
   site ([texte](bots/LICENSE)).
-- **Le nom « Zogmate » et son logo** ne sont pas couverts par ces licences, qui
-  n'accordent aucun droit de marque (article 7e de l'AGPL). Une version modifiée doit
-  prendre un autre nom et un autre logo.
-- **Les versions publiées jusqu'à la 0.32.0** restent disponibles sous leur licence
-  d'origine, MIT ou Apache 2.0 au choix.
+- **Le nom « Zogmate » et son logo** ne sont couverts par aucune de ces licences.
 - **Les éléments d'autres auteurs**, cités ci-dessous ou rangés dans `vendor`, gardent
-  leur propre licence.
+  leur propre licence. Les bibliothèques Symphonia et attohttpc sont sous MPL 2.0 :
+  leur code source est sur [crates.io](https://crates.io).
 
 Zogmate n'est ni affilié ni compatible avec TeamSpeak.
 

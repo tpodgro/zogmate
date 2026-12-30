@@ -49,11 +49,12 @@ const fn inside(
 /// Les notifications n'y sont pas : elles viennent de `prefs::notices`.
 #[rustfmt::skip]
 pub const SPOTS: &[Spot] = &[
-    at(PROFILE, "Ma flamme", "couleur pseudo avatar apparence tenue objet objets chapeau lunettes barbe yeux color outfit item items hat glasses beard"),
+    at(PROFILE, "Ma flamme", "couleur pseudo avatar apparence tenue objet objets chapeau lunettes barbe yeux tenues favoris possédés color outfit outfits item items hat glasses beard favorites owned"),
     at(PROFILE, "À propos de moi", "texte présentation bio description"),
     at(PROFILE, "Ancienneté", "badges membre depuis date création compte seniority member since"),
     at(PROFILE, "Ma chaîne Twitch", "stream direct live"),
     at(DEVELOPER, "Mode Développeur", "bot bots api application identifiant développer developer"),
+    at(SPARKS, "Historique de tes Sparks", "transactions mouvements reçus envoyés dépensés achats history received sent spent"),
     at(SPARKS, "Gagner des Sparks", "activer désactiver enable disable"),
     at(SPARKS, "Parrainage", "code parrain inviter sponsor invite"),
     at(SPARKS, "Code cadeau", "gift"),

@@ -59,8 +59,8 @@ LangString SEC_Server ${LANG_ENGLISH} "Server (to host on this PC)"
 LangString SEC_Server ${LANG_FRENCH} "Serveur (pour héberger sur ce PC)"
 LangString LNK_Server ${LANG_ENGLISH} "Zogmate Server"
 LangString LNK_Server ${LANG_FRENCH} "Serveur Zogmate"
-LangString TXT_Publisher ${LANG_ENGLISH} "Zogmate (free software)"
-LangString TXT_Publisher ${LANG_FRENCH} "Zogmate (logiciel libre)"
+LangString TXT_Publisher ${LANG_ENGLISH} "Zogmate"
+LangString TXT_Publisher ${LANG_FRENCH} "Zogmate"
 
 ; Désinstallation : que devient le compte ?
 LangString ACC_Title ${LANG_ENGLISH} "Your Zogmate account"
@@ -104,11 +104,11 @@ VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductName" "Zogmate"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "FileDescription" "Zogmate Setup"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "FileVersion" "${VERSION}"
-VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "Free software (AGPL-3.0)"
+VIAddVersionKey /LANG=${LANG_ENGLISH} "LegalCopyright" "© 2026 TOMAZKI, PolyForm Strict 1.0.0 licence"
 VIAddVersionKey /LANG=${LANG_FRENCH} "ProductName" "Zogmate"
 VIAddVersionKey /LANG=${LANG_FRENCH} "FileDescription" "Installation de Zogmate"
 VIAddVersionKey /LANG=${LANG_FRENCH} "FileVersion" "${VERSION}"
-VIAddVersionKey /LANG=${LANG_FRENCH} "LegalCopyright" "Logiciel libre (AGPL-3.0)"
+VIAddVersionKey /LANG=${LANG_FRENCH} "LegalCopyright" "© 2026 TOMAZKI, licence PolyForm Strict 1.0.0"
 
 Function LaunchApp
   Exec '"$INSTDIR\zogmate.exe"'
@@ -178,7 +178,7 @@ Section "$(SEC_Client)" SecClient
   Delete "$INSTDIR\WebView2Loader.dll"
   File /oname=LISEZMOI.txt "..\README.md"
   File /oname=LICENCE.txt "..\LICENSE"
-  ; Les licences d'avant le passage à l'AGPL.
+  ; Les licences des versions jusqu'à la 0.32.0.
   Delete "$INSTDIR\LICENCE-MIT.txt"
   Delete "$INSTDIR\LICENCE-APACHE.txt"
 
