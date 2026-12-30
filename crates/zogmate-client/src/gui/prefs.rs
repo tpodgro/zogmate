@@ -11,6 +11,7 @@ use zogmate_client::announcer::Announcer;
 use zogmate_client::audio::{self, TransmitMode};
 use zogmate_client::sounds::{Notice, Sound};
 use zogmate_proto::ClientMsg;
+use zogmate_server::chimes::{SETS, Set};
 use zogmate_server::voices;
 
 pub const LOOK: usize = 0;
@@ -155,6 +156,8 @@ struct Changed {
     any: bool,
     theme: bool,
     preview: Option<Sound>,
+    /// Son son, même quand la voix le dit.
+    sample: Option<Sound>,
 }
 
 impl App {
@@ -207,6 +210,9 @@ impl App {
         self.voice_tick();
         if let Some(sound) = changed.preview {
             self.controls.preview(sound);
+        }
+        if let Some(sound) = changed.sample {
+            self.controls.sample(sound);
         }
         if changed.any {
             self.controls.set_sfx_volume(if self.settings.sounds {
@@ -574,6 +580,9 @@ impl App {
         let voice = self.announcer();
         let s = &self.settings;
         self.controls.set_sfx_ways(|sound| s.notice(sound));
+        if s.sounds {
+            self.controls.set_sfx_sets(|sound| s.sound_set(sound));
+        }
         self.controls
             .set_sfx_voice(s.sounds && s.some_voice(), voice.id, voice.english);
     }
@@ -671,6 +680,17 @@ impl App {
                     s.set_notices(all.unwrap_or_default());
                     changed.any = true;
                 }
+                let mut set = s.common_set();
+                let hint = tr("Puis change ceux que tu veux, un par un, dans les listes plus bas");
+                if form::row(ui, tr("Style des sons"), hint, 160.0, |ui| {
+                    sound_set(ui, "tous", &mut set, 150.0)
+                }) && let Some(set) = set
+                {
+                    s.use_set(set);
+                    changed.any = true;
+                    // Un son entendu souvent, pour se faire une idée.
+                    changed.sample = Some(Sound::Join);
+                }
             });
         });
         form::group(ui, "", |ui| {
@@ -730,9 +750,15 @@ impl App {
             for (title, sounds) in notices() {
                 form::group(ui, title, |ui| {
                     for (sound, label) in sounds {
-                        let mut way = s.notice(sound);
-                        if heard(ui, label, sound, &mut way, &mut changed.preview) {
-                            s.notices.insert(sound.key().into(), way);
+                        let (mut way, mut set) = (s.notice(sound), Some(s.sound_set(sound)));
+                        let choice = (&mut way, &mut set);
+                        if heard(ui, label, sound, choice, &mut changed.preview) {
+                            if way != s.notice(sound) {
+                                s.notices.insert(sound.key().into(), way);
+                            }
+                            if let Some(set) = set {
+                                s.sound_choices.insert(sound.key().into(), set.id.into());
+                            }
                             changed.any = true;
                         }
                     }
@@ -1124,12 +1150,33 @@ fn notices() -> Vec<(&'static str, Vec<(Sound, &'static str)>)> {
     ]
 }
 
-/// Une notification : la voix, le son ou rien, et de quoi l'écouter.
+/// La liste des ensembles de sons. Elle reste ouverte tant qu'on essaie.
+fn sound_set(ui: &mut egui::Ui, id: &str, set: &mut Option<&'static Set>, width: f32) -> bool {
+    let mut moved = false;
+    egui::ComboBox::from_id_salt(("ensemble", id))
+        .width(width)
+        .height(300.0)
+        .selected_text(set.map_or(tr("Mélangé"), |s| tr(s.name)))
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show_ui(ui, |ui| {
+            for one in &SETS {
+                let on = set.is_some_and(|s| s.id == one.id);
+                // Un second clic le fait réentendre.
+                if ui.selectable_label(on, tr(one.name)).clicked() {
+                    *set = Some(one);
+                    moved = true;
+                }
+            }
+        });
+    moved
+}
+
+/// Une notification : la voix, le son (et lequel) ou rien, et de quoi l'écouter.
 fn heard(
     ui: &mut egui::Ui,
     label: &str,
     sound: Sound,
-    way: &mut Notice,
+    (way, set): (&mut Notice, &mut Option<&'static Set>),
     preview: &mut Option<Sound>,
 ) -> bool {
     let ways = [
@@ -1143,20 +1190,33 @@ fn heard(
         &ways[1..]
     };
     let names: Vec<_> = ways.iter().map(|w| w.1).collect();
-    let room = form::segments_room(ui, &names) + 50.0;
-    form::row(ui, label, "", room, |ui| {
-        let moved = form::segments(ui, way, ways);
+    let picks = *way == Notice::Sound;
+    // Dans une fenêtre étroite, le style passe dessous : le nom garde sa place.
+    let tight = ui.available_width() < 540.0;
+    let beside = if tight { 0.0 } else { 126.0 };
+    let room = form::segments_room(ui, &names) + 50.0 + beside;
+    let mut moved = form::row(ui, label, "", room, |ui| {
+        let mut moved = form::segments(ui, way, ways);
         ui.add_enabled_ui(*way != Notice::Off, |ui| {
             if icons::button(ui, icons::PLAY, tr("Écouter")).clicked() {
                 *preview = Some(sound);
             }
         });
-        // On entend tout de suite ce qu'on vient de choisir.
-        if moved && *way != Notice::Off {
-            *preview = Some(sound);
+        if picks && !tight {
+            moved |= sound_set(ui, sound.key(), set, 116.0);
         }
         moved
-    })
+    });
+    if picks && tight {
+        moved |= form::slim(ui, "", "", 130.0, |ui| {
+            sound_set(ui, sound.key(), set, 116.0)
+        });
+    }
+    // On entend tout de suite ce qu'on vient de choisir.
+    if moved && *way != Notice::Off {
+        *preview = Some(sound);
+    }
+    moved
 }
 
 /// Une fenêtre en réduction. Avec deux thèmes, chacun en montre une moitié.

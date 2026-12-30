@@ -838,6 +838,7 @@ const PREF_WORDS = Object.fromEntries([
   [tr('Réduire les animations'), 'calme mouvements performances motion'],
   [tr('Flammes en 3D dans le lobby'), 'carte graphique performances gpu graphics'],
   [tr("Langue de l'interface"), 'français anglais english french'],
+  [tr('Style des sons'), 'sonnerie choisir changer ringtone tone pack'],
   [tr('Activer les sons'), 'jeux bruitages games couper notifications muet mute'],
   [tr("Alertes à l'écran"), 'notifications bulles popup bubbles'],
   [tr('Accepter les pokes'), 'désactiver refuser disable'],
@@ -874,7 +875,15 @@ const NOTICES = [
 ];
 let voicesOpen = false, alertsOpen = false; // les listes dépliées, d'un affichage à l'autre
 const setNotices = (ways) => setPref('notices', { ...S.settings.notices, ...ways });
-async function hearNotice(kind) { await startAudio(); if (noticeWay(kind) === 'voice') await loadVoice(); beep(kind, true); }
+async function hearNotice(kind) { await startAudio(); await (noticeWay(kind) === 'voice' ? loadVoice() : loadSounds(soundSet(kind))); beep(kind, true); }
+// La liste des ensembles de sons. `now` : vide quand il y en a plusieurs.
+function soundPick(label, now, fn) {
+  const pick = el('select'); pick.setAttribute('aria-label', label);
+  for (const [id, name] of now ? SOUND_SETS : [['', tr('Mélangé')], ...SOUND_SETS]) { const o = el('option', '', name); o.value = id; pick.append(o); }
+  pick.value = now;
+  pick.onchange = () => { if (pick.value) fn(pick.value); };
+  return pick;
+}
 // Mon apparence : s'applique aussitôt, et part une fois le choix posé.
 let lookTimer = 0;
 function lookPage(box, nick) {
@@ -1214,9 +1223,17 @@ const PREF_PAGES = {
     const kinds = NOTICES.flatMap(([, list]) => list.map(([kind]) => kind)).filter((kind) => !SOUND_ONLY.includes(kind)), on = kinds.filter((kind) => noticeWay(kind) !== 'off');
     const common = on.length && on.every((kind) => noticeWay(kind) === noticeWay(on[0])) ? noticeWay(on[0]) : '';
     if (s.sounds) deskPick(g, tr('Tout annoncer par'), tr('Celles que tu as coupées le restent'), [['voice', tr('Voix')], ['sound', tr('Son')]], common, (way) => { setNotices(Object.fromEntries(kinds.map((kind) => [kind, on.includes(kind) ? way : 'off']))); drawDesk(true); });
+    if (s.sounds) {
+      const sets = new Set(NOTICES.flatMap(([, list]) => list.map(([kind]) => soundSet(kind))));
+      deskRow(g, tr('Style des sons'), tr('Puis change ceux que tu veux, un par un, dans les listes plus bas'), soundPick(tr('Style des sons'), sets.size === 1 ? [...sets][0] : '', async (id) => {
+        setPref('soundSet', id); setPref('soundChoices', {}); drawDesk(true);
+        // Un son entendu souvent, pour se faire une idée.
+        await startAudio(); await loadSounds(id); playSound('join');
+      }));
+    }
     deskToggle(deskGroup(box), tr("Alertes à l'écran"), tr("Une bulle dans un coin de la page, ou au-dessus de la flamme dans le lobby. Un clic mène à ce qu'elle annonce"), s.alerts !== false, (on) => setPref('alerts', on), { redraw: true });
     deskRow(deskGroup(box), tr("Ne garder que l'important"), tr('Remet les sons et les alertes conseillés'), deskButton(tr('Remettre'), '', () => {
-      setPref('notices', {}); setPref('alertChoices', {}); setPref('soundPresence', true);
+      setPref('notices', {}); setPref('soundSet', ''); setPref('soundChoices', {}); setPref('alertChoices', {}); setPref('soundPresence', true);
       if (common === 'voice') setNotices(Object.fromEntries(kinds.filter((kind) => noticeWay(kind) !== 'off').map((kind) => [kind, 'voice'])));
       drawDesk(true);
     }));
@@ -1259,6 +1276,8 @@ const PREF_PAGES = {
         const play = el('button', 'ghost sq'); play.type = 'button'; play.title = tr('Écouter'); play.setAttribute('aria-label', `${tr('Écouter')} : ${name}`);
         setIcon(play, 'play', 18); play.onclick = () => hearNotice(kind);
         row.classList.add('notice'); row.prepend(play);
+        // Lequel, quand c'est un son.
+        if (noticeWay(kind) === 'sound') row.lastChild.before(soundPick(`${tr('Style des sons')} : ${name}`, soundSet(kind), (id) => { setPref('soundChoices', { ...S.settings.soundChoices, [kind]: id }); hearNotice(kind); drawDesk(true); }));
       }
     }
     const q = deskGroup(box, tr('Rester silencieux'));

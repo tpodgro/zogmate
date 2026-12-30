@@ -890,6 +890,7 @@ label.desk-row { cursor: pointer; } .desk-row.off { opacity: .5; cursor: default
 .desk-row > input:not(.switch), .desk-row > select { width: 210px; flex: none; padding: 6px 10px; } .desk-row.wide > input { width: min(320px, 50%); }
 .desk-row .slide { display: flex; align-items: center; gap: 10px; } .desk-row .slide input[type=range] { width: 180px; } .desk-row .slide input[type=number] { width: 88px; padding: 6px 8px; } .slide span { white-space: nowrap; }
 .desk-row button.ghost { background: transparent; }
+.desk-row.notice > select { width: 128px; }
 /* Une petite flamme qui dort à gauche, les yeux fermés, et se réveille à droite. */
 input.switch { appearance: none; flex: none; position: relative; width: 52px; height: 30px; min-height: 0; margin: 0; padding: 0; border-radius: 15px; background: var(--hover); box-shadow: none; cursor: pointer; transition: background .22s; }
 /* La poignée : une braise ronde, éteinte, qui prend feu en passant à droite. Les deux tracés ont les mêmes courbes : l'un devient l'autre. */

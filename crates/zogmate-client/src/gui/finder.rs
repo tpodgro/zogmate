@@ -119,6 +119,7 @@ pub const SPOTS: &[Spot] = &[
     at(LOOK, "Réduire les animations", "calme mouvements performances motion"),
     at(LOOK, "Flammes en 3D dans le lobby", "carte graphique performances gpu graphics"),
     at(LOOK, "Revoir la visite", "aide tutoriel guide help tutorial"),
+    at(NOTICES, "Style des sons", "sonnerie choisir changer ringtone tone pack"),
     at(NOTICES, "Activer les sons", "jeux bruitages games couper notifications muet mute"),
     at(NOTICES, "Volume", "sons notifications sounds"),
     at(NOTICES, "Tout annoncer par", "voix son notifications voice sound"),
