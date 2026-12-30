@@ -138,13 +138,12 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> CLICK A NOTIFICATION to go straight to it. A message opens the chat, a poke or an arrival opens the person's card, a friend request opens your friends list, and a reward opens the Sparks page.
-> KEEP YOUR ACCOUNT: Windows erases the app's data when you uninstall it, so Zogmate now reminds you to export your account. You can do it any time in Settings, My devices.
-> GAMES WITH ROBOTS: "Practice with robots" shows up when players are missing. Tools such as picking your role are no longer open to everyone.
-> SPARKS AND CHALLENGES: a game with at least one robot no longer counts.
-> THE DAILY SHOWCASE: six workshop items at 30% off in My profile, renewed every day at midnight UTC.
-> WISH LIST: pick up to six items. Members of your server see them on your profile and can give them to you.
-> ENDLESS PASS: after the last tier, every fifteen stars earn you 30 Sparks, until the season ends on March 28.
+> MY OUTFITS: in My profile, save your outfit under a name and wear it again in one click.
+> FAVOURITES AND FILTERS: put a heart on the items you like, and show only what you own or what you don't have yet.
+> YOUR SPARKS HISTORY: in Settings, Sparks, see everything you earned, received, sent, spent or played.
+> SCREEN SHARING: Zogmate tells you when you share without sound, and one button turns it on without stopping the share. When a stream closes because it is limited to its channel, you are told why.
+> JOIN A SERVER: paste its address on the home screen. On first launch, you can also enter a friend's referral code.
+> NEW LICENCE: from this version, Zogmate is under the PolyForm Strict 1.0.0 licence. It stays free for noncommercial use and its source code stays public.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -213,13 +212,12 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> CLIQUE SUR UNE NOTIFICATION pour aller droit au but. Un message ouvre le tchat, un poke ou une arrivée ouvre la carte de la personne, une demande d'ami ouvre ta liste d'amis, un gain ouvre la page Sparks.
-> GARDE TON COMPTE : Windows efface les données de l'application quand tu la désinstalles, donc Zogmate te rappelle d'exporter ton compte. Tu peux le faire quand tu veux dans Réglages, Mes appareils.
-> LES JEUX AVEC DES ROBOTS : « S'entraîner avec des robots » apparaît quand il manque des joueurs. Les outils comme choisir son rôle ne sont plus ouverts à tous.
-> SPARKS ET DÉFIS : une partie avec au moins un robot ne compte plus.
-> LA VITRINE DU JOUR : dans Mon profil, six objets à -30 %, renouvelés chaque jour à minuit UTC.
-> LA LISTE D'ENVIES : choisis jusqu'à six objets. Les membres de ton serveur les voient sur ton profil et peuvent te les offrir.
-> LE PASSE SANS FIN : après le dernier palier, quinze étoiles de plus rapportent 30 Sparks, jusqu'à la fin de la saison, le 28 mars.
+> MES TENUES : dans Mon profil, enregistre ta tenue sous un nom et remets-la en un clic.
+> FAVORIS ET TRI : mets un cœur sur les objets qui te plaisent, et n'affiche que ce que tu possèdes ou ce qui te manque.
+> L'HISTORIQUE DE TES SPARKS : dans Réglages, Sparks, retrouve tout ce que tu as gagné, reçu, envoyé, dépensé ou joué.
+> PARTAGE D'ÉCRAN : Zogmate te prévient quand tu partages sans le son, et un bouton l'active sans couper le partage. Quand un stream se ferme parce qu'il est réservé à son canal, on te dit pourquoi.
+> REJOINDRE UN SERVEUR : colle son adresse à l'accueil. Au premier lancement, tu peux aussi donner le code de parrainage d'un ami.
+> NOUVELLE LICENCE : à partir de cette version, Zogmate est sous licence PolyForm Strict 1.0.0. Il reste gratuit pour un usage non commercial et son code source reste public.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**
