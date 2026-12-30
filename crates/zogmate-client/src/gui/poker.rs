@@ -143,12 +143,14 @@ impl App {
         let warm = Color32::WHITE.gamma_multiply(flicker);
         if let Some(s) = &scene {
             view.ground(&p, &s.ground, Color32::WHITE);
-            if let Some(wood) = parlor::ground(&ctx, files.stands(tall)) {
-                view.stands(&p, &wood, parlor::bleachers(tall));
-            }
             let hearth = view.room.fire;
             lobby::chimney(&p, view.at(hearth), view.unit(hearth), 0.62, t);
             view.ground(&p, &s.glow, warm);
+            // Après le feu : son éclat ne connaît pas les gradins, et y dessinerait ce
+            // qu'ils cachent.
+            if let Some(wood) = parlor::ground(&ctx, files.stands(tall)) {
+                view.stands(&p, &wood, parlor::bleachers(tall));
+            }
             for (n, at) in view.room.lights.iter().enumerate() {
                 let beat = 0.30 + 0.10 * (t * 2.3 + n as f32 * 1.7).sin();
                 let size = Vec2::splat(view.unit(*at) * 0.55);

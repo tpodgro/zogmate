@@ -1062,6 +1062,17 @@ def eteint():
             n.inputs[1].default_value = 0
 
 
+def fondre(image):
+    """L'ombre des gradins s'efface avant le bord du cadre, celui du salon, au lieu de s'y couper."""
+    a = np.asarray(image).astype(float)
+    h, w = a.shape[:2]
+    y, x = np.mgrid[0:h, 0:w]
+    bord = np.clip(np.minimum(np.minimum(x, w - 1 - x) / (0.16 * w), (h - 1 - y) / (0.26 * h)), 0, 1)
+    ombre = a[..., 3] < 245
+    a[..., 3] = np.where(ombre, a[..., 3] * bord * bord * (3 - 2 * bord), a[..., 3])
+    return Image.fromarray(a.round().astype("uint8"), "RGBA")
+
+
 def salle(nom, d, sens, plan):
     k = 0.4 if ESSAI else 1
     w, h = (round(v * k) for v in plan["taille"])
@@ -1084,7 +1095,7 @@ def salle(nom, d, sens, plan):
         # Les mêmes gradins, au même endroit, sous la lumière de cette salle.
         cadre = json.loads((ICI / "gradins.json").read_text())[sens]["cadre"]
         tout, _ = gradins.rendu(plan, gradins.TRIBUNES[sens], TAS / f"{nom}-{sens}-gradins.png", 80, d["lumieres"], d["gradins"])
-        tout.crop([round(v * c) for v, c in zip(cadre, (w, h, w, h))]).save(sortie / f"gradins-{nom}-{sens}.webp", quality=88, method=6)
+        fondre(tout.crop([round(v * c) for v, c in zip(cadre, (w, h, w, h))])).save(sortie / f"gradins-{nom}-{sens}.webp", quality=88, method=6)
     if sens == "large":
         petite = Image.open(brut).convert("RGB")
         petite = petite.crop([round(v * c) for v, c in zip((0.1, 0.0, 0.9, 0.73), (w, h, w, h))])

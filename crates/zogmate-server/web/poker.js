@@ -261,9 +261,10 @@ function paintTable(g, W, H, ratio, room, stamp) {
   const warmed = () => { if (!light) return; g.globalCompositeOperation = 'lighter'; g.globalAlpha = warm; paintRoom(g, view, light); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; };
   if (ground) {
     paintRoom(g, view, ground);
-    paintBleachers(g, view, size);
     const fire = look.feu || room.feu; paintFire(g, ...view.at(fire), view.unit(fire), 0.62, time, null);
     warmed();
+    // Après le feu : son éclat ne connaît pas les gradins, et y dessinerait ce qu'ils cachent.
+    paintBleachers(g, view, size);
     (look.lueurs || room.lueurs).forEach((at, n) => { const size = view.unit(at) * 0.55; glow(g, ...view.at(at), size, size, look.halo, 0.3 + 0.1 * Math.sin(time * 2.3 + n * 1.7)); });
   }
   const count = v.hands.length, places = SEATING[count - (me !== null)] || SEATING[8], first = me === null ? 0 : me + 1;
