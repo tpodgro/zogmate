@@ -68,4 +68,23 @@ class TurnTest {
         assertEquals(true to 0.0, faceOf(PI))
         assertEquals(false to 0.0, faceOf(turn.at))
     }
+
+    /** Les pierres sont toutes taillées par `flamme.glsl`, chacune de sa couleur. */
+    @Test
+    fun every_gem_is_cut() {
+        val gems = (1..closet.count("matiere")).filter { closet.gem(it) == 1 }
+        assertTrue(gems.size >= 6)
+        assertEquals(gems.size, gems.map { closet.tint(it)!!.body }.toSet().size)
+    }
+
+    /** Une invitation copiée en entier donne l'adresse du serveur, jamais celle du site. */
+    @Test
+    fun a_whole_invitation() {
+        for (address in listOf("Les-Copains#K7QF2M9XTB", "82.64.1.2", "82.64.1.2:9988", "[2a01:e0a::1]:9988", "zm.zogma.club:9988", "vocal.exemple.fr")) {
+            val text = "Rejoins-moi sur le nouveau vocal Zogmate, dans « zogma.club » !\nSi tu ne l'as pas encore, télécharge-le ici : https://zogmate.com\nIP du serveur : $address\nIl faut aussi un mot de passe : demande-le-moi."
+            assertEquals(address, com.zogmate.app.addressIn(text))
+            assertEquals(address, com.zogmate.app.addressIn(address))
+        }
+        assertEquals("monpc:9988", com.zogmate.app.addressIn("monpc:9988"))
+    }
 }

@@ -658,7 +658,7 @@ private fun Setup(state: State, p: Play, t: Table) {
                 if (!p.cash) {
                     val level = t.number("level")
                     Pills(tr("Partie"), tr("Les blindes montent toutes les {} minutes", level), listOf(2 to tr("Courte"), 4 to tr("Normale"), 8 to tr("Longue")), level, pick = n("level"))
-                    if (p.felt != null && t.seats.none { it.paid }) {
+                    if (p.felt != null) {
                         val now = p.felt.house.rebuy
                         Pills(
                             tr("Recave"), if (now > 0) tr("On peut remettre sa mise, ou rejoindre la partie, pendant les {} premières minutes environ", now * level) else tr("Éliminé, on ne revient pas."),

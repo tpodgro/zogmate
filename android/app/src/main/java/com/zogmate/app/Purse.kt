@@ -106,9 +106,15 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     private var wager: Wager? = null
     private var settled: String? = null
     private var cash: Session? = null
+
+    /** La table qui attend de commencer, où ma mise est posée. */
+    private var paidAt: String? = null
     private var cashed: String? = null
 
     val waging get() = wager != null
+
+    /** Mes Sparks d'avant un changement de blindes reviennent d'abord. */
+    fun owed(table: String) = cash?.let { it.table != table } == true
     private fun today() = seconds() / DAY
     private fun due(at: Long?, every: Long) = at == null || clock() - at >= every
 
@@ -520,6 +526,10 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
             checked = t.id to t.stake
             ask("open")
         }
+        // Le gérant a changé la mise : la mienne me revient.
+        val before = paidAt
+        if (before != null && t?.me != null && t.id != before && t.stage == Stage.Waiting && !t.seats[t.me].paid && !p.hosting(now.me.identity)) store.toast(tr("Poker : la mise a changé, tes Sparks te sont rendus."))
+        paidAt = t?.takeIf { it.stage == Stage.Waiting && it.me != null && it.seats[it.me].paid }?.id
         // Assis à un tournoi en cours, qui attend ma mise. Ou Zogmate a redémarré en pleine partie : elle y est toujours.
         if (wager == null && t?.me != null && t.stake > 0 && t.stage != Stage.Over && (entering(p, t, t.me) || (t.seats[t.me].paid && settled != t.id))) {
             wager = Wager(t.id)

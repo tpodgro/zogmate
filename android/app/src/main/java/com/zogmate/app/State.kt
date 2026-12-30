@@ -216,12 +216,19 @@ data class State(
 /** Dans `Nom#CODE`, seul le code compte : le nom change avec le serveur. */
 fun sameServer(a: String, b: String): Boolean = a.trim() == b.trim() || (codeIn(a) != null && codeIn(a) == codeIn(b))
 
+private val IP = Regex("(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d{1,5})?|\\[[0-9a-fA-F:.]+](?::\\d{1,5})?|[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7}")
+private val DOMAIN = Regex("(?:[\\p{L}\\p{N}-]+\\.)+[\\p{L}\\p{N}-]*\\p{L}[\\p{L}\\p{N}-]*(?::\\d{1,5})?")
+
 /** L'adresse dans ce que quelqu'un a collé : un lien d'invitation, ou des mots autour. */
 fun addressIn(text: String): String {
     val t = text.trim()
     Regex("https://app\\.zogmate\\.com/\\S*[?&#]s=([^&\\s]+)").find(t)?.let { return android.net.Uri.decode(it.groupValues[1]) }
     Regex("zogmate://(\\S+)").find(t)?.let { return android.net.Uri.decode(it.groupValues[1]).substringBefore("/m/").trimEnd('/') }
     Regex("[^\\s«»\"]+#[0-9A-Za-z-]{8,14}").find(t)?.let { return it.value }
+    // Une invitation entière, sans nom publié : une IP, sinon le dernier nom de domaine. Celui du serveur, cité avant, peut aussi en avoir l'air.
+    val words = t.split(Regex("\\s+")).map { it.trim(' ', '«', '»', '"', '\'', '“', '”', '(', ')', '<', '>', ',', ';', '.', '!', '/') }
+    words.find { IP.matches(it) }?.let { return it }
+    words.findLast { DOMAIN.matches(it) }?.let { return it }
     return t.trim('/', '"', '«', '»', ' ', '.')
 }
 

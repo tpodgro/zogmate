@@ -102,7 +102,7 @@ private fun Cave(state: State, p: Play, t: Table) {
     }
     Button(
         tr("Prendre {} jetons", amount(n)), { store.purse.bring(t.id, n, p.felt?.brought ?: 0) }, Modifier.fillMaxWidth(), main = true,
-        enabled = !state.sparks.busy && !store.purse.waging && p.felt?.leaving != true && t.me != null,
+        enabled = !state.sparks.busy && !store.purse.waging && !store.purse.owed(t.id) && p.felt?.leaving != true && t.me != null,
     )
     Dim(
         if (state.veiled) tr("Un jeton vaut un Spark : tu repars avec tes jetons quand tu veux.")
@@ -160,25 +160,26 @@ fun StakeSetup(state: State, p: Play, t: Table) {
     val locked = t.seats.any { it.paid }
     fun house(rebuy: Int, cash: Long) = games.act("House", buildJsonObject { put("rebuy", rebuy); put("cash", cash) })
     fun stake(n: Long) = games.setup("stake" to JsonPrimitive(n))
+    if (locked) Dim(tr("Changer le mode, la mise ou les blindes rend ses Sparks à chacun : il faudra miser à nouveau."))
     if (house != null) {
         Pills(
             tr("Table"), if (p.cash) tr("Chacun arrive et repart quand il veut, avec ses jetons.") else tr("Tout le monde commence ensemble, le dernier en jeu gagne."),
             listOf(false to tr("Tournoi"), true to tr("Cashgame")), p.cash,
-        ) { cash -> if (!locked) house(house.rebuy, if (cash) 5 else 0) }
+        ) { cash -> if (cash != p.cash) house(house.rebuy, if (cash) 5 else 0) }
         if (p.cash) {
             Pills(
                 tr("Blindes"), tr("On s'assoit avec {} à {} Sparks", amount(house.cash * 40), amount(house.cash * 400)),
                 listOf(1L, 2L, 5L, 10L, 25L).map { it to "$it / ${it * 2}" }, house.cash,
-                { if (!locked) Other(house.cash, CASH_MOST) { if (it > 0) house(house.rebuy, it) } },
-            ) { if (!locked) house(house.rebuy, it) }
+                { Other(house.cash, CASH_MOST) { if (it > 0) house(house.rebuy, it) } },
+            ) { house(house.rebuy, it) }
             return
         }
     }
     Pills(
-        tr("Mise"), if (locked) tr("Des mises sont déjà déposées : elle ne change plus.") else tr("En Sparks, par joueur. Le gagnant emporte tout."),
+        tr("Mise"), tr("En Sparks, par joueur. Le gagnant emporte tout."),
         listOf(0L, 10L, 50L, 200L, 1000L).map { it to if (it == 0L) tr("Gratuit") else "$it" }, t.stake,
-        { if (!locked) Other(t.stake, STAKE_MOST, ::stake) },
-    ) { if (!locked) stake(it) }
+        { Other(t.stake, STAKE_MOST, ::stake) },
+    ) { stake(it) }
 }
 
 /** Le montant de son choix, dans une petite fenêtre. */
