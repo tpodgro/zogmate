@@ -7813,6 +7813,11 @@ fn channel_bans_last_as_long_as_chosen() {
             ..Access::default()
         },
     }));
+    // Sans attendre, Bob pourrait agir avant d'en avoir le droit.
+    hear(&bob, "accès", |m| match m {
+        ServerMsg::ChannelAccesses(l) => l.iter().any(|a| a.channel == room).then_some(()),
+        _ => None,
+    });
     enter(&carol);
     assert_eq!(arrives(&carol), room);
 
@@ -7822,7 +7827,8 @@ fn channel_bans_last_as_long_as_chosen() {
     carol.s.msg(ClientMsg::ListChannelBans { channel: room });
     refusal(&carol);
     ban(&bob, who(&alice, "Alice"), None);
-    assert!(refusal(&bob).contains("intouchable"));
+    let told = refusal(&bob);
+    assert!(told.contains("intouchable"), "{told}");
     ban(&bob, who(&bob, "Bob"), None);
     assert!(refusal(&bob).contains("toi-même"));
 

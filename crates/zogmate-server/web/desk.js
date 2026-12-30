@@ -811,7 +811,7 @@ const PREF_SECTIONS = () => [
 // D'autres mots qui trouvent un réglage, en plus de son nom.
 const PREF_WORDS = Object.fromEntries([
   [tr('Pseudo'), 'nom changer name nickname'],
-  [tr('Couleur de ta flamme'), 'avatar apparence tenue chapeau lunettes barbe yeux outfit hat glasses beard'],
+  [tr('Couleur de ta flamme'), 'avatar apparence tenue chapeau lunettes barbe yeux tatouage maquillage outfit hat glasses beard tattoo makeup'],
   [tr('À propos de moi'), 'texte présentation bio description'],
   [tr('Ma chaîne Twitch'), 'stream direct live'],
   [tr("Mon micro s'ouvre"), 'activation vocale touche appuyer pour parler ptt push to talk voice'],
@@ -913,7 +913,7 @@ function lookPage(box, nick) {
   if (!S.looks) deskNote(box, tr("Ce serveur ne montre pas encore les apparences : il faut qu'il passe à la 0.19."));
 }
 // L'atelier : ma flamme en grand, puis une page par partie, comme dans `look.rs`.
-const WARDROBE_PAGES = [['packs', 'Packs'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['barbe', 'Barbe'], ['parure', 'Parure'], ['outil', 'Outil']];
+const WARDROBE_PAGES = [['packs', 'Packs'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['maquillage', 'Maquillage'], ['tatouage', 'Tatouage'], ['barbe', 'Barbe'], ['parure', 'Parure'], ['outil', 'Outil']];
 const NOTHING = { meches: 'Naturel', matiere: 'Unie' };
 // Une fois les Sparks allumés, seulement ce que j'ai le droit de porter.
 const offered = (slot, item) => !WARDROBE.retires[slot]?.includes(item) && WARDROBE.niveaux[slot][item - 1] <= WARDROBE.niveau_max && mayWear(S.clients.get(S.me)?.identity, slot, item);
@@ -990,7 +990,7 @@ function wardrobePage(g, me, nick, color) {
       const one = (n) => 1 + Math.floor(Math.random() * n);
       let dress = [];
       // Trois objets portés en moyenne : au-delà, la flamme disparaît dessous.
-      for (const slot of SLOTS) { const item = one(WARDROBE.niveaux[slot].length); if (offered(slot, item) && Math.random() < 0.375) dress = wearing(dress, slot, item); }
+      for (const slot of SLOTS.filter(Boolean)) { const item = one(WARDROBE.niveaux[slot].length); if (offered(slot, item) && Math.random() < 0.375) dress = wearing(dress, slot, item); }
       if (dress[SLOTS.indexOf('barbe')] && Math.random() < 0.5) dress = withBeardColor(dress, WARDROBE.poils[one(WARDROBE.poils.length) - 1][1]);
       choose(joinShape(one(HAIRS.length - 1), one(FACES.length)), dress);
     }));
@@ -1014,7 +1014,7 @@ function wardrobePage(g, me, nick, color) {
   // Un menu, pour ne pas confondre les raretés avec les familles.
   ranks.setAttribute('aria-label', tr('Rareté'));
   // Ici, on ne voit que ce qu'on peut porter : pas de rareté sans objet à montrer.
-  const levels = new Set(SLOTS.filter((slot) => slot !== 'meches' && slot !== 'coupe').flatMap((slot) => WARDROBE.niveaux[slot].filter((_, i) => offered(slot, i + 1))));
+  const levels = new Set(SLOTS.filter((slot) => slot && slot !== 'meches' && slot !== 'coupe').flatMap((slot) => WARDROBE.niveaux[slot].filter((_, i) => offered(slot, i + 1))));
   if (!levels.has(wardrobeRarity)) wardrobeRarity = null;
   ranks.append(new Option(tr('Toutes les raretés'), ''));
   ranks.options[0].style.setProperty('--rare', 'var(--strong)');
