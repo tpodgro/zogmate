@@ -127,14 +127,24 @@ def _():  # On sort de l'eau, l'air revient.
     n = int(0.3 * RATE)
     return mix(0.5, (0, 0.7, bubbles(0.18, 5, 350, 800)), (0.14, 0.45, hiss(0.3, 900, 8500) * swell(n, 0.12, 5)), (0.26, 0.35, tone(0.06, 1300, 2100, 0.015)), (0.36, 0.3, tone(0.06, 1600, 2500, 0.015)))
 
+def brass(secs, *notes):
+    """Des cuivres : le timbre s'ouvre avec le souffle, puis se referme."""
+    t, out = clock(secs), 0
+    blow = np.minimum(1, t / 0.035) * np.minimum(1, t[::-1] / 0.09) * (0.75 + 0.25 * np.exp(-t / 0.12))
+    for note in notes:
+        turn = TAU * NOTE(note) * (t + 0.0006 * np.sin(TAU * 5.5 * t) * np.minimum(1, t / 0.4) / 5.5)
+        out = out + sum(np.sin(turn * k) / k ** 0.7 * blow ** (1 + 0.45 * k) for k in range(1, 13) if NOTE(note) * k < 9000)
+    return out / len(notes)
+
 @ours("share")
-def _():  # Un vieux téléviseur qui s'allume : « bwoong », et la neige.
-    gong = sum(np.sin(TAU * 55 * k * clock(0.7)) / k ** 0.6 for k in range(1, 9)) * np.exp(-clock(0.7) / 0.16)
-    n = int(0.6 * RATE)
-    return room(mix(0.8, (0, 0.8, click(1500, 0.8)), (0.03, 0.5, gong), (0.1, 0.22, hiss(0.6, 1500, 9000) * swell(n, 0.25, 5))), 0.1, 0.3)
+def _():  # Le rideau s'ouvre sur la scène : « ta-daaa ! »
+    n = int(0.36 * RATE)
+    cloth = hiss(0.36, 500, 5000) * swell(n, 0.6, 5)
+    rail = [(0.02 + 0.3 * (i / 13) ** 0.8, 0.12 + 0.012 * i, struck(0.05, 2600 + 90 * i, IRON, 0.008)) for i in range(14)]
+    return room(mix(1.2, (0, 0.2, cloth), *rail, (0.34, 0.55, brass(0.11, 60, 67, 72, 76)), (0.48, 0.75, brass(0.6, 60, 67, 72, 76, 79))), 0.2, 0.5)
 
 @ours("shareend")
-def _():  # Le même qui s'éteint : l'image se ferme en un point.
+def _():  # L'écran s'éteint : l'image se ferme en un point.
     return room(mix(0.5, (0, 0.8, click(1300, 0.9)), (0.02, 0.22, hiss(0.06, 1500, 9000)), (0.05, 0.6, tone(0.36, 3200, 70, 0.16)), (0.36, 0.3, struck(0.1, 2600, GLASS, 0.02))), 0.1, 0.25)
 
 @ours("live")
