@@ -418,7 +418,7 @@ async fn respond_error(stream: &mut Stream, status: &str, message: &str) -> Resu
 }
 
 /// Types affichables directement par le navigateur sans risque de script.
-fn inline_safe(mime: &str) -> bool {
+pub(crate) fn inline_safe(mime: &str) -> bool {
     matches!(
         mime,
         "image/png"
@@ -589,7 +589,13 @@ impl Web {
         }
         let name = req.query.get("name").cloned().unwrap_or_default();
         let mime = req.headers.get("content-type").cloned().unwrap_or_default();
-        match store_upload(&self.server, id, stream, name, size, mime).await {
+        if let Err(e) = self.server.begin_upload(id, size) {
+            respond_error(stream, "429 Too Many Requests", &e).await?;
+            return Ok(false);
+        }
+        let stored = store_upload(&self.server, id, stream, name, size, mime).await;
+        self.server.end_upload(id);
+        match stored {
             Ok(info) => {
                 let body = serde_json::to_vec(&info).map_err(|e| e.to_string())?;
                 respond(stream, "200 OK", "application/json", "", &body).await?;

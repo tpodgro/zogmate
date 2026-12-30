@@ -531,6 +531,7 @@ pub static EN: &[(&str, &str)] = &[
     ("destinataire déconnecté", "recipient disconnected"),
     ("message introuvable (trop ancien)", "message not found (too old)"),
     ("tu ne peux supprimer que tes propres messages", "you can only delete your own messages"),
+    ("tu as envoyé beaucoup de fichiers aujourd'hui : reviens demain", "you have sent a lot of files today: come back tomorrow"),
     ("ton rôle ne permet pas d'envoyer de poke sur ce serveur", "your role does not allow sending pokes on this server"),
     ("doucement sur les pokes : réessaie dans quelques secondes", "easy on the pokes: try again in a few seconds"),
     ("utilisateur déconnecté", "user disconnected"),

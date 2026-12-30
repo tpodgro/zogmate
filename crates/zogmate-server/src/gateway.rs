@@ -26,7 +26,7 @@
 use crate::api;
 use crate::names;
 use crate::visitor::{self, parse_address};
-use crate::web::{PAGE_CSP, SECURITY_HEADERS, asset, index_page};
+use crate::web::{PAGE_CSP, SECURITY_HEADERS, asset, index_page, inline_safe};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
@@ -62,6 +62,49 @@ const PASSAGE_HTML: &str = include_str!("../web/passage.html");
 const RELAY_HEADERS: &str = "Content-Security-Policy: sandbox; default-src 'none'; \
 img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'\r\n\
 X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n";
+
+/// Une fois venu en HTTPS, le navigateur n'essaie plus jamais sans.
+const ALWAYS_HTTPS: &str = "Strict-Transport-Security: max-age=31536000\r\n";
+
+/// Liaisons ouvertes à la fois pour un même foyer : un seul ne doit pas prendre
+/// toutes les places. Une école ou un cybercafé partage une seule adresse.
+const PER_HOME: usize = 200;
+
+/// La place d'un visiteur parmi les liaisons, rendue à la fin.
+struct Seat {
+    gateway: Arc<Gateway>,
+    home: IpAddr,
+}
+
+impl Seat {
+    fn take(gateway: &Arc<Gateway>, visitor: Option<IpAddr>) -> Result<Option<Self>, String> {
+        // Sans adresse connue, tous les visiteurs se confondraient.
+        let Some(home) = visitor.map(visitor::home).filter(|ip| !ip.is_loopback()) else {
+            return Ok(None);
+        };
+        let mut seats = gateway.seats.lock().map_err(|e| e.to_string())?;
+        let taken = seats.entry(home).or_default();
+        if *taken >= PER_HOME {
+            return Err("trop de connexions depuis cette adresse".into());
+        }
+        *taken += 1;
+        let gateway = gateway.clone();
+        Ok(Some(Self { gateway, home }))
+    }
+}
+
+impl Drop for Seat {
+    fn drop(&mut self) {
+        if let Ok(mut seats) = self.gateway.seats.lock()
+            && let Some(taken) = seats.get_mut(&self.home)
+        {
+            *taken -= 1;
+            if *taken == 0 {
+                seats.remove(&self.home);
+            }
+        }
+    }
+}
 
 /// Noms sous lesquels la passerelle répond, sans `https://`. Une demande faite
 /// sous un autre nom (adresse IP, essai local) est servie comme sans eux.
@@ -239,20 +282,54 @@ fn is_public(ip: IpAddr) -> bool {
                 // 100.64.0.0/10 (réseaux d'opérateur) et 192.0.0.0/24
                 || (o[0] == 100 && (o[1] & 0xc0) == 64)
                 || (o[0] == 192 && o[1] == 0 && o[2] == 0)
+                // 198.18.0.0/15 (essais de matériel réseau)
+                || (o[0] == 198 && (o[1] & 0xfe) == 18)
+                || o[0] == 0
                 || o[0] >= 240)
         }
         IpAddr::V6(v6) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_public(IpAddr::V4(v4));
             }
-            let first = v6.segments()[0];
+            let s = v6.segments();
+            let first = s[0];
+            let inside = |a: u16, b: u16| {
+                let ([a, b], [c, d]) = (a.to_be_bytes(), b.to_be_bytes());
+                is_public(IpAddr::from([a, b, c, d]))
+            };
+            // Une IPv4 traduite (64:ff9b::/96) ou en 6to4 (2002::/16) : c'est elle
+            // qui compte.
+            if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
+                return inside(s[6], s[7]);
+            }
+            if first == 0x2002 {
+                return inside(s[1], s[2]);
+            }
             !(v6.is_loopback()
+                // ::/96 (ancienne écriture d'une IPv4), 64:ff9b:1::/48 (traduction
+                // privée), 100::/64 (nulle part), fec0::/10 (ancien réseau local)
+                || s[..6] == [0; 6]
+                || s[..3] == [0x64, 0xff9b, 1]
+                || s[..4] == [0x100, 0, 0, 0]
+                || (first & 0xffc0) == 0xfec0
                 || v6.is_unspecified()
                 || v6.is_multicast()
                 // fc00::/7 (adresses locales) et fe80::/10 (lien local)
                 || (first & 0xfe00) == 0xfc00
                 || (first & 0xffc0) == 0xfe80)
         }
+    }
+}
+
+/// Le type annoncé par un serveur relayé, s'il est sans danger sous le nom de la
+/// passerelle. Sinon, un fichier quelconque.
+fn relayed_type(value: &str) -> &str {
+    let kind = value.split(';').next().unwrap_or_default().trim();
+    let plain = matches!(kind, "application/json" | "text/plain");
+    if plain || inline_safe(kind) {
+        value
+    } else {
+        "application/octet-stream"
     }
 }
 
@@ -303,6 +380,8 @@ struct Gateway {
     options: Options,
     connector: TlsConnector,
     connections: AtomicUsize,
+    /// Liaisons ouvertes par foyer.
+    seats: Mutex<HashMap<IpAddr, usize>>,
     /// Code de serveur → adresses trouvées dans l'annuaire.
     resolved: Mutex<HashMap<String, (Instant, Vec<SocketAddr>)>>,
     /// Dernière activité lue de chaque serveur.
@@ -601,7 +680,7 @@ impl Gateway {
             }
             "/app/" | "/app/index.html" if get => {
                 let page = index_page(&login_meta);
-                let extra = format!("{PAGE_CSP}{cache}");
+                let extra = format!("{PAGE_CSP}{cache}{}", self.always_https());
                 respond(
                     &mut stream,
                     "200 OK",
@@ -642,6 +721,14 @@ impl Gateway {
         }
     }
 
+    /// Avec un nom de domaine, il y a toujours un certificat devant.
+    fn always_https(&self) -> &'static str {
+        match &self.options.domains {
+            Some(_) => ALWAYS_HTTPS,
+            None => "",
+        }
+    }
+
     async fn site(&self, stream: &mut Downstream, head: &Head) -> Result<(), String> {
         let Some(root) = &self.options.site else {
             return respond(
@@ -661,12 +748,13 @@ impl Gateway {
         match (file, data) {
             (Some(path), Some(data)) => {
                 let mime = mime_of(&path);
-                let extra = if mime.starts_with("text/html") {
+                let cache = if mime.starts_with("text/html") {
                     "Cache-Control: no-cache\r\n"
                 } else {
                     "Cache-Control: max-age=3600\r\n"
                 };
-                respond(stream, "200 OK", mime, extra, &data).await
+                let extra = format!("{cache}{}", self.always_https());
+                respond(stream, "200 OK", mime, &extra, &data).await
             }
             _ => {
                 respond(
@@ -883,6 +971,11 @@ impl Gateway {
         if !allowed {
             return respond_json(&mut down, "404 Not Found", false, "introuvable").await;
         }
+        let visitor = self.visitor(&head, remote);
+        let _seat = match Seat::take(self, visitor) {
+            Ok(seat) => seat,
+            Err(e) => return respond_json(&mut down, "429 Too Many Requests", false, &e).await,
+        };
         let mut up = match self.connect(&target).await {
             Ok(up) => up,
             Err(e) => return respond_json(&mut down, "502 Bad Gateway", false, &e).await,
@@ -946,7 +1039,7 @@ impl Gateway {
         request.push_str(&format!(
             "{}: {}\r\n",
             visitor::HEADER,
-            match self.visitor(&head, remote) {
+            match visitor {
                 Some(ip) => ip.to_string(),
                 None => visitor::UNKNOWN.into(),
             }
@@ -975,8 +1068,14 @@ impl Gateway {
         let code = status.split(' ').nth(1).unwrap_or_default();
         if websocket && code == "101" {
             let mut reply = format!("{status}\r\n");
+            // Rien d'autre : ni cookie, ni règle pour le domaine de la passerelle.
             for (name, value) in &headers {
-                reply.push_str(&format!("{name}: {value}\r\n"));
+                if matches!(
+                    name.to_ascii_lowercase().as_str(),
+                    "upgrade" | "connection" | "sec-websocket-accept" | "sec-websocket-protocol"
+                ) {
+                    reply.push_str(&format!("{name}: {value}\r\n"));
+                }
             }
             reply.push_str("\r\n");
             down.write_all(reply.as_bytes())
@@ -991,11 +1090,11 @@ impl Gateway {
         for (name, value) in &headers {
             match name.to_ascii_lowercase().as_str() {
                 "content-length" => body = value.parse().ok(),
-                "content-type"
-                | "content-disposition"
-                | "content-range"
-                | "accept-ranges"
-                | "cache-control" => {}
+                "content-type" => {
+                    reply.push_str(&format!("{name}: {}\r\n", relayed_type(value)));
+                    continue;
+                }
+                "content-disposition" | "content-range" | "accept-ranges" | "cache-control" => {}
                 _ => continue,
             }
             reply.push_str(&format!("{name}: {value}\r\n"));
@@ -1032,6 +1131,7 @@ pub async fn serve(listener: TcpListener, options: Options) {
         options,
         connector: TlsConnector::from(Arc::new(tls)),
         connections: AtomicUsize::new(0),
+        seats: Mutex::default(),
         resolved: Mutex::new(HashMap::new()),
         overviews: Mutex::new(HashMap::new()),
         proxy_reported: AtomicBool::new(false),
@@ -1215,11 +1315,32 @@ mod tests {
             "fd00::1",
             "::ffff:127.0.0.1",
             "::ffff:192.168.0.1",
+            "::127.0.0.1",
+            "64:ff9b::10.0.0.1",
+            "64:ff9b:1::1",
+            "2002:7f00:1::1",
+            "198.18.0.1",
+            "0.1.2.3",
         ] {
             assert!(!is_public(private.parse().unwrap()), "{private}");
         }
-        for public in ["82.64.10.20", "8.8.8.8", "2001:4860:4860::8888"] {
+        for public in [
+            "82.64.10.20",
+            "8.8.8.8",
+            "2001:4860:4860::8888",
+            "64:ff9b::8.8.8.8",
+        ] {
             assert!(is_public(public.parse().unwrap()), "{public}");
+        }
+    }
+
+    #[test]
+    fn relayed_types_are_harmless() {
+        for kept in ["image/png", "application/json; charset=utf-8", "text/plain"] {
+            assert_eq!(relayed_type(kept), kept);
+        }
+        for changed in ["text/html", "text/javascript", "image/svg+xml", ""] {
+            assert_eq!(relayed_type(changed), "application/octet-stream");
         }
     }
 

@@ -1687,6 +1687,7 @@ const EN = new Map([
   ["tu ne peux pas changer ton propre rôle", "you cannot change your own role"],
   ["tu ne peux pas te bannir toi-même", "you cannot ban yourself"],
   ["tu ne peux supprimer que tes propres messages", "you can only delete your own messages"],
+  ["tu as envoyé beaucoup de fichiers aujourd'hui : reviens demain", "you have sent a lot of files today: come back tomorrow"],
   ["tu ne vois pas ce message", "you cannot see this message"],
   ["tu réagis trop vite", "you are reacting too fast"],
   ["tu es déjà dans ce canal", "you are already in this channel"],

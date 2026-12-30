@@ -1258,6 +1258,16 @@ fn one_address_cannot_open_accounts_forever() {
     assert!((0..20).all(|_| open(MONDAY) == 200));
     assert_eq!(open(MONDAY), 429);
     assert_eq!(open(MONDAY + DAY), 200);
+
+    // En IPv6, changer d'adresse chez soi n'y fait rien.
+    let from = |n: u32| {
+        let request = Person::new().sign(MONDAY + DAY, Action::Open);
+        let body = serde_json::to_vec(&request).unwrap();
+        let home = std::net::Ipv6Addr::from_bits((0x2001_0db8 << 96) + u128::from(n));
+        s.ask(&body, home.into(), MONDAY + DAY).0
+    };
+    assert!((0..20).all(|n| from(n) == 200));
+    assert_eq!(from(20), 429);
 }
 
 #[test]

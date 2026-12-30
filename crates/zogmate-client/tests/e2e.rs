@@ -348,6 +348,28 @@ fn file_size_limit() {
     assert!(err.contains("trop volumineux"), "{err}");
 }
 
+/// Un foyer IPv6 a des milliards d'adresses : elles comptent pour une.
+#[test]
+fn a_household_shares_its_limits() {
+    let srv = server("foyer", |cfg| cfg.max_file_mb = 1);
+    let ip = |text: &str| text.parse::<std::net::IpAddr>().unwrap();
+    for n in 1..=3 {
+        srv.server
+            .note_password(ip(&format!("2001:db8:0:1::{n}")), false);
+    }
+    assert!(srv.server.password_gate(ip("2001:db8:0:1::99")).is_err());
+    assert!(srv.server.password_gate(ip("2001:db8:0:2::1")).is_ok());
+
+    let alice = join(&srv, "Alice");
+    let mb = 1024 * 1024;
+    for _ in 0..50 {
+        srv.server.begin_upload(alice.me, mb).unwrap();
+        srv.server.end_upload(alice.me);
+    }
+    let refused = srv.server.begin_upload(alice.me, mb).unwrap_err();
+    assert!(refused.contains("reviens demain"), "{refused}");
+}
+
 #[test]
 fn roles_kick_ban() {
     let srv = server("roles", |_| {});
@@ -1342,6 +1364,13 @@ fn deleting_messages() {
     become_admin(&srv, &alice);
     alice.s.msg(ClientMsg::DeleteMessage { id: his });
     assert_eq!(deleted(&bob, "modération"), his);
+
+    // Qui ne voit pas un message privé n'y touche pas, même administrateur.
+    let dan = join(&srv, "Dan");
+    let private = say_in(&bob, ChatTarget::Client(dan.me), "entre nous");
+    alice.s.msg(ClientMsg::DeleteMessage { id: private });
+    assert!(refusal(&alice).contains("tes propres messages"));
+    drop(dan);
 
     // Un message supprimé disparaît aussi de l'historique.
     drop(bob);
@@ -4537,7 +4566,9 @@ fn hidden_channels_and_the_people_inside() {
         muted: true,
         deafened: false,
     });
-    say_in(&bob, ChatTarget::Channel(den), "ici Cachette");
+    let inside = say_in(&bob, ChatTarget::Channel(den), "ici Cachette");
+    mia.s.msg(ClientMsg::DeleteMessage { id: inside });
+    assert!(refusal(&mia).contains("tes propres messages"));
     hear(&alice, "du nouveau", |m| match m {
         ServerMsg::Activity { channel } => {
             assert_eq!(channel, den);

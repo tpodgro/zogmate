@@ -497,7 +497,7 @@ async fn upload(
 ) -> Result<(), String> {
     server.check_upload(id, size)?;
     // Réserve un créneau d'envoi, libéré quoi qu'il arrive à la fin.
-    server.begin_upload(id)?;
+    server.begin_upload(id, size)?;
     let result = upload_inner(server, id, send, recv, name, size, mime).await;
     server.end_upload(id);
     result

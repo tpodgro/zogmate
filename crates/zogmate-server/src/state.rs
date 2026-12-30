@@ -71,6 +71,9 @@ const ACTION_PER_SEC: f32 = 25.0;
 const RECENT_MESSAGES: usize = 5000;
 /// Paquets voix max par seconde et par client (50 en usage normal).
 const VOICE_PER_SEC: u32 = 120;
+/// Taille d'un paquet de voix, au plus. Opus reste sous 1275 octets, comme un
+/// datagramme QUIC, mais un navigateur passe par un WebSocket.
+const MAX_VOICE: usize = 4096;
 
 struct Viewer {
     tx: mpsc::Sender<Bytes>,
@@ -473,12 +476,15 @@ struct Inner {
     /// Essais de mot de passe ratés par adresse IP (serveur et canaux), pour
     /// ralentir le forçage. Voir [`Server::gate_locked`].
     guesses: HashMap<Door, Guess>,
+    /// Octets envoyés en fichiers aujourd'hui par chaque foyer, et quel jour.
+    sent_today: (u64, HashMap<IpAddr, u64>),
     /// La partie de chaque canal, et la dernière liste envoyée.
     games: BTreeMap<ChannelId, table::Game>,
     games_told: Option<ServerMsg>,
 }
 
-/// Un mot de passe vu d'une adresse : celui d'un canal, ou celui du serveur.
+/// Un mot de passe vu d'un foyer (voir [`crate::visitor::home`]) : celui d'un
+/// canal, ou celui du serveur.
 type Door = (IpAddr, Option<ChannelId>);
 
 /// Essais de mot de passe ratés récents depuis une adresse.
@@ -617,6 +623,7 @@ impl Server {
             muzzled: HashSet::new(),
             twitch_live: Vec::new(),
             guesses: HashMap::new(),
+            sent_today: Default::default(),
             games: BTreeMap::new(),
             games_told: None,
         };
@@ -2567,12 +2574,13 @@ impl Server {
 
     /// Refuse l'entrée d'une adresse qui force le mot de passe du serveur.
     pub fn password_gate(&self, ip: IpAddr) -> Res {
-        Self::gate_locked(&self.lock(), (ip, None))
+        Self::gate_locked(&self.lock(), (crate::visitor::home(ip), None))
     }
 
     /// Note un essai de mot de passe serveur depuis `ip`.
     pub fn note_password(&self, ip: IpAddr, ok: bool) {
-        Self::note_password_locked(&mut self.lock(), (ip, None), ok);
+        let door = (crate::visitor::home(ip), None);
+        Self::note_password_locked(&mut self.lock(), door, ok);
     }
 
     /// Vérifie le mot de passe d'un canal, avec ralentissement du forçage par
@@ -2587,7 +2595,7 @@ impl Server {
         let Some(pw) = st.channels.get(&channel).and_then(|c| c.password.clone()) else {
             return Ok(());
         };
-        let ip = st.clients.get(&id).map(|c| c.origin.ip);
+        let ip = (st.clients.get(&id)).map(|c| crate::visitor::home(c.origin.ip));
         if let Some(ip) = ip {
             Self::gate_locked(st, (ip, Some(channel)))?;
         }
@@ -3648,7 +3656,12 @@ impl Server {
         let Some((msg, seen)) = Self::find_locked(&st, id) else {
             return Err("message introuvable (trop ancien)".into());
         };
-        let may_all = st.rights_at(a, &seen) & rights::DELETE != 0;
+        // On ne modère que ce qu'on peut lire.
+        let reads = match &seen {
+            Seen::Channel(ch) => Self::may_read(&st, a, *ch),
+            seen => seen.by(a),
+        };
+        let may_all = reads && st.rights_at(a, &seen) & rights::DELETE != 0;
         if msg.from_identity != identity && !may_all {
             return Err("tu ne peux supprimer que tes propres messages".into());
         }
@@ -4600,6 +4613,9 @@ impl Server {
     /// Relaie un paquet voix vers les autres membres du canal.
     /// Appelé pour chaque datagramme : doit rester très rapide.
     pub fn relay_voice(&self, from: ClientId, datagram: &[u8]) {
+        if datagram.len() > MAX_VOICE {
+            return;
+        }
         let Some(up) = VoiceUp::decode(datagram) else {
             return;
         };
@@ -5288,17 +5304,34 @@ impl Server {
     /// Nombre d'envois de fichiers simultanés autorisés par personne.
     const MAX_UPLOADS: u32 = 3;
 
+    /// Fichiers de la taille maximale qu'un même foyer peut envoyer en un jour.
+    /// Sans taille maximale, l'hôte n'a pas voulu de limite.
+    const UPLOADS_PER_DAY: u64 = 50;
+
     /// Réserve un créneau d'envoi (borne les envois simultanés d'une même
-    /// personne). À appairer
+    /// personne, et ce qu'un foyer envoie en un jour). À appairer
     /// avec [`Server::end_upload`].
-    pub fn begin_upload(&self, id: ClientId) -> Res {
+    pub fn begin_upload(&self, id: ClientId, size: u64) -> Res {
+        let max = self.settings().max_file_mb.saturating_mul(1024 * 1024);
         let mut st = self.lock();
+        let st = &mut *st;
         let Some(c) = st.clients.get_mut(&id) else {
             return Err("client inconnu".into());
         };
         if c.uploads >= Self::MAX_UPLOADS {
             return Err("trop d'envois en même temps : attends qu'ils finissent".into());
         }
+        let today = now() / 86_400;
+        if st.sent_today.0 != today {
+            st.sent_today = (today, HashMap::new());
+        }
+        let home = crate::visitor::home(c.origin.ip);
+        let sent = st.sent_today.1.entry(home).or_default();
+        let total = sent.saturating_add(size);
+        if max > 0 && total > max.saturating_mul(Self::UPLOADS_PER_DAY) {
+            return Err("tu as envoyé beaucoup de fichiers aujourd'hui : reviens demain".into());
+        }
+        *sent = total;
         c.uploads += 1;
         Ok(())
     }
