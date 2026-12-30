@@ -58,6 +58,14 @@ impl Gain {
     }
 }
 
+fn one() -> u8 {
+    1
+}
+
+fn is_one(n: &u8) -> bool {
+    *n == 1
+}
+
 /// Un mouvement du journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -198,6 +206,9 @@ pub(crate) enum Event {
         id: String,
         table: String,
         amount: u32,
+        /// Places payées à la fin. Absent : une seule.
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        places: u8,
     },
     Unstaked {
         id: String,
@@ -214,6 +225,11 @@ pub(crate) enum Event {
         table: String,
         to: String,
         amount: u32,
+    },
+    /// Le pot partagé entre les premiers.
+    PotShared {
+        table: String,
+        to: Vec<(String, u32)>,
     },
     /// Chacun retrouve sa mise.
     PotRefunded {
@@ -319,6 +335,7 @@ impl Event {
             | Event::Admitted { .. }
             | Event::Conceded { .. }
             | Event::PotPaid { .. }
+            | Event::PotShared { .. }
             | Event::PotRefunded { .. }
             | Event::Restaked { .. }
             | Event::Caved { .. }
@@ -386,9 +403,19 @@ impl Event {
                 })
             }
             // Le pot des autres joueurs garde le même montant.
-            Event::Staked { id, table, amount } if id == gone => {
+            Event::Staked {
+                id,
+                table,
+                amount,
+                places,
+            } if id == gone => {
                 let id = String::new();
-                Some(Event::Staked { id, table, amount })
+                Some(Event::Staked {
+                    id,
+                    table,
+                    amount,
+                    places,
+                })
             }
             Event::Unstaked { id, table } if id == gone => {
                 let id = String::new();
@@ -419,6 +446,12 @@ impl Event {
             Event::PotPaid { table, to, amount } if to == gone => {
                 let to = String::new();
                 Some(Event::PotPaid { table, to, amount })
+            }
+            Event::PotShared { table, mut to } => {
+                for (id, _) in to.iter_mut().filter(|(id, _)| id == gone) {
+                    id.clear();
+                }
+                Some(Event::PotShared { table, to })
             }
             // Son numéro reste pris : il ne désignera jamais un autre feedback.
             Event::FeedbackSent { id, n, topic, .. } if id == gone => Some(Event::FeedbackSent {
@@ -1447,6 +1480,7 @@ impl Ledger {
             | Event::Admitted { .. }
             | Event::Conceded { .. }
             | Event::PotPaid { .. }
+            | Event::PotShared { .. }
             | Event::PotRefunded { .. }
             | Event::Restaked { .. }
             | Event::Caved { .. }
@@ -1455,7 +1489,7 @@ impl Ledger {
                 let mut changes = self.pots.apply(at, event);
                 changes.extend(self.tables.apply(at, event));
                 let what = match event {
-                    Event::PotPaid { .. } => What::Won,
+                    Event::PotPaid { .. } | Event::PotShared { .. } => What::Won,
                     Event::Unstaked { .. } | Event::PotRefunded { .. } => What::Refunded,
                     Event::Cashed { .. } => What::CashedOut,
                     _ => What::Bet,
@@ -1575,6 +1609,8 @@ impl Ledger {
         self.settle_pots(now);
         let table = match &action {
             Action::Stake { table, .. }
+            | Action::StakeShared { table, .. }
+            | Action::Ranking { table, .. }
             | Action::Unstake { table }
             | Action::Playing { table, .. }
             | Action::Concede { table }
@@ -1628,12 +1664,21 @@ impl Ledger {
             Action::GiftPack { to, pack } => self.gift_pack(id, to, pack, now)?,
             Action::SendLimit(limit) => self.choose_limit(id, limit)?,
             Action::PlayLimit(limit) => self.choose_play_limit(id, limit)?,
-            Action::Stake { table, amount } => self.stake(id, &table, amount, now)?,
+            Action::Stake { table, amount } => self.stake(id, &table, amount, 1, now)?,
+            Action::StakeShared {
+                table,
+                amount,
+                places,
+            } => self.stake(id, &table, amount, places, now)?,
             Action::Unstake { table } => self.pots.unstake(id, &table),
             Action::Playing { table, players } => self.pots.playing(id, &table, players, now),
             Action::Concede { table } => self.pots.concede(id, &table),
             Action::Claim { table } => {
                 self.pots.claim(id, &table, now);
+                vec![]
+            }
+            Action::Ranking { table, order } => {
+                self.pots.rank(id, &table, order, now);
                 vec![]
             }
             Action::Rebuy { table, entry } => self.rebuy(id, &table, entry, now)?,
@@ -1799,8 +1844,15 @@ impl Ledger {
         Ok(vec![event])
     }
 
-    fn stake(&self, id: &str, table: &str, amount: u32, now: u64) -> Result<Vec<Event>, Refusal> {
-        let Some(event) = self.pots.stake(id, table, amount)? else {
+    fn stake(
+        &self,
+        id: &str,
+        table: &str,
+        amount: u32,
+        places: u8,
+        now: u64,
+    ) -> Result<Vec<Event>, Refusal> {
+        let Some(event) = self.pots.stake(id, table, amount, places)? else {
             return Ok(vec![]);
         };
         self.can_play(id, amount, now)?;

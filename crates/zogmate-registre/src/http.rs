@@ -277,11 +277,13 @@ impl Service {
             *opened += 1;
         }
         let ticket = match &checked.action {
-            Action::Stake { table, amount } => Some(Ticket {
-                table: table.clone(),
-                identity: id.clone(),
-                amount: *amount,
-            }),
+            Action::Stake { table, amount } | Action::StakeShared { table, amount, .. } => {
+                Some(Ticket {
+                    table: table.clone(),
+                    identity: id.clone(),
+                    amount: *amount,
+                })
+            }
             _ => None,
         };
         let cave = match &checked.action {

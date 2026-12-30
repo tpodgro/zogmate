@@ -1424,6 +1424,144 @@ fn stakes_come_back_when_the_game_does_not_happen() {
     assert_eq!(balance(&mut l, "a"), 100);
 }
 
+/// Une partie à 50 Sparks la place, dont les `places` premiers se partagent le pot.
+fn shared(dir: &Dir, ids: &[&str], places: u8) -> Ledger {
+    let mut l = dir.ledger();
+    for id in ids {
+        open(&mut l, id, MONDAY - 7 * DAY);
+        l.adjust(id, 100, "", MONDAY).unwrap();
+        let stake = stake_for(places);
+        assert_eq!(fate(&mut l, id, stake, MONDAY), Some(Fate::Open));
+    }
+    l.act(ids[0], playing(ids.len() as u8), MONDAY).unwrap();
+    l
+}
+
+fn stake_for(places: u8) -> Action {
+    Action::StakeShared {
+        table: TABLE.into(),
+        amount: 50,
+        places,
+    }
+}
+
+fn ranking(order: &[&str]) -> Action {
+    Action::Ranking {
+        table: TABLE.into(),
+        order: order.iter().map(|id| id.to_string()).collect(),
+    }
+}
+
+#[test]
+fn the_first_three_share_the_pot() {
+    let dir = Dir::new();
+    let mut l = shared(&dir, &["a", "b", "c", "d"], 3);
+    l.act("d", concede(), MONDAY + 60).unwrap();
+    let order = ["a", "b", "c"];
+    assert_eq!(
+        fate(&mut l, "a", ranking(&order), MONDAY + 90),
+        Some(Fate::Playing)
+    );
+    l.act("b", ranking(&order), MONDAY + 91).unwrap();
+    // « c » regarde encore : on attend son avis.
+    assert_eq!(balance(&mut l, "a"), 50);
+    let won = l.act("c", ranking(&order), MONDAY + 92).unwrap();
+    let won = won.stake.unwrap();
+    assert_eq!((won.fate, won.pot, won.won), (Fate::Won, 200, 40));
+    assert_eq!(fate(&mut l, "d", concede(), MONDAY + 93), Some(Fate::Lost));
+    // Relu au démarrage, le partage est le même.
+    drop(l);
+    let mut l = dir.ledger();
+    for (id, has) in [("a", 150), ("b", 110), ("c", 90), ("d", 50)] {
+        assert_eq!(balance(&mut l, id), has, "{id}");
+    }
+}
+
+#[test]
+fn a_paid_player_who_left_still_gets_a_share() {
+    let dir = Dir::new();
+    let mut l = shared(&dir, &["a", "b", "c", "d"], 3);
+    // « c » et « d » s'en vont, « b » ne donne plus de nouvelles.
+    l.act("b", playing(4), MONDAY + 1).unwrap();
+    l.act("c", concede(), MONDAY + 60).unwrap();
+    l.act("d", concede(), MONDAY + 60).unwrap();
+    let order = ["a", "b", "c"];
+    let mut at = |s| fate(&mut l, "a", ranking(&order), MONDAY + s);
+    assert_eq!(at(120), Some(Fate::Playing));
+    assert_eq!(at(301), Some(Fate::Won));
+    for (id, has) in [("a", 150), ("b", 110), ("c", 90), ("d", 50)] {
+        assert_eq!(balance(&mut l, id), has, "{id}");
+    }
+}
+
+#[test]
+fn a_disputed_ranking_returns_every_stake() {
+    let dir = Dir::new();
+    let mut l = shared(&dir, &["a", "b", "c", "d"], 2);
+    for s in [0, 300, 600, 899] {
+        l.act("a", ranking(&["a", "b"]), MONDAY + s).unwrap();
+        l.act("b", ranking(&["a", "b"]), MONDAY + s).unwrap();
+        l.act("c", concede(), MONDAY + s).unwrap();
+        // « d » a perdu, et se met à la place de « b ».
+        l.act("d", ranking(&["a", "d"]), MONDAY + s).unwrap();
+        assert_eq!(balance(&mut l, "a"), 50);
+    }
+    let end = l.act("a", ranking(&["a", "b"]), MONDAY + 900).unwrap();
+    assert_eq!(end.stake.unwrap().fate, Fate::Refunded);
+    for id in ["a", "b", "c", "d"] {
+        assert_eq!(balance(&mut l, id), 100, "{id}");
+    }
+}
+
+#[test]
+fn a_false_ranking_pays_nobody() {
+    let dir = Dir::new();
+    let mut l = shared(&dir, &["a", "b", "c"], 2);
+    l.act("b", concede(), MONDAY).unwrap();
+    l.act("c", concede(), MONDAY).unwrap();
+    // Trop court, deux fois le même, un inconnu.
+    for order in [&["a"][..], &["a", "a"], &["a", "z"], &[]] {
+        l.act("a", ranking(order), MONDAY + 1).unwrap();
+        assert_eq!(balance(&mut l, "a"), 50, "{order:?}");
+    }
+    // Réclamer tout le pot non plus : il était à partager.
+    l.act("a", claim(), MONDAY + 2).unwrap();
+    assert_eq!(balance(&mut l, "a"), 50);
+    l.act("a", ranking(&["a", "b"]), MONDAY + 3).unwrap();
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (148, 102));
+}
+
+#[test]
+fn everyone_stakes_for_the_same_split() {
+    let dir = Dir::new();
+    let mut l = shared(&dir, &["a", "b"], 3);
+    open(&mut l, "c", MONDAY - 7 * DAY);
+    l.adjust("c", 100, "", MONDAY).unwrap();
+    for wrong in [stake(TABLE, 50), stake_for(2)] {
+        let answer = l.act("c", wrong, MONDAY + 1);
+        assert_eq!(answer, Err(Refusal::PotClosed));
+    }
+    let wrong = l.act("c", stake_for(5), MONDAY + 1);
+    assert_eq!(wrong, Err(Refusal::BadRequest));
+    assert_eq!(balance(&mut l, "c"), 100);
+    // À deux, un seul gagne, même avec trois places payées.
+    l.act("b", concede(), MONDAY + 2).unwrap();
+    l.act("a", ranking(&["a", "b"]), MONDAY + 3).unwrap();
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (150, 50));
+}
+
+#[test]
+fn an_erased_account_leaves_its_share() {
+    let dir = Dir::new();
+    let mut l = shared(&dir, &["a", "b", "c"], 2);
+    l.act("c", concede(), MONDAY).unwrap();
+    l.act("b", Action::Erase, MONDAY + 1).unwrap();
+    l.act("a", ranking(&["a", "b"]), MONDAY + 2).unwrap();
+    assert_eq!(balance(&mut l, "a"), 148);
+    drop(l);
+    assert_eq!(balance(&mut dir.ledger(), "a"), 148);
+}
+
 fn rebuy(entry: u8) -> Action {
     Action::Rebuy {
         table: TABLE.into(),
