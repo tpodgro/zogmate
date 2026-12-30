@@ -382,6 +382,30 @@ impl Directory {
         self.put(first).await
     }
 
+    /// Remplace un dépôt par du vide, tous ses morceaux compris : l'annuaire ne
+    /// sait pas effacer. `now` date ce vide, sauf si le dépôt est plus récent.
+    pub async fn clear_blob(&self, secret: &str, now: u64) -> Result<()> {
+        self.ready().await?;
+        let (stamp, count) = match self.get_chunk(secret, 0).await {
+            Some((data, ..)) if data.is_empty() => return Ok(()),
+            Some((_, stamp, count)) => (now.max(stamp + 1), count),
+            None => (now, 1),
+        };
+        // Le premier morceau d'abord : sans lui, le reste ne se lit plus.
+        self.put_blob(secret, b"", stamp).await?;
+        let rest = (1..count).map(|index| async move {
+            let (signer, key) = Self::blob_key(secret, index);
+            let value = seal(&key, b"")?;
+            self.put(MutableItem::new(signer, &value, stamp as i64, None))
+                .await
+        });
+        stream::iter(rest)
+            .buffer_unordered(BLOB_PARALLEL)
+            .try_collect::<Vec<()>>()
+            .await?;
+        Ok(())
+    }
+
     /// Relit un morceau : son contenu, la date et la taille de son dépôt.
     async fn get_chunk(&self, secret: &str, index: usize) -> Option<(Vec<u8>, u64, usize)> {
         let (signer, key) = Self::blob_key(secret, index);

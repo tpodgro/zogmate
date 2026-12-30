@@ -18,6 +18,8 @@ use zogmate_client::{net, update};
 
 /// Durée de validité d'un code d'appairage.
 const OFFER_TIME: Duration = Duration::from_secs(10 * 60);
+/// Entre deux regards pour savoir si le code a servi.
+const CLAIM_EVERY: Duration = Duration::from_secs(5);
 /// Délai entre deux synchronisations quand rien ne change.
 const SYNC_EVERY: Duration = Duration::from_secs(3 * 60);
 /// Attente après une modification avant de la publier (on les regroupe).
@@ -64,6 +66,8 @@ fn remind(s: &Settings, now: u64) -> bool {
 enum OfferState {
     Publishing,
     Ready,
+    /// Le compte est arrivé sur l'autre appareil.
+    Used,
     Failed(String),
 }
 
@@ -325,8 +329,19 @@ impl App {
                 // Le code reste valable jusqu'à la fermeture ou l'expiration,
                 // puis le dépôt est remplacé par du vide.
                 let started = Instant::now();
+                let mut looked = Instant::now();
                 while !stop.load(Ordering::Relaxed) && started.elapsed() < OFFER_TIME {
                     std::thread::sleep(Duration::from_millis(300));
+                    let ready = *state.lock().unwrap() == OfferState::Ready;
+                    if !ready || looked.elapsed() < CLAIM_EVERY {
+                        continue;
+                    }
+                    if rt.block_on(account::claimed(&code)).unwrap_or(false) {
+                        *state.lock().unwrap() = OfferState::Used;
+                        ctx.request_repaint();
+                        return;
+                    }
+                    looked = Instant::now();
                 }
                 let _ = rt.block_on(account::withdraw(&code));
             });
@@ -424,6 +439,15 @@ impl App {
                         ui.label(dim(tr(
                             "Sans accès à l'annuaire, utilise un fichier de compte (plus bas).",
                         )));
+                    }
+                    OfferState::Used => {
+                        ui.label(
+                            RichText::new(tr(
+                                "Ton compte est arrivé sur l'autre appareil. Ce code ne marche \
+                                 plus.",
+                            ))
+                            .color(p.green),
+                        );
                     }
                     OfferState::Ready if left.is_zero() => {
                         ui.label(RichText::new(tr("Ce code a expiré.")).color(p.dim));
