@@ -165,7 +165,7 @@ nouvelle note, réponds comme ci-dessus.
 **What's new in this version**
 
 > A BELL FOR WHAT YOU MISSED: private messages, mentions, pokes, friend requests, calls, gifts and games stay in a list. One click takes you there.
-> FIVE POKER ROOMS: the lounge, the beach, the rooftop, the station or the vault. The table host chooses, and everyone sees the same one.
+> FIVE POKER ROOMS: the lounge, the beach, the rooftop, the space station or the vault. The table host chooses, and everyone sees the same one.
 > POKER TIMER: the fuse burns during your whole turn, and a sound warns you at ten seconds. The host can change the stake until the game starts.
 > FIVE GEMS: Diamond, Sapphire, Emerald, Topaz and Amethyst join the Ruby.
 > BACK UP YOUR ACCOUNT: a quest takes you to the export, and a weekly reminder stops once it is done.
@@ -239,7 +239,7 @@ voice server, team chat
 **Nouveautés de cette version**
 
 > UNE CLOCHE POUR NE RIEN MANQUER : messages privés, mentions, pokes, demandes d'ami, appels, cadeaux et parties restent dans une liste. Un clic t'y emmène.
-> CINQ SALLES DE POKER : le salon, la plage, le toit, la station ou le coffre-fort. Le gérant choisit, et toute la table voit la même.
+> CINQ SALLES DE POKER : le salon, la plage, le toit, la station spatiale ou le coffre-fort. Le gérant choisit, et toute la table voit la même.
 > TON TOUR AU POKER : la mèche brûle pendant tout ton tour, et un son te prévient à dix secondes. Le gérant peut changer la mise jusqu'au début de la partie.
 > CINQ PIERRES : Diamant, Saphir, Émeraude, Topaze et Améthyste rejoignent le Rubis.
 > SAUVEGARDE TON COMPTE : une quête t'emmène à l'export, et un rappel chaque semaine s'arrête dès que c'est fait.
