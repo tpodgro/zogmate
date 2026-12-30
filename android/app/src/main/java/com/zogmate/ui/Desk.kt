@@ -214,7 +214,7 @@ private const val BANNER_BYTES = 4 * 1024 * 1024
 private const val BANNER_WIDTH = 1600
 
 /** Lit une image sans jamais la garder entière en mémoire si elle est énorme. */
-private fun small(file: File, side: Int): Bitmap {
+internal fun small(file: File, side: Int): Bitmap {
     val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, size)
     if (size.outWidth <= 0) error(tr("Ce fichier n'est pas une image lisible."))

@@ -19,6 +19,8 @@ class Stroke(
     val points: List<P>,
     val closed: Boolean = width == 0.0,
     val tool: Wardrobe.Picture? = null,
+    /** Une facette de pierre taillée : elle s'arrête au bord de la flamme. */
+    val cut: Boolean = false,
 )
 
 /** Un œil : rayon (0 : il rit, fermé), part cachée par la paupière puis par la joue, pente, pupille. */
@@ -455,8 +457,11 @@ enum class Depth { Behind, Under, Over }
  */
 private fun beardLoose(x: Double, y: Double) = 1 - min(1.0, x * x / max(0.45, 1 - clamp((y - 236) / 132).pow(2)))
 
-/** Les accessoires d'un instant, vus de face. */
-fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: P = P(0.0, 0.0), blink: Boolean = false): List<Stroke> {
+/** Où est sa main, de face puis de dos : à droite, puis à gauche. */
+private const val HAND_BACK = 386
+
+/** Les accessoires d'un instant, vus de face ou de dos (`back`). Même dessin que `skin.js`. */
+fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: P = P(0.0, 0.0), blink: Boolean = false, back: Boolean = false): List<Stroke> {
     val closet = form.closet ?: return emptyList()
     val t = now.t
     val pose = now.pose
@@ -469,10 +474,19 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
     fun wave(speed: Double) = sin(t * speed + form.phase)
     // Une barbe suit les bords du corps, et une cravate passe devant celle qui la cacherait.
     val beard = form.wears("barbe")
-    val above = beard > 0 && closet.layers("barbe", beard).any { 'i' in it.flags }
+    val above = beard > 0 && !back && closet.layers("barbe", beard).any { 'i' in it.flags }
     val sides = flameSides(form, Now(t, now.level, pose, now.shout))
-    for (slot in listOf("matiere", "barbe", "parure", "lunettes", "tete", "outil")) {
-        val n = form.wears(slot)
+    // Deux parures se peignent de la plus loin à la plus proche ; de dos, la barbe est devant la cravate.
+    val trims = listOf("parure", "parure2").map { Triple("parure", form.wears(it), false) }.sortedBy { closet.spot("parure", it.second) }
+    val chin = listOf(Triple("barbe", beard, false))
+    val order = listOf(
+        Triple("matiere", form.wears("matiere"), false), Triple("tatouage", form.wears("tatouage"), false), Triple("tatouage", form.wears("dos"), true),
+        Triple("maquillage", form.wears("maquillage"), false),
+    ) + (if (back && depth == Depth.Behind) trims + chin else chin + trims) + listOf(
+        Triple("lunettes", form.wears("lunettes"), false), Triple("tete", form.wears("tete"), false),
+        Triple("outil", form.wears("outil"), false), Triple("outil", form.wears("outil2"), true),
+    )
+    for ((slot, n, other) in order) {
         if (n == 0) continue
         var layers = closet.layers(slot, n)
         var dx = 0.0
@@ -491,15 +505,17 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
             }
             "outil" -> {
                 val g = closet.gesture(n)
+                fun wave(speed: Double) = sin(t * speed + form.phase + (if (other) 1.9 else 0.0))
                 about = P(334.0, 318.0)
                 angle = on * (g[0] * wave(g[1]) * (1 + level) + g[2] * max(0.0, wave(g[3])).pow(6) + 0.04 * level * sin(t * 8)) + 0.08 * shout * sin(t * 25)
-                dx = 134 * (wide - 1) + on * g[4] * wave(g[6] / 2)
+                // Deux outils s'écartent un peu : on voit encore ses yeux.
+                dx = 134 * (wide - 1) + (if (form.wears("outil") > 0 && form.wears("outil2") > 0) 8 else 0) + on * g[4] * wave(g[6] / 2)
                 dy = pose.sag * 60 - on * g[5] * wave(g[6]) - 10 * shout
                 val orbit = g.getOrElse(7) { 0.0 }
                 if (orbit > 0) {
                     // Il tourne autour de la flamme, et passe derrière elle.
                     orbits = true
-                    val a = 0.5 + t * 1.1
+                    val a = 0.5 + t * 1.1 + (if (other) PI else 0.0)
                     val near = sin(a)
                     dx = 200 + orbit * wide * cos(a) - about.x
                     dy += 262 + 62 * near - about.y
@@ -511,7 +527,7 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
             }
             "matiere" -> {}
             else -> {
-                dy = pose.sag * 150 - (if (slot == "lunettes") 2 * level + 14 * shout else 4 * level + 12 * shout)
+                dy = pose.sag * 150 - (if (slot == "lunettes" || slot == "maquillage") 2 * level + 14 * shout else 4 * level + 12 * shout)
                 if (slot == "lunettes" && form.oneEyed() && layers.any { 'v' in it.flags }) {
                     layers = layers.filter { 'v' in it.flags }.map { Layer(it.flags.replace("m", ""), it.color, it.alpha, it.width, it.points, it.life) }
                     dx += 62
@@ -527,29 +543,44 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
             val b = p.y - about.y
             return P(about.x + a * c - b * s + dx, about.y + a * s + b * c + dy)
         }
+        // Le second outil est dans l'autre main : c'est le reflet du premier. De dos, les deux changent de côté.
+        val reflected = slot == "outil" && other && !orbits
+        fun handed(p: P): P = when {
+            slot != "outil" || orbits -> p
+            reflected -> P(if (back) 400 - HAND_BACK + p.x else 400 - p.x, p.y)
+            else -> P(if (back) HAND_BACK - p.x else p.x, p.y)
+        }
         if (slot == "outil") {
             val pic = closet.picture(n)
-            val at = if (orbits) (if (early) Depth.Behind else Depth.Over) else if ('b' in pic.flags) Depth.Behind else Depth.Over
+            val at = if (orbits) (if (early) Depth.Behind else Depth.Over) else if (('b' in pic.flags) != back) Depth.Behind else Depth.Over
             if (at == depth) {
                 val (x, y, w, h) = pic.at
-                val corners = listOf(P(x, y), P(x + w, y), P(x + w, y + h), P(x, y + h)).map(::turned)
+                val corners = listOf(P(x, y), P(x + w, y), P(x + w, y + h), P(x, y + h)).map { handed(turned(it)) }
                 out.add(Stroke(WHITE, 1.0, 0.0, corners, tool = pic))
             }
         }
         val hair = if (slot == "barbe" && form.beard != null) layers.find { 'w' in it.flags } else null
         for (l in layers) {
             val has = { f: Char -> f in l.flags }
+            // Un tatouage est sur le visage ou dans le dos, jamais des deux côtés à la fois.
+            if (slot == "tatouage" && has(if (other) 'f' else 'q')) continue
+            val far = (slot == "barbe" || has('i')) && (has('b') || (back && depth == Depth.Behind))
             val time = when {
-                slot == "outil" && !orbits -> Depth.Over
-                early || (has('b') && !(above && has('i'))) -> Depth.Behind
-                has('u') || slot == "matiere" -> Depth.Under
+                far && !has('b') -> Depth.Behind
+                slot == "outil" && !orbits -> if (back) Depth.Behind else Depth.Over
+                early || (has('b') && !(back && has('k')) && !(above && has('i'))) -> Depth.Behind
+                has('u') || slot == "matiere" || slot == "tatouage" || slot == "maquillage" -> Depth.Under
                 else -> Depth.Over
             }
-            if (time != depth || has('q')) continue
+            if (time != depth || (!far && has(if (back) 'f' else 'q'))) continue
+            // Ce qui pend sous le menton, et le chapeau, se retournent avec elle.
+            val flipped = back && slot != "outil" && (far || (slot == "tete" && !has('s') && !has('b') && !has('f') && !has('q')))
+            // Le Cyclope ne maquille qu'un œil, au milieu ; ses joues et son front, comme les autres.
+            val lone = slot == "maquillage" && has('v') && form.oneEyed()
             val fixed = has('s') && slot != "outil"
             val broad = when {
                 has('k') -> 1 + (wide - 1) * 0.4 // Des ailes ne grandissent qu'un peu.
-                fixed || slot == "tete" || slot == "matiere" -> wide
+                fixed || slot == "tete" || slot == "matiere" || slot == "tatouage" -> wide
                 else -> 1.0
             }
             val flap = if (has('a')) 1 + on * (0.13 * wave(2.6) + 0.06 * level * sin(t * 9)) else 1.0
@@ -566,6 +597,7 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
             val squash = 1 - 1.375 * pose.sag
             val drop = if (has('j')) 16 * shout else 0.0
             fun put(p: P): P {
+                if (lone) return P(200 + (p.x - 138) * 1.14 + dx, 246 + (p.y - 246) * 1.14 + dy)
                 var a = middle + (p.x - middle) * (if (slot != "barbe") broad * flap else (if (p.x < 200) sides.first else sides.second) / 143)
                 var b = p.y + hover - rise
                 // Des yeux dessinés sur des lunettes regardent, clignent et dorment.
@@ -580,6 +612,11 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
                     return P(a + dx * near + on * max(0.0, b - 300) * 0.05 * wave(1.7) * (1 + level), b + (low + (dy - low) * near) * clamp((380 - b) / 60))
                 }
                 if (slot == "matiere") return P(a, BASE - (BASE - b) * squash)
+                // Un tatouage est dans la peau : il s'affaisse avec le corps, et son milieu suit le visage.
+                if (slot == "tatouage") {
+                    val near = beardLoose((p.x - 200) / 143, p.y)
+                    return P(a + dx * near, BASE - (BASE - b) * squash + (dy - pose.sag * 150) * near)
+                }
                 if (has('h')) return P(a + held.x, b + held.y)
                 if (has('t')) {
                     val x = a - about.x
@@ -597,16 +634,16 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
                 points = points.map { P(cx + (it.x - cx) * co - (it.y - cy) * si, cy + (it.x - cx) * si + (it.y - cy) * co) }
             }
             fun add(pts: List<P>) {
-                val placed = pts.map(::put)
+                val placed = pts.map { handed(put(it)) }.let { l -> if (flipped) l.map { P(400 - it.x, it.y) } else l }
                 val ink = when {
                     l.color == "F" -> form.colorAt(color, placed.sumOf { it.y } / placed.size)
                     hair != null && has('w') && hair.color != "F" -> hairInk(rgb(l.color), rgb(hair.color), form.beard ?: 0)
                     else -> rgb(l.color)
                 }
-                out.add(Stroke(ink, alpha, l.width, placed, closed = l.width == 0.0 || has('o')))
+                out.add(Stroke(ink, alpha, l.width, placed, closed = l.width == 0.0 || has('o'), cut = has('x')))
             }
             add(points)
-            if (has('m')) add(points.map { P(400 - it.x, it.y) })
+            if (has('m') && !lone) add(points.map { P(400 - it.x, it.y) })
         }
     }
     return out

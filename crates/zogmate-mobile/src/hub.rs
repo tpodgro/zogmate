@@ -19,6 +19,7 @@ use zogmate_client::courier::{self, Courier, Desk};
 use zogmate_client::giphy;
 use zogmate_client::mic::{Calibration, TARGET_DB};
 use zogmate_client::net;
+use zogmate_client::saver::Saver;
 use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session, whisper};
 use zogmate_client::sounds::{Notice, Sound};
@@ -27,7 +28,7 @@ use zogmate_proto::games::Kind;
 use zogmate_proto::{
     ChannelId, ChatTarget, ClientId, ClientMsg, FileInfo, Marks, Reach, identity_of, tag_of,
 };
-use zogmate_server::names;
+use zogmate_server::{chimes, names};
 
 /// L'application qui nous porte.
 pub trait Host: Send + Sync {
@@ -134,6 +135,11 @@ struct Tune {
     /// Voix, son ou rien, pour chaque notification (`Sound::key`).
     notices: Option<Map<String, Value>>,
     spoken: Option<Spoken>,
+    /// L'ensemble de sons choisi (`chimes::Set::id`), et ceux choisis son par son.
+    sound_set: Option<String>,
+    sound_choices: Map<String, Value>,
+    /// Économiser le réseau : voix plus légère, fichiers envoyés doucement.
+    thrift: Option<bool>,
     ptt: Option<bool>,
     held: Option<bool>,
     silenced: Option<bool>,
@@ -397,10 +403,18 @@ impl Hub {
                 self.controls.whisper.want(target.unwrap_or(0));
             }
             "play" => {
-                if let Some(s) = sound(&field(&args, "sound")?) {
-                    match args["preview"].as_bool() {
-                        Some(true) => self.controls.preview(s),
-                        _ => self.controls.play(s),
+                let preview = args["preview"].as_bool() == Some(true);
+                // Une animation de poke a son bruit à elle.
+                if let Some(style) = args["style"].as_u64() {
+                    let style = u8::try_from(style).unwrap_or(0);
+                    match preview {
+                        true => self.controls.sample_poke(style),
+                        false => self.controls.play_poke(style),
+                    }
+                } else if let Some(s) = sound(&field(&args, "sound")?) {
+                    match preview {
+                        true => self.controls.preview(s),
+                        false => self.controls.play(s),
                     }
                 }
             }
@@ -483,7 +497,14 @@ impl Hub {
                 let ring = if args["back"].as_bool() == Some(true) {
                     zogmate_client::sounds::ringback()
                 } else {
-                    self.controls.ringtone(Sound::Ring)
+                    let ring = self.controls.ringtone(Sound::Ring);
+                    // Un appel peut arriver avant les réglages : il sonne quand même.
+                    if ring.is_empty() {
+                        self.controls.set_sfx_sets(|_| chimes::chosen(""));
+                        self.controls.ringtone(Sound::Ring)
+                    } else {
+                        ring
+                    }
                 };
                 write_wav(&field(&args, "path")?, &ring)?;
             }
@@ -771,6 +792,19 @@ impl Hub {
         }
         if let Some(on) = t.quiet_deaf {
             c.set_quiet(on, false, false, true);
+        }
+        if let Some(set) = t.sound_set {
+            c.set_sfx_sets(|s| {
+                let own = t.sound_choices.get(s.key()).and_then(Value::as_str);
+                chimes::chosen(own.unwrap_or(&set))
+            });
+        }
+        if let Some(network) = t.thrift {
+            let saver = Saver {
+                network,
+                ..Saver::default()
+            };
+            saver.apply();
         }
         if let Some(s) = t.spoken {
             c.set_sfx_voice(s.on, &s.voice, s.english);

@@ -157,7 +157,11 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     fun playLimit(n: Int?) = click(action("play_limit", n?.let(::JsonPrimitive) ?: JsonNull))
     fun sponsor(code: String) = click(action("sponsor", JsonPrimitive(code.trim())))
     fun redeem(code: String) = click(action("redeem", JsonPrimitive(code.trim())))
-    fun feedback(topic: String, text: String) = click(action("feedback") { put("topic", topic); put("text", clean(text)); put("version", now.me.version) })
+    /** `picture` : une capture, en JPEG. */
+    fun feedback(topic: String, text: String, picture: ByteArray? = null) = click(action("feedback") {
+        put("topic", topic); put("text", clean(text)); put("version", now.me.version)
+        if (picture != null) put("picture", android.util.Base64.encodeToString(picture, android.util.Base64.NO_WRAP))
+    })
     fun erase() = click(JsonPrimitive("erase"))
     fun stake(table: String, amount: Long) = click(action("stake") { put("table", table); put("amount", amount) })
     fun bring(table: String, amount: Long, before: Long) = click(action("bring") { put("table", table); put("amount", amount); put("before", before) })
@@ -397,7 +401,11 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
                 say(tr("Pas de réponse. Vérifie ton solde avant de recommencer."))
                 ask("open")
             }
-            shown -> say(refusal(code))
+            shown -> {
+                // Assis à la table, je ne vois pas la page des Sparks.
+                if (kind == "stake" && wager?.table == (args as? JsonObject)?.get("table").text()) store.toast(refusal(code), error = true)
+                say(refusal(code))
+            }
             kind == "rebuy" -> store.toast(refusal(code), error = true)
         }
     }
@@ -512,8 +520,11 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
             checked = t.id to t.stake
             ask("open")
         }
-        // Zogmate a redémarré en pleine partie : ma mise y est toujours.
-        if (wager == null && t?.me != null && t.stake > 0 && t.seats[t.me].paid && settled != t.id && t.stage != Stage.Over) wager = Wager(t.id)
+        // Assis à un tournoi en cours, qui attend ma mise. Ou Zogmate a redémarré en pleine partie : elle y est toujours.
+        if (wager == null && t?.me != null && t.stake > 0 && t.stage != Stage.Over && (entering(p, t, t.me) || (t.seats[t.me].paid && settled != t.id))) {
+            wager = Wager(t.id)
+            settled = null
+        }
         cashgame(p)
         val w = wager ?: return
         val table = t?.takeIf { it.id == w.table }
@@ -535,6 +546,9 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     private fun about(kind: String, table: String) = action(kind) { put("table", table) }
     private fun playing(table: String, players: Int) = action("playing") { put("table", table); put("players", players) }
 
+    /** J'arrive en cours de partie : ma place attend ma mise. */
+    private fun entering(p: Play, t: Table, me: Int) = p.felt?.rebuy == "Asked" && !t.seats[me].paid
+
     private fun progress(w: Wager, p: Play, t: Table, me: Int): Pair<JsonElement, Long> {
         val players = t.seats.count { it.paid }
         return when (t.stage) {
@@ -543,6 +557,9 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
                 w.started = true
                 val hand: Hand? = t.poker?.hands?.getOrNull(me)
                 when {
+                    entering(p, t, me) -> action("stake") { put("table", t.id); put("amount", t.stake) } to RETRY
+                    // Trop tard : si ma mise est partie, elle me revient.
+                    !t.seats[me].paid -> about("concede", t.id) to BEAT
                     hand?.status != Status.Out -> playing(t.id, players) to BEAT
                     // Je me recave : la table m'attend.
                     p.felt?.rebuy == "Asked" -> action("rebuy") { put("table", t.id); put("entry", (p.felt.entries.getOrNull(me) ?: 1) + 1) } to RETRY
@@ -596,7 +613,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
             }
         }
         if (ticket != null && kind in setOf("stake", "rebuy", "bring")) {
-            if (kind == "stake") wager = Wager(table)
+            if (kind == "stake" && wager?.table != table) wager = Wager(table)
             if (now.play.table?.id == table) store.games.act("Ticket", ticket)
         }
         val w = wager?.takeIf { it.table == table && kind in setOf("stake", "unstake", "playing", "rebuy", "concede", "claim") } ?: return

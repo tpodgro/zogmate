@@ -72,11 +72,18 @@ pub struct Purse {
     follow: Mutex<Option<Follow>>,
 }
 
-fn post(agent: &ureq::Agent, request: &Request) -> Option<Value> {
-    let sent = agent
-        .post(url())
-        .header("Content-Type", "application/json")
-        .send(serde_json::to_string(request).ok()?);
+/// Au-delà, en octets, une demande a plus de temps pour partir.
+const HEAVY: usize = 16 * 1024;
+
+fn post(agent: &ureq::Agent, at: &str, request: &Request) -> Option<Value> {
+    let body = serde_json::to_string(request).ok()?;
+    let mut post = agent.post(at).header("Content-Type", "application/json");
+    if body.len() > HEAVY {
+        // Une capture met du temps à partir sur une petite connexion.
+        let config = post.config().timeout_global(Some(Duration::from_secs(60)));
+        post = config.build();
+    }
+    let sent = post.send(body);
     let text = sent.ok()?.body_mut().read_to_string().ok()?;
     serde_json::from_str(&text).ok()
 }
@@ -90,12 +97,20 @@ fn ask(
 ) -> Result<Answer, String> {
     let lost = || "network".to_string();
     let (cert, key) = net::load_or_create_identity(home).map_err(|_| lost())?;
+    let mut at = url();
+    if let Action::Feedback {
+        picture: Some(_), ..
+    } = action
+    {
+        // Seule cette adresse accepte une demande aussi lourde.
+        at = at.replace("/sparks/v1", "/sparks/feedback");
+    }
     let mut again = true;
     loop {
         let now = zogmate_registre::now();
         let time = now.saturating_add_signed(*ahead);
         let request = Request::sign(cert.as_ref(), key.secret_der(), time, action.clone());
-        let reply = post(agent, &request.map_err(|_| lost())?).ok_or_else(lost)?;
+        let reply = post(agent, &at, &request.map_err(|_| lost())?).ok_or_else(lost)?;
         let Some(error) = reply["error"].as_str() else {
             return serde_json::from_value(reply).map_err(|_| lost());
         };
@@ -121,10 +136,18 @@ fn worker(home: PathBuf, host: Arc<dyn Host>) -> mpsc::Sender<Action> {
         let mut ahead = 0;
         for action in todo {
             let answer = ask(&agent, &home, &mut ahead, &action);
-            host.event(told(&home, action, answer).to_string());
+            host.event(told(&home, unloaded(action), answer).to_string());
         }
     });
     tx
+}
+
+/// La demande que je rappelle avec sa réponse, sans la capture qu'elle portait.
+fn unloaded(mut action: Action) -> Action {
+    if let Action::Feedback { picture, .. } = &mut action {
+        *picture = None;
+    }
+    action
 }
 
 /// Ce que l'application apprend d'une réponse. Un reçu qui n'est pas le mien, ou

@@ -230,7 +230,7 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
         if (!same) {
             sheet.clear()
             night.forget()
-            p = p.copy(lines = emptyList(), hands = emptyList(), cheers = emptyMap(), tosses = emptyList())
+            p = p.copy(premove = null, confirm = false, lines = emptyList(), hands = emptyList(), cheers = emptyMap(), tosses = emptyList())
             store.tellCore("game_sounds") { put("kind", table.kind.name); put("volume", Local.prefs.value.gameVolume / 100f) }
         }
         if (before?.night != null && table.night == null) night.forget()
@@ -238,6 +238,8 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
         val title = table.kind.title
         var news: Pair<String, String>? = null
         var call = ""
+        // Le coup choisi d'avance, à jouer maintenant.
+        var chosen: JsonElement? = null
         if (before == null) {
             val wanted = asked == table.channel
             asked = null
@@ -270,6 +272,25 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
                     call = "gameturn"
                     news = "gameturn" to tr("{} : à toi de jouer", title)
                 }
+                val me = table.me?.takeIf { it in v.hands.indices }
+                val wish = p.premove
+                if (me == null || v.turn != me) p = p.copy(confirm = false, premove = wish?.takeIf { me != null && it.stands(v, me) })
+                else if (wish != null && !p.paused) {
+                    p = p.copy(premove = null)
+                    when (val o = wish.settle(v, me)) {
+                        // Rien à me demander : ça ne sonne pas.
+                        is Outcome.Go -> {
+                            chosen = o.move
+                            call = ""
+                            news = null
+                        }
+                        Outcome.Confirm -> {
+                            p = p.copy(confirm = true)
+                            news = "gameturn" to tr("Poker : parole est gratuite, te coucher quand même ?")
+                        }
+                        Outcome.Lapsed -> Unit
+                    }
+                }
             }
             Stage.Refuge -> {
                 val v = table.night!!
@@ -293,7 +314,8 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
         val cues = if (same) heardBetween(before!!, old.felt, table, felt) else emptyList()
         play { p }
         if (call.isNotEmpty() && (!far || p.shown)) call(call, cues.isNotEmpty())
-        effect(*cues.toTypedArray())
+        effect(*(if (chosen != null) cues - "a_toi" else cues).toTypedArray())
+        chosen?.let { act("Play", it) }
         if (news == null) {
             // Mon tour est passé : on ne l'annonce plus.
             val turn = table.poker?.let { it.turn != null && it.turn == table.me } ?: table.village?.may ?: (table.stage == Stage.Draw && table.draw?.phase == DrawPhase.Choosing)
@@ -335,12 +357,39 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
         val p = play
         val t = p.table ?: return
         if (p.paused) return
+        warn(p, t)
         val secs = (p.left() + 999) / 1000
         val before = ticked
         if (secs == before) return
         ticked = secs
         val name = timerSound(t, before, secs) ?: return
         if (t.stage == Stage.Poker || (p.shown && store.shell.visible)) sound(t.kind, listOf(name))
+    }
+
+    /** Choisir son coup d'avance, ou y renoncer en le touchant encore. */
+    fun premove(wish: Wish) = play { p ->
+        val v = p.table?.poker
+        val me = p.table?.me
+        if (v == null || me == null) p else p.copy(premove = if (p.premove?.wish == wish) null else Premove(wish, v, me))
+    }
+
+    /** Finalement, je joue moi-même. */
+    fun reconsider() = play { it.copy(confirm = false) }
+
+    private var rung = false
+
+    /** Mon tour de poker s'achève : le téléphone vibre et la table revient devant. Une seule fois par tour. */
+    private fun warn(p: Play, t: Table) {
+        val left = p.left()
+        val from = t.warning
+        val mine = t.pokerTurn
+        if (!mine || left > from + 1000) rung = false
+        if (!mine || left <= 0 || left > from || rung) return
+        rung = true
+        if (!Local.prefs.value.pokerCall) return
+        store.shell.buzz()
+        if (store.shell.visible) show(true)
+        else store.alertGame(Effect.Alert("gameturn", "jeu", tr("Partie en cours"), tr("Poker : ton temps s'achève, à toi de jouer")))
     }
 
     // --- L'historique des mains ---------------------------------------------------------------------
@@ -393,6 +442,12 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
         ).mapValues { json.parseToJsonElement(it.value).jsonObject }
     }
 }
+
+/** Est-ce à moi de jouer, au poker, sans m'être absenté ? */
+val Table.pokerTurn get() = poker?.let { v -> me != null && v.turn == me && v.hands.getOrNull(me)?.away == false } == true
+
+/** Millisecondes avant la fin où l'on prévient. Sur un tour court, pas avant d'en avoir laissé passer le tiers. */
+val Table.warning get() = minOf(10_000L, total.toLong() / 3 * 2)
 
 /** Millisecondes depuis cette vue de la table. Rien ne passe pendant une pause. */
 fun Play.age() = if (paused) 0 else now() - at

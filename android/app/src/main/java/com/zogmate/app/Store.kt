@@ -80,6 +80,9 @@ interface Shell {
 
     /** L'écran de l'app est-il devant moi ? */
     val visible: Boolean get() = true
+
+    /** Fait vibrer le téléphone, comme pour un poke. */
+    fun buzz() {}
 }
 
 /**
@@ -387,6 +390,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             put("volume", a.volume); put("voice_volume", a.voiceVolume); put("even_voices", a.evenVoices)
             put("sound_volume", if (a.sounds) a.soundVolume else 0f)
             put("notices", json.encodeToJsonElement(a.allNotices()))
+            put("sound_set", a.soundSet); put("sound_choices", json.encodeToJsonElement(a.soundChoices)); put("thrift", Local.prefs.value.thrift)
             put("spoken", buildJsonObject {
                 put("on", BY_VOICE in a.allNotices().values); put("voice", a.soundSpeaker.takeIf(::hasVoice) ?: ""); put("english", Lang.english)
             })
@@ -554,7 +558,12 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         (o["Poked"] as? JsonObject)?.let { p ->
             val who = p["client"].long() ?: return
             val by = s.people[p["from"].long()]?.identity
-            if (who != s.me || (now.account.acceptPokes && now.account.blocked[by]?.pokes != true)) lobby.poke(who, s.pokeStyle(p["from"].long() ?: 0, p["style"].long()?.toInt() ?: 0))
+            val style = s.pokeStyle(p["from"].long() ?: 0, p["style"].long()?.toInt() ?: 0)
+            if (who != s.me || (now.account.acceptPokes && now.account.blocked[by]?.pokes != true)) {
+                lobby.poke(who, style)
+                // Je l'entends avec le bruit de son animation.
+                if (who == s.me) tell("play") { put("style", style) }
+            }
         }
         (o["Poke"] as? JsonObject)?.let { p -> readPoke(p, s) }
         (o["Chat"] as? JsonObject)?.let { c ->
@@ -573,7 +582,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val a = now.account
         val who = s.people[p["from"].long()] ?: return
         if (!a.acceptPokes || !a.pokeSpeech || !a.sounds || (a.quietDeaf && now.soundCut) || a.blocked[who.identity]?.pokes == true) return
-        val wait = when (a.notice("poke")) { BY_VOICE -> 1600L; BY_SOUND -> 900L; else -> 0L }
+        val wait = when (a.notice("poke")) { BY_VOICE, BY_SOUND -> 1600L; else -> 0L }
         shell.speak(p["message"].text().orEmpty(), p["voice"].long()?.toInt() ?: 0, a.soundVolume, wait)
     }
 
@@ -716,7 +725,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         if (s.protocol >= 19 && a.twitch != null && (s.twitch[me] ?: "") != a.twitch) sendRaw("SetTwitch", JsonPrimitive(a.twitch))
         if (s.pokeLimit != null && a.pokeLimit != null) sendRaw("LimitPokes", JsonPrimitive(a.pokeLimit))
         if (s.protocol >= 21 && a.shape != 0 && s.shapes[me] != a.shape) sendRaw("SetShape", JsonPrimitive(a.shape))
-        if (s.protocol >= 25 && a.skinSet && s.skins[me].orEmpty() != a.skin) sendRaw("SetSkin", json.encodeToJsonElement(a.skin))
+        val skin = if (s.protocol >= 48) a.skin else com.zogmate.flame.olderSkin(a.skin)
+        if (s.protocol >= 25 && a.skinSet && s.skins[me].orEmpty() != skin) sendRaw("SetSkin", json.encodeToJsonElement(skin))
     }
 
     fun toast(text: String, error: Boolean = false, action: Pair<String, () -> Unit>? = null, long: Boolean = false) {
@@ -854,8 +864,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val s = now.server ?: return
         set { it.copy(showing = what) }
         tell("share") {
-            put("max_height", if (what == Show.Screen) 1080 else 720)
-            put("fps", if (what == Show.Screen) 15 else 20)
+            put("max_height", if (what == Show.Screen && !Local.prefs.value.thrift) 1080 else 720)
+            put("fps", if (what == Show.Screen || Local.prefs.value.thrift) 15 else 20)
             if (s.protocol >= 40) put("reach", JsonArray(listOf(JsonPrimitive(if (reachAll()) "Server" else "Channel"), JsonPrimitive(s.myChannel))))
         }
         onAir()
@@ -1237,10 +1247,20 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             before == days || (days == 0 && mine == 0) -> null
             days == 0 -> tr("{} ne veut plus garder vos messages : ils sont effacés des deux côtés", p.nickname)
             mine == 0 -> tr("{} propose de sauvegarder vos messages privés {}. Rien n'est gardé sans ton accord.", p.nickname, days(days))
-            else -> tr("Vos messages privés avec {} sont sauvegardés {}", p.nickname, days(kept!!.days))
+            // Plus long que mon choix : c'est une proposition, pas un accord.
+            days > mine -> tr("{} propose de sauvegarder vos messages privés {}. Sans ton accord, ça reste {}.", p.nickname, days(days), days(mine))
+            else -> tr("Vos messages privés avec {} sont sauvegardés {}", p.nickname, days(days))
         }
         if (text != null) {
-            if (s.dms.any { it.key == "d${p.id}" }) server { it.note("d${p.id}", text) } else toast(text, long = true)
+            val key = "d${p.id}"
+            val open = now.chat == key && shell.visible
+            val known = s.dms.any { it.key == key }
+            if (known) server { it.note(key, text).let { n -> if (open) n else n.copy(unread = n.unread + (key to (n.unread[key] ?: 0) + 1)) } }
+            // Comme pour un message privé : on l'annonce s'il n'est pas à l'écran.
+            if (!open) {
+                tell("play") { put("sound", "private") }
+                if (known) act(Effect.Alert("private", key, p.nickname, text, key)) else toast(text, long = true)
+            }
         }
         drop(gone)
     }
@@ -1668,7 +1688,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     companion object {
         private val VOICE = setOf(
             "mode", "vad_db", "gate", "mic_gain", "denoise", "denoise_level", "denoise_auto", "bass", "treble", "duck", "duck_db", "low_cut", "clarity", "typing", "echo",
-            "volume", "voice_volume", "even_voices", "sounds", "sound_volume", "notices", "sound_presence", "sound_messages", "sound_voice", "sound_speaker",
+            "volume", "voice_volume", "even_voices", "sounds", "sound_volume", "notices", "sound_presence", "sound_messages", "sound_voice", "sound_speaker", "sound_set", "sound_choices",
             "quiet_deaf", "language",
         )
         private val POST = setOf("nickname", "direct_calls", "invites", "friends", "rendezvous")

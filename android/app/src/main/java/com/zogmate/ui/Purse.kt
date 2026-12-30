@@ -473,9 +473,10 @@ fun ColumnScope.FeedbackPage(state: State) {
     var topic by rememberSaveable { mutableStateOf("idea") }
     var text by rememberSaveable { mutableStateOf("") }
     var sent by remember { mutableStateOf(state.sparks.done) }
+    val shot = rememberShot()
     LaunchedEffect(state.sparks.said) {
         val s = state.sparks.said
-        if (s?.about == "feedback" && !s.bad && state.sparks.done > sent) { text = ""; sent = state.sparks.done }
+        if (s?.about == "feedback" && !s.bad && state.sparks.done > sent) { text = ""; shot.drop(); sent = state.sparks.done }
     }
     Choice(listOf("idea" to tr("Une idée"), "bug" to tr("Un problème"), "other" to tr("Autre chose")), topic) { topic = it }
     val long = clean(text).length
@@ -487,12 +488,13 @@ fun ColumnScope.FeedbackPage(state: State) {
             else -> tr("Dis ce que tu penses de Zogmate.")
         },
     )
+    if (w.pictures) ShotPick(shot, !state.sparks.busy)
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Dim("$long / ${Rules.FEEDBACK_MAX}", Modifier.weight(1f))
-        Button(tr("Envoyer"), { store.purse.feedback(topic, text) }, icon = Icon.Send, main = true, enabled = long >= Rules.FEEDBACK_MIN && !state.sparks.busy)
+        Button(tr("Envoyer"), { store.purse.feedback(topic, text, shot.jpeg.takeIf { w.pictures }) }, icon = Icon.Send, main = true, enabled = long >= Rules.FEEDBACK_MIN && !state.sparks.busy && !shot.busy)
     }
     SaidLine(state, "feedback")
-    Dim(tr("Le créateur de Zogmate reçoit ton texte, la version de l'application et le tag de ton compte. N'y mets rien de secret."), Modifier.padding(bottom = 10.dp))
+    Dim(tr("Le créateur de Zogmate reçoit ton texte, ta capture si tu en joins une, la version de l'application et le tag de ton compte. N'y mets rien de secret."), Modifier.padding(bottom = 10.dp))
     Section(tr("Ce que tu gagnes")) {
         Paid(tr("Ton feedback est retenu"), tr("L'idée est bonne, ou le problème est confirmé"), Rules.FEEDBACK_ACCEPTED, false)
         Paid(tr("Ton feedback est traité"), tr("C'est développé ou corrigé : ces Sparks s'ajoutent aux premiers"), Rules.FEEDBACK_DONE, false)

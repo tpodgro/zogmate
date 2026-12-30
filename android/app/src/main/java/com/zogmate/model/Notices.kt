@@ -17,6 +17,24 @@ private val BRIEF = setOf("message", "private", "mention", "poke", "ring", "erro
 fun canSpeak(sound: String) = sound !in WORDLESS
 
 /** Tous les sons, rangés comme on les cherche. */
+/** Les ensembles de sons, dans l'ordre où ils se proposent (`chimes.rs`). Le premier s'entend sans avoir choisi. */
+val SOUND_SETS = listOf("zogmate", "bruitages", "doux", "cristal", "arcade", "classique")
+
+fun soundSetName(id: String) = when (id) {
+    "bruitages" -> tr("Bruitages")
+    "doux" -> tr("Doux")
+    "cristal" -> tr("Cristal")
+    "arcade" -> tr("Arcade")
+    "classique" -> tr("Classique")
+    else -> "Zogmate"
+}
+
+/** L'ensemble d'où vient ce son. */
+fun Account.soundSet(sound: String) = (soundChoices[sound] ?: soundSet).takeIf { it in SOUND_SETS } ?: SOUND_SETS[0]
+
+/** L'ensemble de tous les sons, ou rien si je les mélange. */
+fun Account.commonSet() = SOUNDS.map(::soundSet).distinct().singleOrNull()
+
 fun notices(): List<Pair<String, List<Pair<String, String>>>> = listOf(
     tr("Dans mon canal") to listOf(
         "join" to tr("Quelqu'un arrive"), "leave" to tr("Quelqu'un s'en va"), "share" to tr("Partage d'écran"),

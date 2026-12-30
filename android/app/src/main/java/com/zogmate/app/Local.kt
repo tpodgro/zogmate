@@ -22,6 +22,10 @@ data class Prefs(
     val gameVolume: Int = 100,
     /** Le vocal se montre comme un lobby, et non comme un appel. */
     val lobby: Boolean = false,
+    /** Ménager la connexion. */
+    val thrift: Boolean = false,
+    /** Me rappeler au poker quand mon temps s'achève. */
+    val pokerCall: Boolean = true,
 )
 
 object Local {
@@ -34,7 +38,7 @@ object Local {
             file.getString("theme", "auto") ?: "auto", file.getBoolean("preview", true), file.getBoolean("awake", false),
             file.getBoolean("vibrate", true), file.getBoolean("batteryTold", false), file.getBoolean("reachable", false),
             file.getBoolean("toured", false), file.getBoolean("micChecked", false), file.getInt("gameVolume", 100),
-            file.getBoolean("lobby", false),
+            file.getBoolean("lobby", false), file.getBoolean("thrift", false), file.getBoolean("pokerCall", true),
         )
     }
 
@@ -43,6 +47,7 @@ object Local {
         prefs.value = p
         file.edit().putString("theme", p.theme).putBoolean("preview", p.preview).putBoolean("awake", p.awake)
             .putBoolean("vibrate", p.vibrate).putBoolean("batteryTold", p.batteryTold).putBoolean("reachable", p.reachable)
-            .putBoolean("toured", p.toured).putBoolean("micChecked", p.micChecked).putInt("gameVolume", p.gameVolume).putBoolean("lobby", p.lobby).apply()
+            .putBoolean("toured", p.toured).putBoolean("micChecked", p.micChecked).putInt("gameVolume", p.gameVolume).putBoolean("lobby", p.lobby)
+            .putBoolean("thrift", p.thrift).putBoolean("pokerCall", p.pokerCall).apply()
     }
 }

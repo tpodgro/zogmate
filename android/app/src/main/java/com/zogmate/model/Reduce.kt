@@ -551,7 +551,8 @@ class Reducer(private var s: Server, private val on: Watching) {
         val p = s.people[o["from"].long()] ?: return
         if (!on.pokes || p.identity in on.unwanted) return
         val words = o["message"].text().orEmpty()
-        play("poke")
+        // Depuis le protocole 32, l'animation qui suit a son propre bruit.
+        if (s.protocol < 32) play("poke")
         val text = if (words.isEmpty()) tr("{} t'a poké !", p.nickname) else tr("{} t'a poké : {}", p.nickname, words)
         alert("poke", p.id, tr("{} t'a poké !", p.nickname), words, "d${p.id}")
         note(s.here, text)

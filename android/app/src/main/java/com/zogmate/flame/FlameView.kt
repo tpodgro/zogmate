@@ -104,11 +104,15 @@ fun DrawScope.drawBody(
     form: Form, color: Int, mood: Mood, now: Now, gaze: P = P(0.0, 0.0), blink: Boolean = false,
     back: Boolean = false, fade: Float = 1f, relief: (() -> Unit)? = null,
 ) {
-    fun dress(depth: Depth) {
-        if (fade > 0.02f) scale(fade, fade, Offset(200f, 270f)) { skinParts(form, depth, mood, now, color, gaze, blink).forEach { paint(it) } }
-    }
-    dress(Depth.Behind)
     val body = Path()
+    fun dress(depth: Depth) {
+        if (fade <= 0.02f) return
+        val (facets, parts) = skinParts(form, depth, mood, now, color, gaze, blink, back).partition { it.cut }
+        fun DrawScope.put(all: List<Stroke>) = scale(fade, fade, Offset(200f, 270f)) { all.forEach { paint(it) } }
+        // Des facettes s'arrêtent au bord de la flamme.
+        if (facets.isNotEmpty()) clipPath(body) { put(facets) }
+        put(parts)
+    }
     for (c in flameCurves(form, now)) {
         body.moveTo(c.from.x.toFloat(), c.from.y.toFloat())
         for ((a, b, p) in c.steps) {
@@ -116,6 +120,9 @@ fun DrawScope.drawBody(
         }
         body.close()
     }
+    // De dos, sa silhouette est le reflet de celle de face.
+    if (back) body.transform(androidx.compose.ui.graphics.Matrix().apply { translate(400f, 0f); scale(-1f, 1f) })
+    dress(Depth.Behind)
     if (form.wears("matiere") > 0) {
         val stops = listOf(30, 80, 130, 180, 215, 250, 290, 330, 368)
             .map { (it - 30) / 338f to form.colorAt(color, it.toDouble()).solid() }.toTypedArray()
@@ -124,8 +131,8 @@ fun DrawScope.drawBody(
         drawPath(body, color.solid())
     }
     if (relief != null) clipPath(body) { relief() }
+    dress(Depth.Under)
     if (!back) {
-        dress(Depth.Under)
         if (fade > 0.02f) scale(fade, fade, Offset(200f, 270f)) { flameFace(form, mood, now, gaze, blink).forEach { paint(it) } }
     }
     dress(Depth.Over)
@@ -145,6 +152,9 @@ fun FlameView(
     shape: Int = 0,
     skin: List<Int> = emptyList(),
     mood: Mood = Mood.Calm,
+    back: Boolean = false,
+    /** Plus petite s'il le faut, pour montrer ce qui dépasse du pied. */
+    whole: Boolean = false,
     level: (() -> Float)? = null,
 ) {
     val closet = Closet.wardrobe.takeIf { skin.isNotEmpty() }
@@ -174,9 +184,20 @@ fun FlameView(
         else -> Pose.CALM
     }
     Canvas(modifier.size(size)) {
-        val k = this.size.minDimension / 360f
+        val low = if (whole) hanging(form) else 0f
+        val k = this.size.minDimension / (360f + low)
         scale(k, k, Offset.Zero) {
-            translate(-20f, -4f) { drawFlame(form, color, mood, Now(time, voice, pose)) }
+            translate(low / 2 - 20f, -4f) { drawBody(form, color, mood, Now(time, voice, pose), back = back) }
         }
     }
+}
+
+/** Ce qui dépasse du pied de la flamme quand elle porte une cravate, un costume ou une longue barbe. */
+private fun hanging(form: Form): Float {
+    val closet = form.closet ?: return 0f
+    val low = listOf("barbe" to "barbe", "parure" to "parure", "parure" to "parure2").maxOf { (slot, place) ->
+        val n = form.wears(place)
+        if (n == 0) 0.0 else closet.layers(slot, n).maxOfOrNull { l -> (l.points.maxOfOrNull { it.y } ?: 0.0) + l.width / 2 } ?: 0.0
+    }
+    return (low - BASE).coerceAtLeast(0.0).toFloat()
 }

@@ -25,6 +25,20 @@ class ReducerTest {
     private lateinit var store: Store
     private val s get() = store.now.server!!
 
+    /** Une capture part toujours assez légère. */
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun lightPictures() {
+        val dice = java.util.Random(1)
+        val noise = android.graphics.Bitmap.createBitmap(1500, 3000, android.graphics.Bitmap.Config.ARGB_8888)
+        noise.setPixels(IntArray(1500 * 3000) { dice.nextInt() or (0xff shl 24) }, 0, 1500, 0, 0, 1500, 3000)
+        val jpeg = com.zogmate.ui.lightJpeg(noise)!!
+        assertTrue(jpeg.size <= com.zogmate.model.Rules.PICTURE_MAX)
+        val small = com.zogmate.ui.lightJpeg(android.graphics.Bitmap.createBitmap(360, 640, android.graphics.Bitmap.Config.ARGB_8888))!!
+        val sent = android.graphics.BitmapFactory.decodeByteArray(small, 0, small.size)
+        assertEquals(360 to 640, sent.width to sent.height)
+    }
+
     @Before
     fun party() {
         store = store(engine)

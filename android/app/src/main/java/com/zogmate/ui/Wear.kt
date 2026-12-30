@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.Composable
@@ -48,10 +49,12 @@ import com.zogmate.app.State
 import com.zogmate.app.balance
 import com.zogmate.app.veil
 import com.zogmate.app.veiled
+import com.zogmate.flame.BEARD_COLOR
 import com.zogmate.flame.Closet
 import com.zogmate.flame.FACE_NAMES
 import com.zogmate.flame.FlameView
 import com.zogmate.flame.SHAPE_NAMES
+import com.zogmate.flame.SECOND
 import com.zogmate.flame.SLOTS
 import com.zogmate.flame.Wardrobe
 import com.zogmate.flame.flameForm
@@ -76,13 +79,33 @@ const val LOCKS = 6
 const val MATTER = 7
 const val BEARD = 8
 const val CUT = 9
-private const val BEARD_COLOR = 10
+const val TOOL = 5
+const val TATTOO = 13
+const val MAKEUP = 14
+
+/** Les parures et les outils se portent à deux. */
+private val PAIRED = listOf(TRIM, TOOL)
+private fun second(slot: Int) = SECOND[SLOTS.getOrNull(slot)]
+
+/** Ce que la flamme porte d'une famille, dans l'ordre. */
+fun Outfit.all(slot: Int): List<Int> = listOfNotNull(worn(slot), second(slot)?.let(::worn)).filter { it != 0 }
+
+private fun Outfit.withAll(slot: Int, items: List<Int>) = with(slot, items.getOrNull(0) ?: 0).with(second(slot)!!, items.getOrNull(1) ?: 0)
+private fun Outfit.without(slot: Int, n: Int) = withAll(slot, all(slot) - n)
+
+/** Met cet objet avec ce qui va avec lui. Un troisième prend la place du dernier. */
+private fun Outfit.putting(slot: Int, n: Int, closet: Wardrobe): Outfit = when {
+    slot !in PAIRED -> with(slot, n)
+    n == 0 -> withAll(slot, emptyList())
+    n in all(slot) -> this
+    else -> withAll(slot, all(slot).filter { closet.pairs(SLOTS[slot], it, n) }.take(1) + n)
+}
 
 /** Un visage d'avant se défait en éléments séparés dès qu'on touche à l'un d'eux. */
 private fun Outfit.separated(key: String, closet: Wardrobe): Outfit {
     val parts = closet.faceParts(flameForm(key, shape, skin, null).face)
     var o = copy(shape = (shape and 15) or (1 shl 4))
-    for ((slot, n) in listOf(EYES, MOUTH, TRIM).zip(parts)) if (n != 0 && o.worn(slot) == 0) o = o.with(slot, n)
+    for ((slot, n) in listOf(EYES, MOUTH, TRIM).zip(parts)) if (n != 0 && o.all(slot).isEmpty()) o = o.with(slot, n)
     return o
 }
 
@@ -93,10 +116,10 @@ private fun Outfit.packed(pack: Int): Outfit {
     return o
 }
 
-/** Cette tenue avec cet objet, ou ce pack. */
+/** Cette tenue avec cet objet, à côté de ce qui va avec lui, ou ce pack. */
 fun Outfit.trying(g: Goods, key: String, closet: Wardrobe): Outfit = when (g) {
     is Goods.Pack -> packed(g.n)
-    is Goods.Item -> (if (g.family == EYES || g.family == MOUTH || g.family == TRIM) separated(key, closet) else this).with(g.family, g.n)
+    is Goods.Item -> (if (g.family == EYES || g.family == MOUTH || g.family == TRIM) separated(key, closet) else this).putting(g.family, g.n, closet)
 }
 
 private fun Outfit.beard(): Int? = (0..2).map { worn(BEARD_COLOR + it) }.takeIf { c -> c.any { it != 0 } }?.let { (r, g, b) -> (r shl 16) or (g shl 8) or b }
@@ -110,11 +133,17 @@ private fun Outfit.beard(color: Int?): Outfit {
 /** Une tenue au hasard, avec ce que j'ai : trois objets en moyenne, au-delà la flamme disparaît dessous. */
 private fun surprise(closet: Wardrobe, mine: (Int, Int) -> Boolean): Outfit {
     var o = Outfit(Random.nextInt(1, SHAPE_NAMES.size + 1) or (Random.nextInt(1, FACE_NAMES.size + 1) shl 4), emptyList())
-    SLOTS.forEachIndexed { slot, name -> if (Random.nextInt(8) < 3) closet.offered(name).filter { mine(slot, it) }.randomOrNull()?.let { o = o.with(slot, it) } }
+    SLOTS.forEachIndexed { slot, name -> if (name.isNotEmpty() && Random.nextInt(8) < 3) closet.offered(name).filter { mine(slot, it) }.randomOrNull()?.let { o = o.with(slot, it) } }
+    // De temps en temps, un second objet.
+    for ((name, place) in SECOND) {
+        val slot = SLOTS.indexOf(name)
+        val first = o.worn(slot)
+        if (first != 0 && Random.nextInt(10) < 3) closet.offered(name).filter { mine(slot, it) }.randomOrNull()?.takeIf { closet.pairs(name, first, it) }?.let { o = o.with(place, it) }
+    }
     return if (o.worn(BEARD) != 0 && Random.nextBoolean()) o.beard(closet.beards.random().second) else o
 }
 
-private val PAGES = listOf("couleur", "packs", "meches", "matiere", "yeux", "bouche", "lunettes", "tete", "barbe", "parure", "outil")
+private val PAGES = listOf("couleur", "packs", "meches", "matiere", "yeux", "bouche", "lunettes", "tete", "maquillage", "tatouage", "barbe", "parure", "outil")
 
 @Composable
 private fun pageName(page: String) = when (page) {
@@ -126,6 +155,8 @@ private fun pageName(page: String) = when (page) {
     "bouche" -> tr("Bouche")
     "lunettes" -> tr("Lunettes")
     "tete" -> tr("Chapeau")
+    "maquillage" -> tr("Maquillage")
+    "tatouage" -> tr("Tatouage")
     "barbe" -> tr("Barbe")
     "parure" -> tr("Parure")
     else -> tr("Outil")
@@ -157,34 +188,54 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var rarity by rememberSaveable { mutableStateOf<Int?>(null) }
     var sorting by remember { mutableStateOf(false) }
-    val owned = state.sparks.owned
+    /** Le tatouage se choisit pour le visage ou pour le dos : ma flamme se retourne alors. */
+    var behind by rememberSaveable { mutableStateOf(false) }
+    val turned = behind && page == "tatouage" && query.isBlank()
     fun mine(g: Goods) = when (g) {
         is Goods.Item -> store.purse.owns(g.family, g.n)
         is Goods.Pack -> Shop.inside(g.n).all { (f, n) -> store.purse.owns(f, n) }
     }
     val trying = goods?.takeIf { !mine(it) }
-    val shown = trying?.let { worn.trying(it, key, closet) } ?: worn
+    /** L'objet va dans la famille ouverte ; un tatouage va à l'endroit choisi. */
+    fun Outfit.put(g: Goods) = if (turned && g is Goods.Item && g.family == TATTOO) with(SECOND.getValue("tatouage"), g.n) else trying(g, key, closet)
+    /** Des ailes et des outils cacheraient les tatouages du dos. */
+    fun Outfit.bare() = if (turned) withAll(TRIM, emptyList()).withAll(TOOL, emptyList()) else this
+    val shown = (trying?.let { worn.put(it) } ?: worn).bare()
     fun wear(o: Outfit) = store.wear(o.shape, o.skin)
     fun touch(g: Goods) {
         goods = g
         store.purse.hush()
-        if (mine(g)) wear(worn.trying(g, key, closet))
+        if (mine(g)) wear(worn.put(g))
     }
     BackHandler(trying != null) { goods = null }
     // Acheté à l'instant : c'est à moi, et ça se porte.
     val before = remember { mutableStateOf<Goods?>(null) }
     androidx.compose.runtime.SideEffect {
         val was = before.value
-        if (was != null && goods == was && mine(was)) wear(worn.trying(was, key, closet))
+        if (was != null && goods == was && mine(was)) wear(worn.put(was))
         before.value = goods?.takeIf { !mine(it) }
     }
 
+    /** Ma tenue, son visage d'avant défait : ce qu'elle porte se lit alors place par place. */
+    val apart = worn.separated(key, closet)
     fun item(slot: Int, n: Int): Cell {
         val g = Goods.Item(slot, n)
-        val o = worn.trying(g, key, closet)
-        return Cell(Shop.name(g), o, if (trying != null) trying == g else worn.trying(Goods.Item(slot, worn.worn(slot)), key, closet).worn(slot) == n, g, closet.level(SLOTS[slot], n), mine(g)) { touch(g) }
+        val now = if (slot == EYES || slot == MOUTH || slot == TRIM) apart else worn
+        val on = when {
+            turned && slot == TATTOO -> now.worn(SECOND.getValue("tatouage")) == n
+            slot in PAIRED -> n in now.all(slot)
+            else -> now.worn(slot) == n
+        }
+        return Cell(Shop.name(g), worn.put(g).bare(), if (trying != null) trying == g else on, g, closet.level(SLOTS[slot], n), mine(g)) {
+            // Un objet qui se porte à deux s'enlève en le touchant encore.
+            if (on && slot in PAIRED) { goods = null; wear(now.without(slot, n)) } else touch(g)
+        }
     }
-    fun nothing(slot: Int, name: String) = Cell(name, worn.with(slot, 0), trying == null && worn.worn(slot) == 0) { goods = null; wear(worn.with(slot, 0)) }
+    fun nothing(slot: Int, name: String): Cell {
+        val place = if (turned) SECOND.getValue("tatouage") else slot
+        val o = (if (slot == TRIM) apart else worn).let { if (slot in PAIRED) it.withAll(slot, emptyList()) else it.with(place, 0) }
+        return Cell(name, o.bare(), trying == null && (if (slot in PAIRED) worn.all(slot).isEmpty() else worn.worn(place) == 0)) { goods = null; wear(o) }
+    }
     fun cells(page: String, sought: Boolean): List<Cell> = when (page) {
         "couleur" -> emptyList()
         "packs" -> Shop.packs.indices.map { i ->
@@ -217,7 +268,7 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
     @Composable
     fun stage(modifier: Modifier, size: Dp) = Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().clip(Big).background(pal.panel).padding(8.dp), Alignment.Center) {
-            FlameView(key, color, size, shape = shown.shape, skin = shown.skin)
+            FlameView(key, color, size, shape = shown.shape, skin = shown.skin, back = turned, whole = true)
             Row(Modifier.align(Alignment.TopEnd)) {
                 RoundButton(Icon.Refresh, tr("Au hasard"), { goods = null; wear(surprise(closet) { s, n -> store.purse.owns(s, n) }) })
                 RoundButton(Icon.Undo, tr("Tout enlever"), { goods = null; wear(Outfit(0, emptyList())) })
@@ -241,8 +292,10 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
                 ) { Txt(pageName(PAGES[i]), style = Type.tinyBold, color = if (on) pal.onInk else pal.text) }
             }
         }
+        // Changer de famille ramène en haut de la liste.
+        val top = remember(page, words.isEmpty()) { LazyGridState() }
         LazyVerticalGrid(
-            GridCells.Adaptive(100.dp), Modifier.fillMaxSize().padding(top = 8.dp), contentPadding = PaddingValues(bottom = 16.dp),
+            GridCells.Adaptive(100.dp), state = top, modifier = Modifier.fillMaxSize().padding(top = 8.dp), contentPadding = PaddingValues(bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             fun line(key: String, content: @Composable () -> Unit) = item(key, { GridItemSpan(maxLineSpan) }) { content() }
@@ -250,11 +303,34 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
                 "couleur" -> line("couleurs") { Colors(state) }
                 "packs" -> line("note") { Dim(tr("Une tenue entière, {} % moins chère que ses objets un par un. Ta silhouette ne change pas.", 30)) }
                 "matiere" -> line("note") { Dim(tr("Une matière remplace la couleur de ta flamme. Cette couleur reste celle de ton pseudo.")) }
+                "tatouage" -> line("note") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Dim(tr("Tu peux porter deux tatouages, un sur le visage et un dans le dos. Choisis d'abord l'endroit."))
+                        Choice(listOf(false to tr("Visage"), true to tr("Dos")), behind) { behind = it; goods = null }
+                    }
+                }
+                "parure" -> line("note") { Dim(tr("Tu peux porter deux parures si elles vont à des endroits différents : des ailes et un collier, par exemple. Celles rangées sous « À porter seules », tout en bas, n'en acceptent pas d'autre.")) }
+                "outil" -> line("note") { Dim(tr("Tu peux tenir deux outils, un dans chaque main. Ceux rangés sous « À porter seuls », tout en bas, prennent les deux mains.")) }
                 "barbe" -> line("note") { BeardColors(closet, worn) { wear(it) } }
             }
+            if (words.isEmpty() && worn.skin.size > SLOTS.size && state.server.let { it != null && it.protocol < 48 }) line("ancien") {
+                Dim(tr("Ce serveur est trop ancien : les autres n'y voient pas tes seconds objets."))
+            }
             for ((family, cells) in list) if (cells.isNotEmpty()) {
+                val slot = SLOTS.indexOf(family)
+                if (words.isEmpty() && slot in PAIRED) {
+                    // Rangés par endroit, ceux qui se portent seuls tout en bas.
+                    val spots = closet.spots(family)
+                    val by = cells.groupBy { c -> (c.goods as? Goods.Item)?.let { closet.spot(family, it.n) } ?: -1 }
+                    by[-1]?.let { bare -> items(bare.size, { "$family-rien-$it" }) { i -> Tile(state, bare[i], key, color, closet) } }
+                    for (n in (1..spots.size) + 0) by[n]?.let { here ->
+                        line("endroit-$n") { Txt(if (n > 0) td(spots[n - 1]) else if (slot == TRIM) tr("À porter seules") else tr("À porter seuls"), Modifier.padding(top = 6.dp).semantics { heading() }, Type.label, pal.strong) }
+                        items(here.size, { "$family-$n-$it" }) { i -> Tile(state, here[i], key, color, closet) }
+                    }
+                    continue
+                }
                 if (words.isNotEmpty()) line("titre-$family") { Txt(pageName(family), Modifier.padding(top = 6.dp).semantics { heading() }, Type.label, pal.strong) }
-                items(cells.size, { "$family-$it" }) { i -> Tile(state, cells[i], key, color, closet) }
+                items(cells.size, { "$family-$it" }) { i -> Tile(state, cells[i], key, color, closet, turned) }
             }
             if (page != "couleur" || words.isNotEmpty()) if (list.all { it.second.isEmpty() }) line("rien") { Dim(tr("Aucun objet trouvé. Essaie un autre mot ou une autre rareté."), Modifier.padding(8.dp)) }
         }
@@ -289,12 +365,12 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
 }
 
 @Composable
-private fun Tile(state: State, c: Cell, key: String, color: Int, closet: Wardrobe) = Box(
+private fun Tile(state: State, c: Cell, key: String, color: Int, closet: Wardrobe, back: Boolean = false) = Box(
     Modifier.clip(Round).background(if (c.on) pal.hover else pal.panel).then(if (c.on) Modifier.border(2.dp, pal.on, Round) else Modifier)
         .selectable(c.on, role = Role.RadioButton, onClick = c.pick),
 ) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        FlameView(key, color, 78.dp, shape = c.outfit.shape, skin = c.outfit.skin)
+        FlameView(key, color, 78.dp, shape = c.outfit.shape, skin = c.outfit.skin, back = back, whole = true)
         Txt(c.name, Modifier.padding(top = 7.dp), Type.tinyBold, if (c.on) pal.strong else pal.text, lines = 2, align = TextAlign.Center)
         if (c.goods is Goods.Pack) Box(Modifier.padding(top = 3.dp).heightIn(min = 22.dp), Alignment.Center) { if (c.owned) Dim(tr("À toi"), style = Type.tiny) else Price(c.goods, state, Modifier) }
         c.level?.let { closet.rarities.getOrNull(it) }?.let { (name, ink) -> Txt(td(name), style = Type.tiny, color = readable(ink, pal.light), lines = 1) }

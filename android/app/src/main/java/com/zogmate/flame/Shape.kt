@@ -37,7 +37,22 @@ internal fun blend(a: Int, b: Int, k: Double): Int {
     }
 }
 
-val SLOTS = listOf("yeux", "bouche", "lunettes", "tete", "parure", "outil", "meches", "matiere", "barbe", "coupe")
+/** Les familles, dans l'ordre où elles voyagent. Trois places sans objet portent la couleur de la barbe. */
+val SLOTS = listOf(
+    "yeux", "bouche", "lunettes", "tete", "parure", "outil", "meches", "matiere", "barbe", "coupe", "", "", "", "tatouage", "maquillage",
+)
+const val BEARD_COLOR = 10
+
+/** Après les familles, une seconde place : une autre parure, l'outil de l'autre main, le tatouage du dos. */
+val SECOND = mapOf("parure" to 15, "outil" to 16, "tatouage" to 17)
+private val SECOND_NAMES = mapOf("parure" to "parure2", "outil" to "outil2", "tatouage" to "dos")
+
+/** La famille des objets d'une place, ou -1 si aucun objet ne s'y met. */
+fun familyAt(place: Int): Int =
+    if (place in SLOTS.indices) place.takeIf { SLOTS[it].isNotEmpty() } ?: -1 else SECOND.entries.find { it.value == place }?.let { SLOTS.indexOf(it.key) } ?: -1
+
+/** Une tenue telle qu'un serveur d'avant le protocole 48 l'accepte. */
+fun olderSkin(skin: List<Int>) = skin.take(SLOTS.size).dropLastWhile { it == 0 }
 
 /** Mèches `[x, y du bout, angle, demi-ouverture, rayon]`, creux entre elles, largeur. */
 private class Hair(val wide: Double, val locks: List<DoubleArray>, val dips: List<P>)
@@ -118,10 +133,14 @@ fun flameForm(key: String, choice: Int, skin: List<Int>, closet: Wardrobe?): For
     var dips = hair.dips.map { P(around(it.x, 6.0), around(it.y, 10.0)) }
     val face = if (wanted in 1..FACES.size) wanted else GIVEN[floor(next() * GIVEN.size).toInt() % GIVEN.size]
 
-    val worn = if (closet == null) emptyMap() else SLOTS.mapIndexed { i, slot ->
+    val worn = if (closet == null) mutableMapOf() else SLOTS.mapIndexed { i, slot ->
         slot to (skin.getOrNull(i)?.takeIf { it in 1..slotSize(slot, closet) } ?: 0)
-    }.toMap()
+    }.toMap().toMutableMap()
     if (closet != null) {
+        for ((slot, place) in SECOND) {
+            val n = skin.getOrNull(place) ?: 0
+            worn[SECOND_NAMES.getValue(slot)] = if (n in 1..slotSize(slot, closet) && closet.pairs(slot, worn[slot] ?: 0, n)) n else 0
+        }
         closet.cutting(worn["coupe"] ?: 0)?.let { wide = it.wide; locks = it.locks; dips = it.dips }
         withLocks(locks, dips, worn["meches"] ?: 0).let { locks = it.first; dips = it.second }
         if ((worn["tete"] ?: 0) in closet.covering) {
@@ -130,7 +149,7 @@ fun flameForm(key: String, choice: Int, skin: List<Int>, closet: Wardrobe?): For
             dips = dips.map { P(it.x, max(it.y, skull(it.x) + 8)) }
         }
     }
-    val own = (0..2).map { skin.getOrNull(SLOTS.size + it)?.coerceIn(0, 255) ?: 0 }
+    val own = (0..2).map { skin.getOrNull(BEARD_COLOR + it)?.coerceIn(0, 255) ?: 0 }
     val beard = if (own.any { it > 0 }) (own[0] shl 16) or (own[1] shl 8) or own[2] else null
     return Form(wide, mirror, phase, locks, dips, face, worn, beard, closet)
 }

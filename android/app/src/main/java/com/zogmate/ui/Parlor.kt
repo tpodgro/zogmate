@@ -1,5 +1,14 @@
 package com.zogmate.ui
 
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import kotlinx.coroutines.delay
+import com.zogmate.game.warning
+import com.zogmate.game.pokerTurn
+import com.zogmate.game.owed
+import com.zogmate.game.offers
+import com.zogmate.game.Wish
 import android.graphics.Bitmap
 import android.graphics.Canvas as Board
 import android.graphics.LinearGradient
@@ -431,7 +440,7 @@ private class Parlor3(val brush: Brush) {
         if (self != null) mine(c, w, h, view, foot, self, p, t, v, mx, my, mw, high, cards, chips, calm) { flame(self) }
     }
 
-    private fun outText(p: Play, i: Int) = if (p.coming(i) > 0) tr("Prochain coup") else if (p.cash) tr("Sans jetons") else tr("Éliminé")
+    private fun outText(p: Play, i: Int) = if (p.coming(i) > 0) tr("Prochain coup") else if (!p.cash && p.felt?.entries?.getOrNull(i) == 0) tr("Arrive") else if (p.cash) tr("Sans jetons") else tr("Éliminé")
 
     /** Son nom et ses jetons ; rend de quoi écrire, par-dessus, ce qu'il vient de faire. */
     private fun plate(c: Board, w: Double, one: Chair, p: Play, t: Table, v: PokerView, tall: Boolean): () -> Unit {
@@ -516,6 +525,7 @@ fun Parlor(state: State, p: Play, t: Table, v: PokerView) {
     val spots = LocalSpots.current
     val me = t.me?.takeIf { it in v.hands.indices }
     var aim by remember { mutableStateOf<Int?>(null) }
+    val enters = t.me == null && !p.far && p.felt?.rebuy == "Open"
     val throws = p.mayThrow(state.server!!) && state.server.may(Right.REACT)
     BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xff241216))) {
         val tall = maxWidth < maxHeight * 1.25f
@@ -523,7 +533,7 @@ fun Parlor(state: State, p: Play, t: Table, v: PokerView) {
         val hall = remember(tall) { Hall(plan.getValue(if (tall) "haut" else "large").jsonObject) }
         val ground = gameImage(name)
         val light = gameImage("$name-feu")
-        val foot = if (me == null) 10.0 else if (maxWidth < 780.dp) 132.0 else 84.0
+        val foot = if (enters) 84.0 else if (me == null) 10.0 else if (maxWidth < 780.dp) 158.0 else 84.0
         val said = listOf(listOf(Kind.Poker.title), me?.let { v.hands[it].cards }.orEmpty().map(::cardName), v.board.map(::cardName), listOf("${tr("Pot")} ${amount(v.pot)}")).filter { it.isNotEmpty() }.joinToString(". ") { it.joinToString(", ") }
         Canvas(
             Modifier.fillMaxSize().semantics { contentDescription = said }.pointerInput(throws, t.seats.size) {
@@ -531,6 +541,7 @@ fun Parlor(state: State, p: Play, t: Table, v: PokerView) {
             },
         ) { inDp { c, w, h -> painter.paint(this, c, w, h, state, p, t, v, hall, tall, clock.value, calm, levels.value, ground, light, cards, chips, foot, spots) } }
         if (me != null) Moves(state, p, t, v, me, maxWidth < 780.dp)
+        else if (enters) Box(Modifier.align(Alignment.BottomCenter).padding(14.dp)) { Enter(state, t) }
     }
     aim?.let { ReactSheet(state, p, t, it) { aim = null } }
 }
@@ -544,18 +555,30 @@ private fun BoxScope.Moves(state: State, p: Play, t: Table, v: PokerView, me: In
     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
         @Composable
         fun note(text: String) = Txt(text, Modifier.padding(bottom = 14.dp), Type.label, Color.White, align = TextAlign.Center)
+        Countdown(p, t)
         when {
             felt?.mayShow == true -> Button(tr("Montrer ma main"), { games.act("Show") }, main = true)
             felt?.leaving == true -> note(tr("Tu quittes la table à la fin du coup."))
             h.status == Status.Out -> when {
                 p.coming(me) > 0 -> note(tr("Tu joues au prochain coup."))
+                felt?.rebuy == "Asked" -> note(tr("On dépose ta mise…"))
                 p.cash || (felt?.rebuy == "Open" && t.stake > 0) -> BuyIn(state, p, t)
                 felt?.rebuy == "Open" -> Button(tr("Se recaver"), { games.act("Rebuy") }, main = true)
                 else -> note(tr("Tu es éliminé. Tu peux regarder la suite."))
             }
             felt?.lastCall == true -> note(tr("On attend une dernière recave avant de finir."))
             h.away -> Button(tr("Je suis de retour"), { play("Check") }, main = true)
+            v.turn != me && v.offers(me).isNotEmpty() -> Premoves(p, v, me, narrow)
             v.turn != me -> if (v.turn != null) note(tr("C'est à {} de jouer", t.name(v.turn))) else if (h.status == Status.Folded) note(tr("Tu t'es couché."))
+            p.confirm -> {
+                note(tr("Parole est gratuite : te coucher quand même ?"))
+                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                    val each = if (narrow) Modifier.weight(1f) else Modifier
+                    Act(tr("Me coucher"), each) { play("Fold") }
+                    Act(tr("Parole"), each, true) { play("Check") }
+                    Act(tr("Autre choix"), each) { games.reconsider() }
+                }
+            }
             else -> {
                 val (least, most) = v.raise
                 var to by remember(v.number, v.board.size, v.call, least) { mutableLongStateOf(least) }
@@ -570,6 +593,54 @@ private fun BoxScope.Moves(state: State, p: Play, t: Table, v: PokerView, me: In
                         if (!narrow) Box(Modifier.widthIn(max = 420.dp)) { Raise(v, h, least, most, to) { to = it } }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Les secondes qui me restent, quand elles se comptent. */
+@Composable
+private fun Countdown(p: Play, t: Table) {
+    if (!t.pokerTurn || p.paused) return
+    var left by remember { mutableLongStateOf(p.left()) }
+    LaunchedEffect(p.at) {
+        while (true) {
+            left = p.left()
+            delay(100)
+        }
+    }
+    if (left !in 1..t.warning) return
+    Txt(
+        tr("Plus que {} s", (left + 999) / 1000), Modifier.clip(Pill).background(Color(GOLD)).padding(horizontal = 16.dp, vertical = 7.dp).semantics { liveRegion = LiveRegionMode.Assertive },
+        Type.label, Color(DARK),
+    )
+}
+
+/** Mon coup choisi pendant que les autres jouent : il part tout seul à mon tour, s'il vaut encore. */
+@Composable
+private fun Premoves(p: Play, v: PokerView, me: Int, narrow: Boolean) {
+    val games = LocalStore.current.games
+    val owed = v.owed(me)
+    Txt(tr("Choisis ton coup d'avance"), style = Type.tinyBold, color = Color(0xd9ffffff))
+    val offers = v.offers(me)
+    for (row in if (narrow) offers.chunked(2) else listOf(offers)) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+        for (wish in row) {
+            val on = p.premove?.wish == wish
+            Row(
+                (if (narrow) Modifier.weight(1f) else Modifier).clip(Pill).background(if (on) Color(GOLD) else Color(0xe63a2226)).selectable(on, role = Role.Checkbox) { games.premove(wish) }
+                    .heightIn(min = 44.dp).padding(horizontal = 14.dp),
+                Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+            ) {
+                val ink = if (on) Color(DARK) else Color.White
+                if (on) Glyph(Icon.Check, size = 18.dp, tint = ink)
+                Txt(
+                    when (wish) {
+                        Wish.Fold -> tr("Se coucher")
+                        Wish.Follow -> if (owed == 0L) tr("Parole") else if (owed >= v.hands[me].chips) tr("Tapis") else tr("Suivre {}", amount(owed))
+                        Wish.Any -> tr("Suivre toute mise")
+                        Wish.Raise -> if (owed == 0L && v.hands[me].bet == 0L) tr("Mise min") else tr("Relance min")
+                    }, style = Type.tinyBold, color = ink, lines = 1,
+                )
             }
         }
     }

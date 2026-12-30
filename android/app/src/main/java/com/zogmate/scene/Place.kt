@@ -33,7 +33,7 @@ import kotlin.math.min
 /** Les lieux du lobby, dans l'ordre du protocole (numérotés à partir de 1). */
 enum class Place(val file: String) {
     Salon("salon"), Toit("toit"), Plage("plage"), Chalet("chalet"), Crete("crete"), Arcade("arcade"),
-    Desert("desert"), Jardin("jardin"), Cabane("cabane"), Orbite("orbite");
+    Desert("desert"), Jardin("jardin"), Cabane("cabane"), Orbite("orbite"), Ocean("ocean");
 
     val title get() = when (this) {
         Salon -> tr("Salon")
@@ -46,6 +46,7 @@ enum class Place(val file: String) {
         Jardin -> tr("Jardin")
         Cabane -> tr("Cabane")
         Orbite -> tr("Orbite")
+        Ocean -> tr("Sous l'océan")
     }
 }
 
@@ -66,6 +67,8 @@ class Plan(private val o: Map<String, JsonElement>) {
     val air = o["air"]?.jsonPrimitive?.contentOrNull ?: ""
     val space = o["espace"]?.jsonPrimitive?.booleanOrNull == true
     val far = line("loin")
+    /** Sous l'eau : ce qui nage derrière le dôme. */
+    val sea = o["mer"]?.jsonObject?.let(::Sea)
     private val bench = line("pied") ?: doubleArrayOf(0.5, 0.5)
 
     /** Hauteur du banc à cet endroit du cadre. */
@@ -112,12 +115,14 @@ private fun Server.naturalPlace(id: Long): Int {
 
 /** Le lieu d'un canal : le mien, sauf s'il est imposé, puis celui du canal. */
 fun Server.placeOf(id: Long, own: Int): Place {
-    val n = if (own in 1..Place.entries.size && id !in lockedPlaces.orEmpty()) own else places?.get(id) ?: naturalPlace(id)
-    return Place.entries.getOrElse(n - 1) { Place.Salon }
+    val known = 1..Place.entries.size
+    // Un serveur plus récent peut avoir des lieux que cette version ne connaît pas.
+    val n = if (own in known && id !in lockedPlaces.orEmpty()) own else places?.get(id)?.takeIf { it in known } ?: naturalPlace(id)
+    return Place.entries[n - 1]
 }
 
 /** Un décor composé pour une heure et des sièges occupés. `tones` : la lumière à chaque siège. */
-class Ground(val image: Bitmap, val far: Bitmap?, val fire: Bitmap?, val front: Bitmap?, val tones: List<DoubleArray>)
+class Ground(val image: Bitmap, val far: Bitmap?, val fire: Bitmap?, val front: Bitmap?, val tones: List<DoubleArray>, val shoal: Shoal? = null)
 
 /** Où est ce qui passe devant l'écran, en parts du décor. */
 val FRONT = doubleArrayOf(0.1, 0.28, 0.8, 0.36)
@@ -201,7 +206,8 @@ class Decor(private val context: Context) {
         }
         cover.recycle()
         val far = if (plan.far != null) layer(place, light, "loin", min(1400, w)) else null
-        return Ground(made, far, layer(place, light, "feu", min(960, w)), front(place, made), tones(made, plan, ::x, ::y))
+        val shoal = plan.sea?.let { sea -> read("${place.file}-betes", (sea.width / if (w > 1400) 1 else 2).toInt())?.let { shoal(sea, it, light) } }
+        return Ground(made, far, layer(place, light, "feu", min(960, w)), front(place, made), tones(made, plan, ::x, ::y), shoal)
     }
 
     /** Le banc, les coussins et les plantes, détourés dans le décor : ils repassent devant l'écran. */

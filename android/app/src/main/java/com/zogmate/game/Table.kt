@@ -218,6 +218,9 @@ data class Play(
     val hands: List<PlayedHand> = emptyList(),
     val cheers: Map<String, Cheer> = emptyMap(),
     val tosses: List<Toss> = emptyList(),
+    /** Mon coup de poker choisi d'avance. `confirm` : je voulais me coucher, mais parole est gratuite. */
+    val premove: Premove? = null,
+    val confirm: Boolean = false,
 ) {
     val cash get() = (felt?.house?.cash ?: 0) > 0
     val paused get() = recess?.paused != null

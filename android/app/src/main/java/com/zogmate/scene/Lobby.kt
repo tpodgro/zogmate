@@ -267,6 +267,7 @@ class Lobby {
     // --- Peinture -----------------------------------------------------------------------------
 
     private val paint = Painter()
+    private val water = SeaPainter(paint)
     private val place = RectF()
     private val flat = Paint(Paint.FILTER_BITMAP_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -303,12 +304,23 @@ class Lobby {
         if (fade >= 1) before = null
         old?.let { drawFar(c, v, it, plan, 1.0) }
         drawFar(c, v, g, plan, fade)
-        drawSky(c, v, plan, night, t)
+        val sea = plan.sea
+        if (sea == null) drawSky(c, v, plan, night, t) else plan.far?.let { f ->
+            val x0 = v.x(f[0], PAN_FAR).toDouble()
+            val y0 = v.y(f[1], PAN_FAR).toDouble()
+            g.shoal?.let { water.sea(c, sea, it, x0, y0, v.x(f[2], PAN_FAR) - x0, v.y(f[3], PAN_FAR) - y0, t, fade) }
+        }
         val flicker = 0.9 + 0.06 * sin(t * 9.1) * sin(t * 3.3) + 0.05 * sin(t * 5.7 + 1)
         val force = min(1.0, (0.25 + 1.1 * fire) * flicker)
         old?.let { drawGround(c, v, it, plan, 1.0, force) }
         drawGround(c, v, g, plan, fade, force)
         drawSmallLights(c, v, plan, night, t)
+        // Le dôme laisse entrer un peu de la lumière de l'eau.
+        g.shoal?.let {
+            val x0 = v.x(0.0).toDouble()
+            val y0 = v.y(-0.05).toDouble()
+            water.rays(c, it, x0, y0, v.x(1.0) - x0, v.y(0.95) - y0, 4, 0.45 * fade, t)
+        }
         val screen = sharer?.let { drawStand(c, v, plan, place, g, night, dp, it) }
         // La lumière que les voix jettent autour d'elles.
         for (p in people.values) {
@@ -608,7 +620,7 @@ class Lobby {
         val PUFFS = listOf(Triple(0.0, 0.0, 1.0), Triple(0.028, 0.012, 0.8), Triple(-0.03, 0.014, 0.7))
         val FRAMES = listOf(
             0x7a5238 to 0, 0x343842 to 0, 0xc99a5a to 0, 0x91603a to 0, 0x74502f to 0, 0x241a3d to 0xff4fa3,
-            0xb06a40 to 0, 0xb23a2c to 0, 0x805c38 to 0, 0xcdd6e2 to 0x6fe3ff,
+            0xb06a40 to 0, 0xb23a2c to 0, 0x805c38 to 0, 0xcdd6e2 to 0x6fe3ff, 0xb98a44 to 0x6fe8dc,
         )
     }
 }

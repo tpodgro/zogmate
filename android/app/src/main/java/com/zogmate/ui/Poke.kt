@@ -141,7 +141,7 @@ fun PokeSheet(state: State, s: Server, p: Person, close: () -> Unit) {
                     val on = i == style
                     val cost = Shop.cost(Goods.Item(family, i), state.sparks.owned)
                     Row(
-                        Modifier.clip(Pill).background(if (on) pal.on else pal.raised).selectable(on, role = Role.RadioButton) { style = i; start = SystemClock.uptimeMillis(); store.purse.hush() }
+                        Modifier.clip(Pill).background(if (on) pal.on else pal.raised).selectable(on, role = Role.RadioButton) { style = i; start = SystemClock.uptimeMillis(); store.purse.hush(); store.tellCore("play") { put("style", i); put("preview", true) } }
                             .heightIn(min = 44.dp).padding(horizontal = 14.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
                     ) {
                         Txt(td(Shop.pokes[i].first), style = Type.small, color = if (on) pal.onInk else pal.strong)

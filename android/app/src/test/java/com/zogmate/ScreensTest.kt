@@ -309,6 +309,58 @@ class ScreensTest {
         picture("46-podium")
     }
 
+    /** Un coup choisi d'avance, les dernières secondes, et un tournoi qu'on rejoint en cours de route. */
+    @Test
+    fun premoves() {
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
+        rule.runOnIdle { store.party() }
+        registry("\"open\"", wallet(5000))
+        says("""{"Games":[]}""")
+        fun felt(t: String, entries: String, rebuy: String) =
+            """{"Poker":[${t.removePrefix("{\"Table\":").dropLast(1)},{"house":{"rebuy":2,"cash":0},"level":1,"entries":$entries,"rebuy":"$rebuy","last_call":false,"may_show":false,"coming":[0,0,0],"leaving":false,"brought":0,"hand":0,"nets":[]}]}"""
+        fun hand(cards: String, bet: Int, last: String = "null", status: String = "Playing") =
+            """{"chips":1480,"bet":$bet,"status":"$status","cards":$cards,"last":$last,"won":0,"rank":null,"away":false}"""
+        fun view(turn: Int, bet: Int, call: Int, mine: String = hand("[48,45]", 0)) =
+            """{"Poker":{"number":3,"button":1,"blinds":[10,20],"raise_in":95000,"board":[50,20,31],"pot":60,"hands":[$mine,${hand("[255,255]", 0, "\"Check\"")},${hand("[255,255]", bet)}],"turn":$turn,"call":$call,"raise":${if (turn == 0) "[${bet * 2 + 20},1480]" else "[0,0]"},"over":false,"best":[]}}"""
+        fun seen(stage: String, stake: Int = 0, left: Long = 25_000, change: (String) -> String = { it }, entries: String = "[1,1,1]", rebuy: String = "No") =
+            says(felt(change(table("Poker", """{"stake":$stake,"seconds":30,"level":4}""", stage, 3, left, 30_000)), entries, rebuy))
+        fun moves() = engine.sent("Game").map { it.toString() }.filter { "Play" in it }
+        seen(view(2, 0, 0))
+        images()
+        tap("Suivre toute mise")
+        settle()
+        picture("145-coup-avance")
+        // L'autre mise : mon choix part tout seul.
+        seen(view(0, 100, 100))
+        settle()
+        org.junit.Assert.assertEquals(listOf("{\"Play\":\"Call\"}"), moves())
+        // Se coucher alors que parole est gratuite : à confirmer.
+        seen(view(2, 0, 0).replace("\"number\":3", "\"number\":4"))
+        settle()
+        tap("Se coucher")
+        seen(view(0, 0, 0).replace("\"number\":3", "\"number\":4"), left = 7_500)
+        images()
+        picture("146-coup-confirme")
+        org.junit.Assert.assertEquals(1, moves().size)
+        tap("Autre choix")
+        settle()
+        rule.onNodeWithText("Miser").assertExists()
+        // Un tournoi en cours, que je regarde.
+        val watching: (String) -> String = { it.replace("\"me\":0", "\"me\":null").replace("\"id\":\"poker\"", "\"id\":\"autre\"").replace(FakeEngine.ME + "\",\"name", id(5) + "\",\"name") }
+        seen(view(2, 0, 0, hand("[255,255]", 0)), 50, change = watching, rebuy = "Open")
+        images()
+        rule.runOnIdle { store.games.show(true) }
+        images()
+        picture("147-rejoindre")
+        tap("Rejoindre : 50 Sparks")
+        settle()
+        org.junit.Assert.assertTrue(engine.sent("Game").any { it.toString() == "\"Join\"" })
+        // Assis : ma place attend ma mise, qui part toute seule.
+        seen(view(2, 0, 0, hand("[]", 0, status = "Out")), 50, change = { it.replace("\"id\":\"poker\"", "\"id\":\"autre\"") }, entries = "[0,1,1]", rebuy = "Asked")
+        settle()
+        org.junit.Assert.assertEquals(1, asked("\"stake\":{\"table\":\"autre\",\"amount\":50}"))
+    }
+
     @Test
     fun poker() {
         show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
@@ -602,7 +654,7 @@ class ScreensTest {
         return """{"balance":$balance,"sponsor_code":"K7QF2M","sponsored":false,"together":0,"firsts":["flame","server","friend"],"more_firsts":["call"],"days":12,"tier":"vip","today":35,"week":2,
         "daily":{"day":${now / 86400},"voice":[true,600],"blocks":2,"share":[false,240],"game":[false,0],"crowd":[false,0],"quests":[["poke",true],["trio",false],["win",false]],"week":false},
         "gains":[],"received":[$received],"presents":[],"sending":{"from":0,"left":300,"limit":[500,2000],"gifts":true},"play":{"limit":200,"left":150,"next":null},"stake":null,
-        "feedbacks":[{"n":1,"at":1766990000,"excerpt":"Ajouter un thème vert","status":"accepted","gains":[[1766990000,50]]}],
+        "pictures":true,"feedbacks":[{"n":1,"at":1766990000,"excerpt":"Ajouter un thème vert","status":"accepted","gains":[[1766990000,50]]}],
         "season":{"n":4,"ends":${now + 40 * 86400},"stars":37,"weekly":[["days",2,3,false],["blocks",5,8,false],["challenges",6,6,true]],
         "rewards":[{"stars":15,"amount":50,"got":true},{"stars":30,"item":[33,3],"got":true},{"stars":45,"item":[3,37],"got":false},{"stars":60,"amount":100,"got":false},{"stars":75,"item":[7,23],"got":false}]}$more}"""
     }
@@ -692,6 +744,42 @@ class ScreensTest {
         reveal(0, "Packs")
         images()
         picture("99-packs")
+    }
+
+    /** Tatouages, maquillage, costumes et deux objets à la fois. */
+    @Test
+    fun dressing() {
+        // Un costume et des ailes, une épée et un bouclier, un tatouage de chaque côté, un maquillage, une matière Rubis.
+        val closet = com.zogmate.flame.Closet
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true,"shape":18,"skin":[0,0,0,0,68,9,0,0,0,0,0,0,0,24,14,29,26,29]}""")
+        rule.runOnIdle { store.party() }
+        settle()
+        registry("\"open\"", wallet(9000))
+        registry("\"open\"", wallet(9000), "[[4,68],[4,29],[5,9],[5,26],[13,24],[13,29],[14,14]]", "2")
+        tap("Toi")
+        settle()
+        rule.onNodeWithText("Ta flamme").performScrollTo().performClick()
+        settle()
+        images()
+        fun page(name: String) {
+            rule.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction())[0].performScrollToNode(androidx.compose.ui.test.hasText(name))
+            tap(name)
+            settle()
+        }
+        page("Parure")
+        picture("140-atelier-parures")
+        page("Outil")
+        picture("141-atelier-outils")
+        page("Maquillage")
+        picture("142-atelier-maquillage")
+        page("Tatouage")
+        picture("143-atelier-tatouage")
+        tap("Dos")
+        settle()
+        picture("144-atelier-dos")
+        val w = closet.wardrobe!!
+        org.junit.Assert.assertTrue(w.pairs("outil", 9, 26))
+        org.junit.Assert.assertFalse(w.pairs("parure", 14, 13))
     }
 
     @Test

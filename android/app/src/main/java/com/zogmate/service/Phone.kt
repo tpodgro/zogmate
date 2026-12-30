@@ -239,6 +239,16 @@ class Phone(private val app: App) : Shell {
         post(idOf(key), note.build())
     }
 
+    override fun buzz() {
+        if (!Local.prefs.value.vibrate) return
+        val motor = app.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator ?: return
+        val beat = longArrayOf(0, 120, 80, 120)
+        runCatching {
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT >= 26) motor.vibrate(android.os.VibrationEffect.createWaveform(beat, -1)) else motor.vibrate(beat, -1)
+        }
+    }
+
     override fun read(chat: String) = notes.cancel(idOf(chat))
     override fun quiet(about: String) = notes.cancel(idOf(about))
 }

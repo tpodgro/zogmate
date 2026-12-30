@@ -62,6 +62,8 @@ class Wardrobe(text: String) {
 
     fun layers(slot: String, n: Int): List<Layer> = synchronized(cut) {
         cut.getOrPut("$slot$n") {
+            // Sans points à elle, une couche suit le chemin de la précédente.
+            var path = emptyList<P>()
             list(slot)[n - 1].jsonArray.last().jsonArray.map { e ->
                 val l = e.jsonArray
                 Layer(
@@ -69,7 +71,7 @@ class Wardrobe(text: String) {
                     color = l[1].jsonPrimitive.content,
                     alpha = l[2].jsonPrimitive.double,
                     width = l[3].jsonPrimitive.double,
-                    points = polyline(l[4].numbers()),
+                    points = l[4].numbers().let { if (it.isNotEmpty()) path = polyline(it); path },
                     life = (l.getOrNull(5) as? JsonArray)?.numbers(),
                 )
             }
@@ -111,6 +113,23 @@ class Wardrobe(text: String) {
     fun picture(tool: Int): Picture {
         val i = list("images")[tool - 1].jsonArray
         return Picture(i[0].jsonPrimitive.content, i[1].numbers(), i[3].numbers())
+    }
+
+    private fun JsonElement?.of(slot: String) = ((this as? JsonObject)?.get(slot) as? JsonArray).orEmpty()
+
+    /** Les endroits où vont les objets d'une famille qui se porte à deux. */
+    fun spots(slot: String): List<String> = all["endroits"].of(slot).map { it.jsonPrimitive.content }
+
+    /** L'endroit où va un objet, à partir de 1 ; zéro s'il se porte seul. */
+    fun spot(slot: String, n: Int): Int = all["paires"].of(slot).getOrNull(n - 1)?.jsonPrimitive?.int ?: 0
+
+    /** Ces deux objets d'une même famille se portent-ils ensemble ? */
+    fun pairs(slot: String, a: Int, b: Int): Boolean {
+        if (slot == "tatouage" || a == 0 || b == 0) return true
+        val p = spot(slot, a)
+        val q = spot(slot, b)
+        // Un outil dans chaque main, mais une seule parure par endroit.
+        return a != b && p > 0 && q > 0 && (slot == "outil" || p != q)
     }
 
     companion object {

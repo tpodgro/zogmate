@@ -69,6 +69,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.zogmate.app.Local
 import com.zogmate.app.State
 import com.zogmate.app.Voices
 import com.zogmate.app.safeName
@@ -201,6 +202,7 @@ private fun KeepSheet(s: Server, dm: Dm, close: () -> Unit) {
                 k.mine == 0 && k.theirs == 0 -> tr("Pour l'instant, rien n'est gardé.")
                 k.mine == 0 -> tr("{} propose {}.", dm.name, days(k.theirs))
                 k.theirs == 0 -> tr("En attente de l'accord de {}.", dm.name)
+                k.theirs > k.mine -> tr("Sauvegardés {}. {} propose {}", days(k.mine), dm.name, days(k.theirs))
                 else -> tr("Vos messages sont gardés {}.", days(k.days))
             },
         )
@@ -377,7 +379,7 @@ private fun Attachment(state: State, f: FileInfo, open: (FileInfo) -> Unit) {
     val store = LocalStore.current
     val hands = LocalHands.current
     val moving = state.transfers.find { it.id == f.id && !it.upload }
-    if (f.isImage && (state.account.showImages || f.size < 300_000)) {
+    if (f.isImage && !Local.prefs.value.thrift && (state.account.showImages || f.size < 300_000)) {
         val here = arrived(f)
         Box(
             Modifier.padding(vertical = 4.dp).widthIn(max = 340.dp).heightIn(min = 80.dp, max = 320.dp).clip(Round).background(pal.raised).clickable { open(f) },

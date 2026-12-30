@@ -63,6 +63,9 @@ data class Account(
     @SerialName("sound_messages") val soundMessages: Boolean = true,
     @SerialName("sound_voice") val soundVoice: Boolean = false,
     @SerialName("sound_speaker") val soundSpeaker: String = "",
+    /** L'ensemble de sons choisi, et ceux qui viennent d'un autre, son par son. */
+    @SerialName("sound_set") val soundSet: String = "",
+    @SerialName("sound_choices") val soundChoices: Map<String, String> = emptyMap(),
     @SerialName("quiet_deaf") val quietDeaf: Boolean = true,
     @SerialName("alert_choices") val alertChoices: Map<String, Boolean> = emptyMap(),
     @SerialName("accept_pokes") val acceptPokes: Boolean = true,

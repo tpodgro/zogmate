@@ -661,7 +661,7 @@ private fun Setup(state: State, p: Play, t: Table) {
                     if (p.felt != null && t.seats.none { it.paid }) {
                         val now = p.felt.house.rebuy
                         Pills(
-                            tr("Recave"), if (now > 0) tr("Éliminé, on peut remettre sa mise pendant les {} premières minutes environ", now * level) else tr("Éliminé, on ne revient pas."),
+                            tr("Recave"), if (now > 0) tr("On peut remettre sa mise, ou rejoindre la partie, pendant les {} premières minutes environ", now * level) else tr("Éliminé, on ne revient pas."),
                             listOf(0 to tr("Non")) + listOf(2, 4, 6).map { it to tr("{} niveaux", it) }, now,
                         ) { games.act("House", buildJsonObject { put("rebuy", it); put("cash", p.felt.house.cash) }) }
                     }

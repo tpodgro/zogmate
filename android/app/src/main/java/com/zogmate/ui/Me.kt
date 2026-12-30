@@ -3,6 +3,12 @@ package com.zogmate.ui
 import kotlinx.serialization.json.buildJsonObject
 import com.zogmate.model.voicing
 import com.zogmate.model.noticesBy
+import com.zogmate.model.soundSet
+import com.zogmate.model.commonSet
+import com.zogmate.model.soundSetName
+import com.zogmate.model.SOUND_SETS
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.lazy.items
 import com.zogmate.model.notices
 import com.zogmate.model.notice
 import com.zogmate.model.eased
@@ -23,6 +29,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -284,6 +291,8 @@ private fun AlertSettings(state: State) {
     val prefs by Local.prefs.collectAsState()
     var choosing by remember { mutableStateOf(false) }
     var each by remember { mutableStateOf(false) }
+    var styling by remember { mutableStateOf(false) }
+    if (styling) SoundSetSheet(state) { styling = false }
     if (each) NoticesSheet(state) { each = false }
     if (choosing) VoicesSheet(state) { choosing = false }
     Section(tr("Notifications")) {
@@ -296,6 +305,7 @@ private fun AlertSettings(state: State) {
         }
         Toggle(tr("Montrer le texte des messages"), prefs.preview, tr("Sinon, la notification dit seulement qu'il y en a un."), Icon.Eye) { on -> Local.set { it.copy(preview = on) } }
         Toggle(tr("Vibrer"), prefs.vibrate) { on -> Local.set { it.copy(vibrate = on) } }
+        Toggle(tr("Me rappeler au poker"), prefs.pokerCall, tr("Quand il me reste dix secondes, le téléphone vibre et la table revient.")) { on -> Local.set { it.copy(pokerCall = on) } }
     }
     Section(tr("Sons")) {
         Toggle(tr("Jouer les sons"), a.sounds, tr("Arrivées, messages, micro coupé…"), Icon.Music) { store.patch { put("sounds", it) } }
@@ -306,6 +316,7 @@ private fun AlertSettings(state: State) {
             Dim(tr("Annoncer par"), Modifier.padding(start = 12.dp, top = 8.dp, bottom = 6.dp), Type.tinyBold)
             Choice(listOf(BY_SOUND to tr("Un son"), BY_VOICE to tr("Une voix")), way ?: "", Modifier.padding(horizontal = 6.dp)) { w -> store.patch { put("notices", json.encodeToJsonElement(a.noticesBy(w))) } }
             Dim(if (way == null) tr("Un peu des deux, comme tu l'as choisi.") else tr("Ce que tu as coupé le reste."), Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+            Item(tr("Style des sons"), sub = a.commonSet()?.let(::soundSetName) ?: tr("Mélangé"), icon = Icon.Music, onClick = { styling = true }, after = { Glyph(Icon.Next) })
             Item(tr("Choisir son par son"), sub = tr("Une voix, un son ou rien, pour chaque nouvelle"), icon = Icon.Tune, onClick = { each = true }, after = { Glyph(Icon.Next) })
         }
         if (a.sounds && BY_VOICE in a.allNotices().values) Item(tr("La voix des annonces"), sub = voiceChosen(state), icon = Icon.Whisper, onClick = { choosing = true })
@@ -339,6 +350,22 @@ private fun AlertSettings(state: State) {
     }
 }
 
+/** Les ensembles de sons : on en touche un, il se choisit et s'entend. */
+@Composable
+private fun SoundSetSheet(state: State, close: () -> Unit) {
+    val store = LocalStore.current
+    val now = state.account.commonSet()
+    Sheet(close) {
+        SheetTitle(tr("Style des sons"), tr("Pour tous les sons. Tu peux ensuite en changer un par un."))
+        for (id in SOUND_SETS) Item(
+            soundSetName(id), icon = if (id == now) Icon.Volume else Icon.Play, onClick = {
+                store.patch { put("sound_set", id); put("sound_choices", buildJsonObject {}) }
+                store.tellCore("play") { put("sound", "mention"); put("preview", true) }
+            }, after = { if (id == now) Glyph(Icon.Check, tint = pal.accentText, label = tr("Choisi")) },
+        )
+    }
+}
+
 /** Une voix, un son ou rien, pour chaque nouvelle. Ce qu'on choisit s'entend tout de suite. */
 @Composable
 private fun NoticesSheet(state: State, close: () -> Unit) {
@@ -363,6 +390,17 @@ private fun NoticesSheet(state: State, close: () -> Unit) {
                     store.patch { put("notices", json.encodeToJsonElement(a.notices + (sound to w))) }
                     if (w != UNHEARD) hear(sound)
                 }
+                if (at == sound && way == BY_SOUND) LazyRow(Modifier.padding(bottom = 8.dp), contentPadding = PaddingValues(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(SOUND_SETS) { id ->
+                        val on = a.soundSet(sound) == id
+                        Box(
+                            Modifier.clip(Pill).background(if (on) pal.on else pal.raised).selectable(on, role = Role.RadioButton) {
+                                store.patch { put("sound_choices", json.encodeToJsonElement(a.soundChoices + (sound to id))) }
+                                hear(sound)
+                            }.heightIn(min = 44.dp).padding(horizontal = 14.dp), Alignment.Center,
+                        ) { Txt(soundSetName(id), style = Type.tinyBold, color = if (on) pal.onInk else pal.text) }
+                    }
+                }
             }
         }
     }
@@ -385,6 +423,7 @@ private fun AppSettings(state: State) {
         Toggle(tr("Garder l'écran allumé en vocal"), prefs.awake, icon = Icon.Glow) { on -> Local.set { it.copy(awake = on) } }
         Toggle(tr("Réduire les animations"), state.account.calm, icon = Icon.Moon) { store.patch { put("calm", it) } }
         Toggle(tr("Afficher les images dans les discussions"), state.account.showImages, tr("Sinon, touche-les pour les télécharger."), Icon.Image) { store.patch { put("auto_download_images", it) } }
+        Toggle(tr("Économiser le réseau"), prefs.thrift, tr("Voix plus légère et fichiers envoyés doucement. Les images s'affichent quand tu les touches."), Icon.Download) { on -> Local.set { it.copy(thrift = on) }; store.tuneAll() }
         Toggle(tr("Prévenir des nouvelles versions"), state.account.checkUpdates, icon = Icon.Update) { store.patch { put("check_updates", it) } }
     }
     if (roomy() && state.online && state.server?.myChannel != 0L) Section(tr("Lobby")) {

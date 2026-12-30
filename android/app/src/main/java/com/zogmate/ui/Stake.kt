@@ -132,8 +132,23 @@ fun BuyIn(state: State, p: Play, t: Table) {
         return
     }
     val limited = state.playedEnough(t.stake)
-    Button(tr("Se recaver : {} Sparks", amount(t.stake)), { games.act("Rebuy") }, main = true, enabled = (state.balance ?: 0) >= t.stake && !limited)
+    // Arrivé en cours de partie, je n'ai pas encore misé.
+    val first = t.me != null && p.felt?.entries?.getOrNull(t.me) == 0
+    Button(if (first) tr("Miser {} Sparks", amount(t.stake)) else tr("Se recaver : {} Sparks", amount(t.stake)), { games.act("Rebuy") }, main = true, enabled = (state.balance ?: 0) >= t.stake && !limited)
     if (limited) Dim(played())
+}
+
+/** Entrer dans un tournoi en cours, tant qu'on peut s'y recaver. */
+@Composable
+fun Enter(state: State, t: Table) {
+    val games = LocalStore.current.games
+    val limited = t.stake > 0 && state.playedEnough(t.stake)
+    val rich = t.stake == 0L || Shop.live && (state.balance ?: 0) >= t.stake
+    if (limited || !rich) return Txt(
+        if (limited) played() else tr("Il faut {} Sparks pour rejoindre la partie.", amount(t.stake)), Modifier.padding(bottom = 14.dp), Type.label, androidx.compose.ui.graphics.Color.White,
+        align = androidx.compose.ui.text.style.TextAlign.Center,
+    )
+    Button(if (t.stake == 0L) tr("Rejoindre la partie") else tr("Rejoindre : {} Sparks", amount(t.stake)), { games.act("Join") }, main = true)
 }
 
 /** Les règles d'argent d'une table de poker, choisies par la personne qui l'a ouverte. */

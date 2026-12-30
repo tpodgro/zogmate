@@ -84,6 +84,8 @@ data class Wallet(
     val play: Playing? = null,
     val stake: Stake? = null,
     val feedbacks: List<Opinion>? = null,
+    /** Le registre accepte une capture avec un feedback. */
+    val pictures: Boolean = false,
     val season: Season? = null,
 ) {
     fun did(first: String) = first in firsts || first in moreFirsts
@@ -112,6 +114,7 @@ object Rules {
     const val FEEDBACK_DONE = 100
     const val FEEDBACK_MIN = 10
     const val FEEDBACK_MAX = 1500
+    const val PICTURE_MAX = 500_000
     val MILESTONES = listOf(10 to 50, 30 to 150, 100 to 400, 365 to 1000)
     val FIRSTS = listOf(
         "flame" to 20, "server" to 20, "friend" to 20, "call" to 20, "backup" to 30, "host" to 50, "share" to 20, "game" to 20, "win" to 30, "clip" to 20,
@@ -198,7 +201,7 @@ object Shop {
 
     /** Les objets d'un pack : leur famille et leur numéro. */
     fun inside(pack: Int): List<Pair<Int, Int>> =
-        packs.getOrNull(pack - 1)?.second.orEmpty().withIndex().filter { it.value != 0 }.map { it.index to it.value }
+        packs.getOrNull(pack - 1)?.second.orEmpty().withIndex().map { com.zogmate.flame.familyAt(it.index) to it.value }.filter { it.first >= 0 && it.second != 0 }
 
     /** Ce que coûte ceci à quelqu'un qui a déjà `owned`. Rien : il n'y a rien à acheter pour cette personne. */
     fun cost(g: Goods, owned: Owned?): Int? {
@@ -214,7 +217,11 @@ object Shop {
 
     /** Cette tenue sans ce que `has` refuse. */
     fun earned(worn: List<Int>, has: (Int, Int) -> Boolean): List<Int> =
-        worn.mapIndexed { slot, n -> if (n == 0 || slot >= names.size || free(slot, n) || has(slot, n)) n else 0 }.dropLastWhile { it == 0 }
+        worn.mapIndexed { place, n ->
+            // Un second objet se débloque avec sa famille : il sert aux deux places.
+            val slot = com.zogmate.flame.familyAt(place)
+            if (n == 0 || slot < 0 || slot >= names.size || free(slot, n) || has(slot, n)) n else 0
+        }.dropLastWhile { it == 0 }
 }
 
 /** Retient des tenues telles qu'elles arrivent, et n'en montre que ce qui est prouvé. */
