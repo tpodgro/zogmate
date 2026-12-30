@@ -670,6 +670,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Version installée : {}", "Installed version: {}"),
     ("Me prévenir quand une nouvelle version est disponible", "Tell me when a new version is available"),
     ("Vérifier maintenant", "Check now"),
+    ("Nouveautés", "What's new"),
+    ("Voir toutes les versions", "See all versions"),
     ("réponse de GitHub illisible", "unreadable answer from GitHub"),
     ("vérification des mises à jour impossible", "could not check for updates"),
     ("GitHub a un souci passager, réessaie dans quelques minutes", "GitHub is having a hiccup, try again in a few minutes"),

@@ -152,6 +152,7 @@ pub const SPOTS: &[Spot] = &[
     at(UPDATES, "Limiter la vitesse de téléchargement", "frein vitesse ping lent mise à jour update speed slow"),
     at(UPDATES, "Installer les mises à jour dès qu'elles arrivent", "automatique update store"),
     at(UPDATES, "Vérifier maintenant", "mise à jour version update"),
+    at(UPDATES, "Nouveautés", "patch notes version changements changelog what's new"),
 ];
 
 /// Un résultat possible : une page entière, ou une ligne de cette page.

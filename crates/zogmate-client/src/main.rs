@@ -116,6 +116,8 @@ mod motion;
 mod moves;
 #[path = "gui/murmur.rs"]
 mod murmur;
+#[path = "gui/news.rs"]
+mod news;
 #[path = "gui/nudge.rs"]
 mod nudge;
 #[path = "gui/overlay.rs"]
