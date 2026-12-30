@@ -142,7 +142,9 @@ class PhoneTest {
     fun a_whole_evening() {
         context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         until("démarrage", 60) { store.now.ready }
-        onMain { store.patch { put("language", "fr") } }
+        // Avant d'avoir un pseudo : sans Sparks, aucun compte d'essai n'arrive au vrai registre.
+        onMain { store.patch { put("language", "fr"); put("sparks_off", true) } }
+        assertTrue("les Sparks sont coupés", onMain { store.now.account.nickname.isBlank() && store.now.account.sparksOff })
         assertNotNull(device.wait(Until.findObject(By.pkg(context.packageName)), 20_000))
         picture("1-bienvenue")
         scan()
@@ -228,6 +230,7 @@ class PhoneTest {
         }
         onMain { store.hide() }
         device.waitForIdle(3000)
+        assertNull("aucun compte au registre", onMain { store.now.sparks.wallet })
 
         // Couper le micro depuis l'écran, puis partir ailleurs, écran éteint.
         press("Couper le micro")
