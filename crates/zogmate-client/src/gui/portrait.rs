@@ -1,17 +1,61 @@
 //! La flamme de quelqu'un en grand, par-dessus l'application : elle vit, parle
-//! avec sa voix et suit la souris des yeux. Un clic n'importe où la referme.
+//! avec sa voix et suit la souris des yeux. Un clic sur elle la retourne, la
+//! glisser la fait tourner ; un clic à côté la referme.
 
-use super::flame::Mood;
+use super::flame::{Flame, Light, Mood, Now, Pose, turned_by};
 use super::i18n::tr;
 use super::look::{self, Stir};
-use super::{App, emoji, icons, lobby, motion, theme};
+use super::tools::Art;
+use super::{App, emoji, icons, lobby, motion, pace, startle, theme};
 use eframe::egui::{self, Color32};
+use std::f32::consts::PI;
 use std::sync::atomic::Ordering;
 
 pub(super) struct Portrait {
     identity: String,
     name: String,
+    turn: Turn,
 }
+
+/// Où elle en est de son tour, et où elle va, en radians : zéro de face.
+#[derive(Clone, Copy, Default)]
+struct Turn {
+    at: f32,
+    goal: f32,
+}
+
+impl Turn {
+    /// Un demi-tour de plus, jusqu'à être bien de face ou bien de dos.
+    fn half(&mut self, way: f32) {
+        self.goal = ((self.goal / PI).round() + way) * PI;
+    }
+
+    /// Elle suit la main, et reste où on la lâche.
+    fn drag(&mut self, by: f32) {
+        self.at += by;
+        self.goal = self.at;
+    }
+
+    /// Avance vers son but. Vrai tant qu'elle tourne.
+    fn step(&mut self, dt: f32, calm: bool) -> bool {
+        self.at += (self.goal - self.at) * (1.0 - (-dt * 7.0).exp());
+        let there = calm || (self.goal - self.at).abs() < 0.004;
+        if there {
+            self.at = self.goal;
+        }
+        !there
+    }
+}
+
+/// Une lumière blanche, de face : sa couleur reste celle qu'on lui connaît.
+const LAMP: Light = Light {
+    sky: [1.0; 3],
+    day: 1.0,
+    fire: egui::Vec2::ZERO,
+    behind: false,
+    warm: 0.0,
+    own: 0.35,
+};
 
 /// Ce qu'une flamme habillée occupe autour de son centre, en rayons : de chaque
 /// côté, au-dessus, puis en dessous. Même le plus grand objet y tient.
@@ -20,8 +64,8 @@ const ABOVE: f32 = 1.75;
 const BELOW: f32 = 1.55;
 /// Rayon le plus grand.
 const BIG: f32 = 170.0;
-/// Hauteur gardée sous la flamme pour son pseudo.
-const NAME: f32 = 64.0;
+/// Hauteur gardée sous la flamme pour son pseudo et ce qu'on peut faire.
+const NAME: f32 = 88.0;
 
 /// Rayon et centre de la flamme : elle tient entière dans `room`.
 fn place(room: egui::Rect) -> (egui::Pos2, f32) {
@@ -34,11 +78,15 @@ fn place(room: egui::Rect) -> (egui::Pos2, f32) {
 
 impl App {
     pub(super) fn show_flame(&mut self, identity: String, name: String) {
-        self.profile.portrait = Some(Portrait { identity, name });
+        self.profile.portrait = Some(Portrait {
+            identity,
+            name,
+            turn: Turn::default(),
+        });
     }
 
     pub(super) fn ui_portrait(&mut self, ctx: &egui::Context) {
-        let (Some(shown), Some(v)) = (&self.profile.portrait, &self.view) else {
+        let (Some(shown), Some(v)) = (&mut self.profile.portrait, &self.view) else {
             self.profile.portrait = None;
             return;
         };
@@ -75,9 +123,59 @@ impl App {
                 } else {
                     Stir::default()
                 };
-                let level = alive.then(|| voice.unwrap_or(0.0));
+                let whole = egui::Rect::from_min_max(
+                    center - egui::vec2(SIDE, ABOVE) * radius,
+                    center + egui::vec2(SIDE, BELOW) * radius,
+                );
+                let tip = tr("Clique ou glisse pour la faire tourner");
+                let hand = ui.interact(whole, id.with("tour"), egui::Sense::click_and_drag());
+                hand.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+                let turn = &mut shown.turn;
+                if hand.dragged() {
+                    turn.drag(hand.drag_delta().x / radius);
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                } else if hand.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                let pressed = |key| ui.input(|i| i.key_pressed(key));
+                if hand.clicked() || pressed(egui::Key::ArrowRight) {
+                    turn.half(1.0);
+                } else if pressed(egui::Key::ArrowLeft) {
+                    turn.half(-1.0);
+                }
+                let turning = turn.step(pace::dt(ctx, 0.05), !alive);
+                let (back, spin) = turned_by(turn.at);
+
                 let face = v.face(&shown.identity);
-                look::paint_with(ui, (center, radius), name, face, mood, level, stir);
+                let form = look::form_of(name, face);
+                let flame = Flame {
+                    form: &form,
+                    now: Now {
+                        t: if alive { pace::clock(ctx) } else { 0.0 },
+                        level: voice.filter(|_| alive).unwrap_or(0.0),
+                        pose: stir.pose.unwrap_or(Pose::of(mood)),
+                        shock: stir.shock,
+                        ..Default::default()
+                    },
+                    mood,
+                    color: look::badge_color(name, face.look),
+                    gaze: stir.gaze,
+                    back,
+                    spin,
+                    light: None,
+                };
+                let (foot, size) = startle::standing(center, radius);
+                let solid = self.settings.solid_flames;
+                if !(solid && self.lobby.stand(ui.painter(), &flame, LAMP, foot, size)) {
+                    let mut art = Art::new(ctx);
+                    flame.mesh(&mut art, foot, size, 1.0 / ctx.pixels_per_point());
+                    art.paint(ui.painter());
+                }
+                if turning {
+                    pace::animate(ctx, pace::LIVELY);
+                } else if alive {
+                    pace::animate(ctx, pace::REST);
+                }
 
                 let under = egui::Rect::from_min_max(
                     egui::pos2(screen.left() + 24.0, center.y + BELOW * radius + 6.0),
@@ -93,6 +191,8 @@ impl App {
                         let tag = format!("#{}", zogmate_proto::tag_of(&shown.identity));
                         let small = egui::FontId::proportional(14.0);
                         line(&tag, small, Color32::from_gray(180));
+                        let small = egui::FontId::proportional(13.0);
+                        line(tip, small, Color32::from_gray(150));
                     });
                 });
 
@@ -115,6 +215,28 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Un clic la retourne, un autre la ramène de face, d'où qu'on l'ait lâchée.
+    #[test]
+    fn a_click_shows_the_other_side() {
+        let settled = |turn: &mut Turn| {
+            while turn.step(0.016, false) {}
+            turned_by(turn.at)
+        };
+        let mut turn = Turn::default();
+        for back in [true, false, true, false, true, false] {
+            turn.half(1.0);
+            assert_eq!(settled(&mut turn), (back, 0.0));
+        }
+        turn.drag(0.8);
+        let (back, spin) = settled(&mut turn);
+        assert!(!back && (spin - 0.8).abs() < 1e-3);
+        turn.half(1.0);
+        assert_eq!(settled(&mut turn), (true, 0.0));
+        turn.half(-1.0);
+        turn.step(0.0, true);
+        assert_eq!(turned_by(turn.at), (false, 0.0));
+    }
 
     /// La flamme et son pseudo restent à l'écran, dans une petite fenêtre comme
     /// dans une grande.

@@ -1081,6 +1081,19 @@ pub struct Volume {
     pub ends: [[f32; 4]; 2],
 }
 
+/// Tournée de `angle` depuis la face : de dos ou non, et ce qu'il reste (voir `Flame`).
+pub fn turned_by(angle: f32) -> (bool, f32) {
+    let angle = (angle + PI).rem_euclid(TAU) - PI;
+    let back = angle.abs() > PI / 2.0;
+    let spin = if back {
+        angle - PI * angle.signum()
+    } else {
+        angle
+    };
+    // Bien de face ou bien de dos, malgré les arrondis.
+    (back, if spin.abs() < 1e-4 { 0.0 } else { spin })
+}
+
 /// Rayon du corps, dans le repère du contour.
 const BODY: f32 = 143.0;
 
