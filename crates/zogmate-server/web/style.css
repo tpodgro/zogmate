@@ -117,6 +117,7 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 #scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: pan-y; }
 .spot { position: absolute; min-height: 0; padding: 0; background: none; border-radius: 22px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .spot:hover { background: none; } .spot:active { transform: none; }
+.spot.said { z-index: 1; border-radius: 15px; }
 #scene-place { position: absolute; right: 14px; top: 14px; display: inline-flex; align-items: center; gap: 8px; height: 36px; padding: 0 11px 0 10px; background: rgb(20 21 24 / .82); color: #c5c7cf; font-size: 14px; }
 #scene-place b { color: #fff; font-variant-numeric: tabular-nums; } #scene-place .ic:last-child { margin-left: 4px; } #scene-place:hover { background: #2d2e34; color: #fff; } .scene-open #scene-place { background: #2d2e34; } .scene-open #scene-place .ic:last-child { color: #ff8a5c; }
 #stage.band #scene-place, #stage.band .spot.mine { display: none; }
@@ -593,8 +594,7 @@ body[data-theme="clair"] { --i0: #c62828; --i1: #b85c00; --i2: #8a6d00; --i3: #1
 .mentions button { display: flex; align-items: center; gap: 9px; padding: 4px 7px; border: 0; border-radius: 8px; background: none; color: var(--strong); text-align: left; cursor: pointer; }
 .mentions button .small { flex: none; max-width: 92px; }
 .mentions button.sel { background: var(--hover); }
-.toast { touch-action: pan-y; user-select: none; }
-.toast.go { cursor: pointer; }
+.toast { touch-action: pan-y; user-select: none; cursor: pointer; }
 .toast.go .ic { color: var(--accent-text); }
 /* Au-dessus d'une flamme du lobby : `perchAlerts` lui donne sa place. */
 #toasts .waits { display: none; }
@@ -1013,7 +1013,7 @@ input:not([type=checkbox]):not([type=range]):not([type=color]):focus-visible, te
 .game-art { height: 140px; border-radius: 20px; overflow: hidden; display: grid; place-items: center; background: #f2b84b; } .game-art.draw { background: var(--strip); } .game-art .under { fill: #c98f2a; } .game-art .paper { fill: #fff; } .game-art.refuge { background: #140c13 url(jeux/refuge-mini.webp) center / cover; } .game-art.wolves { display: flex; align-items: center; justify-content: center; background: #0b1030 url(jeux/village-mini.webp) center 60% / cover; } .game-art.wolves .vl-card { height: 80%; margin: 14px -9px 0; rotate: -11deg; filter: drop-shadow(0 5px 9px rgb(5 4 20 / .6)); } .game-art.wolves .vl-card:nth-child(2) { z-index: 1; height: 94%; margin-top: 0; rotate: 0deg; } .game-art.wolves .vl-card:nth-child(3) { rotate: 11deg; } .game-art.refuge canvas { position: absolute; inset: 0; width: 100%; height: 100%; } .game-art.poker { background: #241216 url(jeux/salle-mini.webp) center / cover; } .game-art canvas { position: relative; height: 100%; max-width: 100%; object-fit: contain; } .game-art { position: relative; } .game-art svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .game-page { display: flex; flex-direction: column; gap: 10px; width: min(620px, 100% - 28px); margin: 12px auto 28px; } .game-page .game-art { height: 150px; flex: none; }
 .game-page p { margin: 0; font-size: 14px; } .game-page h3 { margin: 6px 0 0; font-size: 14px; color: var(--dim); }
-.game-page .big { margin-top: 4px; }
+.game-page .big { margin-top: 4px; } .game-page > button.link { align-self: center; font-size: 13.5px; }
 .game-chairs { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
 .game-chair { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 106px; padding: 12px 7px 9px; border-radius: 16px; background: var(--panel); }
 .game-chair b { max-width: 100%; font-size: 13.5px; color: var(--strong); } .game-chair span { font-size: 12.5px; line-height: 1.2; } .game-chair .paid { color: var(--green-text); }

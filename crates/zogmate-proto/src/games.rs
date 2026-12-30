@@ -426,7 +426,8 @@ pub enum Act {
     Watch(bool),
 }
 
-/// Le mode test : essayer un jeu tout seul, avec des robots. Réservé au gérant.
+/// S'entraîner avec des robots : ouvert à tout gérant. Le reste déclenche ce qu'on
+/// veut voir du jeu : le serveur le réserve au compte administrateur de Zogmate.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Test {
     /// Avant de commencer : tant de places tenues par des robots.

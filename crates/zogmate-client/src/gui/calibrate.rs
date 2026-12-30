@@ -2,6 +2,7 @@
 //! déplace le seuil soi-même. Proposé une fois à chacun, puis disponible dans
 //! les réglages.
 
+use super::alerts::Go;
 use super::form::{self, Btn};
 use super::i18n::{te, tr};
 use super::settings::Settings;
@@ -528,7 +529,11 @@ impl App {
                 self.settings.save();
                 self.calibrate = None;
                 self.apply_mic();
-                self.toast(tr("Ton micro est réglé."), false);
+                self.toast_to(
+                    tr("Ton micro est réglé."),
+                    false,
+                    Go::Settings(super::prefs::VOICE),
+                );
             }
             Out::Cancel => {
                 c.before.clone().back(&mut self.settings);
@@ -536,9 +541,10 @@ impl App {
                 self.apply_mic();
                 if !self.settings.mic_checked {
                     self.settings.mic_checked = true;
-                    self.toast(
+                    self.toast_to(
                         tr("Le réglage du micro reste dans Réglages, « Voix et micro »."),
                         false,
+                        Go::Settings(super::prefs::VOICE),
                     );
                 }
                 self.settings.save();

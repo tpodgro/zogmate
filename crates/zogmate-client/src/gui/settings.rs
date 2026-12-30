@@ -376,10 +376,14 @@ pub struct Settings {
     pub sparks_season_seen: (u32, u8),
     /// Combien de badges d'ancienneté m'ont été annoncés.
     pub sparks_medal_seen: usize,
+    /// Dernier jour où une envie m'a été annoncée dans la vitrine.
+    pub sparks_shop_seen: u64,
     /// Gains uniques déjà reçus, que je ne veux plus voir dans la liste.
     pub sparks_hidden: Vec<String>,
     /// Mon compte a été sauvegardé dans un fichier.
     pub backed_up: bool,
+    /// Dernier rappel de sauvegarder mon compte (secondes Unix).
+    pub backup_told: u64,
     /// Personnes dont je bloque les pokes ou les chuchotements, par identité.
     pub blocked: BTreeMap<String, Blocked>,
 }
@@ -516,9 +520,11 @@ impl Default for Settings {
             sparks_present_seen: 0,
             sparks_season_seen: (0, 0),
             sparks_medal_seen: 0,
+            sparks_shop_seen: 0,
             sparks_feedback_seen: 0,
             sparks_hidden: Vec::new(),
             backed_up: false,
+            backup_told: 0,
             stage_place: Default::default(),
             screen_size: super::stand::SIZE,
             screen_against: 0,
@@ -736,6 +742,7 @@ impl Settings {
         s.account_updated = 0;
         s.update_tried.clear();
         s.tray_told = d.tray_told;
+        s.backup_told = d.backup_told;
         s.folded = d.folded;
         s.language = d.language;
         s.servers.retain(|b| !b.hosted);
@@ -795,6 +802,7 @@ impl Settings {
         r.account_updated = self.account_updated;
         r.update_tried = self.update_tried.clone();
         r.tray_told = self.tray_told;
+        r.backup_told = self.backup_told;
         r.folded = self.folded.clone();
         let mut servers: Vec<Bookmark> =
             self.servers.iter().filter(|b| b.hosted).cloned().collect();

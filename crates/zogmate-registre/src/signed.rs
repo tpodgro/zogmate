@@ -15,11 +15,10 @@ use ring::signature::{ED25519, EcdsaKeyPair};
 use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use zogmate_proto::sparks::{CAVE, TICKET, Ticket};
+use zogmate_proto::sparks::{CAVE, RECEIPT, TICKET, Ticket};
 
 /// Préfixes : une signature faite pour un usage ne vaut pas pour un autre.
 const REQUEST: &[u8] = b"zogmate-registre-1\n";
-const RECEIPT: &[u8] = b"zogmate-recu-1\n";
 
 /// Écart d'horloge toléré entre l'application et le registre.
 pub const CLOCK_SKEW: u64 = 120;
@@ -72,6 +71,19 @@ pub enum Action {
     GiftPack {
         to: String,
         pack: u8,
+    },
+    /// Achète un objet, pour moi ou pour quelqu'un, sans payer plus que `price` :
+    /// à minuit la vitrine change, et le prix affiché n'est peut-être plus le bon.
+    Deal {
+        item: Item,
+        price: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
+    /// Met un objet dans ma liste d'envies, ou l'en retire.
+    Wish {
+        item: Item,
+        on: bool,
     },
     /// Choisit ce que je peux donner en un jour.
     SendLimit(u32),
@@ -231,6 +243,9 @@ pub struct Unlocked {
     /// Rien : pas de compte, ou un registre d'avant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
+    /// Ma liste d'envies : on la voit pour savoir quoi m'offrir.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wishes: Vec<Item>,
 }
 
 /// `Unlocked`, signé par le registre.

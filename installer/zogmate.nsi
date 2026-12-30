@@ -6,6 +6,8 @@ Unicode true
 !include "FileFunc.nsh"
 !include "Sections.nsh"
 !include "WinMessages.nsh"
+!include "nsDialogs.nsh"
+!include "LogicLib.nsh"
 
 !ifndef VERSION
   !define VERSION "0.0.0"
@@ -41,6 +43,7 @@ SetCompressorDictSize 64
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
+UninstPage custom un.AccountPage un.AccountLeave
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 ; L'installeur prend la langue de Windows : français si Windows est en
@@ -58,6 +61,44 @@ LangString LNK_Server ${LANG_ENGLISH} "Zogmate Server"
 LangString LNK_Server ${LANG_FRENCH} "Serveur Zogmate"
 LangString TXT_Publisher ${LANG_ENGLISH} "Zogmate (free software)"
 LangString TXT_Publisher ${LANG_FRENCH} "Zogmate (logiciel libre)"
+
+; Désinstallation : que devient le compte ?
+LangString ACC_Title ${LANG_ENGLISH} "Your Zogmate account"
+LangString ACC_Title ${LANG_FRENCH} "Votre compte Zogmate"
+LangString ACC_Sub ${LANG_ENGLISH} "Export it before you go, and choose whether it stays on this PC."
+LangString ACC_Sub ${LANG_FRENCH} "Exportez-le avant de partir, et choisissez s'il reste sur ce PC."
+LangString ACC_Intro ${LANG_ENGLISH} "Your account lives on this PC, not on a server: your tag, roles, friends, favorites and Sparks. If it is lost without a backup, nobody can give it back to you."
+LangString ACC_Intro ${LANG_FRENCH} "Votre compte est sur ce PC, pas sur un serveur : votre tag, vos rôles, vos amis, vos favoris et vos Sparks. Perdu sans sauvegarde, personne ne peut vous le rendre."
+LangString ACC_File ${LANG_ENGLISH} "To find it again on another PC, export it to a file protected by a password (private messages kept on this PC are not included)."
+LangString ACC_File ${LANG_FRENCH} "Pour le retrouver ailleurs, exportez-le dans un fichier protégé par un mot de passe (sans les messages privés gardés sur ce PC)."
+LangString ACC_Pass ${LANG_ENGLISH} "Password (8 characters or more)"
+LangString ACC_Pass ${LANG_FRENCH} "Mot de passe (8 caractères au moins)"
+LangString ACC_Again ${LANG_ENGLISH} "Same password again"
+LangString ACC_Again ${LANG_FRENCH} "Le même, une seconde fois"
+LangString ACC_Export ${LANG_ENGLISH} "Export my account..."
+LangString ACC_Export ${LANG_FRENCH} "Exporter mon compte..."
+LangString ACC_Delete ${LANG_ENGLISH} "Also delete my account from this PC"
+LangString ACC_Delete ${LANG_FRENCH} "Supprimer aussi mon compte de ce PC"
+LangString ACC_Keep ${LANG_ENGLISH} "Leave this unticked to find your account again when you reinstall Zogmate. Servers you host on this PC are never deleted."
+LangString ACC_Keep ${LANG_FRENCH} "Sans cocher, vous retrouverez votre compte en réinstallant Zogmate. Les serveurs que vous hébergez sur ce PC ne sont jamais supprimés."
+LangString ACC_Short ${LANG_ENGLISH} "The password must be at least 8 characters long."
+LangString ACC_Short ${LANG_FRENCH} "Le mot de passe doit compter au moins 8 caractères."
+LangString ACC_Differ ${LANG_ENGLISH} "The two passwords are different."
+LangString ACC_Differ ${LANG_FRENCH} "Les deux mots de passe sont différents."
+LangString ACC_FileKind ${LANG_ENGLISH} "Zogmate account"
+LangString ACC_FileKind ${LANG_FRENCH} "Compte Zogmate"
+LangString ACC_FileName ${LANG_ENGLISH} "my-account.zogmate"
+LangString ACC_FileName ${LANG_FRENCH} "mon-compte.zogmate"
+LangString ACC_Replace ${LANG_ENGLISH} "This file already exists. Replace it?"
+LangString ACC_Replace ${LANG_FRENCH} "Ce fichier existe déjà. Le remplacer ?"
+LangString ACC_Done ${LANG_ENGLISH} "Account exported. Keep the file and its password safe."
+LangString ACC_Done ${LANG_FRENCH} "Compte exporté. Gardez le fichier et son mot de passe."
+LangString ACC_Failed ${LANG_ENGLISH} "The account could not be exported. Try another folder, or export it from Zogmate: Settings, My devices."
+LangString ACC_Failed ${LANG_FRENCH} "Le compte n'a pas pu être exporté. Essayez un autre dossier, ou exportez-le depuis Zogmate : Réglages, Mes appareils."
+LangString ACC_Sure ${LANG_ENGLISH} "Your account will be deleted from this PC and you have not exported it. Without a file or another device, you will lose it for good.$\r$\n$\r$\nDelete it anyway?"
+LangString ACC_Sure ${LANG_FRENCH} "Votre compte sera supprimé de ce PC et vous ne l'avez pas exporté. Sans fichier ni autre appareil, il sera perdu pour de bon.$\r$\n$\r$\nLe supprimer quand même ?"
+LangString ACC_Open ${LANG_ENGLISH} "Zogmate is still open. Close it, then retry."
+LangString ACC_Open ${LANG_FRENCH} "Zogmate est encore ouvert. Fermez-le, puis réessayez."
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=${LANG_ENGLISH} "ProductName" "Zogmate"
@@ -207,8 +248,151 @@ Function .onInstSuccess
   success_done:
 FunctionEnd
 
+; ---- Désinstallation ----
+
+Var AccPass
+Var AccAgain
+Var AccExport
+Var AccStatus
+Var AccBox
+; Rempli dès que le compte est dans un fichier.
+Var Exported
+; « 1 » : effacer aussi le compte. Jamais sans que la case ait été cochée : une
+; désinstallation silencieuse (/S) le garde.
+Var DropAccount
+
+; Rien à dire s'il n'y a pas de compte sur ce PC.
+Function un.AccountPage
+  IfFileExists "$APPDATA\Zogmate\identity-key.der" +2 0
+  Abort
+  !insertmacro MUI_HEADER_TEXT "$(ACC_Title)" "$(ACC_Sub)"
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 26u "$(ACC_Intro)"
+  Pop $0
+  ${NSD_CreateLabel} 0 28u 100% 18u "$(ACC_File)"
+  Pop $0
+  ${NSD_CreateLabel} 0 50u 155u 10u "$(ACC_Pass)"
+  Pop $0
+  ${NSD_CreatePassword} 160u 48u 120u 12u ""
+  Pop $AccPass
+  ${NSD_CreateLabel} 0 65u 155u 10u "$(ACC_Again)"
+  Pop $0
+  ${NSD_CreatePassword} 160u 63u 120u 12u ""
+  Pop $AccAgain
+  ${NSD_CreateButton} 0 79u 100u 14u "$(ACC_Export)"
+  Pop $AccExport
+  ${NSD_OnClick} $AccExport un.ExportAccount
+  IfFileExists "$INSTDIR\zogmate.exe" +2 0
+  EnableWindow $AccExport 0
+  ${NSD_CreateLabel} 106u 78u 194u 17u ""
+  Pop $AccStatus
+  ${If} $Exported != ""
+    ${NSD_SetText} $AccStatus "$(ACC_Done)"
+  ${EndIf}
+  ${NSD_CreateCheckbox} 0 100u 100% 11u "$(ACC_Delete)"
+  Pop $AccBox
+  ${If} $DropAccount == 1
+    ${NSD_Check} $AccBox
+  ${EndIf}
+  ${NSD_CreateLabel} 0 113u 100% 18u "$(ACC_Keep)"
+  Pop $0
+  nsDialogs::Show
+FunctionEnd
+
+Function un.ExportAccount
+  Pop $0
+  ${NSD_GetText} $AccPass $1
+  ${NSD_GetText} $AccAgain $2
+  StrLen $0 $1
+  ${If} $0 < 8
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(ACC_Short)"
+    Return
+  ${EndIf}
+  ${If} $1 S!= $2
+    MessageBox MB_OK|MB_ICONEXCLAMATION "$(ACC_Differ)"
+    Return
+  ${EndIf}
+  nsDialogs::SelectFileDialog save "$DOCUMENTS\$(ACC_FileName)" "$(ACC_FileKind)|*.zogmate"
+  Pop $3
+  ${If} $3 == ""
+    Return
+  ${EndIf}
+  ; Windows a déjà demandé s'il faut remplacer ce fichier-là, mais pas celui
+  ; dont on complète le nom.
+  StrCpy $0 $3 "" -8
+  ${If} $0 != ".zogmate"
+    StrCpy $3 "$3.zogmate"
+    IfFileExists $3 0 +2
+    MessageBox MB_YESNO|MB_ICONQUESTION "$(ACC_Replace)" IDYES +2
+    Return
+  ${EndIf}
+  ; Zogmate écrit lui-même le fichier. Le mot de passe passe par
+  ; l'environnement : une ligne de commande se lit depuis les autres programmes.
+  System::Call 'kernel32::SetEnvironmentVariable(t "ZOGMATE_MOT_DE_PASSE", t r1)'
+  ClearErrors
+  ExecWait '"$INSTDIR\zogmate.exe" --exporter-compte "$3"' $0
+  ${If} ${Errors}
+    StrCpy $0 1
+  ${EndIf}
+  System::Call 'kernel32::SetEnvironmentVariable(t "ZOGMATE_MOT_DE_PASSE", p 0)'
+  ${If} $0 = 0
+  ${AndIf} ${FileExists} $3
+    StrCpy $Exported $3
+    ${NSD_SetText} $AccStatus "$(ACC_Done)"
+  ${Else}
+    MessageBox MB_OK|MB_ICONSTOP "$(ACC_Failed)"
+  ${EndIf}
+FunctionEnd
+
+Function un.AccountLeave
+  ${NSD_GetState} $AccBox $DropAccount
+  ${If} $DropAccount == 1
+  ${AndIf} $Exported == ""
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "$(ACC_Sure)" IDYES +2
+    Abort
+  ${EndIf}
+FunctionEnd
+
+; Seulement ce que l'application y a mis : ni les serveurs hébergés
+; (« serveur », « serveur-2 »...), ni les clips, ni un fichier rangé là.
+!macro DropAccountFrom DIR
+  Delete "${DIR}\identity-*.der"
+  Delete "${DIR}\identity-*.der.ancien"
+  Delete "${DIR}\settings.*"
+  Delete "${DIR}\known_servers.toml"
+  Delete "${DIR}\reprise.toml"
+  Delete "${DIR}\zogmate.log"
+  Delete "${DIR}\zogmate.ancien.log"
+  Delete "${DIR}\zogmate.arret"
+  RMDir /r "${DIR}\prives"
+  RMDir /r "${DIR}\prives-illisibles"
+  RMDir /r "${DIR}\cache"
+  RMDir /r "${DIR}\gifs"
+  RMDir /r "${DIR}\icones"
+  RMDir /r "${DIR}\twitch"
+  RMDir "${DIR}"
+!macroend
+
 Section "Uninstall"
   !insertmacro CloseApp
+  ${If} $DropAccount == 1
+    ; Encore ouverte, l'application réécrirait ses réglages en se fermant.
+    un_retry:
+    ClearErrors
+    Delete "$INSTDIR\zogmate.exe"
+    IfErrors 0 un_closed
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(ACC_Open)" IDRETRY un_retry
+    Abort
+    un_closed:
+    !insertmacro DropAccountFrom "$APPDATA\Zogmate"
+    ; L'ancien nom de l'application : son compte serait repris à la prochaine
+    ; installation.
+    !insertmacro DropAccountFrom "$APPDATA\ZOGSPEAK"
+  ${EndIf}
   Delete "$INSTDIR\zogmate.exe"
   Delete "$INSTDIR\WebView2Loader.dll"
   Delete "$INSTDIR\zogmate-server.exe"
@@ -227,6 +411,6 @@ Section "Uninstall"
   DeleteRegKey HKCU "Software\Classes\zogmate"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Zogmate"
   DeleteRegKey HKCU "Software\Zogmate"
-  ; Les réglages, l'identité et les données du serveur (%APPDATA%\Zogmate)
-  ; sont conservés volontairement.
+  ; Sans la case cochée, les réglages et l'identité (%APPDATA%\Zogmate) restent.
+  ; Les données des serveurs hébergés restent toujours.
 SectionEnd

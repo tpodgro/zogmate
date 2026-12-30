@@ -1,5 +1,6 @@
 //! Touches pour parler, chuchoter et agir (couper le micro, le son…) : surveillance (même fenêtre en
 //! arrière-plan sous Windows), choix d'une touche, une touche par personne.
+use super::alerts::Go;
 use crate::form;
 use crate::i18n::tr;
 use crate::overlay::Overlay;
@@ -477,7 +478,11 @@ impl App {
                 self.settings.save();
                 let percent = (self.settings.volume * 100.0).round() as i32;
                 self.toasts.retain(|t| !t.volume);
-                self.toast(tf!("Volume général : {} %", percent), false);
+                self.toast_to(
+                    tf!("Volume général : {} %", percent),
+                    false,
+                    Go::Settings(super::prefs::VOICE),
+                );
                 if let Some(t) = self.toasts.last_mut() {
                     t.volume = true;
                 }
@@ -505,9 +510,10 @@ impl App {
         let s = &mut self.settings;
         let talk = s.mode == TransmitMode::PushToTalk && ptt::includes(key, s.ptt_key);
         if purpose != Purpose::Talk && talk {
-            self.toast(
+            self.toast_to(
                 tr("Cette touche sert déjà à parler : choisis-en une autre."),
                 true,
+                Go::Settings(super::prefs::KEYS),
             );
             return;
         }
@@ -518,7 +524,7 @@ impl App {
                 ptt::combo_name(key),
                 name
             );
-            self.toast(text, true);
+            self.toast_to(text, true, Go::Settings(super::prefs::KEYS));
             return;
         }
         // Une touche ne sert qu'à une chose : elle quitte son ancien usage.
@@ -551,7 +557,7 @@ impl App {
                     name,
                     key,
                 });
-                self.toast(text, false);
+                self.toast_to(text, false, Go::Settings(super::prefs::KEYS));
             }
         }
         self.settings.save();

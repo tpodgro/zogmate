@@ -158,7 +158,7 @@ impl App {
             .show(ctx, |ui| self.bubbles(ui, &all, false))
             .inner;
         if let Some(n) = shown.clicked {
-            match self.toasts[n].go {
+            match self.toasts[n].go.clone() {
                 Some(go) => self.follow_alert(go),
                 None => drop(self.toasts.remove(n)),
             }
@@ -230,7 +230,7 @@ impl App {
         if let Some(n) = shown.clicked {
             let t = self.toasts.remove(n);
             // Un simple message (« Profil enregistré ») ne mène nulle part.
-            if t.waits() {
+            if t.waits() || t.go.is_some() {
                 self.come_forward(ctx);
             }
             if let Some(go) = t.go {

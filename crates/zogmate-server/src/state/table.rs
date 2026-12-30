@@ -1094,6 +1094,8 @@ impl Server {
             return Ok(());
         }
         let manages = (st.channels.get(&channel)).is_some_and(|ch: &Channel| ch.managed_by(c));
+        let drills = matches!(&act, Act::Test(what) if !matches!(what, Test::Robots(_)));
+        let refused = drills && !st.store.proof(&me).is_some_and(unlocks_all);
         let g = st.games.get_mut(&channel).ok_or(NO_GAME)?;
         let seat = g.playing(&me);
         let host = g.host == me;
@@ -1210,6 +1212,9 @@ impl Server {
                 }
             }
             Act::Test(_) if !host => return Err(NOT_HOST.into()),
+            Act::Test(_) if refused => {
+                return Err("les outils de test sont réservés à l'équipe de Zogmate".into());
+            }
             Act::Test(what) => g.test(seat, what)?,
             Act::House(mut house) => {
                 if !host {
@@ -1948,14 +1953,34 @@ impl Server {
     }
 }
 
-/// Le montant que prouve ce billet, s'il vient du registre, pour cette partie et
-/// cette personne. `kind` : ce que le registre signe devant.
-fn ticket(kind: &[u8], body: &str, signature: &str, table: &str, identity: &str) -> Option<u32> {
+/// Rien si ce texte ne vient pas du registre.
+fn signed(kind: &[u8], body: &str, signature: &str) -> Option<()> {
     let (key, signature) = (sparks::key()?, sparks::unhex(signature)?);
     let text = [kind, body.as_bytes()].concat();
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
         .verify(&text, &signature)
-        .ok()?;
+        .ok()
+}
+
+/// Cette preuve est-elle celle du compte administrateur de Zogmate ? Lui seul a tout
+/// débloqué.
+fn unlocks_all(proof: &sparks::Proof) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Unlocked {
+        identity: String,
+        all: bool,
+    }
+    let read = || {
+        signed(sparks::RECEIPT, &proof.body, &proof.signature)?;
+        serde_json::from_str::<Unlocked>(&proof.body).ok()
+    };
+    read().is_some_and(|u| u.all && u.identity == proof.identity)
+}
+
+/// Le montant que prouve ce billet, s'il vient du registre, pour cette partie et
+/// cette personne. `kind` : ce que le registre signe devant.
+fn ticket(kind: &[u8], body: &str, signature: &str, table: &str, identity: &str) -> Option<u32> {
+    signed(kind, body, signature)?;
     let ticket: sparks::Ticket = serde_json::from_str(body).ok()?;
     let mine = ticket.table == table && ticket.identity == identity;
     mine.then_some(ticket.amount)

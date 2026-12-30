@@ -657,7 +657,15 @@ fn share_sound_and_several_streams() {
     let before = carol.controls.rx_packets.load(Ordering::Relaxed);
     std::thread::sleep(Duration::from_millis(600));
     assert!(carol.controls.rx_packets.load(Ordering::Relaxed) > before + 10);
-    assert!((carol.controls.share_sound.lock().unwrap()).contains(&alice_id));
+    // Recalculé à chaque trame : un trou d'un instant ne compte pas.
+    let start = Instant::now();
+    while !(carol.controls.share_sound.lock().unwrap()).contains(&alice_id) {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "le son du partage s'est tu"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
 
     // Carol ferme le partage d'Alice : le son s'arrête, l'image de Bob reste.
     carol.send(Command::Unwatch(alice_id));
@@ -667,6 +675,28 @@ fn share_sound_and_several_streams() {
     std::thread::sleep(Duration::from_millis(600));
     assert_eq!(carol.controls.rx_packets.load(Ordering::Relaxed), before);
     assert!(carol.screens.lock().unwrap()[&bob_id].version > bob_version);
+
+    // Bob ajoute le son en cours de route : Carol l'entend, sans fin de partage.
+    bob.send(Command::ChangeShare(ShareOptions {
+        source: Source::Pattern,
+        audio: true,
+        max_height: 0,
+        fps: 20,
+        ..Default::default()
+    }));
+    wait(&bob, "son ajouté", |ev| match ev {
+        Event::ShareChanged(Source::Pattern) => Some(()),
+        Event::ShareStopped { error, .. } => panic!("partage coupé : {error:?}"),
+        _ => None,
+    });
+    let start = Instant::now();
+    while !(carol.controls.share_sound.lock().unwrap()).contains(&bob_id) {
+        assert!(
+            start.elapsed() < Duration::from_secs(8),
+            "toujours sans son"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -5218,6 +5248,7 @@ fn receipts_are_relayed() {
         all: false,
         items: vec![(2, 3)],
         since: Some(20_811),
+        wishes: vec![],
     };
     let checked = |c: &Client| {
         let (me, key) = (me.clone(), seal.public());
@@ -5963,76 +5994,6 @@ fn a_blower_is_chased() {
     });
     assert_eq!(end.ending, Some(Ending::Chased));
     assert_eq!(end.blowers, [blower as u8]);
-}
-
-/// Le mode test : seul avec des robots, le gérant déclenche ce qu'il veut voir. Une
-/// personne qui arrive prend la place d'un robot, et sans robot rien ne se déclenche.
-#[test]
-fn the_host_tries_a_night_alone() {
-    use zogmate_proto::games::Test;
-    use zogmate_proto::refuge::{Ending, RefugePhase, RefugeTest, RefugeView, Trick};
-    let srv = server("mode-test", |_| {});
-    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
-    let robots = |t: &Table| t.seats.iter().filter(|s| s.robot()).count();
-    let test = |what| play(&ana, Act::Test(Test::Refuge(what)));
-    let night = |what: &str, want: &dyn Fn(&RefugeView) -> bool| {
-        table(&ana, what, |t| match &t.stage {
-            Stage::Refuge(r) if want(r) => Some(()),
-            _ => None,
-        })
-    };
-    play(&ana, Act::Open(Setup::new(games::Kind::Refuge)));
-    table(&bob, "table", |t| (t.seats.len() == 1).then_some(()));
-    play(&bob, Act::Test(Test::Robots(3)));
-    assert!(refusal(&bob).contains("gère"));
-    play(&ana, Act::Test(Test::Robots(11)));
-    table(&ana, "des robots", |t| (robots(t) == 11).then_some(()));
-    play(&bob, Act::Join);
-    table(&ana, "Bob arrive", |t| {
-        (robots(t) == 10 && t.seats.len() == 12).then_some(())
-    });
-    play(&bob, Act::Leave);
-    table(&ana, "Bob part", |t| (t.seats.len() == 11).then_some(()));
-    play(&ana, Act::Start);
-    night("les rôles", &|r| r.phase == RefugePhase::Roles);
-    test(RefugeTest::Skip);
-    night("la nuit", &|r| r.phase == RefugePhase::Night);
-    test(RefugeTest::Blower(true));
-    night("Souffleur", &|r| r.blowers.contains(&0));
-    test(RefugeTest::Trick(Trick::Storm));
-    night("la tempête", &|r| r.trouble == Some(Trick::Storm));
-    test(RefugeTest::Meet);
-    night("la réunion", &|r| r.phase == RefugePhase::Meeting);
-    test(RefugeTest::End(Ending::Chores));
-    night("la fin", &|r| r.ending == Some(Ending::Chores));
-}
-
-/// Le mode test au village : on change de carte, et on choisit la fin.
-#[test]
-fn the_host_tries_the_village_alone() {
-    use zogmate_proto::games::Test;
-    use zogmate_proto::wolves::{Role, WolfEnding, WolfPhase, WolfTest, WolvesView};
-    let srv = server("mode-test-village", |_| {});
-    let ana = join(&srv, "Ana");
-    let test = |what| play(&ana, Act::Test(Test::Wolves(what)));
-    let village = |what: &str, want: &dyn Fn(&WolvesView) -> bool| {
-        table(&ana, what, |t| match &t.stage {
-            Stage::Wolves(w) if want(w) => Some(()),
-            _ => None,
-        })
-    };
-    play(&ana, Act::Open(Setup::new(games::Kind::Wolves)));
-    play(&ana, Act::Test(Test::Robots(6)));
-    table(&ana, "des robots", |t| (t.seats.len() == 7).then_some(()));
-    play(&ana, Act::Start);
-    village("les cartes", &|w| w.phase == WolfPhase::Roles);
-    test(WolfTest::Role(Role::Wolf));
-    village("Loup-garou", &|w| w.role == Some(Role::Wolf));
-    test(WolfTest::Skip);
-    village("Cupidon", &|w| w.phase == WolfPhase::Cupid);
-    village("un robot a joué", &|w| w.phase == WolfPhase::Lovers);
-    test(WolfTest::End(WolfEnding::Wolves));
-    village("la fin", &|w| w.ending == Some(WolfEnding::Wolves));
 }
 
 /// Un dessin à deviner, du salon au mot trouvé. Le mot ne va qu'à qui le sait.

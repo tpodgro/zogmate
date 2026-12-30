@@ -284,3 +284,35 @@ fn running_servers_are_counted() {
     assert_eq!(status, 200);
     assert!(answer.contains(r#""servers":{"pc":1,"vps":1}"#), "{answer}");
 }
+
+#[test]
+fn the_panel_installs_like_an_app() {
+    let s = site("bonne");
+    let (status, page) = s.send("GET /", "", "");
+    assert_eq!(status, 200);
+    assert!(page.contains("manifest-src 'self'"));
+    assert!(page.contains(r#"rel="manifest" href="/manifest.webmanifest""#));
+    let (status, answer) = s.send("GET /manifest.webmanifest", "", "");
+    assert_eq!(status, 200);
+    assert!(answer.contains("Content-Type: application/manifest+json"));
+    let (_, body) = answer.split_once("\r\n\r\n").unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(manifest["display"], "standalone");
+    // Chaque icône annoncée est servie, à la taille dite.
+    let icons = manifest["icons"].as_array().unwrap().iter();
+    let icons = icons.map(|i| (i["src"].as_str().unwrap(), i["sizes"].as_str().unwrap()));
+    for (path, sizes) in icons.chain([("/icone-180.png", "180x180")]) {
+        let mut stream = std::net::TcpStream::connect(s.at).unwrap();
+        write!(
+            stream,
+            "GET {path} HTTP/1.1\r\nHost: admin.exemple.org\r\nContent-Length: 0\r\n\r\n"
+        )
+        .unwrap();
+        let mut answer = vec![];
+        stream.read_to_end(&mut answer).unwrap();
+        let start = answer.windows(4).position(|w| w == b"\x89PNG");
+        let png = &answer[start.unwrap_or_else(|| panic!("{path}"))..];
+        let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+        assert_eq!(format!("{}x{}", side(16), side(20)), sizes, "{path}");
+    }
+}

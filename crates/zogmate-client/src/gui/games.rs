@@ -451,7 +451,7 @@ impl App {
             return;
         }
         if self.play.table.as_ref().is_some_and(|t| t.me.is_some()) {
-            self.toast(tr("Quitte d'abord ta partie."), true);
+            self.toast_to(tr("Quitte d'abord ta partie."), true, Go::Game);
             return;
         }
         self.play.asked = Some(channel);
@@ -485,11 +485,13 @@ impl App {
         self.play.shown && self.play.table.is_some()
     }
 
-    /// Je joue avec quelqu'un, la partie est en cours.
+    /// Je joue avec quelqu'un, la partie est en cours. Contre des robots, rien ne se
+    /// gagne.
     pub(super) fn gaming(&self) -> bool {
         self.play.table.as_deref().is_some_and(|t| {
             t.me.is_some()
                 && t.seats.len() > 1
+                && !t.seats.iter().any(Seat::robot)
                 && match &t.stage {
                     Stage::Waiting | Stage::Over(_) => false,
                     Stage::Refuge(r) => r.phase != RefugePhase::Over,
@@ -499,9 +501,11 @@ impl App {
         })
     }
 
-    /// La partie est finie, et je suis premier.
+    /// La partie est finie, et je suis premier. Pas contre des robots.
     pub(super) fn game_won(&self) -> bool {
-        self.play.table.as_deref().is_some_and(|t| match &t.stage {
+        let real = |t: &&Table| !t.seats.iter().any(Seat::robot);
+        let table = self.play.table.as_deref().filter(real);
+        table.is_some_and(|t| match &t.stage {
             Stage::Over(order) => {
                 order.len() > 1 && t.me.is_some() && order.first().copied() == t.me
             }
@@ -2009,9 +2013,10 @@ impl App {
             Fate::Lost => self.play.settle(),
             Fate::Refunded => {
                 self.play.settle();
-                self.toast(
+                self.toast_to(
                     tr("Les mises ont été rendues : chacun retrouve ses Sparks."),
                     false,
+                    Go::Sparks,
                 );
             }
         }

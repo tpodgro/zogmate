@@ -145,7 +145,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Partage d'écran** : en vidéo H.264, avec le son en stéréo. Choisis un écran ou
   une seule application, avec un aperçu de chacun. Le son suit ce choix : tout le
   son du PC pour un écran, celui de l'application ou de tout le PC pour une
-  application (Windows). Tu es prévenu si aucun son n'est capté. Ceux qui
+  application (Windows). Tu es prévenu si aucun son n'est capté, ou si tu partages
+  sans le son, qui s'ajoute alors d'un clic. Ceux qui
   regardent d'un autre canal entendent aussi les voix du tien, sauf si tu le
   coupes, et les personnes de ton canal en sont prévenues. Le crayon sur ton aperçu change d'écran ou de fenêtre sans couper le partage.
 - **Zapper d'un stream à l'autre** : dès que deux personnes partagent, elles
@@ -233,14 +234,13 @@ complémentaires* puis *Exécuter quand même*.
   corvées pour nourrir le grand feu, un Souffleur caché parmi elles les éteint, et on se
   réunit pour voter. On n'entend que ceux qui sont près de soi, sauf réglage contraire.
   Le nombre de corvées et le temps entre deux souffles s'adaptent au nombre de joueurs.
-  Seul, on l'essaie en **mode test** : des robots prennent les places libres, et le
-  gérant déclenche ce qu'il veut voir (rôle, tempête, réunion, fin) avec l'outil du
-  bandeau.
+  Seul, on peut s'**entraîner avec des robots**, qui prennent les places libres : ces
+  parties ne rapportent ni Sparks ni étoiles.
   **Loup-garou** (5 à 18 joueurs) : la nuit, les Loups-garous choisissent une victime ; le
   jour, le village débat et vote. Le gérant choisit les rôles : Voyante, Sorcière, Chasseur,
   Cupidon, Petite fille, et un maire dont la voix compte double. Le jeu mène la partie, sans
-  meneur. La nuit, seuls les Loups-garous s'entendent entre eux. Le mode test y marche
-  aussi : on change de carte, on passe à la suite, on choisit la fin.
+  meneur. La nuit, seuls les Loups-garous s'entendent entre eux. On s'y entraîne
+  aussi avec des robots.
   On y joue aussi depuis un navigateur ; seuls les Sparks demandent l'application.
   Chaque jeu a son style (couleurs, titres, motif) et ses bruitages, décrits dans
   `assets/jeux/styles.json` et partagés par les deux clients. Ceux du refuge, avec ses
@@ -371,7 +371,11 @@ complémentaires* puis *Exécuter quand même*.
   dessus dans Réglages, Mon profil, puis « Offrir ». C'est un achat de plus, avec tes
   Sparks ; ce que tu as déjà reste à toi. Chaque **saison** dure treize semaines : les défis du jour et de la
   semaine y donnent des étoiles, et douze paliers donnent des Sparks et des objets, dont
-  deux qu'on ne trouve que là. C'est gratuit, et les récompenses arrivent toutes seules.
+  deux qu'on ne trouve que là. Une fois le dernier passé, quinze étoiles de plus valent
+  30 Sparks, jusqu'à la fin. C'est gratuit, et les récompenses arrivent toutes seules.
+  La **vitrine du jour**, dans Réglages, Mon profil, montre six objets à −30 %, les mêmes
+  pour tout le monde. Un objet qui te plaît se met dans ta **liste d'envies** (six au plus) :
+  les personnes de ton serveur la voient sur ton profil et peuvent te l'offrir.
   On peut aussi miser des Sparks au poker : celui
   qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
@@ -380,7 +384,8 @@ complémentaires* puis *Exécuter quand même*.
   mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
-  codes cadeaux, corrige un compte et lit les feedbacks (`deploy/install-admin.sh`).
+  codes cadeaux, corrige un compte et lit les feedbacks (`deploy/install-admin.sh`). Il s'installe comme une app depuis le
+  navigateur, avec sa propre icône.
 - **Feedback** (Réglages) : envoie une idée ou un problème au créateur de Zogmate et
   suis ce qu'il devient. Retenu, il rapporte 50 Sparks ; traité, 100 de plus. Depuis
   l'application seulement, avec un compte Sparks.
@@ -425,7 +430,9 @@ complémentaires* puis *Exécuter quand même*.
   qu'elle annonce, et on choisit lesquelles au même endroit (aussi : arrivées, partages
   d'écran, messages des canaux). Elles s'affichent sur le bureau, en bas à droite de
   l'écran, que Zogmate soit devant ou réduit (sous Linux : seulement réduit ou en
-  arrière-plan). Pour en enlever une, fais-la glisser hors de l'écran ; ce que tu as manqué revient quand tu rouvres Zogmate.
+  arrière-plan). Les autres messages du coin mènent aussi à leur élément (gains et défis,
+  fichier enregistré, amis, réglages), et un message écrit au-dessus d'une flamme du lobby
+  s'ouvre dans le tchat. Pour en enlever une, fais-la glisser hors de l'écran ; ce que tu as manqué revient quand tu rouvres Zogmate.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour
@@ -557,6 +564,10 @@ Le compte voyage chiffré par l'annuaire décentralisé : seul celui qui a le
 code peut le lire, et il est retiré dès qu'il a servi. Sans accès à
 l'annuaire, exporte un **fichier de compte** protégé par un mot de passe et
 importe-le sur l'autre appareil.
+
+Avant de désinstaller, pense à cet export. Le désinstalleur le propose, et garde
+ton compte sur le PC sauf si tu demandes de l'effacer. Avec la version du
+Microsoft Store, Windows efface le compte sans rien demander : exporte-le avant.
 
 Les appareils appairés gardent ensuite en commun le pseudo, les favoris, les
 amis, le thème et les préférences (chiffrés avec la clé du compte). Restent
@@ -918,25 +929,24 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 
 ## État et limites connues
 
-- Les versions Windows sont compilées depuis Linux ; la capture d'un écran ou
-  d'une application, la capture du son (WASAPI) et la touche globale n'ont pas
-  encore été essayées sur une vraie machine. Certaines applications dessinées
-  par la carte graphique (jeux en plein écran) peuvent donner une image noire
-  en partage d'application : partage alors l'écran.
+- Zogmate est un projet jeune : la première version publique date du 21 décembre
+  2026. Une petite communauté s'en sert, surtout sous Windows, pour parler et
+  partager son écran. Il reste des bugs : dis-les dans Réglages, « Feedback », ou
+  dans les [tickets](https://github.com/tpodgro/zogmate/issues).
+- Un jeu en plein écran exclusif peut donner une image noire quand on ne partage que
+  sa fenêtre : partage alors l'écran, ou passe le jeu en plein écran fenêtré.
 - Le son d'un partage est capté sous Windows 10 (version 2004) ou plus récent,
   et diffusé en stéréo (en mono pour une version plus ancienne que la 0.22). Sous
   Linux le partage se fait sans le son.
-- Mes appareils : essayé sur un annuaire de test local. Avec le même compte
-  sur deux appareils allumés en même temps, l'appel direct d'un ami arrive
-  sur celui qui s'est annoncé en dernier.
-- L'ouverture automatique du port n'a pas pu être essayée sur une vraie box
-  (seules les parties calculables sont testées automatiquement).
-- Noms de serveur et appels directs : essayés sur un annuaire de test local
-  (deux applications sur une même machine), pas encore sur l'annuaire public
-  réel ni entre deux box. Un nom ou un ami peut mettre quelques secondes à
+- Mes appareils : avec le même compte sur deux appareils allumés en même temps,
+  l'appel direct d'un ami arrive sur celui qui s'est annoncé en dernier.
+- L'ouverture automatique du port dépend de ta box : il lui faut UPnP ou NAT-PMP, et
+  une adresse IP qui ne soit pas partagée entre plusieurs abonnés. Nous n'avons pas la
+  liste des box qui marchent. Sinon, redirige le port à la main ou prends un VPS.
+- Noms de serveur et appels directs : un nom ou un ami peut mettre quelques secondes à
   être trouvé, et jusqu'à une minute juste après le démarrage.
-- Appels directs : le perçage des box a été essayé avec des box simulées sous
-  Linux. Il échoue sans IPv6 quand une des deux connexions change de port à chaque
+- Appels directs entre deux box fermées : surtout essayés avec des box simulées. Ils
+  échouent sans IPv6 quand une des deux connexions change de port à chaque
   destinataire (4G/5G, certaines entreprises) et que l'autre n'a pas pu ouvrir
   le sien, ou quand un réseau interdit l'UDP : l'application le dit, et il
   reste à se retrouver sur un serveur. Quelqu'un qu'un participant invite sans

@@ -1,6 +1,7 @@
 //! Le tchat : onglets, messages, modification sur place, messages épinglés,
 //! liens vers un message et bannières.
 
+use super::alerts::Go;
 use super::history::{Finder, Heights};
 use super::i18n::tr;
 use super::theme::{self, bold, pal};
@@ -706,7 +707,11 @@ impl App {
                 let name = v.channel_name(channel);
                 v.unlocked.remove(&channel);
                 v.forget(channel);
-                self.toast(tf!("« {} » n'est plus accessible en lecture.", name), false);
+                self.toast_to(
+                    tf!("« {} » n'est plus accessible en lecture.", name),
+                    false,
+                    Go::Chat,
+                );
             }
             ServerMsg::Found { id, message } => {
                 v.links.insert(id, Some(message.clone()));
