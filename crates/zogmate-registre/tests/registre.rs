@@ -2,6 +2,7 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
+use zogmate_registre::creators::{Door, Origin};
 use zogmate_registre::feedback::pack;
 use zogmate_registre::http::{Answer, Service};
 use zogmate_registre::ledger::{Gain, Ledger, Refusal, Reward, State};
@@ -2215,4 +2216,215 @@ fn the_history_tells_every_move_and_adds_up() {
     assert_eq!(after.len(), mine.len());
     assert_eq!(after[3], (-30, What::Sent(String::new())));
     assert_eq!(after[4], (7, What::Received(String::new())));
+}
+
+fn invite(code: &str, from: Origin) -> Action {
+    let code = code.to_string();
+    Action::Invite { code, from }
+}
+
+/// Un créateur, son code TOMAZKI, et un nouveau qui le donne.
+fn with_creator(l: &mut Ledger, monthly: u32) {
+    open(l, "star", MONDAY);
+    l.make_creator("Tomazki", "star", (1, 2), monthly, MONDAY)
+        .unwrap();
+}
+
+#[test]
+fn a_creator_code_pays_both_once_the_newcomer_stays() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    with_creator(&mut l, 100);
+    open(&mut l, "new", MONDAY);
+    let s = l
+        .act("new", invite("tomazki", Origin::Store), MONDAY)
+        .unwrap();
+    // L'objet tout de suite, et aucun Spark.
+    assert_eq!((s.balance, s.presents.len()), (0, 1));
+    assert!(l.unlocked("new").items.contains(&(1, 2)));
+    assert_eq!(s.invited.unwrap().name, "TOMAZKI");
+    let again = l.act("new", invite("TOMAZKI", Origin::Store), MONDAY);
+    assert_eq!(again, Err(Refusal::AlreadyInvited));
+    for d in 0..2 {
+        talk(&mut l, &[("new", 1)], MONDAY + d * DAY, 12, false);
+    }
+    assert_eq!(balance(&mut l, "star"), 0);
+    // Le troisième jour, sans jamais croiser le créateur.
+    talk(&mut l, &[("new", 1)], MONDAY + 2 * DAY, 12, false);
+    assert_eq!(balance(&mut l, "star"), 150);
+    assert_eq!(balance(&mut l, "new"), 3 * 10 + 150);
+    talk(&mut l, &[("new", 1)], MONDAY + 3 * DAY, 12, false);
+    assert_eq!(balance(&mut l, "star"), 150);
+    drop(l);
+    // Tout se retrouve en relisant le journal.
+    let mut l = dir.ledger();
+    let state = open(&mut l, "star", MONDAY + 3 * DAY);
+    let mine = &state.creator[0];
+    assert_eq!((mine.total.joined, mine.total.stayed), (1, 1));
+    assert_eq!((mine.total.store, mine.total.creator), (1, 150));
+    assert!(open(&mut l, "new", MONDAY).invited.unwrap().paid);
+    let all = l.creators(MONDAY + 3 * DAY);
+    assert_eq!((all[0].active, all[0].months.len()), (1, 1));
+    // Un nouveau qui part ne fausse pas les chiffres, et son nom disparaît.
+    l.act("new", Action::Erase, MONDAY + 4 * DAY).unwrap();
+    assert_eq!(l.creators(MONDAY)[0].total.stayed, 1);
+    // Le créateur non plus : son code se ferme de lui-même.
+    l.act("star", Action::Erase, MONDAY + 4 * DAY).unwrap();
+    assert!(
+        !std::fs::read_to_string(dir.journal())
+            .unwrap()
+            .contains("\"star\"")
+    );
+    assert!(!l.shares("TOMAZKI"));
+}
+
+#[test]
+fn a_creator_code_and_a_sponsor_add_up() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    with_creator(&mut l, 100);
+    let friend = open(&mut l, "ami", MONDAY).sponsor_code;
+    open(&mut l, "new", MONDAY + 60);
+    for code in ["TOMAZKI", &friend] {
+        l.act("new", invite(code, Origin::Other), MONDAY + 60)
+            .unwrap();
+    }
+    for d in 0..3 {
+        let both = [("ami", 1), ("new", 1)];
+        talk(&mut l, &both, MONDAY + 120 + d * DAY, 12, false);
+    }
+    assert_eq!(balance(&mut l, "new"), 30 + 150 + 100);
+    assert_eq!(balance(&mut l, "ami"), 30 + 150);
+    assert_eq!(balance(&mut l, "star"), 150);
+}
+
+#[test]
+fn a_creator_is_capped_each_month_but_newcomers_are_not() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    with_creator(&mut l, 1);
+    for id in ["a", "b"] {
+        open(&mut l, id, MONDAY);
+        l.act(id, invite("TOMAZKI", Origin::Direct), MONDAY)
+            .unwrap();
+    }
+    for d in 0..3 {
+        let both = [("a", 1), ("b", 2)];
+        talk(&mut l, &both, MONDAY + d * DAY, 12, false);
+    }
+    assert_eq!(balance(&mut l, "star"), 150);
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (180, 180));
+    let total = l.creators(MONDAY)[0].total;
+    assert_eq!((total.stayed, total.rewarded, total.direct), (2, 1, 2));
+}
+
+#[test]
+fn a_creator_code_closes_then_stops() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    with_creator(&mut l, 100);
+    for id in ["a", "b", "late"] {
+        open(&mut l, id, MONDAY);
+    }
+    let code = || invite("TOMAZKI", Origin::Other);
+    l.act("a", code(), MONDAY).unwrap();
+    let own = l.act("star", code(), MONDAY);
+    assert_eq!(own, Err(Refusal::UnknownCode));
+    let late = l.act("late", code(), MONDAY + 8 * DAY);
+    assert_eq!(late, Err(Refusal::TooLateForSponsor));
+    l.set_creator("TOMAZKI", Door::Stopped, 100, MONDAY)
+        .unwrap();
+    assert_eq!(l.act("b", code(), MONDAY), Err(Refusal::CodeExpired));
+    for d in 0..3 {
+        talk(&mut l, &[("a", 1)], MONDAY + d * DAY, 12, false);
+    }
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "star")), (30, 0));
+    // Fermé : ceux déjà inscrits touchent leur gain au vocal suivant.
+    l.set_creator("TOMAZKI", Door::Closed, 100, MONDAY).unwrap();
+    talk(&mut l, &[("a", 1)], MONDAY + 3 * DAY, 12, false);
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "star")), (190, 150));
+}
+
+#[test]
+fn creator_names_are_plain_and_unique() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    with_creator(&mut l, 100);
+    let sponsor = open(&mut l, "b", MONDAY).sponsor_code;
+    let mut make = |name: &str, item| l.make_creator(name, "b", item, 100, MONDAY);
+    // « O » et « 0 » se lisent pareil : un seul des deux noms existe.
+    for taken in ["TOMAZKI", "T0MAZK1", &sponsor] {
+        assert_eq!(make(taken, (1, 2)), Err(Refusal::NameTaken), "{taken}");
+    }
+    for bad in ["ab", "nom trop long pour tenir", "été26", "a-b-c"] {
+        assert_eq!(make(bad, (1, 2)), Err(Refusal::BadRequest), "{bad}");
+    }
+    // Ni gratuit, ni trop cher.
+    for item in [(1, 1), (3, 1)] {
+        assert_eq!(make("BRAISE", item), Err(Refusal::UnknownItem));
+    }
+    make("BRAISE", (1, 2)).unwrap();
+    assert_eq!(make("BRAISE2", (1, 2)), Err(Refusal::HasCreatorCode));
+}
+
+#[test]
+fn the_site_counts_a_visitor_once_a_day() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    with_creator(&mut l, 100);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let seal = || Seal::load_or_generate(&dir.0).unwrap();
+    let start = |l: Ledger| {
+        let service = std::sync::Arc::new(Service::new(l, seal(), "cle".into()));
+        let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"));
+        let listener = listener.unwrap();
+        let at = listener.local_addr().unwrap();
+        (
+            at,
+            runtime.spawn(zogmate_registre::http::serve(listener, service)),
+        )
+    };
+    let click = |at, code: &str, to: &str, browser: &str| {
+        use std::io::{Read, Write};
+        let body = format!(r#"{{"code":"{code}","to":"{to}"}}"#);
+        let mut stream = std::net::TcpStream::connect(at).unwrap();
+        let length = body.len();
+        write!(
+            stream,
+            "POST /sparks/clic HTTP/1.1\r\nUser-Agent: {browser}\r\nContent-Length: {length}\r\n\r\n{body}"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.contains("Access-Control-Allow-Origin: *"));
+        answer.split(' ').nth(1).unwrap().to_string()
+    };
+    let (at, task) = start(l);
+    for (to, browser) in [
+        ("visit", "a"),
+        ("visit", "a"),
+        ("visit", "b"),
+        ("store", "a"),
+        ("browser", "b"),
+    ] {
+        assert_eq!(click(at, "tomazki", to, browser), "200");
+    }
+    assert_eq!(click(at, "INCONNU", "visit", "a"), "404");
+    assert_eq!(click(at, "TOMAZKI", "ailleurs", "a"), "400");
+    task.abort();
+    let _ = runtime.block_on(task);
+    // Les totaux survivent à un redémarrage, sans adresse ni navigateur.
+    let written = std::fs::read_to_string(dir.0.join("clics.json")).unwrap();
+    assert!(!written.contains("127.0.0.1"));
+    let (at, _task) = start(dir.ledger());
+    let (status, all) =
+        zogmate_registre::http::order(at, "cle", &zogmate_registre::http::Admin::Creators).unwrap();
+    let months = all[0]["months"].as_array().unwrap();
+    let clicks = &months.last().unwrap()["clicks"];
+    assert_eq!(status, 200);
+    assert_eq!(
+        (clicks["visit"].as_u64(), clicks["store"].as_u64()),
+        (Some(2), Some(1))
+    );
+    assert_eq!(clicks["browser"].as_u64(), Some(1));
 }

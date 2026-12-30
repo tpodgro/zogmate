@@ -9,6 +9,8 @@
 //!   cette machine seulement (voir `zogmate-registre code`).
 
 use crate::census::{Census, News};
+use crate::clicks::{Click, Counter};
+use crate::creators::Door;
 use crate::follow::{self, Followers};
 use crate::ledger::{Ledger, Refusal, State};
 use crate::rules::{Item, SendLimits, Status, Tier};
@@ -101,6 +103,21 @@ pub enum Admin {
         until: Option<u64>,
         note: String,
     },
+    /// Le suivi des codes créateur, puis en créer un pour ce compte ou le changer.
+    Creators,
+    MakeCreator {
+        name: String,
+        id: String,
+        /// Objet Peu commun offert à chaque nouveau.
+        item: Item,
+        /// Nouveaux récompensés par mois, au plus.
+        monthly: u32,
+    },
+    SetCreator {
+        name: String,
+        door: Door,
+        monthly: u32,
+    },
     /// Feedbacks qui en sont là.
     Feedbacks(Status),
     /// La capture jointe à un feedback.
@@ -152,6 +169,7 @@ struct Inner {
     ledger: Ledger,
     limits: Limits,
     census: Census,
+    clicks: Counter,
 }
 
 pub struct Service {
@@ -169,9 +187,11 @@ pub(crate) fn refuse(status: u16, error: &str) -> Reply {
 
 impl Service {
     pub fn new(ledger: Ledger, seal: Seal, admin_key: String) -> Self {
+        let clicks = Counter::open(ledger.beside("clics.json"));
         Self {
             inner: Mutex::new(Inner {
                 ledger,
+                clicks,
                 limits: Limits::default(),
                 census: Census::default(),
             }),
@@ -307,6 +327,21 @@ impl Service {
         (200, json!({}))
     }
 
+    /// Une visite ou un clic sur le lien d'un créateur, dit par le site.
+    fn click(&self, data: &[u8], from: IpAddr, browser: &str, now: u64) -> Reply {
+        let Ok(Click { code, to }) = serde_json::from_slice(data) else {
+            return refuse(400, "bad_request");
+        };
+        let Inner { ledger, clicks, .. } = &mut *self.lock();
+        if !ledger.shares(&code) {
+            return refuse(404, "unknown_code");
+        }
+        if !clicks.note(&crate::normalize_code(&code), to, from, browser, now) {
+            return refuse(429, "too_many");
+        }
+        (200, json!({}))
+    }
+
     fn admin(&self, key: Option<&str>, data: &[u8], now: u64) -> Reply {
         // Comparer les empreintes : la durée ne dit rien de la clé.
         let digest = |k: &str| <sha2::Sha256 as sha2::Digest>::digest(k);
@@ -316,7 +351,12 @@ impl Service {
         let Ok(order) = serde_json::from_slice::<Admin>(data) else {
             return refuse(400, "bad_request");
         };
-        let Inner { ledger, census, .. } = &mut *self.lock();
+        let Inner {
+            ledger,
+            census,
+            clicks,
+            ..
+        } = &mut *self.lock();
         let done = match order {
             Admin::Make {
                 tier,
@@ -350,6 +390,22 @@ impl Service {
             } => ledger
                 .make_gift(amount, uses, until, &note, now)
                 .map(|code| json!({ "code": code })),
+            Admin::Creators => Ok(json!(clicks.join(ledger.creators(now)))),
+            Admin::MakeCreator {
+                name,
+                id,
+                item,
+                monthly,
+            } => ledger
+                .make_creator(&name, &id, item, monthly, now)
+                .map(|()| json!(clicks.join(ledger.creators(now)))),
+            Admin::SetCreator {
+                name,
+                door,
+                monthly,
+            } => ledger
+                .set_creator(&name, door, monthly, now)
+                .map(|()| json!(clicks.join(ledger.creators(now)))),
             Admin::Feedbacks(status) => Ok(json!(ledger.feedbacks(status))),
             Admin::Picture(n) => ledger.picture(n).map(|jpeg| json!({ "jpeg": jpeg })),
             Admin::Judge { n, status } => ledger.judge(n, status, now).map(|f| json!(f)),
@@ -370,6 +426,15 @@ impl Service {
                 self.ask(&r.body, r.visitor(peer), crate::now())
             }
             ("POST", "/sparks/serveurs") => self.count(&r.body, r.visitor(peer), crate::now()),
+            ("POST", "/sparks/clic") => {
+                let browser = r.header("user-agent").unwrap_or("");
+                let reply = self.click(&r.body, r.visitor(peer), browser, crate::now());
+                let mut response = Response::from(reply);
+                // Le site est sur un autre domaine, et lit si le code existe.
+                let open = ("Access-Control-Allow-Origin", "*".to_string());
+                response.headers.push(open);
+                return response;
+            }
             ("GET", "/sparks/cle") => (200, json!({ "key": crate::hex(&self.seal.public()) })),
             ("POST", "/admin") if peer.is_loopback() && r.header("x-forwarded-for").is_none() => {
                 self.admin(r.header("x-registre-key"), &r.body, crate::now())

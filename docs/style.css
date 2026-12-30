@@ -413,6 +413,8 @@ footer .wrap { width: min(1560px, 100% - 48px); }
 /* La proposition de lire en anglais. */
 .offre { position: fixed; z-index: 30; left: 50%; bottom: 20px; translate: -50% 0; display: flex; align-items: center; gap: 4px; width: max-content; max-width: calc(100% - 32px); padding: 6px; border-radius: 99px; background: #fff; box-shadow: 0 8px 30px rgb(0 0 0 / .35); }
 .offre button { min-height: 44px; padding: 8px 16px; border: 0; border-radius: 99px; background: none; color: #141518; font-weight: 500; cursor: pointer; }
+.createur { display: block; padding: 6px 6px 6px 20px; border-radius: 26px; color: #141518; line-height: 1.4; }
+.createur button { font-weight: 700; }
 
 /* Les pages sur un sujet, comme « Alternative à TeamSpeak ». */
 .tete { padding: clamp(150px, 20vh, 210px) 0 clamp(64px, 8vw, 110px); background: var(--orange); color: #141518; --focus: #141518; text-align: center; }

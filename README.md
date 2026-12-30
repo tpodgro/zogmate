@@ -403,6 +403,12 @@ complémentaires* puis *Exécuter quand même*.
   codes cadeaux, corrige un compte, lit les feedbacks et garde l'historique de ce que
   l'administrateur a fait (`deploy/install-admin.sh`). Il s'installe comme une app depuis le
   navigateur, avec sa propre icône.
+- **Codes créateur** : un créateur partage son code, ou son lien `zogmate.com/?code=NOM`. Qui
+  le tape au premier lancement (ou dans Réglages, Sparks, la première semaine) reçoit un
+  objet tout de suite, puis 150 Sparks après trois jours de vocal ; le créateur en gagne alors
+  150, pour 100 nouveaux par mois au plus. Le code s'ajoute à un parrainage. Il se crée, se
+  ferme et se suit dans le panel, page « Créateurs » : visites, clics, inscrits du Store ou de
+  l'installeur, restés, Sparks versés, mois par mois et en CSV. Des totaux seulement.
 - **Feedback** (Réglages) : envoie une idée ou un problème au créateur de Zogmate et
   suis ce qu'il devient. Tu peux y joindre une capture d'écran, choisie, collée ou
   déposée. Retenu, il rapporte 50 Sparks ; traité, 100 de plus. Depuis

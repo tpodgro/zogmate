@@ -530,9 +530,9 @@ impl App {
         };
         let edit = egui::TextEdit::singleline(&mut self.settings.sponsor_code)
             .id(id)
-            .hint_text(tr("Si un ami t'en a donné un"))
+            .hint_text(tr("Celui d'un ami ou d'un créateur"))
             .char_limit(32);
-        let r = form::field(ui, tr("Code de parrainage (facultatif)"), error, edit);
+        let r = form::field(ui, tr("Code d'invitation (facultatif)"), error, edit);
         (
             sponsor_code_fits(&self.settings.sponsor_code),
             pressed(ui, &r),
@@ -1036,10 +1036,13 @@ impl App {
     }
 }
 
-/// Rien, ou un code de parrainage entier.
+/// Rien, ou ce qui peut être le code d'un ami ou d'un créateur.
 fn sponsor_code_fits(typed: &str) -> bool {
+    let typed = typed.trim();
     let code = zogmate_registre::normalize_code(typed);
-    typed.trim().is_empty() || code.len() == zogmate_registre::rules::SPONSOR_CODE
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == ' ';
+    let whole = zogmate_registre::rules::CREATOR_CODE.contains(&code.len());
+    typed.is_empty() || (typed.chars().all(plain) && whole)
 }
 
 /// Entrée dans ce champ.
@@ -1090,10 +1093,10 @@ mod tests {
 
     #[test]
     fn a_sponsor_code_is_optional_but_whole() {
-        for good in ["", "  ", "K7QF2M9X", " k7qf-2m9x "] {
+        for good in ["", "  ", "K7QF2M9X", " k7qf-2m9x ", "Tomazki"] {
             assert!(sponsor_code_fits(good), "{good}");
         }
-        for bad in ["K7QF", "Léa#K7QF2M9XTB", "-"] {
+        for bad in ["K7", "un nom beaucoup trop long", "Léa#K7QF2M9XTB", "-"] {
             assert!(!sponsor_code_fits(bad), "{bad}");
         }
     }

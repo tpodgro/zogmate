@@ -9,6 +9,7 @@
 //! la demi-heure en cours, jamais un gain déjà versé.
 
 use crate::cash::{Nets, Tables};
+use crate::creators::{self, Creator, Door, Invited, Origin, Row, Tracked};
 use crate::feedback::{self, Board, Feedbacks, Mine, Sheet as FeedbackSheet};
 use crate::moves::{self, Move, What};
 use crate::pots::{Pots, Stake};
@@ -41,6 +42,9 @@ pub enum Gain {
     /// Ce nombre de jours de vocal, depuis toujours.
     Days(u16),
     Quest(Quest),
+    /// Un nouveau venu avec mon code créateur est resté, ou je suis ce nouveau.
+    Creator,
+    Welcome,
 }
 
 impl Gain {
@@ -80,6 +84,31 @@ pub(crate) enum Event {
     /// Un jour de vocal avec son parrain.
     Together {
         id: String,
+    },
+    /// Code créateur, puis ce qu'il devient. `by` est vide une fois le compte du
+    /// créateur effacé.
+    CreatorMade {
+        name: String,
+        by: String,
+        item: Item,
+        monthly: u32,
+    },
+    CreatorSet {
+        name: String,
+        door: Door,
+        monthly: u32,
+    },
+    /// Quelqu'un arrive avec ce code, puis reste. `rewarded` : le créateur touche
+    /// sa part, le plafond du mois n'est pas atteint.
+    Invited {
+        id: String,
+        name: String,
+        from: Origin,
+    },
+    Stayed {
+        id: String,
+        name: String,
+        rewarded: bool,
     },
     CodeMade {
         /// Empreinte du code : le journal ne permet pas de s'en servir.
@@ -262,6 +291,8 @@ impl Event {
             | Event::Bought { id, .. }
             | Event::Sponsored { id, .. }
             | Event::Together { id }
+            | Event::Invited { id, .. }
+            | Event::Stayed { id, .. }
             | Event::CodeUsed { id, .. }
             | Event::Adjusted { id, .. }
             | Event::Given { id, .. }
@@ -276,7 +307,9 @@ impl Event {
             | Event::FeedbackJudged { id, .. }
             | Event::Starred { id, .. }
             | Event::Rewarded { id, .. } => [id, ""],
+            Event::CreatorMade { by, .. } => [by, ""],
             Event::CodeMade { .. }
+            | Event::CreatorSet { .. }
             | Event::CodeRevoked { .. }
             | Event::GiftMade { .. }
             | Event::LimitsSet { .. }
@@ -302,6 +335,29 @@ impl Event {
             Event::Sponsored { id, by } if by == gone && id != gone => {
                 let by = String::new();
                 Some(Event::Sponsored { id, by })
+            }
+            // Le nom reste pris, et les chiffres du code restent justes.
+            Event::CreatorMade {
+                name,
+                by,
+                item,
+                monthly,
+            } if by == gone => {
+                let by = String::new();
+                Some(Event::CreatorMade {
+                    name,
+                    by,
+                    item,
+                    monthly,
+                })
+            }
+            Event::Invited { id, name, from } if id == gone => {
+                let id = String::new();
+                Some(Event::Invited { id, name, from })
+            }
+            Event::Stayed { id, name, rewarded } if id == gone => {
+                let id = String::new();
+                Some(Event::Stayed { id, name, rewarded })
             }
             Event::CodeUsed { id, code } | Event::GiftUsed { id, code, .. } if id == gone => {
                 let id = String::new();
@@ -391,6 +447,10 @@ impl Event {
             | Event::Rewarded { ref id, .. }
             | Event::TierCleared { ref id } => (id != gone).then_some(self),
             Event::CodeUsed { .. }
+            | Event::CreatorMade { .. }
+            | Event::CreatorSet { .. }
+            | Event::Invited { .. }
+            | Event::Stayed { .. }
             | Event::GiftUsed { .. }
             | Event::Staked { .. }
             | Event::Unstaked { .. }
@@ -462,6 +522,9 @@ struct Account {
     sponsor: Option<String>,
     /// Jours de vocal avec le parrain.
     together: BTreeSet<u64>,
+    /// Code créateur donné en arrivant, sous sa forme normalisée, et si ses Sparks
+    /// sont versés.
+    invited: Option<(String, bool)>,
     /// Parrainages récompensés, par mois.
     sponsored: BTreeMap<u64, usize>,
     /// Dernier jour où j'ai donné, et reçu, et combien ce jour-là.
@@ -617,6 +680,11 @@ impl Account {
         done.min(quest.goal())
     }
 
+    /// A parlé ces sept derniers jours.
+    fn active(&self, today: u64) -> bool {
+        self.days.iter().any(|(d, t)| d + 7 > today && t.voice)
+    }
+
     /// Jours de vocal dans la semaine de `day`.
     fn voice_days(&self, day: u64) -> usize {
         let week = rules::week_of(day);
@@ -755,6 +823,11 @@ pub enum Refusal {
     /// Palier déjà atteint : le code n'est pas consommé.
     TierReached,
     AlreadySponsored,
+    /// Un code créateur est déjà donné, ou ce compte en a déjà un à partager.
+    AlreadyInvited,
+    HasCreatorCode,
+    /// Ce nom de code est pris.
+    NameTaken,
     TooLateForSponsor,
     /// La personne à qui j'offre un objet, ou un pack, l'a déjà.
     TheyOwnIt,
@@ -908,6 +981,14 @@ pub struct State {
     pub sponsored: bool,
     /// Jours de vocal déjà passés avec son parrain.
     pub together: usize,
+    /// Le registre connaît les codes créateur : `Action::Invite` marche.
+    #[serde(default)]
+    pub invites: bool,
+    #[serde(default)]
+    pub invited: Option<Invited>,
+    /// Mes codes créateur, du plus ancien au plus récent.
+    #[serde(default)]
+    pub creator: Vec<creators::Mine>,
     pub firsts: Vec<First>,
     /// Celles que les applications d'avant la 0.30.0 ne connaissent pas.
     #[serde(default)]
@@ -976,6 +1057,8 @@ pub struct Ledger {
     accounts: HashMap<String, Account>,
     by_code: HashMap<String, String>,
     gifts: BTreeMap<String, GiftCode>,
+    /// Codes créateur, par leur nom normalisé.
+    creators: BTreeMap<String, Creator>,
     presence: HashMap<String, Presence>,
     /// Qui s'est servi de chaque code, et quand.
     redeemers: HashMap<String, Vec<(String, u64)>>,
@@ -1028,6 +1111,7 @@ impl Ledger {
             accounts: HashMap::new(),
             by_code: HashMap::new(),
             gifts: BTreeMap::new(),
+            creators: BTreeMap::new(),
             presence: HashMap::new(),
             redeemers: HashMap::new(),
             totals: BTreeMap::new(),
@@ -1167,7 +1251,7 @@ impl Ledger {
                         account.tier = Some(*tier);
                         account.granted = account.granted.max(tier.amount());
                     }
-                    Gain::Sponsored => {}
+                    Gain::Sponsored | Gain::Creator | Gain::Welcome => {}
                 }
             }
             Event::Bought { id, item, price } => {
@@ -1182,6 +1266,65 @@ impl Ledger {
             Event::Together { id } => {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.together.insert(day);
+            }
+            Event::CreatorMade {
+                name,
+                by,
+                item,
+                monthly,
+            } => {
+                let creator = Creator {
+                    name: name.clone(),
+                    by: by.clone(),
+                    item: *item,
+                    monthly: *monthly,
+                    made: at,
+                    door: Door::Open,
+                    months: BTreeMap::new(),
+                };
+                self.creators.insert(crate::normalize_code(name), creator);
+            }
+            Event::CreatorSet {
+                name,
+                door,
+                monthly,
+            } => {
+                if let Some(creator) = self.creators.get_mut(name) {
+                    (creator.door, creator.monthly) = (*door, *monthly);
+                    self.changed.insert(creator.by.clone());
+                }
+            }
+            Event::Invited { id, name, from } => {
+                if let Some(creator) = self.creators.get_mut(name) {
+                    let month = creator.month(at);
+                    month.joined += 1;
+                    match from {
+                        Origin::Store => month.store += 1,
+                        Origin::Direct => month.direct += 1,
+                        Origin::Other => {}
+                    }
+                    self.changed.insert(creator.by.clone());
+                }
+                if !id.is_empty() {
+                    let account = self.accounts.entry(id.clone()).or_default();
+                    account.invited = Some((name.clone(), false));
+                }
+            }
+            Event::Stayed { id, name, rewarded } => {
+                if let Some(creator) = self.creators.get_mut(name) {
+                    let month = creator.month(at);
+                    month.stayed += 1;
+                    month.welcome += rules::WELCOMED;
+                    if *rewarded {
+                        month.rewarded += 1;
+                        month.creator += rules::CREATOR;
+                    }
+                    self.changed.insert(creator.by.clone());
+                }
+                if !id.is_empty() {
+                    let account = self.accounts.entry(id.clone()).or_default();
+                    account.invited = Some((name.clone(), true));
+                }
             }
             Event::CodeMade {
                 code,
@@ -1397,6 +1540,7 @@ impl Ledger {
 
     /// Les comptes qui ont changé depuis la dernière fois.
     pub fn changed(&mut self) -> BTreeSet<String> {
+        self.changed.remove("");
         std::mem::take(&mut self.changed)
     }
 
@@ -1465,6 +1609,7 @@ impl Ledger {
             Action::First(first) => self.first(id, first),
             Action::Quest(quest) => self.quest(id, quest, now),
             Action::Sponsor(code) => self.sponsor(id, &code, now)?,
+            Action::Invite { code, from } => self.invite(id, &code, from, now)?,
             Action::Buy(item) => self.buy(id, item, now)?,
             Action::Deal { item, price, to } => {
                 if self.price(item, now)? > price {
@@ -1543,6 +1688,13 @@ impl Ledger {
             sponsor_code: account.code.clone(),
             sponsored: account.sponsor.is_some(),
             together: account.together.len().min(rules::SPONSOR_DAYS),
+            invites: true,
+            invited: account.invited.as_ref().map(|(name, paid)| Invited {
+                name: self.creators.get(name).map_or(name, |c| &c.name).clone(),
+                days: account.voice_total.min(rules::CREATOR_DAYS),
+                paid: *paid,
+            }),
+            creator: self.codes_of(id).map(|c| c.mine(now)).collect(),
             firsts: known,
             more_firsts,
             days: Some(account.voice_total),
@@ -1661,7 +1813,7 @@ impl Ledger {
         }
         let code = loop {
             let code = crate::random_code(rules::SPONSOR_CODE);
-            if !self.by_code.contains_key(&code) {
+            if !self.by_code.contains_key(&code) && !self.creators.contains_key(&code) {
                 break code;
             }
         };
@@ -1716,6 +1868,7 @@ impl Ledger {
 
         let today = account.days.get(&day).cloned().unwrap_or_default();
         let mut events = vec![];
+        let mut stayed = None;
         let mut earn = |id: &str, gain, amount| {
             events.push(Event::Earned {
                 id: id.to_string(),
@@ -1734,6 +1887,23 @@ impl Ledger {
                 if total >= days && !account.milestones.contains(&days) {
                     earn(id, Gain::Days(days), amount);
                 }
+            }
+            if let Some((name, false)) = &account.invited
+                && total >= rules::CREATOR_DAYS
+                && let Some(creator) = self.creators.get(name)
+                && creator.door != Door::Stopped
+            {
+                // Le créateur a pu effacer son compte.
+                let rewarded = self.accounts.contains_key(&creator.by) && creator.room(now);
+                earn(id, Gain::Welcome, rules::WELCOMED);
+                if rewarded {
+                    earn(&creator.by, Gain::Creator, rules::CREATOR);
+                }
+                stayed = Some(Event::Stayed {
+                    id: id.to_string(),
+                    name: name.clone(),
+                    rewarded,
+                });
             }
         }
         let blocks = (p.voice_secs / rules::BLOCK_SECS).min(rules::BLOCKS as u64) as u8;
@@ -1770,6 +1940,7 @@ impl Ledger {
             }
             events.push(Event::Together { id: id.to_string() });
         }
+        events.extend(stayed);
         Ok(events)
     }
 
@@ -1948,6 +2119,154 @@ impl Ledger {
             id: id.to_string(),
             by: by.clone(),
         }])
+    }
+
+    /// Le code reçu en arrivant : celui d'un créateur, sinon celui d'un ami.
+    fn invite(&self, id: &str, code: &str, from: Origin, now: u64) -> Result<Vec<Event>, Refusal> {
+        let name = crate::normalize_code(code);
+        let Some(creator) = self.creators.get(&name) else {
+            return self.sponsor(id, code, now);
+        };
+        let account = &self.accounts[id];
+        if creator.by == id {
+            return Err(Refusal::UnknownCode);
+        }
+        if account.invited.is_some() {
+            return Err(Refusal::AlreadyInvited);
+        }
+        if creator.door != Door::Open {
+            return Err(Refusal::CodeExpired);
+        }
+        if now.saturating_sub(account.opened) > rules::SPONSOR_DELAY {
+            return Err(Refusal::TooLateForSponsor);
+        }
+        let (id, item) = (id.to_string(), creator.item);
+        let mut events = vec![Event::Invited {
+            id: id.clone(),
+            name,
+            from,
+        }];
+        if account.tier != Some(Tier::Admin) && !account.items.contains(&item) {
+            events.push(Event::Given { id, item });
+        }
+        Ok(events)
+    }
+
+    fn codes_of(&self, id: &str) -> impl Iterator<Item = &Creator> {
+        let mut mine: Vec<_> = self.creators.values().filter(|c| c.by == id).collect();
+        mine.sort_by_key(|c| c.made);
+        mine.into_iter()
+    }
+
+    /// Crée un code créateur pour ce compte. Contrairement à un code cadeau, il est
+    /// public : le journal garde son nom.
+    pub fn make_creator(
+        &mut self,
+        name: &str,
+        id: &str,
+        item: Item,
+        monthly: u32,
+        now: u64,
+    ) -> Result<(), Refusal> {
+        self.sheet(id)?;
+        let name = creators::tidy(name).ok_or(Refusal::BadRequest)?;
+        if self.catalogue.price(item) != rules::price(1) {
+            return Err(Refusal::UnknownItem);
+        }
+        if monthly > rules::CREATOR_MOST {
+            return Err(Refusal::BadRequest);
+        }
+        let short = crate::normalize_code(&name);
+        if self.creators.contains_key(&short) || self.by_code.contains_key(&short) {
+            return Err(Refusal::NameTaken);
+        }
+        // Un seul à la fois : le plafond vaut pour la personne.
+        if self.codes_of(id).any(|c| c.door == Door::Open) {
+            return Err(Refusal::HasCreatorCode);
+        }
+        let event = Event::CreatorMade {
+            name,
+            by: id.to_string(),
+            item,
+            monthly,
+        };
+        self.commit(now, vec![event])
+    }
+
+    /// Ouvre, ferme ou arrête un code, et change son plafond.
+    pub fn set_creator(
+        &mut self,
+        name: &str,
+        door: Door,
+        monthly: u32,
+        now: u64,
+    ) -> Result<(), Refusal> {
+        let name = crate::normalize_code(name);
+        let creator = self.creators.get(&name).ok_or(Refusal::UnknownCode)?;
+        if monthly > rules::CREATOR_MOST {
+            return Err(Refusal::BadRequest);
+        }
+        if door == Door::Open && creator.door != Door::Open {
+            if creator.by.is_empty() {
+                return Err(Refusal::NotOpened);
+            }
+            if self.codes_of(&creator.by).any(|c| c.door == Door::Open) {
+                return Err(Refusal::HasCreatorCode);
+            }
+        }
+        let event = Event::CreatorSet {
+            name,
+            door,
+            monthly,
+        };
+        self.commit(now, vec![event])
+    }
+
+    /// Ce lien mène-t-il à un code qui sert encore ?
+    pub fn shares(&self, code: &str) -> bool {
+        let creator = self.creators.get(&crate::normalize_code(code));
+        creator.is_some_and(|c| c.door == Door::Open)
+    }
+
+    /// Un fichier rangé à côté du journal.
+    pub(crate) fn beside(&self, name: &str) -> PathBuf {
+        self.path.with_file_name(name)
+    }
+
+    /// Le suivi de tous les codes créateur, sans dire qui s'est inscrit.
+    pub fn creators(&self, now: u64) -> Vec<Tracked> {
+        let today = now / DAY;
+        let mut active: HashMap<&str, usize> = HashMap::new();
+        for account in self.accounts.values() {
+            if let Some((name, _)) = &account.invited
+                && account.active(today)
+            {
+                *active.entry(name).or_default() += 1;
+            }
+        }
+        let track = |(short, c): (&String, &Creator)| Tracked {
+            name: c.name.clone(),
+            id: c.by.clone(),
+            tag: match c.by.as_str() {
+                "" => String::new(),
+                by => zogmate_proto::tag_of(by),
+            },
+            item: c.item,
+            monthly: c.monthly,
+            made: c.made,
+            door: c.door,
+            active: active.get(short.as_str()).copied().unwrap_or(0),
+            total: c.total(),
+            months: (c.months.iter())
+                .map(|(m, all)| Row {
+                    year: m / 12,
+                    month: m % 12 + 1,
+                    all: *all,
+                    ..Row::default()
+                })
+                .collect(),
+        };
+        self.creators.iter().map(track).collect()
     }
 
     /// Un objet qui se vend, et que je n'ai pas. En retirer un marche toujours.
@@ -2377,10 +2696,7 @@ impl Ledger {
         }
         Overview {
             accounts: self.accounts.len(),
-            active: accounts
-                .clone()
-                .filter(|a| a.days.iter().any(|(d, t)| d + 7 > today && t.voice))
-                .count(),
+            active: accounts.clone().filter(|a| a.active(today)).count(),
             held: accounts.clone().map(|a| u64::from(a.balance)).sum(),
             items: accounts.map(|a| a.items.len()).sum(),
             tiers: tiers.into_iter().collect(),
