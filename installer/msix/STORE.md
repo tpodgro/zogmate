@@ -107,7 +107,7 @@ nouvelle note, réponds comme ci-dessus.
 > No account, no seat limit, no ads. Zogmate is free for noncommercial use, and its source code is public (PolyForm Strict licence). Written in Rust.
 >
 > THE LOBBY
-> Everyone sits around the fire as a 3D flame that moves its mouth and grows when they talk, so you see at a glance who is there. Ten places, from the living room to orbit, with light that follows the time of day.
+> Everyone sits around the fire as a 3D flame that moves its mouth and grows when they talk, so you see at a glance who is there. Eleven places, from the living room to the ocean floor, with light that follows the time of day.
 >
 > YOUR FLAME
 > Any color, twenty-one shapes and a wardrobe: eyes, mouths, glasses, hats, beards, wings and things to hold. The others see your choice. Some items unlock with Sparks, points you earn by talking, which you can turn off in the settings.
@@ -182,7 +182,7 @@ voice server, team chat
 > Sans compte, sans limite de places, sans publicité. Zogmate est gratuit pour un usage non commercial, et son code source est public (licence PolyForm Strict). Il est écrit en Rust.
 >
 > LE LOBBY
-> Chacun est une flamme en 3D assise autour du feu, qui remue la bouche et grandit quand il parle : tu vois d'un coup d'œil qui est là. Dix lieux, du salon à l'orbite, avec la lumière de l'heure qu'il est.
+> Chacun est une flamme en 3D assise autour du feu, qui remue la bouche et grandit quand il parle : tu vois d'un coup d'œil qui est là. Onze lieux, du salon au fond de l'océan, avec la lumière de l'heure qu'il est.
 >
 > TA FLAMME
 > La couleur que tu veux, vingt et une silhouettes et une garde-robe : yeux, bouches, lunettes, chapeaux, barbes, ailes, objets à tenir. Les autres voient ton choix. Certains objets se débloquent avec des Sparks, des points gagnés en parlant, que tu peux refuser dans les réglages.
