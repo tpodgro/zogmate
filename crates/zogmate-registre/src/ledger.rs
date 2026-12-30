@@ -1589,7 +1589,7 @@ impl Ledger {
             return vec![];
         }
         let code = loop {
-            let code = crate::random_code(8);
+            let code = crate::random_code(rules::SPONSOR_CODE);
             if !self.by_code.contains_key(&code) {
                 break code;
             }

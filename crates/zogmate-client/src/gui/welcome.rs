@@ -325,8 +325,13 @@ impl App {
                 if first {
                     r.request_focus();
                 }
-                let ok = !self.settings.nickname.trim().is_empty();
-                let enter = pressed(ui, &r);
+                let mut ok = !self.settings.nickname.trim().is_empty();
+                let mut enter = pressed(ui, &r);
+                if super::sparks::live() && !self.settings.sparks_off {
+                    let (good, sent) = self.ui_sponsor_code(ui);
+                    ok &= good;
+                    enter |= sent;
+                }
                 let label = if failed {
                     tr("Réessayer")
                 } else {
@@ -506,6 +511,29 @@ impl App {
         if end {
             self.end_welcome(ctx);
         }
+    }
+
+    /// Le code d'un ami, si on en a un. Il part au registre une fois l'accueil
+    /// passé. Rend s'il peut convenir, et si on a fait Entrée dedans.
+    fn ui_sponsor_code(&mut self, ui: &mut egui::Ui) -> (bool, bool) {
+        let good = sponsor_code_fits(&self.settings.sponsor_code);
+        let id = egui::Id::new("code-parrainage");
+        // Pas de reproche pendant qu'on le tape.
+        let typing = ui.memory(|m| m.has_focus(id));
+        let error = if good || typing {
+            ""
+        } else {
+            tr("Ce code n'est pas complet. Corrige-le, ou laisse vide.")
+        };
+        let edit = egui::TextEdit::singleline(&mut self.settings.sponsor_code)
+            .id(id)
+            .hint_text(tr("Si un ami t'en a donné un"))
+            .char_limit(32);
+        let r = form::field(ui, tr("Code de parrainage (facultatif)"), error, edit);
+        (
+            sponsor_code_fits(&self.settings.sponsor_code),
+            pressed(ui, &r),
+        )
     }
 
     /// Le serveur où l'on va : on le voit avant d'écrire quoi que ce soit.
@@ -1005,6 +1033,12 @@ impl App {
     }
 }
 
+/// Rien, ou un code de parrainage entier.
+fn sponsor_code_fits(typed: &str) -> bool {
+    let code = zogmate_registre::normalize_code(typed);
+    typed.trim().is_empty() || code.len() == zogmate_registre::rules::SPONSOR_CODE
+}
+
 /// Entrée dans ce champ.
 fn pressed(ui: &egui::Ui, r: &egui::Response) -> bool {
     r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -1049,6 +1083,16 @@ mod tests {
         r.shared_address = true;
         assert_eq!(Access::of(&r), Access::Shared);
         assert!(Access::Shared.warning().is_some() && Access::Unknown.warning().is_none());
+    }
+
+    #[test]
+    fn a_sponsor_code_is_optional_but_whole() {
+        for good in ["", "  ", "K7QF2M9X", " k7qf-2m9x "] {
+            assert!(sponsor_code_fits(good), "{good}");
+        }
+        for bad in ["K7QF", "Léa#K7QF2M9XTB", "-"] {
+            assert!(!sponsor_code_fits(bad), "{bad}");
+        }
     }
 
     #[test]

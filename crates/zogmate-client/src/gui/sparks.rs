@@ -791,6 +791,7 @@ impl App {
             self.ask_sparks(Action::Open);
         }
         self.follow_sparks();
+        self.sponsor_tick();
         if let Some(state) = &self.sparks.state {
             let missing = FIRSTS.into_iter().filter(|f| !state.did(*f));
             let new: Vec<First> = missing
@@ -810,6 +811,59 @@ impl App {
             self.ask_sparks(beat);
             ctx.request_repaint_after(BEAT);
         }
+    }
+
+    /// Donne le code de parrainage tapé au premier lancement.
+    fn sponsor_tick(&mut self) {
+        let Some(state) = &self.sparks.state else {
+            return;
+        };
+        if self.settings.sponsor_code.is_empty() || self.sparks.busy {
+            return;
+        }
+        let code = self.settings.sponsor_code.trim().to_string();
+        if state.sponsored || code.is_empty() {
+            self.settings.sponsor_code.clear();
+            self.settings.save();
+            return;
+        }
+        self.click_sparks(Action::Sponsor(code));
+    }
+
+    /// La réponse au code du premier lancement. Je ne suis pas sur la page Sparks :
+    /// elle se dit dans une bulle.
+    fn sponsor_answer(&mut self, refused: Option<&str>) {
+        if self.settings.sponsor_code.is_empty() {
+            return;
+        }
+        match refused {
+            None => {
+                let text = tf!(
+                    "Parrainage enregistré ! Après {} jours de vocal avec ton parrain, tu gagnes {} Sparks.",
+                    rules::SPONSOR_DAYS,
+                    rules::SPONSORED
+                );
+                self.toast_to(text, false, Go::Sparks);
+            }
+            Some(code @ ("unknown_code" | "already_sponsored" | "too_late_for_sponsor")) => {
+                if code == "unknown_code" {
+                    // À corriger sur la page Sparks, sans tout retaper.
+                    self.sparks.sponsor = self.settings.sponsor_code.clone();
+                    let text =
+                        tr("Ton code de parrainage n'existe pas. Clique ici pour le corriger.");
+                    self.toast_to(text, true, Go::Sparks);
+                } else {
+                    self.toast_to(refusal(code), true, Go::Sparks);
+                }
+            }
+            // Le registre n'a pas pu répondre : à refaire à sa prochaine ouverture.
+            Some(_) => {
+                self.sparks.state = None;
+                return;
+            }
+        }
+        self.settings.sponsor_code.clear();
+        self.settings.save();
     }
 
     /// Reste à l'écoute du registre, et redemande mon état dès qu'il a changé :
@@ -922,6 +976,9 @@ impl App {
                 if code == "not_opened" && !clicked {
                     self.sparks.state = None;
                 }
+                if matches!(action, Action::Sponsor(_)) {
+                    self.sponsor_answer(Some(&code));
+                }
                 if let Action::First(first) = action {
                     // À refaire quand le registre répondra.
                     if code == "network" {
@@ -1000,7 +1057,10 @@ impl App {
                     self.sparks.message = Some((all.into(), false));
                 }
             }
-            Action::Sponsor(_) => self.sparks.sponsor.clear(),
+            Action::Sponsor(_) => {
+                self.sparks.sponsor.clear();
+                self.sponsor_answer(None);
+            }
             Action::Feedback { .. } => self.sparks.feedback.sent(),
             Action::Send { to, amount } => {
                 let text = tf!("{} Sparks envoyés à {}.", amount, self.name_of(to));
