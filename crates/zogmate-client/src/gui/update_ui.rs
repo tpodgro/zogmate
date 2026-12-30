@@ -31,10 +31,20 @@ const START_WAIT: Duration = Duration::from_secs(3);
 const START_MOST: Duration = Duration::from_secs(12);
 const START_GUESS: Duration = Duration::from_secs(3);
 
-/// Allure d'un téléchargement que personne n'a demandé, en octets par seconde : une
-/// petite connexion garde l'essentiel pour le reste, surtout pendant un jeu.
+/// Allure d'un téléchargement que personne n'a demandé, en octets par seconde, quand je
+/// parle avec quelqu'un ou que je joue : une petite connexion garde l'essentiel pour le
+/// reste. À tout autre moment, il va aussi vite que possible.
 const GENTLE: u64 = 120_000;
 const GENTLE_GAMING: u64 = 40_000;
+
+/// L'allure du moment, zéro pour toute la vitesse. `gentle` : personne n'a cliqué.
+fn pace(gentle: bool, gaming: bool, talking: bool) -> u64 {
+    match (gentle, gaming, talking) {
+        (true, true, _) => GENTLE_GAMING,
+        (true, false, true) => GENTLE,
+        _ => 0,
+    }
+}
 
 /// Windows ne rouvre après une mise à jour qu'une application ouverte depuis une
 /// minute.
@@ -88,8 +98,10 @@ pub(super) struct UpdateUi {
     startup: Startup,
     /// Le téléchargement en cours a été lancé tout seul, sans clic.
     quiet: bool,
-    /// Il laisse la connexion au reste. Un clic lui rend toute sa vitesse.
+    /// Il laisse la connexion à un jeu ou au vocal. Un clic lui rend toute sa vitesse.
     gentle: Arc<AtomicBool>,
+    /// Quelqu'un d'autre est en vocal avec moi.
+    talking: Arc<AtomicBool>,
     /// Quand il a commencé.
     began: Instant,
     /// Quand l'application redémarrera, une fois l'avertissement affiché.
@@ -136,6 +148,7 @@ impl Default for UpdateUi {
             startup: Startup::Pending,
             quiet: false,
             gentle: Arc::default(),
+            talking: Arc::default(),
             began: Instant::now(),
             restart_at: None,
             snoozed: None,
@@ -216,6 +229,7 @@ impl UpdateUi {
         self.gentle = Arc::new(AtomicBool::new(gentle));
         self.began = Instant::now();
         let slow = self.gentle.clone();
+        let talking = self.talking.clone();
         let received = Arc::new(AtomicU64::new(0));
         self.state = State::Downloading(release.clone(), received.clone());
         let (tx, rx) = mpsc::channel();
@@ -224,10 +238,13 @@ impl UpdateUi {
         std::thread::Builder::new()
             .name("zog-maj".into())
             .spawn(move || {
-                let rate = || match slow.load(Ordering::Relaxed) {
-                    false => 0,
-                    true if zogmate_client::front::busy() => GENTLE_GAMING,
-                    true => GENTLE,
+                let rate = || {
+                    let slow = slow.load(Ordering::Relaxed);
+                    pace(
+                        slow,
+                        slow && zogmate_client::front::busy(),
+                        talking.load(Ordering::Relaxed),
+                    )
                 };
                 let result = update::download(&release, rate, |n| {
                     received.store(n, Ordering::Relaxed);
@@ -245,7 +262,9 @@ impl App {
     /// À appeler à chaque image, avant les autres panneaux : vérifie de temps
     /// en temps, suit le téléchargement et affiche le bandeau.
     pub(super) fn update_tick(&mut self, ctx: &egui::Context) {
+        let talking = self.talking_with_someone();
         let u = &mut self.updates;
+        u.talking.store(talking, Ordering::Relaxed);
         let due = u.last_check.is_none_or(|t| t.elapsed() >= CHECK_EVERY);
         let wanted = match u.kind {
             Kind::Store => self.settings.auto_update,
@@ -720,6 +739,16 @@ impl App {
             || zogmate_client::front::busy()
     }
 
+    /// Suis-je en vocal avec quelqu'un, sur un serveur ou dans un appel ?
+    fn talking_with_someone(&self) -> bool {
+        self.view.as_ref().is_some_and(|v| {
+            let mine = v.my_channel();
+            v.clients
+                .values()
+                .any(|c| c.id != v.me && c.channel == mine)
+        })
+    }
+
     /// Redémarrer couperait un partage, un appel, une partie, un envoi ou mon
     /// serveur. Être en vocal ne compte pas : on revient dans le même canal.
     fn update_would_interrupt(&self) -> bool {
@@ -993,6 +1022,16 @@ pub(super) fn settings_section(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_update_only_slows_down_for_a_game_or_a_talk() {
+        assert_eq!(pace(true, false, false), 0);
+        assert_eq!(pace(true, false, true), GENTLE);
+        assert_eq!(pace(true, true, false), GENTLE_GAMING);
+        assert_eq!(pace(true, true, true), GENTLE_GAMING);
+        // Un clic : toute la vitesse, quoi que je fasse.
+        assert_eq!(pace(false, true, true), 0);
+    }
 
     #[test]
     fn a_slow_line_does_not_wait_for_the_update() {
