@@ -15,7 +15,7 @@ const DUSK: Color32 = Color32::from_rgb(0x24, 0x12, 0x16);
 /// Ce qui porte un texte dans la salle.
 const PLATE: Color32 = Color32::from_rgb(0x17, 0x10, 0x12);
 /// Du milieu d'une flamme à son pied, en rayons.
-const FOOT: f32 = 0.98;
+pub(super) const FOOT: f32 = 0.98;
 /// Combien les cartes posées se relèvent vers nous.
 const TILT: f32 = 0.22;
 
@@ -128,6 +128,14 @@ impl App {
         let warm = Color32::WHITE.gamma_multiply(flicker);
         if let Some(s) = &scene {
             view.ground(&p, &s.ground, Color32::WHITE);
+            let name = if tall {
+                "gradins-haut.webp"
+            } else {
+                "gradins-large.webp"
+            };
+            if let Some(wood) = parlor::ground(&ctx, name) {
+                view.stands(&p, &wood, parlor::bleachers(tall));
+            }
             let hearth = view.room.fire;
             lobby::chimney(&p, view.at(hearth), view.unit(hearth), 0.62, t);
             view.ground(&p, &s.glow, warm);
@@ -158,6 +166,11 @@ impl App {
             })
             .collect();
         let left = self.play.left();
+        // Les spectateurs, derrière tous les joueurs.
+        let turn = v.turn.map(usize::from);
+        let toward = turn.and_then(|t| chairs.iter().find(|c| c.seat == t));
+        let looks = toward.map_or(view.felt(view.room.pot), |c| c.flame);
+        self.ui_bleachers(ui, &p, &view, tall, table, seats, looks);
         for c in chairs.iter().filter(|c| c.far()) {
             self.ui_flame(&p, &view, &chairs, *c, v, seats, left);
         }

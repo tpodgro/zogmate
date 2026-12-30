@@ -15,7 +15,9 @@ const GOLD = '#ffb45c', DARK = '#141518', PLATE = '#171012';
 const CELL_W = 240, CELL_H = 340, CARD_HIGH = CELL_H / CELL_W, CELL_GROW = 240 / 230;
 const DEALER = 5, CHIPS = [[1000, 4], [500, 1], [100, 0], [50, 3], [10, 2]];
 
-const parlor = { plan: null, images: new Map(), drawn: 0, running: false, seen: new Map(), table: null };
+// Rayon d'un spectateur sur les gradins, plus petit que celui d'un joueur.
+const GUEST = 0.5;
+const parlor = { plan: null, gradins: null, guests: [], images: new Map(), drawn: 0, running: false, seen: new Map(), table: null };
 
 // Une image de la salle, demandée la première fois qu'on en a besoin.
 function parlorImage(name, then = null) {
@@ -27,14 +29,15 @@ function parlorImage(name, then = null) {
 }
 function parlorPlan() {
   if (!parlor.plan) { parlor.plan = {}; fetch('jeux/salle.json').then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then((p) => { parlor.plan = p; }).catch((e) => { parlor.plan = null; log('salle de poker :', e); }); }
+  if (!parlor.gradins) { parlor.gradins = {}; fetch('jeux/gradins.json').then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then((p) => { parlor.gradins = p; }).catch((e) => { log('gradins :', e); }); }
   return parlor.plan;
 }
 
 // La salle se charge pendant qu'on attend les joueurs.
 function warmParlor() {
   parlorPlan();
-  const room = $('game'), name = room.clientWidth < room.clientHeight * 1.25 ? 'salle-haut' : 'salle-large';
-  for (const one of [name, name + '-feu', 'cartes', 'jetons']) parlorImage(one);
+  const room = $('game'), size = room.clientWidth < room.clientHeight * 1.25 ? 'haut' : 'large', name = 'salle-' + size;
+  for (const one of [name, name + '-feu', 'gradins-' + size, 'cartes', 'jetons']) parlorImage(one);
 }
 
 // Où s'assoient les autres, selon leur nombre : toujours en face et bien répartis.
@@ -145,9 +148,9 @@ const flight = (from, to, k) => to.map((v, i) => mixed(from[i], v, k) + (i === 2
 // Les flammes de la table, calculées d'un coup par la carte graphique.
 function seatFlames(chairs, view, t, ratio) {
   const fire = view.at(view.room.feu), list = [];
-  cheerSpots(chairs);
+  cheerSpots(chairs.filter((c) => !c.guest));
   for (const c of chairs) {
-    const seat = G.table.seats[c.seat], u = seat && personHere(seat.identity); if (!seat) continue;
+    const seat = c.guest ? { identity: c.guest.identity, name: c.guest.nickname } : G.table.seats[c.seat], u = c.guest || (seat && personHere(seat.identity)); if (!seat) continue;
     const cheer = c.cheer !== undefined && !!u && !c.asleep, mood = c.asleep || (!u && !isRobot(seat)) ? 'away' : !u ? 'calm' : cheer ? 'talking' : moodOf(u), level = still() || !u ? 0 : cheer ? c.cheer : S.levels.get(u.id) || 0, size = c.r * FLAME_SIZE, seed = (hashName(seat.identity) % 997) / 997;
     const [jx, jy] = tossJolt(seat.identity), x = c.flame[0] + jx * c.r, y = c.flame[1] + c.r * (FOOT + jy), my = y - size * 0.4, dir = ([a, b]) => { const n = Math.hypot(a - x, b - my) || 1; return [(a - x) / n, (b - my) / n]; };
     const [gx, gy] = dir(c.looks), [fx, fy] = dir(fire), voice = mood === 'talking' ? 0.16 + 0.84 * level : 0;
@@ -163,6 +166,38 @@ function seatFlames(chairs, view, t, ratio) {
   for (const f of list) f.volume = flameVolume(f.x, f.y, f.size, f);
   stage3d.volumes(list, ratio).forEach((cell, i) => { list[i].cell = cell; });
 }
+// --- Les gradins ----------------------------------------------------------------------------------
+// Une image par salle, celle de gauche ; celle de droite est son reflet (`tools/gen-gradins.py`).
+function paintBleachers(g, view, size) {
+  const img = parlorImage('gradins-' + size), plan = parlor.gradins[size];
+  if (!img || !plan) return;
+  const [x0, y0, x1, y1] = plan.cadre, w = (x1 - x0) * view.wide, h = (y1 - y0) * view.high, y = view.top + y0 * view.high;
+  g.drawImage(img, view.left + x0 * view.wide, y, w, h);
+  g.save(); g.translate(view.left + (1 - x0) * view.wide, y); g.scale(-1, 1); g.drawImage(img, 0, 0, w, h); g.restore();
+}
+// Les places, un côté puis l'autre, les meilleures d'abord ; le rang du fond se peint en premier.
+// Une place libre n'a pas de `guest`.
+function bleacherSeats(view, size, looks, now) {
+  const plan = parlor.gradins[size]; if (!plan) return [];
+  return plan.places.flatMap(([x, y, z], i) => [[i * 2, [x, y, z]], [i * 2 + 1, [-x, y, z]]]).sort((a, b) => b[1][1] - a[1][1]).map(([n, at]) => {
+    const guest = S.clients.get(G.bench[n]) || null, foot = view.at(at), full = view.unit(at) * GUEST, r = full * (guest ? 0.05 + 0.95 * parlorSeen(`gradin ${guest.id}`, 0.4, now) : 1);
+    return { guest, foot, r, flame: [foot[0], foot[1] - r * FOOT], looks };
+  });
+}
+// Le nom d'un spectateur sous la souris, et les coussins libres pour qui veut s'asseoir.
+function aimBleachers(canvas) {
+  const under = (ev) => {
+    const r = canvas.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top, [px, py] = [(c) => c.foot[0] - x, (c) => (c.guest ? c.flame[1] : c.foot[1]) - y];
+    if ([...cheers.spots.values()].some((s) => Math.hypot(s.x - x, s.y - y) < s.r)) return null;
+    return parlor.guests.findLast((c) => (c.guest || maySit()) && Math.abs(px(c)) < c.r && Math.abs(py(c)) < c.r * (c.guest ? 1.1 : 0.7)) || null;
+  };
+  canvas.addEventListener('pointermove', (ev) => {
+    const on = under(ev); if (!on) return;
+    canvas.style.cursor = on.guest ? '' : 'pointer'; canvas.title = on.guest ? on.guest.nickname : tr("S'asseoir avec les spectateurs");
+  });
+  canvas.addEventListener('click', (ev) => { const on = under(ev); if (on && !on.guest) act({ Watch: true }); });
+}
+
 function paintSeated(g, f, ratio) {
   if (!f) return;
   paintShadow(g, f.x, f.y, f.size * 0.5, f.size * 0.15, 0.45);
@@ -190,13 +225,14 @@ const handOut = (h) => h.status === 'Folded' || h.status === 'Out';
 function paintTable(g, W, H, ratio, room, stamp) {
   const t = G.table, v = t.stage.Poker, me = t.me !== null && v.hands[t.me] ? t.me : null, narrow = W < 640, tall = room === parlor.plan.haut;
   const foot = me === null ? 10 : W < 780 ? 128 : 84, view = parlorView(W, H - foot * (tall ? 0.75 : 0.25), room), time = still() ? 0 : stamp / 1000, left = t.total ? timeLeft() / t.total : 0;
-  const name = tall ? 'salle-haut' : 'salle-large', ground = parlorImage(name), light = parlorImage(name + '-feu');
+  const size = tall ? 'haut' : 'large', name = 'salle-' + size, ground = parlorImage(name), light = parlorImage(name + '-feu');
   g.fillStyle = '#241216'; g.fillRect(0, 0, W, H);
   // Le feu éclaire toute la pièce, et vacille.
   const warm = 0.62 + 0.12 * Math.sin(time * 9.1) * Math.sin(time * 3.3) + 0.08 * Math.sin(time * 5.7);
   const warmed = () => { if (!light) return; g.globalCompositeOperation = 'lighter'; g.globalAlpha = warm; paintRoom(g, view, light); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; };
   if (ground) {
     paintRoom(g, view, ground);
+    paintBleachers(g, view, size);
     paintFire(g, ...view.at(room.feu), view.unit(room.feu), 0.62, time, null);
     warmed();
     room.lueurs.forEach((at, n) => { const size = view.unit(at) * 0.55; glow(g, ...view.at(at), size, size, '#ffb866', 0.3 + 0.1 * Math.sin(time * 2.3 + n * 1.7)); });
@@ -213,12 +249,15 @@ function paintTable(g, W, H, ratio, room, stamp) {
   // Ma flamme, à gauche de mes cartes.
   const mw = clamp(H * 0.118, 58, 96), high = mw * CARD_HIGH, mine = [W / 2, H - foot - high / 2 + 2], mr = mw * (narrow ? 0.38 : 0.46);
   const self = me === null ? null : { seat: me, r: mr, flame: [mine[0] - mw * 1.05 - mr - 12, mine[1] + (narrow ? high / 2 - mr : high * 0.12)], looks: pot, asleep: v.hands[me].away };
-  seatFlames(self ? [...chairs, self] : chairs, view, time, ratio);
+  const actor = chairs.find((o) => o.seat === v.turn), guests = parlor.guests = bleacherSeats(view, size, actor ? actor.flame : pot, stamp), sat = guests.filter((c) => c.guest);
+  seatFlames([...sat, ...chairs, ...(self ? [self] : [])], view, time, ratio);
   const flame = (c) => {
     if (v.over && v.hands[c.seat].won > 0) glow(g, ...c.flame, c.r * 3.2, c.r * 3.2, GOLD, 0.55);
     if (v.turn === c.seat) paintCountdown(g, c.flame, c.r * 1.28, left);
     paintSeated(g, c.paint, ratio);
   };
+  // Les spectateurs, derrière tous les joueurs.
+  for (const c of sat) paintSeated(g, c.paint, ratio);
   for (const c of chairs) if (c.far) flame(c);
   if (ground) { g.save(); g.clip(tableEdge(view)); paintRoom(g, view, ground); warmed(); g.restore(); }
   for (const c of chairs) if (!c.far) flame(c);
@@ -314,7 +353,7 @@ function renderPoker() {
   const t = G.table, v = t.stage.Poker, { body } = G.nodes, me = t.me !== null && v.hands[t.me] ? t.me : null;
   // Mes boutons restent en place tant que c'est le même tour : la glissière aussi.
   let room = body.querySelector('.pk-room');
-  if (!room) { body.textContent = ''; room = el('canvas', 'pk-room'); room.setAttribute('role', 'img'); body.append(room, el('div', 'pk-moves')); aimTosses(room); }
+  if (!room) { body.textContent = ''; room = el('canvas', 'pk-room'); room.setAttribute('role', 'img'); body.append(room, el('div', 'pk-moves')); aimTosses(room); aimBleachers(room); }
   // Ce que dit la table, pour qui ne la voit pas.
   const said = [me === null ? [] : v.hands[me].cards, v.board].filter((c) => c.length).map((c) => c.map(cardName).join(', '));
   room.setAttribute('aria-label', [GAME_NAMES.Poker, ...said, `${tr('Pot')} ${amount(v.pot)}`].join('. '));

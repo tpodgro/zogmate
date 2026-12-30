@@ -13,7 +13,7 @@ const G = {
   // La pause et son vote, leur arrivée, et l'état d'avant tant que la table n'a pas suivi.
   recess: null, recessAt: 0, recessOld: null,
   // Les spectateurs assis, dans l'ordre d'arrivée.
-  stands: [],
+  stands: [], bench: [],
   // Cette table est celle d'un autre canal, que je regarde sans y être ; et celle que j'ai demandé à voir.
   far: false, asked: null,
 };
@@ -198,7 +198,7 @@ function onTable(table, felt = null) {
   if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
   // La table d'un autre canal : rien ne continue de l'une à l'autre.
   if (table && before && before.channel !== table.channel) { before = null; G.shown = false; }
-  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.recess = G.recessOld = null; G.stands = []; G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
+  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.recess = G.recessOld = null; G.stands = []; G.bench = []; G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
   const game = GAME_NAMES[kindOf(table)];
   let news = null;
@@ -548,7 +548,16 @@ function gameFace(i, size, asleep = false) {
 // --- Les spectateurs ---------------------------------------------------------------------------
 // Comme dans l'application (`gui/stands.rs`) : ceux qui regardent sans jouer s'assoient dans une
 // tribune à part, dans la salle d'attente puis dans une bande sous le jeu (protocole 44, et 47 d'un autre canal).
-function onStands(all) { G.stands = all; renderStands(); }
+// Au poker, ils sont aussi dans la salle, sur des gradins : chacun y garde sa place, `G.bench`.
+const BENCH = 12;
+function onStands(all) { G.stands = all; settleBench(G.bench, all); renderStands(); }
+// Qui était assis ne bouge pas ; les autres prennent la première place libre, et ceux du
+// fond en trop avancent dès qu'il y en a une.
+function settleBench(bench, all) {
+  bench.length = Math.min(bench.length, BENCH);
+  bench.forEach((id, i) => { if (!all.includes(id)) bench[i] = null; });
+  for (const id of all) if (!bench.includes(id)) { const free = bench.indexOf(null); if (free < 0) bench.push(id); else bench[free] = id; }
+}
 const onlookers = () => G.stands.map((id) => S.clients.get(id)).filter(Boolean);
 const knowsStands = () => S.protocol >= (G.far ? 47 : 44);
 const maySit = () => knowsStands() && G.table.me === null && !G.stands.includes(S.me);
@@ -562,10 +571,10 @@ function standButton() {
 function renderStands() {
   const n = G.nodes;
   if (!G.table || !G.shown || !n) return;
-  const all = onlookers(), waiting = stageOf(G.table) === 'Waiting', shown = all.length > 0 || maySit();
+  // Toujours là, même vide : le jeu et la page gardent leur taille quand quelqu'un s'assoit ou se lève.
+  const all = onlookers(), waiting = stageOf(G.table) === 'Waiting', old = n.stands, nobody = () => el('b', 'nobody', tr("Personne n'est assis"));
   const focused = n.stands && n.stands.contains(document.activeElement);
-  if (n.stands) { n.stands.remove(); n.stands = null; }
-  if (!shown || (waiting && !n.standsAt)) return;
+  if (!knowsStands() || (waiting && !n.standsAt)) { if (old) { old.remove(); n.stands = null; } return; }
   const box = el('section', waiting ? 'game-stands' : 'game-band');
   const face = (u, size) => { const a = avatar(u.nickname, size, u.identity, u); a.title = u.nickname; return a; };
   const count = tr`Spectateurs (${all.length})`;
@@ -575,13 +584,17 @@ function renderStands() {
     if (mayRise()) head.append(standButton());
     for (const u of all) { const one = el('div', 'stand'); one.append(face(u, 42), el('b', 'clip', u.nickname)); bench.append(one); }
     if (maySit()) { const b = standButton(), label = b.textContent; b.className = 'stand free'; b.textContent = ''; b.append(icon('add', 20), el('b', 'clip', label)); bench.append(b); }
-    box.append(head, bench); n.standsAt.append(box);
+    if (!all.length && !maySit()) bench.append(nobody());
+    box.append(head, bench); if (old && old.parentNode === n.standsAt) old.replaceWith(box); else { if (old) old.remove(); n.standsAt.append(box); }
   } else {
     const row = el('div', 'band-faces');
     for (const u of all) row.append(face(u, 30));
-    box.append(icon('eye', 20), el('b', '', all.length ? count : tr("Personne n'est assis")), row);
+    box.append(icon('eye', 20), all.length ? el('b', '', count) : nobody(), row);
     if (maySit() || mayRise()) box.append(standButton());
-    $('game').append(box);
+    // À la place de l'ancienne, d'un coup, sans revenir au début de la file.
+    const past = old && old.querySelector('.band-faces'), at = past ? past.scrollLeft : 0;
+    if (old && old.parentNode === $('game')) old.replaceWith(box); else { if (old) old.remove(); $('game').append(box); }
+    row.scrollLeft = at;
   }
   n.stands = box;
   if (focused) { const b = box.querySelector('button'); if (b) b.focus(); }

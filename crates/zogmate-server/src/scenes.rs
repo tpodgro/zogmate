@@ -111,7 +111,8 @@ macro_rules! game {
 }
 
 /// Ce que montre la table de poker : la salle, en large pour une fenêtre et en
-/// haut pour un téléphone, ce que son feu éclaire, les cartes et les jetons.
+/// haut pour un téléphone, ce que son feu éclaire, les gradins des spectateurs, les
+/// cartes et les jetons.
 /// Les décors de Gribouille : l'atelier et le podium. Les cartes de « Qui a
 /// soufflé ? », et les objets de ses corvées. Puis le village des Loups-garous et ses rôles.
 /// `styles.json` : le style de chaque jeu, ses couleurs, sa police, son motif et
@@ -125,6 +126,9 @@ pub fn game(name: &str) -> Option<&'static [u8]> {
         "salle-haut.webp" => game!("salle-haut.webp"),
         "salle-haut-feu.webp" => game!("salle-haut-feu.webp"),
         "salle-mini.webp" => game!("salle-mini.webp"),
+        "gradins.json" => game!("gradins.json"),
+        "gradins-large.webp" => game!("gradins-large.webp"),
+        "gradins-haut.webp" => game!("gradins-haut.webp"),
         "cartes.webp" => game!("cartes.webp"),
         "jetons.webp" => game!("jetons.webp"),
         "atelier.json" => game!("atelier.json"),
