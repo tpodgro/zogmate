@@ -3386,6 +3386,33 @@ fn a_share_for_everyone_from_a_hidden_channel() {
     refusal(&carol);
 }
 
+/// Parti ailleurs, au canal AFK par exemple, on perd un partage réservé à son
+/// canal. On sait alors déjà qu'on a bougé : c'est ce qui permet de dire pourquoi.
+#[test]
+fn leaving_the_channel_ends_a_share_kept_to_it() {
+    let srv = server("reserve", |_| {});
+    let (alice, bob) = (join(&srv, "Alice"), join(&srv, "Bob"));
+    let (home, other) = (alice.channel, alice.channel + 1);
+    share_to(&alice, Reach::Channel, home);
+    reaches(&bob, "réservé au canal", &[], &[&alice]);
+    bob.s.send(Command::Watch(alice.me));
+    assert!(sees_images(&bob, alice.me));
+    bob.s.msg(ClientMsg::JoinChannel {
+        channel: other,
+        password: None,
+    });
+    let mut moved = false;
+    wait(&bob.s, "partage retiré", |ev| match ev {
+        Event::Server(ServerMsg::ClientMoved { id, channel }) => {
+            moved |= id == bob.me && channel == other;
+            None
+        }
+        Event::Server(ServerMsg::ScreenEnded { sharer }) => (sharer == alice.me).then_some(()),
+        _ => None,
+    });
+    assert!(moved, "le déplacement s'apprend avant la fin du partage");
+}
+
 /// Réservé à son canal, un partage ne se regarde plus d'ailleurs. Ouvert à tous,
 /// il se referme quand son auteur arrive dans un canal fermé, ou que le sien se
 /// ferme : ce n'est pas depuis là qu'il a choisi de se montrer.
