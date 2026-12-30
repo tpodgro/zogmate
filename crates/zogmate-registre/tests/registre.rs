@@ -4,6 +4,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use zogmate_registre::http::{Answer, Service};
 use zogmate_registre::ledger::{Gain, Ledger, Refusal, Reward, State};
+use zogmate_registre::moves::What;
 use zogmate_registre::pots::Fate;
 use zogmate_registre::rules::{
     self, Catalogue, DAY, FEEDBACK_MAX, First, Prize, Quest, SEND_AT_ONCE_BEFORE, SendLimits,
@@ -1970,4 +1971,67 @@ fn a_wish_list_is_short_and_forgets_what_is_owned() {
     // Windows refuse de lire un journal que le registre tient encore.
     drop(l);
     assert!(std::fs::read_to_string(dir.journal()).unwrap().is_empty());
+}
+
+fn history(l: &mut Ledger, id: &str, now: u64) -> Vec<(i64, What)> {
+    let moves = l.act(id, Action::History, now).unwrap().moves;
+    moves.into_iter().map(|m| (m.change, m.what)).collect()
+}
+
+#[test]
+fn the_history_tells_every_move_and_adds_up() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    let later = MONDAY + 8 * DAY;
+    for id in ["a", "b"] {
+        open(&mut l, id, MONDAY);
+        l.adjust(id, 1_000, "", MONDAY).unwrap();
+    }
+    talk(&mut l, &[("a", 1)], MONDAY, 10, false);
+    l.act("a", Action::Buy((2, 1)), later).unwrap();
+    give(&mut l, "a", "b", 30, later).unwrap();
+    give(&mut l, "b", "a", 7, later).unwrap();
+    let to = "b".to_string();
+    l.act("a", Action::Gift { to, item: (1, 2) }, later)
+        .unwrap();
+    l.act("a", stake(TABLE, 20), later).unwrap();
+    let table = TABLE.to_string();
+    l.act("a", Action::Unstake { table }, later).unwrap();
+    let mine = history(&mut l, "a", later);
+    let price = |item| {
+        let prices = l.prices();
+        i64::from(prices.iter().find(|(i, _)| *i == item).unwrap().1)
+    };
+    let offered = What::Offered {
+        to: "b".into(),
+        items: vec![(1, 2)],
+    };
+    assert_eq!(
+        mine,
+        [
+            (1_000, What::Adjusted),
+            (10, What::Gain(Gain::Voice)),
+            (-price((2, 1)), What::Bought((2, 1))),
+            (-30, What::Sent("b".into())),
+            (7, What::Received("b".into())),
+            (-price((1, 2)), offered),
+            (-20, What::Bet),
+            (20, What::Refunded),
+        ]
+    );
+    let state = open(&mut l, "a", later);
+    let sum: i64 = mine.iter().map(|(n, _)| n).sum();
+    assert_eq!(sum, i64::from(state.balance));
+    // Il ne voyage que si on le demande.
+    assert!(state.history && state.moves.is_empty());
+    // Relu depuis le journal, il est le même.
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!(history(&mut l, "a", later), mine);
+    // L'autre personne efface son compte : le don reste, sans son identité.
+    l.act("b", Action::Erase, later).unwrap();
+    let after = history(&mut l, "a", later);
+    assert_eq!(after.len(), mine.len());
+    assert_eq!(after[3], (-30, What::Sent(String::new())));
+    assert_eq!(after[4], (7, What::Received(String::new())));
 }

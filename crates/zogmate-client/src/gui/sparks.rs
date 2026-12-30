@@ -136,6 +136,7 @@ pub struct Sparks {
     /// La fenêtre qui offre un objet, quand elle est ouverte.
     pub(super) giving: Option<super::giving::Giving>,
     pub(super) feedback: super::feedback::Draft,
+    pub(super) history: super::moves::History,
     /// Voix achetée à l'instant, à choisir tout de suite.
     bought_voice: Option<&'static str>,
     small: Option<egui::TextureHandle>,
@@ -220,7 +221,7 @@ fn refusal(code: &str) -> &'static str {
     }
 }
 
-fn reason(gain: Gain) -> &'static str {
+pub(super) fn reason(gain: Gain) -> &'static str {
     match gain {
         Gain::Voice => tr("premier vocal du jour"),
         Gain::Block => tr("une demi-heure de vocal"),
@@ -272,7 +273,7 @@ fn unseen(presents: &[Present], seen: u32, now: u64, owned: &Unlocked) -> Vec<Pr
 }
 
 /// Nom d'un objet offert, précédé de sa famille.
-fn present_name((family, n): Item) -> String {
+pub(super) fn present_name((family, n): Item) -> String {
     match family {
         voices::FAMILY => tf!("voix « {} »", voices::sold(n).map_or("", |v| v.1)),
         pokes::FAMILY => tf!("animation de poke « {} »", tr(pokes::style(n).0)),
@@ -966,7 +967,7 @@ impl App {
         if clicked || opening {
             self.sparks.busy = false;
         }
-        let answer = match reply {
+        let mut answer = match reply {
             Ok(answer) => answer,
             Err(code) if action == Action::Erase && code == "not_opened" => {
                 self.sparks_erased();
@@ -979,7 +980,9 @@ impl App {
                 if matches!(action, Action::Sponsor(_)) {
                     self.sponsor_answer(Some(&code));
                 }
-                if let Action::First(first) = action {
+                if action == Action::History {
+                    self.sparks.history.fail();
+                } else if let Action::First(first) = action {
                     // À refaire quand le registre répondra.
                     if code == "network" {
                         self.sparks.state = None;
@@ -1016,6 +1019,9 @@ impl App {
         };
         let Some(owned) = answer.receipt.check(key, &self.my_identity) else {
             self.sparks.message = Some((refusal("network").into(), true));
+            if action == Action::History {
+                self.sparks.history.fail();
+            }
             return;
         };
         let gains = answer.state.gains.iter();
@@ -1084,7 +1090,15 @@ impl App {
         let presents = self.new_presents(&answer.state.presents, &owned);
         self.new_medal(owned.since);
         self.sparks.owned = Some(owned);
+        let moves = std::mem::take(&mut answer.state.moves);
+        let before = self.sparks.state.as_ref().map(|s| s.balance);
+        let moved = before != Some(answer.state.balance);
         self.sparks.state = Some(answer.state);
+        if action == Action::History {
+            self.sparks.history.fill(moves);
+        } else if moved {
+            self.history_moved();
+        }
         self.sparks.fresh = true;
         if let (Action::Wish { .. }, Some(shop)) = (&action, self.sparks_shop_day()) {
             // Je viens de le choisir : je sais ce qu'il y a dans la vitrine.
@@ -1134,12 +1148,13 @@ impl App {
         self.sparks.follow = None;
         self.sparks.asked.clear();
         self.sparks.erasing = false;
+        self.sparks.history = Default::default();
         self.sparks.send = Draft::default();
         self.sparks.giving = None;
     }
 
     /// Le nom de quelqu'un, d'après mes amis puis le serveur où je suis.
-    fn name_of(&self, identity: &str) -> String {
+    pub(super) fn name_of(&self, identity: &str) -> String {
         if identity.is_empty() {
             return tr("un compte effacé").to_string();
         }
@@ -1671,6 +1686,10 @@ impl App {
         }
         if let Some(state) = &state {
             self.refresh_sparks();
+            // Un registre plus ancien ne saurait pas répondre.
+            if state.history {
+                self.ui_history_row(ui);
+            }
             if let Some(season) = &state.season {
                 self.ui_season(ui, season);
             }

@@ -54,6 +54,7 @@ pub const SPOTS: &[Spot] = &[
     at(PROFILE, "Ancienneté", "badges membre depuis date création compte seniority member since"),
     at(PROFILE, "Ma chaîne Twitch", "stream direct live"),
     at(DEVELOPER, "Mode Développeur", "bot bots api application identifiant développer developer"),
+    at(SPARKS, "Historique de tes Sparks", "transactions mouvements reçus envoyés dépensés achats history received sent spent"),
     at(SPARKS, "Gagner des Sparks", "activer désactiver enable disable"),
     at(SPARKS, "Parrainage", "code parrain inviter sponsor invite"),
     at(SPARKS, "Code cadeau", "gift"),

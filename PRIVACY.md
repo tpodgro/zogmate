@@ -133,6 +133,8 @@ demandes :
   corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles. Le journal du
   registre garde les dons, avec l'identité des deux personnes. Celle qui reçoit voit
   de qui vient le don. Un objet offert suit la même règle.
+  Le registre te rend, quand tu ouvres l'historique de tes Sparks, les derniers mouvements
+  de ton solde. Personne d'autre ne peut le demander.
   Si tu envoies un feedback (Réglages, Feedback), le registre garde ton texte, son
   sujet, sa date et la version de l'application, avec ta clé publique d'identité.
   L'administrateur lit le texte et voit ton tag, puis dit si le feedback est retenu ou

@@ -378,6 +378,8 @@ complémentaires* puis *Exécuter quand même*.
   La **vitrine du jour**, dans Réglages, Mon profil, montre six objets à −30 %, les mêmes
   pour tout le monde. Un objet qui te plaît se met dans ta **liste d'envies** (six au plus) :
   les personnes de ton serveur la voient sur ton profil et peuvent te l'offrir.
+  L'**historique**, en haut de Réglages, Sparks, montre ce que tu as gagné, reçu, envoyé,
+  dépensé et misé, jour par jour : les 200 derniers mouvements de chaque sorte.
   On peut aussi miser des Sparks au poker : celui
   qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
