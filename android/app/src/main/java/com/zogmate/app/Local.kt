@@ -20,6 +20,8 @@ data class Prefs(
     val micChecked: Boolean = false,
     /** Le volume des jeux, en pour cent. */
     val gameVolume: Int = 100,
+    /** Le vocal se montre comme un lobby, et non comme un appel. */
+    val lobby: Boolean = false,
 )
 
 object Local {
@@ -32,6 +34,7 @@ object Local {
             file.getString("theme", "auto") ?: "auto", file.getBoolean("preview", true), file.getBoolean("awake", false),
             file.getBoolean("vibrate", true), file.getBoolean("batteryTold", false), file.getBoolean("reachable", false),
             file.getBoolean("toured", false), file.getBoolean("micChecked", false), file.getInt("gameVolume", 100),
+            file.getBoolean("lobby", false),
         )
     }
 
@@ -40,6 +43,6 @@ object Local {
         prefs.value = p
         file.edit().putString("theme", p.theme).putBoolean("preview", p.preview).putBoolean("awake", p.awake)
             .putBoolean("vibrate", p.vibrate).putBoolean("batteryTold", p.batteryTold).putBoolean("reachable", p.reachable)
-            .putBoolean("toured", p.toured).putBoolean("micChecked", p.micChecked).putInt("gameVolume", p.gameVolume).apply()
+            .putBoolean("toured", p.toured).putBoolean("micChecked", p.micChecked).putInt("gameVolume", p.gameVolume).putBoolean("lobby", p.lobby).apply()
     }
 }

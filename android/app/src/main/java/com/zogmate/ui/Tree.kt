@@ -86,7 +86,6 @@ fun ServerPage(state: State, voices: Voices) {
     var person by rememberSaveable { mutableStateOf<Long?>(null) }
     var channel by rememberSaveable { mutableStateOf<Long?>(null) }
     var finding by rememberSaveable { mutableStateOf(false) }
-    var whole by rememberSaveable { mutableStateOf(false) }
     var folded by remember(state.address) { mutableStateOf(emptySet<Long>()) }
     var desk by rememberSaveable { mutableStateOf(false) }
     val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -114,12 +113,8 @@ fun ServerPage(state: State, voices: Voices) {
         }
         val tree = remember(s.channels, s.people, s.bots, folded) { leaves(s, folded) }
         LazyColumn(Modifier.weight(1f), scroll, PaddingValues(start = 10.dp, end = 10.dp, bottom = 16.dp)) {
-            if (!state.account.sceneHidden && s.myChannel != 0L) item(key = "lobby") {
-                if (!whole) Box(Modifier.padding(bottom = 8.dp).mark("lobby").fillMaxWidth().height(248.dp).clip(Big)) {
-                    LobbyScene(state, voices, s, Modifier.fillMaxSize(), false, { whole = true }) { person = it }
-                    RoundButton(Icon.Fullscreen, tr("Voir le lobby en grand"), { whole = true }, Modifier.align(Alignment.TopEnd).padding(8.dp), back = Color(0x99141518), tint = Color.White)
-                } else Box(Modifier.height(248.dp))
-            }
+            // Une ligne toujours là : ce qui apparaît dessous pousse la liste au lieu de rester caché au-dessus.
+            item(key = "haut") { Spacer(Modifier.height(1.dp)) }
             item(key = "propositions") { Offers(state, Modifier.padding(bottom = 8.dp)) }
             s.banner?.let { b -> item(key = "banniere") { BannerLink(b, Modifier.padding(bottom = 8.dp)) } }
             item(key = "jeu") { GameBanner(state, Modifier.padding(bottom = 8.dp)) }
@@ -146,9 +141,6 @@ fun ServerPage(state: State, voices: Voices) {
             }
         }
     }
-    if (whole && s.myChannel != 0L) androidx.compose.ui.window.Dialog({ whole = false }, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        LobbyScreen(state, voices, s, { whole = false }) { person = it }
-    }
     if (menu) ServerMenu(state, s, { desk = true }) { menu = false }
     if (finding) FindSheet(state, s, null) { finding = false }
     person?.let { id -> s.people[id]?.let { PersonSheet(state, s, it) { person = null } } }
@@ -169,7 +161,7 @@ private fun Room(s: Server, leaf: Leaf.Room, game: com.zogmate.game.Brief?, modi
         faded = shut, lock = if (shut) Icon.Locked else if (s.needsPassword(c) || c.id in s.hidden) Icon.Lock else null,
         extra = full ?: "", unread = s.unread[key] ?: 0, hot = key in s.mentioned, fresh = c.id in s.activity,
         folded = leaf.folded, fold = fold, onLong = menu,
-        onClick = { if (text || here) store.openChat(key) else store.join(c.id) },
+        onClick = { if (text) store.openChat(key) else store.join(c.id) },
         game = game?.kind,
         talk = if (text || shut) null else ({ store.openChat(key) }),
     )

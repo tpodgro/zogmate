@@ -65,11 +65,10 @@ fun Modifier.mark(name: String) = onGloballyPositioned { at -> at.boundsInRoot()
 private class Step(val mark: String, val title: String, val text: String)
 
 private fun steps() = listOf(
-    Step("lobby", tr("Le lobby"), tr("Chaque flamme est une personne. Quand elle s'anime, elle parle.")),
-    Step("voix", tr("Ta voix"), tr("Coupe ton micro ou le son d'un doigt, et choisis par où sort le son. Ta flamme bouge quand on t'entend.")),
     Step("canal", tr("Les canaux"), tr("Chaque canal est une pièce. Touche-le pour y entrer : on s'entend entre personnes du même canal.")),
+    Step("voix", tr("Ta voix"), tr("Coupe ton micro ou change la sortie du son d'un doigt. Touche ton canal ici pour voir tout le monde en grand, comme un appel ou autour du feu.")),
     Step("gens", tr("Les autres"), tr("Touche quelqu'un pour régler son volume, lui chuchoter ou lui écrire.")),
-    Step("canal", tr("Le tchat"), tr("Touche le canal où tu es pour lire et écrire. Les messages privés sont dans l'onglet Messages.")),
+    Step("canal", tr("Le tchat"), tr("La bulle à droite d'un canal ouvre sa discussion. Les messages privés sont dans l'onglet Messages.")),
 ).filter { it.mark in Tour.marks }
 
 @Composable
@@ -118,7 +117,7 @@ fun Offers(state: State, modifier: Modifier) {
     var testing by remember { mutableStateOf(false) }
     if (testing) MicTest(state) { testing = false; Local.set { it.copy(micChecked = true) } }
     if (!state.online || Tour.on || state.inCall) return
-    if (!prefs.toured) Offer(tr("Envie de faire le tour ?"), tr("Une minute, cinq étapes."), tr("Faire la visite"), modifier, { Local.set { it.copy(toured = true) } }, Tour::start)
+    if (!prefs.toured) Offer(tr("Envie de faire le tour ?"), tr("Une minute, quatre étapes."), tr("Faire la visite"), modifier, { Local.set { it.copy(toured = true) } }, Tour::start)
     else if (!prefs.micChecked && !state.noMic) Offer(
         tr("On t'entend bien ?"), tr("Dix secondes pour régler ton micro sur ta voix."), tr("Tester"), modifier, { Local.set { it.copy(micChecked = true) } },
     ) { testing = true }

@@ -125,8 +125,8 @@ class VoiceService : Service() {
         super.onDestroy()
     }
 
-    /** L'app est balayée des apps récentes : comme une app d'appel, le vocal continue. */
-    override fun onTaskRemoved(rootIntent: Intent?) = Unit
+    /** L'app est balayée des apps récentes : c'est la fermer, donc quitter le vocal. */
+    override fun onTaskRemoved(rootIntent: Intent?) = (application as App).store.quit()
 
     companion object {
         /** Le service en cours. On n'y touche que du fil de l'écran. */

@@ -149,7 +149,8 @@ class MainActivity : ComponentActivity() {
             }
             val phone = state.caller != null || (state.inCall && !state.lowered && state.chat == null)
             LaunchedEffect(phone) { overLock(phone) }
-            LaunchedEffect(state.inCall && ways.now == Way.Earpiece) { close(state.inCall && ways.now == Way.Earpiece) }
+            val ear = (state.inCall || state.inVocal) && ways.now == Way.Earpiece
+            LaunchedEffect(ear) { close(ear) }
             Root(
                 app.store,
                 Hands(

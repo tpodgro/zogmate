@@ -151,7 +151,8 @@ class ScreensTest {
     fun lobby() {
         show(account = ACCOUNT.dropLast(1) + ""","lobby_place":1,"lobby_light":2}""")
         rule.runOnIdle { store.party() }
-        rule.onNodeWithContentDescription("Voir le lobby en grand").performClick()
+        rule.runOnIdle { store.raise(true) }
+        tap("Lobby")
         for (place in com.zogmate.scene.Place.entries) {
             val before = store.lobby.ground
             rule.runOnIdle { store.setPlace(place.ordinal + 1, false); store.patch { put("lobby_light", 1 + place.ordinal % 2) } }
@@ -162,6 +163,57 @@ class ScreensTest {
         }
         rule.onNodeWithContentDescription("Réglages de la scène").performClick()
         picture("31-scene")
+    }
+
+    /** Mon canal comme un appel : à quatre, puis à douze, autour du feu, et réduit. */
+    @Test
+    fun vocal() {
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
+        rule.runOnIdle { store.party() }
+        picture("141-canaux")
+        rule.onAllNodesWithText("Salon").onFirst().performClick()
+        settle()
+        assertEquals(true, store.now.inVocal)
+        picture("142-vocal")
+        rule.runOnIdle { for (i in 20..27) store.says("""{"ClientJoined":{"id":$i,"nickname":"${listOf("KiraCHou", "Razed", "Sasa", "Xande", "Karim", "ippo", "1uk4s", "killou")[i - 20]}","channel":1,"identity":"zz$i","sharing":${i == 20}}}""") }
+        settle()
+        picture("143-vocal-plein")
+        tap("Lobby")
+        images()
+        picture("144-vocal-lobby")
+        tap("Appel")
+        rule.onNodeWithContentDescription("Écrire").performClick()
+        settle()
+        assertEquals("c1", store.now.chat)
+        rule.runOnIdle { store.openChat(null) }
+        assertEquals(true, store.now.inVocal)
+        rule.onNodeWithContentDescription("Revenir aux canaux").performClick()
+        settle()
+        assertEquals(false, store.now.inVocal)
+        // Demander un autre canal ouvre son écran une fois dedans, pas avant.
+        rule.runOnIdle { store.join(2) }
+        settle()
+        assertEquals(false, store.now.inVocal)
+        rule.runOnIdle { store.says("""{"ClientMoved":{"id":1,"channel":2}}""") }
+        settle()
+        assertEquals(2L to true, store.now.server!!.myChannel to store.now.inVocal)
+        rule.runOnIdle { store.quit() }
+        assertEquals(com.zogmate.app.Phase.Off, store.now.phase)
+    }
+
+    /** Le code se tape d'une traite, tirets ou non, et part tout seul une fois complet. */
+    @Test
+    fun code() {
+        assertEquals("D93Q5C27G1Q3MJDC251T", com.zogmate.ui.codeIn(" d93q5-c27gl-q3mjd-c25it "))
+        show(account = """{"language":"fr"}""")
+        tap("J'ai déjà Zogmate sur mon PC")
+        settle()
+        val field = rule.onNodeWithContentDescription("Code de ton PC")
+        field.performTextInput("d93q5c27")
+        picture("145-code")
+        field.performTextInput("g1q3mjdc251t")
+        settle()
+        assertEquals("D93Q5C27G1Q3MJDC251T", engine.asked.toList().last { it.first == "claim" }.second.jsonObject["code"].text())
     }
 
     private fun table(kind: String, setup: String, stage: String, seats: Int, left: Long = 48_000, total: Long = 80_000, robots: Int = 0, scores: Boolean = false): String {
@@ -316,6 +368,7 @@ class ScreensTest {
         rule.onAllNodesWithText("Arrêter").onFirst().performClick()
         settle()
         org.junit.Assert.assertNull(store.now.showing)
+        rule.runOnIdle { store.raise(true) }
         rule.onNodeWithContentDescription("Partager").performClick()
         picture("21-partager")
     }
@@ -804,6 +857,7 @@ class ScreensTest {
         assertEquals(5L to emptyList<Long>(), store.now.watching to store.now.beside)
         rule.runOnIdle { store.look(null) }
         settle()
+        rule.runOnIdle { store.raise(true) }
         rule.onNodeWithContentDescription("Partager").performClick()
         settle()
         picture("123-partager")
@@ -912,9 +966,9 @@ class ScreensTest {
         picture("130-visite-proposee")
         tap("Faire la visite")
         settle()
-        for (i in 0 until 5) {
+        for (i in 0 until 4) {
             picture("131-visite-$i")
-            if (i < 4) tap("Suivant") else tap("Terminer")
+            if (i < 3) tap("Suivant") else tap("Terminer")
             settle()
         }
         rule.onNodeWithText("On t'entend bien ?").assertExists()
@@ -1041,9 +1095,6 @@ class ScreensTest {
         tap("Toi")
         rule.onNodeWithText("Application").performScrollTo().performClick()
         settle()
-        rule.onNodeWithText("Masquer la scène").performScrollTo().performClick()
-        settle()
-        assertEquals(true, store.now.account.sceneHidden)
         rule.onNodeWithText("Clé GIPHY").performScrollTo().performClick()
         settle()
         picture("140-application")

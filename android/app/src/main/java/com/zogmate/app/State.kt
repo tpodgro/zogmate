@@ -73,7 +73,6 @@ data class Account(
     @SerialName("accepted_rules") val acceptedRules: Map<String, String> = emptyMap(),
     @SerialName("lobby_place") val lobbyPlace: Int = 0,
     @SerialName("lobby_light") val lobbyLight: Int = 0,
-    @SerialName("scene_hidden") val sceneHidden: Boolean = false,
     val calm: Boolean = false,
     val language: String = "auto",
     @SerialName("sync_devices") val syncDevices: Boolean = false,
@@ -186,6 +185,8 @@ data class State(
     val callSince: Long = 0,
     /** L'écran d'appel est réduit. */
     val lowered: Boolean = false,
+    /** L'écran du vocal est ouvert, par-dessus les canaux. */
+    val raised: Boolean = false,
     val back: Back? = null,
     /** L'app tient dans un coin de l'écran, par-dessus une autre. */
     val small: Boolean = false,
@@ -199,6 +200,8 @@ data class State(
 ) {
     /** Je suis dans un appel entre amis, pas sur un serveur. */
     val inCall get() = phase != Phase.Off && isCall(address)
+    /** Mon canal vocal est à l'écran, comme un appel. */
+    val inVocal get() = raised && phase != Phase.Off && !inCall && server != null && chat == null && watching == null
     fun isCall(place: String) = place.startsWith("appel:") || (lounge.isNotEmpty() && place == lounge)
     val online get() = phase == Phase.Online && server != null
 }

@@ -90,7 +90,7 @@ fun LinkSheet(close: () -> Unit) {
     var code by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     fun go() {
-        if (code.isBlank() || busy) return
+        if (code.length < CODE_LENGTH || busy) return
         busy = true
         scope.launch {
             val ok = store.claim(code)
@@ -106,13 +106,15 @@ fun LinkSheet(close: () -> Unit) {
             tr("Reprendre ton compte"),
             tr("Sur ton PC, ouvre Réglages, « Mes appareils », puis « Ajouter un appareil ». Tape ici le code affiché."),
         )
-        Field(
-            code, { code = it }, hint = tr("Code de ton PC"), icon = Icon.Key, done = ::go,
-            keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
-        )
+        CodeField(code, { next ->
+            val full = next.length == CODE_LENGTH && next != code
+            code = next
+            // Le dernier caractère suffit : rien à valider.
+            if (full) go()
+        }, ::go)
         Actions {
             Button(tr("Annuler"), close)
-            Button(if (busy) tr("Un instant…") else tr("Reprendre"), ::go, main = true, enabled = code.isNotBlank() && !busy)
+            Button(if (busy) tr("Un instant…") else tr("Reprendre"), ::go, main = true, enabled = code.length == CODE_LENGTH && !busy)
         }
     }
 }

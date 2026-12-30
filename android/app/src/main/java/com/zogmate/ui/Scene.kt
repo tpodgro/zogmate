@@ -181,58 +181,7 @@ fun LobbyScene(state: State, voices: Voices, s: Server, modifier: Modifier, whol
     }
 }
 
-/** Le lobby en grand. */
-@Composable
-fun LobbyScreen(state: State, voices: Voices, s: Server, close: () -> Unit, person: (Long) -> Unit) {
-    val hands = LocalHands.current
-    val store = LocalStore.current
-    var setting by rememberSaveable { mutableStateOf(false) }
-    var choosing by rememberSaveable { mutableStateOf(false) }
-    BackHandler { close() }
-    val here = s.inside(s.myChannel)
-    BoxWithConstraints(Modifier.fillMaxSize().background(pal.page)) {
-        // Debout, le cadre garde tout le cercle à l'image ; couché, la scène prend l'écran.
-        val tall = maxHeight > maxWidth
-        val scene = if (tall) Modifier.fillMaxWidth().height(minOf(maxWidth * 1.22f, maxHeight * 0.7f)) else Modifier.fillMaxSize()
-        Column(Modifier.fillMaxSize()) {
-            LobbyScene(state, voices, s, scene, true, {}, person)
-            if (tall) LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 110.dp)) {
-                items(here, { it.id }) { c -> PersonRow(s, c, voices, 0) { person(c.id) } }
-            }
-        }
-        Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val back = Color(0xcc141518)
-            RoundButton(Icon.Back, tr("Quitter le plein écran"), close, back = back, tint = Color.White)
-            Box(Modifier.weight(1f)) {
-                Box(Modifier.clip(Pill).background(back).padding(horizontal = 16.dp, vertical = 10.dp)) {
-                    Txt(s.channels[s.myChannel]?.name ?: "", style = Type.label, color = Color.White, lines = 1)
-                }
-            }
-            if (state.play.table != null || playable(state)) RoundButton(
-                state.play.table?.kind?.icon ?: Icon.Gamepad, if (state.play.table != null) tr("Revenir au jeu") else tr("Jouer à un jeu"),
-                { if (state.play.table != null) { close(); store.games.show(true) } else choosing = true }, back = back, tint = Color.White,
-            )
-            RoundButton(Icon.Forum, tr("Écrire"), { close(); store.openChat(s.here) }, back = back, tint = Color.White)
-            RoundButton(Icon.Tune, tr("Réglages de la scène"), { setting = true }, back = back, tint = Color.White)
-        }
-        Row(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val back = Color(0xff26282e)
-            RoundButton(
-                if (state.micCut) Icon.MicOff else Icon.Mic, if (state.micCut) tr("Rendre le micro") else tr("Couper le micro"),
-                { if (state.noMic) hands.askMic() else store.cutMic() }, size = 56.dp,
-                back = if (state.micCut) pal.redSolid else back, tint = if (state.micCut) pal.red else if (voices.me) Color(0xffff8a5c) else Color.White,
-            )
-            RoundButton(
-                if (state.soundCut) Icon.HeadsetOff else Icon.Headset, if (state.soundCut) tr("Rendre le son") else tr("Couper le son"),
-                { store.cutSound() }, size = 56.dp, back = if (state.soundCut) pal.redSolid else back, tint = if (state.soundCut) pal.red else Color.White,
-            )
-        }
-    }
-    if (choosing) GamePicker(state) { choosing = false }
-    if (setting) SceneSheet(state, s) { setting = false }
-}
-
-/** La lumière, le lieu, et de quoi se passer de la scène. */
+/** La lumière, le lieu et les animations. */
 @Composable
 fun SceneSheet(state: State, s: Server, close: () -> Unit) {
     val store = LocalStore.current
@@ -282,7 +231,6 @@ fun SceneSheet(state: State, s: Server, close: () -> Unit) {
             ) { all = true; store.lockPlace(it) }
         }
         Section(tr("Affichage")) {
-            Toggle(tr("Masquer la scène"), state.account.sceneHidden, tr("Seulement chez toi"), Icon.Eye) { store.patch { put("scene_hidden", it) } }
             Toggle(tr("Réduire les animations"), state.account.calm, icon = Icon.Moon) { store.patch { put("calm", it) } }
         }
     }

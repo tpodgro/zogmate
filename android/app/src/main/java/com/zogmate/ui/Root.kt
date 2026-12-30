@@ -50,8 +50,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zogmate.app.Phase
 import com.zogmate.app.Show
-import com.zogmate.model.Right
-import com.zogmate.model.may
 import com.zogmate.model.sharer
 import com.zogmate.app.State
 import com.zogmate.app.Store
@@ -114,12 +112,14 @@ fun Root(store: Store, hands: Hands, theme: String) {
                     else -> WithLevels(voices) {
                         val calling = state.inCall && !state.lowered && state.chat == null && state.watching == null
                         val playing = state.play.shown && state.play.table != null
+                        val vocal = state.inVocal && !playing
                         // Ce qui est couvert ne se lit pas non plus à voix haute.
-                        val hidden = if (calling || playing || state.caller != null) Modifier.clearAndSetSemantics { } else Modifier
+                        val hidden = if (calling || vocal || playing || state.caller != null) Modifier.clearAndSetSemantics { } else Modifier
                         if (!state.small || state.watching == null) Box(hidden) { Main(state, voices) }
                         val s = state.server
                         if (state.play.shown && state.play.table != null && !calling && state.watching == null && !state.small) GameScreen(state, voices)
                         if (calling) CallScreen(state, voices)
+                        AnimatedVisibility(vocal && !state.small, enter = slideInVertically { it / 3 } + fadeIn(), exit = slideOutVertically { it / 3 } + fadeOut()) { VocalScreen(state, voices) }
                         state.watching?.let { s?.sharer(it) }?.let { WatchScreen(state, voices, s!!, it) }
                     }
                 }
@@ -218,8 +218,6 @@ private fun VoiceBar(state: State, voices: Voices) {
     val store = LocalStore.current
     val hands = LocalHands.current
     val s = state.server ?: return
-    var routes by remember { mutableStateOf(false) }
-    var sharing by remember { mutableStateOf(false) }
     val why = s.unheardOr(state)
     Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).mark("voix").clip(Big).background(pal.panel).padding(8.dp)) {
         if (state.phase == Phase.Waiting) {
@@ -238,44 +236,29 @@ private fun VoiceBar(state: State, voices: Voices) {
             if (state.inCall) Column(Modifier.weight(1f).clip(Round).clickable(onClickLabel = tr("Ouvrir l'appel")) { store.lower(false) }.padding(6.dp)) {
                 Txt(callTitle(state), style = Type.label, color = pal.strong, lines = 1)
                 Txt(why.ifEmpty { callWords(state) }, style = Type.tiny, color = if (why.isNotEmpty()) pal.red else pal.accentText, lines = 1)
-            } else Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+            } else Column(Modifier.weight(1f).clip(Round).clickable(onClickLabel = tr("Ouvrir le vocal")) { store.raise(true) }.padding(6.dp)) {
                 Txt(s.channels[s.myChannel]?.name ?: tr("Connexion…"), style = Type.label, color = pal.strong, lines = 1)
                 val text = when {
                     why.isNotEmpty() -> why
                     voices.whispering -> tr("Tu chuchotes")
                     voices.me -> tr("On t'entend")
-                    else -> tr("En vocal")
+                    else -> tr("Voir tout le monde")
                 }
-                Txt(text, style = Type.tiny, color = if (why.isNotEmpty()) pal.red else if (voices.me) pal.accentText else pal.dim, lines = 2)
+                Txt(text, style = Type.tiny, color = if (why.isNotEmpty()) pal.red else pal.accentText, lines = 2)
             }
             RoundButton(
                 if (state.micCut) Icon.MicOff else Icon.Mic, if (state.micCut) tr("Rendre le micro") else tr("Couper le micro"),
                 { if (state.noMic) hands.askMic() else store.cutMic() },
                 back = if (state.micCut) pal.redSolid else pal.raised, tint = if (state.micCut) pal.red else pal.strong,
             )
-            RoundButton(
-                if (state.soundCut) Icon.HeadsetOff else Icon.Headset, if (state.soundCut) tr("Rendre le son") else tr("Couper le son"),
-                { store.cutSound() }, Modifier.padding(start = 6.dp),
-                back = if (state.soundCut) pal.redSolid else pal.raised, tint = if (state.soundCut) pal.red else pal.strong,
-            )
-            if (state.inCall) RoundButton(Icon.CallEnd, tr("Raccrocher"), { store.leave() }, Modifier.padding(start = 6.dp), back = pal.redSolid, tint = pal.red)
-            else if (s.may(Right.SHARE) && state.showing == null) RoundButton(Icon.Screen, tr("Partager"), { sharing = true }, Modifier.padding(start = 6.dp), back = pal.raised, tint = pal.strong)
-            RoundButton(hands.ways.now.icon(), tr("Choisir par où sort le son"), { routes = true }, Modifier.padding(start = 6.dp), back = pal.raised, tint = pal.strong)
+            if (state.soundCut) RoundButton(Icon.HeadsetOff, tr("Rendre le son"), { store.cutSound() }, Modifier.padding(start = 6.dp), back = pal.redSolid, tint = pal.red)
+            else Route { act -> RoundButton(hands.ways.now.icon(), routeAction(), act, Modifier.padding(start = 6.dp), back = pal.raised, tint = pal.strong) }
+            RoundButton(Icon.CallEnd, if (state.inCall) tr("Raccrocher") else tr("Quitter le vocal"), { store.leave() }, Modifier.padding(start = 6.dp), back = pal.redSolid, tint = pal.red)
         }
         state.showing?.let { Showing(state, it) }
         if (state.account.mode == "PushToTalk" && !state.micCut) TalkButton()
-        state.whisperTo?.let { id ->
-            s.people[id]?.let { p ->
-                Row(Modifier.padding(top = 6.dp, start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Glyph(Icon.Whisper, tint = pal.accentText)
-                    Txt(tr("Tu chuchotes à {}", p.nickname), Modifier.weight(1f).padding(horizontal = 10.dp), Type.small, lines = 1)
-                    Button(tr("Arrêter"), { store.whisper(null) })
-                }
-            }
-        }
+        Whispering(state, s)
     }
-    if (sharing) ShareSheet(state) { sharing = false }
-    if (routes) RouteSheet { routes = false }
 }
 
 @Composable
@@ -290,7 +273,7 @@ fun RouteSheet(close: () -> Unit) {
     }
 }
 
-private fun com.zogmate.model.Server.unheardOr(state: State): String = when {
+fun com.zogmate.model.Server.unheardOr(state: State): String = when {
     state.phase != Phase.Online -> ""
     held -> tr("Réponds d'abord au règlement")
     state.noMic -> tr("Pas de micro : touche-le pour l'autoriser")

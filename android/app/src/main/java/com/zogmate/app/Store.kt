@@ -182,6 +182,12 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         scope.launch {
             state.map { s -> s.inCall && s.callSince == 0L && s.dials.containsValue(true) }.distinctUntilChanged().collect { shell.waiting(it) }
         }
+        scope.launch {
+            state.map { it.server?.myChannel ?: 0 }.distinctUntilChanged().collect { id ->
+                if (id != 0L && id == heading) raise(true)
+                heading = 0
+            }
+        }
         scope.launch { state.map { it.inCall }.distinctUntilChanged().collect { shell.near(it) } }
         sync()
         scope.launch { checkUpdate() }
@@ -404,7 +410,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             it.copy(
                 phase = Phase.Connecting, address = known?.address ?: clean, retry = null, ended = "", chat = null,
                 server = Server(address = known?.address ?: clean), ask = null, transfers = emptyList(), whisperTo = null,
-                callSince = 0, back = null, dials = if (it.isCall(clean)) it.dials else emptyMap(), lowered = false,
+                callSince = 0, back = null, dials = if (it.isCall(clean)) it.dials else emptyMap(), lowered = false, raised = false,
             )
         }
         shell.connected()
@@ -927,14 +933,27 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val s = now.server ?: return
         val c = s.channels[id] ?: return
         when {
-            id == s.myChannel -> Unit
+            id == s.myChannel -> raise(true)
             s.lockedOut(id) -> toast(tr("Ce canal est privé : tu n'as pas le droit d'y entrer."), error = true)
             s.needsPassword(c) && keys[id] == null -> set { it.copy(ask = Ask.ChannelKey(id, read = false, wrong = false)) }
             else -> enter(id, keys[id])
         }
     }
 
+    /** Le canal que j'ai demandé : son écran s'ouvre quand j'y suis. */
+    private var heading = 0L
+
+    /** Montre ou réduit l'écran du vocal. */
+    fun raise(on: Boolean) = set { it.copy(raised = on) }
+
+    /** L'app est fermée pour de bon : je pars, sans retourner au serveur quitté pour un appel. */
+    fun quit() {
+        set { it.copy(back = null) }
+        if (now.phase != Phase.Off) leave()
+    }
+
     private fun enter(id: Long, key: String?) {
+        heading = id
         lastKey = Ask.ChannelKey(id, read = false, wrong = false)
         send("JoinChannel") { put("channel", id); put("password", key) }
     }

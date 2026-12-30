@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -43,8 +44,6 @@ import com.zogmate.app.State
 import com.zogmate.app.Voices
 import com.zogmate.model.Friend
 import com.zogmate.model.Mood
-import com.zogmate.model.Right
-import com.zogmate.model.may
 import com.zogmate.model.tr
 import kotlinx.coroutines.delay
 
@@ -93,8 +92,6 @@ fun CallScreen(state: State, voices: Voices) {
     val store = LocalStore.current
     val hands = LocalHands.current
     var inviting by remember { mutableStateOf(false) }
-    var routes by remember { mutableStateOf(false) }
-    var sharing by remember { mutableStateOf(false) }
     val s = state.server ?: return
     val lower = { hands.unlocked { store.lower(true) } }
     BackHandler { lower() }
@@ -102,7 +99,7 @@ fun CallScreen(state: State, voices: Voices) {
         val flat = maxHeight < 480.dp
         Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                RoundButton(Icon.Minimize, tr("Réduire l'appel"), lower)
+                RoundButton(Icon.Up, tr("Réduire l'appel"), lower, Modifier.rotate(180f))
                 Row {
                     if (state.online) RoundButton(Icon.Forum, tr("Écrire"), { hands.unlocked { store.openChat(s.here) } })
                     if (state.online) RoundButton(Icon.PersonAdd, tr("Ajouter quelqu'un à l'appel"), { inviting = true })
@@ -132,21 +129,10 @@ fun CallScreen(state: State, voices: Voices) {
             }
             Column(Modifier.widthIn(max = 460.dp).fillMaxWidth()) {
                 state.showing?.let { Showing(state, it) }
-                Row(Modifier.fillMaxWidth().padding(vertical = if (flat) 6.dp else 16.dp), Arrangement.SpaceEvenly) {
-                    RoundButton(
-                        if (state.micCut) Icon.MicOff else Icon.Mic, if (state.micCut) tr("Rendre le micro") else tr("Couper le micro"),
-                        { if (state.noMic) hands.askMic() else store.cutMic() }, size = 60.dp,
-                        back = if (state.micCut) pal.redSolid else pal.raised, tint = if (state.micCut || state.noMic) pal.red else if (voices.me) pal.accentText else pal.strong,
-                    )
-                    RoundButton(hands.ways.now.icon(), tr("Choisir par où sort le son"), { routes = true }, size = 60.dp, back = pal.raised, tint = pal.strong)
-                    if (s.may(Right.SHARE) && state.showing == null) RoundButton(Icon.Camera, tr("Partager"), { sharing = true }, size = 60.dp, back = pal.raised, tint = pal.strong)
-                    RoundButton(Icon.CallEnd, tr("Raccrocher"), { store.leave() }, size = 60.dp, back = pal.redSolid, tint = pal.red)
-                }
+                VoiceControls(state, voices, flat)
             }
         }
     }
-    if (sharing) ShareSheet(state) { sharing = false }
-    if (routes) RouteSheet { routes = false }
     if (inviting) Sheet({ inviting = false }) {
         SheetTitle(tr("Ajouter à l'appel"))
         val here = s.people.values.map { it.identity }

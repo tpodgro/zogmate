@@ -387,7 +387,6 @@ private fun AppSettings(state: State) {
         Toggle(tr("Prévenir des nouvelles versions"), state.account.checkUpdates, icon = Icon.Update) { store.patch { put("check_updates", it) } }
     }
     Section(tr("Lobby")) {
-        Toggle(tr("Masquer la scène"), state.account.sceneHidden, tr("Seulement chez toi"), Icon.Eye) { store.patch { put("scene_hidden", it) } }
         Toggle(tr("Réduire les animations"), state.account.calm, icon = Icon.Moon) { store.patch { put("calm", it) } }
         state.server?.takeIf { state.online && it.myChannel != 0L }?.let { s ->
             var scene by remember { mutableStateOf(false) }

@@ -30,7 +30,7 @@ class FakeEngine(account: String = "{}") : Engine {
             "identity" -> buildJsonObject {
                 put("tag", "7QK2M"); put("code", "7QK2M9XTB4"); put("identity", ME); put("version", "0.33.0")
             }
-            "account" -> doc
+            "account", "claim" -> doc
             "patch" -> JsonObject(doc + args.jsonObject).also { doc = it }
             "connect" -> JsonPrimitive(++link)
             "call" -> buildJsonObject { put("join", LOUNGE) }
