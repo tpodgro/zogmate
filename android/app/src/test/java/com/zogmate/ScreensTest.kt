@@ -134,7 +134,7 @@ class ScreensTest {
         rule.onAllNodesWithText("Mes appareils").onLast().performScrollTo().performClick()
         settle()
         picture("17-appareils")
-        rule.onNodeWithText("Exporter mon compte").performScrollTo().performClick()
+        rule.onNodeWithText("Sauvegarder mon compte").performScrollTo().performClick()
         picture("18-export")
     }
 
@@ -393,6 +393,70 @@ class ScreensTest {
         picture("53-poker-menu")
         rule.onNodeWithText("Historique des mains").performClick()
         picture("54-poker-mains")
+    }
+
+    /** Les salles au choix, et les spectateurs sur les gradins. */
+    @Test
+    fun pokerRooms() {
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
+        rule.runOnIdle { store.party() }
+        says("""{"Games":[]}""")
+        fun felt(t: String) = """{"Poker":[${t.removePrefix("{\"Table\":").dropLast(1)},{"house":{"rebuy":0,"cash":0},"level":1,"entries":[1,1,1],"rebuy":"No","last_call":false,"may_show":false,"coming":[0,0,0],"leaving":false,"brought":0,"hand":0,"nets":[]}]}"""
+        val rules = """{"stake":0,"seconds":30,"level":4}"""
+        says("""{"Room":1}""")
+        says(felt(table("Poker", rules, "\"Waiting\"", 3)))
+        images()
+        rule.onNodeWithText("Le toit").performScrollTo().performClick()
+        settle()
+        org.junit.Assert.assertTrue(engine.sent("Game").any { it.toString() == """{"Room":2}""" })
+        images()
+        picture("56-poker-salles")
+        fun hand(cards: String, bet: Int) = """{"chips":1480,"bet":$bet,"status":"Playing","cards":$cards,"last":null,"won":0,"rank":null,"away":false}"""
+        val stage = """{"Poker":{"number":3,"button":1,"blinds":[10,20],"raise_in":95000,"board":[50,20,31],"pot":240,"hands":[${hand("[48,45]", 20)},${hand("[255,255]", 60)},${hand("[255,255]", 0)}],"turn":0,"call":40,"raise":[100,1480],"over":false,"best":[]}}"""
+        says("""{"Stands":[4,5,6]}""")
+        for ((n, name) in com.zogmate.game.ROOMS.withIndex()) {
+            says("""{"Room":$n}""")
+            says(felt(table("Poker", rules, stage, 3, 18000, 30000)))
+            images()
+            picture("57-salle-${name.ifEmpty { "salon" }}")
+        }
+        // Sans table, la prochaine partie repart du salon.
+        says("""{"Table":null}""")
+        org.junit.Assert.assertEquals(0, store.now.play.room)
+    }
+
+    @Test
+    fun bell() {
+        show()
+        picture("19-cloche-vide-accueil")
+        rule.onNodeWithContentDescription("Notifications").performClick()
+        settle()
+        picture("20-cloche-vide")
+        rule.runOnIdle { store.bell.show(false); store.party() }
+        says("""{"Poke":{"from":2,"message":"tu viens jouer ?"}}""")
+        rule.runOnIdle { store.toast("Le fichier est trop gros.", error = true) }
+        settle()
+        org.junit.Assert.assertTrue(store.now.notes.toString(), store.now.notes.any { it.kind == "poke" && !it.seen })
+        picture("21-cloche")
+        rule.runOnIdle { store.bell.show(true) }
+        settle()
+        picture("22-cloche-liste")
+        org.junit.Assert.assertTrue(store.now.notes.all { it.seen })
+        rule.onAllNodesWithText("tu viens jouer ?", substring = true).onLast().performClick()
+        settle()
+        org.junit.Assert.assertEquals("d2", store.now.chat)
+        rule.runOnIdle { store.openChat(null); store.leave(); store.bell.show(true) }
+        settle()
+        org.junit.Assert.assertTrue(store.now.notes.none { it.go is com.zogmate.app.Go.Chat })
+        tap("Vider la liste")
+        settle()
+        org.junit.Assert.assertTrue(store.now.notes.isEmpty())
+        // Une nouvelle peut mener à la sauvegarde du compte.
+        rule.runOnIdle { store.go(com.zogmate.app.Go.Backup) }
+        settle()
+        rule.onNodeWithText("8 caractères au moins").assertExists()
+        picture("23-sauvegarde")
+        rule.runOnIdle { org.junit.Assert.assertNull(store.now.leading) }
     }
 
     @Test
@@ -781,6 +845,38 @@ class ScreensTest {
         settle()
         picture("95-gain")
         org.junit.Assert.assertEquals(listOf(20 to "cadeau de Camille"), store.now.toasts.single { it.gains.isNotEmpty() }.gains)
+    }
+
+    /** Le code d'un créateur, donné puis partagé. */
+    @Test
+    fun creators() {
+        show()
+        rule.runOnIdle { store.party() }
+        settle()
+        registry("\"open\"", wallet(40, ""","invites":true"""))
+        tap("Toi")
+        settle()
+        rule.onAllNodesWithText("Sparks").onLast().performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("Dans un fichier, pour ne rien perdre si ton téléphone a un problème").performScrollTo()
+        rule.onNodeWithText("On t'a invité ?").performScrollTo().performClick()
+        settle()
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("Tomazki")
+        settle()
+        tap("Valider")
+        settle()
+        org.junit.Assert.assertEquals(1, asked("\"invite\":{\"code\":\"Tomazki\",\"from\":\"other\"}"))
+        registry(
+            """{"invite":{"code":"Tomazki","from":"other"}}""",
+            wallet(40, ""","invites":true,"invited":{"name":"TOMAZKI","days":1,"paid":false},"creator":[{"name":"ZOGFAN","open":true,"monthly":100,"month":{"joined":4,"stayed":2,"rewarded":2,"creator":300},"total":{"joined":31,"stayed":12,"rewarded":12,"creator":1800}}]"""),
+        )
+        settle()
+        picture("97-code-createur")
+        rule.onNodeWithText("Code TOMAZKI enregistré", substring = true).assertExists()
+        tap("Fermer")
+        settle()
+        rule.onNodeWithText("Venu avec le code TOMAZKI").performScrollTo()
+        picture("98-createur")
     }
 
     @Test

@@ -112,6 +112,8 @@ data class Account(
     @SerialName("sparks_medal_seen") val medalSeen: Int = 0,
     @SerialName("sparks_hidden") val sparksHidden: List<String> = emptyList(),
     @SerialName("backed_up") val backedUp: Boolean = false,
+    /** Quand le rappel de sauvegarde s'est montré, en secondes. */
+    @SerialName("backup_told") val backupTold: Long = 0,
 )
 
 data class Me(val tag: String = "", val code: String = "", val identity: String = "", val version: String = "")
@@ -158,6 +160,11 @@ sealed interface Ask {
 
 data class State(
     val ready: Boolean = false,
+    /** Ce que garde la cloche, la plus récente d'abord, et si sa liste est ouverte. */
+    val notes: List<Note> = emptyList(),
+    val belling: Boolean = false,
+    /** La page où une nouvelle m'emmène. */
+    val leading: Go? = null,
     val failure: String = "",
     val me: Me = Me(),
     val account: Account = Account(),

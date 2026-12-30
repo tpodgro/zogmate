@@ -103,8 +103,9 @@ fun ServerPage(state: State, voices: Voices) {
                 val n = s.people.values.count { !s.isBot(it) }
                 Dim(if (!state.online && s.me == 0L) tr("Connexion…") else if (n < 2) tr("{} personne", n) else tr("{} personnes", n))
             }
-            if (state.online && s.protocol >= 20) RoundButton(Icon.Search, tr("Chercher dans les messages"), { finding = true })
-            RoundButton(Icon.Menu, tr("Menu du serveur"), { menu = true })
+            BellButton(state)
+            if (state.online && s.protocol >= 20) RoundButton(Icon.Search, tr("Chercher dans les messages"), { finding = true }, size = 44.dp)
+            RoundButton(Icon.Menu, tr("Menu du serveur"), { menu = true }, size = 44.dp)
         }
         LaunchedEffect(Tour.on) { if (Tour.on) scroll.scrollToItem(0) }
         if (s.me == 0L) {

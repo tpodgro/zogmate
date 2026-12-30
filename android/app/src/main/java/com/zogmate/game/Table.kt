@@ -212,6 +212,8 @@ data class Play(
     val recessAt: Long = 0,
     /** Les spectateurs assis. */
     val stands: List<Long> = emptyList(),
+    /** La salle de poker, par son numéro dans `ROOMS`. */
+    val room: Int = 0,
     /** Cette table est celle d'un autre canal, que je regarde. */
     val far: Boolean = false,
     val lines: List<Line> = emptyList(),

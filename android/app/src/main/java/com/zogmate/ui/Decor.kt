@@ -55,6 +55,7 @@ import com.zogmate.game.Play
 import com.zogmate.game.Table
 import com.zogmate.game.amount
 import com.zogmate.game.nightPlace
+import com.zogmate.game.roomImage
 import com.zogmate.model.tr
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -313,11 +314,11 @@ fun Atelier(state: State, p: Play, t: Table, d: DrawView, modifier: Modifier) {
 // --- Le dessin de chaque jeu ------------------------------------------------------------------------------
 
 @Composable
-fun GameArt(kind: Kind, modifier: Modifier, t: Table? = null) {
+fun GameArt(kind: Kind, modifier: Modifier, t: Table? = null, room: Int = 0) {
     val mini = gameImage(
         when (kind) {
             Kind.Draw -> "atelier"
-            Kind.Poker -> "salle-mini"
+            Kind.Poker -> roomImage("salle", room, "mini")
             Kind.Refuge -> "${t?.nightPlace ?: "refuge"}-mini"
             Kind.Wolves -> "village-mini"
         },

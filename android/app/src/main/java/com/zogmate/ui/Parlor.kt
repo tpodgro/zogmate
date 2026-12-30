@@ -66,6 +66,10 @@ import com.zogmate.flame.P
 import com.zogmate.flame.clamp
 import com.zogmate.flame.mixed
 import com.zogmate.game.HIDDEN
+import com.zogmate.game.ROOMS
+import com.zogmate.game.Seat
+import com.zogmate.game.roomImage
+import com.zogmate.game.settleBench
 import com.zogmate.game.Hand
 import com.zogmate.game.Kind
 import com.zogmate.game.Play
@@ -108,6 +112,10 @@ private const val CARD_HIGH = CELL_H.toDouble() / CELL_W
 private const val PLATE = 0xe6171012.toInt()
 private const val EMBER = 0xffff502b.toInt()
 private const val DEALER = 5
+private const val OPAQUE = 0xff000000.toInt()
+
+/** Rayon d'un spectateur sur les gradins, plus petit que celui d'un joueur. */
+private const val GUEST = 0.5
 private val CHIPS = listOf(1000 to 4, 500 to 1, 100 to 0, 50 to 3, 10 to 2)
 
 private val HANDS get() = listOf(
@@ -141,6 +149,21 @@ private class Hall(o: JsonObject) {
     val deck = o.getValue("paquet").numbers().let { P3(it[0], it[1], it[2]) }
     val table = o.getValue("table").numbers()
     val useful = o.getValue("utile").numbers()
+}
+
+/** Ce qu'une salle a à elle : son feu, ses lueurs, leur couleur et celle de l'ombre du bas. */
+private class Look(o: JsonObject?, hall: Hall) {
+    private fun ink(o: JsonObject?, key: String, usual: Int) = o?.get(key)?.let { it.jsonPrimitive.content.drop(1).toInt(16) } ?: usual
+    val fire = o?.get("feu")?.numbers()?.let { P3(it[0], it[1], it[2]) } ?: hall.fire
+    val lamps = o?.get("lueurs")?.jsonArray?.map { l -> l.numbers().let { P3(it[0], it[1], it[2]) } } ?: hall.lamps
+    val halo = ink(o, "halo", 0xffb866)
+    val dusk = ink(o, "ombre", 0x241216)
+}
+
+/** Les gradins d'un côté ; ceux de l'autre en sont le reflet. Les meilleures places d'abord. */
+private class Tiers(o: JsonObject) {
+    val frame = o.getValue("cadre").numbers()
+    val seats = o.getValue("places").jsonArray.map { it.numbers() }.flatMapIndexed { i, (x, y, z) -> listOf(i * 2 to P3(x, y, z), i * 2 + 1 to P3(-x, y, z)) }.sortedByDescending { it.second.y }
 }
 
 /** La salle posée dans la zone : elle la couvre, sans jamais couper les joueurs. */
@@ -287,6 +310,9 @@ private class Parlor3(val brush: Brush) {
     private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 5f }
     private var number = -1
 
+    /** Les spectateurs, chacun à sa place sur les gradins. */
+    private val bench = ArrayList<Long?>()
+
     fun seen(key: String, secs: Double, calm: Boolean): Double {
         if (calm) return 1.0
         val now = SystemClock.uptimeMillis()
@@ -324,8 +350,8 @@ private class Parlor3(val brush: Brush) {
     }
 
     fun paint(
-        scope: DrawScope, c: Board, w: Double, h: Double, state: State, p: Play, t: Table, v: PokerView, hall: Hall, tall: Boolean, time: Double, calm: Boolean, levels: Map<Long, Float>,
-        ground: Bitmap?, light: Bitmap?, cards: Bitmap?, chips: Bitmap?, foot: Double, spots: Spots,
+        scope: DrawScope, c: Board, w: Double, h: Double, state: State, p: Play, t: Table, v: PokerView, hall: Hall, look: Look, tiers: Tiers?, tall: Boolean, time: Double, calm: Boolean, levels: Map<Long, Float>,
+        ground: Bitmap?, light: Bitmap?, stands: Bitmap?, cards: Bitmap?, chips: Bitmap?, foot: Double, spots: Spots,
     ) {
         if (number != v.number) {
             seen.clear()
@@ -335,19 +361,31 @@ private class Parlor3(val brush: Brush) {
         val narrow = w < 640
         val view = Sight(hall, w, h - foot * if (tall) 0.75 else 0.25)
         val left = if (t.total > 0) p.left().toDouble() / t.total else 0.0
-        c.drawColor(0xff241216.toInt())
+        c.drawColor(OPAQUE or look.dusk)
         // Le feu éclaire toute la pièce, et vacille.
         val warm = 0.62 + 0.12 * sin(time * 9.1) * sin(time * 3.3) + 0.08 * sin(time * 5.7)
         fun warmed() = light?.let { brush.shine(c, it, view.left, view.top, view.wide, view.high, warm) }
         if (ground != null) {
             brush.put(c, ground, view.left, view.top, view.wide, view.high)
-            val f = view.at(hall.fire)
-            brush.paint.fire(c, f.x.toFloat(), f.y.toFloat(), view.unit(hall.fire), 0.62, time)
+            val f = view.at(look.fire)
+            brush.paint.fire(c, f.x.toFloat(), f.y.toFloat(), view.unit(look.fire), 0.62, time)
             warmed()
-            hall.lamps.forEachIndexed { n, l ->
+            // Après le feu : son éclat ne connaît pas les gradins, et y dessinerait ce qu'ils cachent.
+            if (stands != null && tiers != null) {
+                val (x0, y0, x1, y1) = tiers.frame
+                val y = view.top + y0 * view.high
+                val wide = (x1 - x0) * view.wide
+                brush.put(c, stands, view.left + x0 * view.wide, y, wide, (y1 - y0) * view.high)
+                c.save()
+                c.translate((view.left + (1 - x0) * view.wide).toFloat(), 0f)
+                c.scale(-1f, 1f)
+                brush.put(c, stands, 0.0, y, wide, (y1 - y0) * view.high)
+                c.restore()
+            }
+            look.lamps.forEachIndexed { n, l ->
                 val q = view.at(l)
                 val size = view.unit(l) * 0.55
-                brush.paint.glow(c, q.x.toFloat(), q.y.toFloat(), size, size, 0xffb866, 0.3 + 0.1 * sin(time * 2.3 + n * 1.7))
+                brush.paint.glow(c, q.x.toFloat(), q.y.toFloat(), size, size, look.halo, 0.3 + 0.1 * sin(time * 2.3 + n * 1.7))
             }
         }
         val count = v.hands.size
@@ -372,8 +410,16 @@ private class Parlor3(val brush: Brush) {
         val my = h - foot - high / 2 + 2
         val mr = mw * if (narrow) 0.38 else 0.46
         val self = me?.let { Chair(it, -1, mr, mx - mw * 1.05 - mr - 12, my + if (narrow) high / 2 - mr else high * 0.12, false, v.hands[it].away).also { s -> s.looks = pot } }
-        val fire = view.at(hall.fire)
+        val fire = view.at(look.fire)
         spots.all.clear()
+        // Les spectateurs, derrière tous les joueurs.
+        settleBench(bench, p.stands)
+        if (ground != null) for ((n, at) in tiers?.seats.orEmpty()) {
+            val guest = bench.getOrNull(n)?.let { state.server?.people?.get(it) } ?: continue
+            val foot = view.at(at)
+            val r = view.unit(at) * GUEST * (0.05 + 0.95 * seen("gradin ${guest.id}", 0.4, calm))
+            brush.flame(scope, state, Seat(guest.identity, guest.nickname), foot.x, foot.y, r / 0.42, chairs.find { it.seat == v.turn }?.let { P(it.x, it.y) } ?: pot, fire, time, levels)
+        }
         fun flame(one: Chair) {
             if (v.over && v.hands[one.seat].won > 0) brush.paint.glow(c, one.x.toFloat(), one.y.toFloat(), one.r * 3.2, one.r * 3.2, 0xffb45c, 0.55)
             if (v.turn == one.seat) {
@@ -437,7 +483,7 @@ private class Parlor3(val brush: Brush) {
         }
         val tags = chairs.map { plate(c, w, it, p, t, v, tall) }
         tags.forEach { it() }
-        if (self != null) mine(c, w, h, view, foot, self, p, t, v, mx, my, mw, high, cards, chips, calm) { flame(self) }
+        if (self != null) mine(c, w, h, view, look.dusk, foot, self, p, t, v, mx, my, mw, high, cards, chips, calm) { flame(self) }
     }
 
     private fun outText(p: Play, i: Int) = if (p.coming(i) > 0) tr("Prochain coup") else if (!p.cash && p.felt?.entries?.getOrNull(i) == 0) tr("Arrive") else if (p.cash) tr("Sans jetons") else tr("Éliminé")
@@ -471,7 +517,7 @@ private class Parlor3(val brush: Brush) {
 
     /** Mes deux cartes, en main, devant la table. */
     private fun mine(
-        c: Board, w: Double, h: Double, view: Sight, foot: Double, self: Chair, p: Play, t: Table, v: PokerView, x: Double, y: Double, mw: Double, high: Double, cards: Bitmap?, chips: Bitmap?, calm: Boolean, flame: () -> Unit,
+        c: Board, w: Double, h: Double, view: Sight, dusk: Int, foot: Double, self: Chair, p: Play, t: Table, v: PokerView, x: Double, y: Double, mw: Double, high: Double, cards: Bitmap?, chips: Bitmap?, calm: Boolean, flame: () -> Unit,
     ) {
         val hand = v.hands[self.seat]
         val gone = hand.status == Status.Folded || (hand.status == Status.Out && !v.over)
@@ -479,7 +525,7 @@ private class Parlor3(val brush: Brush) {
         val low = min(h, view.top + view.high)
         val rise = min(h - foot, low) - 70
         brush.fill.color = -1
-        brush.fill.shader = LinearGradient(0f, rise.toFloat(), 0f, low.toFloat(), 0x00241216, if (low < h) 0xff241216.toInt() else 0xdb241216.toInt(), Shader.TileMode.CLAMP)
+        brush.fill.shader = LinearGradient(0f, rise.toFloat(), 0f, low.toFloat(), dusk, dusk or if (low < h) OPAQUE else 0xdb000000.toInt(), Shader.TileMode.CLAMP)
         c.drawRect(0f, rise.toFloat(), w.toFloat(), h.toFloat(), brush.fill)
         brush.fill.shader = null
         val from = view.at(view.hall.deck)
@@ -491,7 +537,7 @@ private class Parlor3(val brush: Brush) {
             )
         }
         if (hand.status == Status.Folded && hand.cards.isNotEmpty()) {
-            brush.fill.color = 0xa8241216.toInt()
+            brush.fill.color = dusk or 0xa8000000.toInt()
             c.drawRoundRect((x - mw * 1.06).toFloat(), (y + mw * 0.2 - high * 0.54).toFloat(), (x + mw * 1.06).toFloat(), (y + mw * 0.2 + high * 0.54).toFloat(), (mw * 0.16).toFloat(), (mw * 0.16).toFloat(), brush.fill)
         }
         flame()
@@ -527,10 +573,16 @@ fun Parlor(state: State, p: Play, t: Table, v: PokerView) {
     var aim by remember { mutableStateOf<Int?>(null) }
     val enters = t.me == null && !p.far && p.felt?.rebuy == "Open"
     val throws = p.mayThrow(state.server!!) && state.server.may(Right.REACT)
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xff241216))) {
+    val others = gamePlan("salles")
+    val rows = gamePlan("gradins")
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color(DARK))) {
         val tall = maxWidth < maxHeight * 1.25f
-        val name = if (tall) "salle-haut" else "salle-large"
-        val hall = remember(tall) { Hall(plan.getValue(if (tall) "haut" else "large").jsonObject) }
+        val size = if (tall) "haut" else "large"
+        val name = roomImage("salle", p.room, size)
+        val hall = remember(tall) { Hall(plan.getValue(size).jsonObject) }
+        val look = remember(hall, p.room) { Look(others?.get(ROOMS.getOrElse(p.room) { "" })?.jsonObject, hall) }
+        val tiers = remember(tall) { rows?.get(size)?.let { Tiers(it.jsonObject) } }
+        val stands = gameImage(roomImage("gradins", p.room, size))
         val ground = gameImage(name)
         val light = gameImage("$name-feu")
         val foot = if (enters) 84.0 else if (me == null) 10.0 else if (maxWidth < 780.dp) 158.0 else 84.0
@@ -539,7 +591,7 @@ fun Parlor(state: State, p: Play, t: Table, v: PokerView) {
             Modifier.fillMaxSize().semantics { contentDescription = said }.pointerInput(throws, t.seats.size) {
                 if (throws) detectTapGestures { o -> aim = t.targets().find { i -> spots.all[i]?.let { hypot(it.x - o.x, it.y - o.y) < it.r } == true } }
             },
-        ) { inDp { c, w, h -> painter.paint(this, c, w, h, state, p, t, v, hall, tall, clock.value, calm, levels.value, ground, light, cards, chips, foot, spots) } }
+        ) { inDp { c, w, h -> painter.paint(this, c, w, h, state, p, t, v, hall, look, tiers, tall, clock.value, calm, levels.value, ground, light, stands, cards, chips, foot, spots) } }
         if (me != null) Moves(state, p, t, v, me, maxWidth < 780.dp)
         else if (enters) Box(Modifier.align(Alignment.BottomCenter).padding(14.dp)) { Enter(state, t) }
     }

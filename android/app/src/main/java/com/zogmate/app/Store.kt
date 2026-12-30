@@ -49,6 +49,9 @@ val QUIET = setOf("join", "leave", "shareend", "message")
 private val WAITS = longArrayOf(1, 2, 4, 8, 15, 30)
 private const val GIVE_UP = 15 * 60_000L
 
+/** Entre deux rappels de sauvegarde, en secondes. */
+private const val BACKUP_EVERY = 7 * 24 * 3600L
+
 /** Un ami tel que le cœur le veut pour les appels. */
 @kotlinx.serialization.Serializable
 private class Pal(val identity: String, val name: String, val rendezvous: String, val pending: Boolean)
@@ -126,8 +129,12 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     fun tellCore(name: String, args: JsonObjectBuilder.() -> Unit) = tell(name, args)
     fun tellCore(name: String, args: JsonElement) = tell(name, args)
     fun alertGame(alert: Effect) = act(alert)
-    fun quietGame() = shell.quiet("jeu")
+    fun quietGame() {
+        shell.quiet("jeu")
+        bell.drop { it.game }
+    }
 
+    val bell = Bell(this) { change -> set(change) }
     val purse = Purse(this) { change -> set(change) }
 
     /** Les flammes de mon canal autour du feu. */
@@ -182,6 +189,13 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         tuneAll()
         postman()
         purse.start()
+        scope.launch {
+            delay(20_000)
+            while (true) {
+                remindBackup()
+                delay(600_000)
+            }
+        }
         scope.launch {
             state.map { it.phase != Phase.Off }.distinctUntilChanged().collect { openLounge() }
         }
@@ -356,16 +370,17 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     suspend fun import(path: String, password: String): Boolean {
         val doc = ask("import") { put("path", path); put("password", password) } ?: return false
-        return installed(doc)
+        return installed(doc, saved = true)
     }
 
-    private suspend fun installed(doc: JsonElement): Boolean {
+    private suspend fun installed(doc: JsonElement, saved: Boolean = false): Boolean {
         val me = quietly("identity")?.jsonObject ?: return false
         set {
             it.copy(me = it.me.copy(tag = me["tag"].text() ?: "", code = me["code"].text() ?: "", identity = me["identity"].text() ?: ""))
         }
         adopt(doc)
-        patch { put("sync_devices", true) }
+        // Relu depuis un fichier, le compte se sait sauvegardé.
+        patch { put("sync_devices", true); if (saved) put("backed_up", true) }
         purse.changedHands()
         return true
     }
@@ -416,6 +431,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             message?.let(::find)
             return
         }
+        bell.leave()
         retrying?.cancel()
         keys.clear()
         val known = current.account.servers.find { sameServer(it.address, clean) }
@@ -453,6 +469,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         retrying?.cancel()
         dead = seen
         val was = now.phase != Phase.Off
+        bell.leave()
         val back = now.back
         set {
             it.copy(
@@ -496,6 +513,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             return
         }
         games.drop()
+        bell.leave()
         // Les numéros changent en revenant : les partages repartent d'un geste.
         hide()
         val attempt = (s.retry?.attempt ?: -1) + 1
@@ -708,7 +726,12 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         when (e) {
             is Effect.Play -> tell("play") { put("sound", e.sound) }
             is Effect.Toast -> toast(e.text, e.error)
-            is Effect.Alert -> if (now.account.alertChoices[e.kind] ?: (e.kind !in QUIET)) shell.alert(e)
+            is Effect.Alert -> {
+                val wanted = now.account.alertChoices[e.kind] ?: (e.kind !in QUIET)
+                bell.alert(e, wanted)
+                if (wanted) shell.alert(e)
+            }
+            is Effect.Gone -> bell.gone(e.messages)
             Effect.WrongPassword -> lastKey?.let { k ->
                 keys.remove(k.channel)
                 set { it.copy(ask = k.copy(wrong = true)) }
@@ -760,6 +783,11 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     }
 
     fun toast(text: String, error: Boolean = false, action: Pair<String, () -> Unit>? = null, long: Boolean = false) {
+        if (error && text.isNotBlank()) bell.error(text)
+        bubble(text, error, action, long)
+    }
+
+    private fun bubble(text: String, error: Boolean, action: Pair<String, () -> Unit>?, long: Boolean) {
         if (text.isBlank()) return
         val t = Toast(++toasts, text, error, action)
         set { s -> s.copy(toasts = (s.toasts.filter { it.text != text } + t).takeLast(3)) }
@@ -772,6 +800,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     /** Annonce des gains. Ceux qui arrivent ensemble tiennent dans une seule bulle. */
     fun gains(new: List<Pair<Int, String>>) {
         if (new.isEmpty()) return
+        bell.gains(new)
         val before = now.toasts.find { it.gains.isNotEmpty() }?.gains.orEmpty()
         // Une demi-heure après l'autre : une seule ligne.
         val all = (before + new).groupBy { it.second }.map { (why, of) -> of.sumOf { it.first } to why }
@@ -1064,7 +1093,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             )
         }
         if (key == "s" && s.chats["s"].isNullOrEmpty() && s.older["s"] == null) older("s")
-        shell.read(key)
+        lookedAt(key)
     }
 
     fun closeReading(id: Long) {
@@ -1106,11 +1135,46 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         toast(tr("Pour écrire à {}, retrouvez-vous sur un même serveur.", f.name.ifEmpty { tr("Ami") }), long = true)
     }
 
+    /** Cette discussion est sous mes yeux : elle ne s'annonce plus. */
+    private fun lookedAt(key: String) {
+        shell.read(key)
+        bell.see { it.go == Go.Chat(key) && it.place?.first == now.address }
+    }
+
+    /** Suit une nouvelle là où elle mène. */
+    fun go(to: Go) {
+        bell.show(false)
+        raise(false)
+        when (to) {
+            is Go.Chat -> openChat(to.key)
+            Go.Game -> games.show(true)
+            else -> {
+                games.show(false)
+                openChat(null)
+                set { it.copy(leading = to) }
+            }
+        }
+    }
+
+    fun arrived() = set { it.copy(leading = null) }
+
+    /** De temps en temps, l'app sous les yeux : rappelle de sauvegarder un compte qui disparaîtrait avec ce téléphone. */
+    private fun remindBackup() {
+        val a = now.account
+        val something = a.friends.isNotEmpty() || a.servers.isNotEmpty()
+        val busy = !shell.visible || now.caller != null || now.ask != null || a.nickname.isBlank() || !Local.prefs.value.toured
+        if (a.backedUp || busy || !something || seconds() - a.backupTold < BACKUP_EVERY) return
+        patch { put("backup_told", seconds()) }
+        val text = tr("Ton compte n'est pas sauvegardé : si ton téléphone a un problème ou si tu désinstalles Zogmate, tu risques de tout perdre.")
+        bubble(text, error = true, action = tr("Sauvegarder") to { go(Go.Backup) }, long = true)
+        bell.error(text, Go.Backup)
+    }
+
     /** Je reviens devant l'app : ce qui est affiché est lu. */
     fun looked() {
         val key = now.chat ?: return
         if ((now.server?.unread?.get(key) ?: 0) > 0) openChat(key)
-        shell.read(key)
+        lookedAt(key)
     }
 
     // --- Messages ---------------------------------------------------------------------------
@@ -1187,7 +1251,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     fun expire(now: Long) {
         val s = this.now.server ?: return
         val gone = s.marks.filter { it.value.until in 1..now - 1000 }.keys
-        if (gone.isNotEmpty()) server { Reducer(it, Watching()).drop(gone) }
+        if (gone.isNotEmpty()) drop(gone)
     }
 
     private val loading = mutableSetOf<String>()
@@ -1261,7 +1325,9 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     // --- Messages privés gardés ---------------------------------------------------------------
 
     private fun drop(ids: Set<Long>) {
-        if (ids.isNotEmpty()) server { Reducer(it, Watching()).drop(ids) }
+        if (ids.isEmpty()) return
+        server { Reducer(it, Watching()).drop(ids) }
+        bell.gone(ids)
     }
 
     private fun showKept() = server { it.copy(kept = if (book.on) book.kept() else null) }
@@ -1535,6 +1601,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     }
 
     fun answerAsk(ask: FriendAsk, accept: Boolean) {
+        bell.drop { it.kind == "request" && it.who == ask.identity }
         val a = now.account
         patch {
             keep("asks", a.asks.filter { it.identity != ask.identity })
@@ -1555,6 +1622,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     fun answerFriend(id: Long, accept: Boolean) {
         val p = now.server?.people?.get(id)
         server { it.copy(requests = it.requests - id) }
+        bell.drop { it.kind == "request" && it.who == "$id" }
         send("FriendAnswer") {
             put("client", id); put("accept", accept); put("rendezvous", if (accept) now.account.rendezvous else "")
         }

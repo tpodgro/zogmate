@@ -67,6 +67,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.zogmate.app.Go
 import com.zogmate.app.Account
 import com.zogmate.app.Local
 import com.zogmate.app.QUIET
@@ -106,6 +107,15 @@ fun MePage(state: State) {
     LaunchedEffect(Reporting.on) {
         if (Reporting.on) page = Page.Report
         Reporting.on = false
+    }
+    val store = LocalStore.current
+    LaunchedEffect(state.leading) {
+        when (state.leading) {
+            Go.Sparks -> { page = Page.Sparks; store.arrived() }
+            // La page des appareils ouvre d'elle-même la sauvegarde.
+            Go.Backup -> page = Page.Devices
+            else -> Unit
+        }
     }
     when (page) {
         null -> Menu(state) { page = it }
@@ -486,6 +496,12 @@ private fun Devices(state: State) {
     var linking by remember { mutableStateOf(false) }
     var filing by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(state.leading) {
+        if (state.leading == Go.Backup) {
+            filing = true
+            store.arrived()
+        }
+    }
     Section("") {
         Toggle(tr("Garder mes appareils à jour"), state.account.syncDevices, tr("Pseudo, amis, serveurs et réglages suivent d'un appareil à l'autre, chiffrés."), Icon.Refresh) { on ->
             store.patch { put("sync_devices", on) }
@@ -508,7 +524,11 @@ private fun Devices(state: State) {
         Item(tr("Reprendre le compte d'un autre appareil"), sub = tr("Remplace celui de ce téléphone"), icon = Icon.Download, onClick = { linking = true })
     }
     Section(tr("Fichier de compte")) {
-        Item(tr("Exporter mon compte"), sub = tr("Une sauvegarde protégée par un mot de passe, pour ne jamais perdre ton compte"), icon = Icon.Download, onClick = { filing = true })
+        if (!state.account.backedUp) Txt(
+            tr("Pas encore sauvegardé. Si ton téléphone tombe en panne, personne ne peut te rendre ton tag, tes rôles, tes amis et tes Sparks."),
+            Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Type.small, pal.red,
+        )
+        Item(tr("Sauvegarder mon compte"), sub = tr("Une sauvegarde protégée par un mot de passe, pour ne jamais perdre ton compte"), icon = Icon.Download, onClick = { filing = true })
         Item(tr("Importer un fichier de compte"), sub = tr("Remplace celui de ce téléphone"), icon = Icon.Folder, onClick = { filing = false })
     }
     if (linking) LinkSheet { linking = false }
@@ -545,7 +565,7 @@ private fun FileSheet(export: Boolean, close: () -> Unit) {
             }
             busy = false
             if (ok) {
-                store.toast(if (export) tr("Compte exporté. Garde ce fichier et son mot de passe en lieu sûr.") else tr("C'est fait : tes amis et tes serveurs sont là."))
+                store.toast(if (export) tr("Compte sauvegardé. Garde ce fichier et son mot de passe en lieu sûr.") else tr("C'est fait : tes amis et tes serveurs sont là."))
                 close()
             }
         }
@@ -555,14 +575,14 @@ private fun FileSheet(export: Boolean, close: () -> Unit) {
     val ready = !busy && if (export) password.length >= 8 else password.isNotEmpty()
     Sheet(close) {
         SheetTitle(
-            if (export) tr("Exporter mon compte") else tr("Importer un fichier de compte"),
+            if (export) tr("Sauvegarder mon compte") else tr("Importer un fichier de compte"),
             if (export) tr("Choisis un mot de passe. Sans lui, personne ne peut ouvrir le fichier, toi compris.")
             else tr("Le compte du fichier remplace celui de ce téléphone. Exporte d'abord celui-ci si tu y tiens."),
         )
         Field(password, { password = it }, hint = if (export) tr("8 caractères au moins") else tr("Mot de passe du fichier"), icon = Icon.Key, secret = true)
         Actions {
             Button(tr("Annuler"), close)
-            Button(if (busy) tr("Un instant…") else if (export) tr("Exporter") else tr("Choisir le fichier"), {
+            Button(if (busy) tr("Un instant…") else if (export) tr("Sauvegarder") else tr("Choisir le fichier"), {
                 if (export) write.launch("mon-compte.zogmate") else read.launch(arrayOf("*/*"))
             }, main = true, enabled = ready)
         }

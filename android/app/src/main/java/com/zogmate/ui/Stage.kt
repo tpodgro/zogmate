@@ -44,6 +44,7 @@ import com.zogmate.flame.flameForm
 import com.zogmate.flame.BASE
 import com.zogmate.game.Kind
 import com.zogmate.game.Play
+import com.zogmate.game.Seat
 import com.zogmate.game.Table
 import com.zogmate.model.Mood
 import com.zogmate.model.Person
@@ -232,7 +233,8 @@ class Brush(context: Context) {
         return flameForm(id, shape, skin, Closet.wardrobe).also { forms[id] = key to it }
     }
 
-    fun color(s: Server?, t: Table, seat: Int): Int = t.seats[seat].let { flameColor(it.name, s?.looks?.get(it.identity)) }
+    fun color(s: Server?, one: Seat): Int = flameColor(one.name, s?.looks?.get(one.identity))
+    fun color(s: Server?, t: Table, seat: Int): Int = color(s, t.seats[seat])
 
     /**
      * La flamme d'une place, posée à `y`. `looks` : ce qu'elle regarde ; `fire` : d'où vient la
@@ -241,8 +243,13 @@ class Brush(context: Context) {
     fun flame(
         scope: DrawScope, state: State, table: Table, seat: Int, x: Double, y: Double, size: Double, looks: P, fire: P, time: Double,
         levels: Map<Long, Float>, asleep: Boolean = false, voice: Double? = null, jolt: P = P(0.0, 0.0), alpha: Float = 1f, day: Double = 0.55,
+    ) = flame(scope, state, table.seats[seat], x, y, size, looks, fire, time, levels, asleep, voice, jolt, alpha, day)
+
+    /** La même, pour quelqu'un qui n'a pas de place à la table. */
+    fun flame(
+        scope: DrawScope, state: State, one: Seat, x: Double, y: Double, size: Double, looks: P, fire: P, time: Double,
+        levels: Map<Long, Float>, asleep: Boolean = false, voice: Double? = null, jolt: P = P(0.0, 0.0), alpha: Float = 1f, day: Double = 0.55,
     ) = with(scope) {
-        val one = table.seats[seat]
         val s = state.server
         val who = s?.people?.values?.find { it.identity == one.identity }
         val seed = (one.identity.hashCode().mod(997)) / 997.0
@@ -277,7 +284,7 @@ class Brush(context: Context) {
         c.scale(k, k)
         val t = time + seed * 9
         drawBody(
-            form(s, one.identity, one.name), color(s, table, seat), mood, Now(t, level, pose), toward(looks),
+            form(s, one.identity, one.name), color(s, one), mood, Now(t, level, pose), toward(looks),
             (time + seed * 5) % (3 + seed * 3) < 0.15, relief = { paint.relief(c, lamp, 368 * pose.sag * 0.35) },
         )
         c.restoreToCount(layer)

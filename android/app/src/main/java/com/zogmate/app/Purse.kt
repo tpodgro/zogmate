@@ -62,7 +62,7 @@ private const val LOST = 200_000L
 
 /** Ce qui se demande d'un geste : la réponse se lit à l'écran. */
 private val CLICKED = setOf(
-    "buy", "pack", "redeem", "sponsor", "send", "gift", "gift_pack", "send_limit", "play_limit", "stake", "bring", "feedback", "erase",
+    "buy", "pack", "redeem", "sponsor", "invite", "send", "gift", "gift_pack", "send_limit", "play_limit", "stake", "bring", "feedback", "erase",
 )
 
 /** Ma mise dans une partie, tant que le registre ne l'a pas réglée. */
@@ -161,7 +161,10 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     fun send(to: String, amount: Int) = click(action("send") { put("to", to); put("amount", amount) })
     fun sendLimit(n: Int) = click(action("send_limit", JsonPrimitive(n)))
     fun playLimit(n: Int?) = click(action("play_limit", n?.let(::JsonPrimitive) ?: JsonNull))
-    fun sponsor(code: String) = click(action("sponsor", JsonPrimitive(code.trim())))
+    /** Le code d'un ami ou d'un créateur : le registre sait lequel c'est. Celui d'avant les codes créateur ne lirait pas « invite ». */
+    fun sponsor(code: String) = click(
+        if (wallet?.invites == true) action("invite") { put("code", code.trim()); put("from", "other") } else action("sponsor", JsonPrimitive(code.trim())),
+    )
     fun redeem(code: String) = click(action("redeem", JsonPrimitive(code.trim())))
     /** `picture` : une capture, en JPEG. */
     fun feedback(topic: String, text: String, picture: ByteArray? = null) = click(action("feedback") {
@@ -357,6 +360,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         if (kind == "open" && first) store.toast(
             tr("Tu gagnes des Sparks en parlant avec tes amis. Ce que Zogmate envoie pour les compter est écrit dans la page Sparks, onglet Toi."), long = true,
         )
+        val creator = new.invited?.takeIf { kind == "invite" && wallet?.invited == null }
         if (clicked || opening) sparks { it.copy(said = null, done = it.done + 1) }
         if (kind == "erase") {
             // Ce reçu vide remplace l'ancien sur les serveurs.
@@ -368,6 +372,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         fun tell(text: String) = sparks { it.copy(said = Said(text, false, kind)) }
         val args = (action as? JsonObject)?.get(kind)
         when (kind) {
+            "invite" -> creator?.let { tell(tr("Code {} enregistré ! Un objet est à toi, et {} Sparks arrivent après {} jours de vocal.", it.name, Rules.WELCOMED, Rules.CREATOR_DAYS)) }
             "redeem" -> if (owned.all) tell(tr("Tous les objets sont à toi, ceux à venir aussi."))
             "send" -> tell(tr("{} Sparks envoyés à {}.", (args as JsonObject)["amount"].text(), name(args["to"].text() ?: "")))
             "gift", "gift_pack" -> tell(tr("Ton cadeau est chez {}.", name((args as JsonObject)["to"].text() ?: "")))
@@ -685,6 +690,7 @@ fun refusal(code: String) = when (code) {
     "code_expired" -> tr("Ce code n'est plus valable.")
     "code_spent" -> tr("Ce code a déjà été utilisé.")
     "tier_reached" -> tr("Tu as déjà cet avantage, ou un plus grand. Le code n'est pas perdu.")
+    "already_invited" -> tr("Tu as déjà donné un code créateur.")
     "already_sponsored" -> tr("Tu as déjà un parrain.")
     "too_late_for_sponsor" -> tr("Le code d'un parrain se donne dans la semaine qui suit ton arrivée.")
     "they_own_it" -> tr("Cette personne l'a déjà.")
@@ -709,6 +715,8 @@ private fun reason(gain: JsonElement): String {
         "first" -> firstName(inner.text())
         "sponsor" -> tr("ton filleul est resté")
         "sponsored" -> tr("tu as été parrainé")
+        "creator" -> tr("un nouveau venu avec ton code est resté")
+        "welcome" -> tr("bienvenue de la part d'un créateur")
         "game" -> tr("tu as joué avec quelqu'un")
         "crowd" -> tr("du vocal à cinq ou plus")
         "days" -> tr("un palier de jours de vocal")
@@ -734,7 +742,7 @@ fun firstName(first: String?) = when (first) {
     "server" -> tr("Rejoindre un serveur")
     "friend" -> tr("Ajouter un ami")
     "call" -> tr("Passer un appel")
-    "backup" -> tr("Sauvegarder ton compte dans un fichier")
+    "backup" -> tr("Sauvegarder mon compte")
     "host" -> tr("Réunir trois personnes sur ton serveur")
     "share" -> tr("Montrer ton écran à quelqu'un")
     "game" -> tr("Jouer à un jeu de Zogmate")

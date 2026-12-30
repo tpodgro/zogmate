@@ -6,12 +6,15 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.material3.CircularProgressIndicator
+import com.zogmate.app.Go
 import com.zogmate.app.Folder
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -143,10 +146,10 @@ fun LinkSheet(close: () -> Unit) {
 }
 
 @Composable
-fun PageTitle(text: String, after: @Composable (() -> Unit)? = null) {
+fun PageTitle(text: String, after: @Composable (RowScope.() -> Unit)? = null) {
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Txt(text, Modifier.weight(1f).semantics { heading() }, Type.title, pal.strong, lines = 1)
-        after?.invoke()
+        after?.invoke(this)
     }
 }
 
@@ -154,7 +157,7 @@ fun PageTitle(text: String, after: @Composable (() -> Unit)? = null) {
 fun ServersPage(state: State) {
     var adding by rememberSaveable { mutableStateOf(false) }
     Column {
-        PageTitle(tr("Serveurs"))
+        PageTitle(tr("Serveurs")) { BellButton(state) }
         if (state.ended.isNotEmpty()) Row(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
             Section("") { Item(state.ended, icon = Icon.Info) }
         }
@@ -300,8 +303,9 @@ fun FriendsPage(state: State) {
     var adding by rememberSaveable { mutableStateOf(false) }
     var about by remember { mutableStateOf<Friend?>(null) }
     val here = server?.people?.values?.associateBy { it.identity }.orEmpty()
+    LaunchedEffect(state.notes) { store.bell.see { it.go == Go.Friends } }
     Column {
-        PageTitle(tr("Amis")) { Button(tr("Ajouter"), { adding = true }, icon = Icon.PersonAdd, main = a.friends.isEmpty()) }
+        PageTitle(tr("Amis")) { Button(tr("Ajouter"), { adding = true }, icon = Icon.PersonAdd, main = a.friends.isEmpty()); BellButton(state) }
         LazyColumn(contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
             val asks = server?.requests.orEmpty().mapNotNull { server?.people?.get(it) }
             if (asks.isNotEmpty() || a.asks.isNotEmpty()) item {
@@ -418,7 +422,7 @@ fun TalkPage(state: State, voices: Voices) {
     val store = LocalStore.current
     val s = state.server
     Column {
-        PageTitle(tr("Messages"))
+        PageTitle(tr("Messages")) { BellButton(state) }
         if (s == null || !state.online) {
             Empty(tr("Rejoins d'abord un serveur"), tr("Tu pourras écrire à tout le monde dans Global, ou en privé à une personne."), art = { FlameView("message", 0x8fa3d9, 100.dp) })
             return@Column

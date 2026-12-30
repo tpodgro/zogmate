@@ -63,6 +63,17 @@ data class Stake(val table: String, val fate: String, val pot: Int, val mine: In
 @Serializable
 data class Opinion(val n: Int, val at: Long, val excerpt: String, val status: String, val gains: List<List<Long>> = emptyList())
 
+/** Le code d'un créateur que j'ai donné en arrivant ; `paid` : mes Sparks de bienvenue sont là. */
+@Serializable
+data class Invited(val name: String, val days: Int = 0, val paid: Boolean = false)
+
+/** Ce qu'un code créateur a fait, ce mois-ci ou en tout. */
+@Serializable
+data class Month(val joined: Int = 0, val stayed: Int = 0, val rewarded: Int = 0, val creator: Int = 0)
+
+@Serializable
+data class Creator(val name: String, val open: Boolean = true, val monthly: Int = 0, val month: Month = Month(), val total: Month = Month())
+
 /** Mon compte, tel que le registre le tient (`ledger::State`). */
 @Serializable
 data class Wallet(
@@ -87,6 +98,11 @@ data class Wallet(
     /** Le registre accepte une capture avec un feedback. */
     val pictures: Boolean = false,
     val season: Season? = null,
+    /** Le registre connaît les codes créateur : « invite » marche. */
+    val invites: Boolean = false,
+    val invited: Invited? = null,
+    /** Mes codes créateur. */
+    val creator: List<Creator> = emptyList(),
 ) {
     fun did(first: String) = first in firsts || first in moreFirsts
 }
@@ -107,6 +123,8 @@ object Rules {
     const val SPONSOR = 150
     const val SPONSORED = 100
     const val SPONSOR_DAYS = 3
+    const val WELCOMED = 150
+    const val CREATOR_DAYS = 3
     const val DAILY_MOST = 100_000
     const val STARS_WEEKLY = 5
     const val TIER_STARS = 15

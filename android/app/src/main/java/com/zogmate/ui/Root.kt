@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.zogmate.app.Go
 import com.zogmate.app.Phase
 import com.zogmate.app.Show
 import com.zogmate.model.sharer
@@ -126,6 +127,7 @@ fun Root(store: Store, hands: Hands, theme: String) {
                 state.caller?.let { if (!state.small) Ringing(state, it) }
                 if (!state.small) Toasts(state, Modifier.align(Alignment.TopCenter))
             }
+            if (state.belling) BellSheet(state)
             Questions(state)
         }
     }
@@ -136,6 +138,13 @@ private fun Main(state: State, voices: Voices) {
     val store = LocalStore.current
     var tab by rememberSaveable { mutableStateOf(Tab.Servers) }
     LaunchedEffect(Reporting.on) { if (Reporting.on) tab = Tab.Me }
+    LaunchedEffect(state.leading) {
+        when (state.leading) {
+            null -> Unit
+            Go.Friends -> { tab = Tab.Friends; store.arrived() }
+            else -> tab = Tab.Me
+        }
+    }
     LaunchedEffect(Tour.on) { if (Tour.on) tab = Tab.Servers }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= 720.dp

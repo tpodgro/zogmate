@@ -47,6 +47,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.zogmate.app.Go
+import com.zogmate.model.Creator
 import com.zogmate.app.Medal
 import com.zogmate.app.Medals
 import com.zogmate.app.State
@@ -131,6 +133,7 @@ fun ColumnScope.SparksPage(state: State) {
     val on = !a.sparksOff
     val w = state.sparks.wallet?.takeIf { on }
     var sheet by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(state.notes) { store.bell.see { it.go == Go.Sparks } }
     LaunchedEffect(Unit) {
         store.purse.hush()
         while (true) {
@@ -171,6 +174,7 @@ fun ColumnScope.SparksPage(state: State) {
         w.play?.let { p -> Item(tr("Limite de jeu"), sub = playHint(p.limit, p.left, p.next), icon = Icon.Cards, onClick = { open("play_limit") }) }
         Item(tr("J'ai un code cadeau"), sub = w.tier?.let { tr("Ton avantage : {}", tierName(it)) } ?: "", icon = Icon.Key, onClick = { open("redeem") })
     }
+    w?.creator?.forEach { CreatorCode(it) }
     if (w != null) Sponsor(state, w) { open("sponsor") }
     Section(tr("Tes données")) {
         Toggle(
@@ -195,7 +199,7 @@ fun ColumnScope.SparksPage(state: State) {
             )
         }
         "redeem" -> CodeSheet(state, tr("Code cadeau"), "", "redeem", shut, store.purse::redeem)
-        "sponsor" -> CodeSheet(state, tr("Code du parrain"), tr("À donner dans la semaine, une seule fois"), "sponsor", shut, store.purse::sponsor)
+        "sponsor" -> CodeSheet(state, tr("Code d'invitation"), tr("Celui d'un ami ou d'un créateur"), if (w?.invites == true) "invite" else "sponsor", shut, store.purse::sponsor)
         "erase" -> Confirm(tr("Effacer ton compte Sparks ?"), tr("Ton solde et tes objets seront perdus pour de bon."), tr("Tout effacer"), shut) { store.purse.erase() }
     }
 }
@@ -335,11 +339,30 @@ private fun Once(state: State, w: Wallet?) {
     fun hide(keys: List<String>) = store.patch { put("sparks_hidden", JsonArray(keys.distinct().map(::JsonPrimitive))) }
     val (gone, shown) = all.partition { it.done && it.key in hidden }
     Section(tr("Une seule fois")) {
-        for (o in shown) Paid(o.name, o.hint, o.n, o.done, hide = { hide(hidden + o.key) })
+        for (o in shown) if (o.key == known("backup") && !o.done) Item(
+            o.name, sub = tr("Dans un fichier, pour ne rien perdre si ton téléphone a un problème"), onClick = { store.go(Go.Backup) },
+            after = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) { Txt("+${o.n}", style = Type.label, color = pal.strong); Coin(20.dp); Glyph(Icon.Next) } },
+        ) else Paid(o.name, o.hint, o.n, o.done, hide = { hide(hidden + o.key) })
         val done = shown.filter { it.done }
         if (done.size > 1) Item(tr("Masquer les gains reçus"), icon = Icon.Done, onClick = { hide(hidden + done.map { it.key }) })
         if (gone.isNotEmpty()) Item(tr("Revoir les gains masqués ({})", gone.size), icon = Icon.Recent, onClick = { hide(emptyList()) })
     }
+}
+
+/** Mes codes créateur, et ce qu'ils ont rapporté. Jamais qui les a donnés. */
+@Composable
+private fun CreatorCode(c: Creator) = Section(tr("Code créateur")) {
+    val clipboard = LocalClipboardManager.current
+    val store = LocalStore.current
+    @Composable
+    fun count(name: String, hint: String, n: Int) = Item(name, sub = hint, after = { Txt(amount(n.toLong()), style = Type.head, color = pal.strong) })
+    Item(
+        c.name, sub = if (c.open) tr("Touche-le pour copier le lien à partager.") else tr("Fermé aux nouveaux"), icon = Icon.Copy, enabled = c.open,
+        onClick = { clipboard.setText(AnnotatedString("https://zogmate.com/?code=${c.name}")); store.toast(tr("Copié")) },
+    )
+    count(tr("Inscrits avec ton code"), "", c.total.joined)
+    count(tr("Restés"), tr("{} jours de vocal chacun", Rules.CREATOR_DAYS), c.total.stayed)
+    count(tr("Sparks gagnés ce mois-ci"), tr("{} nouveaux récompensés sur {} au plus", c.month.rewarded, c.monthly), c.month.creator)
 }
 
 // --- Parrainage, envois, limites ------------------------------------------------------------------------
@@ -353,8 +376,16 @@ private fun Sponsor(state: State, w: Wallet, enter: () -> Unit) = Section(tr("Pa
         sub = tr("Un ami le donne en arrivant. Après {} jours de vocal ensemble, tu gagnes {} Sparks et lui {}.", Rules.SPONSOR_DAYS, Rules.SPONSOR, Rules.SPONSORED),
         onClick = { clipboard.setText(AnnotatedString(w.sponsorCode)); store.toast(tr("Copié")) },
     )
-    if (!w.sponsored) Item(tr("On t'a invité ?"), sub = tr("À donner dans la semaine, une seule fois"), icon = Icon.Handshake, onClick = enter)
-    else Item(
+    // Un code de chaque sorte. Le second ne se propose qu'à l'arrivée.
+    val new = state.sparks.owned?.since?.let { seconds() / DAY - it <= 7 } == true
+    if (!w.sponsored || (w.invites && w.invited == null && new)) Item(tr("On t'a invité ?"), sub = tr("À donner dans la semaine, une seule fois"), icon = Icon.Handshake, onClick = enter)
+    w.invited?.let {
+        Item(
+            tr("Venu avec le code {}", it.name), icon = Icon.Handshake,
+            sub = if (it.paid) tr("Tu as reçu tes {} Sparks.", Rules.WELCOMED) else tr("{} jours de vocal sur {}, puis {} Sparks", it.days, Rules.CREATOR_DAYS, Rules.WELCOMED),
+        )
+    }
+    if (w.sponsored) Item(
         tr("Tu as un parrain"), icon = Icon.Handshake,
         sub = if (w.together < Rules.SPONSOR_DAYS) tr("{} jours de vocal ensemble sur {}", w.together, Rules.SPONSOR_DAYS) else tr("Vous avez tous les deux reçu vos Sparks."),
     )

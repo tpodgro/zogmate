@@ -6,6 +6,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -472,7 +476,7 @@ private fun WaitingRoom(state: State, p: Play, t: Table) {
     val edge = LocalStyle.current.edge
     Column(Modifier.fillMaxSize().motif().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().background(pal.chat).padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            GameArt(kind, Modifier.fillMaxWidth().height(150.dp).clip(Round), t)
+            GameArt(kind, Modifier.fillMaxWidth().height(150.dp).clip(Round), t, p.room)
             Dim(kind.pitch)
             Txt(tr("Joueurs ({} sur {})", t.seats.size, kind.most), style = Type.label, color = pal.dim)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 3) {
@@ -587,7 +591,7 @@ private fun Tags(p: Play, t: Table) {
             tr("{} manches", t.number("rounds")), tr("{} par dessin", turnLabel(t.number("seconds"))),
             if (t.flag("english")) tr("Mots en anglais") else tr("Mots en français"), if (t.custom > 0) tr("{} mots ajoutés", t.custom) else "",
         )
-        Kind.Poker -> if (p.cash) listOf(tr("Cashgame"), tr("Blindes {} / {}", p.felt!!.house.cash, p.felt.house.cash * 2), tr("{} s pour jouer", t.number("seconds")))
+        Kind.Poker -> listOf(if (p.room > 0) roomName(p.room) else "") + if (p.cash) listOf(tr("Cashgame"), tr("Blindes {} / {}", p.felt!!.house.cash, p.felt.house.cash * 2), tr("{} s pour jouer", t.number("seconds")))
         else listOf(
             if ((p.felt?.house?.rebuy ?: 0) > 0) tr("Recave jusqu'au niveau {}", p.felt!!.house.rebuy) else "",
             if (t.stake > 0) tr("Mise : {} Sparks", amount(t.stake)) else tr("Gratuit"), tr("{} s pour jouer", t.number("seconds")), tr("Blindes toutes les {} min", t.number("level")),
@@ -653,6 +657,7 @@ private fun Setup(state: State, p: Play, t: Table) {
             }
             Kind.Wolves -> VillageSetup(t)
             Kind.Poker -> {
+                if ((state.server?.protocol ?: 0) >= 49) RoomChoice(p.room) { games.act("Room", it) }
                 StakeSetup(state, p, t)
                 Pills(tr("Temps pour jouer"), "", secs(15, 30, 60), t.number("seconds"), pick = n("seconds"))
                 if (!p.cash) {
@@ -666,6 +671,23 @@ private fun Setup(state: State, p: Play, t: Table) {
                         ) { games.act("House", buildJsonObject { put("rebuy", it); put("cash", p.felt.house.cash) }) }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Les salles au choix, chacune en petit avec son nom. */
+@Composable
+private fun RoomChoice(now: Int, pick: (Int) -> Unit) = Column(Modifier.padding(top = 8.dp)) {
+    Txt(tr("Salle"), style = Type.label, color = pal.strong)
+    Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+        for (n in ROOMS.indices) {
+            val on = n == now
+            Column(Modifier.width(124.dp).clip(Round).background(if (on) pal.on else pal.raised).selectable(on, role = Role.RadioButton) { pick(n) }.padding(4.dp)) {
+                gameImage(roomImage("salle", n, "mini"))?.let {
+                    Image(it.asImageBitmap(), null, Modifier.fillMaxWidth().height(74.dp).clip(Round), contentScale = ContentScale.Crop)
+                } ?: Spacer(Modifier.height(74.dp))
+                Txt(roomName(n), Modifier.padding(horizontal = 6.dp, vertical = 7.dp), Type.tinyBold, if (on) pal.onInk else pal.strong, lines = 1)
             }
         }
     }

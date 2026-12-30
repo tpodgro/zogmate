@@ -176,6 +176,8 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
                 recessOld = recessOld ?: play.recess ?: Recess()
                 play { it.copy(recess = json.decodeFromJsonElement(Recess.serializer(), v), recessAt = now()) }
             }
+            // Elle arrive juste avant la table.
+            "Room" -> play { it.copy(room = v.jsonPrimitive.int) }
             "Stands" -> play { it.copy(stands = v.jsonArray.mapNotNull { id -> id.jsonPrimitive.longOrNull }) }
             else -> return false
         }

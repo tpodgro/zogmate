@@ -85,7 +85,7 @@ fun Store.party() {
         """{"id":${i + 1},"nickname":"$name","channel":$channel,"muted":${i == 2},"deafened":${i == 3},"role":"${if (i == 0) "Admin" else if (i == 1) "Moderator" else "Member"}","sharing":${i == 4},"identity":"$identity"}"""
     }
     says(
-        """{"Welcome":{"protocol":46,"your_id":1,"server_name":"Les Copains","motd":"Soirée jeux vendredi à 21 h !","rules":"","channels":[
+        """{"Welcome":{"protocol":49,"your_id":1,"server_name":"Les Copains","motd":"Soirée jeux vendredi à 21 h !","rules":"","channels":[
         {"id":1,"parent":null,"name":"Salon","topic":"On papote","permanent":true,"has_password":false,"max_clients":null,"position":1},
         {"id":2,"parent":null,"name":"Partie en cours","topic":"","permanent":true,"has_password":false,"max_clients":5,"position":2},
         {"id":3,"parent":null,"name":"idées","topic":"Tout ce qui passe par la tête","permanent":true,"has_password":false,"max_clients":null,"position":3},

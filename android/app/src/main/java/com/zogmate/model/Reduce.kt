@@ -24,7 +24,11 @@ sealed interface Effect {
         val title: String,
         val text: String,
         val chat: String? = null,
+        val message: Long = 0,
     ) : Effect
+
+    /** Ces messages n'existent plus. */
+    data class Gone(val messages: Set<Long>) : Effect
 
     /** Le mot de passe demandé pour ce canal n'était pas le bon. */
     data object WrongPassword : Effect
@@ -69,8 +73,8 @@ class Reducer(private var s: Server, private val on: Watching) {
     private val effects = mutableListOf<Effect>()
 
     private fun play(sound: String) = effects.add(Effect.Play(sound))
-    private fun alert(kind: String, about: Any, title: String, text: String, chat: String? = null) =
-        effects.add(Effect.Alert(kind, about.toString(), title, text, chat))
+    private fun alert(kind: String, about: Any, title: String, text: String, chat: String? = null, message: Long = 0) =
+        effects.add(Effect.Alert(kind, about.toString(), title, text, chat, message))
 
     private fun note(key: String, text: String) {
         s = s.note(key, text)
@@ -124,7 +128,11 @@ class Reducer(private var s: Server, private val on: Watching) {
                 message(id) { it.copy(text = text) }
             }
             "Edited" -> s = s.copy(edited = s.edited + o["ids"].ids())
-            "MessageDeleted" -> drop(setOf(o["id"].long() ?: return))
+            "MessageDeleted" -> {
+                val gone = setOf(o["id"].long() ?: return)
+                drop(gone)
+                effects.add(Effect.Gone(gone))
+            }
             "Reactions" -> {
                 val id = o["id"].long() ?: return
                 val list: List<Reaction> = o["reactions"].list()
@@ -495,7 +503,7 @@ class Reducer(private var s: Server, private val on: Watching) {
         // Un canal lu sans y être, et Global, restent silencieux.
         val loud = tagged || key.startsWith("d") || key == s.here
         if (loud) {
-            alert(kind, key, title, words, key)
+            alert(kind, key, title, words, key, m.id)
             if (!tagged || key == s.here || !s.isQuiet(s.myChannel)) play(kind)
         }
     }
