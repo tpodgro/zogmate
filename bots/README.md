@@ -43,6 +43,8 @@ S'il a fuité, « Nouveau jeton » rend l'ancien inutilisable.
 - **Messages** : au départ, il ne reçoit que ses messages privés, ceux qui le
   taguent (`@SonNom`) et ceux qui commencent par `!`. « Lire tous les messages » lui
   donne le reste, dans les canaux où il peut entrer et dans Global.
+- **Sauvegarde des messages privés** : le serveur accepte pour lui la durée que chacun
+  choisit. Ces copies restent sur l'appareil de la personne.
 - **Voix** : il n'entend rien et ne parle pas.
 - **Place** : il est affiché à part, sous les canaux, et ne prend pas de place dans un
   canal limité. Jusqu'à la 0.32.0, il apparaît, micro et son coupés, dans le canal

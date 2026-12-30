@@ -5157,7 +5157,7 @@ impl Server {
     }
 
     /// Transmet à `to` combien de temps `from` accepte de garder leurs messages
-    /// privés. Rien n'en est retenu ici.
+    /// privés. Rien n'en est retenu ici. Pour un bot, le serveur répond à sa place.
     pub fn keep_private(&self, from: ClientId, to: ClientId, days: u16, forget: Vec<u64>) -> Res {
         if days > zogmate_proto::MAX_KEEP_DAYS || forget.len() > zogmate_proto::MAX_FORGET {
             return Err("durée de sauvegarde invalide".into());
@@ -5181,10 +5181,21 @@ impl Server {
         for (id, seen) in known {
             Self::erase_locked(&mut st, id, Some(seen));
         }
-        if let Some(t) = st.clients.get(&to).filter(|t| t.protocol >= V24)
-            && from != to
-        {
+        let Some(t) = st
+            .clients
+            .get(&to)
+            .filter(|t| t.protocol >= V24 && from != to)
+        else {
+            return Ok(());
+        };
+        if !t.bot {
             Self::send_to(t, &ServerMsg::KeepPrivate { from, days, forget });
+        } else if let Some(me) = st.clients.get(&from) {
+            // Un bot n'a personne pour répondre : il accepte toujours la durée
+            // qu'on lui propose.
+            let forget = Vec::new();
+            let from = to;
+            Self::send_to(me, &ServerMsg::KeepPrivate { from, days, forget });
         }
         Ok(())
     }

@@ -802,6 +802,8 @@ const EN = new Map([
   ["{} jours", "{} days"],
   ["{} ne veut plus garder vos messages : ils sont effacés des deux côtés", "{} no longer wants to keep your messages: they are erased on both sides"],
   ["{} propose de sauvegarder vos messages privés {}. Rien n'est gardé sans ton accord.", "{} suggests saving your private messages for {}. Nothing is kept unless you agree."],
+  ["{} propose de sauvegarder vos messages privés {}. Sans ton accord, ça reste {}.", "{} suggests saving your private messages for {}. Unless you agree, it stays {}."],
+  ["Sauvegardés {}. {} propose {}", "Saved for {}. {} suggests {}"],
   ["Vos messages privés avec {} sont sauvegardés {}", "Your private messages with {} are saved for {}"],
   ["Sauvegarder nos messages", "Save our messages"],
   ["Messages effacés tout de suite, chez toi et chez {} : {}", "Messages erased right away, on your side and {}'s: {}"],
