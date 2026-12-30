@@ -32,7 +32,7 @@ pub const EXPORT_ARG: &str = "--exporter-compte";
 const EXPORT_PASSWORD: &str = "ZOGMATE_MOT_DE_PASSE";
 
 /// Entre deux rappels de sauvegarder mon compte.
-const REMIND_EVERY: u64 = 30 * 24 * 3600;
+const REMIND_EVERY: u64 = 7 * 24 * 3600;
 
 /// Écrit le compte de cet appareil dans ce fichier. Faux si ça n'a pas marché.
 pub fn export_to(path: PathBuf) -> bool {
@@ -40,6 +40,8 @@ pub fn export_to(path: PathBuf) -> bool {
         return false;
     };
     let mut settings = Settings::load();
+    // Relu depuis ce fichier, le compte se sait sauvegardé.
+    settings.backed_up = true;
     date_unsynced(&mut settings, now());
     Bundle::from_device(
         &net::config_dir(),
@@ -62,12 +64,15 @@ fn date_unsynced(s: &mut Settings, now: u64) {
 /// Désinstaller la version du Microsoft Store efface le compte, et Windows ne
 /// laisse rien afficher à ce moment-là : il faut le dire avant. Ailleurs, le
 /// désinstalleur s'en charge.
-fn wiped_by_windows(s: &Settings) -> bool {
-    !s.backed_up && update::kind() == update::Kind::Store
+fn wiped_by_windows() -> bool {
+    update::kind() == update::Kind::Store
 }
 
-/// Faut-il le rappeler ? Pas à qui n'a encore rien à perdre.
+/// Faut-il rappeler de sauvegarder ? Pas à qui n'a encore rien à perdre.
 fn remind(s: &Settings, now: u64) -> bool {
+    if s.backed_up {
+        return false;
+    }
     let something = !s.friends.is_empty() || s.servers.iter().any(|b| !b.hosted);
     something && now.saturating_sub(s.backup_told) >= REMIND_EVERY
 }
@@ -121,8 +126,6 @@ pub struct AccountUi {
     sync: Arc<Mutex<SyncShared>>,
     last_shared: String,
     checked: Option<Instant>,
-    /// Le rappel de sauvegarde a été examiné depuis le lancement.
-    reminded: bool,
     /// Un autre compte est installé, l'application va redémarrer : l'ancien ne
     /// touche plus aux réglages.
     pub(super) adopted: bool,
@@ -299,23 +302,25 @@ impl App {
         self.account.last_shared = shared;
     }
 
-    /// Une fois par lancement, fenêtre sous les yeux : rappelle de sauvegarder
-    /// un compte que la désinstallation effacerait.
+    /// De temps en temps, fenêtre sous les yeux : rappelle de sauvegarder un
+    /// compte qui disparaîtrait avec ce PC.
     pub(super) fn backup_tick(&mut self, ctx: &egui::Context) {
-        let busy = self.welcome.is_some() || self.calibrate.is_some();
-        if self.account.reminded || busy || !ctx.input(|i| i.focused) {
+        let busy = self.welcome.is_some() || self.calibrate.is_some() || self.trial.is_some();
+        if busy || !remind(&self.settings, now()) || !ctx.input(|i| i.focused) {
             return;
         }
-        self.account.reminded = true;
-        if wiped_by_windows(&self.settings) && remind(&self.settings, now()) {
-            self.settings.backup_told = now();
-            self.settings.save();
-            self.toast_to(
-                tr("Désinstaller Zogmate effacerait ton compte. Clique pour le sauvegarder."),
-                false,
-                Go::Settings(super::prefs::DEVICES),
-            );
-        }
+        self.settings.backup_told = now();
+        self.settings.save();
+        let text = if wiped_by_windows() {
+            tr(
+                "Ton compte n'est pas sauvegardé : si ton PC a un problème ou si tu désinstalles Zogmate, tu risques de tout perdre. Clique pour le sauvegarder.",
+            )
+        } else {
+            tr(
+                "Ton compte n'est pas sauvegardé : si ton PC a un problème, tu risques de tout perdre. Clique pour le sauvegarder.",
+            )
+        };
+        self.toast_to(text, true, Go::Backup);
     }
 
     fn start_offer(&mut self) {
@@ -603,7 +608,16 @@ impl App {
             "Une sauvegarde de ton compte dans un fichier protégé par un mot de passe : pour un \
              appareil sans accès à l'annuaire, ou pour ne jamais perdre ton identité.",
         )));
-        if wiped_by_windows(&self.settings) {
+        if !self.settings.backed_up {
+            ui.label(
+                RichText::new(tr(
+                    "Pas encore sauvegardé. Si ton PC tombe en panne, personne ne peut te \
+                     rendre ton tag, tes rôles, tes amis et tes Sparks.",
+                ))
+                .color(p.red),
+            );
+        }
+        if !self.settings.backed_up && wiped_by_windows() {
             ui.label(
                 RichText::new(tr(
                     "Si tu désinstalles Zogmate, Windows efface ton compte sans prévenir. \
@@ -632,13 +646,15 @@ impl App {
                     .set_file_name("mon-compte.zogmate")
                     .save_file()
             {
+                // Relu depuis ce fichier, le compte se sait sauvegardé.
+                let before = std::mem::replace(&mut self.settings.backed_up, true);
                 let result = self.my_bundle().and_then(|b| {
                     account::export_file(&path, &self.account.password, &b)
                         .map_err(|e| format!("{e:#}"))
                 });
-                if result.is_ok() {
-                    self.settings.backed_up = true;
-                    self.settings.save();
+                match result {
+                    Ok(()) => self.settings.save(),
+                    Err(_) => self.settings.backed_up = before,
                 }
                 self.account.message = Some(match result {
                     Ok(()) => (
@@ -746,9 +762,11 @@ mod tests {
             .servers;
         assert!(remind(&s, 100 * day));
         s.backup_told = 100 * day;
-        assert!(!remind(&s, 129 * day));
-        assert!(remind(&s, 130 * day));
+        assert!(!remind(&s, 106 * day));
+        assert!(remind(&s, 107 * day));
         // Une horloge qui recule ne le répète pas.
         assert!(!remind(&s, 99 * day));
+        s.backed_up = true;
+        assert!(!remind(&s, 200 * day));
     }
 }
