@@ -456,7 +456,8 @@ complémentaires* puis *Exécuter quand même*.
   fichier enregistré, amis, réglages), et un message écrit au-dessus d'une flamme du lobby
   s'ouvre dans le tchat. Pour en enlever une, fais-la glisser hors de l'écran ; ce que tu as manqué revient quand tu rouvres Zogmate.
 - **Centre de notifications** : la cloche, en bas à gauche (sur téléphone : menu
-  « Plus »), garde ce que les bulles ont annoncé, avec le nombre de nouveautés. Un clic
+  « Plus »), garde ce que les bulles ont annoncé. Grise au repos, elle prend feu et se
+  balance quand il y a du nouveau, avec le nombre de nouveautés. Un clic
   sur une ligne mène à ce qu'elle annonce. Ce qui s'adresse à toi y est même si tu as
   coupé sa bulle ; ce que tu lis, ce qui n'est plus vrai et les messages effacés s'en
   vont ou s'éteignent tout seuls. La liste se vide quand tu fermes Zogmate.

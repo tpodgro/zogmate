@@ -7,13 +7,19 @@ use super::alerts::{self, Alert, Go, Key};
 use super::form::Btn;
 use super::i18n::tr;
 use super::theme::{self, pal};
-use super::{App, ChatTab, Page, ServerView, emoji, fmt_time, icons, rail_badge};
-use eframe::egui;
+use super::{
+    App, ChatTab, Page, ServerView, blaze, emoji, fmt_time, icons, motion, pace, rail_badge,
+};
+use eframe::egui::{self, Color32};
+use std::time::{Duration, Instant};
 use zogmate_client::sounds::Sound;
 
 /// Au-delà, les plus anciennes s'en vont.
 const MOST: usize = 100;
 const WIDE: f32 = 350.0;
+/// Elle se balance pendant tant de secondes, et recommence après tant d'autres.
+const RINGS: f32 = 1.1;
+const AGAIN: f32 = 6.0;
 
 /// Un serveur : son adresse et son nom.
 type Place = (String, String);
@@ -85,6 +91,8 @@ pub(super) struct Bell {
     /// La plus récente d'abord.
     notes: Vec<Note>,
     open: bool,
+    /// Quand elle a sonné, et pour combien de nouveautés.
+    rung: (Option<Instant>, usize),
 }
 
 impl Bell {
@@ -239,24 +247,62 @@ impl App {
         });
     }
 
+    /// La cloche sonne quand quelque chose arrive, puis de temps en temps tant que je
+    /// ne l'ai pas ouverte. Entre deux, elle ne demande aucune image.
+    fn swing(&mut self, ctx: &egui::Context, unseen: usize) -> f32 {
+        let more = unseen > std::mem::replace(&mut self.bell.rung.1, unseen);
+        if more {
+            self.bell.rung.0 = Some(Instant::now());
+        }
+        let Some(at) = self.bell.rung.0.filter(|_| unseen > 0) else {
+            return 0.0;
+        };
+        let since = at.elapsed().as_secs_f32();
+        // Derrière une autre fenêtre, un jeu peut-être : une seule fois suffit.
+        if motion::calm() || !self.focused && since > RINGS {
+            return 0.0;
+        }
+        let t = since % AGAIN;
+        if t < RINGS {
+            pace::animate(ctx, pace::LIVELY);
+            return motion::shake(Some(t / RINGS), 0.42);
+        }
+        ctx.request_repaint_after(Duration::from_secs_f32(AGAIN - t));
+        0.0
+    }
+
     /// La cloche, dans la bande de gauche. Rend ce qu'on y a choisi.
     pub(super) fn ui_bell(&mut self, ui: &mut egui::Ui) -> Option<Go> {
         let p = pal();
         self.see_what_is_open();
         let (rect, r) = ui.allocate_exact_size(egui::vec2(66.0, 46.0), egui::Sense::click());
         let lit = self.bell.open || r.hovered();
-        let fill = if lit {
-            theme::mix(p.hover, p.strong, 0.10)
-        } else {
-            p.raised
-        };
-        ui.painter().circle_filled(rect.center(), 22.0, fill);
-        let ink = if lit { p.strong } else { p.text };
-        icons::paint(ui.painter(), icons::BELL, rect.center(), 23.0, ink);
         let unseen = self.bell.unseen();
+        // Une braise grise au repos. Du nouveau : elle prend feu, comme la braise d'un
+        // interrupteur (`form::switch`), et se balance avec sa flamme.
+        let (fill, ink) = match (unseen > 0, lit) {
+            (true, false) => (theme::ORANGE, theme::INK),
+            (true, true) => (theme::mix(theme::ORANGE, Color32::WHITE, 0.16), theme::INK),
+            (false, true) => (theme::mix(p.hover, p.strong, 0.10), p.strong),
+            (false, false) => (p.raised, p.dim),
+        };
+        let angle = self.swing(ui.ctx(), unseen);
+        let k = motion::toward(ui.ctx(), r.id.with("feu"), unseen > 0, motion::KINDLE);
+        let k = if unseen > 0 { motion::bounce(k) } else { k };
+        let painter = ui.painter();
+        let at = rect.center() + egui::vec2(0.0, 3.0 * k);
+        blaze::flame(painter, at, 22.0 - 2.0 * k, k, -0.8 * angle, fill);
+        // Le cœur, plus clair, prend en dernier et penche moins.
+        let heart = ((k - 0.35) / 0.65).max(0.0);
+        if heart > 0.0 {
+            let low = at + egui::vec2(0.0, 4.5);
+            blaze::flame(painter, low, 14.0 * heart, k, -0.4 * angle, theme::HEART);
+        }
+        let size = 23.0 - 2.0 * k;
+        icons::paint_swung(painter, icons::BELL, at, size, ink, angle);
         if unseen > 0 {
             let at = rect.center() + egui::vec2(16.0, 16.0);
-            rail_badge(ui, at, &unseen.min(99).to_string(), p.accent);
+            rail_badge(ui, at, &unseen.min(99).to_string(), Color32::WHITE);
         }
         let name = tr("Notifications");
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));

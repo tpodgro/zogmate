@@ -6,6 +6,7 @@
 const bell = {
   notes: [], // la plus récente d'abord
   MOST: 100,
+  rung: 0, // pour combien de nouveautés elle a sonné
   box: null, // la liste, tant qu'elle est ouverte
 
   away: () => document.hidden || !document.hasFocus(),
@@ -87,6 +88,10 @@ const bell = {
     const b = $('btn-bell'), n = bell.unseen().length, mark = n ? el('b', 'badge', String(Math.min(n, 99))) : null;
     setIcon(b, 'bell', 23);
     if (mark) b.append(mark);
+    b.classList.toggle('news', n > 0); // elle prend feu et se balance
+    // Une nouveauté de plus : la flamme repart avec la cloche.
+    if (n > bell.rung) for (const a of b.getAnimations({ subtree: true })) if (a.animationName) a.currentTime = 0;
+    bell.rung = n;
     b.setAttribute('aria-label', n ? tr`Notifications (${n})` : tr('Notifications'));
     counted('bell', mark, n);
     renderDock();
