@@ -26,7 +26,8 @@ j, au cou, il descend quand la bouche s'ouvre en grand ; p et y, des yeux dessin
 des lunettes, qui suivent le regard et se ferment. Le générateur ajoute w aux poils
 d'une barbe : ils prennent la couleur choisie ; et i à une barbe qui descend sous le
 menton : une cravate, qui porte aussi i, passe alors devant elle au lieu de derrière.
-De dos, on voit dépasser de la flamme les barbes et ce qui porte i. Yeux et bouches ont les leurs.
+x, un costume : il dépasse sous la tête et tourne
+avec le corps. De dos, on voit dépasser de la flamme les barbes et ce qui porte i. Yeux et bouches ont les leurs.
 
 Les outils sont des images en 3D, rendues d'avance par `gen-outils.py` ; ici, seulement
 la main qui les tient et leurs gestes.
@@ -1185,6 +1186,73 @@ def cravate(fond, sombre, clair, *motif, noeud=(), brille=False):
     return [["bi" + f, c, a, w, pose(d), *[[*pose(vie[0][:2]), *vie[0][2:]] for _ in vie]] for f, c, a, w, d, *vie in couches]
 
 
+# Un costume, sous le menton : la veste et ses manches, vues de face et de dos.
+VESTE = "M 200 330 L 128 336 C 100 340 86 356 81 384 L 72 440 C 72 446 76 449 82 450 C 120 455 280 455 318 450 C 324 449 328 446 328 440 L 319 384 C 314 356 300 340 272 336 Z"
+TORSE = [(110, 344), (290, 344), (293, 451), (107, 451)]
+MANCHE = [(84, 372), (106, 346), (106, 450), (76, 447)]
+REVERS = "M 152 344 L 134 350 L 119 384 L 136 390 L 129 401 L 190 449 L 200 441 L 168 384 Z"
+CHALE = "M 152 344 L 134 350 C 118 372 124 404 190 449 L 200 441 C 180 420 168 402 168 384 Z"
+# La veste d'un trois pièces s'ouvre sur son gilet.
+OUVERT = "M 150 344 L 130 350 L 111 384 L 128 391 L 120 402 L 156 451 L 173 451 L 154 384 Z"
+OUVERT_POINTE = "M 150 344 L 131 350 L 122 384 L 104 379 L 116 403 L 156 451 L 173 451 L 154 384 Z"
+
+
+def rayures(pan, pas, large, x0=200):
+    """Des raies verticales, coupées aux bords d'un pan de tissu."""
+    xs = [x for x, _ in pan]
+    n = [i for i in range(-20, 21) if min(xs) < x0 + i * pas < max(xs)]
+    return [d for i in n for d in [dans_pan([(x0 + i * pas - large / 2, 330), (x0 + i * pas + large / 2, 330), (x0 + i * pas + large / 2, 460), (x0 + i * pas - large / 2, 460)], pan)] if d]
+
+
+def costume(tissu, sombre, clair, chemise, pli, *, revers=REVERS, bord=None, col=None, bouton=None, pochette=None, gilet=None, cou=(), raies=None, carreaux=None, plus=()):
+    """Un costume. `gilet` : le tissu, l'ombre et le reflet d'un gilet, pour un trois pièces ;
+    `cou` : ce qui se noue au col ; `bord` : un liseré sur les revers."""
+    bouton = bouton or sombre
+    motif = []
+    if raies:
+        motif += [fill(raies, d, "", 0.75) for pan in (TORSE, MANCHE, [(400 - x, y) for x, y in MANCHE[::-1]]) for d in rayures(pan, 15, 2.2)]
+    if carreaux:
+        a, b = carreaux
+        for pan in (TORSE, MANCHE, [(400 - x, y) for x, y in MANCHE[::-1]]):
+            motif += [fill(a, d, "", 0.5) for d in rayures(pan, 22, 7)] + [fill(b, d, "", 0.8) for d in rayures(pan, 22, 1.8, 211)]
+            for y in (362, 384, 406, 428):
+                motif += [fill(c, d, "", o) for c, h, o, z in ((a, 7, 0.5, 0), (b, 1.8, 0.8, 11)) for d in [dans_pan([(60, y + z - h / 2), (340, y + z - h / 2), (340, y + z + h / 2), (60, y + z + h / 2)], pan)] if d]
+    veste = [line(sombre, 5, VESTE, "o"), fill(tissu, VESTE), *motif,
+             fill(clair, "M 98 356 C 90 366 87 380 86 392 L 92 392 C 93 378 97 366 106 354 Z", "m", 0.6), line(sombre, 4, "M 109 392 C 107 412 106 430 106 451", "m")]
+    # L'encolure, de face : la chemise, son col, ce qui s'y noue, le gilet, puis les revers.
+    face = [fill(chemise, "M 150 340 L 250 340 L 238 392 L 200 446 L 162 392 Z"), fill(pli, "M 160 350 L 200 372 L 240 350 L 236 378 L 200 384 L 164 378 Z", "", 0.55)]
+    if not cou:
+        # Col ouvert : un peu d'ombre au cou, et la patte de boutonnage.
+        face += [fill(pli, "M 184 360 L 216 360 L 200 392 Z"), line(pli, 2.6, "M 200 392 L 200 442"), *[fill(pli, oval(206, y, 2.4)) for y in (402, 418)]]
+    face += [*cou]
+    face += [fill(chemise, "M 164 352 L 200 373 L 181 393 L 160 370 Z", "m"), line(pli, 2.6, "M 200 373 L 181 393 L 162 371", "m")]
+    if gilet:
+        g, noir, lueur = gilet
+        face += [fill(g, "M 146 372 L 160 380 L 200 414 L 200 452 L 160 452 Z", "m"), line(noir, 3, "M 156 376 L 200 414 L 244 376"), line(lueur, 2.2, "M 158 382 L 198 416.5", "m"),
+                 line(noir, 2.6, "M 200 415 L 200 452"), *[fill(c, oval(206.5, y + o, r)) for y in (423, 434, 445) for c, r, o in ((noir, 4, 0.7), (bouton, 3, 0))]]
+    face += [line(bord or sombre, 4, revers, "mo"), fill(col or tissu, revers, "m"), line(clair, 2.4, "M 151 349 L 156 385 L 173 446" if gilet else "M 153 349 L 169 385 L 196 438", "m")]
+    if revers in (REVERS, OUVERT):
+        face += [line(sombre, 2.6, "M 136 390 L 152 380", "m")]
+    if not gilet:
+        face += [fill(sombre, oval(200, 447.4, 4.6)), fill(bouton if bouton != sombre else clair, oval(199.4, 446.8, 3))]
+    if pochette:
+        face += [fill(sombre, "M 246 408 L 276 402 L 277 407 L 247 413 Z"), fill(pochette, "M 250 408 L 253 397 L 259 402 L 264 393 L 268 400 L 273 397 L 273 403 Z")]
+    face += plus
+    dos = [line(sombre, 3.4, "M 200 366 L 200 420"), line(sombre, 4.4, "M 200 418 L 200 452"), line(sombre, 3, "M 132 360 C 126 384 128 416 122 451", "m"),
+           fill(col or tissu, "M 146 350 L 254 350 C 246 372 226 380 200 380 C 174 380 154 372 146 350 Z"), line(bord or sombre, 3, "M 146 352 C 154 372 174 380 200 380 C 226 380 246 372 254 352")]
+    pose = lambda cote, couches: [["bsx" + cote + f, *reste] for f, *reste in couches]
+    return pose("", veste) + pose("f", face) + pose("q", dos)
+
+
+def cravatine(fond, sombre, clair, *motif):
+    """La cravate d'un costume : plus fine, son pan va jusque sous la veste."""
+    pan = [(194, 385), (206, 385), (215, 432), (200, 447), (185, 432)]
+    return [fill(sombre, "M 193 384 L 207 384 L 217 432 L 200 449 L 183 432 Z"), fill(fond, "M 194.5 385 L 205.5 385 L 214 431 L 200 445 L 186 431 Z"),
+            *[fill(c, d) for c, y, h in motif for d in [dans_pan([(170, y - h / 2 + 10), (230, y - h / 2 - 10), (230, y + h / 2 - 10), (170, y + h / 2 + 10)], pan)] if d],
+            fill(clair, "M 195 386 L 198 386 L 192 434 L 187 430 Z", "", 0.55),
+            fill(sombre, "M 187 368 L 213 368 L 207 388 L 193 388 Z"), fill(fond, "M 189.5 369 L 210.5 369 L 205 386 L 195 386 Z"), fill(clair, "M 191 370 L 195 370 L 198 385 L 195.5 385 Z", "", 0.55)]
+
+
 # --- Parures : le reste du visage et le pied ---------------------------------------------------
 PARURE = [
     ("Moustache", [
@@ -1477,6 +1545,20 @@ PARURE = [
     ("Cravate arc-en-ciel", cravate("#ff4f5e", "#5a2a80", WHITE, *[fill(c, raie(y, 11.6)) for c, y in (("#ff4f5e", 359), ("#ff9a3a", 370), ("#ffe04a", 381), ("#5fd06a", 392), ("#4aa8ff", 403), ("#9a6bff", 415), ("#9a6bff", 426))], noeud=[fill("#9a6bff", "M 182 335 C 192 331 208 331 218 335 L 211 354 C 205 357 195 357 189 354 Z")], brille=True)),
     ("Cravate dorée", cravate("#ffc53a", "#9a5c08", "#fff2b8", *[fill("#e09a1c", raie(y, 3)) for y in (366, 378, 390, 402, 414)], *[fill("#fff6cf", star(x, y, 5.4, 0.3, points=4), "lc") for x, y in ((206, 372), (188, 392), (214, 396), (200, 410))], noeud=[fill("#e8266a", oval(201, 344, 5.6)), fill("#ffb0cc", oval(199, 342, 2))], brille=True)),
     ("Cravate galaxie", cravate("#2a1466", "#120830", "#8a5bff", fill("#7a2fd0", raie(376, 17), "l", 0.7), fill("#e04fc0", raie(396, 14), "l", 0.6), fill("#2f8fe0", raie(414, 12), "l", 0.6), *[fill(c, star(x, y, r, 0.3, points=4), "lc") for x, y, r, c in ((204, 366, 5, WHITE), (189, 381, 6, "#ffe9a8"), (211, 386, 7, WHITE), (181, 399, 5, "#9fe4ff"), (199, 402, 7, WHITE), (218, 402, 5, "#ffb0ec"), (201, 419, 5, "#ffe9a8"))], noeud=[fill("#7a2fd0", oval(200, 345, 11, 7, -20), "l", 0.7), fill(WHITE, star(203, 342, 5, 0.3, points=4), "lc")])),
+    # Les costumes : veste et chemise, puis les trois pièces, avec leur gilet.
+    ("Costume marine", costume("#27407e", "#111d42", "#5f80cc", "#fbfcff", "#c3cce0", pochette="#fbfcff", cou=cravatine("#b3203c", "#5e0c1e", "#f07a8c"))),
+    ("Costume gris", costume("#a3abba", "#596274", "#dde2ec", "#cfe4ff", "#8fb2dc")),
+    ("Costume beige", costume("#dcc49c", "#8a6b40", "#fff2d6", "#ffffff", "#cfc8bc", pochette="#3f7fb8", bouton="#6b4a26")),
+    ("Smoking", costume("#22242e", "#090a0e", "#555a6c", "#ffffff", "#c6cad6", revers=CHALE, col="#3b3f4e", pochette="#ffffff", cou=[
+        *[line("#c6cad6", 2, f"M {x} 384 L {x} 440") for x in (190, 210)], *[fill("#15161c", oval(200, y, 2.8)) for y in (406, 420, 434)]], plus=[
+        *vit((200, 383), fill("#08090c", move(path("M 200 379 C 188 368 172 366 164 370 C 161 376 161 384 164 390 C 172 394 188 390 200 379 Z"), 0, (200, 379), (0, 4), 1.1), "m"), fill("#343846", move(path("M 194 377 C 186 371 175 369 168 372 C 166 377 166 381 167 385 C 175 381 186 379 194 377 Z"), 0, (200, 379), (0, 4), 1.1), "m"), tourne=3, gonfle=0.03, vite=2.2),
+        fill("#08090c", box(191.5, 373, 17, 20, 5)), fill("#4a4f60", box(194.5, 376, 6, 10, 2.5))])),
+    ("3 pièces anthracite", costume("#474d5c", "#1c1f28", "#858da2", "#ffffff", "#c3cad8", revers=OUVERT, pochette="#8fb8e8", gilet=("#5b6375", "#1c1f28", "#99a2b8"), bouton="#d5dae6", cou=cravatine("#3f78b8", "#1c3f6c", "#a6d0ff"))),
+    ("3 pièces à rayures", costume("#1d2338", "#080a14", "#4e587c", "#ffffff", "#c3cad8", raies="#a9b4d6", revers=OUVERT_POINTE, pochette="#d8323a", gilet=("#2b3352", "#080a14", "#66719c"), bouton="#ffd15c", cou=cravatine("#d8283c", "#7a0f1e", "#ff8c98"),
+        plus=[line("#a8690f", 4, "M 203 434 Q 188 449 170 432"), line("#ffd15c", 2.4, "M 203 433 Q 188 448 170 431")])),
+    ("3 pièces en tweed", costume("#a0724a", "#4a2e18", "#d8ae80", "#fff6e6", "#d8c4a4", carreaux=("#6e4a2c", "#f0cf98"), revers=OUVERT, pochette="#e8a33a", gilet=("#4f6b48", "#23331f", "#86a87c"), bouton="#e8c078", cou=cravatine("#e0a038", "#8a5a12", "#ffdf9a", ("#7a3a1c", 398, 4), ("#7a3a1c", 412, 4), ("#7a3a1c", 426, 4)))),
+    ("3 pièces blanc et or", costume("#fbf8f1", "#b08a3c", "#ffffff", "#2b2d38", "#0f1015", revers=OUVERT_POINTE, bord="#e0a52c", pochette="#ffc94a", gilet=("#ffcf5a", "#a86c10", "#fff2b8"), bouton="#fff6d8", cou=cravatine("#fff6e0", "#c08a28", "#ffffff"),
+        plus=[eclat(254, 396, 15), eclat(148, 376, 13), eclat(206, 436, 12)])),
 ]
 
 
@@ -2183,7 +2265,7 @@ NIVEAUX = {
     "bouche": [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 1, 0, 1, 1, 3, 1, 2, 3, 0, 1, 0, 0, 1, 2, 2, 1, 1, 1, 1, 0, 0, 2, 1, 3, 0, 2, 3, 1, 0, 0, 0, 2, 4, 4, 5],
     "lunettes": [0, 1, 1, 0, 1, 2, 3, 1, 2, 2, 2, 3, 4, 5, 1, 0, 1, 0, 1, 3, 2, 3, 1, 2, 3, 4, 5, 2, 1, 1, 2, 0, 1, 0, 2, 2, 2, 2, 1, 2, 3, 3, 2, 1, 4, 4, 5, 0, 0, 0, 1, 1, 0, 0, 0, 1, 1, 2, 2, 2, 1, 1, 2, 2, 3, 2, 2, 2, 1, 1, 2, 2, 3],
     "tete": [0, 0, 3, 2, 1, 2, 1, 3, 1, 2, 1, 1, 1, 1, 2, 2, 3, 4, 4, 4, 5, 5, 0, 1, 2, 0, 1, 2, 1, 1, 2, 2, 1, 3, 4, 5, 3, 3, 3, 3, 1, 0, 2, 1, 1, 4, 3],
-    "parure": [0, 1, 1, 1, 0, 0, 0, 1, 3, 2, 3, 3, 4, 5, 5, 0, 1, 2, 0, 1, 0, 0, 0, 2, 3, 3, 3, 4, 5, 1, 2, 1, 0, 2, 1, 2, 0, 1, 0, 2, 3, 1, 0, 2, 3, 4, 4, 3, 1, 2, 4, 5, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 3, 4],
+    "parure": [0, 1, 1, 1, 0, 0, 0, 1, 3, 2, 3, 3, 4, 5, 5, 0, 1, 2, 0, 1, 0, 0, 0, 2, 3, 3, 3, 4, 5, 1, 2, 1, 0, 2, 1, 2, 0, 1, 0, 2, 3, 1, 0, 2, 3, 4, 4, 3, 1, 2, 4, 5, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 3, 4, 1, 0, 1, 2, 2, 3, 2, 4],
     "outil": [0, 1, 0, 1, 1, 1, 2, 2, 3, 1, 3, 3, 4, 4, 5, 5, 1, 1, 0, 0, 1, 1, 2, 1, 0, 2, 3, 4, 5, 1, 1, 1, 1, 2, 1, 1, 2, 4, 0, 1, 2, 0, 1, 2, 3, 4, 5, 4],
     "meches": [0, 0, 0, 0, 0],
     "matiere": [0, 1, 2, 2, 2, 3, 3, 4, 4, 5, 1, 1, 1, 0, 2, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 2, 3, 4],

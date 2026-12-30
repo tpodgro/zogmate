@@ -644,6 +644,8 @@ pub enum Hold {
     Back,
     /// Au cou : il fait le tour du corps, sans suivre le regard.
     Neck,
+    /// Un costume, sous la tête : il tourne avec le corps.
+    Suit,
     /// Dans sa main gauche : il passe d'un côté à l'autre avec elle.
     Hand,
     /// Au sol : il ne bouge pas.
@@ -676,7 +678,7 @@ pub struct Piece {
     pub closed: bool,
     /// Une lumière : le lieu ne l'assombrit pas.
     pub glow: bool,
-    /// Du poil : le lieu le nuance à peine, sa couleur se reconnaît.
+    /// Du poil ou un costume : le lieu le nuance à peine, sa couleur se reconnaît.
     pub hair: bool,
     pub hold: Hold,
     pub side: Side,
@@ -914,14 +916,17 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
             } else {
                 When::Over
             };
+            let fixed = l.has('s') && slot != slots::TOOL;
+            // Un costume dépasse sous la tête, et tourne avec le corps.
+            let suit = l.has('x');
             // Pendant un demi-tour, ce qui est devant glisse hors de vue pendant que le
             // dos arrive.
-            let passing = w.solid && w.spin != 0.0 && !l.has('b') && !l.has('k');
+            let passing = w.solid && w.spin != 0.0 && (!l.has('b') || suit) && !l.has('k');
             let away = l.has(if w.back { 'f' } else { 'q' }) && !passing && !chin;
             if time != when || away || (single && !l.has('v')) {
                 continue;
             }
-            let side = match (l.has('b'), l.has('f'), l.has('q')) {
+            let side = match (l.has('b') && !suit, l.has('f'), l.has('q')) {
                 _ if chin => Side::Chin,
                 (true, _, true) => Side::Beyond,
                 (true, ..) => Side::Both,
@@ -929,7 +934,6 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 (_, _, true) => Side::Rear,
                 _ => Side::Both,
             };
-            let fixed = l.has('s') && slot != slots::TOOL;
             let broad = if l.has('k') {
                 // Des ailes ne grandissent qu'un peu.
                 1.0 + (wide - 1.0) * 0.4
@@ -1041,10 +1045,11 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     alpha,
                     width: l.width,
                     glow: l.has('l'),
-                    hair: slot == slots::BEARD && l.has('w'),
+                    hair: suit || slot == slots::BEARD && l.has('w'),
                     closed: l.width == 0.0 || l.has('o'),
                     hold: match fixed {
                         true if l.has('k') => Hold::Back,
+                        true if suit => Hold::Suit,
                         true => Hold::Neck,
                         false if slot == slots::BEARD => Hold::Beard,
                         false => hold,
@@ -1137,6 +1142,44 @@ mod tests {
             assert!(drawn(slots::TRIM, name, false)[0] > 0, "{name}");
             assert!(drawn(slots::TRIM, name, true)[2] > 0, "{name}");
         }
+    }
+
+    /// Un costume reste sous la tête. De face, on voit la chemise ; de dos, seulement la
+    /// veste ; pendant un demi-tour, les deux faces passent.
+    #[test]
+    fn a_suit_turns_with_the_body() {
+        let sides = |item: u8, back: bool, spin: f32| {
+            let mut skin = [0; SLOTS.len()];
+            skin[slots::TRIM] = item;
+            let w = Wearer {
+                skin: Skin::new(&skin),
+                one: false,
+                wide: 1.0,
+                phase: 0.0,
+                mood: Mood::Calm,
+                back,
+                spin,
+                solid: true,
+            };
+            let at = |when| pieces(w, when, Now::default(), Gaze::default());
+            assert!(at(When::Under).is_empty() && at(When::Over).is_empty());
+            let all = at(When::Behind);
+            assert!(all.iter().all(|p| p.hold == Hold::Suit && p.hair | p.glow));
+            [Side::Both, Side::Front, Side::Rear].map(|s| all.iter().any(|p| p.side == s))
+        };
+        let mut suits = 0;
+        for n in 1..=slots::count(slots::TRIM) {
+            let name = item_name(slots::TRIM, n);
+            let suit = ["Costume", "3 pièces", "Smoking"];
+            if !suit.iter().any(|s| name.starts_with(s)) {
+                continue;
+            }
+            suits += 1;
+            assert_eq!(sides(n, false, 0.0), [true, true, false], "{name}");
+            assert_eq!(sides(n, true, 0.0), [true, false, true], "{name}");
+            assert_eq!(sides(n, false, -1.0), [true; 3], "{name}");
+        }
+        assert_eq!(suits, 8);
     }
 
     /// De face, une cravate passe devant une barbe qui la cacherait. Sans elle, avec une

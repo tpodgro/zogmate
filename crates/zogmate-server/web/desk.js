@@ -931,7 +931,8 @@ function separated(form, choice, skin) {
 // La page ouverte, ce qu'on y cherche, et la rareté à montrer (`null` : toutes).
 let wardrobeAt = 'packs', wardrobeQuery = '', wardrobeRarity = null, chosenAt = -9;
 // Une flamme vivante, tant que son dessin est à l'écran. `talks` dit si elle parle.
-function livingFlame(key, look, color, skin, talks) {
+// `fit` la rapetisse, sans bouger le haut de son cadre.
+function livingFlame(key, look, color, skin, talks, fit = 1) {
   const canvas = el('canvas'), form = flameForm(key, look, skin), g = canvas.getContext('2d');
   canvas.setAttribute('aria-hidden', 'true');
   const draw = () => {
@@ -940,7 +941,7 @@ function livingFlame(key, look, color, skin, talks) {
     if (canvas.width !== Math.round(wide * dots)) canvas.width = canvas.height = Math.round(wide * dots);
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.scale(dots, dots);
     // Le même cadre que `flameSvg`, avec de la place autour pour ce qui dépasse.
-    paintFlame(g, wide / 2, wide * 0.84, wide * 0.72, { form, now: { t, life: 1, level: mood === 'talking' ? 0.6 : 0, pose: POSES[mood] }, mood, color, gaze: {} });
+    paintFlame(g, wide / 2, wide * (0.192 + 0.648 * fit), wide * 0.72 * fit, { form, now: { t, life: 1, level: mood === 'talking' ? 0.6 : 0, pose: POSES[mood] }, mood, color, gaze: {} });
     if (!calm) requestAnimationFrame(draw);
   };
   requestAnimationFrame(draw);
@@ -1024,7 +1025,10 @@ function wardrobePage(g, me, nick, color) {
     // Quand on cherche partout, chaque famille a son titre.
     if (wanted.length && !titled) { titled = true; shelf(family); }
     const b = el('button', on ? 'on' : ''), label = el('span', '', tr(name)); b.type = 'button'; b.title = tr(name); b.setAttribute('aria-pressed', on);
-    if (on) b.append(livingFlame(key, look, color, dress, () => b.matches(':hover'))); else b.innerHTML = flameSvg(key, look, color, 'calm', dress);
+    // Une cravate ou un costume dépasse du pied : plus petite, elle laisse voir l'objet au-dessus de son nom.
+    const low = 400 * hangOf(skinOf(dress));
+    if (on) b.append(livingFlame(key, look, color, dress, () => b.matches(':hover'), 1 / (1 + low / 360)));
+    else { b.innerHTML = flameSvg(key, look, color, 'calm', dress); b.firstChild.setAttribute('viewBox', `${20 - low / 2} 4 ${360 + low} ${360 + low}`); }
     b.append(label); b.onclick = pick; list.append(b);
     if (level === undefined) return;
     list.classList.add('ranked');
