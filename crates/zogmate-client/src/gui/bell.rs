@@ -182,28 +182,20 @@ impl Bell {
     }
 }
 
-/// Le nombre de nouveautés, dans une étincelle : un rond jaune à la pointe levée, et un
-/// chiffre penché.
-fn spark(ui: &egui::Ui, center: egui::Pos2, text: &str) {
+/// Le nombre de nouveautés, dans un rond du même jaune que la clochette. Il s'allonge
+/// à deux chiffres.
+fn count(ui: &egui::Ui, center: egui::Pos2, text: &str) {
     let painted = motion::painted(ui);
-    let drop = |radius: f32, color: Color32| {
-        let round = egui::CornerRadius {
-            ne: 2,
-            ..egui::CornerRadius::same(radius as u8)
-        };
-        let rect = egui::Rect::from_center_size(center, egui::Vec2::splat(2.0 * radius));
-        ui.painter().rect_filled(rect, round, color);
-    };
-    drop(11.0, pal().rail);
-    drop(9.0, YELLOW);
-    let size = if text.len() > 1 { 10.5 } else { 13.0 };
-    let font = egui::FontId::new(size, egui::FontFamily::Name("bold".into()));
+    let font = egui::FontId::new(12.0, egui::FontFamily::Name("bold".into()));
     let galley = ui.painter().layout_no_wrap(text.into(), font, theme::INK);
-    let (angle, half) = (-0.16, galley.size() / 2.0);
-    let at = center - egui::emath::Rot2::from_angle(angle) * half;
-    ui.painter()
-        .add(egui::epaint::TextShape::new(at, galley, theme::INK).with_angle(angle));
-    let id = ui.id().with("etincelle");
+    let size = egui::vec2((galley.size().x + 6.0).max(18.0), 18.0);
+    let rect = egui::Rect::from_center_size(center, size);
+    ui.painter().rect_filled(rect.expand(2.0), 11.0, pal().rail);
+    ui.painter().rect_filled(rect, 9.0, YELLOW);
+    // Au milieu de ses traits, et non de sa ligne, qui garde de la place en dessous.
+    let at = center - galley.mesh_bounds.center().to_vec2() - egui::vec2(0.4, 0.4);
+    ui.painter().galley(at, galley, theme::INK);
+    let id = ui.id().with("compte");
     painted.scale(ui, center, motion::badge(ui.ctx(), id, text));
 }
 
@@ -329,10 +321,12 @@ impl App {
             turn,
             fill,
         );
-        icons::paint_swung(painter, icons::BELL, rect.center(), 23.0, ink, angle);
+        // Au milieu de la flamme entière : ses mèches la font monter, la clochette suit.
+        let middle = rect.center() - egui::vec2(0.0, 2.5 * k);
+        icons::paint_swung(painter, icons::BELL, middle, 23.0, ink, angle);
         if unseen > 0 {
             let at = rect.center() + egui::vec2(16.0, 16.0);
-            spark(ui, at, &unseen.min(99).to_string());
+            count(ui, at, &unseen.min(99).to_string());
         }
         let name = tr("Notifications");
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
