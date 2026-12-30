@@ -263,8 +263,8 @@ complémentaires* puis *Exécuter quand même*.
   objet** sur un autre joueur (peau de banane, tomate, seau d'eau, bombe, rose…), depuis le
   même bouton ou, au poker, d'un clic sur sa flamme : un objet toutes les trois secondes.
   Au **poker**, quand il ne te reste que dix secondes pour jouer, Zogmate passe au premier plan, tremble
-  comme pour un poke et affiche un grand décompte ; tout se règle ou se coupe avec le bouton
-  des options, en haut de la table.
+  comme pour un poke et une mèche brûle autour de la table jusqu'à toi, avec les secondes qui
+  restent ; tout se règle ou se coupe avec le bouton des options, en haut de la table.
   Une partie se met en **pause** : le gérant le décide seul, un autre joueur le propose et
   les joueurs présents votent (plus de la moitié des voix, en 30 secondes). La reprise
   marche pareil. Tout s'arrête pendant ce temps, et le jeu est caché.

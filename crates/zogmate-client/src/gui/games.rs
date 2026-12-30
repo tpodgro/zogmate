@@ -1044,7 +1044,6 @@ impl App {
                     let shaken = room.translate(self.play.nudge.push());
                     let inside = egui::UiBuilder::new().id_salt("poker").max_rect(shaken);
                     self.ui_poker(&mut ui.new_child(inside), p, &seats, &table);
-                    self.ui_countdown(ui, room, &table, &seats);
                 }
                 Stage::Over(order) => self.ui_over(ui, &table, order, &seats),
                 Stage::Refuge(r) => {

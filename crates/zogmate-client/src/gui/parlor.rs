@@ -135,6 +135,26 @@ pub fn seating(others: usize) -> &'static [usize] {
     }
 }
 
+/// Le tour de la table : des points, et la distance parcourue jusqu'à chacun.
+pub struct Rail<'a> {
+    view: &'a View,
+    points: Vec<(f32, Spot)>,
+}
+
+impl Rail<'_> {
+    /// Où l'on est à l'écran après cette part du tour, de 0 à 1.
+    pub fn at(&self, k: f32) -> Pos2 {
+        let all = self.points.last().map_or(0.0, |(far, _)| *far);
+        let to = k.clamp(0.0, 1.0) * all;
+        let next = self.points.partition_point(|(far, _)| *far < to);
+        let next = next.clamp(1, self.points.len() - 1);
+        let ((from, a), (far, b)) = (self.points[next - 1], self.points[next]);
+        let part = (to - from) / (far - from).max(1e-6);
+        let mix = |i: usize| a[i] + (b[i] - a[i]) * part;
+        self.view.at([mix(0), mix(1), mix(2)])
+    }
+}
+
 /// La salle posée dans la fenêtre.
 #[derive(Clone, Copy)]
 pub struct View {
@@ -194,6 +214,30 @@ impl View {
             let rect = Rect::from_min_max(at(a, y0), at(b, y1));
             p.image(texture.id(), rect, uv, Color32::WHITE);
         }
+    }
+
+    /// Le bourrelet de la table, dont on fait le tour depuis ma place.
+    pub fn rail(&self) -> Rail<'_> {
+        const STEPS: usize = 240;
+        let [a, b, z] = self.room.edge;
+        let (r, long) = (a.min(b) - 0.36, (a - b).abs());
+        let mut points: Vec<(f32, Spot)> = Vec::with_capacity(STEPS + 1);
+        for n in 0..=STEPS {
+            let (sin, cos) = (n as f32 / STEPS as f32 * TAU - PI / 2.0).sin_cos();
+            // Le tour commence et finit au milieu du bord, devant moi.
+            let side = if n % STEPS == 0 { 0.0 } else { cos.signum() };
+            let (dx, dy) = if a > b {
+                (long * side, 0.0)
+            } else {
+                (0.0, long * sin.signum())
+            };
+            let at = [r * cos + dx, r * sin + dy, z + 0.06];
+            let far = points.last().map_or(0.0, |(far, last)| {
+                far + (at[0] - last[0]).hypot(at[1] - last[1])
+            });
+            points.push((far, at));
+        }
+        Rail { view: self, points }
     }
 
     /// La table seule, repeinte devant ceux qui sont assis derrière.
