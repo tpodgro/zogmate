@@ -731,7 +731,60 @@ impl Game {
         }
     }
 
-    /// Les jetons d'une recave entrent en jeu au prochain coup.
+    /// Un tournoi où l'on peut encore se recaver accueille aussi qui n'y joue pas.
+    /// Rend la place d'un joueur parti à reprendre, ou rien pour une nouvelle.
+    fn entry(&self, identity: &str) -> Result<Option<usize>, &'static str> {
+        let Play::Poker(p) = &self.play else {
+            return Err(STARTED);
+        };
+        if self.is_cash() || p.level >= self.house.rebuy.into() {
+            return Err(STARTED);
+        }
+        let free = self.setup.stake() == 0;
+        // Une place dont la mise est dans le pot reste à qui l'a déposée.
+        let empty = |i: usize| {
+            let c = &self.chairs[i];
+            let out = p.table.players[i].status == Status::Out;
+            c.left && out && (free || c.entries == 0)
+        };
+        if let Some(i) = self.seat_of(identity) {
+            return match p.table.players[i].status {
+                _ if empty(i) => Ok(Some(i)),
+                Status::Out => Err("tu as quitté cette partie"),
+                _ => Err("attends la fin du coup"),
+            };
+        }
+        if self.chairs.len() < self.setup.seats() {
+            return Ok(None);
+        }
+        let old = (0..self.chairs.len()).find(|i| empty(*i));
+        old.map(Some).ok_or("la table est pleine")
+    }
+
+    /// Quelqu'un entre dans un tournoi en cours. Avec une mise, sa place l'attend le
+    /// temps qu'il la dépose.
+    fn enter(&mut self, c: &Client) -> Res {
+        let old = self.entry(&c.info.identity)?;
+        let i = old.unwrap_or(self.chairs.len());
+        if old.is_some() {
+            let info = &c.info;
+            self.chairs[i] =
+                Chair::new(info.identity.clone(), info.nickname.clone(), Some(info.id));
+            if let Play::Poker(p) = &mut self.play {
+                p.table.reseat(i);
+            }
+        } else {
+            self.sit(c);
+        }
+        if self.setup.stake() == 0 {
+            self.rebought(i);
+        } else {
+            self.chairs[i].asked = Some(Instant::now());
+        }
+        Ok(())
+    }
+
+    /// Les jetons d'une recave ou d'une arrivée entrent en jeu au prochain coup.
     fn rebought(&mut self, i: usize) {
         let c = &mut self.chairs[i];
         (c.entries, c.asked, c.missed) = (c.entries.saturating_add(1), None, 0);
@@ -1038,7 +1091,11 @@ impl Game {
             house: self.house,
             level,
             entries: self.chairs.iter().map(|c| c.entries).collect(),
-            rebuy: me.map_or(Rebuy::No, |i| self.rebuy(i)),
+            rebuy: match me {
+                Some(i) => self.rebuy(i),
+                None if self.entry(identity).is_ok() => Rebuy::Open,
+                None => Rebuy::No,
+            },
             last_call: matches!(&self.play, Play::Poker(p) if p.last_call),
             may_show: me.is_some_and(|i| self.may_show(i)),
             coming: (0..self.chairs.len()).map(coming).collect(),
@@ -1142,9 +1199,11 @@ impl Server {
                     return Ok(());
                 }
                 let cash = g.is_cash();
+                let enters = !cash && matches!(g.play, Play::Poker(_));
                 if !cash
+                    && !enters
                     && (g.setup.stake() > 0 && !g.waiting()
-                        || matches!(g.play, Play::Poker(_) | Play::Refuge(_) | Play::Wolves(_)))
+                        || matches!(g.play, Play::Refuge(_) | Play::Wolves(_)))
                 {
                     return Err(STARTED.into());
                 }
@@ -1155,8 +1214,13 @@ impl Server {
                 if cash && g.closing {
                     return Err("la partie se ferme".into());
                 }
+                if enters && g.rest.is_some() {
+                    return Err(PAUSED.into());
+                }
                 // Il revient : il retrouve sa place et ses points.
-                if cash && g.seat_of(&me).is_some() {
+                if enters {
+                    g.enter(c)?;
+                } else if cash && g.seat_of(&me).is_some() {
                     return Err("attends la fin du coup".into());
                 } else if let Some(i) = g.seat_of(&me) {
                     let chair = &mut g.chairs[i];
@@ -1288,9 +1352,16 @@ impl Server {
                     g.chairs[seat].paid = true;
                 } else if g.rebuy(seat) != Rebuy::No && stake > 0 {
                     let entries = u32::from(g.chairs[seat].entries) + 1;
-                    if amount(sparks::CAVE) != stake.checked_mul(entries) {
+                    // Arrivé en cours de partie, sa première mise est une mise de départ.
+                    let kind = if entries == 1 {
+                        sparks::TICKET
+                    } else {
+                        sparks::CAVE
+                    };
+                    if amount(kind) != stake.checked_mul(entries) {
                         return Err(wrong());
                     }
+                    g.chairs[seat].paid = true;
                     g.rebought(seat);
                 } else {
                     return Err(STARTED.into());

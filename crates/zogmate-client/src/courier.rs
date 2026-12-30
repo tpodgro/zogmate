@@ -25,7 +25,8 @@ const CALM: Duration = Duration::from_secs(150);
 /// Quelqu'un d'introuvable est cherché de moins en moins souvent, jusque-là. Sa
 /// carte lui survit deux heures : on ne le manque pas.
 const LOOK_MAX: Duration = Duration::from_secs(15 * 60);
-/// Durée pendant laquelle on relève souvent après un geste de la personne.
+/// Durée pendant laquelle on relève souvent après un geste de la personne, ou au
+/// lancement si on attend quelqu'un.
 const EAGER_FOR: Duration = Duration::from_secs(10 * 60);
 /// Après un échec (réseau coupé…).
 const RETRY: Duration = Duration::from_secs(30);
@@ -68,6 +69,7 @@ struct Shared {
     desk: Desk,
     replies: Vec<String>,
     eager: Option<Instant>,
+    opened: Option<Instant>,
     closed: bool,
 }
 
@@ -86,7 +88,7 @@ impl Courier {
 
     fn start_on(home: PathBuf, open: OpenDirectory, wake: impl Fn() + Send + 'static) -> Self {
         let shared = Arc::new(Mutex::new(Shared {
-            eager: Some(Instant::now()),
+            opened: Some(Instant::now()),
             ..Default::default()
         }));
         let (tx, events) = channel();
@@ -159,7 +161,9 @@ fn work(
                     return;
                 }
                 round.replies.extend(s.replies.drain(..));
-                let eager = s.eager.is_some_and(|t| t.elapsed() < EAGER_FOR);
+                let recent = |t: Option<Instant>| t.is_some_and(|t| t.elapsed() < EAGER_FOR);
+                let awaited = !s.desk.wanted.is_empty() || !s.desk.pending.is_empty();
+                let eager = recent(s.eager) || awaited && recent(s.opened);
                 (s.desk.clone(), eager)
             };
             if !desk.on || desk.name.is_empty() || !round.due() {
@@ -392,6 +396,7 @@ mod tests {
             ..desk("Léa", "a")
         });
         max.set(desk("Max", "b"));
+        max.hurry();
 
         let (identity, name) = wait(&lea, |e| match e {
             Event::Found {

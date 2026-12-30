@@ -27,6 +27,7 @@ pub const HOURS: [&str; 4] = ["matin", "jour", "coucher", "nuit"];
 /// Noms des lieux, dans l'ordre du protocole (le premier porte le numéro 1).
 pub const NAMES: [&str; PLACES as usize] = [
     "salon", "toit", "plage", "chalet", "crete", "arcade", "desert", "jardin", "cabane", "orbite",
+    "ocean",
 ];
 
 /// Où sont les places, le feu et l'écran, en parts de chaque image.
@@ -55,7 +56,8 @@ macro_rules! files {
 }
 
 static FILES: [[Layers; 4]; PLACES as usize] = files!(
-    "salon", "toit", "plage", "chalet", "crete", "arcade", "desert", "jardin", "cabane", "orbite"
+    "salon", "toit", "plage", "chalet", "crete", "arcade", "desert", "jardin", "cabane", "orbite",
+    "ocean"
 );
 
 /// Les plans d'un lieu, de 0 à 3 : le décor, les coussins, le lointain et la
@@ -72,7 +74,8 @@ macro_rules! minis {
 
 /// Une petite image de chaque lieu, pour le choisir.
 static MINIS: [&[u8]; PLACES as usize] = minis!(
-    "salon", "toit", "plage", "chalet", "crete", "arcade", "desert", "jardin", "cabane", "orbite"
+    "salon", "toit", "plage", "chalet", "crete", "arcade", "desert", "jardin", "cabane", "orbite",
+    "ocean"
 );
 
 macro_rules! fronts {
@@ -83,12 +86,20 @@ macro_rules! fronts {
 
 /// Ce qui passe devant l'écran du lieu, en blanc sur noir.
 static FRONTS: [&[u8]; PLACES as usize] = fronts!(
-    "salon", "toit", "plage", "chalet", "crete", "arcade", "desert", "jardin", "cabane", "orbite"
+    "salon", "toit", "plage", "chalet", "crete", "arcade", "desert", "jardin", "cabane", "orbite",
+    "ocean"
 );
 
 /// Le masque d'un lieu, par son numéro (le premier porte le 1).
 pub fn front(place: u8) -> Option<&'static [u8]> {
     FRONTS.get(usize::from(place).checked_sub(1)?).copied()
+}
+
+/// Les bêtes qui passent autour d'un lieu, image par image ; seul le fond de l'océan
+/// en a.
+pub fn beasts(place: u8) -> Option<&'static [u8]> {
+    (NAMES.get(usize::from(place).checked_sub(1)?) == Some(&"ocean"))
+        .then_some(picture!("lieux/ocean-betes.webp") as &[u8])
 }
 
 /// L'image qui porte ce nom : `salon-nuit.webp`, `salon-nuit-sieges.webp`.
@@ -99,6 +110,9 @@ pub fn image(name: &str) -> Option<&'static [u8]> {
     }
     if let Some(place) = name.strip_suffix("-devant") {
         return FRONTS.get(NAMES.iter().position(|n| *n == place)?).copied();
+    }
+    if let Some(place) = name.strip_suffix("-betes") {
+        return beasts(NAMES.iter().position(|n| *n == place)? as u8 + 1);
     }
     let mut parts = name.split('-');
     let (place, hour) = (parts.next()?, parts.next()?);
@@ -124,7 +138,8 @@ macro_rules! game {
 }
 
 /// Ce que montre la table de poker : la salle, en large pour une fenêtre et en
-/// haut pour un téléphone, ce que son feu éclaire, les cartes et les jetons.
+/// haut pour un téléphone, ce que son feu éclaire, les gradins des spectateurs, les
+/// cartes et les jetons.
 /// Les décors de Gribouille : l'atelier et le podium. Les cartes de « Qui a
 /// soufflé ? », et les objets de ses corvées. Puis le village des Loups-garous et ses rôles.
 /// `styles.json` : le style de chaque jeu, ses couleurs, sa police, son motif et
@@ -138,6 +153,9 @@ pub fn game(name: &str) -> Option<&'static [u8]> {
         "salle-haut.webp" => picture!("jeux/salle-haut.webp"),
         "salle-haut-feu.webp" => picture!("jeux/salle-haut-feu.webp"),
         "salle-mini.webp" => picture!("jeux/salle-mini.webp"),
+        "gradins.json" => game!("gradins.json"),
+        "gradins-large.webp" => picture!("jeux/gradins-large.webp"),
+        "gradins-haut.webp" => picture!("jeux/gradins-haut.webp"),
         "cartes.webp" => picture!("jeux/cartes.webp"),
         "jetons.webp" => picture!("jeux/jetons.webp"),
         "atelier.json" => game!("atelier.json"),
@@ -267,6 +285,8 @@ mod tests {
                 }
             }
         }
+        assert!(image("ocean-betes.webp").is_some());
+        assert!(image("salon-betes.webp").is_none());
         assert!(image("salon-nuit-feu-feu.webp").is_none());
         assert!(image("salon-nuit-ailleurs.webp").is_none());
         assert!(image("salon.webp").is_none());

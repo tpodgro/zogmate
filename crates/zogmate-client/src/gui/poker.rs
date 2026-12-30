@@ -2,8 +2,9 @@
 
 use super::games::{Seats, act_name};
 use super::i18n::tr;
+use super::premove::{self, Premove, Wish};
 use super::theme;
-use super::{App, blaze, cash, emoji, form, lobby, motion, pace, parlor};
+use super::{App, blaze, cash, emoji, form, fuse, lobby, motion, pace, parlor};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use form::Btn;
 use parlor::{FELT, Spot, View};
@@ -15,9 +16,11 @@ const DUSK: Color32 = Color32::from_rgb(0x24, 0x12, 0x16);
 /// Ce qui porte un texte dans la salle.
 const PLATE: Color32 = Color32::from_rgb(0x17, 0x10, 0x12);
 /// Du milieu d'une flamme à son pied, en rayons.
-const FOOT: f32 = 0.98;
+pub(super) const FOOT: f32 = 0.98;
 /// Combien les cartes posées se relèvent vers nous.
 const TILT: f32 = 0.22;
+/// Millisecondes au début de mon tour pendant lesquelles un clic ne compte pas.
+const EARLY: u32 = 300;
 
 /// Un nombre avec ses séparateurs.
 pub fn amount(n: u32) -> String {
@@ -41,35 +44,42 @@ fn pill(p: &egui::Painter, center: Pos2, n: u32, size: f32) {
     p.galley(center - text.size() / 2.0, text, Color32::WHITE);
 }
 
-/// Des jetons sur le tapis et leur nombre.
-fn bet(p: &egui::Painter, view: &View, at: Pos2, n: u32, big: bool) {
+/// Où se posent les cinq cartes de la table.
+fn tableau(view: &View) -> Rect {
+    let [w, gap, y] = view.room.board;
+    let (wide, high) = (w * 2.5 + gap * 2.0, w * parlor::HIGH);
+    let (sin, cos) = TILT.sin_cos();
+    let top = [-wide, y + high * cos / 2.0, FELT + high * sin];
+    let low = [wide, y - high * cos / 2.0, FELT];
+    Rect::from_two_pos(view.at(top), view.at(low))
+}
+
+/// Une somme à écrire par-dessus tous les jetons : où, combien, à quelle taille.
+type Sum = (Pos2, u32, f32);
+
+/// Des jetons sur le tapis ; rend leur somme. `board` : des cartes sont posées.
+fn bet(p: &egui::Painter, view: &View, at: Pos2, n: u32, (big, board): (bool, bool)) -> Sum {
     let unit = view.unit([0.0, 0.0, FELT]);
     let k = if big { 1.15 } else { 1.0 };
     let r = (unit * 0.19).clamp(6.5, 17.0) * k;
     let size = (unit * 0.2).clamp(11.5, 17.0) * k;
     if !big {
         parlor::stacks(p, at, r, n);
-        pill(p, at + vec2(0.0, r * 0.75 + size * 0.75), n, size);
-        return;
+        let mut to = at + vec2(0.0, r * 0.75 + size * 0.75);
+        let text = p.layout_no_wrap(amount(n), theme::bold_font(size), Color32::WHITE);
+        let tag = Rect::from_center_size(to, vec2(text.size().x + size, size * 1.55));
+        if board && tag.intersects(tableau(view)) {
+            // Dessous, il cacherait une carte : au-dessus des jetons.
+            to.y = at.y - r * (0.8 + 0.245 * 4.0) - size * 0.8;
+        }
+        return (to, n, size);
     }
     // Le pot écrit sa somme à côté : dessous, il y a les cartes.
     let text = p.layout_no_wrap(amount(n), theme::bold_font(size), Color32::WHITE);
     let half = (text.size().x + size) / 2.0;
     parlor::stacks(p, at - vec2(half + 2.0, 0.0), r, n);
     let chips = parlor::wide(n) * r;
-    pill(p, at + vec2(chips + 2.0, -r * 0.2), n, size);
-}
-
-/// Autour de la flamme de qui joue : le temps qui lui reste.
-fn countdown(p: &egui::Painter, center: Pos2, r: f32, k: f32) {
-    let dark = Color32::from_black_alpha(130);
-    p.circle_stroke(center, r, Stroke::new(5.0_f32, dark));
-    let ink = if k < 0.25 {
-        theme::DANGER
-    } else {
-        theme::HEART
-    };
-    super::games::arc(p, center, r, k, Stroke::new(5.0_f32, ink));
+    (at + vec2(chips + 2.0, -r * 0.2), n, size)
 }
 
 /// Un joueur, une fois sa place trouvée à l'écran.
@@ -106,11 +116,13 @@ impl App {
             && !self.play.far
             && self.play.felt.house.is_cash()
             && seats.all.len() < MAX_POKER;
+        // Un tournoi aussi, tant qu'on peut s'y recaver : le serveur le dit.
+        let enters = me.is_none() && !self.play.far && self.play.felt.rebuy == Rebuy::Open;
         let tall = parlor::is_tall(all.size());
         let foot = match me {
             Some(_) if narrow => 128.0,
             Some(_) => 84.0,
-            None if joins => 84.0,
+            None if joins || enters => 84.0,
             None => 10.0,
         };
         let p = ui.painter().with_clip_rect(all);
@@ -128,6 +140,14 @@ impl App {
         let warm = Color32::WHITE.gamma_multiply(flicker);
         if let Some(s) = &scene {
             view.ground(&p, &s.ground, Color32::WHITE);
+            let name = if tall {
+                "gradins-haut.webp"
+            } else {
+                "gradins-large.webp"
+            };
+            if let Some(wood) = parlor::ground(&ctx, name) {
+                view.stands(&p, &wood, parlor::bleachers(tall));
+            }
             let hearth = view.room.fire;
             lobby::chimney(&p, view.at(hearth), view.unit(hearth), 0.62, t);
             view.ground(&p, &s.glow, warm);
@@ -157,27 +177,35 @@ impl App {
                 }
             })
             .collect();
-        let left = self.play.left();
+        // Les spectateurs, derrière tous les joueurs.
+        let turn = v.turn.map(usize::from);
+        let toward = turn.and_then(|t| chairs.iter().find(|c| c.seat == t));
+        let looks = toward.map_or(view.felt(view.room.pot), |c| c.flame);
+        self.ui_bleachers(ui, &p, &view, tall, table, seats, looks);
         for c in chairs.iter().filter(|c| c.far()) {
-            self.ui_flame(&p, &view, &chairs, *c, v, seats, left);
+            self.ui_flame(&p, &view, &chairs, *c, v, seats);
         }
         if let Some(s) = &scene {
             view.table(&p, &s.ground, Color32::WHITE);
             view.table(&p, &s.glow, warm);
         }
+        if let Some(burning) = self.fuse(table) {
+            fuse::paint(&p, &view, burning, (!calm).then_some(time));
+            pace::animate(&ctx, if calm { pace::REST } else { pace::LIVELY });
+        }
         for c in chairs.iter().filter(|c| !c.far()) {
-            self.ui_flame(&p, &view, &chairs, *c, v, seats, left);
+            self.ui_flame(&p, &view, &chairs, *c, v, seats);
         }
         // Du fond vers l'avant : ce qui est plus près passe devant.
         for c in &chairs {
             self.ui_hand(ui, &p, &view, *c, v);
         }
-        self.ui_board(ui, &p, &view, v);
-        for c in &chairs {
-            self.ui_bet(ui, &p, &view, (c.seat, c.place), v);
+        let mut sums = vec![self.ui_board(ui, &p, &view, v)];
+        for (i, place) in (chairs.iter().map(|c| (c.seat, c.place))).chain(me.map(|i| (i, 0))) {
+            sums.push(self.ui_bet(ui, &p, &view, (i, place), v));
         }
-        if let Some(i) = me {
-            self.ui_bet(ui, &p, &view, (i, 0), v);
+        for (at, n, size) in sums.into_iter().flatten() {
+            pill(&p, at, n, size);
         }
         let plates: Vec<Rect> = (chairs.iter())
             .map(|c| self.ui_plate(ui, &p, *c, v, seats))
@@ -208,7 +236,7 @@ impl App {
             let rise = low.min(all.bottom() - foot) - 70.0;
             let full = low < all.bottom();
             dusk(&p, all.with_min_y(rise).with_max_y(low), full);
-            self.ui_mine(ui, &p, &view, (all, foot), i, v, seats, left);
+            self.ui_mine(ui, &p, &view, (all, foot), i, v, seats);
             let low = all.with_min_y(all.bottom() - foot);
             ui.scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
                 self.ui_moves(ui, i, v, seats, table, narrow);
@@ -222,10 +250,23 @@ impl App {
                     self.play.caving = true;
                 }
             });
+        } else if enters {
+            let center = pos2(all.center().x, all.bottom() - 42.0);
+            let size = vec2((all.width() - 28.0).min(320.0), 48.0);
+            let low = Rect::from_center_size(center, size);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(low), |ui| {
+                self.ui_enter(ui, table.setup.stake());
+            });
         }
     }
 
-    fn ui_board(&self, ui: &egui::Ui, p: &egui::Painter, view: &View, v: &PokerView) {
+    fn ui_board(
+        &self,
+        ui: &egui::Ui,
+        p: &egui::Painter,
+        view: &View,
+        v: &PokerView,
+    ) -> Option<Sum> {
         let [w, gap, y] = view.room.board;
         for (n, c) in v.board.iter().enumerate().take(5) {
             // Elle arrive du paquet, puis se pose.
@@ -237,9 +278,8 @@ impl App {
             let at = flight(view.room.deck, to, k);
             parlor::laid(p, view, at, (w, (1.0 - k) * 0.9, TILT), *c, best);
         }
-        if v.pot > 0 && !v.over {
-            bet(p, view, view.felt(view.room.pot), v.pot, true);
-        }
+        let pot = view.felt(view.room.pot);
+        (v.pot > 0 && !v.over).then(|| bet(p, view, pot, v.pot, (true, true)))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -251,7 +291,6 @@ impl App {
         c: Chair,
         v: &PokerView,
         seats: &Seats,
-        left: f32,
     ) {
         // À côté : au-dessus, il y a son nom ou ce qu'il vient de jouer.
         seats.spot(p, c.seat, c.flame, c.r, true);
@@ -260,9 +299,6 @@ impl App {
         if v.over && hand.won > 0 {
             let size = Vec2::splat(c.r * 3.2);
             lobby::halo(p, c.flame, size, theme::HEART, 0.55);
-        }
-        if v.turn == Some(c.seat as u8) {
-            countdown(p, c.flame, c.r * 1.28, left);
         }
         let Some((form, color, mood, level)) = seats.sitter(c.seat, out || hand.away) else {
             return;
@@ -280,7 +316,7 @@ impl App {
             seed: c.seat as u32 * 977 + 13,
         };
         let foot = c.flame + vec2(0.0, c.r * FOOT) + self.play.tosses.jolt(seats, c.seat) * c.r;
-        let solid = self.settings.solid_flames;
+        let solid = self.settings.solid();
         self.lobby.sit(p, &who, foot, c.r / 0.42, solid);
     }
 
@@ -318,7 +354,7 @@ impl App {
         view: &View,
         (i, place): (usize, usize),
         v: &PokerView,
-    ) {
+    ) -> Option<Sum> {
         let hand = &v.hands[i];
         let place = &view.room.places[place];
         if usize::from(v.button) == i {
@@ -335,13 +371,15 @@ impl App {
         if hand.won > 0 {
             // Le gain rejoint son joueur, puis laisse voir les cartes.
             let id = ui.id().with(("gain", v.number, i));
-            if let Some(k) = motion::appears(ui.ctx(), id, 0.9) {
-                let (from, to) = (view.felt(view.room.pot), view.felt(place.cards));
-                bet(p, view, from.lerp(to, motion::glide(k)), hand.won, true);
-            }
+            let k = motion::appears(ui.ctx(), id, 0.9)?;
+            let (from, to) = (view.felt(view.room.pot), view.felt(place.cards));
+            let at = from.lerp(to, motion::glide(k));
+            Some(bet(p, view, at, hand.won, (true, true)))
         } else if hand.bet > 0 && !v.over {
             let at = slide(hand.bet, view.felt(place.cards), spot);
-            bet(p, view, at, hand.bet, false);
+            Some(bet(p, view, at, hand.bet, (false, !v.board.is_empty())))
+        } else {
+            None
         }
     }
 
@@ -445,7 +483,6 @@ impl App {
         i: usize,
         v: &PokerView,
         seats: &Seats,
-        left: f32,
     ) {
         let hand = &v.hands[i];
         let w = (all.height() * 0.118).clamp(58.0, 96.0);
@@ -477,9 +514,6 @@ impl App {
         if v.over && hand.won > 0 {
             lobby::halo(p, at, Vec2::splat(r * 3.2), theme::HEART, 0.55);
         }
-        if v.turn == Some(i as u8) {
-            countdown(p, at, r * 1.28, left);
-        }
         if let Some((form, color, mood, level)) = seats.sitter(i, hand.away) {
             let who = lobby::Sitter {
                 form: &form,
@@ -491,7 +525,7 @@ impl App {
                 seed: 5,
             };
             let foot = at + vec2(0.0, r * FOOT) + self.play.tosses.jolt(seats, i) * r;
-            let solid = self.settings.solid_flames;
+            let solid = self.settings.solid();
             self.lobby.sit(p, &who, foot, r / 0.42, solid);
         }
         // Mes jetons, et ce que valent mes cartes.
@@ -532,6 +566,8 @@ impl App {
         let coming = felt.coming.get(i).is_some_and(|n| *n > 0);
         match (coming, felt.house.is_cash()) {
             (true, _) => tr("Prochain coup"),
+            // Sa mise arrive.
+            _ if felt.entries.get(i) == Some(&0) && !felt.house.is_cash() => tr("Arrive"),
             (false, true) => tr("Sans jetons"),
             (false, false) => tr("Éliminé"),
         }
@@ -612,6 +648,11 @@ impl App {
             }
             return;
         }
+        let offers = premove::offers(v, i);
+        if !offers.is_empty() {
+            self.ui_premoves(ui, i, v, offers, low(44.0), narrow);
+            return;
+        }
         if v.turn != Some(i as u8) {
             match v.turn {
                 Some(t) => {
@@ -630,6 +671,48 @@ impl App {
             return;
         }
         let mut play = None;
+        // Mon tour vient de tomber sous un clic qui visait un choix d'avance.
+        let early = self.play.age() < EARLY;
+        if self.play.confirm {
+            let text = tr("Parole est gratuite : te coucher quand même ?");
+            let mut room = low(48.0);
+            let painter = ui.painter();
+            let font = FontId::proportional(15.5);
+            let line = painter.layout_no_wrap(text.to_string(), font, theme::ON_SCENE);
+            let mut wide = 420.0;
+            if narrow {
+                let at = pos2(all.center().x, room.top() - 20.0) - line.size() / 2.0;
+                painter.galley(at, line, theme::ON_SCENE);
+            } else {
+                // La question à gauche, les boutons à droite, le tout centré.
+                let whole = line.size().x + 16.0 + wide;
+                room = Rect::from_center_size(room.center(), vec2(whole, 48.0));
+                let at = room.left_center() - vec2(0.0, line.size().y / 2.0);
+                room.min.x += line.size().x + 16.0;
+                painter.galley(at, line, theme::ON_SCENE);
+                wide = room.width();
+            }
+            let mut ui = centered(ui, wide, room);
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let part = (ui.available_width() - 12.0) / 3.0;
+            let mut press = |button: Btn| {
+                let size = vec2(part, 48.0);
+                ui.allocate_ui(size, |ui| button.wide().show(ui)).inner
+            };
+            if press(Btn::plain(tr("Me coucher"))) {
+                play = Some(Move::Fold);
+            }
+            if press(Btn::main(tr("Parole"))) {
+                play = Some(Move::Check);
+            }
+            if press(Btn::plain(tr("Autre choix"))) && !early {
+                self.play.confirm = false;
+            }
+            if let Some(play) = play.filter(|_| !early) {
+                self.act(Act::Play(play));
+            }
+            return;
+        }
         let (min, max) = v.raise;
         let step = v.blinds.1.max(1);
         // Un nouveau tour repart de la plus petite relance.
@@ -718,8 +801,90 @@ impl App {
             let room = (ui.available_width() - 260.0).clamp(60.0, 170.0);
             slider(&mut ui, raise, room);
         }
-        if let Some(play) = play {
+        if let Some(play) = play.filter(|_| !early) {
             self.act(Act::Play(play));
+        }
+    }
+
+    /// Mon coup choisi d'avance, à cocher pendant que les autres jouent.
+    fn ui_premoves(
+        &mut self,
+        ui: &mut egui::Ui,
+        me: usize,
+        v: &PokerView,
+        offers: &[Wish],
+        low: Rect,
+        narrow: bool,
+    ) {
+        let hand = &v.hands[me];
+        let label = |wish: Wish| match (wish, premove::owed(v, me)) {
+            (Wish::Fold, _) => tr("Se coucher").to_string(),
+            (Wish::Follow, 0) => tr("Parole").to_string(),
+            (Wish::Follow, n) if n >= hand.chips => tf!("Suivre à tapis : {}", amount(n)),
+            (Wish::Follow, n) => tf!("Suivre {}", amount(n)),
+            (Wish::Any, _) => tr("Suivre toute mise").to_string(),
+            (Wish::Raise, 0) if v.hands.iter().all(|h| h.bet == 0) => tr("Mise min").to_string(),
+            (Wish::Raise, _) => tr("Relance min").to_string(),
+        };
+        let gap = 6.0;
+        let ink = Color32::WHITE;
+        let lines: Vec<_> = (offers.iter())
+            .map(|w| {
+                let font = theme::bold_font(14.5);
+                (*w, ui.painter().layout_no_wrap(label(*w), font, ink))
+            })
+            .collect();
+        // Sur une ligne, ou deux par deux quand c'est étroit.
+        let columns = if narrow { 2 } else { lines.len() };
+        let rows = lines.len().div_ceil(columns);
+        for (row, group) in lines.chunks(columns).enumerate() {
+            let wide = |x: f32| match narrow {
+                true => (low.width().min(420.0) - gap) / 2.0,
+                false => x + 56.0,
+            };
+            let widths: Vec<f32> = group.iter().map(|(_, g)| wide(g.size().x)).collect();
+            let whole = widths.iter().sum::<f32>() + gap * (group.len() - 1) as f32;
+            let mut x = low.center().x - whole / 2.0;
+            let y = low.top() - (low.height() + gap) * (rows - 1 - row) as f32;
+            for ((wish, line), width) in group.iter().zip(widths) {
+                let rect = Rect::from_min_size(pos2(x, y), vec2(width, low.height()));
+                x += width + gap;
+                let on = self.play.premove.is_some_and(|w| w.wish == *wish);
+                let id = ui.id().with(("choix d'avance", *wish as u8));
+                let r = ui.interact(rect, id, egui::Sense::click());
+                r.widget_info(|| {
+                    let kind = egui::WidgetType::Checkbox;
+                    egui::WidgetInfo::selected(kind, true, on, line.text())
+                });
+                let hot = r.hovered() || r.has_focus();
+                let p = ui.painter();
+                let edge = if on || hot {
+                    theme::HEART
+                } else {
+                    theme::ON_SCENE
+                };
+                let edge = if on { edge } else { edge.gamma_multiply(0.6) };
+                let around = egui::StrokeKind::Inside;
+                p.rect_filled(rect, 14.0, PLATE.gamma_multiply(0.9));
+                p.rect_stroke(rect, 14.0, Stroke::new(1.5_f32, edge), around);
+                // La case, cochée ou non : ce n'est pas encore un coup joué.
+                let tick = pos2(rect.left() + 24.0, rect.center().y);
+                let tick = Rect::from_center_size(tick, Vec2::splat(18.0));
+                if on {
+                    p.rect_filled(tick, 5.0, theme::HEART);
+                    let at = |x: f32, y: f32| tick.center() + vec2(x, y);
+                    let check = vec![at(-4.5, 0.0), at(-1.5, 3.5), at(4.5, -3.5)];
+                    p.add(egui::Shape::line(check, Stroke::new(2.4_f32, PLATE)));
+                } else {
+                    p.rect_stroke(tick, 5.0, Stroke::new(1.5_f32, theme::ON_SCENE), around);
+                }
+                let at = pos2(tick.right() + 8.0, rect.center().y - line.size().y / 2.0);
+                p.galley(at, line.clone(), ink);
+                if r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    // Le même une seconde fois : je change d'avis.
+                    self.play.premove = (!on).then(|| Premove::new(*wish, v, me));
+                }
+            }
         }
     }
 }

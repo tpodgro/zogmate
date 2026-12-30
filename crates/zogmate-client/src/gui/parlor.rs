@@ -59,6 +59,8 @@ pub struct Room {
 
 /// Hauteur du tapis.
 pub const FELT: f32 = 1.33;
+/// Rayon d'un spectateur sur les gradins, plus petit que celui d'un joueur.
+pub const GUEST: f32 = 0.5;
 
 /// Cette zone est trop étroite pour la salle en largeur.
 pub fn is_tall(area: egui::Vec2) -> bool {
@@ -82,6 +84,42 @@ pub fn room(tall: bool) -> &'static Room {
     if tall { &both.tall } else { &both.wide }
 }
 
+/// Les gradins des spectateurs (voir `tools/gen-gradins.py`) : ceux de gauche, dont ceux
+/// de droite sont le reflet.
+#[derive(serde::Deserialize)]
+pub struct Bleachers {
+    /// Où poser l'image, en parts de celle de la salle.
+    #[serde(rename = "cadre")]
+    frame: [f32; 4],
+    #[serde(rename = "places")]
+    seats: Vec<Spot>,
+}
+
+impl Bleachers {
+    /// La place numéro `n`, un côté puis l'autre, les meilleures d'abord.
+    pub fn seat(&self, n: usize) -> Option<Spot> {
+        let [x, y, z] = *self.seats.get(n / 2)?;
+        Some([if n.is_multiple_of(2) { x } else { -x }, y, z])
+    }
+}
+
+/// Les gradins de la salle en largeur, ou de celle en hauteur.
+pub fn bleachers(tall: bool) -> &'static Bleachers {
+    #[derive(serde::Deserialize)]
+    struct Both {
+        #[serde(rename = "large")]
+        wide: Bleachers,
+        #[serde(rename = "haut")]
+        tall: Bleachers,
+    }
+    static BOTH: OnceLock<Both> = OnceLock::new();
+    let both = BOTH.get_or_init(|| {
+        let plan = scenes::game("gradins.json").expect("plan des gradins");
+        serde_json::from_slice(plan).expect("plan des gradins")
+    });
+    if tall { &both.tall } else { &both.wide }
+}
+
 /// Où s'assoient les autres, selon leur nombre : toujours en face et bien répartis.
 pub fn seating(others: usize) -> &'static [usize] {
     match others {
@@ -94,6 +132,26 @@ pub fn seating(others: usize) -> &'static [usize] {
         6 => &[1, 2, 3, 5, 6, 7],
         7 => &[1, 2, 3, 4, 5, 6, 7],
         _ => &[0, 1, 2, 3, 4, 5, 6, 7],
+    }
+}
+
+/// Le tour de la table : des points, et la distance parcourue jusqu'à chacun.
+pub struct Rail<'a> {
+    view: &'a View,
+    points: Vec<(f32, Spot)>,
+}
+
+impl Rail<'_> {
+    /// Où l'on est à l'écran après cette part du tour, de 0 à 1.
+    pub fn at(&self, k: f32) -> Pos2 {
+        let all = self.points.last().map_or(0.0, |(far, _)| *far);
+        let to = k.clamp(0.0, 1.0) * all;
+        let next = self.points.partition_point(|(far, _)| *far < to);
+        let next = next.clamp(1, self.points.len() - 1);
+        let ((from, a), (far, b)) = (self.points[next - 1], self.points[next]);
+        let part = (to - from) / (far - from).max(1e-6);
+        let mix = |i: usize| a[i] + (b[i] - a[i]) * part;
+        self.view.at([mix(0), mix(1), mix(2)])
     }
 }
 
@@ -145,6 +203,41 @@ impl View {
     pub fn ground(&self, p: &egui::Painter, texture: &TextureHandle, tint: Color32) {
         let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         p.image(texture.id(), self.image, all, tint);
+    }
+
+    /// Les gradins, des deux côtés.
+    pub fn stands(&self, p: &egui::Painter, texture: &TextureHandle, plan: &Bleachers) {
+        let [x0, y0, x1, y1] = plan.frame;
+        for (a, b, u) in [(x0, x1, 0.0), (1.0 - x1, 1.0 - x0, 1.0)] {
+            let at = |x, y| self.image.min + vec2(x, y) * self.image.size();
+            let uv = Rect::from_min_max(pos2(u, 0.0), pos2(1.0 - u, 1.0));
+            let rect = Rect::from_min_max(at(a, y0), at(b, y1));
+            p.image(texture.id(), rect, uv, Color32::WHITE);
+        }
+    }
+
+    /// Le bourrelet de la table, dont on fait le tour depuis ma place.
+    pub fn rail(&self) -> Rail<'_> {
+        const STEPS: usize = 240;
+        let [a, b, z] = self.room.edge;
+        let (r, long) = (a.min(b) - 0.36, (a - b).abs());
+        let mut points: Vec<(f32, Spot)> = Vec::with_capacity(STEPS + 1);
+        for n in 0..=STEPS {
+            let (sin, cos) = (n as f32 / STEPS as f32 * TAU - PI / 2.0).sin_cos();
+            // Le tour commence et finit au milieu du bord, devant moi.
+            let side = if n % STEPS == 0 { 0.0 } else { cos.signum() };
+            let (dx, dy) = if a > b {
+                (long * side, 0.0)
+            } else {
+                (0.0, long * sin.signum())
+            };
+            let at = [r * cos + dx, r * sin + dy, z + 0.06];
+            let far = points.last().map_or(0.0, |(far, last)| {
+                far + (at[0] - last[0]).hypot(at[1] - last[1])
+            });
+            points.push((far, at));
+        }
+        Rail { view: self, points }
     }
 
     /// La table seule, repeinte devant ceux qui sont assis derrière.
@@ -633,6 +726,33 @@ mod tests {
             let (far, near) = ([0.0, 3.0, FELT], [0.0, -3.0, FELT]);
             assert!(view.at(far).y < view.at(near).y);
             assert!(view.unit(far) < view.unit(near));
+        }
+    }
+
+    #[test]
+    fn onlookers_sit_inside_the_room() {
+        for size in [
+            vec2(1160.0, 740.0),
+            vec2(1900.0, 760.0),
+            vec2(980.0, 780.0),
+            vec2(640.0, 760.0),
+            vec2(380.0, 440.0),
+        ] {
+            let area = Rect::from_min_size(pos2(40.0, 90.0), size);
+            let tall = is_tall(size);
+            let (view, plan) = (View::cover(area, room(tall)), bleachers(tall));
+            let seats: Vec<Spot> = (0..).map_while(|n| plan.seat(n)).collect();
+            assert!(seats.len() >= super::super::stands::BENCH);
+            // Les premiers arrivés se voient toujours en entier.
+            for at in &seats[..4] {
+                let (foot, r) = (view.at(*at), view.unit(*at) * GUEST);
+                let flame = Rect::from_min_max(foot - vec2(r, r * 2.2), foot + vec2(r, 0.0));
+                assert!(area.contains_rect(flame), "{size:?} {at:?}");
+            }
+            assert_eq!(view.at(seats[0]).y, view.at(seats[1]).y);
+        }
+        for name in ["gradins-large.webp", "gradins-haut.webp"] {
+            assert!(picture(name).is_some());
         }
     }
 

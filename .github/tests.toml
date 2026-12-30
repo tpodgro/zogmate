@@ -1,0 +1,6 @@
+# Réglages des tests sur les machines de GitHub (voir ci.yml).
+# Les bibliothèques sont optimisées : lire les images et les sons du jeu va bien
+# plus vite, et le cache évite de les recompiler. Le code de Zogmate, lui, garde
+# les réglages et les vérifications habituels des tests.
+[profile.dev.package."*"]
+opt-level = 2

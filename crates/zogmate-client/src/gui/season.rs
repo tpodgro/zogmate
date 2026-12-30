@@ -197,7 +197,8 @@ impl App {
                 match reward.item {
                     None => paint_coin(ui, &coin, at, 38.0),
                     Some((slot, n)) if usize::from(slot) < zogmate_proto::skin::SLOTS.len() => {
-                        let worn = look::wearing(&self.settings.skin, slot.into(), n);
+                        let worn =
+                            zogmate_proto::skin::put_on(&self.settings.skin, slot.into(), n).0;
                         let face = look::Face {
                             look: Some(&self.settings.look),
                             key,

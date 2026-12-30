@@ -233,7 +233,7 @@ impl App {
             self.alert(alert);
         }
         for (who, message, voice) in pokes {
-            self.receive_poke(None, who, message, voice);
+            self.receive_poke(None, who, message, voice, 0);
         }
         if let Some(reason) = lost {
             let text = tf!(

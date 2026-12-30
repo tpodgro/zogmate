@@ -811,7 +811,7 @@ const PREF_SECTIONS = () => [
 // D'autres mots qui trouvent un réglage, en plus de son nom.
 const PREF_WORDS = Object.fromEntries([
   [tr('Pseudo'), 'nom changer name nickname'],
-  [tr('Couleur de ta flamme'), 'avatar apparence tenue chapeau lunettes barbe yeux outfit hat glasses beard'],
+  [tr('Couleur de ta flamme'), 'avatar apparence tenue chapeau lunettes barbe yeux tatouage maquillage outfit hat glasses beard tattoo makeup'],
   [tr('À propos de moi'), 'texte présentation bio description'],
   [tr('Ma chaîne Twitch'), 'stream direct live'],
   [tr("Mon micro s'ouvre"), 'activation vocale touche appuyer pour parler ptt push to talk voice'],
@@ -838,6 +838,7 @@ const PREF_WORDS = Object.fromEntries([
   [tr('Réduire les animations'), 'calme mouvements performances motion'],
   [tr('Flammes en 3D dans le lobby'), 'carte graphique performances gpu graphics'],
   [tr("Langue de l'interface"), 'français anglais english french'],
+  [tr('Style des sons'), 'sonnerie choisir changer ringtone tone pack'],
   [tr('Activer les sons'), 'jeux bruitages games couper notifications muet mute'],
   [tr("Alertes à l'écran"), 'notifications bulles popup bubbles'],
   [tr('Accepter les pokes'), 'désactiver refuser disable'],
@@ -874,7 +875,15 @@ const NOTICES = [
 ];
 let voicesOpen = false, alertsOpen = false; // les listes dépliées, d'un affichage à l'autre
 const setNotices = (ways) => setPref('notices', { ...S.settings.notices, ...ways });
-async function hearNotice(kind) { await startAudio(); if (noticeWay(kind) === 'voice') await loadVoice(); beep(kind, true); }
+async function hearNotice(kind) { await startAudio(); await (noticeWay(kind) === 'voice' ? loadVoice() : loadSounds(soundSet(kind))); beep(kind, true); }
+// La liste des ensembles de sons. `now` : vide quand il y en a plusieurs.
+function soundPick(label, now, fn) {
+  const pick = el('select'); pick.setAttribute('aria-label', label);
+  for (const [id, name] of now ? SOUND_SETS : [['', tr('Mélangé')], ...SOUND_SETS]) { const o = el('option', '', name); o.value = id; pick.append(o); }
+  pick.value = now;
+  pick.onchange = () => { if (pick.value) fn(pick.value); };
+  return pick;
+}
 // Mon apparence : s'applique aussitôt, et part une fois le choix posé.
 let lookTimer = 0;
 function lookPage(box, nick) {
@@ -904,16 +913,32 @@ function lookPage(box, nick) {
   if (!S.looks) deskNote(box, tr("Ce serveur ne montre pas encore les apparences : il faut qu'il passe à la 0.19."));
 }
 // L'atelier : ma flamme en grand, puis une page par partie, comme dans `look.rs`.
-const WARDROBE_PAGES = [['packs', 'Packs'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['barbe', 'Barbe'], ['parure', 'Parure'], ['outil', 'Outil']];
+const WARDROBE_PAGES = [['packs', 'Packs'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['maquillage', 'Maquillage'], ['tatouage', 'Tatouage'], ['barbe', 'Barbe'], ['parure', 'Parure'], ['outil', 'Outil']];
 const NOTHING = { meches: 'Naturel', matiere: 'Unie' };
 // Une fois les Sparks allumés, seulement ce que j'ai le droit de porter.
 const offered = (slot, item) => !WARDROBE.retires[slot]?.includes(item) && WARDROBE.niveaux[slot][item - 1] <= WARDROBE.niveau_max && mayWear(S.clients.get(S.me)?.identity, slot, item);
-function wearing(skin, slot, item) {
-  const next = SLOTS.map((_, i) => skin[i] || 0).concat(skin.slice(SLOTS.length));
-  next[SLOTS.indexOf(slot)] = item;
-  while (next.length && !next[next.length - 1]) next.pop();
-  return next;
+function placed(skin, at, item) {
+  const next = Array.from({ length: Math.max(skin.length, SLOTS.length, at + 1) }, (_, i) => skin[i] || 0);
+  next[at] = item;
+  return trimmed(next);
 }
+const wearing = (skin, slot, item) => placed(skin, SLOTS.indexOf(slot), item);
+// Les parures et les outils se portent à deux : ce que `skin` en porte, dans l'ordre.
+const DOUBLE = ['parure', 'outil'];
+const wornOf = (skin, slot) => [skin[SLOTS.indexOf(slot)], skin[SECOND[slot]]].filter(Boolean);
+const wearingAll = (skin, slot, items) => placed(wearing(skin, slot, items[0] || 0), SECOND[slot], items[1] || 0);
+const takingOff = (skin, slot, item) => wearingAll(skin, slot, wornOf(skin, slot).filter((n) => n !== item));
+// Met cet objet avec ce qui va avec lui. Un troisième prend la place du dernier.
+function puttingOn(skin, slot, item) {
+  if (!DOUBLE.includes(slot)) return wearing(skin, slot, item);
+  const worn = wornOf(skin, slot);
+  return worn.includes(item) ? skin : wearingAll(skin, slot, [...worn.filter((n) => pairs(slot, n, item)).slice(0, 1), item]);
+}
+// Ce que l'atelier dit de ces deux familles.
+const DOUBLES = {
+  parure: { note: "Tu peux porter deux parures si elles vont à des endroits différents : des ailes et un collier, par exemple. Celles rangées sous « À porter seules », tout en bas, n'en acceptent pas d'autre.", alone: 'À porter seules', only: 'Se porte seule', free: 'Une parure de plus' },
+  outil: { note: "Tu peux tenir deux outils, un dans chaque main. Ceux rangés sous « À porter seuls », tout en bas, prennent les deux mains.", alone: 'À porter seuls', only: 'Se porte seul', free: 'Un outil de plus' },
+};
 // `skin` habillée par un pack : il laisse mes mèches, la couleur de ma barbe, et mes
 // yeux et ma bouche s'il n'en a pas.
 const wearingPack = (skin, pack) => withBeardColor(['yeux', 'bouche', 'meches', 'coupe'].reduce((worn, slot) => {
@@ -930,17 +955,21 @@ function separated(form, choice, skin) {
 }
 // La page ouverte, ce qu'on y cherche, et la rareté à montrer (`null` : toutes).
 let wardrobeAt = 'packs', wardrobeQuery = '', wardrobeRarity = null, chosenAt = -9;
+// Le tatouage se choisit pour le visage ou pour le dos ; ma flamme se retourne alors, de
+// `turnedBy` : 0, de face ; 1, de dos.
+let tattooBack = false, turnedBy = 0;
 // Une flamme vivante, tant que son dessin est à l'écran. `talks` dit si elle parle.
-function livingFlame(key, look, color, skin, talks) {
+// `turn` dit où elle en est de son demi-tour ; `fit` la rapetisse, sans bouger le haut de son cadre.
+function livingFlame(key, look, color, skin, talks, { fit = 1, turn = () => 0 } = {}) {
   const canvas = el('canvas'), form = flameForm(key, look, skin), g = canvas.getContext('2d');
   canvas.setAttribute('aria-hidden', 'true');
   const draw = () => {
     if (!canvas.isConnected) return;
-    const wide = canvas.clientWidth, dots = Math.min(2, devicePixelRatio || 1), calm = still(), t = calm ? 0 : performance.now() / 1000, mood = !calm && talks(t) ? 'talking' : 'calm';
+    const half = turn(), back = half > 0.5, wide = canvas.clientWidth, dots = Math.min(2, devicePixelRatio || 1), calm = still(), t = calm ? 0 : performance.now() / 1000, mood = !calm && talks(t) ? 'talking' : 'calm';
     if (canvas.width !== Math.round(wide * dots)) canvas.width = canvas.height = Math.round(wide * dots);
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.scale(dots, dots);
     // Le même cadre que `flameSvg`, avec de la place autour pour ce qui dépasse.
-    paintFlame(g, wide / 2, wide * 0.84, wide * 0.72, { form, now: { t, life: 1, level: mood === 'talking' ? 0.6 : 0, pose: POSES[mood] }, mood, color, gaze: {} });
+    paintFlame(g, wide / 2, wide * (0.192 + 0.648 * fit), wide * 0.72 * fit, { form, now: { t, life: 1, level: mood === 'talking' ? 0.6 : 0, pose: POSES[mood] }, mood, color, gaze: {}, back, spin: (half - back) * Math.PI });
     if (!calm) requestAnimationFrame(draw);
   };
   requestAnimationFrame(draw);
@@ -974,13 +1003,19 @@ function wardrobePage(g, me, nick, color) {
   };
   const top = el('div', 'atelier'), big = el('div', 'big'), side = el('div', 'side');
   // Elle vit toujours ; elle parle un moment après un choix, ou survolée.
-  big.append(livingFlame(key, choice, color, skin, (t) => t - chosenAt < 3 || big.matches(':hover')));
+  big.append(livingFlame(key, choice, color, skin, (t) => t - chosenAt < 3 || big.matches(':hover'), () => {
+    const to = tattooBack && wardrobeAt === 'tatouage' && !wardrobeQuery ? 1 : 0;
+    turnedBy = still() || Math.abs(to - turnedBy) < 0.02 ? to : turnedBy + (to - turnedBy) * 0.14;
+    return turnedBy;
+  }));
   if (S.wardrobe) {
     side.append(deskButton(tr('Au hasard'), '', () => {
       const one = (n) => 1 + Math.floor(Math.random() * n);
       let dress = [];
       // Trois objets portés en moyenne : au-delà, la flamme disparaît dessous.
-      for (const slot of SLOTS) { const item = one(WARDROBE.niveaux[slot].length); if (offered(slot, item) && Math.random() < 0.375) dress = wearing(dress, slot, item); }
+      for (const slot of SLOTS.filter(Boolean)) { const item = one(WARDROBE.niveaux[slot].length); if (offered(slot, item) && Math.random() < 0.375) dress = wearing(dress, slot, item); }
+      // De temps en temps, un second objet.
+      for (const slot of Object.keys(SECOND)) { const item = one(WARDROBE.niveaux[slot].length), first = dress[SLOTS.indexOf(slot)]; if (first && offered(slot, item) && pairs(slot, first, item) && Math.random() < 0.3) dress = placed(dress, SECOND[slot], item); }
       if (dress[SLOTS.indexOf('barbe')] && Math.random() < 0.5) dress = withBeardColor(dress, WARDROBE.poils[one(WARDROBE.poils.length) - 1][1]);
       choose(joinShape(one(HAIRS.length - 1), one(FACES.length)), dress);
     }));
@@ -1004,7 +1039,7 @@ function wardrobePage(g, me, nick, color) {
   // Un menu, pour ne pas confondre les raretés avec les familles.
   ranks.setAttribute('aria-label', tr('Rareté'));
   // Ici, on ne voit que ce qu'on peut porter : pas de rareté sans objet à montrer.
-  const levels = new Set(SLOTS.filter((slot) => slot !== 'meches' && slot !== 'coupe').flatMap((slot) => WARDROBE.niveaux[slot].filter((_, i) => offered(slot, i + 1))));
+  const levels = new Set(SLOTS.filter((slot) => slot && slot !== 'meches' && slot !== 'coupe').flatMap((slot) => WARDROBE.niveaux[slot].filter((_, i) => offered(slot, i + 1))));
   if (!levels.has(wardrobeRarity)) wardrobeRarity = null;
   ranks.append(new Option(tr('Toutes les raretés'), ''));
   ranks.options[0].style.setProperty('--rare', 'var(--strong)');
@@ -1019,12 +1054,15 @@ function wardrobePage(g, me, nick, color) {
   // Un objet se trouve par son nom, sa famille ou sa rareté.
   const kept = (name, level) => (rarity === null || rarity === level) && allWithin(wanted, searchWords([name, family, WARDROBE.raretes[level]?.[0] || ''].map((text) => text && tr(text)).join(' ')));
   const shelf = (title) => { if (title) stock.append(el('h4', 'shelf', tr(title))); stock.append(list = el('div', 'shapes')); };
-  const tile = (name, on, look, dress, pick, level) => {
+  const tile = (name, on, look, dress, pick, level, back = false) => {
     if (!kept(name, level)) return;
     // Quand on cherche partout, chaque famille a son titre.
     if (wanted.length && !titled) { titled = true; shelf(family); }
     const b = el('button', on ? 'on' : ''), label = el('span', '', tr(name)); b.type = 'button'; b.title = tr(name); b.setAttribute('aria-pressed', on);
-    if (on) b.append(livingFlame(key, look, color, dress, () => b.matches(':hover'))); else b.innerHTML = flameSvg(key, look, color, 'calm', dress);
+    // Une cravate ou un costume dépasse du pied : plus petite, elle laisse voir l'objet au-dessus de son nom.
+    const low = 400 * hangOf(skinOf(dress));
+    if (on || back) b.append(livingFlame(key, look, color, dress, () => b.matches(':hover'), { fit: 1 / (1 + low / 360), turn: () => +back }));
+    else { b.innerHTML = flameSvg(key, look, color, 'calm', dress); b.firstChild.setAttribute('viewBox', `${20 - low / 2} 4 ${360 + low} ${360 + low}`); }
     b.append(label); b.onclick = pick; list.append(b);
     if (level === undefined) return;
     list.classList.add('ranked');
@@ -1032,12 +1070,38 @@ function wardrobePage(g, me, nick, color) {
   };
   const slotPage = (slot) => {
     // Un visage d'avant se défait en éléments séparés dès qu'on en touche un.
-    const part = ['yeux', 'bouche', 'parure'].includes(slot), [base, own] = part ? separated(form, choice, skin) : [choice, skin];
-    const worn = own[SLOTS.indexOf(slot)] || 0, put = (name, item, level) => { const dress = wearing(own, slot, item); tile(name, worn === item, base, dress, () => choose(base, dress), level); };
-    if (slot !== 'yeux' && slot !== 'bouche' && !wanted.length && rarity === null) put(NOTHING[slot] || 'Rien', 0);
+    const part = ['yeux', 'bouche', 'parure'].includes(slot), [base, own] = part ? separated(form, choice, skin) : [choice, skin], open = !wanted.length;
     // Du plus commun au plus rare. Le nombre de mèches n'a pas de rareté.
-    const levels = WARDROBE.niveaux[slot], plain = slot === 'meches';
-    slotNames(slot).map((name, i) => [name, i + 1, levels[i]]).filter(([, n]) => offered(slot, n)).sort((a, b) => a[2] - b[2]).forEach(([name, n, level]) => put(name, n, plain ? undefined : level));
+    const levels = WARDROBE.niveaux[slot], plain = slot === 'meches', items = slotNames(slot).map((name, i) => [name, i + 1, levels[i]]).filter(([, n]) => offered(slot, n)).sort((a, b) => a[2] - b[2]);
+    if (DOUBLE.includes(slot)) {
+      // Un clic met l'objet, un autre l'enlève.
+      const worn = wornOf(own, slot), put = ([name, n, level]) => { const on = worn.includes(n), dress = puttingOn(own, slot, n); tile(name, on, base, dress, () => choose(base, on ? takingOff(own, slot, n) : dress), level); };
+      if (!open) { items.forEach(put); return; }
+      wornRow(slot, worn, (n) => choose(base, takingOff(own, slot, n)));
+      [...WARDROBE.endroits[slot], DOUBLES[slot].alone].forEach((where, i, all) => {
+        const here = items.filter(([name, n, level]) => spotOf(slot, n) === (i + 1) % all.length && kept(name, level));
+        if (here.length) { shelf(where); here.forEach(put); }
+      });
+      return;
+    }
+    // Des ailes et des outils cacheraient les tatouages du dos.
+    const bare = (dress) => DOUBLE.reduce((d, s) => wearingAll(d, s, []), dress);
+    const at = slot === 'tatouage' && tattooBack && open ? SECOND.tatouage : SLOTS.indexOf(slot), back = at === SECOND.tatouage;
+    const put = (name, item, level) => { const dress = placed(own, at, item), shown = back ? bare(dress) : dress; tile(name, (own[at] || 0) === item, base, shown, () => choose(base, dress), level, back); };
+    if (slot !== 'yeux' && slot !== 'bouche' && open && rarity === null) put(NOTHING[slot] || 'Rien', 0);
+    items.forEach(([name, n, level]) => put(name, n, plain ? undefined : level));
+  };
+  // Les deux places d'une famille qui se porte à deux : ce qui y est, et ce qui reste libre.
+  const wornRow = (slot, worn, remove) => {
+    const said = DOUBLES[slot], row = el('div', 'atelier-worn');
+    deskNote(stock, tr(said.note));
+    for (const n of worn) {
+      const name = tr(slotNames(slot)[n - 1]), b = el('button', '', name); b.type = 'button'; b.title = tr('Enlever') + ' ' + name; b.setAttribute('aria-label', b.title);
+      b.append(icon('close', 16)); b.onclick = () => remove(n); row.append(b);
+    }
+    const alone = worn.length === 1 && !spotOf(slot, worn[0]);
+    if (worn.length < 2) row.append(el('span', '', tr(alone ? said.only : said.free)));
+    stock.append(row);
   };
   const page = (id) => {
     const open = !wanted.length;
@@ -1057,7 +1121,16 @@ function wardrobePage(g, me, nick, color) {
     } else {
       if (open && id === 'barbe') beardColors(stock, skin, (dress) => choose(choice, dress));
       if (open && id === 'matiere') deskNote(stock, tr("Une matière remplace la couleur de ta flamme : la changer n'a plus d'effet sur elle. Cette couleur reste celle de ton pseudo et de la bannière de ton profil."));
-      if (open) shelf();
+      if (open && id === 'tatouage') {
+        deskNote(stock, tr("Tu peux porter deux tatouages, un sur le visage et un dans le dos. Choisis d'abord l'endroit."));
+        const sides = el('div', 'segments'); sides.setAttribute('role', 'radiogroup'); sides.setAttribute('aria-label', tr('Endroit du tatouage'));
+        for (const [back, name] of [[false, 'Visage'], [true, 'Dos']]) {
+          const b = el('button', tattooBack === back ? 'on' : '', tr(name)); b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', tattooBack === back);
+          b.onclick = () => { tattooBack = back; fill(); }; sides.append(b);
+        }
+        stock.append(sides);
+      }
+      if (open && !DOUBLE.includes(id)) shelf();
       slotPage(id);
     }
   };
@@ -1070,6 +1143,7 @@ function wardrobePage(g, me, nick, color) {
     for (const b of tabs.children) { const on = !wanted.length && b.dataset.page === wardrobeAt; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     stock.replaceChildren();
     for (const [id, name] of pages) if (wanted.length || id === wardrobeAt) { family = name; titled = false; page(id); }
+    if (S.protocol < 48 && skin.length > OLD_PLACES) deskNote(stock, tr("Ce serveur est trop ancien : les autres n'y voient pas tes seconds objets."));
     if (!stock.querySelector('.shapes > button')) deskNote(stock, tr('Aucun objet trouvé. Essaie un autre mot ou une autre rareté.'));
   }
   fill();
@@ -1214,9 +1288,17 @@ const PREF_PAGES = {
     const kinds = NOTICES.flatMap(([, list]) => list.map(([kind]) => kind)).filter((kind) => !SOUND_ONLY.includes(kind)), on = kinds.filter((kind) => noticeWay(kind) !== 'off');
     const common = on.length && on.every((kind) => noticeWay(kind) === noticeWay(on[0])) ? noticeWay(on[0]) : '';
     if (s.sounds) deskPick(g, tr('Tout annoncer par'), tr('Celles que tu as coupées le restent'), [['voice', tr('Voix')], ['sound', tr('Son')]], common, (way) => { setNotices(Object.fromEntries(kinds.map((kind) => [kind, on.includes(kind) ? way : 'off']))); drawDesk(true); });
+    if (s.sounds) {
+      const sets = new Set(NOTICES.flatMap(([, list]) => list.map(([kind]) => soundSet(kind))));
+      deskRow(g, tr('Style des sons'), tr('Puis change ceux que tu veux, un par un, dans les listes plus bas'), soundPick(tr('Style des sons'), sets.size === 1 ? [...sets][0] : '', async (id) => {
+        setPref('soundSet', id); setPref('soundChoices', {}); drawDesk(true);
+        // Un son entendu souvent, pour se faire une idée.
+        await startAudio(); await loadSounds(id); playSound('join');
+      }));
+    }
     deskToggle(deskGroup(box), tr("Alertes à l'écran"), tr("Une bulle dans un coin de la page, ou au-dessus de la flamme dans le lobby. Un clic mène à ce qu'elle annonce"), s.alerts !== false, (on) => setPref('alerts', on), { redraw: true });
     deskRow(deskGroup(box), tr("Ne garder que l'important"), tr('Remet les sons et les alertes conseillés'), deskButton(tr('Remettre'), '', () => {
-      setPref('notices', {}); setPref('alertChoices', {}); setPref('soundPresence', true);
+      setPref('notices', {}); setPref('soundSet', ''); setPref('soundChoices', {}); setPref('alertChoices', {}); setPref('soundPresence', true);
       if (common === 'voice') setNotices(Object.fromEntries(kinds.filter((kind) => noticeWay(kind) !== 'off').map((kind) => [kind, 'voice'])));
       drawDesk(true);
     }));
@@ -1259,6 +1341,8 @@ const PREF_PAGES = {
         const play = el('button', 'ghost sq'); play.type = 'button'; play.title = tr('Écouter'); play.setAttribute('aria-label', `${tr('Écouter')} : ${name}`);
         setIcon(play, 'play', 18); play.onclick = () => hearNotice(kind);
         row.classList.add('notice'); row.prepend(play);
+        // Lequel, quand c'est un son.
+        if (noticeWay(kind) === 'sound') row.lastChild.before(soundPick(`${tr('Style des sons')} : ${name}`, soundSet(kind), (id) => { setPref('soundChoices', { ...S.settings.soundChoices, [kind]: id }); hearNotice(kind); drawDesk(true); }));
       }
     }
     const q = deskGroup(box, tr('Rester silencieux'));

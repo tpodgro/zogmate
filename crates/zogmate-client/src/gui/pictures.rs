@@ -21,6 +21,8 @@ const MAX_SIDE: u32 = 1280;
 const MAX_LARGE: u32 = 4096;
 /// Côté le plus long d'une image animée.
 const MAX_ANIMATED: u32 = 640;
+/// Le même quand il faut économiser la mémoire.
+const SMALL_SIDE: u32 = 800;
 /// Une image qu'on ne voit plus depuis ce temps est oubliée.
 const KEEP: Duration = Duration::from_secs(12);
 /// Une animation qu'on ne voit plus s'arrête plus vite.
@@ -142,7 +144,11 @@ impl Picture {
         Self {
             source,
             animated,
-            max: if animated { MAX_ANIMATED } else { MAX_SIDE },
+            max: match animated {
+                true => MAX_ANIMATED,
+                false if zogmate_client::saver::memory() => SMALL_SIDE,
+                false => MAX_SIDE,
+            },
             size,
             reduced: false,
             shown: RefCell::default(),

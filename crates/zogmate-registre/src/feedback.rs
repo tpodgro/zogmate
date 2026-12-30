@@ -2,7 +2,9 @@
 //! l'administrateur en fait. Le journal du registre les garde (voir `ledger`),
 //! ce module dit seulement où en est chacun.
 
-use crate::rules::{DAY, Status, Topic};
+use crate::rules::{DAY, PICTURE_MAX, PICTURES_KEPT, Status, Topic};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -11,6 +13,17 @@ const MINE: usize = 10;
 const SHOWN: usize = 200;
 /// Longueur de l'extrait rendu à son auteur : l'état voyage chaque minute.
 const EXCERPT: usize = 120;
+
+/// Une capture, telle qu'elle voyage : du JPEG, en base64.
+pub fn pack(jpeg: &[u8]) -> String {
+    STANDARD.encode(jpeg)
+}
+
+/// La capture reçue. Rien si ce n'est pas un JPEG, ou s'il est trop lourd.
+pub fn unpack(picture: &str) -> Option<Vec<u8>> {
+    let jpeg = STANDARD.decode(picture).ok()?;
+    (jpeg.len() <= PICTURE_MAX && jpeg.starts_with(&[0xFF, 0xD8, 0xFF])).then_some(jpeg)
+}
 
 /// Un feedback, tel que l'administrateur le voit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -23,6 +36,8 @@ pub struct Sheet {
     pub text: String,
     pub version: String,
     pub status: Status,
+    /// Une capture est jointe, et encore gardée.
+    pub picture: bool,
     /// Sparks versés jusqu'ici.
     pub paid: u32,
     /// Chaque versement et sa date.
@@ -74,11 +89,28 @@ impl Board {
             text: text.to_string(),
             version: version.to_string(),
             status: Status::New,
+            picture: false,
             paid: 0,
             gains: vec![],
             changed: at,
         };
         self.all.insert(n, sheet);
+    }
+
+    /// Le feedback `n` a une capture. Au-delà de `PICTURES_KEPT`, la plus ancienne
+    /// n'est plus gardée.
+    pub fn illustrate(&mut self, n: u32) {
+        if let Some(sheet) = self.all.get_mut(&n) {
+            sheet.picture = true;
+        }
+        let mut with = self.all.values_mut().rev().filter(|s| s.picture);
+        if let Some(old) = with.nth(PICTURES_KEPT) {
+            old.picture = false;
+        }
+    }
+
+    pub fn has_picture(&self, n: u32) -> bool {
+        self.get(n).is_some_and(|s| s.picture)
     }
 
     pub fn judge(&mut self, at: u64, n: u32, status: Status, amount: u32) {
@@ -104,8 +136,10 @@ impl Board {
         self.all.values().filter(move |s| s.id == id)
     }
 
-    pub fn has(&self, id: &str, text: &str) -> bool {
-        self.of(id).any(|s| s.text == text)
+    /// Ce feedback est déjà là, avec sa capture s'il en a une.
+    pub fn has(&self, id: &str, text: &str, picture: bool) -> bool {
+        self.of(id)
+            .any(|s| s.text == text && (s.picture || !picture))
     }
 
     pub fn sent_on(&self, id: &str, day: u64) -> usize {

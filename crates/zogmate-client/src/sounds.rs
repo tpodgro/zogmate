@@ -1,10 +1,14 @@
-//! Sons de notification, synthétisés au lancement (aucun fichier audio à
-//! embarquer) et mélangés à la sortie voix.
+//! Sons de notification, à choisir parmi plusieurs ensembles
+//! (`zogmate_server::chimes`) et mélangés à la sortie voix. Seuls ceux qu'on a
+//! choisis restent en mémoire.
 
+use crate::announcer::decode;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-use zogmate_proto::SAMPLE_RATE;
+use zogmate_proto::{SAMPLE_RATE, pokes};
+use zogmate_server::chimes::{self, Set};
 
 /// Comment une notification se fait entendre.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,205 +178,6 @@ impl Sound {
         Sound::Error,
     ];
 
-    /// Chaque son a sa matière en plus de sa mélodie : on le reconnaît même
-    /// d'une oreille distraite. `beep` du client web (`app.js`) joue les mêmes.
-    fn layers(self) -> &'static [Layer] {
-        use Timbre::*;
-        match self {
-            // Trois cloches qui montent et restent : « c'est ouvert ».
-            Sound::Connected => &[
-                Layer(Soft, 261.63, 261.63, 0, 620, 0.55),
-                Layer(Bell, 523.25, 523.25, 0, 420, 0.7),
-                Layer(Bell, 783.99, 783.99, 120, 420, 0.7),
-                Layer(Bell, 1046.5, 1046.5, 240, 560, 0.8),
-            ],
-            // Les cloches de l'arrivée, à l'envers, qui finissent dans le grave.
-            Sound::Disconnected => &[
-                Layer(Bell, 783.99, 783.99, 0, 300, 0.75),
-                Layer(Bell, 523.25, 523.25, 130, 320, 0.75),
-                Layer(Bell, 349.23, 349.23, 260, 520, 0.8),
-                Layer(Soft, 174.61, 130.81, 260, 560, 0.8),
-            ],
-            // On toque puis ça s'éclaire.
-            Sound::Join => &[
-                Layer(Wood, 392.0, 392.0, 0, 90, 1.0),
-                Layer(Wood, 659.25, 659.25, 110, 190, 1.0),
-            ],
-            // Une porte qui se referme : du souffle vers le grave, puis un choc sourd.
-            Sound::Leave => &[
-                Layer(Air, 1500.0, 320.0, 0, 240, 0.8),
-                Layer(Soft, 170.0, 95.0, 190, 210, 1.3),
-            ],
-            // Un déplacement : le souffle seul, vers l'aigu.
-            Sound::Moved => &[
-                Layer(Air, 500.0, 3800.0, 0, 230, 1.0),
-                Layer(Wood, 880.0, 880.0, 200, 90, 0.6),
-            ],
-            // Une goutte d'eau.
-            Sound::Message => &[
-                Layer(Drop, 520.0, 1250.0, 0, 90, 1.0),
-                Layer(Drop, 780.0, 1750.0, 95, 90, 0.7),
-            ],
-            // Une goutte grave, puis un mot tout bas.
-            Sound::Private => &[
-                Layer(Drop, 300.0, 700.0, 0, 110, 1.0),
-                Layer(Soft, 587.33, 587.33, 130, 110, 0.8),
-                Layer(Soft, 880.0, 880.0, 250, 260, 0.8),
-            ],
-            // La goutte, puis une cloche claire : un message, mais pour moi.
-            Sound::Mention => &[
-                Layer(Drop, 520.0, 1250.0, 0, 90, 0.9),
-                Layer(Bell, 1174.7, 1174.7, 110, 130, 0.7),
-                Layer(Bell, 1760.0, 1760.0, 230, 380, 0.8),
-            ],
-            // Un interrupteur : un cran grave pour couper, deux crans aigus pour rouvrir.
-            Sound::Mute => &[Layer(Wood, 233.08, 185.0, 0, 130, 1.3)],
-            Sound::Unmute => &[
-                Layer(Wood, 932.33, 932.33, 0, 50, 1.2),
-                Layer(Wood, 1244.5, 1244.5, 65, 90, 1.2),
-            ],
-            // Le monde s'éloigne, ou revient.
-            Sound::Deafen => &[Layer(Soft, 620.0, 130.0, 0, 330, 1.1)],
-            Sound::Undeafen => &[Layer(Soft, 130.0, 620.0, 0, 330, 1.1)],
-            // Un écran qui s'allume : un accord tenu, bourdonnant.
-            Sound::ShareStart => &[
-                Layer(Buzz, 220.0, 220.0, 0, 380, 0.55),
-                Layer(Buzz, 329.63, 329.63, 60, 340, 0.5),
-                Layer(Buzz, 440.0, 440.0, 120, 420, 0.5),
-            ],
-            // Un souffle qui s'ouvre sur une antenne.
-            Sound::Live => &[
-                Layer(Air, 700.0, 3000.0, 0, 200, 0.9),
-                Layer(Buzz, 659.25, 659.25, 180, 110, 0.6),
-                Layer(Buzz, 987.77, 987.77, 300, 380, 0.6),
-            ],
-            // Le même écran qui s'éteint.
-            Sound::ShareStop => &[
-                Layer(Buzz, 440.0, 440.0, 0, 120, 0.5),
-                Layer(Buzz, 329.63, 329.63, 110, 120, 0.5),
-                Layer(Buzz, 220.0, 110.0, 220, 300, 0.7),
-            ],
-            // Une question : deux cloches, la seconde plus haute et tenue.
-            Sound::Request => &[
-                Layer(Bell, 987.77, 987.77, 0, 200, 0.7),
-                Layer(Bell, 1480.0, 1480.0, 200, 460, 0.7),
-            ],
-            // La réponse : trois pas, puis une cloche.
-            Sound::Accepted => &[
-                Layer(Wood, 523.25, 523.25, 0, 90, 0.9),
-                Layer(Wood, 659.25, 659.25, 80, 90, 0.9),
-                Layer(Wood, 783.99, 783.99, 160, 90, 0.9),
-                Layer(Bell, 1046.5, 1046.5, 240, 420, 0.8),
-            ],
-            // Le papier qu'on déchire, puis ça scintille en montant.
-            Sound::Gift => &[
-                Layer(Paper, 1800.0, 3600.0, 0, 240, 1.0),
-                Layer(Bell, 1568.0, 1568.0, 220, 160, 0.6),
-                Layer(Bell, 2093.0, 2093.0, 320, 160, 0.6),
-                Layer(Bell, 2637.0, 2637.0, 420, 440, 0.7),
-            ],
-            // Un appareil qui perd son courant.
-            Sound::Lost => &[
-                Layer(Buzz, 392.0, 98.0, 0, 520, 0.8),
-                Layer(Soft, 196.0, 65.0, 120, 560, 0.9),
-            ],
-            // Il le retrouve.
-            Sound::Back => &[
-                Layer(Buzz, 98.0, 196.0, 0, 140, 0.8),
-                Layer(Bell, 659.25, 659.25, 130, 160, 0.8),
-                Layer(Bell, 987.77, 987.77, 260, 420, 0.8),
-            ],
-            // Une porte qui claque.
-            Sound::Kicked => &[
-                Layer(Air, 300.0, 1400.0, 0, 130, 0.9),
-                Layer(Wood, 130.0, 90.0, 120, 160, 1.6),
-                Layer(Buzz, 98.0, 73.4, 130, 420, 0.8),
-            ],
-            // Le cran du micro, tenu par quelqu'un d'autre.
-            Sound::MicBlocked => &[
-                Layer(Wood, 233.08, 185.0, 0, 110, 1.3),
-                Layer(Buzz, 185.0, 185.0, 110, 260, 0.7),
-            ],
-            Sound::MicFreed => &[
-                Layer(Buzz, 185.0, 370.0, 0, 160, 0.6),
-                Layer(Wood, 1244.5, 1244.5, 160, 110, 1.2),
-            ],
-            // La tonalité d'une ligne raccrochée.
-            Sound::CallEnd => &[
-                Layer(Soft, 480.0, 480.0, 0, 130, 0.9),
-                Layer(Soft, 480.0, 480.0, 220, 130, 0.9),
-                Layer(Soft, 480.0, 480.0, 440, 130, 0.9),
-            ],
-            // Un bout de sonnerie qui retombe.
-            Sound::Missed => &[
-                Layer(Bell, 880.0, 880.0, 0, 200, 0.65),
-                Layer(Bell, 698.46, 698.46, 0, 200, 0.65),
-                Layer(Bell, 587.33, 587.33, 240, 200, 0.7),
-                Layer(Bell, 440.0, 440.0, 460, 440, 0.8),
-            ],
-            // « Psst » : un souffle bref, puis une note. Court, car la voix l'attend.
-            Sound::Whisper => &[
-                Layer(Air, 4200.0, 2400.0, 0, 110, 1.2),
-                Layer(Bell, 1396.9, 1396.9, 80, 140, 0.8),
-            ],
-            // Le « psst » qui se cogne : le souffle retombe, puis deux notes sourdes.
-            Sound::WhisperFailed => &[
-                Layer(Air, 3600.0, 700.0, 0, 150, 1.2),
-                Layer(Soft, 311.13, 293.66, 140, 110, 1.1),
-                Layer(Soft, 220.0, 196.0, 270, 230, 1.2),
-            ],
-            // Trois coups francs à la porte, puis un appel : on ne peut pas le rater.
-            Sound::Poke => &[
-                Layer(Wood, 311.13, 280.0, 0, 90, 1.5),
-                Layer(Wood, 311.13, 280.0, 120, 90, 1.5),
-                Layer(Wood, 311.13, 280.0, 240, 90, 1.5),
-                Layer(Buzz, 740.0, 1108.7, 380, 240, 0.8),
-            ],
-            // La sonnerie d'un téléphone : deux fréquences proches qui battent.
-            Sound::Ring => &[
-                Layer(Bell, 880.0, 880.0, 0, 330, 0.65),
-                Layer(Bell, 698.46, 698.46, 0, 330, 0.65),
-                Layer(Bell, 880.0, 880.0, 380, 420, 0.65),
-                Layer(Bell, 698.46, 698.46, 380, 420, 0.65),
-            ],
-            // Des dés qu'on jette, puis une cloche.
-            Sound::GameNew => &[
-                Layer(Wood, 587.33, 523.25, 0, 60, 1.0),
-                Layer(Wood, 440.0, 392.0, 80, 60, 1.0),
-                Layer(Wood, 698.46, 659.25, 150, 60, 1.0),
-                Layer(Bell, 880.0, 880.0, 240, 380, 0.7),
-            ],
-            // Un jeton posé deux fois sur la table.
-            Sound::GameTurn => &[
-                Layer(Wood, 1568.0, 1568.0, 0, 70, 1.1),
-                Layer(Wood, 1046.5, 1046.5, 120, 160, 1.2),
-            ],
-            // Un trait de crayon, puis deux gouttes.
-            Sound::GameDraw => &[
-                Layer(Air, 2600.0, 1400.0, 0, 180, 0.9),
-                Layer(Air, 1400.0, 2600.0, 180, 180, 0.9),
-                Layer(Drop, 700.0, 1400.0, 360, 140, 1.0),
-            ],
-            // Une goutte qui bondit.
-            Sound::GameFound => &[
-                Layer(Drop, 330.0, 990.0, 0, 110, 1.0),
-                Layer(Soft, 1318.5, 1318.5, 110, 240, 0.8),
-            ],
-            // Une petite fanfare.
-            Sound::GameOver => &[
-                Layer(Buzz, 392.0, 392.0, 0, 110, 0.6),
-                Layer(Buzz, 392.0, 392.0, 130, 80, 0.6),
-                Layer(Buzz, 523.25, 523.25, 230, 160, 0.6),
-                Layer(Buzz, 659.25, 659.25, 400, 420, 0.6),
-            ],
-            // Deux grognements graves.
-            Sound::Error => &[
-                Layer(Buzz, 155.56, 155.56, 0, 120, 0.9),
-                Layer(Buzz, 116.54, 116.54, 150, 220, 0.9),
-            ],
-        }
-    }
-
     /// Nombre de places que donne [`Sound::phrase`].
     pub const PLACES: usize = 39;
 
@@ -460,11 +265,6 @@ impl Sound {
             Sound::Error => "error",
         }
     }
-
-    /// Calcule les échantillons (mono, 48 kHz).
-    pub fn render(self) -> Arc<[f32]> {
-        compose(self.layers()).into()
-    }
 }
 
 /// Ce qu'entend celui qui appelle pendant que ça sonne chez l'autre : la
@@ -474,8 +274,7 @@ pub fn ringback() -> Arc<[f32]> {
     compose(&[Layer(Timbre::Soft, 440.0, 440.0, 0, 1100, 0.7)]).into()
 }
 
-/// Mélange des matières : les notifications, et les bruitages des jeux
-/// (`styles.rs`). `renderSound` fait de même dans le client web.
+/// Mélange des matières : les bruitages des jeux (`styles.rs`), et la tonalité. `renderSound` fait de même dans le client web.
 pub(crate) fn compose(layers: &[Layer]) -> Vec<f32> {
     let rate = SAMPLE_RATE as f32;
     let total_ms = layers.iter().map(|l| l.3 + l.4).max().unwrap_or(0) + 60;
@@ -593,66 +392,189 @@ impl Timbre {
 #[derive(Debug, Clone, Copy, Deserialize)]
 pub(crate) struct Layer(pub Timbre, pub f32, pub f32, pub u32, pub u32, pub f32);
 
-/// Bibliothèque des sons, calculée une seule fois.
-pub struct SoundBank {
-    sounds: Vec<(Sound, Arc<[f32]>)>,
+/// Le début et la durée de chaque son (`Sound::key`), par ensemble.
+type Places = HashMap<String, HashMap<String, [f32; 2]>>;
+
+fn places() -> &'static Places {
+    static PLACES: OnceLock<Places> = OnceLock::new();
+    PLACES.get_or_init(|| serde_json::from_str(chimes::PLACES).expect("place des sons"))
 }
 
-impl Default for SoundBank {
-    fn default() -> Self {
-        Self {
-            sounds: Sound::ALL.iter().map(|s| (*s, s.render())).collect(),
-        }
-    }
+/// Les sons voulus d'un ensemble (mono, 48 kHz), avec leurs noms dans `sons.json`.
+/// Quelques centièmes de seconde.
+fn read<T>(set: &Set, wanted: impl Iterator<Item = (T, String)>) -> Vec<(T, Arc<[f32]>)> {
+    let (Some(places), Some(tape)) = (places().get(set.id), decode(set.recording)) else {
+        tracing::warn!("sons illisibles : {}", set.id);
+        return Vec::new();
+    };
+    wanted
+        .filter_map(|(sound, key)| Some((sound, cut(&tape, *places.get(&key)?)?)))
+        .collect()
 }
+
+/// Le décodage peut décaler un son de quelques millièmes : on le prend un peu
+/// large, puis on retire le silence devant, qui le ferait attendre.
+fn cut(tape: &[f32], [at, long]: [f32; 2]) -> Option<Arc<[f32]>> {
+    let place = |secs: f32| ((secs * SAMPLE_RATE as f32) as usize).min(tape.len());
+    let part = &tape[place(at - 0.04)..place(at + long + 0.04)];
+    let from = part.iter().position(|v| v.abs() > 0.001)?;
+    Some(part[from..].into())
+}
+
+/// Les bruits des animations de poke, par numéro : toutes sauf la première.
+fn read_animations() -> HashMap<u8, Arc<[f32]>> {
+    let styles = (1..).zip(&pokes::STYLES[1..]);
+    let wanted = styles.map(|(n, _): (u8, _)| (n, n.to_string()));
+    read(&chimes::ANIMATIONS, wanted).into_iter().collect()
+}
+
+/// Les sons choisis, chacun avec son ensemble. Vide tant que [`SoundBank::choose`]
+/// n'a rien préparé.
+#[derive(Default)]
+pub struct SoundBank {
+    chosen: Mutex<HashMap<Sound, Kept>>,
+    animations: OnceLock<HashMap<u8, Arc<[f32]>>>,
+}
+
+/// Un son gardé : l'ensemble d'où il vient, et ses échantillons.
+type Kept = (&'static str, Arc<[f32]>);
 
 impl SoundBank {
+    /// Prépare chaque son dans l'ensemble que donne `set`. Lire un ensemble prend
+    /// du temps : c'est fait ici, sans retenir ceux qui jouent, et jamais au moment
+    /// de jouer, qui peut être celui de la voix.
+    pub fn choose(&self, set: impl Fn(Sound) -> &'static Set) {
+        self.animations.get_or_init(read_animations);
+        let Ok(shelf) = self.chosen.lock() else {
+            return;
+        };
+        let ready = |s: &Sound| shelf.get(s).is_some_and(|(id, _)| *id == set(*s).id);
+        let missing: Vec<_> = Sound::ALL.into_iter().filter(|s| !ready(s)).collect();
+        drop(shelf);
+        for from in &chimes::SETS {
+            let wanted: Vec<_> = missing
+                .iter()
+                .copied()
+                .filter(|s| set(*s).id == from.id)
+                .collect();
+            if wanted.is_empty() {
+                continue;
+            }
+            let named = wanted.iter().map(|s| (*s, s.key().to_string()));
+            let mut found: HashMap<_, _> = read(from, named).into_iter().collect();
+            let Ok(mut shelf) = self.chosen.lock() else {
+                return;
+            };
+            // Un son illisible devient muet : on ne le relit pas à chaque image.
+            shelf.extend(wanted.into_iter().map(|s| {
+                let data = found.remove(&s).unwrap_or_default();
+                (s, (from.id, data))
+            }));
+        }
+    }
+
     pub fn get(&self, sound: Sound) -> Arc<[f32]> {
-        self.sounds
-            .iter()
-            .find(|(s, _)| *s == sound)
-            .map(|(_, d)| d.clone())
-            .unwrap_or_else(|| Arc::from(Vec::new()))
+        let shelf = self.chosen.lock().ok();
+        shelf
+            .and_then(|s| Some(s.get(&sound)?.1.clone()))
+            .unwrap_or_default()
+    }
+
+    /// Le son d'un poke : celui de son animation si elle en a un, sinon le son choisi.
+    pub fn poke(&self, style: u8) -> Arc<[f32]> {
+        let own = self.animations.get().and_then(|all| all.get(&style));
+        own.cloned().unwrap_or_else(|| self.get(Sound::Poke))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zogmate_server::chimes::SETS;
 
+    /// Chaque ensemble a tous les sons, entiers, ni trop faibles ni saturés, et
+    /// qui partent tout de suite.
     #[test]
-    fn sounds_are_short_and_never_clip() {
-        for s in Sound::ALL {
-            let data = s.render();
-            let secs = data.len() as f32 / SAMPLE_RATE as f32;
-            assert!((0.1..1.0).contains(&secs), "{s:?} dure {secs} s");
-            let peak = data.iter().fold(0f32, |m, v| m.max(v.abs()));
-            assert!(peak > 0.03 && peak < 0.35, "{s:?} crête {peak}");
-            // Pas de clic à la fin : le son s'éteint.
-            assert!(data[data.len() - 1].abs() < 0.01, "{s:?}");
-        }
-    }
-
-    /// Deux sons ne doivent pas se confondre : on compare leur contenu en
-    /// fréquences, tranche par tranche.
-    #[test]
-    fn sounds_do_not_look_alike() {
-        let prints: Vec<_> = Sound::ALL
-            .iter()
-            .map(|s| (*s, print(&s.render())))
-            .collect();
-        for (i, (a, x)) in prints.iter().enumerate() {
-            for (b, y) in &prints[i + 1..] {
-                let dot: f32 = x.iter().zip(y).map(|(p, q)| p * q).sum();
-                assert!(dot < 0.8, "{a:?} et {b:?} se ressemblent ({dot:.2})");
+    fn every_set_has_every_sound() {
+        for set in &SETS {
+            let all = read(set, Sound::ALL.map(|s| (s, s.key().into())).into_iter());
+            assert_eq!(all.len(), Sound::ALL.len(), "{}", set.id);
+            for (s, data) in all {
+                let secs = data.len() as f32 / SAMPLE_RATE as f32;
+                // La sonnerie recommence toutes les 2,6 s. La voix attend un
+                // chuchotement 0,22 s (`WHISPER_HOLD`), et sa fin peut déborder.
+                let most = match s {
+                    Sound::Ring => 2.4,
+                    Sound::Whisper => 0.35,
+                    _ => 1.7,
+                };
+                assert!((0.08..most).contains(&secs), "{} {s:?} {secs} s", set.id);
+                let peak = data.iter().fold(0f32, |m, v| m.max(v.abs()));
+                assert!((0.05..0.45).contains(&peak), "{} {s:?} {peak}", set.id);
+                // Pas de clic à la fin : le son s'éteint.
+                assert!(data[data.len() - 1].abs() < 0.01, "{} {s:?}", set.id);
+                // Rien du voisin : le silence qui les sépare n'y est pas entier.
+                let quiet = data.iter().rev().take_while(|v| v.abs() < 0.0005);
+                assert!(quiet.count() < SAMPLE_RATE as usize / 8, "{s:?}");
             }
         }
     }
 
-    /// Énergie de 24 bandes (de 100 Hz à 6 kHz) sur 8 tranches de 100 ms.
+    /// Chaque animation de poke a son bruit, qui ne dure pas plus qu'elle ou presque.
+    /// La première, et un numéro inconnu, prennent le son choisi.
+    #[test]
+    fn every_poke_animation_has_its_sound() {
+        let bank = SoundBank::default();
+        bank.choose(|_| chimes::chosen(""));
+        let own = bank.get(Sound::Poke);
+        assert!(!own.is_empty());
+        assert_eq!((bank.poke(0), bank.poke(200)), (own.clone(), own.clone()));
+        for (n, (name, _, ms)) in (1..).zip(&pokes::STYLES[1..]) {
+            let data = bank.poke(n);
+            assert_ne!(data, own, "{name}");
+            let late = data.len() as f32 / SAMPLE_RATE as f32 - f32::from(*ms) / 1000.0;
+            assert!(late.abs() < 0.4, "{name} {late} s");
+            let peak = data.iter().fold(0f32, |m, v| m.max(v.abs()));
+            assert!((0.05..0.45).contains(&peak), "{name} {peak}");
+        }
+    }
+
+    /// Un son choisi remplace le sien, et laisse les autres.
+    #[test]
+    fn each_sound_comes_from_its_set() {
+        let bank = SoundBank::default();
+        assert!(bank.get(Sound::Join).is_empty());
+        bank.choose(|_| chimes::chosen(""));
+        let (join, leave) = (bank.get(Sound::Join), bank.get(Sound::Leave));
+        let arcade = |s| chimes::chosen(if s == Sound::Join { "arcade" } else { "" });
+        bank.choose(arcade);
+        assert_ne!(bank.get(Sound::Join), join);
+        assert!(Arc::ptr_eq(&bank.get(Sound::Leave), &leave));
+        bank.choose(|_| chimes::chosen(""));
+        assert_eq!(bank.get(Sound::Join), join);
+    }
+
+    /// Dans l'ensemble de départ, deux sons ne doivent pas se confondre : on
+    /// compare leur contenu en fréquences, tranche par tranche.
+    #[test]
+    fn sounds_do_not_look_alike() {
+        let all = read(
+            &SETS[0],
+            Sound::ALL.map(|s| (s, s.key().into())).into_iter(),
+        );
+        let prints: Vec<_> = all.iter().map(|(s, data)| (*s, print(data))).collect();
+        for (i, (a, x)) in prints.iter().enumerate() {
+            for (b, y) in &prints[i + 1..] {
+                let dot: f32 = x.iter().zip(y).map(|(p, q)| p * q).sum();
+                assert!(dot < 0.9, "{a:?} et {b:?} se ressemblent ({dot:.2})");
+            }
+        }
+    }
+
+    /// Énergie de 24 bandes (de 100 Hz à 6 kHz) sur 12 tranches de 100 ms.
     fn print(data: &[f32]) -> Vec<f32> {
         let mut out = Vec::new();
-        for slice in 0..8 {
+        for slice in 0..12 {
             let from = (slice * 4800).min(data.len());
             let part = &data[from..(from + 4800).min(data.len())];
             for band in 0..24 {

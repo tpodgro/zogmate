@@ -212,17 +212,19 @@ impl App {
         }
         if let Some(i) = self.stage.interrupted.take_if(|i| i.channel == here) {
             let reach = self.reach_here(i.sharing.reach);
-            self.cmd(Command::StartShare(ShareOptions {
-                source: i.sharing.source,
-                audio: i.sharing.sound,
-                all_sound: i.sharing.all_sound,
-                max_height: self.settings.share_height,
-                stretch: self.settings.share_stretched,
-                fps: self.settings.share_fps,
-                quality: 70,
-                camera: i.sharing.camera,
-                reach,
-            }));
+            self.cmd(Command::StartShare(self.settings.saver.share(
+                ShareOptions {
+                    source: i.sharing.source,
+                    audio: i.sharing.sound,
+                    all_sound: i.sharing.all_sound,
+                    max_height: self.settings.share_height,
+                    stretch: self.settings.share_stretched,
+                    fps: self.settings.share_fps,
+                    quality: 70,
+                    camera: i.sharing.camera,
+                    reach,
+                },
+            )));
             self.stage.sharing = Some(i.sharing);
             self.toast(tr("Ton partage d'écran a repris."), false);
         }

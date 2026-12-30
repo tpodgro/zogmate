@@ -10,10 +10,12 @@ const G = {
   tool: 'brush', ink: 1, width: 12,
   // Le reste d'une table de poker (recaves, cashgame), et l'historique des mains.
   felt: null, hands: [], history: false,
+  // Mon coup de poker choisi d'avance, et s'il faut confirmer que je me couche.
+  pre: null, confirm: false,
   // La pause et son vote, leur arrivée, et l'état d'avant tant que la table n'a pas suivi.
   recess: null, recessAt: 0, recessOld: null,
   // Les spectateurs assis, dans l'ordre d'arrivée.
-  stands: [],
+  stands: [], bench: [],
   // Cette table est celle d'un autre canal, que je regarde sans y être ; et celle que j'ai demandé à voir.
   far: false, asked: null,
 };
@@ -189,7 +191,7 @@ function onSaid(v) {
 function alertGame(kind, text) { if (!G.shown && !G.far) alertOf(kind, '', text, { go: openGames }); }
 const hostName = (t) => (t.seats.find((s) => s.identity === t.host) || { name: '' }).name;
 function onTable(table, felt = null) {
-  let before = G.table;
+  let before = G.table, chosen = null;
   const feltBefore = G.felt, wasFar = G.far;
   G.far = !!table && table.channel !== myChannel();
   G.felt = felt;
@@ -198,11 +200,11 @@ function onTable(table, felt = null) {
   if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
   // La table d'un autre canal : rien ne continue de l'une à l'autre.
   if (table && before && before.channel !== table.channel) { before = null; G.shown = false; }
-  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.recess = G.recessOld = null; G.stands = []; G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
+  if (!table) { dropAlerts((d) => d.alert.startsWith('game')); G.recess = G.recessOld = null; G.stands = []; G.bench = []; G.pre = null; G.confirm = false; G.shown = false; G.words = G.length = null; G.nodes = null; renderGame(); return; }
   const seated = table.me !== null, now = stageOf(table), then = before ? stageOf(before) : '';
   const game = GAME_NAMES[kindOf(table)];
   let news = null;
-  if (!before || before.id !== table.id) { G.said = []; sheet.clear(); forgetNight(); forgetVillage(); G.nodes = null; G.raise = { key: '', to: 0 }; G.hands = []; }
+  if (!before || before.id !== table.id) { G.said = []; sheet.clear(); forgetNight(); forgetVillage(); G.nodes = null; G.raise = { key: '', to: 0 }; G.hands = []; G.pre = null; G.confirm = false; }
   if (!before) {
     const asked = G.asked === table.channel; G.asked = null;
     G.shown = seated || asked;
@@ -222,6 +224,14 @@ function onTable(table, felt = null) {
     const p = table.stage.Poker, old = then === 'Poker' ? before.stage.Poker.turn : null;
     noteHand(then === 'Poker' ? before.stage.Poker : null, p);
     if (p.turn !== null && p.turn === table.me && old !== p.turn) { call = 'gameturn'; news = ['gameturn', tr`${game} : à toi de jouer`]; }
+    const me = table.me !== null && p.hands[table.me] ? table.me : null;
+    if (me === null || p.turn !== me) { G.confirm = false; if (G.pre && (me === null || !preStands(G.pre, p, me))) G.pre = null; }
+    else if (G.pre && !paused()) {
+      const does = settlePre(G.pre, p, me); G.pre = null;
+      if (does === 'Confirm') { G.confirm = true; news = ['gameturn', tr('Poker : parole est gratuite, te coucher quand même ?')]; }
+      // Rien à me demander : ça ne sonne pas.
+      else if (does) { chosen = does; call = ''; news = null; }
+    }
   } else if (now === 'Refuge') {
     const v = table.stage.Refuge;
     call = refugeNews(table.stage.Refuge, then === 'Refuge' ? before.stage.Refuge : null, table.me);
@@ -233,7 +243,8 @@ function onTable(table, felt = null) {
     if (call === 'gameturn' && seated) news = ['gameturn', v.phase === 'Roles' ? wolvesState(v) : tr`${game} : à toi de jouer`];
     if (call === 'gameover') news = ['gameover', tr`Partie terminée : ${game}`];
   } else if (now === 'Over' && (then === 'Draw' || then === 'Poker')) { call = 'gameover'; news = ['gameover', tr`Partie terminée : ${game}`]; }
-  const cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt) : [];
+  const cues = before && before.id === table.id ? heardBetween(before, feltBefore, table, felt).filter((c) => !chosen || c !== 'a_toi') : [];
+  if (chosen) act({ Play: chosen });
   if (call && (!G.far || G.shown)) gameCall(call, cues.length > 0);
   gameEffect(...cues);
   // Mon tour est passé, ou la partie a commencé : on ne l'annonce plus.
@@ -350,8 +361,10 @@ function renderStrip() {
     tool('join', tr('Entrer dans le canal'), () => joinGameChannel());
     tool('close', tr('Arrêter de regarder'), unwatchGame);
   } else if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(tr('Fermer la partie pour tout le monde ?'), 'Close'));
-  if (kind === 'Poker') { tool('info', tr('Règles de la partie'), pokerRules); tool('recent', tr('Historique des mains'), () => { G.history = !G.history; renderHands(); }); }
-  tool(gameVolume() > 0 ? 'volume' : 'volumeOff', tr('Son du jeu'), (e) => openMenu(e, (m) => m.node(gameVolumeRow())));
+  // À l'étroit, le son rejoint les options : le nom du jeu garde sa place.
+  const tight = kind === 'Poker' && strip.clientWidth < 600;
+  if (kind === 'Poker') { tool('info', tr('Règles de la partie'), pokerRules); tool('recent', tr('Historique des mains'), () => { G.history = !G.history; renderHands(); }); tool('tune', tr('Options du poker'), (e) => openMenu(e, (m) => { if (tight) m.node(gameVolumeRow()); m.node(nudgeMenu()); })); }
+  if (!tight) tool(gameVolume() > 0 ? 'volume' : 'volumeOff', tr('Son du jeu'), (e) => openMenu(e, (m) => m.node(gameVolumeRow())));
   tool('minimize', tr('Revoir le lobby, la partie continue'), hideGame);
   tickGame();
 }
@@ -412,7 +425,7 @@ function tickTimer() {
   const name = timerSound(t, before, secs);
   if (name && (stageOf(t) === 'Poker' || (G.shown && !document.hidden))) playEffects(kindOf(t), [name]);
 }
-setInterval(() => { tickTimer(); if (!document.hidden) tickGame(); }, 200);
+setInterval(() => { tickTimer(); nudgeTick(); if (!document.hidden) tickGame(); }, 200);
 
 // --- La pause -------------------------------------------------------------------------------------
 // Comme dans l'application (`gui/recess.rs`) : le gérant décide, un autre joueur propose et on vote.
@@ -548,7 +561,16 @@ function gameFace(i, size, asleep = false) {
 // --- Les spectateurs ---------------------------------------------------------------------------
 // Comme dans l'application (`gui/stands.rs`) : ceux qui regardent sans jouer s'assoient dans une
 // tribune à part, dans la salle d'attente puis dans une bande sous le jeu (protocole 44, et 47 d'un autre canal).
-function onStands(all) { G.stands = all; renderStands(); }
+// Au poker, ils sont aussi dans la salle, sur des gradins : chacun y garde sa place, `G.bench`.
+const BENCH = 12;
+function onStands(all) { G.stands = all; settleBench(G.bench, all); renderStands(); }
+// Qui était assis ne bouge pas ; les autres prennent la première place libre, et ceux du
+// fond en trop avancent dès qu'il y en a une.
+function settleBench(bench, all) {
+  bench.length = Math.min(bench.length, BENCH);
+  bench.forEach((id, i) => { if (!all.includes(id)) bench[i] = null; });
+  for (const id of all) if (!bench.includes(id)) { const free = bench.indexOf(null); if (free < 0) bench.push(id); else bench[free] = id; }
+}
 const onlookers = () => G.stands.map((id) => S.clients.get(id)).filter(Boolean);
 const knowsStands = () => S.protocol >= (G.far ? 47 : 44);
 const maySit = () => knowsStands() && G.table.me === null && !G.stands.includes(S.me);
@@ -562,10 +584,10 @@ function standButton() {
 function renderStands() {
   const n = G.nodes;
   if (!G.table || !G.shown || !n) return;
-  const all = onlookers(), waiting = stageOf(G.table) === 'Waiting', shown = all.length > 0 || maySit();
+  // Toujours là, même vide : le jeu et la page gardent leur taille quand quelqu'un s'assoit ou se lève.
+  const all = onlookers(), waiting = stageOf(G.table) === 'Waiting', old = n.stands, nobody = () => el('b', 'nobody', tr("Personne n'est assis"));
   const focused = n.stands && n.stands.contains(document.activeElement);
-  if (n.stands) { n.stands.remove(); n.stands = null; }
-  if (!shown || (waiting && !n.standsAt)) return;
+  if (!knowsStands() || (waiting && !n.standsAt)) { if (old) { old.remove(); n.stands = null; } return; }
   const box = el('section', waiting ? 'game-stands' : 'game-band');
   const face = (u, size) => { const a = avatar(u.nickname, size, u.identity, u); a.title = u.nickname; return a; };
   const count = tr`Spectateurs (${all.length})`;
@@ -575,13 +597,17 @@ function renderStands() {
     if (mayRise()) head.append(standButton());
     for (const u of all) { const one = el('div', 'stand'); one.append(face(u, 42), el('b', 'clip', u.nickname)); bench.append(one); }
     if (maySit()) { const b = standButton(), label = b.textContent; b.className = 'stand free'; b.textContent = ''; b.append(icon('add', 20), el('b', 'clip', label)); bench.append(b); }
-    box.append(head, bench); n.standsAt.append(box);
+    if (!all.length && !maySit()) bench.append(nobody());
+    box.append(head, bench); if (old && old.parentNode === n.standsAt) old.replaceWith(box); else { if (old) old.remove(); n.standsAt.append(box); }
   } else {
     const row = el('div', 'band-faces');
     for (const u of all) row.append(face(u, 30));
-    box.append(icon('eye', 20), el('b', '', all.length ? count : tr("Personne n'est assis")), row);
+    box.append(icon('eye', 20), all.length ? el('b', '', count) : nobody(), row);
     if (maySit() || mayRise()) box.append(standButton());
-    $('game').append(box);
+    // À la place de l'ancienne, d'un coup, sans revenir au début de la file.
+    const past = old && old.querySelector('.band-faces'), at = past ? past.scrollLeft : 0;
+    if (old && old.parentNode === $('game')) old.replaceWith(box); else { if (old) old.remove(); $('game').append(box); }
+    row.scrollLeft = at;
   }
   n.stands = box;
   if (focused) { const b = box.querySelector('button'); if (b) b.focus(); }
@@ -703,7 +729,7 @@ function gameSetup(t, kind) {
     pills(tr('Partie'), tr`Les blindes montent toutes les ${s.level} minutes`, 'level', [[2, tr('Courte')], [4, tr('Normale')], [8, tr('Longue')]]);
     if (G.felt && !t.seats.some((x) => x.paid)) {
       const n = G.felt.house.rebuy;
-      pills(tr('Recave'), n ? tr`Éliminé, on peut remettre sa mise pendant les ${n * s.level} premières minutes environ` : tr('Éliminé, on ne revient pas.'), '', [[0, tr('Non')], ...[2, 4, 6].map((v) => [v, tr`${v} niveaux`])], n, (rebuy) => act({ House: { ...G.felt.house, rebuy } }));
+      pills(tr('Recave'), n ? tr`On peut remettre sa mise, ou rejoindre la partie, pendant les ${n * s.level} premières minutes environ` : tr('Éliminé, on ne revient pas.'), '', [[0, tr('Non')], ...[2, 4, 6].map((v) => [v, tr`${v} niveaux`])], n, (rebuy) => act({ House: { ...G.felt.house, rebuy } }));
     }
   }
   return box;

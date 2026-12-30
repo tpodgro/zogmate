@@ -18,6 +18,8 @@ mod audience;
 mod ban;
 #[path = "gui/blaze.rs"]
 mod blaze;
+#[path = "gui/blazing.rs"]
+mod blazing;
 #[path = "gui/bubbles.rs"]
 mod bubbles;
 #[path = "gui/calibrate.rs"]
@@ -66,6 +68,8 @@ mod flame;
 mod follow;
 #[path = "gui/form.rs"]
 mod form;
+#[path = "gui/fuse.rs"]
+mod fuse;
 #[path = "gui/games.rs"]
 mod games;
 #[path = "gui/gifs.rs"]
@@ -106,6 +110,8 @@ mod motion;
 mod moves;
 #[path = "gui/murmur.rs"]
 mod murmur;
+#[path = "gui/nudge.rs"]
+mod nudge;
 #[path = "gui/overlay.rs"]
 mod overlay;
 #[path = "gui/pace.rs"]
@@ -128,6 +134,8 @@ mod poker;
 mod portrait;
 #[path = "gui/prefs.rs"]
 mod prefs;
+#[path = "gui/premove.rs"]
+mod premove;
 #[path = "gui/profile.rs"]
 mod profile;
 #[path = "gui/ptt.rs"]
@@ -148,6 +156,8 @@ mod report;
 mod resume;
 #[path = "gui/rules.rs"]
 mod rules;
+#[path = "gui/sea.rs"]
+mod sea;
 #[path = "gui/season.rs"]
 mod season;
 #[path = "gui/seniority.rs"]
@@ -401,6 +411,8 @@ struct ServerView {
     /// Les mêmes telles qu'elles ont été envoyées, et ce que chacun a débloqué
     /// d'après son reçu (voir `sparks.rs`).
     sent_skins: HashMap<String, Vec<u8>>,
+    /// Un poke reçu, dont l'animation arrive juste après (`Poked`).
+    poke_due: Option<(ClientId, String, String, u8)>,
     proofs: HashMap<String, (String, zogmate_registre::signed::Unlocked)>,
     has_skins: bool,
     places: Option<HashMap<ChannelId, u8>>,
@@ -967,6 +979,7 @@ impl App {
             o.input_options.max_click_dist = 10.0;
         });
         let settings = Settings::load();
+        settings.saver.apply();
         i18n::set(&settings.language);
         theme::apply(ctx, &settings.theme);
         let mut settings = settings;
@@ -1672,6 +1685,7 @@ impl App {
                 shapes: HashMap::new(),
                 skins: HashMap::new(),
                 sent_skins: HashMap::new(),
+                poke_due: None,
                 proofs: HashMap::new(),
                 has_skins: protocol >= 25,
                 places: None,
@@ -1791,7 +1805,7 @@ impl App {
         let mut answer: Option<ClientId> = None;
         let mut server_settings: Option<ServerSettings> = None;
         let mut new_icon: Option<Option<FileInfo>> = None;
-        let mut poke: Option<(ClientId, String, String, u8)> = None;
+        let mut poke = None;
         // Canal lu d'un double clic : y être suffit, l'onglet se referme.
         let mut close_reading = false;
         let mut renamed: Option<String> = None;
@@ -2419,10 +2433,13 @@ impl App {
                 if let Some(c) = v.clients.get(&from)
                     && !controls.blocked(from).0
                 {
-                    poke = Some((from, c.nickname.clone(), message, voice));
+                    let due = (from, c.nickname.clone(), message, voice);
                     // Un serveur plus ancien n'envoie pas `Poked`.
                     if v.protocol < 32 {
                         self.lobby.poke(v.me, 0);
+                        poke = Some((due, 0));
+                    } else {
+                        v.poke_due = Some(due);
                     }
                 }
             }
@@ -2431,8 +2448,12 @@ impl App {
                 from,
                 style,
             } => {
+                let shown = v.poke_style(from, style);
                 if client != v.me || !controls.blocked(from).0 {
-                    self.lobby.poke(client, v.poke_style(from, style));
+                    self.lobby.poke(client, shown);
+                }
+                if client == v.me {
+                    poke = v.poke_due.take().map(|due| (due, shown));
                 }
             }
             ServerMsg::FriendRequest { from, rendezvous } => {
@@ -2525,8 +2546,8 @@ impl App {
         if let Some(icon) = new_icon {
             self.set_server_icon(icon);
         }
-        if let Some((who, name, message, voice)) = poke {
-            self.receive_poke(Some(who), name, message, voice);
+        if let Some(((who, name, message, voice), style)) = poke {
+            self.receive_poke(Some(who), name, message, voice, style);
         }
         if let Some((t, e, go)) = toast {
             self.toast(t, e);
@@ -2553,7 +2574,7 @@ impl App {
                 self.ensure_image(f);
             }
         }
-        if self.settings.auto_download_images {
+        if self.settings.shows_images() {
             for f in new_files {
                 if f.is_image() && f.size <= AUTO_IMAGE_MAX {
                     self.ensure_image(&f);
@@ -2911,10 +2932,15 @@ impl eframe::App for App {
         let _drawing = alive::Drawing::start();
         pace::begin(ctx);
         self.tray_tick(ctx);
+        // Un autre compte vient d'être installé : il reste une image avant la
+        // fermeture, et ce que sait l'ancien compte abîmerait ses réglages.
+        if self.account.adopted {
+            return;
+        }
         if self.update_at_start(ctx) {
             return;
         }
-        motion::set_calm(ctx, self.settings.calm);
+        motion::set_calm(ctx, self.settings.still());
         tools::tidy(ctx);
         self.offer_calibration();
         // Le calibrage passe avant un lien d'invitation : on arrive bien réglé.
@@ -2971,7 +2997,11 @@ impl eframe::App for App {
                 .filter_map(|f| f.path.clone())
                 .collect()
         });
-        if !dropped.is_empty() && self.view.is_some() && self.page == Page::Server {
+        if self.takes_picture() {
+            if let Some(path) = dropped.into_iter().next() {
+                self.drop_picture(path);
+            }
+        } else if !dropped.is_empty() && self.view.is_some() && self.page == Page::Server {
             self.send_files(dropped);
         }
 
@@ -2992,6 +3022,7 @@ impl eframe::App for App {
         self.calls_tick(ctx);
         self.extras_tick(ctx);
         self.timer_tick(ctx);
+        self.nudge_tick(ctx);
         if self.page == Page::Server && self.view.is_none() {
             self.page = Page::Home;
         }
@@ -5406,6 +5437,10 @@ impl App {
         }
         let p = pal();
         let (title, sub) = match &self.view {
+            _ if self.takes_picture() => (
+                tr("Dépose pour joindre la capture").to_string(),
+                tr("Une image, pour accompagner ton feedback").to_string(),
+            ),
             Some(v) if !v.may_at(v.tab, rights::UPLOAD) => (
                 tr("Envoi de fichiers désactivé").to_string(),
                 tr("Ton rôle ne permet pas d'envoyer de fichier ici").to_string(),

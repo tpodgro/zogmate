@@ -19,12 +19,13 @@ use zogmate_registre::rules::{DAY, Status, Tier};
 const COOKIE: &str = "__Host-zogmate-admin";
 const MAX_NOTE: usize = 120;
 const MAX_USES: u32 = 10_000;
-/// Lignes du journal gardées, et lignes montrées.
+/// Lignes du journal gardées, et connexions montrées dans Sécurité.
 const KEPT: usize = 2_000;
 const SHOWN: usize = 100;
 
 /// Rien ne vient d'ailleurs, rien ne part ailleurs, aucun script dans la page.
-const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
+/// `data:` : les captures des feedbacks, reçues avec la session.
+const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; \
      font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; \
      base-uri 'none'";
 
@@ -98,8 +99,21 @@ const PAGES: [(&str, &str, &[u8]); 13] = [
 
 /// Ce que la page appelle chaque famille de tenue, dans l'ordre de `skin::SLOTS`.
 const FAMILIES: [&str; skin::SLOTS.len()] = [
-    "Yeux", "Bouche", "Lunettes", "Chapeau", "Parure", "Outil", "Mèches", "Matière", "Barbe",
+    "Yeux",
+    "Bouche",
+    "Lunettes",
+    "Chapeau",
+    "Parure",
+    "Outil",
+    "Mèches",
+    "Matière",
+    "Barbe",
     "Coupe",
+    "",
+    "",
+    "",
+    "Tatouage",
+    "Maquillage",
 ];
 
 /// Tous les objets, avec les noms de l'application : `[[famille, numéro], nom,
@@ -125,6 +139,40 @@ static GOODS: LazyLock<String> = LazyLock::new(|| {
 struct Line {
     at: u64,
     what: String,
+}
+
+/// Ce qu'une ligne du journal raconte, lu dans son début : le journal d'avant
+/// l'historique se trie donc aussi. Une note, toujours à la fin, n'y change rien.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    /// Connexions et sessions : elles restent dans Sécurité.
+    Access,
+    Sparks,
+    Items,
+    Codes,
+    Feedback,
+    Limits,
+}
+
+impl Line {
+    fn kind(&self) -> Kind {
+        let what = self.what.as_str();
+        if let Some((_, done)) = what.strip_prefix('#').and_then(|w| w.split_once(" : ")) {
+            return match done {
+                _ if done.starts_with(['+', '-']) => Kind::Sparks,
+                _ if done.starts_with("envoi ") || done.starts_with("choisit ") => Kind::Limits,
+                _ if done.starts_with("palier ") => Kind::Codes,
+                _ => Kind::Items,
+            };
+        }
+        match what.split(' ').next() {
+            Some("Code") => Kind::Codes,
+            Some("Feedback") => Kind::Feedback,
+            Some("Limites") => Kind::Limits,
+            _ => Kind::Access,
+        }
+    }
 }
 
 struct Journal {
@@ -309,7 +357,8 @@ fn change(order: &Admin) -> Option<String> {
         | Admin::Redeemers(_)
         | Admin::Find(_)
         | Admin::Limits
-        | Admin::Feedbacks(_) => return None,
+        | Admin::Feedbacks(_)
+        | Admin::Picture(_) => return None,
     })
 }
 
@@ -452,7 +501,9 @@ impl Panel {
             }
             "/api/securite" => {
                 let inner = self.lock();
-                let lines: Vec<_> = inner.journal.lines.iter().rev().take(SHOWN).collect();
+                let lines = inner.journal.lines.iter().rev();
+                let lines = lines.filter(|l| l.kind() == Kind::Access);
+                let lines: Vec<_> = lines.take(SHOWN).collect();
                 let guard = &inner.guard;
                 let answer = json!({
                     "sessions": guard.sessions(now),
@@ -461,6 +512,15 @@ impl Panel {
                     "journal": lines,
                 });
                 (200, answer)
+            }
+            "/api/historique" => {
+                let inner = self.lock();
+                let lines = inner.journal.lines.iter().rev();
+                let lines = lines.map(|l| (l, l.kind()));
+                let lines = lines.filter(|(_, kind)| *kind != Kind::Access);
+                let lines =
+                    lines.map(|(l, kind)| json!({ "at": l.at, "what": l.what, "kind": kind }));
+                (200, lines.collect())
             }
             "/api/services" => (200, self.services().await),
             "/api/registre" => {
@@ -534,5 +594,89 @@ impl Panel {
             all.push(json!({ "name": name, "port": port, "up": matches!(up, Ok(Ok(_))) }));
         }
         json!(all)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_change_has_its_kind() {
+        let id = || "ab12".to_string();
+        let note = || "Limites : Pack donné".to_string();
+        let (uses, until, item) = (1, None, (0, 28));
+        for (order, kind) in [
+            (
+                Admin::Make {
+                    tier: Tier::Vip,
+                    uses,
+                    until,
+                    note: note(),
+                },
+                Kind::Codes,
+            ),
+            (
+                Admin::MakeGift {
+                    amount: 5,
+                    uses,
+                    until,
+                    note: note(),
+                },
+                Kind::Codes,
+            ),
+            (Admin::Revoke(id()), Kind::Codes),
+            (Admin::ClearTier(id()), Kind::Codes),
+            (
+                Admin::Adjust {
+                    id: id(),
+                    change: 50,
+                    note: note(),
+                },
+                Kind::Sparks,
+            ),
+            (
+                Admin::Adjust {
+                    id: id(),
+                    change: -50,
+                    note: note(),
+                },
+                Kind::Sparks,
+            ),
+            (Admin::Give { id: id(), item }, Kind::Items),
+            (Admin::Take { id: id(), item }, Kind::Items),
+            (Admin::GivePack { id: id(), pack: 3 }, Kind::Items),
+            (
+                Admin::SetLimits(zogmate_registre::rules::SendLimits {
+                    send: 1,
+                    receive: 2,
+                }),
+                Kind::Limits,
+            ),
+            (
+                Admin::SetSendLimit {
+                    id: id(),
+                    limit: Some(5),
+                },
+                Kind::Limits,
+            ),
+            (
+                Admin::SetSendLimit {
+                    id: id(),
+                    limit: None,
+                },
+                Kind::Limits,
+            ),
+            (
+                Admin::Judge {
+                    n: 1,
+                    status: Status::Done,
+                },
+                Kind::Feedback,
+            ),
+        ] {
+            let what = change(&order).unwrap();
+            assert_eq!(Line { at: 0, what }.kind(), kind, "{order:?}");
+        }
     }
 }

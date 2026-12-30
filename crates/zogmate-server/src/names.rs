@@ -19,6 +19,7 @@ use mainline::{Dht, MutableItem, SigningKey, async_dht::AsyncDht};
 use ring::aead;
 use sha2::{Digest, Sha256};
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -382,12 +383,45 @@ impl Directory {
         self.put(first).await
     }
 
+    /// Remplace un dépôt par du vide, tous ses morceaux compris : l'annuaire ne
+    /// sait pas effacer. `now` date ce vide, sauf si le dépôt est plus récent.
+    pub async fn clear_blob(&self, secret: &str, now: u64) -> Result<()> {
+        self.ready().await?;
+        let (stamp, count) = match self.get_chunk(secret, 0, true).await {
+            Some((data, ..)) if data.is_empty() => return Ok(()),
+            Some((_, stamp, count)) => (now.max(stamp + 1), count),
+            None => (now, 1),
+        };
+        // Le premier morceau d'abord : sans lui, le reste ne se lit plus.
+        self.put_blob(secret, b"", stamp).await?;
+        let rest = (1..count).map(|index| async move {
+            let (signer, key) = Self::blob_key(secret, index);
+            let value = seal(&key, b"")?;
+            self.put(MutableItem::new(signer, &value, stamp as i64, None))
+                .await
+        });
+        stream::iter(rest)
+            .buffer_unordered(BLOB_PARALLEL)
+            .try_collect::<Vec<()>>()
+            .await?;
+        Ok(())
+    }
+
     /// Relit un morceau : son contenu, la date et la taille de son dépôt.
-    async fn get_chunk(&self, secret: &str, index: usize) -> Option<(Vec<u8>, u64, usize)> {
+    /// `again` : si rien ne vient, chercher une deuxième fois.
+    async fn get_chunk(
+        &self,
+        secret: &str,
+        index: usize,
+        again: bool,
+    ) -> Option<(Vec<u8>, u64, usize)> {
         let (signer, key) = Self::blob_key(secret, index);
         let public = signer.verifying_key().to_bytes();
         let find = || self.dht.get_mutable_most_recent(&public, None);
-        let item = twice(find).await?;
+        let item = match again {
+            true => twice(find).await?,
+            false => find().await?,
+        };
         let plain = open(&key, item.value()).filter(|p| p.len() >= 10)?;
         let stamp = u64::from_le_bytes(plain[..8].try_into().ok()?);
         let (count, at) = (plain[8] as usize, plain[9] as usize);
@@ -398,11 +432,21 @@ impl Directory {
     /// Relit des données déposées par [`Directory::put_blob`] et leur date.
     /// `None` : rien sous ce secret (ou dépôt incomplet).
     pub async fn get_blob(&self, secret: &str) -> Result<Option<(Vec<u8>, u64)>> {
+        self.read_blob(secret, true).await
+    }
+
+    /// La même chose sans insister : pour ce qu'on relève régulièrement, et qui
+    /// est presque toujours vide.
+    pub async fn glance_blob(&self, secret: &str) -> Result<Option<(Vec<u8>, u64)>> {
+        self.read_blob(secret, false).await
+    }
+
+    async fn read_blob(&self, secret: &str, again: bool) -> Result<Option<(Vec<u8>, u64)>> {
         self.ready().await?;
-        let Some((mut data, stamp, count)) = self.get_chunk(secret, 0).await else {
+        let Some((mut data, stamp, count)) = self.get_chunk(secret, 0, again).await else {
             return Ok(None);
         };
-        let mut rest = stream::iter((1..count).map(|index| self.get_chunk(secret, index)))
+        let mut rest = stream::iter((1..count).map(|index| self.get_chunk(secret, index, true)))
             .buffered(BLOB_PARALLEL);
         while let Some(chunk) = rest.next().await {
             match chunk {
@@ -446,6 +490,24 @@ fn stretch(password: &str, salt: &[u8]) -> [u8; 32] {
         &mut key,
     );
     key
+}
+
+/// Octets par seconde que l'annuaire peut envoyer : un huitième de l'envoi d'une
+/// petite connexion ADSL, et un peu moins quand il faut l'économiser.
+const PACE: u32 = 16_000;
+const SPARING_PACE: u32 = 12_000;
+
+static SPARING: AtomicBool = AtomicBool::new(false);
+
+/// Ménager la connexion : l'annuaire et les appels directs se font discrets.
+pub fn spare(on: bool) {
+    if SPARING.swap(on, Ordering::Relaxed) != on {
+        mainline::set_pace(if on { SPARING_PACE } else { PACE });
+    }
+}
+
+pub fn sparing() -> bool {
+    SPARING.load(Ordering::Relaxed)
 }
 
 /// Annuaire partagé par tout le programme (un seul nœud, démarré au besoin).
@@ -603,10 +665,11 @@ mod tests {
             .replace("0.0.0.0", "127.0.0.1")
             .parse()
             .unwrap();
-        // Devant l'annuaire, un relais qui perd tout pendant la première recherche.
+        // Devant l'annuaire, un relais qui perd la première demande. Il s'ouvre bien
+        // avant la deuxième recherche : il en reste deux si la machine est chargée.
         let relay = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let door = relay.local_addr().unwrap().to_string();
-        let opens = std::time::Instant::now() + Duration::from_millis(2300);
+        let opens = std::time::Instant::now() + Duration::from_millis(1200);
         std::thread::spawn(move || {
             let (mut buf, mut guest) = ([0; 2048], None);
             loop {

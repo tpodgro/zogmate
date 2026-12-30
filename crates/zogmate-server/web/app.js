@@ -451,42 +451,14 @@ const toMessage = (tab, id) => ({ tab, message: id, go: () => (id ? goTo(id) : s
 
 let exit = null; // là où tout le son sort
 let audio = null; // AudioContext, créé au premier clic (exigence des navigateurs)
-// Mêmes sons que l'application (`sounds.rs`) : chaque évènement a sa matière en
-// plus de sa mélodie. [matière, fréquence de départ, d'arrivée, début, durée, force]
-const SOUNDS = {
-  connect: [['soft', 261.63, 261.63, 0, 620, 0.55], ['bell', 523.25, 523.25, 0, 420, 0.7], ['bell', 783.99, 783.99, 120, 420, 0.7], ['bell', 1046.5, 1046.5, 240, 560, 0.8]],
-  disconnect: [['bell', 783.99, 783.99, 0, 300, 0.75], ['bell', 523.25, 523.25, 130, 320, 0.75], ['bell', 349.23, 349.23, 260, 520, 0.8], ['soft', 174.61, 130.81, 260, 560, 0.8]],
-  join: [['wood', 392, 392, 0, 90, 1], ['wood', 659.25, 659.25, 110, 190, 1]],
-  leave: [['air', 1500, 320, 0, 240, 0.8], ['soft', 170, 95, 190, 210, 1.3]],
-  moved: [['air', 500, 3800, 0, 230, 1], ['wood', 880, 880, 200, 90, 0.6]],
-  message: [['drop', 520, 1250, 0, 90, 1], ['drop', 780, 1750, 95, 90, 0.7]],
-  private: [['drop', 300, 700, 0, 110, 1], ['soft', 587.33, 587.33, 130, 110, 0.8], ['soft', 880, 880, 250, 260, 0.8]],
-  mention: [['drop', 520, 1250, 0, 90, 0.9], ['bell', 1174.7, 1174.7, 110, 130, 0.7], ['bell', 1760, 1760, 230, 380, 0.8]],
-  mute: [['wood', 233.08, 185, 0, 130, 1.3]],
-  unmute: [['wood', 932.33, 932.33, 0, 50, 1.2], ['wood', 1244.5, 1244.5, 65, 90, 1.2]],
-  deafen: [['soft', 620, 130, 0, 330, 1.1]],
-  undeafen: [['soft', 130, 620, 0, 330, 1.1]],
-  share: [['buzz', 220, 220, 0, 380, 0.55], ['buzz', 329.63, 329.63, 60, 340, 0.5], ['buzz', 440, 440, 120, 420, 0.5]],
-  live: [['air', 700, 3000, 0, 200, 0.9], ['buzz', 659.25, 659.25, 180, 110, 0.6], ['buzz', 987.77, 987.77, 300, 380, 0.6]],
-  shareend: [['buzz', 440, 440, 0, 120, 0.5], ['buzz', 329.63, 329.63, 110, 120, 0.5], ['buzz', 220, 110, 220, 300, 0.7]],
-  request: [['bell', 987.77, 987.77, 0, 200, 0.7], ['bell', 1480, 1480, 200, 460, 0.7]],
-  accepted: [['wood', 523.25, 523.25, 0, 90, 0.9], ['wood', 659.25, 659.25, 80, 90, 0.9], ['wood', 783.99, 783.99, 160, 90, 0.9], ['bell', 1046.5, 1046.5, 240, 420, 0.8]],
-  lost: [['buzz', 392, 98, 0, 520, 0.8], ['soft', 196, 65, 120, 560, 0.9]],
-  back: [['buzz', 98, 196, 0, 140, 0.8], ['bell', 659.25, 659.25, 130, 160, 0.8], ['bell', 987.77, 987.77, 260, 420, 0.8]],
-  kicked: [['air', 300, 1400, 0, 130, 0.9], ['wood', 130, 90, 120, 160, 1.6], ['buzz', 98, 73.4, 130, 420, 0.8]],
-  micblocked: [['wood', 233.08, 185, 0, 110, 1.3], ['buzz', 185, 185, 110, 260, 0.7]],
-  micfreed: [['buzz', 185, 370, 0, 160, 0.6], ['wood', 1244.5, 1244.5, 160, 110, 1.2]],
-  gamenew: [['wood', 587.33, 523.25, 0, 60, 1], ['wood', 440, 392, 80, 60, 1], ['wood', 698.46, 659.25, 150, 60, 1], ['bell', 880, 880, 240, 380, 0.7]],
-  gameturn: [['wood', 1568, 1568, 0, 70, 1.1], ['wood', 1046.5, 1046.5, 120, 160, 1.2]],
-  gamedraw: [['air', 2600, 1400, 0, 180, 0.9], ['air', 1400, 2600, 180, 180, 0.9], ['drop', 700, 1400, 360, 140, 1]],
-  gamefound: [['drop', 330, 990, 0, 110, 1], ['soft', 1318.5, 1318.5, 110, 240, 0.8]],
-  gameover: [['buzz', 392, 392, 0, 110, 0.6], ['buzz', 392, 392, 130, 80, 0.6], ['buzz', 523.25, 523.25, 230, 160, 0.6], ['buzz', 659.25, 659.25, 400, 420, 0.6]],
-  error: [['buzz', 155.56, 155.56, 0, 120, 0.9], ['buzz', 116.54, 116.54, 150, 220, 0.9]],
-  whisper: [['air', 4200, 2400, 0, 110, 1.2], ['bell', 1396.9, 1396.9, 80, 140, 0.8]],
-  whisperfailed: [['air', 3600, 700, 0, 150, 1.2], ['soft', 311.13, 293.66, 140, 110, 1.1], ['soft', 220, 196, 270, 230, 1.2]],
-  poke: [['wood', 311.13, 280, 0, 90, 1.5], ['wood', 311.13, 280, 120, 90, 1.5], ['wood', 311.13, 280, 240, 90, 1.5], ['buzz', 740, 1108.7, 380, 240, 0.8]],
-};
-// Partiels [rapport, force], montée en ms, vitesse d'extinction.
+// Mêmes sons que l'application (`chimes.rs`, `tools/gen-notifs.py`) : un enregistrement par
+// ensemble, avec un son pour chaque évènement. Le premier est celui de départ.
+const SOUND_SETS = [['zogmate', tr('Zogmate')], ['bruitages', tr('Bruitages')], ['doux', tr('Doux')], ['cristal', tr('Cristal')], ['arcade', tr('Arcade')], ['classique', tr('Classique')]];
+const knownSet = (id) => (SOUND_SETS.some(([known]) => known === id) ? id : SOUND_SETS[0][0]);
+// L'ensemble où prendre ce son : le sien s'il en a un, sinon celui de tous.
+const soundSet = (kind) => knownSet((S.settings.soundChoices || {})[kind] || S.settings.soundSet);
+// Les matières des bruitages des jeux (`styles.js`), les mêmes que dans `sounds.rs` :
+// partiels [rapport, force], montée en ms, vitesse d'extinction.
 const TIMBRES = {
   soft: [[[1, 1], [2, 0.2]], 12, 2],
   bell: [[[1, 0.8], [2.76, 0.4], [5.4, 0.2]], 2, 4],
@@ -494,7 +466,7 @@ const TIMBRES = {
   drop: [[[1, 1]], 4, 1.5],
   buzz: [[[1, 0.6], [3, 0.35], [5, 0.22], [7, 0.15], [9, 0.1]], 10, 1.2],
   air: [[], 5, 0.5],
-  // Celles des jeux (`styles.js`) : jeton d'argile, corde pincée, cuivre, papier ou crayon.
+  // Jeton d'argile, corde pincée, cuivre, papier ou crayon.
   clay: [[[1, 0.8], [1.47, 0.6], [2.09, 0.5], [2.9, 0.25]], 0.4, 7],
   pluck: [[[1, 1], [2, 0.5], [3, 0.3], [4, 0.2], [5, 0.12]], 1.5, 3.5],
   brass: [[[1, 0.7], [2, 0.5], [3, 0.4], [4, 0.22], [5, 0.12]], 28, 0.7],
@@ -594,7 +566,38 @@ function noticeWay(kind) {
   if (QUIET.includes(kind)) return 'off';
   return s.soundVoice && !UNSPOKEN.includes(kind) ? 'voice' : 'sound';
 }
-const soundBuffers = {};
+const soundTapes = {}; // ensemble -> enregistrement, ou sa promesse tant qu'il charge
+function loadSounds(id) {
+  if (!audio || !S.settings.sounds) return null;
+  // La fin de l'adresse change avec les sons : jamais ceux d'avant avec les places de maintenant.
+  soundTapes[id] ||= fetch(`sons/${id}.mp3?${Object.values(SOUND_PLACES[id]).pop().join('-')}`)
+    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))).then((b) => audio.decodeAudioData(b))
+    .then((b) => (soundTapes[id] = b)).catch((e) => { log('sons :', e); delete soundTapes[id]; });
+  return soundTapes[id];
+}
+// Tous les ensembles dont je me sers.
+const loadMySounds = () => { for (const id of new Set([...Object.keys(SOUND_PLACES[SOUND_SETS[0][0]]).map(soundSet), 'animations'])) loadSounds(id); };
+// Un poke : le bruit de son animation, dans un enregistrement à part. La première n'en a
+// pas : c'est le son de poke qu'on a choisi.
+const playPoke = (style) => (SOUND_PLACES.animations[style] ? playSound(String(style), 'animations') : playSound('poke'));
+// Joue le son de cet évènement. Le décodage peut le décaler de quelques millièmes : on le
+// prend un peu large, sans le silence devant, qui le ferait attendre.
+function playSound(kind, id = soundSet(kind)) {
+  const tape = loadSounds(id), place = SOUND_PLACES[id][kind];
+  if (tape instanceof Promise) {
+    // À peine arrivé, l'enregistrement charge encore : le son attend un peu, puis renonce.
+    const asked = performance.now();
+    tape.then(() => { if (soundTapes[id] instanceof AudioBuffer && performance.now() - asked < 1500) playSound(kind, id); });
+    return;
+  }
+  if (!tape || !place) return;
+  const data = tape.getChannelData(0), rate = tape.sampleRate, end = place[0] + place[1] + 0.04;
+  let from = Math.round((place[0] - 0.04) * rate);
+  while (from < end * rate && !(Math.abs(data[from]) > 0.001)) from++;
+  const src = audio.createBufferSource();
+  src.buffer = tape; src.connect(exit);
+  src.start(0, from / rate, end - from / rate);
+}
 // Ce qui parle de moi (micro, son, canal, connexion) s'entend toujours.
 const MY_OWN = ['mute', 'unmute', 'deafen', 'undeafen', 'micblocked', 'micfreed', 'moved', 'connect', 'disconnect', 'lost', 'back', 'kicked', 'whisperfailed'];
 const PRESENCE = ['join', 'leave'];
@@ -613,20 +616,11 @@ function tooSoon(kind) {
   beeped[kind] = now;
   return false;
 }
-function beep(kind, asked) {
+function beep(kind, asked, play = playSound) {
   const way = noticeWay(kind);
   if (!S.settings.sounds || (!asked && (way === 'off' || silent(kind) || tooSoon(kind)))) return;
   if (way === 'voice' && announce(kind, undefined, asked)) return;
-  if (!audio || !SOUNDS[kind]) return;
-  if (!soundBuffers[kind]) {
-    const data = renderSound(SOUNDS[kind], audio.sampleRate);
-    soundBuffers[kind] = audio.createBuffer(1, data.length, audio.sampleRate);
-    soundBuffers[kind].copyToChannel(data, 0);
-  }
-  const src = audio.createBufferSource();
-  src.buffer = soundBuffers[kind];
-  src.connect(exit);
-  src.start();
+  if (audio) play(kind);
 }
 
 function applyTheme() {
@@ -1263,22 +1257,14 @@ function onControl(m) {
       dropMessage(v.id);
       break;
     }
-    case 'Poke': {
-      const c = S.clients.get(v.from);
-      if (!c || !S.settings.pokes || blocks(c, 'pokes')) break;
-      beep('poke');
-      if (S.protocol < 32) lobby.poke(S.me); // Un serveur plus ancien n'envoie pas `Poked`.
-      if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), { voice: 1600, sound: 900, off: 0 }[noticeWay('poke')]);
-      const text = tr`${c.nickname} t'a poké` + (v.message ? ` : ${v.message}` : ' !');
-      alertOf('poke', c.id, text, { long: true, ...toPerson(c.id) });
-      sys(here(), text);
-      if (!still()) { document.body.classList.remove('wizz'); void document.body.offsetWidth; document.body.classList.add('wizz'); }
-      if (document.hidden) document.title = tr`${c.nickname} t'a poké`;
+    case 'Poke':
+      S.pokeDue = v; // Son animation arrive juste après.
+      if (S.protocol < 32) { lobby.poke(S.me); receivePoke(0); } // Un serveur plus ancien n'envoie pas `Poked`.
       break;
-    }
     // Quelqu'un s'est fait poker : moi, dans ce canal, ou par moi.
     case 'Poked':
       if (v.client !== S.me || (S.settings.pokes && !(v.from && blocks(S.clients.get(v.from), 'pokes')))) lobby.poke(v.client, pokeStyle(v.from, v.style));
+      if (v.client === S.me) receivePoke(pokeStyle(v.from, v.style));
       break;
     case 'Settings': break;
     case 'FriendRequest': {
@@ -2111,6 +2097,19 @@ function userMenu(u, ev) {
 
 // Voix proposées pour lire le petit mot d'un poke (mêmes numéros que l'application).
 const POKE_VOICES = [[tr('Non, sans voix'), 0], [tr('Voix féminine'), 1], [tr('Voix masculine'), 2], [tr('Voix grave'), 3], [tr('Voix aiguë'), 4]];
+// Le poke annoncé par `Poke`, avec l'animation que donne `Poked`.
+function receivePoke(style) {
+  const v = S.pokeDue, c = v && S.clients.get(v.from);
+  S.pokeDue = null;
+  if (!c || !S.settings.pokes || blocks(c, 'pokes')) return;
+  beep('poke', false, () => playPoke(style));
+  if (v.voice && v.message && S.settings.pokeSpeech !== false && S.settings.sounds && !hushed()) setTimeout(() => speakPoke(v.message, v.voice), { voice: 1600, sound: Math.max(900, (POKES[style] || POKES[0])[2]), off: 0 }[noticeWay('poke')]);
+  const text = tr`${c.nickname} t'a poké` + (v.message ? ` : ${v.message}` : ' !');
+  alertOf('poke', c.id, text, { long: true, ...toPerson(c.id) });
+  sys(here(), text);
+  if (!still()) { document.body.classList.remove('wizz'); void document.body.offsetWidth; document.body.classList.add('wizz'); }
+  if (document.hidden) document.title = tr`${c.nickname} t'a poké`;
+}
 function speakPoke(text, voice) {
   if (!voice || !text || !('speechSynthesis' in window)) return;
   const u = new SpeechSynthesisUtterance(String(text).slice(0, 200));
@@ -2160,7 +2159,7 @@ function pokePicker(card, u) {
     const b = el('button', mine(n) ? '' : 'locked', tr(name));
     b.type = 'button'; b.setAttribute('role', 'radio');
     if (!mine(n)) b.prepend(icon('lock', 14));
-    b.onclick = () => show(n);
+    b.onclick = () => { show(n); if (audio && S.settings.sounds) playPoke(n); };
     list.append(b);
   });
   card.append(stage, list, hint);
@@ -5318,6 +5317,7 @@ async function startAudio() {
   const started = audio.state === 'running' ? null : audio.resume();
   loadWorklets().catch(() => {});
   loadVoice();
+  loadMySounds();
   applyVolumes();
   // Un son bloqué peut ne jamais répondre : l'entrée sur le serveur n'attend pas.
   if (started) await Promise.race([started, new Promise((done) => setTimeout(done, 1000))]);
@@ -6151,7 +6151,8 @@ function profileView(identity, fallback) {
 }
 
 // La flamme de quelqu'un en grand, vivante : elle parle avec sa voix et suit la
-// souris des yeux. Un clic n'importe où la referme.
+// souris des yeux. Un clic sur elle la retourne, la glisser la fait tourner ; un clic
+// à côté la referme.
 function showFlame(identity, name) {
   const old = $('enlarged'); if (old) old.remove();
   const back = document.activeElement;
@@ -6159,18 +6160,31 @@ function showFlame(identity, name) {
   box.id = 'enlarged'; box.tabIndex = -1; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', name);
   x.type = 'button'; x.title = tr('Fermer (Échap)'); x.setAttribute('aria-label', x.title); setIcon(x, 'close', 20);
   bar.append(el('span', 'grow'), x);
-  const gaze = { x: 0, y: 0 }, canvas = portraitFlame(identity, name, gaze);
-  const who = el('div', 'portrait-name'); who.append(el('div', 'strong clip', name), el('div', 'small', '#' + tagOf(identity)));
+  // Son tour, en radians : où elle en est, et où elle va. Zéro : de face.
+  const gaze = { x: 0, y: 0 }, turn = { at: 0, goal: 0 }, canvas = portraitFlame(identity, name, gaze, turn);
+  const half = (way) => { turn.goal = (Math.round(turn.goal / Math.PI) + way) * Math.PI; };
+  const who = el('div', 'portrait-name'); who.append(el('div', 'strong clip', name), el('div', 'small', '#' + tagOf(identity)), el('div', 'hint', tr('Clique ou glisse pour la faire tourner')));
   box.append(canvas, who, bar);
   const close = () => { removeEventListener('keydown', key, true); box.remove(); if (back && back.isConnected) back.focus({ preventScroll: true }); };
   const key = (e) => {
     if (!box.isConnected) return removeEventListener('keydown', key, true);
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); half(e.key === 'ArrowRight' ? 1 : -1); }
     // Un seul bouton : le clavier ne sort pas de la fenêtre.
     if (e.key === 'Tab') { e.preventDefault(); x.focus(); }
   };
   addEventListener('keydown', key, true);
-  box.onclick = close;
+  // Quelques pixels de travers restent un clic. Une fois lâchée, elle reste où elle est.
+  let held = null, dragged = false;
+  canvas.onpointerdown = (e) => { if (e.button || held) return; held = { id: e.pointerId, from: e.clientX, x: e.clientX }; dragged = false; canvas.setPointerCapture(e.pointerId); };
+  canvas.onpointermove = (e) => {
+    if (!held || e.pointerId !== held.id) return;
+    if (!dragged && Math.abs(e.clientX - held.from) < 5) return;
+    dragged = true; canvas.classList.add('held');
+    turn.goal = turn.at += (e.clientX - held.x) / (canvas.clientHeight / PORTRAIT.high); held.x = e.clientX;
+  };
+  canvas.onpointerup = canvas.onpointercancel = (e) => { if (held && e.pointerId === held.id) { held = null; canvas.classList.remove('held'); } };
+  box.onclick = (e) => { if (e.target !== canvas) close(); else if (!dragged) half(1); };
   box.onpointermove = (e) => {
     const r = canvas.getBoundingClientRect(), dx = (e.clientX - r.left - r.width / 2) / (r.width / 4), dy = (e.clientY - r.top - r.height * 0.55) / (r.width / 4), far = Math.max(1, Math.hypot(dx, dy));
     gaze.x = dx / far; gaze.y = dy / far;
@@ -6179,31 +6193,41 @@ function showFlame(identity, name) {
   box.focus();
 }
 // Son dessin, refait à chaque image : une tenue changée pendant ce temps se voit.
-function portraitFlame(identity, name, gaze) {
+function portraitFlame(identity, name, gaze, turn) {
   const canvas = el('canvas'), g = canvas.getContext('2d'), eyes = { x: 0, y: 0 };
   canvas.setAttribute('aria-hidden', 'true');
-  let form = null, made = '', drawn = '';
+  let form = null, made = '', drawn = '', last = performance.now();
   const draw = () => {
     if (!canvas.isConnected) return;
     requestAnimationFrame(draw);
     const u = personHere(identity), key = identity || name, shape = shapeOf(identity), skin = skinFor(identity), color = badgeColor(name, lookOf(identity));
     const calm = still(), talks = !!u && S.talking.has(u.id), mood = talks ? 'talking' : 'calm', dots = Math.min(2, devicePixelRatio || 1), W = canvas.clientWidth, H = canvas.clientHeight;
     if (made !== [key, shape, skin].join('|')) { form = flameForm(key, shape, skin); made = [key, shape, skin].join('|'); }
+    const stamp = performance.now(), solid = S.settings.solid !== false && stage3d.ready() && !!stage3d.flames;
+    turn.at += (turn.goal - turn.at) * (1 - Math.exp(-7 * Math.min(0.05, (stamp - last) / 1000))); last = stamp;
+    if (calm || Math.abs(turn.goal - turn.at) < 0.004) turn.at = turn.goal;
     // Sans animation, on ne la refait que si elle a changé.
-    const now = [made, color, mood, W, H, dots].join('|');
+    const now = [made, color, mood, W, H, dots, turn.at, solid].join('|');
     if (calm && now === drawn) return;
     drawn = now;
     for (const k of ['x', 'y']) eyes[k] = calm ? 0 : eyes[k] + (gaze[k] - eyes[k]) * 0.15;
     canvas.width = Math.round(W * dots); canvas.height = Math.round(H * dots);
     g.scale(dots, dots);
-    const unit = H / PORTRAIT.high;
-    paintFlame(g, W / 2, PORTRAIT.foot * unit, PORTRAIT.size * unit, { form, now: { t: calm ? 0 : performance.now() / 1000, life: 1, level: talks && !calm ? Math.max(0.12, S.levels.get(u.id) || 0) : 0, pose: POSES[mood] }, mood, color, gaze: eyes });
+    const unit = H / PORTRAIT.high, x = W / 2, y = PORTRAIT.foot * unit, size = PORTRAIT.size * unit;
+    const f = { form, now: { t: calm ? 0 : stamp / 1000, life: 1, level: talks && !calm ? Math.max(0.12, S.levels.get(u.id) || 0) : 0, pose: POSES[mood] }, mood, color, gaze: eyes, ...startleTurn({ spin: turn.at }) };
+    if (!solid) { paintFlame(g, x, y, size, f); return; }
+    // En volume, pour la voir de tous les côtés. Très grande, la carte la calcule un peu moins fin.
+    const sharp = Math.min(dots, 900 / H), v = flameVolume(x, y, size, f), [c] = stage3d.volumes([{ ...f, volume: v, light: PORTRAIT.light, shown: 1 }], sharp);
+    paintBehind(g, x, y, size, f);
+    g.drawImage(stage3d.canvas, c.x, c.y, c.w, c.h, v.x + v.around[0] * v.unit, v.y - v.around[3] * v.unit, c.w / sharp, c.h / sharp);
+    paintOver(g, x, y, size, f);
   };
   requestAnimationFrame(draw);
   return canvas;
 }
-// Le cadre, en rayons de flamme : même le plus grand objet y tient entier.
-const PORTRAIT = { high: 3.3, foot: 1.75 + 184 / 180, size: 400 / 180 };
+// Le cadre, en rayons de flamme : même le plus grand objet y tient entier. Une lumière
+// blanche, de face : sa couleur reste celle qu'on lui connaît.
+const PORTRAIT = { high: 3.3, foot: 1.75 + 184 / 180, size: 400 / 180, light: { sky: [1, 1, 1], day: 1, fx: 0, fy: 0, behind: false, warm: 0, own: 0.35 } };
 
 // Donne mon texte au serveur, s'il ne l'a pas déjà.
 function sendProfile() {
@@ -6231,7 +6255,7 @@ function sendShape() {
 }
 // Ma tenue, si je l'ai choisie ici et que le serveur n'a pas déjà la même.
 function sendSkin() {
-  const me = S.clients.get(S.me), mine = store.get('skin', null);
+  const me = S.clients.get(S.me), chosen = store.get('skin', null), mine = chosen && S.protocol < 48 ? olderSkin(chosen) : chosen;
   if (S.wardrobe && me && mine && (S.skins.get(me.identity) || '') !== String(mine)) send({ SetSkin: mine });
 }
 $('me-avatar').onclick = () => { const me = S.clients.get(S.me); if (me) showCard(me.identity, me.nickname, $('me-avatar')); };

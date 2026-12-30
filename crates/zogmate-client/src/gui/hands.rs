@@ -305,7 +305,19 @@ impl App {
     /// La fenêtre de l'historique, à déplacer et à étirer par-dessus la table.
     pub(super) fn ui_hands(&mut self, ctx: &egui::Context, room: egui::Rect) {
         if !self.play.history {
+            self.play.followed = (None, 0);
             return;
+        }
+        // À l'ouverture et à chaque nouveau coup, on repart tout en bas.
+        let last = self.play.log.0.back().map(|h| h.number);
+        if self.play.followed.0 != last {
+            // La fenêtre prend sa taille en quelques images.
+            self.play.followed = (last, 4);
+        }
+        let down = self.play.followed.1 > 0;
+        if down {
+            self.play.followed.1 -= 1;
+            ctx.request_repaint();
         }
         let p = pal();
         // Les boutons pour jouer, en bas, restent libres.
@@ -355,6 +367,10 @@ impl App {
                                     ui.set_width(ui.available_width());
                                     show(ui, hand);
                                 });
+                        }
+                        if down {
+                            let now = egui::style::ScrollAnimation::none();
+                            ui.scroll_to_cursor_animation(Some(egui::Align::BOTTOM), now);
                         }
                     });
             });

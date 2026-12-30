@@ -182,6 +182,9 @@ struct Client {
     reading: HashSet<ChannelId>,
     /// Bot : canaux où on lui a parlé. Il peut y répondre sans y entrer.
     called_in: HashSet<ChannelId>,
+    /// Bot : ses commandes, sans « ! » et en minuscules. Elles et leurs réponses
+    /// ne se montrent qu'à la personne qui les écrit.
+    commands: HashSet<String>,
     /// Personnes qui m'ont écrit en privé alors que je ne les vois pas : je peux
     /// leur répondre.
     talks: HashSet<ClientId>,
@@ -1260,7 +1263,11 @@ impl Server {
         Self::take_chat_token(c)?;
         let identity = c.info.identity.clone();
         if st.store.set_skin(&identity, skin.clone()) {
-            Self::broadcast_since(&st, V25, &ServerMsg::Skins(vec![(identity, skin)]));
+            // Une version d'avant ne sait pas lire les seconds objets.
+            for c in st.clients.values().filter(|c| c.protocol >= V25) {
+                let skin = zogmate_proto::skin::for_protocol(&skin, c.protocol);
+                Self::send_to(c, &ServerMsg::Skins(vec![(identity.clone(), skin)]));
+            }
         }
         Ok(())
     }
@@ -1888,6 +1895,7 @@ impl Server {
                 protocol,
                 reading: HashSet::new(),
                 called_in: HashSet::new(),
+                commands: HashSet::new(),
                 talks: HashSet::new(),
                 unlocked: HashSet::new(),
                 whisper: None,
@@ -1987,7 +1995,7 @@ impl Server {
             let skins: Vec<(String, Vec<u8>)> = st
                 .store
                 .skins()
-                .map(|(i, s)| (i.into(), s.into()))
+                .map(|(i, s)| (i.into(), zogmate_proto::skin::for_protocol(s, protocol)))
                 .collect();
             out.extend(skins.chunks(500).map(|l| ServerMsg::Skins(l.to_vec())));
         }
@@ -3312,7 +3320,7 @@ impl Server {
         file: Option<String>,
         marks: Marks,
     ) -> Res {
-        self.post(from, target, text, file, marks, None)
+        self.post(from, target, text, file, marks, None, None)
     }
 
     /// Envoie un sondage ou un évènement.
@@ -3330,7 +3338,7 @@ impl Server {
             .sanitized()
             .ok_or("il manque quelque chose à ce sondage ou à cet évènement")?;
         let text = body.summary();
-        self.post(from, target, &text, None, marks, Some(body))
+        self.post(from, target, &text, None, marks, Some(body), None)
     }
 
     /// Mes réponses à un sondage (une fois pour toutes) ou à un évènement.
@@ -3398,6 +3406,8 @@ impl Server {
         }
     }
 
+    /// `only` : la seule personne à qui le montrer, dans un canal ou dans Global.
+    #[allow(clippy::too_many_arguments)]
     fn post(
         &self,
         from: ClientId,
@@ -3406,6 +3416,7 @@ impl Server {
         file: Option<String>,
         marks: Marks,
         card: Option<CardBody>,
+        only: Option<ClientId>,
     ) -> Res {
         let text = zogmate_proto::clean_message(text, MAX_CHAT);
         if text.is_empty() && file.is_none() {
@@ -3460,6 +3471,22 @@ impl Server {
         if card.is_some() && may & rights::CARDS == 0 {
             return Err("ton rôle ne permet pas de créer un sondage ou un évènement ici".into());
         }
+        let aside = match only {
+            Some(to) => {
+                let dest = st.clients.get(&to).ok_or("destinataire déconnecté")?;
+                if matches!(target, ChatTarget::Channel(ch) if !dest.sees(ch)) {
+                    return Err("cette personne n'est plus dans ce canal".into());
+                }
+                vec![to]
+            }
+            None if file.is_none() && card.is_none() => Self::asked_bots(&st, sender, &text),
+            None => Vec::new(),
+        };
+        // Un message privé l'est déjà.
+        let aside = match target {
+            ChatTarget::Client(_) => Vec::new(),
+            _ => aside,
+        };
 
         let mut msg = ChatMessage {
             id: 0,
@@ -3473,7 +3500,11 @@ impl Server {
         };
         msg.id = st.store.next_message_id();
         let mut kept = msg.clone();
-        if matches!(target, ChatTarget::Client(_)) {
+        // Sa suite (modification, suppression, réaction) ne regarde qu'eux.
+        if let Some(&to) = aside.first() {
+            kept.target = ChatTarget::Client(to);
+        }
+        if matches!(kept.target, ChatTarget::Client(_)) {
             kept.text.clear();
             // Du fichier, seulement de quoi l'effacer avec le message.
             if let Some(f) = &mut kept.file {
@@ -3510,6 +3541,10 @@ impl Server {
             }
             let live: Vec<u64> = st.recent.iter().map(|m| m.id).collect();
             st.store.add_card(msg.id, card, &live);
+        }
+        if !aside.is_empty() {
+            Self::send_aside_locked(&mut st, &aside, &msg);
+            return Ok(());
         }
         match target {
             ChatTarget::Server => {
@@ -5157,7 +5192,7 @@ impl Server {
     }
 
     /// Transmet à `to` combien de temps `from` accepte de garder leurs messages
-    /// privés. Rien n'en est retenu ici.
+    /// privés. Rien n'en est retenu ici. Pour un bot, le serveur répond à sa place.
     pub fn keep_private(&self, from: ClientId, to: ClientId, days: u16, forget: Vec<u64>) -> Res {
         if days > zogmate_proto::MAX_KEEP_DAYS || forget.len() > zogmate_proto::MAX_FORGET {
             return Err("durée de sauvegarde invalide".into());
@@ -5181,10 +5216,21 @@ impl Server {
         for (id, seen) in known {
             Self::erase_locked(&mut st, id, Some(seen));
         }
-        if let Some(t) = st.clients.get(&to).filter(|t| t.protocol >= V24)
-            && from != to
-        {
+        let Some(t) = st
+            .clients
+            .get(&to)
+            .filter(|t| t.protocol >= V24 && from != to)
+        else {
+            return Ok(());
+        };
+        if !t.bot {
             Self::send_to(t, &ServerMsg::KeepPrivate { from, days, forget });
+        } else if let Some(me) = st.clients.get(&from) {
+            // Un bot n'a personne pour répondre : il accepte toujours la durée
+            // qu'on lui propose.
+            let forget = Vec::new();
+            let from = to;
+            Self::send_to(me, &ServerMsg::KeepPrivate { from, days, forget });
         }
         Ok(())
     }

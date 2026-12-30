@@ -5,7 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use zogmate_client::audio::TransmitMode;
+use zogmate_client::saver::Saver;
 use zogmate_client::sounds::{Notice, Sound};
+use zogmate_server::chimes::{self, Set};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Bookmark {
@@ -238,6 +240,10 @@ pub struct Settings {
     /// Voix, son ou rien, pour chaque notification (`Sound::key`). Celles qui
     /// n'y sont pas suivent les réglages d'avant : voir [`Settings::notice`].
     pub notices: BTreeMap<String, Notice>,
+    /// L'ensemble où prendre les sons (vide : celui de départ), et ceux pris
+    /// ailleurs, un par un (`Sound::key`). Voir `zogmate_server::chimes`.
+    pub sound_set: String,
+    pub sound_choices: BTreeMap<String, String>,
     /// Les bruitages des jeux : crayon, cartes, jetons.
     pub game_sounds: bool,
     /// Leur volume, à part de celui des sons. Gardé quand on les coupe.
@@ -278,6 +284,8 @@ pub struct Settings {
     pub poke_limit: Option<u16>,
     /// Un poke reçu fait trembler la fenêtre.
     pub poke_shake: bool,
+    /// Au poker, comment me prévenir que mon temps s'achève.
+    pub poker_nudge: super::nudge::Options,
     /// Ma clé de rendez-vous, donnée à mes amis uniquement.
     pub rendezvous: String,
     /// Appels directs entre amis (ouvre un port pour être joignable).
@@ -354,6 +362,8 @@ pub struct Settings {
     pub scene_hidden: bool,
     /// Réduire les animations.
     pub calm: bool,
+    /// Économie de ressources, propre à cet ordinateur.
+    pub saver: Saver,
     /// Ma silhouette (0 = celle de mon identité).
     pub shape: u8,
     /// Sa tenue : un numéro par famille (voir `zogmate_proto::skin`), et si je l'ai
@@ -469,6 +479,8 @@ impl Default for Settings {
             game_volume: 1.0,
             sound_volume: 0.8,
             notices: BTreeMap::new(),
+            sound_set: String::new(),
+            sound_choices: BTreeMap::new(),
             alerts: true,
             alerts_outside: true,
             alerts_full: false,
@@ -489,6 +501,7 @@ impl Default for Settings {
             accept_pokes: true,
             poke_limit: None,
             poke_shake: true,
+            poker_nudge: Default::default(),
             rendezvous: String::new(),
             direct_calls: true,
             language: "auto".into(),
@@ -516,6 +529,7 @@ impl Default for Settings {
             lobby_light: 0,
             scene_hidden: false,
             calm: false,
+            saver: Saver::default(),
             shape: 0,
             skin: Vec::new(),
             skin_set: false,
@@ -702,6 +716,26 @@ impl Settings {
     }
 
     /// Touches de ce raccourci (0 = aucune).
+    /// Presque rien ne bouge : je l'ai demandé, ou pour ménager le processeur.
+    pub fn still(&self) -> bool {
+        self.calm || self.saver.cpu
+    }
+
+    /// Les flammes en volume, sauf s'il faut ménager l'ordinateur.
+    pub fn solid(&self) -> bool {
+        self.solid_flames && !self.saver.cpu && !self.saver.memory
+    }
+
+    /// Les images du tchat s'affichent sans qu'on les demande.
+    pub fn shows_images(&self) -> bool {
+        self.auto_download_images && !self.saver.network
+    }
+
+    /// Les mises à jour se téléchargent toutes seules.
+    pub fn fetches_updates(&self) -> bool {
+        self.auto_update && !self.saver.network
+    }
+
     pub fn shortcut(&self, act: super::keys::Act) -> u32 {
         self.shortcuts.get(act.id()).copied().unwrap_or(0)
     }
@@ -754,6 +788,7 @@ impl Settings {
         s.backup_told = d.backup_told;
         s.folded = d.folded;
         s.language = d.language;
+        s.saver = d.saver;
         s.servers.retain(|b| !b.hosted);
         // « Vu pour la dernière fois » change sans cesse : chaque appareil
         // garde le sien.
@@ -807,6 +842,7 @@ impl Settings {
         r.stage_window = self.stage_window;
         r.media_volume = self.media_volume;
         r.language = self.language.clone();
+        r.saver = self.saver;
         r.sync_devices = self.sync_devices;
         r.account_updated = self.account_updated;
         r.update_tried = self.update_tried.clone();
@@ -856,6 +892,25 @@ impl Settings {
         }
     }
 
+    /// L'ensemble où prendre le son de cette notification.
+    pub fn sound_set(&self, sound: Sound) -> &'static Set {
+        let own = self.sound_choices.get(sound.key());
+        chimes::chosen(own.unwrap_or(&self.sound_set))
+    }
+
+    /// L'ensemble de toutes les notifications, si c'est le même.
+    pub fn common_set(&self) -> Option<&'static Set> {
+        let first = self.sound_set(Sound::ALL[0]);
+        let same = |s: Sound| self.sound_set(s).id == first.id;
+        Sound::ALL.into_iter().all(same).then_some(first)
+    }
+
+    /// Prend tous les sons dans cet ensemble.
+    pub fn use_set(&mut self, set: &Set) {
+        self.sound_set = set.id.into();
+        self.sound_choices.clear();
+    }
+
     pub fn some_voice(&self) -> bool {
         let mut all = Sound::ALL.iter();
         all.any(|s| self.notice(*s) == Notice::Voice)
@@ -885,6 +940,7 @@ impl Settings {
         let spoken = self.common_notice() == Some(Notice::Voice);
         self.notices.clear();
         self.alert_choices.clear();
+        self.use_set(chimes::chosen(""));
         (self.sound_presence, self.sound_messages) = (true, true);
         if spoken {
             self.set_notices(Notice::Voice);
@@ -1336,6 +1392,10 @@ mod tests {
         let mut a = Settings {
             nickname: "Thomas".into(),
             theme: "nuit".into(),
+            saver: Saver {
+                cpu: true,
+                ..Default::default()
+            },
             input_device: Some("Micro A".into()),
             ptt_key: 0x41,
             rendezvous: "a".repeat(40),
@@ -1355,6 +1415,10 @@ mod tests {
             nickname: "Autre".into(),
             input_device: Some("Micro B".into()),
             ptt_key: 0x42,
+            saver: Saver {
+                network: true,
+                ..Default::default()
+            },
             sync_devices: true,
             ..Default::default()
         };
@@ -1367,12 +1431,43 @@ mod tests {
         assert_eq!(b.input_device.as_deref(), Some("Micro B"));
         assert_eq!(b.ptt_key, 0x42);
         assert!(b.sync_devices);
+        assert!(b.saver.network && !b.still());
         let addresses: Vec<&str> = b.servers.iter().map(|s| s.address.as_str()).collect();
         assert_eq!(addresses, ["192.168.1.2", "Les-copains#0123456789"]);
         assert_eq!(b.friends[0].last_seen, 900);
         // Les deux appareils partagent désormais exactement la même chose.
         assert_eq!(b.shared_toml(), shared);
         assert!(!b.apply_shared("ceci n'est pas du TOML ["));
+    }
+
+    #[test]
+    fn my_flame_follows_my_account() {
+        let worn = Settings {
+            look: zogmate_proto::Look {
+                badge: Some(0x33AAFF),
+                name: Some(0x33AAFF),
+                ..Default::default()
+            },
+            look_set: true,
+            shape: 3,
+            skin: vec![1, 0, 2],
+            skin_set: true,
+            outfits: vec![super::super::closet::Kept {
+                name: "Soirée".into(),
+                color: Some(0x33AAFF),
+                shape: 3,
+                skin: vec![1, 0, 2],
+            }],
+            favorites: [(0, 1), (2, 2)].into(),
+            ..Default::default()
+        };
+        let mut new = Settings::default();
+        assert!(new.apply_shared(&worn.shared_toml()));
+        assert_eq!(new.look, worn.look);
+        assert_eq!((new.shape, &new.skin), (3, &worn.skin));
+        assert!(new.look_set && new.skin_set);
+        assert_eq!(new.outfits, worn.outfits);
+        assert_eq!(new.favorites, worn.favorites);
     }
 
     #[test]
@@ -1482,6 +1577,23 @@ mod tests {
         s.use_emoji("👍");
         s.use_emoji("😀");
         assert_eq!(s.recent_emojis, ["😀", "👍"]);
+    }
+
+    /// Un ensemble pour tout, puis un son pris ailleurs.
+    #[test]
+    fn each_sound_can_come_from_another_set() {
+        let mut s = Settings::default();
+        assert_eq!(s.common_set().unwrap().id, "zogmate");
+        s.use_set(chimes::chosen("doux"));
+        s.sound_choices
+            .insert(Sound::Ring.key().into(), "arcade".into());
+        let text = toml::to_string_pretty(&s).unwrap();
+        let mut s: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(s.sound_set(Sound::Join).id, "doux");
+        assert_eq!(s.sound_set(Sound::Ring).id, "arcade");
+        assert!(s.common_set().is_none());
+        s.usual_notices();
+        assert_eq!(s.common_set().unwrap().id, "zogmate");
     }
 
     /// Mes choix d'avant valent toujours, tant que je n'ai pas choisi mieux.

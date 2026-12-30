@@ -45,6 +45,9 @@ const LOOK_AROUND: Duration = Duration::from_secs(25);
 const REPUBLISH: Duration = Duration::from_secs(20 * 60);
 /// Relevé des mots laissés par ceux qui n'arrivent pas à nous joindre.
 const READ_KNOCKS: Duration = Duration::from_secs(12);
+/// Le même quand il faut ménager la connexion : l'ami attend un peu plus, mais on
+/// est encore à temps (voir [`OPENING`]).
+const READ_KNOCKS_SPARING: Duration = Duration::from_secs(30);
 /// Temps laissé à l'ami pour relever le mot, et aux deux box pour s'ouvrir.
 pub const OPENING: Duration = Duration::from_secs(45);
 /// Entre deux paquets pendant qu'on perce.
@@ -690,7 +693,11 @@ impl Direct {
                 }
                 answered.retain(|t| present.contains(t));
             }
-            tokio::time::sleep(READ_KNOCKS).await;
+            tokio::time::sleep(match names::sparing() {
+                true => READ_KNOCKS_SPARING,
+                false => READ_KNOCKS,
+            })
+            .await;
         }
     }
 

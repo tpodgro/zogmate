@@ -6,6 +6,7 @@ use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
 use super::i18n::tr;
 use super::parlor::Slot;
 use super::perch::Head;
+use super::sea::Sea;
 use super::startle::{self, Startle};
 use super::theme::{self, INK, ORANGE, bold_font, mix};
 use super::tools::Art;
@@ -38,6 +39,7 @@ pub const NAMES: [(&str, &str); PLACES as usize] = [
     ("jardin", "Jardin"),
     ("cabane", "Cabane"),
     ("orbite", "Orbite"),
+    ("ocean", "Sous l'océan"),
 ];
 
 /// Où sont les places et le feu, en parts de l'image.
@@ -63,6 +65,9 @@ struct Plan {
     /// Un lieu dans l'espace n'a ni nuages ni oiseaux.
     #[serde(rename = "espace", default)]
     space: bool,
+    /// Un lieu au fond de l'eau : ce qui nage derrière ses vitres.
+    #[serde(rename = "mer", default)]
+    sea: Option<Sea>,
     /// Cadre du lointain : gauche, haut, droite et bas.
     #[serde(rename = "loin", default)]
     far: [f32; 4],
@@ -177,6 +182,8 @@ struct Scene {
     /// Ce qu'on voit au loin, et la lumière du feu.
     far: Option<egui::TextureHandle>,
     glow: Option<egui::TextureHandle>,
+    /// Les bêtes qui nagent autour, s'il y en a.
+    beasts: Vec<egui::TextureHandle>,
     /// Ce qui passe devant l'écran : préparé au premier partage.
     front: Slot<egui::TextureHandle>,
 }
@@ -302,6 +309,12 @@ fn bake(ctx: &egui::Context, want: Want) -> Option<Scene> {
             |p: &image::Rgba<u8>| Color32::from_rgba_premultiplied(p.0[0], p.0[1], p.0[2], 0);
         egui::ColorImage::new(size_of(&all), all.pixels().map(light).collect())
     });
+    let beasts = plan.sea.as_ref().and_then(|sea| {
+        let all = image::load_from_memory(scenes::beasts(want.place)?).ok()?;
+        let pages = sea.tinted(all.into_rgba8(), want.light);
+        Some(pages.into_iter().map(|page| load(ctx, page)).collect())
+    });
+    let beasts = beasts.unwrap_or_default();
     Some(Scene {
         want,
         tones,
@@ -309,6 +322,7 @@ fn bake(ctx: &egui::Context, want: Want) -> Option<Scene> {
         seats: (load(ctx, seats), part),
         far: whole(2).map(|image| load(ctx, image)),
         glow: glow.map(|image| load(ctx, image)),
+        beasts,
         front: Slot::Empty,
     })
 }
@@ -1000,7 +1014,8 @@ fn sky(painter: &egui::Painter, rect: Rect, space: bool, hour: f32, t: f32) {
 
 /// Les petites lumières de la pièce : guirlandes qui scintillent, tasses qui
 /// fument, poussières dans le jour.
-fn small_lights(view: &View, night: f32, t: f32) -> Mesh {
+fn small_lights(view: &View, hour: f32, t: f32) -> Mesh {
+    let night = darkness(hour);
     let mut mesh = Mesh::default();
     let (plan, unit) = (view.plan, view.width);
     let bulb = Color32::from_rgb(0xff, 0xc0, 0x70);
@@ -1020,6 +1035,11 @@ fn small_lights(view: &View, night: f32, t: f32) -> Mesh {
             let size = vec2(0.005 + 0.008 * k, 0.008 + 0.010 * k) * unit;
             glow(&mut mesh, spot, size, steam, 0.16 * (k * PI).sin());
         }
+    }
+    if let Some(sea) = &plan.sea {
+        // Le dôme laisse entrer un peu de la lumière de l'eau.
+        let rect = Rect::from_min_max(view.at(0.0, -0.05), view.at(1.0, 0.95));
+        sea.rays(&mut mesh, rect, light(hour), 4, 0.45, t);
     }
     drift(&mut mesh, view, night, t);
     mesh
@@ -1156,7 +1176,7 @@ fn petal(mesh: &mut Mesh, at: Pos2, size: egui::Vec2, angle: f32, color: Color32
 }
 
 /// Une lueur ronde qui s'ajoute à ce qu'il y a dessous.
-fn glow(mesh: &mut Mesh, at: Pos2, size: egui::Vec2, color: Color32, strength: f32) {
+pub(super) fn glow(mesh: &mut Mesh, at: Pos2, size: egui::Vec2, color: Color32, strength: f32) {
     let k = strength.clamp(0.0, 1.0);
     let add = |part: f32| {
         let f = |c: u8| (f32::from(c) * k * part) as u8;
@@ -1369,19 +1389,39 @@ impl Lobby {
             warm: 0.45,
             own: 0.25 + 0.4 * who.level.min(1.0),
         };
-        let pixel = 1.0 / p.ctx().pixels_per_point();
         let mut art = Art::new(p.ctx());
         shadow(&mut art.mesh, foot, vec2(0.50, 0.15) * size, 0.45);
-        if solid && !self.solids.broken() {
-            flame.behind(&mut art, foot, size, pixel);
-            std::mem::replace(&mut art, Art::new(p.ctx())).paint(p);
-            p.add(self.solids.flame(flame.volume(foot, size), light, 1.0));
-            flame.over(&mut art, foot, size, pixel);
-        } else {
+        art.paint(p);
+        if !(solid && self.stand(p, &flame, light, foot, size)) {
+            let pixel = 1.0 / p.ctx().pixels_per_point();
+            let mut art = Art::new(p.ctx());
             let light = Some(light);
             Flame { light, ..flame }.mesh(&mut art, foot, size, pixel);
+            art.paint(p);
         }
+    }
+
+    /// Une flamme en volume, posée en `foot`. Faux si cette carte graphique n'en veut
+    /// pas : rien n'est peint.
+    pub fn stand(
+        &self,
+        p: &egui::Painter,
+        flame: &Flame,
+        light: flame::Light,
+        foot: Pos2,
+        size: f32,
+    ) -> bool {
+        if self.solids.broken() {
+            return false;
+        }
+        let pixel = 1.0 / p.ctx().pixels_per_point();
+        let mut art = Art::new(p.ctx());
+        flame.behind(&mut art, foot, size, pixel);
+        std::mem::replace(&mut art, Art::new(p.ctx())).paint(p);
+        p.add((self.solids).flame(flame.volume(foot, size), light, 1.0));
+        flame.over(&mut art, foot, size, pixel);
         art.paint(p);
+        true
     }
 }
 
@@ -1610,7 +1650,7 @@ impl App {
         let wanted = self.lobby.screen.get_or_insert(goal);
         // Mon coin suit la souris ; chez les autres, l'écran le rejoint.
         let dragging = pulling && ctx.input(|i| i.pointer.any_down());
-        if self.settings.calm || dragging {
+        if self.settings.still() || dragging {
             *wanted = goal;
         } else if (goal - *wanted).abs() > 0.0005 {
             ease(wanted, goal, 12.0, tick);
@@ -1621,12 +1661,15 @@ impl App {
         let size = egui::lerp(wanted.min(0.5)..=wanted, grow);
         let ratio = shape.map_or(16.0 / 9.0, |(ratio, _)| ratio);
         let full = (area.width() - 48.0).min((high - head).max(110.0) * ratio);
-        let calm = self.settings.calm;
+        let calm = self.settings.still();
         let pixel = 1.0 / ctx.pixels_per_point();
         let lobby = &mut self.lobby;
         let turning = lobby.turn(&ctx, area, &scenery, calm, dragging);
         let view = View::cover(area, foot, grow, lobby.look, plan);
-        let useful = (view.width / pixel / 160.0).ceil() as u32 * 160;
+        let mut useful = (view.width / pixel / 160.0).ceil() as u32 * 160;
+        if self.settings.saver.memory {
+            useful = useful.min(1280);
+        }
         lobby.prepare(
             &ctx,
             Want {
@@ -1734,8 +1777,13 @@ impl App {
                 let rect = Rect::from_min_max(view.flat(x0, y0), view.flat(x1, y1));
                 paint(sheet(far.id(), rect.translate(slide), tint, cut));
                 // Un seul ciel : celui de l'ancien lieu en voyage, sinon le nouveau.
-                if *old == travelling {
-                    sky(&painter, rect.translate(slide), plan.space, hour, time);
+                let rect = rect.translate(slide);
+                match &plan.sea {
+                    _ if *old != travelling => {}
+                    Some(sea) => {
+                        sea.paint(&painter, &scene.beasts, rect, light(hour), time);
+                    }
+                    None => sky(&painter, rect, plan.space, hour, time),
                 }
             }
             if !close {
@@ -1764,7 +1812,7 @@ impl App {
             }
             painter.add(mesh);
         } else {
-            painter.add(small_lights(&view, darkness(hour), time));
+            painter.add(small_lights(&view, hour, time));
         }
 
         // L'écran du lieu, debout derrière le banc.
@@ -1870,7 +1918,7 @@ impl App {
             depth(a).total_cmp(&depth(b))
         });
         let solids = lobby.solids.clone();
-        let solid = self.settings.solid_flames && !solids.broken();
+        let solid = self.settings.solid() && !solids.broken();
         let own_fire = solid.then_some((&painter, &solids));
         let mut fire_done = false;
         let mut names: Vec<(ClientId, Pos2, f32)> = Vec::new();

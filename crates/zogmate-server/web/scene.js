@@ -31,7 +31,7 @@ const stage3d = {
     // Les programmes des flammes et du feu arrivent à part : en attendant, tout est à plat.
     const later = (file, main, names) => fetch(file).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((source) => (this.gl === gl ? this.program(FLAME_VERTEX, `precision highp float;\n${source}\nvoid main(){gl_FragColor=${main}();}`, names) : null)).catch((e) => log(file, e));
     later('feu.glsl', 'fire', ['u_place', 'u_box', 'u_time', 'u_force']).then((p) => { this.camp = p; });
-    later('flamme.glsl', 'flame', ['u_place', 'u_box', 'u_tip', 'u_bend', 'u_root', 'u_count', 'u_body', 'u_color', 'u_sky', 'u_fire', 'u_power', 'u_pixel', 'u_floor', 'u_ends', 'u_foot']).then((p) => { this.flames = p; });
+    later('flamme.glsl', 'flame', ['u_place', 'u_box', 'u_tip', 'u_bend', 'u_root', 'u_count', 'u_body', 'u_color', 'u_sky', 'u_fire', 'u_power', 'u_pixel', 'u_floor', 'u_ends', 'u_foot', 'u_cut']).then((p) => { this.flames = p; });
     return true;
   },
   program(vertex, fragment, names) {
@@ -116,6 +116,7 @@ const stage3d = {
       gl.uniform3f(f.u_fire, light.fx, -light.fy * 0.6, light.behind ? -0.9 : 0.55); gl.uniform4f(f.u_power, light.day, light.warm, light.own, shown);
       const [, , tip, strong, foot, deep] = WARDROBE.teintes[form.skin.matiere - 1] || [], shade = (c, k) => [...channels(c || color).map((n) => n / 255), k || 0];
       gl.uniform4fv(f.u_ends, shade(tip, strong)); gl.uniform4fv(f.u_foot, shade(foot, deep));
+      gl.uniform3f(f.u_cut, Math.sin(v.yaw), Math.cos(v.yaw), gemCut(form.skin.matiere) ? 1 : 0);
       gl.uniform1f(f.u_floor, v.floor); gl.uniform1f(f.u_pixel, 1 / (v.unit * ratio));
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     });
@@ -135,7 +136,7 @@ function flameVolume(x, y, size, { form, now, gaze, back, spin = 0 }) {
   const [px, u] = shaken(x, size, now), { tips, roof, wide } = flameCurves(form, now).bones, tall = FLAME_BASE - roof, middle = roof + tall * 0.4917, side = form.mirror ? -1 : 1;
   const facing = spin + (back ? Math.PI : 0), yaw = facing + turned(gaze)[0] * Math.max(0, Math.cos(facing)), sin = Math.sin(yaw), cos = Math.cos(yaw), put = (list, i, [a, b, c], w) => list.set([a * cos + c * sin, b, c * cos - a * sin, w], i * 4);
   const count = Math.min(5, tips.length), thick = [0.84, 0.84, 0.6, 0.45, 0.39, 0.35][count], floor = (middle - FLAME_BASE) / FLAME_BODY;
-  const v = { tips: new Float32Array(20), bends: new Float32Array(20), roots: new Float32Array(20), count, body: [wide, tall * (count > 1 ? 0.44 : 0.5) / FLAME_BODY, 0.94 * wide], floor: floor + 0.02, x: px + (FLAME_X - 200) * u, y: y + (middle - FLAME_BASE) * u, unit: FLAME_BODY * u, around: [-1.2, floor - 0.05, 1.2, 1] };
+  const v = { tips: new Float32Array(20), bends: new Float32Array(20), roots: new Float32Array(20), count, body: [wide, tall * (count > 1 ? 0.44 : 0.5) / FLAME_BODY, 0.94 * wide], floor: floor + 0.02, yaw, x: px + (FLAME_X - 200) * u, y: y + (middle - FLAME_BASE) * u, unit: FLAME_BODY * u, around: [-1.2, floor - 0.05, 1.2, 1] };
   tips.slice(0, 5).forEach((m, i) => {
     // Une mèche sur deux part un peu en arrière.
     const z = count === 1 ? 0 : i % 2 ? -0.22 : 0.2, a = (m.x - FLAME_X) / FLAME_BODY * side, b = (middle - m.y) / FLAME_BODY, s = Math.sin(m.a * RAD * side), c = Math.cos(m.a * RAD * side);
@@ -149,7 +150,7 @@ function flameVolume(x, y, size, { form, now, gaze, back, spin = 0 }) {
 // Où va une forme quand la tête tourne : rien si elle est passée de l'autre côté, deux
 // fois si un motif est peint devant et derrière. `how` : 'ball', posé sur le visage ;
 // 'beard', une barbe : son milieu suit le regard, ses bords restent sur ceux du corps ;
-// 'rigid', un chapeau ; 'neck', au cou ; 'back', dans le dos ; 'tool', dans sa main ;
+// 'rigid', un chapeau ; 'neck', au cou ; 'suit', un costume, sous la tête ; 'back', dans le dos ; 'tool', dans sa main ; 'other', dans l'autre ;
 // rien, au sol. `side` : 1, devant seulement ; -1, dans le dos seulement ; 2, devant,
 // mais dessiné vu de dos ; 3, sous le menton : la flamme le cache, pas le tour.
 function turnHead(gaze, middle, back, spin = 0) {
@@ -168,18 +169,20 @@ function turnHead(gaze, middle, back, spin = 0) {
     });
     return seen ? [out] : [];
   };
-  const ball = (X, Y) => 1 - X * X - Y * Y, hat = (X) => 0.3 - X * X, neck = (X) => 0.8 - X * X;
+  const ball = (X, Y) => 1 - X * X - Y * Y, hat = (X) => 0.3 - X * X, neck = (X) => 0.8 - X * X, chest = (X) => 0.5 - X * X;
   const nod = ([a, b]) => { const X = (a - 200) / R, Y = (b - middle) / R; return [200 + (X * Math.cos(yaw) + 0.35 * Math.sin(yaw)) * R, middle + (Y * Math.cos(pitch) + (0.35 * Math.cos(yaw) - X * Math.sin(yaw)) * Math.sin(pitch)) * R]; };
   const flat = (points, wide, by = 0) => points.map(([a, b]) => [200 + (a - 200) * wide + by, b]);
   return (points, how = 'ball', side = 1) => {
     if (!how) return [points];
     if (how === 'tool') return [handTurn(points, cos, sin)];
+    if (how === 'other') return [otherTurn(points, cos, sin)];
     // Une cravate reste droite, sous l'avant du menton.
     if (side === 3 && how === 'neck') return [flat(points, Math.max(0.2, Math.abs(cos)) * (cos < 0 ? -1 : 1), 38 * sin)];
     if (side === 3) return [points.map(([a, b]) => [200 + (a - 200) * cos + Math.sqrt(Math.max(0.05, ball((a - 200) / R, (b - middle) / R))) * R * sin, b])];
     // Une cape ou des ailes gardent leur épaisseur de profil, du côté du dos.
     if (how === 'back') return [flat(points, Math.max(0.34, Math.abs(cos)), -93 * sin)];
     const from = side < 0 ? facing + Math.PI : facing;
+    if (how === 'suit') return !side || !spin ? [points] : around(points, from, chest);
     if (how === 'neck') return !side || !spin ? [points] : around(points, from, neck);
     // Un chapeau est rond : de profil, il est à peine plus étroit. De dos, c'est son reflet.
     if (how === 'rigid') return (side === 2 ? [points.map(([a, b]) => [200 - (a - 200) * cos + 82 * sin, b])] : side ? (spin ? around(points, from, hat, 0, 0.15) : [points]) : [flat(points, (0.75 + 0.25 * Math.abs(cos)) * (cos < 0 ? -1 : 1))]).map((shape) => shape.map(nod));

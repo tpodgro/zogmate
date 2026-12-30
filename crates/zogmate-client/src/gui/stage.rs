@@ -416,17 +416,19 @@ impl App {
             camera,
             reach,
         });
-        self.cmd(Command::ChangeShare(ShareOptions {
-            source,
-            audio: true,
-            all_sound,
-            max_height: self.settings.share_height,
-            stretch: self.settings.share_stretched,
-            fps: self.settings.share_fps,
-            quality: 70,
-            camera,
-            reach: asked,
-        }));
+        self.cmd(Command::ChangeShare(self.settings.saver.share(
+            ShareOptions {
+                source,
+                audio: true,
+                all_sound,
+                max_height: self.settings.share_height,
+                stretch: self.settings.share_stretched,
+                fps: self.settings.share_fps,
+                quality: 70,
+                camera,
+                reach: asked,
+            },
+        )));
     }
 
     pub(super) fn open_share_picker(&mut self) {
@@ -787,7 +789,7 @@ impl App {
                 camera,
                 reach: picker.reach,
             };
-            let opts = ShareOptions {
+            let opts = self.settings.saver.share(ShareOptions {
                 source,
                 audio,
                 all_sound,
@@ -797,7 +799,7 @@ impl App {
                 quality: 70,
                 camera,
                 reach: asked,
-            };
+            });
             // Le partage a pu s'arrêter pendant le choix : on en démarre un.
             if self.view.as_ref().is_some_and(|v| v.sharing) {
                 self.set_share_reach(picker.reach);

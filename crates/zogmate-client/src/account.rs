@@ -22,9 +22,14 @@ use zogmate_server::names;
 
 /// Longueur du code d'appairage (base 32 : 100 bits).
 pub const CODE_LEN: usize = 20;
+/// Page ouverte par le QR code. Le code est après le « # » : le navigateur ne
+/// l'envoie jamais au site. L'application Android ouvre aussi ces adresses.
+const PAIR_PAGE: &str = "https://zogmate.com/appareil/#";
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /// Temps laissé à l'autre appareil pour finir de déposer le compte.
 const CLAIM_PATIENCE: Duration = Duration::from_secs(20);
+/// Temps accordé au retrait d'un compte qui vient d'être récupéré.
+const CLEAR_PATIENCE: Duration = Duration::from_secs(15);
 /// En-tête d'un fichier de compte.
 const FILE_MAGIC: &[u8] = b"ZOGMATE-COMPTE-1\n";
 
@@ -124,9 +129,11 @@ fn format_code(raw: &str) -> String {
 }
 
 /// Remet un code saisi à la main sous sa forme canonique (majuscules,
-/// lettres ambiguës corrigées, tirets ignorés). `None` s'il est incomplet.
+/// lettres ambiguës corrigées, tirets ignorés). Le lien du QR code convient
+/// aussi. `None` s'il est incomplet.
 pub fn normalize_code(input: &str) -> Option<String> {
-    let raw: String = input
+    let code = input.rsplit(['#', '/']).next()?;
+    let raw: String = code
         .chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| match c.to_ascii_uppercase() {
@@ -137,6 +144,11 @@ pub fn normalize_code(input: &str) -> Option<String> {
         })
         .collect();
     (raw.len() == CODE_LEN && raw.bytes().all(|b| ALPHABET.contains(&b))).then(|| format_code(&raw))
+}
+
+/// Lien porté par le QR code d'un code d'appairage.
+pub fn pair_link(code: &str) -> String {
+    format!("{PAIR_PAGE}{code}")
 }
 
 fn pairing_secret(code: &str) -> String {
@@ -169,16 +181,24 @@ pub async fn offer(code: &str, bundle: &Bundle) -> Result<()> {
 }
 
 /// Retire le compte déposé sous un code (fin ou annulation de l'appairage).
-/// L'annuaire ne sait pas effacer : on remplace par un dépôt vide.
 pub async fn withdraw(code: &str) -> Result<()> {
     let code = normalize_code(code).context("code d'appairage invalide")?;
     names::directory()?
-        .put_blob(&pairing_secret(&code), b"", now())
+        .clear_blob(&pairing_secret(&code), now())
         .await
 }
 
+/// Le compte déposé sous ce code a-t-il été récupéré ? Le nouvel appareil le
+/// retire dès qu'il l'a.
+pub async fn claimed(code: &str) -> Result<bool> {
+    let code = normalize_code(code).context("code d'appairage invalide")?;
+    let found = names::directory()?.get_blob(&pairing_secret(&code)).await?;
+    Ok(found.is_some_and(|(data, _)| data.is_empty()))
+}
+
 /// Relit le compte déposé sous un code (nouvel appareil). Le code s'affiche
-/// avant la fin du dépôt : tant que rien n'est là, on repasse un moment.
+/// avant la fin du dépôt : tant que rien n'est là, on repasse un moment. Le
+/// compte est retiré aussitôt lu : un code ne sert qu'une fois.
 pub async fn claim(code: &str) -> Result<Bundle> {
     let code = normalize_code(code)
         .ok_or_else(|| anyhow!("code incomplet : il compte 20 lettres et chiffres"))?;
@@ -186,7 +206,17 @@ pub async fn claim(code: &str) -> Result<Bundle> {
     let started = Instant::now();
     loop {
         match directory.get_blob(&secret).await? {
-            Some((data, _)) if !data.is_empty() => return Bundle::decode(&data),
+            Some((data, _)) if !data.is_empty() => {
+                let bundle = Bundle::decode(&data)?;
+                let clear = directory.clear_blob(&secret, now());
+                match tokio::time::timeout(CLEAR_PATIENCE, clear).await {
+                    Ok(Ok(())) => {}
+                    // L'autre appareil le retirera en fermant l'appairage.
+                    Ok(Err(e)) => tracing::warn!("compte non retiré de l'annuaire : {e:#}"),
+                    Err(_) => tracing::warn!("compte non retiré de l'annuaire à temps"),
+                }
+                return Ok(bundle);
+            }
             // Pas encore déposé, ou dépôt en cours.
             None if started.elapsed() < CLAIM_PATIENCE => {
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -265,6 +295,13 @@ mod tests {
             Some("01100-00000-00000-00000".into())
         );
         assert_eq!(normalize_code("ABCDE-FGHJK"), None);
+        // Le lien du QR code, dans le navigateur ou dans l'application.
+        assert_eq!(normalize_code(&pair_link(&code)), Some(code.clone()));
+        assert_eq!(
+            normalize_code(&format!("zogmate://appareil/{code}")),
+            Some(code)
+        );
+        assert_eq!(normalize_code("https://zogmate.com/appareil/"), None);
     }
 
     #[test]

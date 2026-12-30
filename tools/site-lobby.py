@@ -76,7 +76,7 @@ def anglais():
     lang = dict(re.findall(r'^  \["([^"]+)", "([^"]+)"\],$', (WEB / "lang.js").read_text(), re.M))
     garde_robe = json.loads((ASSETS / "accessoires.json").read_text())
     familles = ["packs", *garde_robe["niveaux"]]
-    noms = [n[0] for f in familles for n in garde_robe.get(f, [])] + [r[0] for r in garde_robe["raretes"]]
+    noms = [n[0] for f in familles for n in garde_robe.get(f, [])] + [r[0] for r in garde_robe["raretes"]] + [e for f in garde_robe["endroits"].values() for e in f]
     noms += re.findall(r"\['([^']+)', (?:E_|'|\[)", (WEB / "skin.js").read_text())
     atelier = garde_robe_web()
     noms += [n for n in lang if f"'{n}'" in atelier or f'"{n}"' in atelier]

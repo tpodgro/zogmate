@@ -57,6 +57,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 webpki-roots = "1"
 serde_json = "1.0.157"
+qrcode = { version = "0.14", default-features = false }
 
 # Fenêtre, presse-papiers et carte son d'un ordinateur. Sur Android, `zogmate-mobile`
 # n'utilise que le cœur, et le système tient le micro (`device/relay.rs`).

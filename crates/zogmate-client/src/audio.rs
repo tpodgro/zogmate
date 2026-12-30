@@ -465,6 +465,10 @@ impl Controls {
         let ways = self.sfx_ways.lock().ok();
         ways.map_or(Notice::default(), |w| w[sound.phrase()])
     }
+    /// Dans quel ensemble prendre le son de chacune (voir `zogmate_server::chimes`).
+    pub fn set_sfx_sets(&self, set: impl Fn(Sound) -> &'static zogmate_server::chimes::Set) {
+        self.sfx_bank.choose(set);
+    }
     /// Charge la voix qui dit les notifications réglées sur « Voix ».
     /// `voice` : son identifiant (voir `zogmate_server::voices`).
     pub fn set_sfx_voice(&self, on: bool, voice: &str, english: bool) {
@@ -533,6 +537,20 @@ impl Controls {
             self.play_at(data, None, spoken);
         }
     }
+    /// Un poke : le bruit de son animation, sauf si la voix l'annonce.
+    pub fn play_poke(&self, style: u8) {
+        if self.silent(Sound::Poke) {
+            return;
+        }
+        match self.voiced(Sound::Poke) {
+            (phrase, true) => self.play_at(phrase, None, true),
+            _ => self.sample_poke(style),
+        }
+    }
+    /// Fait écouter le bruit d'une animation de poke.
+    pub fn sample_poke(&self, style: u8) {
+        self.play_at(self.sfx_bank.poke(style), None, false);
+    }
     /// Annonce un chuchotement. Faux si on ne l'entendra pas : rien à attendre.
     fn announce_whisper(&self) -> bool {
         let volume = f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
@@ -551,6 +569,10 @@ impl Controls {
         }
         let (data, spoken) = self.voiced(sound);
         self.play_at(data, None, spoken);
+    }
+    /// Fait écouter le son d'une notification, même quand la voix la dit.
+    pub fn sample(&self, sound: Sound) {
+        self.play_at(self.sfx_bank.get(sound), None, false);
     }
     fn play_at(&self, data: Arc<[f32]>, own: Option<f32>, spoken: bool) {
         let notices = || f32::from_bits(self.sfx_volume_bits.load(Ordering::Relaxed));
@@ -1174,7 +1196,7 @@ pub fn start(
         let voice = !opts.test_tone;
         spawn(
             "zog-capture",
-            Box::new(move || capture_thread(mic, voice, encoder, controls, conn)),
+            Box::new(move || capture_thread(mic, voice, (encoder, opts.bitrate), controls, conn)),
         )?;
     }
     spawn(
@@ -1381,7 +1403,8 @@ fn capture_thread(
     slot: Slot<Source>,
     // Le son de test n'est pas une voix : il passe tel quel, au volume.
     voice: bool,
-    mut encoder: Encoder,
+    // L'encodeur, et le débit choisi dans les réglages.
+    (mut encoder, bitrate): (Encoder, i32),
     controls: Arc<Controls>,
     conn: quinn::Connection,
 ) {
@@ -1409,6 +1432,7 @@ fn capture_thread(
     const VAIN_FRAMES: u32 = 25;
     const CALL_AGAIN: Duration = Duration::from_secs(60);
     let (mut vain, mut called) = (0u32, None::<Instant>);
+    let mut tuned = None;
 
     while !controls.stop.load(Ordering::Relaxed) {
         if let Some(new) = slot.lock().ok().and_then(|mut s| s.take()) {
@@ -1499,6 +1523,13 @@ fn capture_thread(
             .whispering
             .store(send && whisper, Ordering::Relaxed);
 
+        let tune = crate::saver::voice(bitrate);
+        if tuned != Some(tune) {
+            tuned = Some(tune);
+            if let Err(e) = encoder.tune(tune.0, tune.1) {
+                tracing::warn!("{e}");
+            }
+        }
         let mut emit = |frame: &mut [f32; FRAME_SAMPLES], last: bool| {
             limiter.process(frame);
             for (p, f) in pcm.iter_mut().zip(frame.iter()) {
@@ -2096,6 +2127,7 @@ mod tests {
     fn each_notice_is_heard_the_chosen_way() {
         let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
         c.mix_sounds(true);
+        c.set_sfx_sets(|_| zogmate_server::chimes::chosen(""));
         c.set_sfx_voice(true, "", false);
         let heard = |sound| {
             c.sfx.lock().unwrap().clear();
@@ -2267,6 +2299,8 @@ mod tests {
     fn a_crowd_makes_one_sound_and_nothing_waits_for_the_next_server() {
         let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
         c.mix_sounds(true);
+        // Prêts d'avance, comme au lancement de l'application.
+        c.set_sfx_sets(|_| zogmate_server::chimes::chosen(""));
         for _ in 0..5 {
             c.play(Sound::Join);
         }
@@ -2284,6 +2318,7 @@ mod tests {
     fn quick_actions_keep_to_the_voice() {
         let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
         c.mix_sounds(true);
+        c.set_sfx_sets(|_| zogmate_server::chimes::chosen(""));
         c.set_sfx_voice(true, "", false);
         c.set_sfx_ways(|_| Notice::Voice);
         let phrase = |s| c.ringtone(s);

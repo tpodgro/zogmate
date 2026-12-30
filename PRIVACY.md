@@ -80,7 +80,8 @@ demandes :
 - **Mes appareils** : un code d'appairage ou la synchronisation déposent
   ton identité ou tes réglages, chiffrés, dans la même table de hachage
   distribuée. Seul le détenteur du code, ou de la clé de ton identité, peut
-  les lire.
+  les lire. Le QR code contient ce même code, dans un lien vers zogmate.com : ton
+  navigateur ne l'envoie pas au site.
 
 - **Ce que garde un serveur** : ses messages de canal, avec leurs fichiers, et une
   sauvegarde par jour de ses données pendant sept jours. Un message supprimé est
@@ -138,7 +139,9 @@ demandes :
   Si tu envoies un feedback (Réglages, Feedback), le registre garde ton texte, son
   sujet, sa date et la version de l'application, avec ta clé publique d'identité.
   L'administrateur lit le texte et voit ton tag, puis dit si le feedback est retenu ou
-  traité.
+  traité. Si tu y joins une capture d'écran, il la voit aussi : elle part réduite, sans ce
+  que le fichier disait d'autre (lieu, appareil, date). Le registre garde les 200
+  dernières captures reçues, hors de ses sauvegardes, et efface les tiennes avec ton compte.
   Refuser les Sparks arrête les envois et garde tes objets. Au même endroit, tu peux
   effacer ton compte Sparks : le registre retire aussitôt ton identité, ton solde,
   tes objets, tes parrainages, tes codes et tes feedbacks. Un don reste compté chez l'autre personne,

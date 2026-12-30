@@ -115,6 +115,11 @@ export class Bot extends EventEmitter {
   /** `place` : celle d'un message, 'global', { channel: 3 } ou { member: 7 }. */
   send(place, text) { return this.ask('send', { place, text }); }
   reply(message, text) { return this.send(message.place, text); }
+  /** Répond à la seule personne qui a écrit `message`, là où elle l'a écrit. */
+  answer(message, text) { return this.ask('answer', { message: message.id, text }); }
+  /** Déclare ses commandes, sans « ! » : le serveur ne les montre plus qu'à la
+   *  personne qui les écrit. À refaire à chaque `ready`. */
+  commands(names) { return this.ask('commands', { names }); }
   react(message, emoji) { return this.ask('react', { message: message.id, emoji }); }
   delete(message) { return this.ask('delete', { message: message.id }); }
   /** Le texte de sa fiche, qui s'ouvre d'un clic sur lui. */
