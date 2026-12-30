@@ -1835,7 +1835,12 @@ impl App {
                 };
                 let stakes = [0u32, 10, 50, 200, 1000].map(|n| (n, free(n)));
                 let hint = if self.play.knows_winners {
-                    tr("En Sparks, par joueur.")
+                    match new.stake {
+                        0 => tr(
+                            "En Sparks, par joueur. Avec une mise, tu choisis combien de places sont payées.",
+                        ),
+                        _ => tr("En Sparks, par joueur."),
+                    }
                 } else {
                     tr("En Sparks, par joueur. Le gagnant emporte tout.")
                 };
@@ -1856,10 +1861,8 @@ impl App {
                     let hint = match winners {
                         1 => tr("Le gagnant emporte tout.").to_string(),
                         n => tf!(
-                            "Le pot se partage : {}. Il y a toujours au moins un perdant : à {} joueurs, {} places sont payées.",
-                            split_text(n),
-                            n,
-                            n - 1
+                            "Le pot se partage : {}. Il y a toujours moins de gagnants que de joueurs.",
+                            split_text(n)
                         ),
                     };
                     pills(ui, tr("Places payées"), &hint, &mut winners, &all);

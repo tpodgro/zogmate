@@ -746,7 +746,7 @@ function gameSetup(t, kind) {
     if (inCash()) return box;
     if (S.protocol >= 50 && s.stake) {
       const n = G.winners;
-      pills(tr('Places payées'), n > 1 ? tr`Le pot se partage : ${splitText(n)}. Il y a toujours au moins un perdant : à ${n} joueurs, ${n - 1} places sont payées.` : tr('Le gagnant emporte tout.'), '', PRIZES.map((_, i) => [i + 1, winnersLabel(i + 1)]), n, (v) => act({ Winners: v }));
+      pills(tr('Places payées'), n > 1 ? tr`Le pot se partage : ${splitText(n)}. Il y a toujours moins de gagnants que de joueurs.` : tr('Le gagnant emporte tout.'), '', PRIZES.map((_, i) => [i + 1, winnersLabel(i + 1)]), n, (v) => act({ Winners: v }));
     }
     pills(tr('Partie'), tr`Les blindes montent toutes les ${s.level} minutes`, 'level', [[2, tr('Courte')], [4, tr('Normale')], [8, tr('Longue')]]);
     if (G.felt) {

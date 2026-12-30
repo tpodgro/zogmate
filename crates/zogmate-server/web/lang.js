@@ -224,7 +224,7 @@ const EN = new Map([
   ["Le 1er", "1st only"],
   ["Les {} premiers", "Top {}"],
   ["Le gagnant emporte tout.", "The winner takes all."],
-  ["Le pot se partage : {}. Il y a toujours au moins un perdant : à {} joueurs, {} places sont payées.", "The pot is split: {}. There is always at least one loser: with {} players, {} places are paid."],
+  ["Le pot se partage : {}. Il y a toujours moins de gagnants que de joueurs.", "The pot is split: {}. There are always fewer winners than players."],
   ["Pour la place {}", "For place {}"],
   ["Les derniers en jeu se partagent le pot : {}. Il y a toujours moins de gagnants que de joueurs.", "The last players standing split the pot: {}. There are always fewer winners than players."],
   ["Le salon", "The lounge"],
