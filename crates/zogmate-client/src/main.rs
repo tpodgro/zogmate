@@ -28,6 +28,8 @@ mod calibrate;
 mod calls;
 #[path = "gui/cards.rs"]
 mod cards;
+#[path = "gui/carved.rs"]
+mod carved;
 #[path = "gui/cash.rs"]
 mod cash;
 #[path = "gui/chat.rs"]
@@ -78,6 +80,8 @@ mod gifs;
 mod giving;
 #[path = "gui/hands.rs"]
 mod hands;
+#[path = "gui/hide.rs"]
+mod hide;
 #[path = "gui/history.rs"]
 mod history;
 #[path = "gui/home.rs"]
