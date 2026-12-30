@@ -17,6 +17,9 @@ use zogmate_client::sounds::Sound;
 /// Au-delà, les plus anciennes s'en vont.
 const MOST: usize = 100;
 const WIDE: f32 = 350.0;
+/// La taille des mèches : courtes, pour que le rond reste un rond.
+const WARM: f32 = 0.65;
+const YELLOW: Color32 = Color32::from_rgb(0xff, 0xe6, 0x80);
 /// Elle se balance pendant tant de secondes, et recommence après tant d'autres.
 const RINGS: f32 = 1.1;
 const AGAIN: f32 = 6.0;
@@ -278,11 +281,11 @@ impl App {
         let (rect, r) = ui.allocate_exact_size(egui::vec2(66.0, 46.0), egui::Sense::click());
         let lit = self.bell.open || r.hovered();
         let unseen = self.bell.unseen();
-        // Une braise grise au repos. Du nouveau : elle prend feu, comme la braise d'un
-        // interrupteur (`form::switch`), et se balance avec sa flamme.
+        // Un rond gris au repos. Du nouveau : il devient orange, trois petites
+        // mèches lui poussent, et la clochette est jaune.
         let (fill, ink) = match (unseen > 0, lit) {
-            (true, false) => (theme::ORANGE, theme::INK),
-            (true, true) => (theme::mix(theme::ORANGE, Color32::WHITE, 0.16), theme::INK),
+            (true, false) => (theme::ORANGE, YELLOW),
+            (true, true) => (theme::mix(theme::ORANGE, Color32::WHITE, 0.16), YELLOW),
             (false, true) => (theme::mix(p.hover, p.strong, 0.10), p.strong),
             (false, false) => (p.raised, p.dim),
         };
@@ -290,16 +293,8 @@ impl App {
         let k = motion::toward(ui.ctx(), r.id.with("feu"), unseen > 0, motion::KINDLE);
         let k = if unseen > 0 { motion::bounce(k) } else { k };
         let painter = ui.painter();
-        let at = rect.center() + egui::vec2(0.0, 3.0 * k);
-        blaze::flame(painter, at, 22.0 - 2.0 * k, k, -0.8 * angle, fill);
-        // Le cœur, plus clair, prend en dernier et penche moins.
-        let heart = ((k - 0.35) / 0.65).max(0.0);
-        if heart > 0.0 {
-            let low = at + egui::vec2(0.0, 4.5);
-            blaze::flame(painter, low, 14.0 * heart, k, -0.4 * angle, theme::HEART);
-        }
-        let size = 23.0 - 2.0 * k;
-        icons::paint_swung(painter, icons::BELL, at, size, ink, angle);
+        blaze::licks(painter, rect.center(), 22.0, WARM * k, -0.5 * angle, fill);
+        icons::paint_swung(painter, icons::BELL, rect.center(), 23.0, ink, angle);
         if unseen > 0 {
             let at = rect.center() + egui::vec2(16.0, 16.0);
             rail_badge(ui, at, &unseen.min(99).to_string(), Color32::WHITE);
