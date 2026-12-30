@@ -788,6 +788,7 @@ const EN = new Map([
   ["Couper le son", "Turn sound off"],
   ["Fermer (Échap)", "Close (Esc)"],
   ["Voir sa flamme en grand", "See their flame up close"],
+  ["Clique ou glisse pour la faire tourner", "Click or drag to turn it around"],
   ["{} (cliquer pour agrandir)", "{} (click to enlarge)"],
   ["Regarder en grand", "Watch enlarged"],
   ["{} s", "{} s"],

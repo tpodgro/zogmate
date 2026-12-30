@@ -211,13 +211,7 @@ impl Startle {
             return;
         }
         let own = flame.spin + if flame.back { PI } else { 0.0 };
-        let angle = (own + self.spin + PI).rem_euclid(TAU) - PI;
-        flame.back = angle.abs() > PI / 2.0;
-        flame.spin = if flame.back {
-            angle - PI * angle.signum()
-        } else {
-            angle
-        };
+        (flame.back, flame.spin) = super::flame::turned_by(own + self.spin);
     }
 
     /// Ce qui jaillit : place depuis le pied, rayon, couleur et force. En parts de

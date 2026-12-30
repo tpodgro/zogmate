@@ -852,7 +852,9 @@ function startleTurn({ spin: more }, back = false, spin = 0) {
   if (!more) return { back, spin };
   const turn = 2 * Math.PI, angle = ((spin + (back ? Math.PI : 0) + more + Math.PI) % turn + turn) % turn - Math.PI;
   back = Math.abs(angle) > Math.PI / 2;
-  return { back, spin: back ? angle - Math.PI * Math.sign(angle) : angle };
+  spin = back ? angle - Math.PI * Math.sign(angle) : angle;
+  // Bien de face ou bien de dos, malgré les arrondis.
+  return { back, spin: Math.abs(spin) < 1e-4 ? 0 : spin };
 }
 // Déplace, bascule et étire ce que `paint` dessine d'une flamme posée en (x, y).
 function startleBend(g, x, y, size, s, paint) {

@@ -1369,19 +1369,39 @@ impl Lobby {
             warm: 0.45,
             own: 0.25 + 0.4 * who.level.min(1.0),
         };
-        let pixel = 1.0 / p.ctx().pixels_per_point();
         let mut art = Art::new(p.ctx());
         shadow(&mut art.mesh, foot, vec2(0.50, 0.15) * size, 0.45);
-        if solid && !self.solids.broken() {
-            flame.behind(&mut art, foot, size, pixel);
-            std::mem::replace(&mut art, Art::new(p.ctx())).paint(p);
-            p.add(self.solids.flame(flame.volume(foot, size), light, 1.0));
-            flame.over(&mut art, foot, size, pixel);
-        } else {
+        art.paint(p);
+        if !(solid && self.stand(p, &flame, light, foot, size)) {
+            let pixel = 1.0 / p.ctx().pixels_per_point();
+            let mut art = Art::new(p.ctx());
             let light = Some(light);
             Flame { light, ..flame }.mesh(&mut art, foot, size, pixel);
+            art.paint(p);
         }
+    }
+
+    /// Une flamme en volume, posée en `foot`. Faux si cette carte graphique n'en veut
+    /// pas : rien n'est peint.
+    pub fn stand(
+        &self,
+        p: &egui::Painter,
+        flame: &Flame,
+        light: flame::Light,
+        foot: Pos2,
+        size: f32,
+    ) -> bool {
+        if self.solids.broken() {
+            return false;
+        }
+        let pixel = 1.0 / p.ctx().pixels_per_point();
+        let mut art = Art::new(p.ctx());
+        flame.behind(&mut art, foot, size, pixel);
+        std::mem::replace(&mut art, Art::new(p.ctx())).paint(p);
+        p.add((self.solids).flame(flame.volume(foot, size), light, 1.0));
+        flame.over(&mut art, foot, size, pixel);
         art.paint(p);
+        true
     }
 }
 
