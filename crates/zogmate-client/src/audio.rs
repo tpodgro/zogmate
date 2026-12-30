@@ -262,6 +262,8 @@ pub struct Controls {
     pub muted_volume: Mutex<HashMap<ClientId, f32>>,
     /// Volume du son de chaque partage d'écran regardé (1.0 par défaut).
     pub share_volume: Mutex<HashMap<ClientId, f32>>,
+    /// Volume à rendre aux partages que j'ai coupés d'un clic.
+    pub muted_share: Mutex<HashMap<ClientId, f32>>,
     /// Partages qu'on entend : les autres se taisent, même regardés.
     pub heard_shares: Mutex<HashSet<ClientId>>,
     /// Partages d'écran dont on reçoit du son en ce moment.
@@ -363,6 +365,7 @@ impl Controls {
             user_volume: Mutex::new(HashMap::new()),
             muted_volume: Mutex::default(),
             share_volume: Mutex::new(HashMap::new()),
+            muted_share: Mutex::default(),
             heard_shares: Mutex::default(),
             share_sound: Mutex::new(HashSet::new()),
             vad_db: AtomicI32::new(vad_db),
@@ -903,6 +906,36 @@ impl Controls {
             }
         } else {
             self.set_user_volume(id, self.muted_volume(id).unwrap_or(1.0));
+        }
+    }
+    /// Volume que j'ai choisi pour le partage de cette personne.
+    pub fn share_volume(&self, id: ClientId) -> f32 {
+        let volumes = self.share_volume.lock();
+        volumes.map_or(1.0, |v| v.get(&id).copied().unwrap_or(1.0))
+    }
+    pub fn set_share_volume(&self, id: ClientId, volume: f32) {
+        if let Ok(mut v) = self.share_volume.lock() {
+            v.insert(id, volume);
+        }
+        // Réglé à la main : il n'y a plus rien à rendre.
+        if let Ok(mut m) = self.muted_share.lock() {
+            m.remove(&id);
+        }
+    }
+    /// Volume que ce partage retrouvera, si je l'ai coupé d'un clic.
+    pub fn muted_share(&self, id: ClientId) -> Option<f32> {
+        self.muted_share.lock().ok()?.get(&id).copied()
+    }
+    /// Coupe ce partage pour moi seul, ou lui rend le volume qu'il avait.
+    pub fn toggle_share_mute(&self, id: ClientId) {
+        let now = self.share_volume(id);
+        if now > 0.0 {
+            self.set_share_volume(id, 0.0);
+            if let Ok(mut m) = self.muted_share.lock() {
+                m.insert(id, now);
+            }
+        } else {
+            self.set_share_volume(id, self.muted_share(id).unwrap_or(1.0));
         }
     }
     pub fn voice_volume(&self) -> f32 {
@@ -2279,6 +2312,25 @@ mod tests {
         let mut frame = hiss();
         level.process(&mut frame, true);
         assert!((rms_db(&frame) + 60.0).abs() < 3.0, "{}", rms_db(&frame));
+    }
+
+    /// Un stream réglé à 25 % puis coupé revient à 25 %, pas à 100 %.
+    #[test]
+    fn a_muted_share_gets_its_volume_back() {
+        let c = Controls::new(TransmitMode::Continuous, -45, 1.0);
+        c.set_share_volume(7, 0.25);
+        c.toggle_share_mute(7);
+        assert_eq!((c.share_volume(7), c.muted_share(7)), (0.0, Some(0.25)));
+        c.toggle_share_mute(7);
+        assert_eq!((c.share_volume(7), c.muted_share(7)), (0.25, None));
+        // Remonté au curseur pendant la coupure : c'est ce réglage qui compte.
+        c.toggle_share_mute(7);
+        c.set_share_volume(7, 0.6);
+        c.toggle_share_mute(7);
+        c.toggle_share_mute(7);
+        assert_eq!(c.share_volume(7), 0.6);
+        // La voix de la même personne n'est pas touchée.
+        assert_eq!((c.user_volume(7), c.muted_volume(7)), (1.0, None));
     }
 
     #[test]

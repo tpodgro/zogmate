@@ -722,6 +722,7 @@ impl App {
             (&self.settings.user_volumes, &self.controls.user_volume),
             (&self.settings.muted_volumes, &self.controls.muted_volume),
             (&self.settings.share_volumes, &self.controls.share_volume),
+            (&self.settings.muted_shares, &self.controls.muted_share),
         ] {
             if let Ok(mut live) = live.lock() {
                 match saved.get(identity) {
@@ -735,11 +736,23 @@ impl App {
         self.controls.set_blocked(id, pokes, whispers);
     }
 
-    pub(super) fn remember_volume(&mut self, identity: &str, volume: f32, share: bool) {
-        let saved = if share {
-            &mut self.settings.share_volumes
+    /// `muted` : le volume à rendre, si on vient de couper d'un clic.
+    pub(super) fn remember_volume(
+        &mut self,
+        identity: &str,
+        volume: f32,
+        muted: Option<f32>,
+        share: bool,
+    ) {
+        let s = &mut self.settings;
+        let (saved, before) = if share {
+            (&mut s.share_volumes, &mut s.muted_shares)
         } else {
-            &mut self.settings.user_volumes
+            (&mut s.user_volumes, &mut s.muted_volumes)
+        };
+        match muted.filter(|_| !identity.is_empty()) {
+            Some(v) => before.insert(identity.to_string(), v),
+            None => before.remove(identity),
         };
         if identity.is_empty() || (volume - 1.0).abs() < 0.005 {
             saved.remove(identity);
@@ -754,12 +767,7 @@ impl App {
     pub(super) fn volumes_tick(&mut self, ctx: &egui::Context) {
         let note = ctx.data_mut(|d| d.remove_temp::<VolumeNote>(volume_note()));
         if let Some(note) = note {
-            self.remember_volume(&note.identity, note.volume, false);
-            let muted = &mut self.settings.muted_volumes;
-            match note.muted.filter(|_| !note.identity.is_empty()) {
-                Some(before) => muted.insert(note.identity, before),
-                None => muted.remove(&note.identity),
-            };
+            self.remember_volume(&note.identity, note.volume, note.muted, false);
         }
         if let Some(at) = self.unsaved {
             if at.elapsed() > Duration::from_millis(700) {
