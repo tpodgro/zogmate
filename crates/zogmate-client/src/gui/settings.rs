@@ -283,6 +283,8 @@ pub struct Settings {
     pub poke_limit: Option<u16>,
     /// Un poke reçu fait trembler la fenêtre.
     pub poke_shake: bool,
+    /// Au poker, comment me prévenir que mon temps s'achève.
+    pub poker_nudge: super::nudge::Options,
     /// Ma clé de rendez-vous, donnée à mes amis uniquement.
     pub rendezvous: String,
     /// Appels directs entre amis (ouvre un port pour être joignable).
@@ -496,6 +498,7 @@ impl Default for Settings {
             accept_pokes: true,
             poke_limit: None,
             poke_shake: true,
+            poker_nudge: Default::default(),
             rendezvous: String::new(),
             direct_calls: true,
             language: "auto".into(),

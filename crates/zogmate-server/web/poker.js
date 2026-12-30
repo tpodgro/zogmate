@@ -325,6 +325,7 @@ function paintPlate(g, W, c, v, tall) {
 
 // Mes deux cartes, en main, devant la table.
 function paintMine(g, W, H, view, foot, self, { mine: [x, y], mw, high }, flame, stamp) {
+  parlor.mine = self;
   const v = G.table.stage.Poker, h = v.hands[self.seat], gone = h.status === 'Folded' || (h.status === 'Out' && !v.over);
   // Le bas s'assombrit sous mes boutons.
   const low = Math.min(H, view.top + view.high), rise = Math.min(H - foot, low) - 70, shade = g.createLinearGradient(0, rise, 0, low);
@@ -362,6 +363,7 @@ function drawParlor(stamp) {
   const g = canvas.getContext('2d');
   g.setTransform(ratio, 0, 0, ratio, 0, 0); g.imageSmoothingQuality = 'high';
   paintTable(g, W, H, ratio, W < H * 1.25 ? plan.haut : plan.large, stamp);
+  paintNudge(g, H);
 }
 function renderPoker() {
   const t = G.table, v = t.stage.Poker, { body } = G.nodes, me = t.me !== null && v.hands[t.me] ? t.me : null;
@@ -594,4 +596,68 @@ function pokerArt(canvas) {
   g.setTransform(3, 0, 0, 3, 450, 267); g.clearRect(-150, -89, 300, 150); g.imageSmoothingQuality = 'high';
   for (const [x, y, angle, c] of [[-50, 8, -0.22, 45], [50, 8, 0.22, 43], [0, -4, 0, 48]]) heldCard(g, [x, y], 68, angle, c, false);
   for (const [x, n] of [[-122, 1660], [122, 780]]) paintStacks(g, [x, 34], 13, n);
+}
+
+// --- Quand mon temps s'achève ------------------------------------------------------------------------
+// Comme dans l'application (`gui/nudge.rs`), sauf qu'une page ne peut pas passer devant les autres
+// fenêtres : son onglet affiche le décompte.
+const nudge = { rung: false, title: null };
+const nudgeOptions = () => ({ seconds: 10, front: true, count: true, shake: true, ...S.settings.pokerNudge });
+// Millisecondes avant la fin où l'on prévient. Sur un tour court, pas avant d'en avoir laissé passer le tiers.
+const nudgeFrom = (total) => Math.min(nudgeOptions().seconds * 1000, Math.floor(total / 3) * 2);
+function myPokerTurn() {
+  const t = G.table; if (!t || paused() || t.me === null || stageOf(t) !== 'Poker') return false;
+  const v = t.stage.Poker, hand = v.hands[t.me];
+  return v.turn === t.me && !!hand && !hand.away;
+}
+const nudgeLeft = () => { const left = myPokerTurn() ? timeLeft() : 0; return left <= nudgeFrom(G.table ? G.table.total : 0) ? left : 0; };
+function nudgeTick() {
+  const mine = myPokerTurn(), left = nudgeLeft(), o = nudgeOptions();
+  if (!mine || timeLeft() > nudgeFrom(G.table.total) + 1000) nudge.rung = false;
+  if (left && !nudge.rung) {
+    nudge.rung = true;
+    if (o.front) { window.focus(); if (!G.shown) showGame(); }
+    if (o.shake) {
+      const push = Array.from({ length: 15 }, (_, i) => { const t = i / 20, k = 12 * (1 - t / 0.7); return { translate: `${Math.sin(t * 95) * k}px ${Math.cos(t * 71) * k * 0.6}px` }; });
+      move($('app'), [{ translate: '0 0' }, ...push, { translate: '0 0' }], 700, 'linear');
+      if (navigator.vibrate) navigator.vibrate([120, 60, 120]);
+    }
+  }
+  // L'onglet reprend son titre, sauf si un autre l'a remplacé entre-temps.
+  const title = left && o.front && document.hidden ? tr`${Math.ceil(left / 1000)} s pour jouer` : null;
+  if (nudge.title && document.title === nudge.title[1] && title !== nudge.title[1]) { document.title = nudge.title[0]; nudge.title = null; }
+  if (title && document.title !== title) { nudge.title = [document.title, title]; document.title = title; }
+}
+// Les secondes qui me restent, à gauche de ma flamme, ou au-dessus quand c'est étroit.
+function paintNudge(g, H) {
+  const left = nudgeLeft(), me = parlor.mine; if (!left || !me || !nudgeOptions().count) return;
+  const secs = Math.ceil(left / 1000), r = clamp(H * 0.06, 32, 46), ring = me.r * 1.28 + 14 + r, beat = (secs * 1000 - left) / 350;
+  let [x, y] = me.flame; x -= ring;
+  if (x - r < 8) { x = Math.max(r + 8, me.flame[0]); y = me.flame[1] - ring; }
+  // Une plaque sombre et de l'or, comme les noms et les jetons. Le bord se vide avec le temps, et
+  // rougeoie à la fin.
+  const size = r * 1.05 * (still() || beat >= 1 ? 1 : 1 + 0.07 * Math.sin(beat * Math.PI)), ink = secs <= 3 ? '#ff502b' : GOLD;
+  const edge = (k, alpha) => { g.globalAlpha = alpha; g.beginPath(); g.arc(x, y, r - 4, -Math.PI / 2, Math.PI * (2 * k - 0.5)); g.stroke(); g.globalAlpha = 1; };
+  g.fillStyle = 'rgb(23 16 18 / .9)'; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = ink; g.lineWidth = 3; edge(1, 0.18); edge(left / nudgeFrom(G.table.total), 1);
+  g.font = `800 ${size}px Rubik, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillStyle = ink; g.fillText(secs, x, y + r * 0.05); g.textAlign = 'left';
+}
+function nudgeMenu() {
+  const box = el('div', 'nudge-menu'), set = (change) => { S.settings.pokerNudge = { ...nudgeOptions(), ...change }; store.set('settings', S.settings); };
+  const pills = el('div', 'pills'); pills.setAttribute('role', 'group'); pills.setAttribute('aria-label', tr('Me prévenir à'));
+  for (const n of [5, 10, 15]) {
+    const b = el('button', '', n + ' s'), on = n === nudgeOptions().seconds; b.type = 'button'; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+    b.onclick = (e) => { e.stopPropagation(); set({ seconds: n }); for (const other of pills.children) { other.classList.toggle('on', other === b); other.setAttribute('aria-pressed', other === b); } };
+    pills.append(b);
+  }
+  const ask = el('div', 'desk-row'); ask.append(el('span', 'grow', tr('Me prévenir à')), pills);
+  box.append(el('div', 'menu-head', tr("Quand mon temps s'achève")), ask);
+  for (const [key, label, hint] of [['front', tr('Revenir à la table'), tr("Dans un autre onglet, son titre affiche les secondes : un navigateur ne laisse pas une page passer devant.")], ['count', tr('Afficher un grand décompte'), ''], ['shake', tr('Faire trembler la fenêtre'), tr('Comme pour un poke')]]) {
+    const row = el('label', 'desk-row'), text = el('span', 'grow'), input = el('input', 'switch');
+    input.type = 'checkbox'; input.checked = nudgeOptions()[key]; input.setAttribute('role', 'switch'); input.onchange = () => set({ [key]: input.checked });
+    text.append(el('div', '', label)); if (hint) text.append(el('div', 'muted small', hint));
+    row.append(text, input); box.append(row);
+  }
+  return box;
 }

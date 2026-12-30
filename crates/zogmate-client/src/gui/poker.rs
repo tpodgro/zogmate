@@ -14,7 +14,7 @@ use zogmate_proto::games::{Act, HIDDEN, MAX_POKER, Move, PokerView, RANKS, Rebuy
 /// Le tapis, sous les images de la salle le temps qu'elles arrivent.
 const DUSK: Color32 = Color32::from_rgb(0x24, 0x12, 0x16);
 /// Ce qui porte un texte dans la salle.
-const PLATE: Color32 = Color32::from_rgb(0x17, 0x10, 0x12);
+pub const PLATE: Color32 = Color32::from_rgb(0x17, 0x10, 0x12);
 /// Du milieu d'une flamme à son pied, en rayons.
 pub(super) const FOOT: f32 = 0.98;
 /// Combien les cartes posées se relèvent vers nous.
