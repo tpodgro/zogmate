@@ -39,7 +39,8 @@ pub fn export_to(path: PathBuf) -> bool {
     let Ok(password) = std::env::var(EXPORT_PASSWORD) else {
         return false;
     };
-    let settings = Settings::load();
+    let mut settings = Settings::load();
+    date_unsynced(&mut settings, now());
     Bundle::from_device(
         &net::config_dir(),
         settings.shared_toml(),
@@ -47,6 +48,15 @@ pub fn export_to(path: PathBuf) -> bool {
     )
     .and_then(|b| account::export_file(&path, &password, &b))
     .is_ok()
+}
+
+/// Sans synchronisation, personne ne date mes changements : ceux qui partent avec
+/// le compte le sont maintenant. Sinon, un vieux dépôt d'un autre appareil
+/// passerait pour plus récent et les remplacerait.
+fn date_unsynced(s: &mut Settings, now: u64) {
+    if !s.sync_devices {
+        s.account_updated = now;
+    }
 }
 
 /// Désinstaller la version du Microsoft Store efface le compte, et Windows ne
@@ -113,6 +123,9 @@ pub struct AccountUi {
     checked: Option<Instant>,
     /// Le rappel de sauvegarde a été examiné depuis le lancement.
     reminded: bool,
+    /// Un autre compte est installé, l'application va redémarrer : l'ancien ne
+    /// touche plus aux réglages.
+    pub(super) adopted: bool,
 }
 
 /// Côté du QR code à l'écran, au plus.
@@ -218,7 +231,8 @@ fn sync_thread(shared: Arc<Mutex<SyncShared>>, ctx: egui::Context) {
 }
 
 impl App {
-    fn my_bundle(&self) -> Result<Bundle, String> {
+    fn my_bundle(&mut self) -> Result<Bundle, String> {
+        date_unsynced(&mut self.settings, now());
         Bundle::from_device(
             &net::config_dir(),
             self.settings.shared_toml(),
@@ -377,6 +391,7 @@ impl App {
         self.settings.account_updated = bundle.updated;
         self.settings.sync_devices = true;
         self.settings.save();
+        self.account.adopted = true;
         // L'identité est lue au démarrage : on relance pour repartir proprement.
         if let Ok(exe) = std::env::current_exe() {
             let _ = std::process::Command::new(exe).spawn();
@@ -708,6 +723,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_unsynced_account_leaves_with_todays_date() {
+        let mut s = Settings::default();
+        date_unsynced(&mut s, 500);
+        assert_eq!(s.account_updated, 500);
+        // Synchronisé, chaque changement a déjà la sienne.
+        s.sync_devices = true;
+        date_unsynced(&mut s, 900);
+        assert_eq!(s.account_updated, 500);
     }
 
     #[test]
