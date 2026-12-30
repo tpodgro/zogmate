@@ -21,6 +21,26 @@ pub const ROOMS: u8 = 5;
 /// Cette borne ne sert qu'à garder des comptes justes : huit mises tiennent dans
 /// un `u32`.
 pub const MAX_STAKE: u32 = 100_000_000;
+/// Ce que reçoit chaque place payée d'un tournoi, en pour cent du pot, selon le
+/// nombre de places payées. La première ligne : le gagnant emporte tout.
+pub const PRIZES: [&[u32]; 4] = [&[100], &[65, 35], &[50, 30, 20], &[40, 30, 20, 10]];
+
+/// Places vraiment payées : toujours moins que de joueurs, pour que quelqu'un perde.
+pub fn paid_places(places: u8, players: usize) -> usize {
+    let most = players.saturating_sub(1).min(PRIZES.len());
+    usize::from(places).min(most).max(1)
+}
+
+/// Le partage du pot entre les places payées, de la première à la dernière. Ce qui ne
+/// se divise pas va au premier.
+pub fn prizes(pot: u32, places: u8, players: usize) -> Vec<u32> {
+    let parts = PRIZES[paid_places(places, players) - 1];
+    let part = |p: &u32| (u64::from(pot) * u64::from(*p) / 100) as u32;
+    let mut won: Vec<u32> = parts.iter().map(part).collect();
+    won[0] += pot - won.iter().sum::<u32>();
+    won
+}
+
 /// Jetons donnés à chacun au début d'une partie de poker.
 pub const CHIPS: u32 = 1500;
 
@@ -120,7 +140,7 @@ impl Default for DrawSetup {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PokerSetup {
-    /// Sparks misés par chacun ; le gagnant prend tout.
+    /// Sparks misés par chacun. Le gagnant prend tout, ou partage (voir [`PRIZES`]).
     pub stake: u32,
     /// Secondes pour jouer.
     pub seconds: u8,
@@ -430,6 +450,9 @@ pub enum Act {
     /// La salle où l'on jouera au poker (gérant, avant le début). Elle ne change
     /// que le décor : même avec des mises déposées, on peut en changer.
     Room(u8),
+    // ---- Protocole 50 ----
+    /// Combien de joueurs se partagent le pot d'un tournoi (gérant, avant le début).
+    Winners(u8),
 }
 
 /// S'entraîner avec des robots : ouvert à tout gérant. Le reste déclenche ce qu'on
@@ -759,6 +782,26 @@ mod tests {
         house.sanitize();
         assert_eq!((house.rebuy, house.cash), (14, MAX_SMALL));
         assert_eq!(house.caves(), (400_000, 4_000_000));
+    }
+
+    #[test]
+    fn the_pot_is_shared_to_the_last_spark() {
+        assert!(PRIZES.iter().all(|p| p.iter().sum::<u32>() == 100));
+        assert_eq!(prizes(150, 1, 3), [150]);
+        assert_eq!(prizes(200, 3, 4), [100, 60, 40]);
+        assert_eq!(prizes(7, 3, 8), [4, 2, 1]);
+        // Il reste toujours au moins un perdant.
+        assert_eq!(prizes(150, 3, 3), [98, 52]);
+        assert_eq!(prizes(100, 4, 2), [100]);
+        for places in 0..=9 {
+            for players in 0..=MAX_POKER {
+                for pot in [0, 1, 99, u32::MAX] {
+                    let won = prizes(pot, places, players);
+                    assert_eq!(won.iter().sum::<u32>(), pot);
+                    assert!(won.is_sorted_by(|a, b| a >= b));
+                }
+            }
+        }
     }
 
     #[test]

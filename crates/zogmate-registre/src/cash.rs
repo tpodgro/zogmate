@@ -294,6 +294,7 @@ impl Tables {
         let done = s.out.is_some() && s.balance() == 0;
         Some(Stake {
             table: table.to_string(),
+            won: 0,
             fate: if done { Fate::Cashed } else { Fate::Playing },
             pot: if done { s.paid } else { s.balance() },
             mine: s.brought,

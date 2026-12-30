@@ -3,7 +3,7 @@
 
 use super::{
     Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39, V42, V43, V44, V45,
-    V49,
+    V49, V50,
 };
 use crate::games::holdem::{Holdem, Next};
 use crate::games::refuge::Refuge;
@@ -15,8 +15,8 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use zogmate_proto::games::{
     Act, BALLOT, Ballot, Brief, CHEER_EVERY, CHEERS, CHIPS, DrawPhase, DrawView, Felt, HIDDEN,
-    Hand, House, Ink, Kind, MAX_GUESS, Move, Paused, PokerSetup, PokerView, ROBOT, ROOMS, Rebuy,
-    Recess, Said, Seat, Setup, Stage, Status, THROW_EVERY, THROWS, Table, Test,
+    Hand, House, Ink, Kind, MAX_GUESS, Move, PRIZES, Paused, PokerSetup, PokerView, ROBOT, ROOMS,
+    Rebuy, Recess, Said, Seat, Setup, Stage, Status, THROW_EVERY, THROWS, Table, Test,
 };
 use zogmate_proto::refuge::{Place, RefugeAct};
 use zogmate_proto::{ClientId, ServerMsg, clean_message, rights, sparks};
@@ -154,6 +154,8 @@ pub(super) struct Game {
     house: House,
     /// La salle où se joue un poker.
     room: u8,
+    /// Combien de joueurs se partagent le pot d'un tournoi.
+    places: u8,
     /// Les comptes d'un cashgame, et le nombre de coups qu'ils couvrent.
     books: BTreeMap<String, Account>,
     hand: u32,
@@ -188,6 +190,7 @@ impl Game {
             setup,
             house: House::default(),
             room: 0,
+            places: 1,
             books: BTreeMap::new(),
             hand: 0,
             rolling: false,
@@ -245,6 +248,12 @@ impl Game {
         }
         self.books.clear();
         (self.hand, self.rolling) = (0, false);
+    }
+
+    /// Une version d'avant le partage du pot croirait que le gagnant emporte tout, et
+    /// ne saurait pas réclamer sa part.
+    fn shares(&self) -> bool {
+        self.places > 1 && self.setup.stake() > 0 && !self.is_cash()
     }
 
     fn is_cash(&self) -> bool {
@@ -1141,6 +1150,9 @@ const NO_GAME: &str = "il n'y a pas de partie dans ce canal";
 const NOT_HOST: &str = "seul celui qui gère la partie peut faire ça";
 const STARTED: &str = "la partie a déjà commencé";
 const PAUSED: &str = "la partie est en pause";
+const OUTDATED: &str = "mets Zogmate à jour pour jouer un tournoi à plusieurs gagnants";
+const BEHIND: &str =
+    "un joueur assis doit d'abord mettre Zogmate à jour pour jouer à plusieurs gagnants";
 const AWAY: &str = "tu regardes la partie d'un autre canal : arrête d'abord de la regarder";
 
 impl Server {
@@ -1177,6 +1189,12 @@ impl Server {
         let g = st.games.get_mut(&channel).ok_or(NO_GAME)?;
         let seat = g.playing(&me);
         let host = g.host == me;
+        let clients = &st.clients;
+        let outdated = |g: &Game| {
+            let ids = g.chairs.iter().filter_map(|c| c.client);
+            ids.filter_map(|id| clients.get(&id))
+                .any(|c| c.protocol < V50)
+        };
         if let Act::Watch(on) = act {
             if on && seat.is_some() {
                 return Err("tu joues déjà".into());
@@ -1218,6 +1236,9 @@ impl Server {
             Act::Join => {
                 if seat.is_some() {
                     return Ok(());
+                }
+                if g.shares() && c.protocol < V50 {
+                    return Err(OUTDATED.into());
                 }
                 let cash = g.is_cash();
                 let enters = !cash && matches!(g.play, Play::Poker(_));
@@ -1291,7 +1312,11 @@ impl Server {
                 if g.staked() && setup.stake() != g.setup.stake() {
                     g.unstake();
                 }
-                g.setup = setup;
+                let before = std::mem::replace(&mut g.setup, setup);
+                if g.shares() && outdated(g) {
+                    g.setup = before;
+                    return Err(BEHIND.into());
+                }
                 if !g.setup.robots() {
                     g.chairs.retain(|c| !c.robot);
                 }
@@ -1329,6 +1354,23 @@ impl Server {
                 return Err(NO_GAME.into());
             }
             Act::Room(room) => g.room = room,
+            Act::Winners(_) if !host => return Err(NOT_HOST.into()),
+            Act::Winners(_) if !g.waiting() => return Err(STARTED.into()),
+            Act::Winners(_) if !matches!(g.setup, Setup::Poker(_)) || g.is_cash() => {
+                return Err(NO_GAME.into());
+            }
+            Act::Winners(places) => {
+                let places = places.clamp(1, PRIZES.len() as u8);
+                let before = std::mem::replace(&mut g.places, places);
+                if g.shares() && outdated(g) {
+                    g.places = before;
+                    return Err(BEHIND.into());
+                }
+                // Chacun a misé pour l'ancien partage.
+                if g.staked() && places != before {
+                    g.unstake();
+                }
+            }
             Act::Start if !host => return Err(NOT_HOST.into()),
             Act::Start if !g.waiting() => return Err(STARTED.into()),
             Act::Start => g.start()?,
@@ -1367,6 +1409,9 @@ impl Server {
             }
             Act::Ticket { body, signature } => {
                 let seat = seat.ok_or("tu ne joues pas")?;
+                if g.shares() && c.protocol < V50 {
+                    return Err(OUTDATED.into());
+                }
                 let stake = g.setup.stake();
                 let wrong = || "cette mise n'est pas valable".to_string();
                 let amount = |kind| ticket(kind, &body, &signature, &g.id, &me);
@@ -1766,6 +1811,13 @@ impl Server {
         Some(ServerMsg::Room(g.room))
     }
 
+    /// Les places payées de son tournoi, à dire avant la table elle-même.
+    fn winners_msg(st: &Inner, c: &Client) -> Option<ServerMsg> {
+        let g = st.games.get(&c.table_channel());
+        let g = g.filter(|g| c.protocol >= V50 && matches!(g.setup, Setup::Poker(_)))?;
+        Some(ServerMsg::Winners(g.places))
+    }
+
     /// Les spectateurs assis à la partie que `c` a sous les yeux. Ceux qui regardent
     /// d'un canal qu'il ne voit pas n'y figurent pas.
     fn stands_msg(st: &Inner, c: &Client) -> ServerMsg {
@@ -1789,6 +1841,9 @@ impl Server {
             }
             if let Some(room) = Self::room_msg(st, c) {
                 Self::send_to(c, &room);
+            }
+            if let Some(places) = Self::winners_msg(st, c) {
+                Self::send_to(c, &places);
             }
             Self::send_to(c, &Self::table_msg(st, c));
         }
@@ -1915,6 +1970,7 @@ impl Server {
         };
         let mut out = Vec::from_iter(Self::recess_msg(st, c));
         out.extend(Self::room_msg(st, c));
+        out.extend(Self::winners_msg(st, c));
         if c.protocol >= V44 {
             out.push(Self::stands_msg(st, c));
         }

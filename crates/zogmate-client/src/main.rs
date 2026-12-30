@@ -1842,6 +1842,7 @@ impl App {
             | ServerMsg::Steps(_)
             | ServerMsg::Recess(_)
             | ServerMsg::Room(_)
+            | ServerMsg::Winners(_)
             | ServerMsg::Stands(_) => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
             // Traités par `handle_chat`.

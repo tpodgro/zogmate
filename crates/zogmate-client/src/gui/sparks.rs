@@ -1008,6 +1008,7 @@ impl App {
                 | Action::SendLimit(_)
                 | Action::PlayLimit(_)
                 | Action::Stake { .. }
+                | Action::StakeShared { .. }
                 | Action::Bring { .. }
                 | Action::Feedback { .. }
                 | Action::Erase
@@ -1059,7 +1060,7 @@ impl App {
                     self.ask_sparks(Action::Open);
                 } else if clicked || opening {
                     self.sparks.message = Some((refusal(&code).into(), true));
-                    if let Action::Stake { table, .. } = &action
+                    if let Action::Stake { table, .. } | Action::StakeShared { table, .. } = &action
                         && self.enters_with(table)
                     {
                         // Assis à la table, je ne vois pas ce message.
@@ -1301,9 +1302,14 @@ impl App {
         }
     }
 
-    /// Le pot d'une partie est à moi.
-    pub(super) fn toast_won(&mut self, pot: u32) {
-        self.toast_sparks(vec![(pot, tr("tu remportes la partie").into())]);
+    /// Le pot d'une partie est à moi, ou une part.
+    pub(super) fn toast_won(&mut self, won: u32, shared: bool) {
+        let why = if shared {
+            tr("ta part du pot")
+        } else {
+            tr("tu remportes la partie")
+        };
+        self.toast_sparks(vec![(won, why.into())]);
     }
 
     /// Annonce des gains. Ceux qui arrivent ensemble tiennent dans une seule bulle.

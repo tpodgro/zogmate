@@ -273,9 +273,14 @@ impl App {
                 if setup.stake == 0 {
                     fact(ui, tr("Mise"), tr("Gratuit"));
                 } else {
-                    let entries = self.play.entries(t);
-                    let pot = tf!("{} Sparks", amount(setup.stake.saturating_mul(entries)));
-                    fact(ui, tr("Pour le vainqueur"), &pot);
+                    let prizes = self.play.prizes(t);
+                    for (n, won) in prizes.iter().enumerate() {
+                        let place = match n {
+                            0 => tr("Pour le vainqueur").to_string(),
+                            n => tf!("Pour la place {}", n + 1),
+                        };
+                        fact(ui, &place, &tf!("{} Sparks", amount(*won)));
+                    }
                     let stake = tf!("{} Sparks", amount(setup.stake));
                     fact(ui, tr("Mise de chacun"), &stake);
                 }
@@ -287,7 +292,18 @@ impl App {
                 fact(ui, tr("Recave"), &rebuy);
                 fact(ui, tr("Temps pour jouer"), &format!("{} s", setup.seconds));
             });
-            form::note(ui, tr("Le dernier en jeu emporte tout."));
+            if self.play.winners > 1 && setup.stake > 0 {
+                let split = super::games::split_text(self.play.winners);
+                form::note(
+                    ui,
+                    &tf!(
+                        "Les derniers en jeu se partagent le pot : {}. Il y a toujours moins de gagnants que de joueurs.",
+                        split
+                    ),
+                );
+            } else {
+                form::note(ui, tr("Le dernier en jeu emporte tout."));
+            }
             form::group(ui, tr("Blindes"), |ui| {
                 fact(
                     ui,

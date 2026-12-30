@@ -58,8 +58,8 @@ struct Wager {
     said: Option<(Action, Instant)>,
     /// La partie a commencé avec ma mise.
     started: bool,
-    /// Je l'ai gagnée : je réclame le pot, même si la table a changé depuis.
-    won: bool,
+    /// J'ai gagné : ce que je réclame au registre, même si la table a changé depuis.
+    won: Option<Action>,
 }
 
 #[derive(Default)]
@@ -96,6 +96,11 @@ pub struct Play {
     pub(super) felt: Felt,
     /// La salle de ce poker (protocole 49).
     pub(super) room: u8,
+    /// Places payées de ce tournoi (protocole 50). Zéro : le serveur n'en dit rien, et
+    /// le gagnant emporte tout.
+    pub(super) winners: u8,
+    /// Le serveur sait partager le pot.
+    knows_winners: bool,
     /// Le serveur connaît les salles : on peut en choisir une.
     knows_rooms: bool,
     /// Mes Sparks en cashgame, et la dernière table qui me les a rendus.
@@ -211,6 +216,29 @@ impl Play {
         let of = |i: usize| self.felt.entries.get(i).map_or(1, |n| u32::from(*n).max(1));
         let paid = t.seats.iter().enumerate().filter(|(_, s)| s.paid);
         paid.map(|(i, _)| of(i)).sum()
+    }
+
+    /// Ce que gagne chaque place payée de ce tournoi, de la première à la dernière.
+    /// Vide s'il est gratuit.
+    pub(super) fn prizes(&self, t: &Table) -> Vec<u32> {
+        let pot = t.setup.stake().saturating_mul(self.entries(t));
+        if pot == 0 {
+            return vec![];
+        }
+        let paid = t.seats.iter().filter(|s| s.paid).count();
+        games::prizes(pot, self.winners, paid)
+    }
+
+    /// Déposer ma mise, pour le partage que la table annonce.
+    fn stake(&self, table: String, amount: u32) -> Action {
+        match self.winners {
+            0 | 1 => Action::Stake { table, amount },
+            places => Action::StakeShared {
+                table,
+                amount,
+                places,
+            },
+        }
     }
 
     fn note(&mut self, line: Line) {
@@ -562,6 +590,7 @@ impl App {
             }
             ServerMsg::Recess(now) => self.play.halt.hear(now),
             ServerMsg::Room(room) => self.play.room = room,
+            ServerMsg::Winners(n) => self.play.winners = n,
             ServerMsg::Stands(all) => {
                 super::stands::settle(&mut self.play.bench, &all);
                 self.play.stands = all;
@@ -878,7 +907,7 @@ impl App {
         }
         self.effects(&cues);
         if restaked {
-            let text = tr("Poker : la mise a changé, tes Sparks te sont rendus.");
+            let text = tr("Poker : les réglages ont changé, tes Sparks te sont rendus.");
             self.toast_to(text, false, Go::Game);
         }
         self.drop_alerts(|(sound, who)| match sound {
@@ -1048,6 +1077,7 @@ impl App {
             self.play.knows_pause = v.protocol >= 39;
             self.play.knows_tests = v.protocol >= 42;
             self.play.knows_rooms = v.protocol >= 49;
+            self.play.knows_winners = v.protocol >= 50;
             self.play.night.set_place(refuge::place_of(&table.setup));
             self.ui_strip(ui, &table, v);
             if table.stage != Stage::Waiting {
@@ -1198,7 +1228,12 @@ impl App {
                     self.act(Act::Leave);
                 }
             } else {
-                let lost = matches!(&t.stage, Stage::Poker(_)) && t.setup.stake() > 0;
+                // Éliminé à une place payée, on garde sa part en partant.
+                let safe = self.play.winners > 1
+                    && matches!(&t.stage, Stage::Poker(p) if t.me.is_some_and(|i| {
+                        p.hands.get(usize::from(i)).is_some_and(|h| h.status == Status::Out)
+                    }));
+                let lost = matches!(&t.stage, Stage::Poker(_)) && t.setup.stake() > 0 && !safe;
                 let ask = if self.play.felt.house.is_cash() {
                     tr("Quitter la table ? Tu repars avec tes jetons, ce coup-ci est abandonné.")
                 } else if lost {
@@ -1434,7 +1469,7 @@ impl App {
                     Setup::Wolves(s) => self.ui_wolves_setup(ui, s.clone(), t),
                 }
             } else {
-                ui_summary(ui, t, self.play.felt.house, self.play.room);
+                ui_summary(ui, t, &self.play);
             }
             if kind == Kind::Refuge {
                 refuge::ui_rules(ui, refuge::place_of(&t.setup));
@@ -1582,10 +1617,7 @@ impl App {
                 .enabled(enough && !busy)
                 .show(ui)
             {
-                self.click_sparks(Action::Stake {
-                    table: t.id.clone(),
-                    amount: stake,
-                });
+                self.click_sparks(self.play.stake(t.id.clone(), stake));
             }
             ui.horizontal(|ui| {
                 let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::hover());
@@ -1596,6 +1628,7 @@ impl App {
                     Some(_) if veiled => tr(sparks::VEILED).to_string(),
                     Some(b) if b < stake => tf!("Tu as {} Sparks, il t'en manque {}.", b, stake - b),
                     Some(_) if limited => tr(sparks::PLAYED).to_string(),
+                    Some(b) if self.play.winners > 1 => tf!("Tu as {} Sparks. Le pot se partage ({}), et chacun retrouve sa mise si la partie n'a pas lieu.", b, split_text(self.play.winners)),
                     Some(b) => tf!("Tu as {} Sparks. Le dernier en jeu emporte tout, et chacun retrouve sa mise si la partie n'a pas lieu.", b),
                 };
                 form::note(ui, &text);
@@ -1737,6 +1770,8 @@ impl App {
         let locked = t.seats.iter().any(|s| s.paid);
         let before = self.play.felt.house;
         let mut house = before;
+        let shared = self.play.winners.max(1);
+        let mut winners = shared;
         // Un serveur d'avant le cashgame ne connaît ni lui, ni les recaves.
         let recent = self.play.recent;
         if self.play.knows_rooms {
@@ -1756,7 +1791,7 @@ impl App {
                 form::note(
                     ui,
                     tr(
-                        "Changer le mode, la mise ou les blindes rend ses Sparks à chacun : il faudra miser à nouveau.",
+                        "Changer le mode, la mise, les places payées ou les blindes rend ses Sparks à chacun : il faudra miser à nouveau.",
                     ),
                 );
             }
@@ -1766,6 +1801,8 @@ impl App {
                 let mut cash = house.is_cash();
                 let hint = if cash {
                     tr("Chacun apporte ses Sparks et repart quand il veut avec ses jetons.")
+                } else if self.play.winners > 1 && new.stake > 0 {
+                    tr("Mêmes jetons pour tous, les derniers en jeu se partagent le pot.")
                 } else {
                     tr("Mêmes jetons pour tous, le dernier en jeu emporte tout.")
                 };
@@ -1797,7 +1834,11 @@ impl App {
                     }
                 };
                 let stakes = [0u32, 10, 50, 200, 1000].map(|n| (n, free(n)));
-                let hint = tr("En Sparks, par joueur. Le gagnant emporte tout.");
+                let hint = if self.play.knows_winners {
+                    tr("En Sparks, par joueur.")
+                } else {
+                    tr("En Sparks, par joueur. Le gagnant emporte tout.")
+                };
                 pills(ui, tr("Mise"), hint, &mut new.stake, &stakes);
                 ui.horizontal(|ui| {
                     ui.label(tr("Ou le montant de ton choix"));
@@ -1809,6 +1850,20 @@ impl App {
                     ui.add(other);
                 });
                 ui.add_space(12.0);
+                if self.play.knows_winners && new.stake > 0 {
+                    let all = 1..=games::PRIZES.len() as u8;
+                    let all: Vec<_> = all.map(|n| (n, winners_label(n))).collect();
+                    let hint = match winners {
+                        1 => tr("Le gagnant emporte tout.").to_string(),
+                        n => tf!(
+                            "Le pot se partage : {}. Il y a toujours au moins un perdant : à {} joueurs, {} places sont payées.",
+                            split_text(n),
+                            n,
+                            n - 1
+                        ),
+                    };
+                    pills(ui, tr("Places payées"), &hint, &mut winners, &all);
+                }
             }
             let times = [15u8, 30, 60].map(|n| (n, format!("{n} s")));
             pills(ui, tr("Temps pour jouer"), "", &mut new.seconds, &times);
@@ -1834,6 +1889,10 @@ impl App {
         });
         if house != before {
             self.act(Act::House(house));
+            return;
+        }
+        if winners != shared {
+            self.act(Act::Winners(winners));
             return;
         }
         if new != s {
@@ -1896,8 +1955,17 @@ impl App {
         let kind = t.setup.kind();
         let order: Vec<usize> = order.iter().map(|i| usize::from(*i)).collect();
         let Some(first) = order.first() else { return };
+        let prizes = self.play.prizes(t);
+        // Un seul gagnant : le pot, sous le titre, dit déjà tout.
+        let prize = |i: usize| {
+            let place = order.iter().position(|o| *o == i)?;
+            let won = prizes.get(place).filter(|_| prizes.len() > 1)?;
+            Some(tf!("{} Sparks", poker::amount(*won)))
+        };
         self.ui_podium(ui, all, (&t.id, &order), seats, |i| {
-            (kind == Kind::Draw).then(|| tf!("{} points", seats.all[i].score))
+            (kind == Kind::Draw)
+                .then(|| tf!("{} points", seats.all[i].score))
+                .or_else(|| prize(i))
         });
         let middle = egui::Align2::CENTER_CENTER;
         let title = if seats.me == Some(*first) {
@@ -1915,7 +1983,11 @@ impl App {
         p.galley_with_override_text_color(shade, laid.galley.clone(), dark);
         p.galley(at, laid.galley.clone(), Color32::WHITE);
         laid.paint(ui, at);
-        if let Some(text) = self.pot_text(t, seats.me == Some(*first)) {
+        let won = seats.me.and_then(|me| {
+            let place = order.iter().position(|i| *i == me)?;
+            prizes.get(place).copied()
+        });
+        if let Some(text) = self.pot_text(t, won) {
             let at = pos2(all.center().x, at.y + size.y + 14.0);
             p.text(at, middle, text, theme::bold_font(16.0), theme::HEART);
         }
@@ -1923,7 +1995,10 @@ impl App {
         if !rest.is_empty() {
             let line = |(n, i): (usize, &usize)| match kind {
                 Kind::Draw => format!("{}. {} ({})", n + 4, seats.name(*i), seats.all[*i].score),
-                _ => format!("{}. {}", n + 4, seats.name(*i)),
+                _ => match prize(*i) {
+                    Some(won) => format!("{}. {} ({won})", n + 4, seats.name(*i)),
+                    None => format!("{}. {}", n + 4, seats.name(*i)),
+                },
             };
             let text: Vec<String> = rest.iter().enumerate().map(line).collect();
             let (font, white) = (FontId::proportional(14.5), Color32::WHITE);
@@ -1952,17 +2027,17 @@ impl App {
         }
     }
 
-    /// Ce que devient le pot, sous le nom du gagnant.
-    fn pot_text(&self, t: &Table, won: bool) -> Option<String> {
+    /// Ce que devient le pot, sous le nom du gagnant. `won` : ce qui m'en revient.
+    fn pot_text(&self, t: &Table, won: Option<u32>) -> Option<String> {
         let pot = t.setup.stake().saturating_mul(self.play.entries(t));
         if pot == 0 {
             return None;
         }
         let waiting = self.play.wager.as_ref().is_some_and(|w| w.table == t.id);
-        Some(if won && waiting {
-            tf!("Le pot de {} Sparks arrive…", pot)
-        } else {
-            tf!("Pot : {} Sparks", pot)
+        Some(match won.filter(|_| waiting) {
+            Some(won) if won < pot => tf!("Ta part de {} Sparks arrive…", won),
+            Some(_) => tf!("Le pot de {} Sparks arrive…", pot),
+            None => tf!("Pot : {} Sparks", pot),
         })
     }
 
@@ -2002,20 +2077,23 @@ impl App {
                 pot: 0,
                 said: None,
                 started: false,
-                won: false,
+                won: None,
             });
         }
         self.cash_tick();
         let away = self.view.is_none();
         let table = self.play.table.as_deref();
         let felt = &self.play.felt;
+        let winners = self.play.winners;
+        let prizes = table.map_or(0, |t| self.play.prizes(t).len());
+        let stake = table.map(|t| self.play.stake(t.id.clone(), t.setup.stake()));
         let Some(w) = &mut self.play.wager else {
             return;
         };
         let id = w.table.clone();
         let current = table.filter(|t| t.id == id);
         let (action, every) = match current {
-            _ if w.won => (Action::Claim { table: id }, CLAIM),
+            _ if let Some(claim) = &w.won => (claim.clone(), CLAIM),
             // Connexion perdue : je peux revenir. Le registre patiente un moment.
             None if away => return,
             Some(t) if t.me.is_some() => {
@@ -2034,10 +2112,7 @@ impl App {
                         let coming = felt.coming.get(me).is_some_and(|n| *n > 0);
                         match p.hands.get(me).map(|h| h.status) {
                             // J'arrive en cours de partie : ma place m'attend.
-                            _ if entering => {
-                                let amount = t.setup.stake();
-                                (Action::Stake { table: id, amount }, RETRY)
-                            }
+                            _ if entering && let Some(stake) = stake => (stake, RETRY),
                             // Trop tard : si ma mise est partie, elle me revient.
                             _ if !t.seats[me].paid => (Action::Concede { table: id }, BEAT),
                             // Je me recave : la table m'attend.
@@ -2049,13 +2124,29 @@ impl App {
                             Some(Status::Out) if felt.rebuy == Rebuy::Open || coming => {
                                 (Action::Playing { table: id, players }, BEAT)
                             }
-                            Some(Status::Out) => (Action::Concede { table: id }, BEAT),
+                            // Encore trop de joueurs devant moi : ma place n'est pas payée.
+                            // Sinon, le classement dira ce que j'ai gagné.
+                            Some(Status::Out) if left_in(p, felt) >= prizes => {
+                                (Action::Concede { table: id }, BEAT)
+                            }
                             _ => (Action::Playing { table: id, players }, BEAT),
                         }
                     }
-                    Stage::Over(order) if order.first().map(|i| usize::from(*i)) == Some(me) => {
-                        w.won = true;
-                        (Action::Claim { table: id }, CLAIM)
+                    Stage::Over(order)
+                        if order.iter().take(prizes).any(|i| usize::from(*i) == me) =>
+                    {
+                        let claim = if winners > 1 {
+                            let first = order.iter().take(winners.into());
+                            let seats = first.filter_map(|i| t.seats.get(usize::from(*i)));
+                            Action::Ranking {
+                                table: id,
+                                order: seats.map(|s| s.identity.clone()).collect(),
+                            }
+                        } else {
+                            Action::Claim { table: id }
+                        };
+                        w.won = Some(claim.clone());
+                        (claim, CLAIM)
                     }
                     _ => (Action::Concede { table: id }, BEAT),
                 }
@@ -2073,7 +2164,7 @@ impl App {
 
     /// Mon compte vient de changer : le pot que j'attends est peut-être arrivé.
     pub(super) fn wager_news(&mut self) {
-        if let Some(w) = self.play.wager.as_mut().filter(|w| w.won) {
+        if let Some(w) = self.play.wager.as_mut().filter(|w| w.won.is_some()) {
             w.said = None;
         }
         if let Some(s) = &mut self.play.cash {
@@ -2090,19 +2181,22 @@ impl App {
     ) {
         self.cash_answer(action, stake);
         if let (
-            Action::Stake { table, .. } | Action::Rebuy { table, .. } | Action::Bring { table, .. },
+            Action::Stake { table, .. }
+            | Action::StakeShared { table, .. }
+            | Action::Rebuy { table, .. }
+            | Action::Bring { table, .. },
             Some(ticket),
         ) = (action, ticket)
         {
             // En cours de partie, elle est déjà suivie.
             let followed = self.play.wager.as_ref().is_some_and(|w| w.table == *table);
-            if matches!(action, Action::Stake { .. }) && !followed {
+            if matches!(action, Action::Stake { .. } | Action::StakeShared { .. }) && !followed {
                 self.play.wager = Some(Wager {
                     table: table.clone(),
                     pot: 0,
                     said: None,
                     started: false,
-                    won: false,
+                    won: None,
                 });
             }
             if self.play.table.as_ref().is_some_and(|t| t.id == *table) {
@@ -2114,6 +2208,8 @@ impl App {
         }
         let about = match action {
             Action::Stake { table, .. }
+            | Action::StakeShared { table, .. }
+            | Action::Ranking { table, .. }
             | Action::Unstake { table }
             | Action::Playing { table, .. }
             | Action::Rebuy { table, .. }
@@ -2133,9 +2229,11 @@ impl App {
         match stake.fate {
             Fate::Open | Fate::Playing | Fate::Cashed => {}
             Fate::Won => {
-                let pot = w.pot;
+                // Un registre d'avant le partage ne dit pas ce que j'ai gagné : tout.
+                let (pot, won) = (stake.pot, stake.won);
+                let shared = (1..pot).contains(&won);
                 self.play.settle();
-                self.toast_won(pot);
+                self.toast_won(if shared { won } else { pot }, shared);
             }
             Fate::Lost => self.play.settle(),
             Fate::Refunded => {
@@ -2243,8 +2341,32 @@ fn pills_and<T: PartialEq + Clone>(
     ui.add_space(12.0);
 }
 
+/// Combien de places sont payées, en quelques mots.
+fn winners_label(n: u8) -> String {
+    match n {
+        1 => tr("Le 1er").to_string(),
+        n => tf!("Les {} premiers", n),
+    }
+}
+
+/// Le partage du pot : « 50 / 30 / 20 % ».
+pub(super) fn split_text(places: u8) -> String {
+    let parts = games::PRIZES[usize::from(places).clamp(1, games::PRIZES.len()) - 1];
+    let parts: Vec<String> = parts.iter().map(u32::to_string).collect();
+    format!("{} %", parts.join(" / "))
+}
+
+/// Ceux qui ont encore des jetons, ou qui en reçoivent au prochain coup.
+fn left_in(p: &games::PokerView, felt: &Felt) -> usize {
+    let coming = |i: usize| felt.coming.get(i).is_some_and(|n| *n > 0);
+    let inside = p.hands.iter().enumerate();
+    let inside = inside.filter(|(i, h)| h.status != Status::Out || coming(*i));
+    inside.count()
+}
+
 /// Les réglages, pour qui ne les choisit pas.
-fn ui_summary(ui: &mut egui::Ui, t: &Table, house: House, room: u8) {
+fn ui_summary(ui: &mut egui::Ui, t: &Table, play: &Play) {
+    let (house, room) = (play.felt.house, play.room);
     let mut tags = vec![];
     if t.setup.kind() == Kind::Poker && room > 0 {
         tags.push(super::parlor::room_name(room).to_string());
@@ -2279,6 +2401,9 @@ fn ui_summary(ui: &mut egui::Ui, t: &Table, house: House, room: u8) {
                 0 => tr("Gratuit").to_string(),
                 n => tf!("Mise : {} Sparks", n),
             });
+            if s.stake > 0 && play.winners > 1 {
+                tags.push(winners_label(play.winners));
+            }
             tags.push(tf!("{} s pour jouer", s.seconds));
             tags.push(tf!("Blindes toutes les {} min", s.level));
         }
