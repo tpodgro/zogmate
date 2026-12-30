@@ -1,7 +1,7 @@
 //! La salle de poker, en volume : l'image préparée d'avance, la vue qui place
 //! dessus les joueurs, les cartes et les jetons, et de quoi les dessiner.
 
-use super::i18n::{Lang, lang};
+use super::i18n::{Lang, lang, tr};
 use super::theme;
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Shape, Stroke, TextureHandle};
 use egui::{epaint::Vertex, pos2, vec2};
@@ -9,14 +9,14 @@ use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, OnceLock};
-use zogmate_proto::games::{Card, HIDDEN};
+use zogmate_proto::games::{Card, HIDDEN, ROOMS};
 use zogmate_proto::refuge;
 use zogmate_server::scenes;
 
 /// Un point de la salle : à droite, vers le fond, en hauteur.
 pub type Spot = [f32; 3];
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 pub struct Place {
     #[serde(rename = "siege")]
     pub seat: Spot,
@@ -28,7 +28,7 @@ pub struct Place {
     pub button: [f32; 2],
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 pub struct Room {
     #[serde(rename = "taille")]
     size: [f32; 2],
@@ -55,6 +55,85 @@ pub struct Room {
     safe: [f32; 2],
     /// La première place est la mienne ; les autres suivent, vers la gauche.
     pub places: Vec<Place>,
+    /// La couleur des lueurs, et celle de l'ombre sous mes cartes.
+    #[serde(skip, default = "gold")]
+    pub halo: Color32,
+    #[serde(skip, default = "dusk")]
+    pub dusk: Color32,
+}
+
+fn gold() -> Color32 {
+    Color32::from_rgb(0xff, 0xb8, 0x66)
+}
+
+fn dusk() -> Color32 {
+    Color32::from_rgb(0x24, 0x12, 0x16)
+}
+
+/// Le nom des images d'une salle : la pièce et ses gradins, en largeur puis en
+/// hauteur, et une petite image pour la choisir.
+pub struct Files {
+    /// Son nom dans `salles.json`.
+    key: &'static str,
+    ground: [&'static str; 2],
+    stands: [&'static str; 2],
+    pub small: &'static str,
+}
+
+macro_rules! files {
+    ($key:literal) => {
+        Files {
+            key: $key,
+            ground: [
+                concat!("salle-", $key, "-large"),
+                concat!("salle-", $key, "-haut"),
+            ],
+            stands: [
+                concat!("gradins-", $key, "-large.webp"),
+                concat!("gradins-", $key, "-haut.webp"),
+            ],
+            small: concat!("salle-", $key, "-mini.webp"),
+        }
+    };
+}
+
+/// Les salles, dans l'ordre du protocole.
+static FILES: [Files; ROOMS as usize] = [
+    Files {
+        key: "salon",
+        ground: ["salle-large", "salle-haut"],
+        stands: ["gradins-large.webp", "gradins-haut.webp"],
+        small: "salle-mini.webp",
+    },
+    files!("plage"),
+    files!("toit"),
+    files!("station"),
+    files!("coffre"),
+];
+
+/// Les images de cette salle. Le salon, pour une salle que je ne connais pas encore.
+pub fn files(which: u8) -> &'static Files {
+    FILES.get(usize::from(which)).unwrap_or(&FILES[0])
+}
+
+impl Files {
+    pub fn ground(&self, tall: bool) -> &'static str {
+        self.ground[usize::from(tall)]
+    }
+
+    pub fn stands(&self, tall: bool) -> &'static str {
+        self.stands[usize::from(tall)]
+    }
+}
+
+pub fn room_name(which: u8) -> &'static str {
+    match which {
+        1 => tr("La plage"),
+        2 => tr("Le toit"),
+        3 => tr("La station"),
+        4 => tr("Le coffre-fort"),
+        _ => tr("Le salon"),
+    }
 }
 
 /// Hauteur du tapis.
@@ -67,8 +146,9 @@ pub fn is_tall(area: egui::Vec2) -> bool {
     area.x < area.y * 1.25
 }
 
-/// La salle en largeur, ou en hauteur pour une fenêtre étroite.
-pub fn room(tall: bool) -> &'static Room {
+/// La salle en largeur, ou en hauteur pour une fenêtre étroite. Toutes partagent la
+/// caméra, la table et les places du salon.
+pub fn room(which: u8, tall: bool) -> &'static Room {
     #[derive(serde::Deserialize)]
     struct Both {
         #[serde(rename = "large")]
@@ -76,11 +156,43 @@ pub fn room(tall: bool) -> &'static Room {
         #[serde(rename = "haut")]
         tall: Room,
     }
-    static ROOMS: OnceLock<Both> = OnceLock::new();
-    let both = ROOMS.get_or_init(|| {
+    /// Ce qu'une autre salle a de différent (voir `tools/gen-salles.py`).
+    #[derive(serde::Deserialize)]
+    struct Other {
+        #[serde(rename = "feu")]
+        fire: Spot,
+        #[serde(rename = "lueurs")]
+        lights: Vec<Spot>,
+        halo: String,
+        #[serde(rename = "ombre")]
+        dusk: String,
+    }
+    static ALL: OnceLock<Vec<Both>> = OnceLock::new();
+    let all = ALL.get_or_init(|| {
         let plan = scenes::game("salle.json").expect("plan de la salle");
-        serde_json::from_slice(plan).expect("plan de la salle")
+        let first: Both = serde_json::from_slice(plan).expect("plan de la salle");
+        let plan = scenes::game("salles.json").expect("plan des salles");
+        let others: HashMap<String, Other> = serde_json::from_slice(plan).expect("plan des salles");
+        let mut all = vec![first];
+        for file in &FILES[1..] {
+            let other = &others[file.key];
+            let ink = |text: &str| Color32::from_hex(text).expect("couleur de la salle");
+            let dress = |room: &Room| Room {
+                fire: other.fire,
+                lights: other.lights.clone(),
+                halo: ink(&other.halo),
+                dusk: ink(&other.dusk),
+                ..room.clone()
+            };
+            let both = Both {
+                wide: dress(&all[0].wide),
+                tall: dress(&all[0].tall),
+            };
+            all.push(both);
+        }
+        all
     });
+    let both = all.get(usize::from(which)).unwrap_or(&all[0]);
     if tall { &both.tall } else { &both.wide }
 }
 
@@ -711,7 +823,7 @@ mod tests {
             vec2(380.0, 440.0),
         ] {
             let area = Rect::from_min_size(pos2(40.0, 90.0), size);
-            let room = room(is_tall(size));
+            let room = room(0, is_tall(size));
             let view = View::cover(area, room);
             assert_eq!(room.places.len(), 8);
             for place in &room.places {
@@ -740,7 +852,7 @@ mod tests {
         ] {
             let area = Rect::from_min_size(pos2(40.0, 90.0), size);
             let tall = is_tall(size);
-            let (view, plan) = (View::cover(area, room(tall)), bleachers(tall));
+            let (view, plan) = (View::cover(area, room(0, tall)), bleachers(tall));
             let seats: Vec<Spot> = (0..).map_while(|n| plan.seat(n)).collect();
             assert!(seats.len() >= super::super::stands::BENCH);
             // Les premiers arrivés se voient toujours en entier.
@@ -754,6 +866,29 @@ mod tests {
         for name in ["gradins-large.webp", "gradins-haut.webp"] {
             assert!(picture(name).is_some());
         }
+    }
+
+    #[test]
+    fn every_room_has_its_pictures() {
+        let size = |name: &str| picture(name).unwrap().dimensions();
+        for which in 0..ROOMS {
+            let files = files(which);
+            assert_eq!(size(files.small), size("salle-mini.webp"));
+            for tall in [false, true] {
+                // Le jeu se pose sur chacune comme sur le salon.
+                let (name, first) = (files.ground(tall), FILES[0].ground(tall));
+                for end in [".webp", "-feu.webp"] {
+                    let (one, other) = (format!("{name}{end}"), format!("{first}{end}"));
+                    assert_eq!(size(&one), size(&other), "{one}");
+                }
+                let ((w, h), (a, b)) = (size(files.stands(tall)), size(FILES[0].stands(tall)));
+                assert!(w.abs_diff(a) <= 1 && h.abs_diff(b) <= 1, "{name}");
+                assert!(!room(which, tall).lights.is_empty());
+            }
+        }
+        // Une salle d'une version à venir.
+        assert_eq!(files(200).key, "salon");
+        assert_eq!(room(200, false).halo, gold());
     }
 
     #[test]

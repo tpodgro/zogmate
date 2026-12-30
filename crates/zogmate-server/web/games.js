@@ -10,6 +10,8 @@ const G = {
   tool: 'brush', ink: 1, width: 12,
   // Le reste d'une table de poker (recaves, cashgame), et l'historique des mains.
   felt: null, hands: [], history: false,
+  // La salle de ce poker : le serveur la dit juste avant sa table (protocole 49).
+  room: 0,
   // Mon coup de poker choisi d'avance, et s'il faut confirmer que je me couche.
   pre: null, confirm: false,
   // La pause et son vote, leur arrivée, et l'état d'avant tant que la table n'a pas suivi.
@@ -194,7 +196,7 @@ function onTable(table, felt = null) {
   let before = G.table, chosen = null;
   const feltBefore = G.felt, wasFar = G.far;
   G.far = !!table && table.channel !== myChannel();
-  G.felt = felt;
+  G.felt = felt; if (!table) G.room = 0;
   G.table = table; G.at = performance.now();
   // Une nouvelle partie part d'une carte vide.
   if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
@@ -623,6 +625,7 @@ function renderWaiting() {
   if (kind === 'Refuge') warmRefuge(); else if (kind === 'Wolves') warmVillage(); else { if (kind === 'Poker') warmParlor(); else warmDecor('atelier'); warmDecor('podium'); }
   const art = gameArt(kind);
   if (kind === 'Refuge') art.style.backgroundImage = `url(jeux/${nightHere()}-mini.webp)`;
+  if (kind === 'Poker') art.style.backgroundImage = `url(jeux/${roomFiles().small}.webp)`;
   page.append(art, el('p', 'muted', GAME_PITCH[kind]), el('h3', '', tr`Joueurs (${t.seats.length} sur ${most})`));
   const chairs = el('div', 'game-chairs');
   t.seats.forEach((seat, i) => {
@@ -664,10 +667,10 @@ function renderWaiting() {
     const s = setupOf(t), tags = el('div', 'game-tags');
     const all = kind === 'Draw'
       ? [tr`${s.rounds} manches`, tr`${turnLabel(s.seconds)} par dessin`, s.english ? tr('Mots en anglais') : tr('Mots en français'), t.custom ? tr`${t.custom} mots ajoutés` : '']
-      : cash ? [tr('Cashgame'), tr`Blindes ${G.felt.house.cash} / ${G.felt.house.cash * 2}`, tr`${s.seconds} s pour jouer`]
+      : cash ? [G.room ? roomName(G.room) : '', tr('Cashgame'), tr`Blindes ${G.felt.house.cash} / ${G.felt.house.cash * 2}`, tr`${s.seconds} s pour jouer`]
       : kind === 'Refuge' ? [PLACE_NAMES[nightPlace(s)], { Near: tr('Voix de près'), Meetings: tr('Voix aux réunions'), Always: tr('Voix toujours ouvertes') }[s.voices], tr`Souffleurs : ${blowersFor(s, Math.max(4, t.seats.length))}`, tr`${choresEach(s)} corvées chacun`, tr`${s.talk} s pour voter`]
       : kind === 'Wolves' ? [castText(villageCast(s, Math.max(least, t.seats.length)), Math.max(least, t.seats.length)), s.mayor ? tr('Avec un maire') : '', s.reveal ? '' : tr('Rôles secrets'), tr`${turnLabel(s.talk)} de débat`]
-      : [G.felt && G.felt.house.rebuy ? tr`Recave jusqu'au niveau ${G.felt.house.rebuy}` : '', stake ? tr`Mise : ${stake} Sparks` : tr('Gratuit'), tr`${s.seconds} s pour jouer`, tr`Blindes toutes les ${s.level} min`];
+      : [G.room ? roomName(G.room) : '', G.felt && G.felt.house.rebuy ? tr`Recave jusqu'au niveau ${G.felt.house.rebuy}` : '', stake ? tr`Mise : ${stake} Sparks` : tr('Gratuit'), tr`${s.seconds} s pour jouer`, tr`Blindes toutes les ${s.level} min`];
     for (const text of all) if (text) tags.append(el('span', '', text));
     page.append(tags);
   }
@@ -724,6 +727,7 @@ function gameSetup(t, kind) {
     pills(tr('Révéler les rôles'), tr('Après un vote, dit si la personne chassée soufflait'), 'reveal', [[true, tr('Oui')], [false, tr('Non')]]);
   } else if (kind === 'Wolves') wolvesSetup(t, s, box, pills, change);
   else {
+    if (S.protocol >= 49) box.append(el('b', '', tr('Salle')), roomChoice());
     pills(tr('Temps pour jouer'), '', 'seconds', secs([15, 30, 60]));
     if (inCash()) return box;
     pills(tr('Partie'), tr`Les blindes montent toutes les ${s.level} minutes`, 'level', [[2, tr('Courte')], [4, tr('Normale')], [8, tr('Longue')]]);

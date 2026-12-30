@@ -17,7 +17,29 @@ const DEALER = 5, CHIPS = [[1000, 4], [500, 1], [100, 0], [50, 3], [10, 2]];
 
 // Rayon d'un spectateur sur les gradins, plus petit que celui d'un joueur.
 const GUEST = 0.5;
-const parlor = { plan: null, gradins: null, guests: [], images: new Map(), drawn: 0, running: false, seen: new Map(), table: null };
+const parlor = { plan: null, others: null, gradins: null, guests: [], images: new Map(), drawn: 0, running: false, seen: new Map(), table: null };
+
+// Les salles, dans l'ordre du protocole (49) ; la première a ses images sans nom. Une salle
+// que cette page ne connaît pas encore ressemble au salon.
+const ROOM_KEYS = ['', 'plage', 'toit', 'station', 'coffre'];
+const ROOM_NAMES = [tr('Le salon'), tr('La plage'), tr('Le toit'), tr('La station'), tr('Le coffre-fort')];
+const roomName = (n) => ROOM_NAMES[n] || ROOM_NAMES[0];
+function roomFiles(n = G.room) {
+  const key = ROOM_KEYS[n] ? ROOM_KEYS[n] + '-' : '';
+  return { small: `salle-${key}mini`, ground: (size) => `salle-${key}${size}`, stands: (size) => `gradins-${key}${size}` };
+}
+// Ce que la salle a de différent : son feu, ses lueurs, leur couleur et celle de l'ombre du bas.
+const roomLook = () => (parlor.others && parlor.others[ROOM_KEYS[G.room]]) || { halo: '#ffb866', ombre: '#241216' };
+// Les salles au choix, chacune en petit avec son nom.
+function roomChoice() {
+  const row = el('div', 'game-rooms'); row.setAttribute('role', 'group'); row.setAttribute('aria-label', tr('Salle'));
+  ROOM_KEYS.forEach((_, n) => {
+    const b = el('button', G.room === n ? 'on' : ''), view = el('i'); b.type = 'button'; b.setAttribute('aria-pressed', G.room === n);
+    view.style.backgroundImage = `url(jeux/${roomFiles(n).small}.webp)`; b.append(view, el('span', '', roomName(n)));
+    b.onclick = () => { if (G.room !== n) act({ Room: n }); }; row.append(b);
+  });
+  return row;
+}
 
 // Une image de la salle, demandée la première fois qu'on en a besoin.
 function parlorImage(name, then = null) {
@@ -30,14 +52,15 @@ function parlorImage(name, then = null) {
 function parlorPlan() {
   if (!parlor.plan) { parlor.plan = {}; fetch('jeux/salle.json').then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then((p) => { parlor.plan = p; }).catch((e) => { parlor.plan = null; log('salle de poker :', e); }); }
   if (!parlor.gradins) { parlor.gradins = {}; fetch('jeux/gradins.json').then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then((p) => { parlor.gradins = p; }).catch((e) => { log('gradins :', e); }); }
+  if (!parlor.others) { parlor.others = {}; fetch('jeux/salles.json').then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then((p) => { parlor.others = p; }).catch((e) => { log('salles :', e); }); }
   return parlor.plan;
 }
 
 // La salle se charge pendant qu'on attend les joueurs.
 function warmParlor() {
   parlorPlan();
-  const room = $('game'), size = room.clientWidth < room.clientHeight * 1.25 ? 'haut' : 'large', name = 'salle-' + size;
-  for (const one of [name, name + '-feu', 'gradins-' + size, 'cartes', 'jetons']) parlorImage(one);
+  const room = $('game'), size = room.clientWidth < room.clientHeight * 1.25 ? 'haut' : 'large', files = roomFiles(), name = files.ground(size);
+  for (const one of [name, name + '-feu', files.stands(size), 'cartes', 'jetons']) parlorImage(one);
 }
 
 // Où s'assoient les autres, selon leur nombre : toujours en face et bien répartis.
@@ -175,7 +198,7 @@ function seatFlames(chairs, view, t, ratio) {
 // --- Les gradins ----------------------------------------------------------------------------------
 // Une image par salle, celle de gauche ; celle de droite est son reflet (`tools/gen-gradins.py`).
 function paintBleachers(g, view, size) {
-  const img = parlorImage('gradins-' + size), plan = parlor.gradins[size];
+  const img = parlorImage(roomFiles().stands(size)), plan = parlor.gradins[size];
   if (!img || !plan) return;
   const [x0, y0, x1, y1] = plan.cadre, w = (x1 - x0) * view.wide, h = (y1 - y0) * view.high, y = view.top + y0 * view.high;
   g.drawImage(img, view.left + x0 * view.wide, y, w, h);
@@ -231,17 +254,17 @@ const handOut = (h) => h.status === 'Folded' || h.status === 'Out';
 function paintTable(g, W, H, ratio, room, stamp) {
   const t = G.table, v = t.stage.Poker, me = t.me !== null && v.hands[t.me] ? t.me : null, narrow = W < 640, tall = room === parlor.plan.haut;
   const foot = me === null ? 10 : W < 780 ? 128 : 84, view = parlorView(W, H - foot * (tall ? 0.75 : 0.25), room), time = still() ? 0 : stamp / 1000;
-  const size = tall ? 'haut' : 'large', name = 'salle-' + size, ground = parlorImage(name), light = parlorImage(name + '-feu');
-  g.fillStyle = '#241216'; g.fillRect(0, 0, W, H);
+  const size = tall ? 'haut' : 'large', name = roomFiles().ground(size), look = roomLook(), ground = parlorImage(name), light = parlorImage(name + '-feu');
+  g.fillStyle = look.ombre; g.fillRect(0, 0, W, H);
   // Le feu éclaire toute la pièce, et vacille.
   const warm = 0.62 + 0.12 * Math.sin(time * 9.1) * Math.sin(time * 3.3) + 0.08 * Math.sin(time * 5.7);
   const warmed = () => { if (!light) return; g.globalCompositeOperation = 'lighter'; g.globalAlpha = warm; paintRoom(g, view, light); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; };
   if (ground) {
     paintRoom(g, view, ground);
     paintBleachers(g, view, size);
-    paintFire(g, ...view.at(room.feu), view.unit(room.feu), 0.62, time, null);
+    const fire = look.feu || room.feu; paintFire(g, ...view.at(fire), view.unit(fire), 0.62, time, null);
     warmed();
-    room.lueurs.forEach((at, n) => { const size = view.unit(at) * 0.55; glow(g, ...view.at(at), size, size, '#ffb866', 0.3 + 0.1 * Math.sin(time * 2.3 + n * 1.7)); });
+    (look.lueurs || room.lueurs).forEach((at, n) => { const size = view.unit(at) * 0.55; glow(g, ...view.at(at), size, size, look.halo, 0.3 + 0.1 * Math.sin(time * 2.3 + n * 1.7)); });
   }
   const count = v.hands.length, places = SEATING[count - (me !== null)] || SEATING[8], first = me === null ? 0 : me + 1;
   const chairs = places.map((place, k) => {
@@ -322,14 +345,14 @@ function paintMine(g, W, H, view, foot, self, { mine: [x, y], mw, high }, flame,
   const v = G.table.stage.Poker, h = v.hands[self.seat], gone = h.status === 'Folded' || (h.status === 'Out' && !v.over);
   // Le bas s'assombrit sous mes boutons.
   const low = Math.min(H, view.top + view.high), rise = Math.min(H - foot, low) - 70, shade = g.createLinearGradient(0, rise, 0, low);
-  shade.addColorStop(0, 'rgb(36 18 22 / 0)'); shade.addColorStop(1, low < H ? '#241216' : 'rgb(36 18 22 / .86)');
+  const dusk = roomLook().ombre; shade.addColorStop(0, dusk + '00'); shade.addColorStop(1, dusk + (low < H ? '' : 'db'));
   g.fillStyle = shade; g.fillRect(0, rise, W, H - rise);
   const from = view.at(view.room.paquet);
   h.cards.forEach((c, n) => {
     const side = n * 2 - 1, k = parlorSeen(`${v.number} main ${self.seat} ${n}`, 0.4, stamp), to = [x + side * mw * 0.47, y + (gone ? mw * 0.2 : 0)];
     heldCard(g, to.map((s, j) => mixed(from[j], s, k)), mw * (0.5 + 0.5 * k), side * 0.07 + 1 - k, c, v.over && h.won > 0 && v.best.includes(c));
   });
-  if (h.status === 'Folded' && h.cards.length) { g.fillStyle = 'rgb(36 18 22 / .66)'; g.beginPath(); g.roundRect(x - mw * 1.06, y + mw * 0.2 - high * 0.54, mw * 2.12, high * 1.08, mw * 0.16); g.fill(); }
+  if (h.status === 'Folded' && h.cards.length) { g.fillStyle = dusk + 'a8'; g.beginPath(); g.roundRect(x - mw * 1.06, y + mw * 0.2 - high * 0.54, mw * 2.12, high * 1.08, mw * 0.16); g.fill(); }
   flame(self);
   // Mes jetons, et ce que valent mes cartes.
   const left = x + mw * 1.05 + 10, top = y + (W < 640 ? high / 2 - (h.rank === null ? 16 : 38) : high * 0.02), chips = h.status === 'Out' ? outText(self.seat) : h.status === 'AllIn' && !h.chips ? tr('Tapis') : amount(h.chips), rank = h.rank === null ? '' : HANDS[h.rank];

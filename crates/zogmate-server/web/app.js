@@ -1215,6 +1215,7 @@ function onControl(m) {
     case 'Thrown': onThrown(v); break;
     case 'Steps': onSteps(v); break;
     case 'Recess': onRecess(v); break;
+    case 'Room': G.room = v; break;
     case 'Stands': onStands(v); break;
     case 'Bans': S.bans = v; deskNews('bans'); break;
     case 'ChannelBans': S.channelBans.set(v.channel, v.bans); if (!desk || !desk.banning) deskNews('access'); break;

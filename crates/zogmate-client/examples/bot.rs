@@ -1,5 +1,5 @@
 //! Client automatique pour les démonstrations et les tests manuels :
-//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3] [--play] [--bold] [--stake] [--cheer] [--host draw|poker|refuge|wolves [--seats N]]`
+//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3] [--play] [--bold] [--stake] [--cheer] [--host draw|poker|refuge|wolves [--seats N] [--room N]]`
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -277,6 +277,9 @@ fn main() {
                 };
                 if !open {
                     s.msg(ClientMsg::Game(Act::Open(Setup::new(kind))));
+                    if let Some(room) = value("--room").and_then(|v| v.parse().ok()) {
+                        s.msg(ClientMsg::Game(Act::Room(room)));
+                    }
                 }
             }
             // Il s'assoit avec les spectateurs.

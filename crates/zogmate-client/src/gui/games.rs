@@ -94,6 +94,10 @@ pub struct Play {
     wager: Option<Wager>,
     /// Le reste de la table de poker : recaves, cashgame.
     pub(super) felt: Felt,
+    /// La salle de ce poker (protocole 49).
+    pub(super) room: u8,
+    /// Le serveur connaît les salles : on peut en choisir une.
+    knows_rooms: bool,
     /// Mes Sparks en cashgame, et la dernière table qui me les a rendus.
     pub(super) cash: Option<cash::Session>,
     pub(super) cashed: Option<String>,
@@ -361,9 +365,9 @@ fn pitch(kind: Kind) -> &'static str {
 }
 
 /// Le dessin de chaque jeu, sur sa carte et en haut de sa salle d'attente.
-fn art(p: &egui::Painter, rect: Rect, kind: Kind, place: Place) {
+fn art(p: &egui::Painter, rect: Rect, kind: Kind, place: Place, room: u8) {
     match kind {
-        Kind::Poker => poker::art(p, rect),
+        Kind::Poker => poker::art(p, rect, room),
         Kind::Refuge => refuge::art(p, rect, place),
         Kind::Wolves => village::art(p, rect),
         Kind::Draw => {
@@ -557,6 +561,7 @@ impl App {
                 self.see_table(Some(table), *felt);
             }
             ServerMsg::Recess(now) => self.play.halt.hear(now),
+            ServerMsg::Room(room) => self.play.room = room,
             ServerMsg::Stands(all) => {
                 super::stands::settle(&mut self.play.bench, &all);
                 self.play.stands = all;
@@ -673,6 +678,7 @@ impl App {
         play.at = Some(Instant::now());
         let Some(table) = table else {
             play.shown = false;
+            play.room = 0;
             (play.words, play.length) = (None, None);
             (play.rules, play.caving) = (false, false);
             play.halt = recess::Halt::default();
@@ -1029,6 +1035,7 @@ impl App {
             }));
             self.play.knows_pause = v.protocol >= 39;
             self.play.knows_tests = v.protocol >= 42;
+            self.play.knows_rooms = v.protocol >= 49;
             self.play.night.set_place(refuge::place_of(&table.setup));
             self.ui_strip(ui, &table, v);
             if table.stage != Stage::Waiting {
@@ -1401,7 +1408,8 @@ impl App {
             ui.spacing_mut().item_spacing.y = 10.0;
             let (rect, _) =
                 ui.allocate_exact_size(vec2(ui.available_width(), 150.0), egui::Sense::hover());
-            art(ui.painter(), rect, kind, refuge::place_of(&t.setup));
+            let place = refuge::place_of(&t.setup);
+            art(ui.painter(), rect, kind, place, self.play.room);
             form::note(ui, pitch(kind));
             self.ui_chairs(ui, t, seats, host);
             self.ui_ready(ui, t, seats, host);
@@ -1414,7 +1422,7 @@ impl App {
                     Setup::Wolves(s) => self.ui_wolves_setup(ui, s.clone(), t),
                 }
             } else {
-                ui_summary(ui, t, self.play.felt.house);
+                ui_summary(ui, t, self.play.felt.house, self.play.room);
             }
             if kind == Kind::Refuge {
                 refuge::ui_rules(ui, refuge::place_of(&t.setup));
@@ -1719,6 +1727,17 @@ impl App {
         let mut house = before;
         // Un serveur d'avant le cashgame ne connaît ni lui, ni les recaves.
         let recent = self.play.recent;
+        if self.play.knows_rooms {
+            let picked = form::group(ui, tr("Salle"), |ui| {
+                ui.add_space(12.0);
+                let picked = poker::ui_rooms(ui, self.play.room);
+                ui.add_space(8.0);
+                picked
+            });
+            if let Some(room) = picked {
+                self.act(Act::Room(room));
+            }
+        }
         form::group(ui, tr("Réglages"), |ui| {
             if recent && sparks::live() {
                 ui.add_enabled_ui(!locked, |ui| {
@@ -2162,7 +2181,7 @@ fn choice_card(ui: &mut egui::Ui, kind: Kind, width: f32) -> bool {
     let fill = if r.has_focus() { p.raised } else { p.panel };
     blaze::body(ui, &r, (rect, 22.0), (fill, p.raised));
     let top = Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(width - 16.0, 140.0));
-    art(ui.painter(), top, kind, Place::default());
+    art(ui.painter(), top, kind, Place::default(), 0);
     let at = pos2(rect.left() + 18.0, top.bottom() + 24.0);
     let left = egui::Align2::LEFT_CENTER;
     ui.painter()
@@ -2214,8 +2233,11 @@ fn pills_and<T: PartialEq + Clone>(
 }
 
 /// Les réglages, pour qui ne les choisit pas.
-fn ui_summary(ui: &mut egui::Ui, t: &Table, house: House) {
+fn ui_summary(ui: &mut egui::Ui, t: &Table, house: House, room: u8) {
     let mut tags = vec![];
+    if t.setup.kind() == Kind::Poker && room > 0 {
+        tags.push(super::parlor::room_name(room).to_string());
+    }
     match &t.setup {
         Setup::Draw(d) => {
             tags.push(tf!("{} manches", d.rounds));

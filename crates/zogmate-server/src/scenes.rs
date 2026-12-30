@@ -126,7 +126,7 @@ macro_rules! game {
 
 /// Ce que montre la table de poker : la salle, en large pour une fenêtre et en
 /// haut pour un téléphone, ce que son feu éclaire, les gradins des spectateurs, les
-/// cartes et les jetons.
+/// cartes et les jetons. Puis les autres salles, au choix (voir `tools/gen-salles.py`).
 /// Les décors de Gribouille : l'atelier et le podium. Les cartes de « Qui a
 /// soufflé ? », et les objets de ses corvées. Puis le village des Loups-garous et ses rôles.
 /// `styles.json` : le style de chaque jeu, ses couleurs, sa police, son motif et
@@ -140,9 +140,38 @@ pub fn game(name: &str) -> Option<&'static [u8]> {
         "salle-haut.webp" => game!("salle-haut.webp"),
         "salle-haut-feu.webp" => game!("salle-haut-feu.webp"),
         "salle-mini.webp" => game!("salle-mini.webp"),
+        "salles.json" => game!("salles.json"),
         "gradins.json" => game!("gradins.json"),
         "gradins-large.webp" => game!("gradins-large.webp"),
         "gradins-haut.webp" => game!("gradins-haut.webp"),
+        "salle-plage-large.webp" => game!("salle-plage-large.webp"),
+        "salle-plage-large-feu.webp" => game!("salle-plage-large-feu.webp"),
+        "salle-plage-haut.webp" => game!("salle-plage-haut.webp"),
+        "salle-plage-haut-feu.webp" => game!("salle-plage-haut-feu.webp"),
+        "salle-plage-mini.webp" => game!("salle-plage-mini.webp"),
+        "gradins-plage-large.webp" => game!("gradins-plage-large.webp"),
+        "gradins-plage-haut.webp" => game!("gradins-plage-haut.webp"),
+        "salle-toit-large.webp" => game!("salle-toit-large.webp"),
+        "salle-toit-large-feu.webp" => game!("salle-toit-large-feu.webp"),
+        "salle-toit-haut.webp" => game!("salle-toit-haut.webp"),
+        "salle-toit-haut-feu.webp" => game!("salle-toit-haut-feu.webp"),
+        "salle-toit-mini.webp" => game!("salle-toit-mini.webp"),
+        "gradins-toit-large.webp" => game!("gradins-toit-large.webp"),
+        "gradins-toit-haut.webp" => game!("gradins-toit-haut.webp"),
+        "salle-station-large.webp" => game!("salle-station-large.webp"),
+        "salle-station-large-feu.webp" => game!("salle-station-large-feu.webp"),
+        "salle-station-haut.webp" => game!("salle-station-haut.webp"),
+        "salle-station-haut-feu.webp" => game!("salle-station-haut-feu.webp"),
+        "salle-station-mini.webp" => game!("salle-station-mini.webp"),
+        "gradins-station-large.webp" => game!("gradins-station-large.webp"),
+        "gradins-station-haut.webp" => game!("gradins-station-haut.webp"),
+        "salle-coffre-large.webp" => game!("salle-coffre-large.webp"),
+        "salle-coffre-large-feu.webp" => game!("salle-coffre-large-feu.webp"),
+        "salle-coffre-haut.webp" => game!("salle-coffre-haut.webp"),
+        "salle-coffre-haut-feu.webp" => game!("salle-coffre-haut-feu.webp"),
+        "salle-coffre-mini.webp" => game!("salle-coffre-mini.webp"),
+        "gradins-coffre-large.webp" => game!("gradins-coffre-large.webp"),
+        "gradins-coffre-haut.webp" => game!("gradins-coffre-haut.webp"),
         "cartes.webp" => game!("cartes.webp"),
         "jetons.webp" => game!("jetons.webp"),
         "atelier.json" => game!("atelier.json"),
