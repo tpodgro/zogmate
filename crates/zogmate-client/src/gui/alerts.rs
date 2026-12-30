@@ -1,9 +1,10 @@
 //! Alertes à l'écran : chaque évènement a sa bulle, en bas à droite, qui mène à
 //! ce qu'elle annonce. On choisit lesquelles dans Réglages, « Sons et alertes ».
 
+use super::i18n::tr;
 use super::profile::Card;
 use super::settings::Settings;
-use super::{Action, App, ChatTab, Page, Toast, icons};
+use super::{Action, App, ChatTab, Page, Toast, finder, icons, prefs};
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -37,6 +38,8 @@ pub(super) enum Go {
     Chat,
     /// Une page des réglages.
     Settings(usize),
+    /// De quoi sauvegarder mon compte, dans les réglages.
+    Backup,
     /// Le dossier d'un fichier enregistré. Le fichier, lui, ne s'ouvre pas tout seul.
     File(PathBuf),
     /// Le dossier des clips.
@@ -50,9 +53,13 @@ impl Go {
             Go::Talk(..) | Go::Screen(_) | Go::Twitch(_) | Go::Person(_) | Go::Game | Go::Chat => {
                 true
             }
-            Go::Friends | Go::Sparks | Go::Item(_) | Go::Settings(_) | Go::File(_) | Go::Clips => {
-                false
-            }
+            Go::Friends
+            | Go::Sparks
+            | Go::Item(_)
+            | Go::Settings(_)
+            | Go::Backup
+            | Go::File(_)
+            | Go::Clips => false,
         }
     }
 }
@@ -147,8 +154,16 @@ fn make_room(toasts: &mut Vec<Toast>, key: Key) {
 impl App {
     /// Affiche une alerte, si elle est voulue.
     pub(super) fn alert(&mut self, a: Alert) {
-        let late = self.controls.catching_up.load(Ordering::Relaxed);
-        if !late && self.settings.alert(a.key.0) {
+        if self.controls.catching_up.load(Ordering::Relaxed) {
+            return;
+        }
+        self.note_alert(&a);
+        self.show_if_wanted(a);
+    }
+
+    /// Sa bulle seulement : la cloche la connaît déjà.
+    pub(super) fn show_if_wanted(&mut self, a: Alert) {
+        if self.settings.alert(a.key.0) {
             self.show_alert(a);
         }
     }
@@ -198,13 +213,22 @@ impl App {
 
     /// Ce que ces alertes annonçaient n'est plus vrai.
     pub(super) fn drop_alerts(&mut self, stale: impl Fn(Key) -> bool) {
-        self.toasts.retain(|t| !t.alert.is_some_and(&stale));
+        self.hide_alerts(&stale);
+        let address = self.view.as_ref().map(|v| v.address.as_str());
+        self.bell.drop_stale(address, stale);
+    }
+
+    /// Enlève ces bulles, sans rien changer à la cloche.
+    pub(super) fn hide_alerts(&mut self, which: impl Fn(Key) -> bool) {
+        self.toasts.retain(|t| !t.alert.is_some_and(&which));
     }
 
     /// Ce message est effacé : son texte ne reste pas dans une bulle.
     pub(super) fn drop_message_alert(&mut self, id: u64) {
         self.toasts
             .retain(|t| !matches!(t.go, Some(Go::Talk(_, m)) if m == id && id != 0));
+        let address = self.view.as_ref().map(|v| v.address.as_str());
+        self.bell.drop_message(address, id);
     }
 
     /// On lit déjà cette conversation : inutile de l'annoncer encore.
@@ -248,6 +272,10 @@ impl App {
             Go::Settings(page) => {
                 self.settings_open = true;
                 self.settings_tab = page;
+            }
+            Go::Backup => {
+                self.follow_alert(Go::Settings(prefs::DEVICES));
+                finder::aim(&self.ctx, (tr("Fichier de compte"), ""));
             }
             Go::File(path) => {
                 let folder = path.parent().unwrap_or(&path);

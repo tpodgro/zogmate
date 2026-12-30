@@ -300,6 +300,8 @@ const V43: u32 = 43;
 const V44: u32 = 44;
 /// Protocole des objets lancés sur un joueur.
 const V45: u32 = 45;
+/// Protocole des salles de poker.
+const V49: u32 = 49;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 

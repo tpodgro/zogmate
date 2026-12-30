@@ -7,7 +7,7 @@ default-members = ["crates/zogmate-proto", "crates/zogmate-server", "crates/zogm
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.39.1"
+version = "0.40.0"
 edition = "2024"
 # PolyForm Strict n'a pas d'identifiant SPDX : on donne le fichier.
 license-file = "LICENSE"

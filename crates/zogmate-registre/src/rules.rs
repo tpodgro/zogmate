@@ -55,6 +55,17 @@ pub const SPONSOR_DELAY: u64 = 7 * DAY;
 /// Parrainages récompensés par mois, pour le parrain.
 pub const SPONSOR_PER_MONTH: usize = 5;
 
+/// Codes créateur : un objet tout de suite, puis ces Sparks à chacun quand le
+/// nouveau a parlé `CREATOR_DAYS` jours, pas forcément avec le créateur.
+pub const CREATOR: u32 = 150;
+pub const WELCOMED: u32 = 150;
+pub const CREATOR_DAYS: u16 = 3;
+/// Nouveaux récompensés par mois pour un créateur, au départ et au plus.
+pub const CREATOR_PER_MONTH: u32 = 100;
+pub const CREATOR_MOST: u32 = 10_000;
+/// Longueur du nom d'un code.
+pub const CREATOR_CODE: std::ops::RangeInclusive<usize> = 3..=16;
+
 /// Dons entre personnes. Chacun choisit dans l'application ce qu'il peut envoyer
 /// en un jour ; `SEND_DAILY` vaut tant qu'il n'a rien choisi. Contre quelqu'un qui
 /// ouvre des comptes à la chaîne pour réunir leurs gains sur un seul, il reste

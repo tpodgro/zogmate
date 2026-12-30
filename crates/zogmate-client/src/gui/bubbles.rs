@@ -133,11 +133,16 @@ impl App {
         // Sans bulles au dehors, la carte du poke ou de l'appel suffit.
         let (poked, called) = (self.extras.poked(), self.calls.ringing());
         let on_scene = (self.lobby.perched.iter()).any(|(sound, _)| *sound == Sound::Poke);
-        self.drop_alerts(|(sound, _)| match sound {
+        self.hide_alerts(|(sound, _)| match sound {
             Sound::Poke => poked && (!outside || on_scene),
             Sound::Ring => !outside || !called,
             _ => false,
         });
+        let thrown = self.toasts.iter().filter(|t| t.swipe.done());
+        let thrown: Vec<String> = thrown.map(|t| t.text.clone()).collect();
+        for text in thrown {
+            self.see_note(&text);
+        }
         self.toasts.retain(|t| !t.over(outside) && !t.swipe.done());
         if self.toasts.is_empty() {
             return;
@@ -158,6 +163,8 @@ impl App {
             .show(ctx, |ui| self.bubbles(ui, &all, false))
             .inner;
         if let Some(n) = shown.clicked {
+            let text = self.toasts[n].text.clone();
+            self.see_note(&text);
             match self.toasts[n].go.clone() {
                 Some(go) => self.follow_alert(go),
                 None => drop(self.toasts.remove(n)),
@@ -229,6 +236,7 @@ impl App {
         });
         if let Some(n) = shown.clicked {
             let t = self.toasts.remove(n);
+            self.see_note(&t.text);
             // Un simple message (« Profil enregistré ») ne mène nulle part.
             if t.waits() || t.go.is_some() {
                 self.come_forward(ctx);

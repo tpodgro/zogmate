@@ -5796,7 +5796,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zogmate-admin"
-version = "0.39.1"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -5814,7 +5814,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-client"
-version = "0.39.1"
+version = "0.40.0"
 dependencies = [
  "aec3",
  "anyhow",
@@ -5869,7 +5869,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-mobile"
-version = "0.39.1"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "jni 0.21.1",
@@ -5888,7 +5888,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-proto"
-version = "0.39.1"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -5902,7 +5902,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-registre"
-version = "0.39.1"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -5925,7 +5925,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-server"
-version = "0.39.1"
+version = "0.40.0"
 dependencies = [
  "anyhow",
  "bytes",

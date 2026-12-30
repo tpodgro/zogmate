@@ -139,7 +139,7 @@ macro_rules! game {
 
 /// Ce que montre la table de poker : la salle, en large pour une fenêtre et en
 /// haut pour un téléphone, ce que son feu éclaire, les gradins des spectateurs, les
-/// cartes et les jetons.
+/// cartes et les jetons. Puis les autres salles, au choix (voir `tools/gen-salles.py`).
 /// Les décors de Gribouille : l'atelier et le podium. Les cartes de « Qui a
 /// soufflé ? », et les objets de ses corvées. Puis le village des Loups-garous et ses rôles.
 /// `styles.json` : le style de chaque jeu, ses couleurs, sa police, son motif et
@@ -153,9 +153,38 @@ pub fn game(name: &str) -> Option<&'static [u8]> {
         "salle-haut.webp" => picture!("jeux/salle-haut.webp"),
         "salle-haut-feu.webp" => picture!("jeux/salle-haut-feu.webp"),
         "salle-mini.webp" => picture!("jeux/salle-mini.webp"),
+        "salles.json" => game!("salles.json"),
         "gradins.json" => game!("gradins.json"),
         "gradins-large.webp" => picture!("jeux/gradins-large.webp"),
         "gradins-haut.webp" => picture!("jeux/gradins-haut.webp"),
+        "salle-plage-large.webp" => picture!("jeux/salle-plage-large.webp"),
+        "salle-plage-large-feu.webp" => picture!("jeux/salle-plage-large-feu.webp"),
+        "salle-plage-haut.webp" => picture!("jeux/salle-plage-haut.webp"),
+        "salle-plage-haut-feu.webp" => picture!("jeux/salle-plage-haut-feu.webp"),
+        "salle-plage-mini.webp" => picture!("jeux/salle-plage-mini.webp"),
+        "gradins-plage-large.webp" => picture!("jeux/gradins-plage-large.webp"),
+        "gradins-plage-haut.webp" => picture!("jeux/gradins-plage-haut.webp"),
+        "salle-toit-large.webp" => picture!("jeux/salle-toit-large.webp"),
+        "salle-toit-large-feu.webp" => picture!("jeux/salle-toit-large-feu.webp"),
+        "salle-toit-haut.webp" => picture!("jeux/salle-toit-haut.webp"),
+        "salle-toit-haut-feu.webp" => picture!("jeux/salle-toit-haut-feu.webp"),
+        "salle-toit-mini.webp" => picture!("jeux/salle-toit-mini.webp"),
+        "gradins-toit-large.webp" => picture!("jeux/gradins-toit-large.webp"),
+        "gradins-toit-haut.webp" => picture!("jeux/gradins-toit-haut.webp"),
+        "salle-station-large.webp" => picture!("jeux/salle-station-large.webp"),
+        "salle-station-large-feu.webp" => picture!("jeux/salle-station-large-feu.webp"),
+        "salle-station-haut.webp" => picture!("jeux/salle-station-haut.webp"),
+        "salle-station-haut-feu.webp" => picture!("jeux/salle-station-haut-feu.webp"),
+        "salle-station-mini.webp" => picture!("jeux/salle-station-mini.webp"),
+        "gradins-station-large.webp" => picture!("jeux/gradins-station-large.webp"),
+        "gradins-station-haut.webp" => picture!("jeux/gradins-station-haut.webp"),
+        "salle-coffre-large.webp" => picture!("jeux/salle-coffre-large.webp"),
+        "salle-coffre-large-feu.webp" => picture!("jeux/salle-coffre-large-feu.webp"),
+        "salle-coffre-haut.webp" => picture!("jeux/salle-coffre-haut.webp"),
+        "salle-coffre-haut-feu.webp" => picture!("jeux/salle-coffre-haut-feu.webp"),
+        "salle-coffre-mini.webp" => picture!("jeux/salle-coffre-mini.webp"),
+        "gradins-coffre-large.webp" => picture!("jeux/gradins-coffre-large.webp"),
+        "gradins-coffre-haut.webp" => picture!("jeux/gradins-coffre-haut.webp"),
         "cartes.webp" => picture!("jeux/cartes.webp"),
         "jetons.webp" => picture!("jeux/jetons.webp"),
         "atelier.json" => game!("atelier.json"),

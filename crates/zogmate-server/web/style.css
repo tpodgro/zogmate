@@ -172,6 +172,30 @@ label.check { flex-direction: row; align-items: center; gap: 8px; color: var(--t
 .rail-item { position: relative; width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 15px; }
 .rail-item.active::before { content: ""; position: absolute; left: -11px; top: 6px; bottom: 6px; width: 4px; border-radius: 0 4px 4px 0; background: var(--strong); }
 
+/* Un rond gris au repos ; du nouveau, et il devient orange, trois petites mèches lui poussent
+   et la clochette est jaune. Tracés de `blaze.rs` (la danse des mèches est dans `bell.js`), dans une boîte qui dépasse de 12 px par le haut. */
+#btn-bell { position: relative; width: 44px; height: 44px; min-height: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; background: none; color: var(--dim); --bed: var(--raised); }
+#btn-bell:hover, #btn-bell[aria-expanded=true] { background: none; color: var(--strong); --bed: var(--strongest); }
+#btn-bell::before { content: ""; position: absolute; inset: -12px 0 0; background: var(--bed); clip-path: path("M22.0 56.0C34.2 56.0 44.0 46.2 44.0 34.0C44.0 25.7 39.3 18.0 31.8 14.3C31.5 14.1 31.1 14.0 30.7 13.8C27.0 12.2 23.0 11.7 19.0 12.2C16.3 12.6 13.7 13.5 11.3 14.8C9.9 15.6 8.5 16.5 7.3 17.6C2.7 21.8 0.0 27.7 0.0 34.0C0.0 46.2 9.8 56.0 22.0 56.0Z"); pointer-events: none; transition: clip-path .45s cubic-bezier(.3, 1.5, .5, 1), background .22s; }
+#btn-bell > .ic, #btn-bell > .badge { z-index: 1; } #btn-bell > .ic { position: relative; transform-origin: 50% 10%; translate: -.5px -.5px; transition: translate .45s; }
+#btn-bell.news, #btn-bell.news:hover { color: #ffe680; --bed: var(--accent); } #btn-bell.news:hover { --bed: var(--accent-hover); }
+/* Au milieu de la flamme entière, mèches comprises. */
+#btn-bell.news > .ic { translate: -.5px -3px; animation: ring 6s linear infinite; }
+#btn-bell.news::before { clip-path: path("M22.0 56.0C34.1 56.0 44.0 46.1 44.0 34.0C44.0 25.1 40.1 17.0 33.5 11.1C33.0 12.7 32.3 14.4 30.5 14.3C28.3 10.6 23.8 7.3 18.1 5.8C17.4 9.3 14.8 13.7 11.4 15.0C9.2 15.5 6.7 15.6 4.6 14.5C3.2 19.4 0.0 25.8 0.0 34.0C0.0 46.1 9.9 56.0 22.0 56.0Z"); transform-origin: 50% 34px; animation: bell-lean 6s linear infinite, bell-dance 2.4s linear .45s infinite; }
+html.calm #btn-bell.news > .ic, html.calm #btn-bell::before { animation: none; transition: none; }
+@keyframes ring { 0%, 18%, 100% { rotate: 0deg; } 2% { rotate: 22deg; } 5% { rotate: -18deg; } 8% { rotate: 13deg; } 11% { rotate: -8deg; } 14% { rotate: 4deg; } }
+@keyframes bell-lean { 0%, 18%, 100% { rotate: 0deg; } 2% { rotate: 9deg; } 5% { rotate: -8deg; } 8% { rotate: 6deg; } 11% { rotate: -4deg; } 14% { rotate: 2deg; } }
+#btn-bell .badge { position: absolute; right: -4px; bottom: -3px; min-width: 18px; height: 18px; padding: 0 3px; border-radius: 99px; background: #ffe680; color: #141518; font-size: 12px; line-height: 18px; font-weight: 700; text-align: center; box-shadow: 0 0 0 2px var(--rail); }
+.menu.bell-menu { width: 370px; max-width: 94vw; max-height: min(540px, 80vh); }
+.bell-head { display: flex; align-items: center; min-height: 40px; padding: 0 4px 0 11px; font-size: 16px; color: var(--strong); }
+.menu .bell-head button { width: auto; color: var(--dim); } .menu .bell-head button:hover { color: var(--strong); }
+.menu .bell-row { display: flex; align-items: flex-start; gap: 11px; min-height: 0; padding: 8px 11px; border-radius: 12px; color: var(--text); line-height: 1.35; }
+.bell-row > .ic { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--raised); color: var(--dim); }
+.bell-row .grow { min-width: 0; overflow-wrap: anywhere; } .bell-row .grow > span { display: block; }
+.bell-row.fresh { color: var(--strong); } .menu .bell-row.fresh > .ic { color: var(--accent-text); } .menu .bell-row.error > .ic { color: var(--red); }
+.bell-row.fresh::after { content: ""; flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.bell-none { display: grid; justify-items: center; gap: 6px; padding: 22px 11px 28px; color: var(--strong); } .bell-none .ic { color: var(--dim); }
+
 #side { background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
 #side header { display: flex; gap: 6px; align-items: center; height: 56px; padding: 0 8px 0 16px; }
 #server-name { font-size: 16px; font-weight: 700; line-height: 1.25; }
@@ -1023,6 +1047,10 @@ input:not([type=checkbox]):not([type=range]):not([type=color]):focus-visible, te
 .game-host { position: absolute; left: 9px; top: 9px; } .game-chair button.game-remove { position: absolute; right: 4px; top: 4px; width: 28px; height: 28px; opacity: 0; } .game-chair:is(:hover, :focus-within) .game-remove, html.phone .game-remove { opacity: 1 !important; }
 .game-setup { display: flex; flex-direction: column; align-items: flex-start; padding: 6px 16px 18px; border-radius: 20px; background: var(--panel); margin-top: 6px; }
 .game-setup > b { margin-top: 12px; font-size: 14.5px; color: var(--strong); } .game-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.game-rooms { display: grid; width: 100%; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 8px; margin: 8px 0 4px; }
+.game-rooms button { display: grid; gap: 6px; padding: 0; border: 0; background: none; font-size: 13px; color: var(--text); } .game-rooms button.on { color: var(--strong); }
+.game-rooms i { height: 70px; border-radius: 12px; background: center / cover; box-shadow: inset 0 0 0 1px var(--line); filter: brightness(.82); }
+.game-rooms button:is(:hover, :focus-visible, .on) i { filter: none; } .game-rooms button.on i { box-shadow: inset 0 0 0 3px var(--accent); }
 .game-pills button { padding: 4px 13px; font-size: 14px; } .game-pills button.on { background: var(--on); color: var(--on-ink); }
 .game-length { width: 140px; min-height: 34px; padding: 4px 13px; border-radius: 99px; font-size: 14px; } .game-setup details { width: 100%; margin-top: 18px; } .game-setup summary { cursor: pointer; font-weight: 600; color: var(--strong); font-size: 14.5px; } .game-setup textarea { width: 100%; margin: 10px 0; } .game-setup .check { margin-bottom: 4px; }
 .game-tags { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; } .game-tags span { padding: 3px 11px; border-radius: 99px; background: var(--raised); color: var(--strong); font-size: 13.5px; font-weight: 500; }

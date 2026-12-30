@@ -238,6 +238,8 @@ complémentaires* puis *Exécuter quand même*.
   mains restent à portée de clic, et le gagnant montre sa main s'il le veut.
   On peut choisir son coup d'avance (se coucher, parole ou suivre, suivre toute mise,
   relance minimale) : il part quand vient son tour, sauf si une mise ou une carte l'a annulé.
+  Le gérant choisit la **salle** avant de commencer : le salon, la plage, le toit, la
+  station spatiale ou le coffre-fort (`tools/gen-salles.py`, avec Blender).
   **Qui a soufflé ?** : une nuit dans un refuge, un phare ou une gare (4 à 12 joueurs, le
   gérant choisit la carte). Chaque corvée est un mini-jeu ; il y en a vingt, plus un pour
   rallumer les lanternes. Les flammes font leurs
@@ -403,6 +405,12 @@ complémentaires* puis *Exécuter quand même*.
   codes cadeaux, corrige un compte, lit les feedbacks et garde l'historique de ce que
   l'administrateur a fait (`deploy/install-admin.sh`). Il s'installe comme une app depuis le
   navigateur, avec sa propre icône.
+- **Codes créateur** : un créateur partage son code, ou son lien `zogmate.com/?code=NOM`. Qui
+  le tape au premier lancement (ou dans Réglages, Sparks, la première semaine) reçoit un
+  objet tout de suite, puis 150 Sparks après trois jours de vocal ; le créateur en gagne alors
+  150, pour 100 nouveaux par mois au plus. Le code s'ajoute à un parrainage. Il se crée, se
+  ferme et se suit dans le panel, page « Créateurs » : visites, clics, inscrits du Store ou de
+  l'installeur, restés, Sparks versés, mois par mois et en CSV. Des totaux seulement.
 - **Feedback** (Réglages) : envoie une idée ou un problème au créateur de Zogmate et
   suis ce qu'il devient. Tu peux y joindre une capture d'écran, choisie, collée ou
   déposée. Retenu, il rapporte 50 Sparks ; traité, 100 de plus. Depuis
@@ -455,6 +463,12 @@ complémentaires* puis *Exécuter quand même*.
   arrière-plan). Les autres messages du coin mènent aussi à leur élément (gains et défis,
   fichier enregistré, amis, réglages), et un message écrit au-dessus d'une flamme du lobby
   s'ouvre dans le tchat. Pour en enlever une, fais-la glisser hors de l'écran ; ce que tu as manqué revient quand tu rouvres Zogmate.
+- **Centre de notifications** : la cloche, en bas à gauche (sur téléphone : menu
+  « Plus »), garde ce que les bulles ont annoncé. Grise au repos, elle flambe et se
+  balance quand il y a du nouveau, avec le nombre de nouveautés. Un clic
+  sur une ligne mène à ce qu'elle annonce. Ce qui s'adresse à toi y est même si tu as
+  coupé sa bulle ; ce que tu lis, ce qui n'est plus vrai et les messages effacés s'en
+  vont ou s'éteignent tout seuls. La liste se vide quand tu fermes Zogmate.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour
@@ -590,6 +604,10 @@ Le compte voyage chiffré par l'annuaire décentralisé : seul celui qui a le
 code peut le lire, et il est retiré dès qu'il a servi. Sans accès à
 l'annuaire, exporte un **fichier de compte** protégé par un mot de passe et
 importe-le sur l'autre appareil.
+
+Cet export est aussi ta sauvegarde : si ton PC tombe en panne, personne d'autre n'a
+ton compte. Tant que tu ne l'as pas fait, Zogmate te le rappelle une fois par
+semaine, et le faire rapporte 30 Sparks.
 
 Avant de désinstaller, pense à cet export. Le désinstalleur le propose, et garde
 ton compte sur le PC sauf si tu demandes de l'effacer. Avec la version du
@@ -1140,9 +1158,9 @@ inventés) ; Stuart et Peter ([Voice-Zero](https://github.com/OwenTyme/voice-zer
 CC0) ; Alba (Alba MacKenna, CC-BY 4.0, modifiée) ; Anna, Paul, Vera, Éponine,
 Fantine, Jane, George et Michael
 ([VCTK](https://datashare.ed.ac.uk/handle/10283/3443), université d'Édimbourg,
-CC-BY 4.0, modifiées). Yass, Bruno, Momo, Toma, Lucas, Karim et Ludo imitent la
-voix de membres du club de Zogmate, avec leur accord. `tools/gen-voix.py` les
-fabrique.
+CC-BY 4.0, modifiées). Yass, Momo, Toma, Lucas, Karim et Ludo imitent la voix de
+membres du club de Zogmate, avec leur accord. `tools/gen-voix.py` les fabrique.
+Bruno, lui, a enregistré ses phrases au micro.
 
 Le site utilise la police [Rubik](https://github.com/googlefonts/rubik) (SIL Open
 Font License 1.1, texte dans `docs/fonts/LICENSE`).

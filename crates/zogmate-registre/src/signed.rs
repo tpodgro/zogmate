@@ -6,6 +6,7 @@
 //! contacter, et même quand il est éteint.
 
 use crate::cash::Nets;
+use crate::creators::Origin;
 use crate::rules::{First, Item, Quest, Topic};
 use crate::{hex, unhex};
 use anyhow::{Context, Result, anyhow, ensure};
@@ -53,6 +54,13 @@ pub enum Action {
     Quest(Quest),
     /// Code de parrainage reçu d'un ami.
     Sponsor(String),
+    /// Code reçu en arrivant : celui d'un ami, ou celui d'un créateur.
+    Invite {
+        code: String,
+        /// D'où vient cette copie de l'application, pour le suivi des créateurs.
+        #[serde(default)]
+        from: Origin,
+    },
     Buy(Item),
     /// Pack de tenue, par son numéro : tous ses objets que je n'ai pas encore.
     Pack(u8),

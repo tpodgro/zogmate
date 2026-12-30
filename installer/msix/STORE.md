@@ -164,13 +164,12 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> TATTOOS, MAKE-UP AND SUITS: more than 70 new items for your flame, and the Ruby is now a real cut gem. Wear two items at once, such as a tool in each hand. Click your flame to turn it around.
-> UNDER THE SEA: an eleventh lobby, under a glass dome facing Atlantis, with fish, sharks and a whale.
-> NOTIFICATION SOUNDS: six styles, for everything or one by one.
-> POKER: join a tournament while rebuys are open, pick your move in advance, get an alert when ten seconds are left, and watch from the stands.
-> SLOW CONNECTIONS: Zogmate sends much less data when it starts and updates. The new Saver page in Settings lightens the network, the processor or the memory.
-> LINK YOUR DEVICES: a QR code comes with the pairing code, and a code works only once.
-> FEEDBACK: attach a screenshot.
+> A BELL FOR WHAT YOU MISSED: private messages, mentions, pokes, friend requests, calls, gifts and games stay in a list. One click takes you there.
+> FIVE POKER ROOMS: the lounge, the beach, the rooftop, the space station or the vault. The table host chooses, and everyone sees the same one.
+> POKER TIMER: the fuse burns during your whole turn, and a sound warns you at ten seconds. The host can change the stake until the game starts.
+> FIVE GEMS: Diamond, Sapphire, Emerald, Topaz and Amethyst join the Ruby.
+> BACK UP YOUR ACCOUNT: a quest takes you to the export, and a weekly reminder stops once it is done.
+> CREATOR CODES: enter a creator's code when you arrive to get an item, then Sparks after three days of voice chat.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -239,13 +238,12 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> TATOUAGES, MAQUILLAGE ET COSTUMES : plus de 70 nouveaux objets pour ta flamme, et le Rubis devient une vraie pierre taillée. Porte deux objets à la fois, comme un outil dans chaque main. Clique sur ta flamme pour la retourner.
-> SOUS L'OCÉAN : un onzième lieu, sous une coupole de verre face à l'Atlantide, avec des poissons, des requins et une baleine.
-> SONS DE NOTIFICATION : six styles, pour tout ou un par un.
-> POKER : rejoins un tournoi tant que la recave est ouverte, choisis ton coup d'avance, sois prévenu quand il reste dix secondes, et regarde depuis les gradins.
-> CONNEXIONS LENTES : Zogmate envoie beaucoup moins de données au lancement et pendant les mises à jour. La nouvelle page Économie des réglages allège le réseau, le processeur ou la mémoire.
-> RELIE TES APPAREILS : un QR code s'ajoute au code d'appairage, et un code ne marche qu'une fois.
-> FEEDBACK : joins une capture d'écran.
+> UNE CLOCHE POUR NE RIEN MANQUER : messages privés, mentions, pokes, demandes d'ami, appels, cadeaux et parties restent dans une liste. Un clic t'y emmène.
+> CINQ SALLES DE POKER : le salon, la plage, le toit, la station spatiale ou le coffre-fort. Le gérant choisit, et toute la table voit la même.
+> TON TOUR AU POKER : la mèche brûle pendant tout ton tour, et un son te prévient à dix secondes. Le gérant peut changer la mise jusqu'au début de la partie.
+> CINQ PIERRES : Diamant, Saphir, Émeraude, Topaze et Améthyste rejoignent le Rubis.
+> SAUVEGARDE TON COMPTE : une quête t'emmène à l'export, et un rappel chaque semaine s'arrête dès que c'est fait.
+> CODES CRÉATEUR : donne le code d'un créateur en arrivant pour recevoir un objet, puis des Sparks après trois jours de vocal.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**
