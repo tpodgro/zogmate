@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 49;
+pub const PROTOCOL_VERSION: u32 = 51;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -45,7 +45,8 @@ pub const PROTOCOL_VERSION: u32 = 49;
 /// la 46 les parties regardées sans entrer dans leur canal ;
 /// la 47 les places de spectateur prises depuis un autre canal ;
 /// la 48 les seconds objets d'une tenue : deux parures, deux outils, un tatouage dans le dos ;
-/// la 49 la salle où se joue un poker.
+/// la 49 la salle où se joue un poker ;
+/// la 51 les chuchotements refusés pendant un partage d'écran.
 /// Le serveur n'envoie à un client que ce qu'il comprend, et un client
 /// refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
@@ -1447,6 +1448,10 @@ pub enum ClientMsg {
     /// Regarde la partie de ce canal sans y entrer : `Table` et le reste viennent
     /// alors de lui. `None` : revient à la partie de mon canal.
     WatchGame(Option<ChannelId>),
+    // ---- Protocole 51 ----
+    /// Accepte ou non les chuchotements pendant que je partage mon écran (oui au
+    /// départ). Un canal qui les refuse passe avant.
+    ShareWhispers(bool),
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1836,6 +1841,10 @@ pub enum ServerMsg {
     /// La salle du poker que j'ai sous les yeux (voir [`games::ROOMS`]). Elle
     /// arrive juste avant la table.
     Room(u8),
+    // ---- Protocole 51 ----
+    /// Personnes qui partagent leur écran et refusent qu'on leur chuchote
+    /// pendant ce temps (liste complète).
+    ShareNoWhispers(Vec<ClientId>),
 }
 
 // ---------------------------------------------------------------------------

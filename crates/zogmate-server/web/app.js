@@ -812,6 +812,7 @@ const isHidden = (id) => !!S.hidden && S.hidden.has(id);
 // Pourquoi je ne peux pas chuchoter à cette personne (vide : je peux). Un serveur
 // d'avant le protocole 36 laisse tout passer.
 const noWhisper = (u) => (u.deafened ? tr`${u.nickname} a coupé son son et ne t'entend pas`
+  : S.shareNoWhispers && S.shareNoWhispers.has(u.id) ? tr`${u.nickname} partage son écran et n'accepte pas les chuchotements`
   : !S.noWhispers || u.channel === myChannel() ? ''
   : isQuiet(u.channel) ? tr`${u.nickname} est dans un canal « Ne pas déranger »`
   : S.noWhispers.has(u.channel) ? tr`${u.nickname} est dans un canal sans chuchotements` : '');
@@ -1004,6 +1005,12 @@ function onControl(m) {
     case 'ChannelGuards': S.guards = new Map(v); renderTree(); renderInfo(); break;
     case 'EntryPowers': S.entryPowers = new Map(v); renderTree(); renderInfo(); break;
     case 'NoWhispers': S.noWhispers = new Set(v); renderTree(); renderInfo(); renderVoiceStatus(); break;
+    case 'ShareNoWhispers': {
+      const first = !S.shareNoWhispers;
+      S.shareNoWhispers = new Set(v);
+      if (first && !takesWhispers()) send({ ShareWhispers: false });
+      renderVoiceStatus(); break;
+    }
     case 'HiddenChannels': S.hidden = new Set(v); renderTree(); renderInfo(); break;
     case 'Asleep': S.asleep = new Set(v); renderTree(); renderMe(); break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
@@ -1363,7 +1370,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.guards = null; S.entryPowers = new Map(); S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.botIds = new Set(); S.staff = null;
-  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null;
+  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.shareNoWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
   hideAlerts(() => true); // chacun a un nouvel identifiant
@@ -6634,6 +6641,7 @@ function shareMenu(ev) {
       }, { checked: carries(), icon: 'hearing' }).title = S.reaches && isClosed(myChannel()) ? tr("Ceux qui ne peuvent pas entrer ici n'entendent que toi") : tr("Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.");
     }
     if (!S.noOnAir) m.item(tr("Mes spectateurs m'entendent toujours"), () => { S.settings.streamVoice = S.settings.streamVoice === false; store.set('settings', S.settings); renderButtons(); }, { checked: S.settings.streamVoice !== false, icon: 'mic' }).title = tr('Même quand mon micro est coupé dans le canal');
+    if (S.shareNoWhispers) m.item(tr('Accepter les chuchotements'), () => setShareWhispers(!takesWhispers()), { checked: takesWhispers(), icon: 'whisper' }).title = tr('On peut te chuchoter pendant que tu partages ton écran');
     const set = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (share) share.worker.postMessage({ opts: shareOpts() }); };
     m.sep();
     for (const [h, name] of [[720, tr('720p, légère')], [1080, '1080p'], [1440, '1440p'], [0, tr("Taille réelle de l'écran")]]) m.item(name, () => set('shareHeight', h), { checked: S.settings.shareHeight === h });
@@ -6893,6 +6901,13 @@ setInterval(() => {
 // Dans mon canal, chacun sait que sa voix part avec le partage de quelqu'un.
 // Mon partage emporte les voix de mon canal, sauf si je l'ai refusé.
 const carries = () => S.settings.shareRoom !== false;
+// On peut me chuchoter pendant que je partage mon écran (protocole 51).
+const takesWhispers = () => S.settings.shareWhispers !== false;
+function setShareWhispers(on) {
+  S.settings.shareWhispers = on;
+  store.set('settings', S.settings);
+  if (S.shareNoWhispers) send({ ShareWhispers: on });
+}
 // Un stream emporte aussi ma voix ailleurs : on me le dit, même sans alertes. La
 // bulle prend la place de celle du partage, et part avec lui.
 const carriedBy = (id) => tr`Les spectateurs de ${nick(id)} t'entendent aussi.`;

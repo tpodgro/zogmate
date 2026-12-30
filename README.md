@@ -185,6 +185,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Ta voix reste dans ton stream** : micro coupé pendant un partage, le canal ne
   t'entend plus, mais ceux qui regardent ton stream dans ce canal, si. Un bandeau
   le rappelle, avec un bouton pour couper aussi ta voix pour eux.
+- **Chuchotements en stream** : « Accepter les chuchotements », dans les options du
+  partage, choisit si on peut te chuchoter pendant ce temps. Si tu refuses, celui
+  qui essaie en est prévenu.
 - **Halo en plein écran** : un contour lumineux rappelle que tu regardes l'écran
   de quelqu'un d'autre. Un bouton du stream l'éteint.
 - **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on glisse

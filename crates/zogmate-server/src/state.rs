@@ -169,6 +169,8 @@ struct Client {
     share: Option<Share>,
     /// Son partage emporte les voix de son canal.
     share_voices: bool,
+    /// Pas de chuchotements pendant que cette personne partage son écran.
+    share_no_whispers: bool,
     leave_reason: Option<String>,
     accept_pokes: bool,
     /// Ma limite de pokes, à la place de celle du serveur (0 = sans limite).
@@ -228,6 +230,11 @@ impl Client {
             return "";
         }
         &self.info.identity
+    }
+
+    /// Partage-t-il son écran sans vouloir qu'on lui chuchote ?
+    fn refuses_whispers(&self) -> bool {
+        self.share_no_whispers && self.info.sharing
     }
 
     /// Montre-t-il son écran à tout le serveur ?
@@ -302,6 +309,8 @@ const V44: u32 = 44;
 const V45: u32 = 45;
 /// Protocole des salles de poker.
 const V49: u32 = 49;
+/// Protocole des chuchotements refusés pendant un partage.
+const V51: u32 = 51;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -1890,6 +1899,7 @@ impl Server {
                 h264: false,
                 share: None,
                 share_voices: false,
+                share_no_whispers: false,
                 leave_reason: None,
                 accept_pokes: true,
                 poke_limit: None,
@@ -5356,10 +5366,14 @@ impl Server {
         }
         let old = c.share.replace(share);
         c.info.sharing = true;
+        let refuses = c.share_no_whispers;
         let info = c.info.clone();
         // Avant l'annonce du partage : chacun sait alors s'il peut le regarder.
         if asked.is_some() || old.is_some_and(|s| s.reach.is_some()) {
             Self::tell_reaches(&st);
+        }
+        if refuses {
+            Self::tell_share_no_whispers(&st);
         }
         Self::broadcast_locked(&st, &ServerMsg::ClientUpdated(info));
         Self::tell_viewers(&st, id);
@@ -5395,8 +5409,12 @@ impl Server {
         };
         if let Some(share) = c.share.take() {
             c.info.sharing = false;
+            let refused = c.share_no_whispers;
             let info = c.info.clone();
             Self::broadcast_locked(st, &ServerMsg::ClientUpdated(info));
+            if refused {
+                Self::tell_share_no_whispers(st);
+            }
             if share.reach.is_some() {
                 Self::tell_reaches(st);
             }
@@ -5516,6 +5534,28 @@ impl Server {
             Self::broadcast_since(&st, V18, &Self::voiced_shares_msg(&st));
         }
         Ok(())
+    }
+
+    fn share_no_whispers_msg(st: &Inner) -> ServerMsg {
+        let shut = st.clients.values().filter(|c| c.refuses_whispers());
+        ServerMsg::ShareNoWhispers(shut.map(|c| c.info.id).collect())
+    }
+
+    fn tell_share_no_whispers(st: &Inner) {
+        Self::broadcast_since(st, V51, &Self::share_no_whispers_msg(st));
+    }
+
+    /// Accepte ou non qu'on chuchote à `id` pendant ses partages.
+    pub fn set_share_whispers(&self, id: ClientId, on: bool) {
+        let mut st = self.lock();
+        if let Some(c) = st.clients.get_mut(&id)
+            && c.share_no_whispers == on
+        {
+            c.share_no_whispers = !on;
+            if c.info.sharing {
+                Self::tell_share_no_whispers(&st);
+            }
+        }
     }
 
     /// Dit à tous qui regarde maintenant ce partage.

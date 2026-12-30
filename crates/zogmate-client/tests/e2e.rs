@@ -4913,6 +4913,69 @@ fn whispers_reach_a_hidden_channel_unless_it_refuses() {
     assert_eq!(list("Carol"), 0, "elle ne sait rien du canal");
 }
 
+/// Pendant son partage, chacun choisit si on peut lui chuchoter : oui au départ.
+#[test]
+fn a_sharer_may_refuse_whispers() {
+    let srv = server("chuchote-stream", |_| {});
+    let alice = join(&srv, "Alice");
+    let mut bob = join(&srv, "Bob");
+    alice.s.controls.muted.store(true, Ordering::Relaxed);
+    let home = alice.channel;
+    move_to(&mut bob, home + 1);
+    let refusing = |what: &str, wanted: &[ClientId]| {
+        hear(&bob, what, |m| match m {
+            ServerMsg::ShareNoWhispers(l) => (l == wanted).then_some(()),
+            _ => None,
+        });
+    };
+    let press = |id| {
+        session::whisper(&bob.s.controls, &bob.s.sender(), Some(id));
+        bob.s.controls.whisper.want(id);
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    let heard = || received_during(&alice, 400) > 5;
+    let share = || {
+        alice.s.send(Command::StartShare(ShareOptions {
+            source: Source::Pattern,
+            fps: 10,
+            ..Default::default()
+        }))
+    };
+
+    share();
+    hear(&bob, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == alice.me && c.sharing => Some(()),
+        _ => None,
+    });
+    press(alice.me);
+    assert!(heard(), "accepté au départ");
+
+    // Refusé au milieu d'un chuchotement, puis de nouveau accepté.
+    alice.s.msg(ClientMsg::ShareWhispers(false));
+    refusing("refus", &[alice.me]);
+    assert_eq!(received_during(&alice, 400), 0, "elle refuse");
+    press(audio::NOBODY);
+    press(alice.me);
+    assert!(!bob.s.controls.whispering.load(Ordering::Relaxed));
+    alice.s.msg(ClientMsg::ShareWhispers(true));
+    refusing("accord", &[]);
+    press(audio::NOBODY);
+    press(alice.me);
+    assert!(heard(), "elle accepte");
+
+    // Le refus ne vaut que le temps du partage, et tient pour le suivant.
+    alice.s.msg(ClientMsg::ShareWhispers(false));
+    refusing("nouveau refus", &[alice.me]);
+    alice.s.send(Command::StopShare);
+    refusing("fin du partage", &[]);
+    press(audio::NOBODY);
+    press(alice.me);
+    assert!(heard(), "plus de partage");
+    share();
+    refusing("partage suivant", &[alice.me]);
+    assert_eq!(received_during(&alice, 400), 0, "toujours refusé");
+}
+
 /// Chaque droit retiré à un rôle est refusé par le serveur, pas seulement
 /// caché, et un canal peut le rendre.
 #[test]

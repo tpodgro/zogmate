@@ -72,6 +72,7 @@ impl Veil {
                 | ServerMsg::Muzzled(_)
                 | ServerMsg::VoicedShares(_)
                 | ServerMsg::Asleep(_)
+                | ServerMsg::ShareNoWhispers(_)
                 | ServerMsg::Viewers { .. }
                 | ServerMsg::ShareReaches { .. }
                 | ServerMsg::TwitchLive(_)
@@ -101,7 +102,10 @@ impl Veil {
             ServerMsg::Games(l) => l.retain(|g| ch(&g.channel)),
             ServerMsg::Afk { channel, .. } => *channel = channel.filter(ch),
             ServerMsg::RoleKeys(l) => l.retain(|(id, _)| who(id)),
-            ServerMsg::Muzzled(l) | ServerMsg::VoicedShares(l) | ServerMsg::Asleep(l) => {
+            ServerMsg::Muzzled(l)
+            | ServerMsg::VoicedShares(l)
+            | ServerMsg::Asleep(l)
+            | ServerMsg::ShareNoWhispers(l) => {
                 l.retain(who);
             }
             ServerMsg::Viewers { viewers, .. } => viewers.retain(who),
@@ -185,6 +189,9 @@ impl Inner {
             let ch = self.channels.get(&c.info.channel);
             ch.is_some_and(|ch| !ch.quiet && !ch.no_whispers)
         };
+        if to.refuses_whispers() {
+            return false;
+        }
         if to.info.channel == from.info.channel {
             return true;
         }
@@ -360,6 +367,8 @@ impl Server {
             (V36, Self::no_whispers_msg(st)),
             // Même vide, elle dit que ce serveur sait à qui montrer un partage.
             (V40, Self::share_reaches_msg(st)),
+            // Même vide, elle dit que ce serveur sait refuser ces chuchotements.
+            (V51, Self::share_no_whispers_msg(st)),
         ]);
         out
     }
