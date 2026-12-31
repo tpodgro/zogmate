@@ -164,10 +164,9 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> LIGHTER: 3D flames and the campfire ask less of your graphics card, with the same picture.
-> VOICE: mixing uses less processor time, with the same quality.
-> SHARING: faster colour conversion for screen sharing.
-> HIDDEN WINDOW: Zogmate slows down when other windows cover it.
+> CAMPFIRE: the 3D fire now fills its whole pit, with embers and livelier flames.
+> COSMETICS: white wings are white on both sides, and paired accessories match left and right.
+> LIGHTER: 3D flames and voice mixing ask less of your PC.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -236,10 +235,9 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> PLUS LÉGER : les flammes 3D et le feu de camp demandent moins à ta carte graphique, avec la même image.
-> VOIX : le mixage utilise moins le processeur, avec la même qualité.
-> PARTAGE : des couleurs converties plus vite pendant un partage d'écran.
-> FENÊTRE CACHÉE : Zogmate ralentit quand d'autres fenêtres le cachent.
+> FEU DE CAMP : le feu 3D remplit tout son foyer, avec des braises et des flammes plus vivantes.
+> COSMÉTIQUES : les ailes blanches sont blanches des deux côtés, et les accessoires par paire sont assortis.
+> PLUS LÉGER : les flammes 3D et le mixage des voix demandent moins à ton PC.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**

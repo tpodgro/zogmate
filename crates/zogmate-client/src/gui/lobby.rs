@@ -54,6 +54,10 @@ struct Plan {
     /// Pied du feu, et une unité de la scène à cet endroit.
     #[serde(rename = "feu")]
     fire: [f32; 3],
+    /// Le rond du foyer autour de ce pied, en unités de la scène : sa demi-largeur,
+    /// puis jusqu'où il va vers le fond et vers l'avant. Le feu le remplit.
+    #[serde(rename = "foyer", default = "stones")]
+    bed: [f32; 3],
     /// Taille de l'image par rapport au cadre : ce qui dépasse se découvre
     /// quand la vue bouge.
     #[serde(rename = "marge", default = "one")]
@@ -87,6 +91,11 @@ struct Plan {
 
 fn one() -> f32 {
     1.0
+}
+
+/// Le cercle de pierres de la plupart des lieux.
+fn stones() -> [f32; 3] {
+    [0.93, 0.42, 0.34]
 }
 
 impl Plan {
@@ -1327,7 +1336,22 @@ fn tongue(w: f32, h: f32, t: f32, q: f32) -> Vec<Pos2> {
     out
 }
 
-/// `solid` : où dessiner et avec quoi quand la carte graphique calcule le feu.
+/// Les langues du feu, du fond vers l'avant : leur pied dans le rond du foyer (de -1 à 1),
+/// et leur taille en parts du rond et du feu. Les mêmes que dans `feu.glsl`.
+const LICKS: [[f32; 4]; 7] = [
+    [-0.46, 0.52, 0.46, 0.62],
+    [0.48, 0.50, 0.46, 0.66],
+    [0.0, 0.22, 0.62, 1.0],
+    [-0.72, -0.02, 0.36, 0.46],
+    [0.73, -0.04, 0.36, 0.42],
+    [-0.34, -0.40, 0.46, 0.56],
+    [0.36, -0.44, 0.44, 0.50],
+];
+
+/// `bed` : le rond à remplir, comme `Plan::bed` ; `None`, un feu étroit posé sur ses
+/// bûches. `solid` : où dessiner et avec quoi quand la carte graphique calcule le feu.
+/// Mêmes règles que `paintFire` dans `lobby.js`.
+#[expect(clippy::too_many_arguments)]
 fn paint_fire(
     mesh: &mut Mesh,
     at: Pos2,
@@ -1335,6 +1359,7 @@ fn paint_fire(
     fire: f32,
     t: f32,
     pixel: f32,
+    bed: Option<[f32; 3]>,
     solid: Option<(&egui::Painter, &super::solid::Solids)>,
 ) {
     let k = unit / 75.0;
@@ -1344,30 +1369,47 @@ fn paint_fire(
     let middle = at - vec2(0.0, h * k * 0.3);
     let size = vec2(3.4, 2.5) * unit * (0.55 + fire * 0.6) * flicker;
     glow(mesh, middle, size, warm, 0.1 + fire * 0.34);
-    if let Some((painter, solids)) = solid.filter(|_| fire > 0.09) {
-        let around = Rect::from_min_max(
-            at - vec2(w * 2.1, h * 1.32) * k,
-            at + vec2(w * 2.1, h * 0.08) * k,
-        );
+    // Ce que les braises dessinées ici gardent de leur éclat.
+    let mut embers = 1.0;
+    if let Some((bed, (painter, solids))) = bed.zip(solid).filter(|_| fire > 0.09) {
+        let force = ((fire - 0.09) * 12.0).clamp(0.0, 1.0);
         painter.add(std::mem::take(mesh));
-        painter.add(solids.fire(around, t, ((fire - 0.09) * 12.0).clamp(0.0, 1.0)));
+        painter.add(solids.fire(at, unit, bed, 0.7 + 2.3 * fire, t, force));
+        embers -= force;
     } else if fire > 0.09 {
         let tongues = [
             (1.0, 1.0, ORANGE),
             (0.68, 0.68, Color32::from_rgb(0xff, 0x8f, 0x3f)),
             (0.36, 0.38, Color32::from_rgb(0xff, 0xd9, 0x8a)),
         ];
-        for (a, c, color) in tongues {
-            let shape = tongue(w * a, h * c, t * (1.0 + a / 9.0), a * 5.0);
-            let shape: Vec<Pos2> = shape.iter().map(|p| at + p.to_vec2() * k).collect();
-            flame::fill(mesh, &shape, color, pixel * 0.5);
+        let mut lick = |foot: Pos2, w: f32, h: f32, seed: f32| {
+            for (a, c, color) in tongues {
+                let shape = tongue(w * a, h * c, t * (1.0 + a / 9.0), a * 5.0 + seed);
+                let shape: Vec<Pos2> = shape.iter().map(|p| foot + p.to_vec2() * k).collect();
+                flame::fill(mesh, &shape, color, pixel * 0.5);
+            }
+        };
+        match bed {
+            // À plat aussi, le feu va d'un bord à l'autre.
+            Some([wide, back, front]) => {
+                let (mid, deep) = ((back - front) / 2.0, (back + front) / 2.0);
+                for (i, [x, y, w, h]) in LICKS.into_iter().enumerate() {
+                    let foot = at + vec2(x * wide, -mid - y * deep) * unit;
+                    let high = h * (0.7 + 2.3 * fire) * 68.0;
+                    lick(foot, w * wide * 56.0, high, i as f32 * 1.7);
+                }
+            }
+            None => lick(at, w, h, 0.0),
         }
     }
     // Étincelles, puis braises quand le feu dort.
+    let (sparks, coals) = bed.map_or((1.0, vec2(1.0, 1.0)), |[wide, back, front]| {
+        (wide * 1.8, vec2(wide * 1.35, (back + front) * 3.6))
+    });
     for i in 0..14 {
         let f = i as f32;
         let life = (t * (0.24 + 0.05 * (i % 4) as f32) + f / 14.0).fract();
-        let x = (i * 37 % 60) as f32 - 30.0 + (t * 1.7 + f).sin() * 12.0 * life;
+        let x = ((i * 37 % 60) as f32 - 30.0) * sparks + (t * 1.7 + f).sin() * 12.0 * life;
         let y = -h * 0.3 - life * (60.0 + fire * 190.0);
         let strength = fire.min(0.8) * (life * PI).sin();
         let r = (1.0 - life) * 3.6 * k.max(0.4) * strength;
@@ -1381,15 +1423,16 @@ fn paint_fire(
                 0.9,
             );
         }
-        if i < 9 {
+        if i < 9 && embers > 0.0 {
             let beat = 0.5 + 0.5 * (t * 1.3 + f * 2.1).sin();
-            let spot = at + vec2((i as f32 - 4.0) * 11.0, ((i * 5 % 4) as f32 - 1.0) * 4.0) * k;
+            let spot = vec2((i as f32 - 4.0) * 11.0, ((i * 5 % 4) as f32 - 1.0) * 4.0);
+            let spot = at + spot * coals * k;
             glow(
                 mesh,
                 spot,
                 egui::Vec2::splat(9.0 * k),
                 ORANGE,
-                0.25 + 0.45 * beat,
+                (0.25 + 0.45 * beat) * embers,
             );
         }
     }
@@ -1489,7 +1532,7 @@ impl Lobby {
 pub fn chimney(p: &egui::Painter, at: Pos2, unit: f32, fire: f32, t: f32) {
     let mut mesh = Mesh::default();
     let pixel = 1.0 / p.ctx().pixels_per_point();
-    paint_fire(&mut mesh, at, unit, fire, t, pixel, None);
+    paint_fire(&mut mesh, at, unit, fire, t, pixel, None, None);
     p.add(mesh);
 }
 
@@ -1510,7 +1553,7 @@ pub fn hearth(ui: &egui::Ui, rect: Rect, fire: f32) {
         let mut mesh = Mesh::default();
         // Un feu entier fait les deux tiers du cadre.
         let scale = 75.0 * 66.0 * unit / (0.8 * 170.0);
-        paint_fire(&mut mesh, at(50.0, 82.0), scale, fire, t, pixel, None);
+        paint_fire(&mut mesh, at(50.0, 82.0), scale, fire, t, pixel, None, None);
         ui.painter().add(mesh);
         pace::animate(ui.ctx(), pace::REST);
     }
@@ -2040,7 +2083,16 @@ impl App {
             let [x, y, size] = at;
             if !fire_done && y > fy {
                 fire_done = true;
-                paint_fire(&mut mesh, hearth, unit, lobby.fire, time, pixel, own_fire);
+                paint_fire(
+                    &mut mesh,
+                    hearth,
+                    unit,
+                    lobby.fire,
+                    time,
+                    pixel,
+                    Some(plan.bed),
+                    own_fire,
+                );
                 // Tout de suite : ceux qui sont devant le feu se peignent par-dessus.
                 painter.add(std::mem::take(&mut mesh));
             }
@@ -2218,7 +2270,16 @@ impl App {
             user_menu(&r, v, c, &self.controls, &friends, actions);
         }
         if !fire_done {
-            paint_fire(&mut mesh, hearth, unit, lobby.fire, time, pixel, own_fire);
+            paint_fire(
+                &mut mesh,
+                hearth,
+                unit,
+                lobby.fire,
+                time,
+                pixel,
+                Some(plan.bed),
+                own_fire,
+            );
         }
         painter.add(mesh);
         lobby.people.retain(|_, p| !p.gone || p.life > 0.02);
