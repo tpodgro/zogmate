@@ -245,7 +245,9 @@ impl App {
                 });
                 form::note(
                     ui,
-                    tr("Chacun arrive, se recave et repart quand il veut, avec ses jetons."),
+                    tr(
+                        "Chacun arrive, se recave et repart quand il veut, avec ses jetons. Arriver en cours de partie coûte une grosse blinde.",
+                    ),
                 );
                 let mut nets: Vec<(String, i64)> = (t.seats.iter())
                     .filter_map(|s| {

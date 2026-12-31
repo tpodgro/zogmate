@@ -55,6 +55,10 @@ const VANISHED: Duration = Duration::from_secs(3);
 /// Et s'il a perdu ma connexion : il ne garde plus ma place après ce temps.
 const FORSAKEN: Duration = Duration::from_secs(200);
 
+/// Au poker, sans savoir comment la partie a fini, je me tais jusque-là : le registre a
+/// alors payé qui réclamait, ou tout rendu.
+const SILENCE: Duration = Duration::from_secs(1000);
+
 /// Ma mise dans une partie, tant que le registre ne l'a pas réglée.
 struct Wager {
     table: String,
@@ -137,6 +141,47 @@ impl Wager {
         };
         self.won = Some(nobody.clone());
         Some((nobody, CLAIM))
+    }
+
+    /// Un tournoi de poker que je ne vois plus. Concéder parce qu'il a disparu donnerait
+    /// le pot au dernier qui le fait : si tous réclament, chacun retrouve sa mise.
+    fn poker_vanished(&mut self, here: ChannelId) -> Option<(Action, Duration)> {
+        let table = self.table.clone();
+        let gone = self.gone.get_or_insert_with(Instant::now).elapsed();
+        if !self.lost && here == self.channel {
+            if gone < VANISHED {
+                return None;
+            }
+            let claim = Action::Claim { table };
+            self.won = Some(claim.clone());
+            return Some((claim, CLAIM));
+        }
+        // Dans un autre canal, ma place m'attend un moment.
+        let time = if self.lost { SILENCE } else { FORSAKEN };
+        (gone >= time).then_some((Action::Concede { table }, BEAT))
+    }
+
+    /// Un tournoi de poker vient de finir : ce que je dirai au registre, retenu même si
+    /// la table change aussitôt. `winners` : les places annoncées, `prizes` : celles
+    /// qui sont payées.
+    fn hear_order(&mut self, t: &Table, winners: u8, prizes: usize) {
+        let (Stage::Over(order), Some(me)) = (&t.stage, t.me) else {
+            return;
+        };
+        if self.even || self.won.is_some() || self.table != t.id {
+            return;
+        }
+        let table = self.table.clone();
+        self.won = Some(if !order.iter().take(prizes).any(|i| *i == me) {
+            Action::Concede { table }
+        } else if winners > 1 {
+            let first = order.iter().take(winners.into());
+            let seats = first.filter_map(|i| t.seats.get(usize::from(*i)));
+            let order = seats.map(|s| s.identity.clone()).collect();
+            Action::Ranking { table, order }
+        } else {
+            Action::Claim { table }
+        });
     }
 
     /// Les gagnants que dit le serveur, retenus dès qu'ils sont connus.
@@ -716,6 +761,10 @@ impl App {
             }
             ServerMsg::Poker(table, felt) => {
                 self.play.recent = true;
+                let prizes = self.play.prizes(&table).len();
+                if let Some(w) = &mut self.play.wager {
+                    w.hear_order(&table, self.play.winners, prizes);
+                }
                 self.see_table(Some(table), *felt);
             }
             ServerMsg::Recess(now) => self.play.halt.hear(now),
@@ -2337,6 +2386,10 @@ impl App {
         };
         let id = w.table.clone();
         let current = table.filter(|t| t.id == id);
+        if let Some(t) = current.filter(|_| !w.even) {
+            w.hear_order(t, winners, prizes);
+            (w.gone, w.lost, w.channel) = (None, false, t.channel);
+        }
         let (action, every) = match current {
             _ if let Some(claim) = &w.won => (claim.clone(), CLAIM),
             // Connexion perdue : je peux revenir. Le registre patiente un moment.
@@ -2381,26 +2434,14 @@ impl App {
                             _ => (Action::Playing { table: id, players }, BEAT),
                         }
                     }
-                    Stage::Over(order)
-                        if order.iter().take(prizes).any(|i| usize::from(*i) == me) =>
-                    {
-                        let claim = if winners > 1 {
-                            let first = order.iter().take(winners.into());
-                            let seats = first.filter_map(|i| t.seats.get(usize::from(*i)));
-                            Action::Ranking {
-                                table: id,
-                                order: seats.map(|s| s.identity.clone()).collect(),
-                            }
-                        } else {
-                            Action::Claim { table: id }
-                        };
-                        w.won = Some(claim.clone());
-                        (claim, CLAIM)
-                    }
                     _ => (Action::Concede { table: id }, BEAT),
                 }
             }
-            // J'ai quitté la table, ou elle a fermé.
+            None if w.started => match w.poker_vanished(here) {
+                Some(news) => news,
+                None => return,
+            },
+            // J'ai quitté la table.
             _ if w.started => (Action::Concede { table: id }, BEAT),
             _ => (Action::Unstake { table: id }, BEAT),
         };
@@ -2726,4 +2767,78 @@ fn ui_summary(ui: &mut egui::Ui, t: &Table, play: &Play) {
             form::tag(ui, text, pal().text);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zogmate_proto::games::{PokerSetup, Seat};
+
+    /// Un tournoi fini dans cet ordre, vu par `me`.
+    fn over(me: u8, order: &[u8]) -> Table {
+        let seat = |name: &str| Seat {
+            identity: name.into(),
+            name: name.into(),
+            here: true,
+            paid: true,
+            score: 0,
+        };
+        Table {
+            id: "t".into(),
+            channel: 7,
+            setup: Setup::Poker(PokerSetup {
+                stake: 50,
+                ..Default::default()
+            }),
+            custom: 0,
+            host: "Ana".into(),
+            seats: ["Ana", "Bob", "Zoe"].map(seat).to_vec(),
+            me: Some(me),
+            stage: Stage::Over(order.to_vec()),
+            left: 0,
+            total: 0,
+        }
+    }
+
+    #[test]
+    fn a_closed_table_is_never_conceded() {
+        let long_ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
+        let mut w = Wager::new(&over(0, &[]));
+        w.started = true;
+        assert!(w.poker_vanished(7).is_none(), "le temps de la voir revenir");
+        w.gone = long_ago(5);
+        let (said, _) = w.poker_vanished(7).unwrap();
+        assert_eq!(said, Action::Claim { table: "t".into() });
+
+        // Parti ailleurs : ma place m'attend, puis j'ai perdu.
+        let mut w = Wager::new(&over(0, &[]));
+        w.gone = long_ago(100);
+        assert!(w.poker_vanished(8).is_none());
+        w.gone = long_ago(250);
+        let quit = Action::Concede { table: "t".into() };
+        assert_eq!(w.poker_vanished(8).unwrap().0, quit);
+        // Connexion perdue : je me tais plus longtemps.
+        w.lost = true;
+        assert!(w.poker_vanished(7).is_none());
+    }
+
+    #[test]
+    fn the_end_of_a_tournament_is_remembered() {
+        let said = |me, winners, prizes| {
+            let t = over(me, &[2, 0, 1]);
+            let mut w = Wager::new(&t);
+            w.hear_order(&t, winners, prizes);
+            w.won.unwrap()
+        };
+        let table = || "t".to_string();
+        assert_eq!(said(2, 1, 1), Action::Claim { table: table() });
+        assert_eq!(said(0, 1, 1), Action::Concede { table: table() });
+        let order = vec!["Zoe".to_string(), "Ana".to_string()];
+        let shared = Action::Ranking {
+            table: table(),
+            order,
+        };
+        assert_eq!(said(0, 2, 2), shared);
+        assert_eq!(said(1, 2, 2), Action::Concede { table: table() });
+    }
 }

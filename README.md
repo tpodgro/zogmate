@@ -413,7 +413,9 @@ complémentaires* puis *Exécuter quand même*.
   On peut aussi miser des Sparks au poker : celui
   qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
-  minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. En
+  minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. Un tournoi
+  avec mise ne se ferme pas en cours de route, et personne ne se sert de son rôle pour
+  exclure, bannir ou déplacer celui contre qui il joue des Sparks. En
   cashgame, les comptes d'un coup valent quand les joueurs présents ont envoyé les
   mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Les autres jeux se
   jouent aussi avec une mise, de 100 Sparks au plus par joueur : les gagnants se partagent

@@ -1559,6 +1559,7 @@ impl Server {
                 c.info.channel == channel
                     && people.iter().any(|p| p.identity == c.info.identity)
                     && st.may_oust(actor, c)
+                    && Self::check_rivals(st, actor, c.info.id).is_ok()
             })
             .map(|c| c.info.id)
             .collect();
@@ -1590,6 +1591,9 @@ impl Server {
         };
         if a.info.identity == person.identity {
             return Err("tu ne peux pas te bannir toi-même".into());
+        }
+        if Self::rivals(&st, &a.info.identity, &person.identity) {
+            return Err(table::RIVALS.into());
         }
         if st.store.bot(&person.identity).is_some() {
             return Err(BOT_STAYS.into());
@@ -3018,6 +3022,9 @@ impl Server {
         };
         if channel == st.default_channel {
             return Err("le canal d'accueil ne peut pas être supprimé".into());
+        }
+        if (st.clients.get(&id)).is_some_and(|c| Self::gambles_in(&st, &c.info.identity, channel)) {
+            return Err(table::IN_PLAY.into());
         }
         // L'administrateur d'un canal permanent le règle, mais ne le supprime pas.
         let manage = st.clients.get(&id).is_some_and(|c| c.may(rights::CHANNELS));
@@ -4902,9 +4909,19 @@ impl Server {
         Ok(a.info.nickname.clone())
     }
 
+    /// Un joueur n'écarte pas celui contre qui il joue des Sparks.
+    fn check_rivals(st: &Inner, actor: ClientId, target: ClientId) -> Res {
+        let name = |id| st.clients.get(&id).map(|c| c.info.identity.as_str());
+        match (name(actor), name(target)) {
+            (Some(a), Some(t)) if Self::rivals(st, a, t) => Err(table::RIVALS.into()),
+            _ => Ok(()),
+        }
+    }
+
     pub fn kick(&self, actor: ClientId, target: ClientId, reason: &str) -> Res {
         let mut st = self.lock();
         let by = self.check_power(&st, actor, target, |p| (p.kick, p.kick_power))?;
+        Self::check_rivals(&st, actor, target)?;
         if st.clients.get(&target).is_some_and(|t| t.bot) {
             return Err(bots::KEPT.into());
         }
@@ -4930,6 +4947,7 @@ impl Server {
     ) -> Res {
         let mut st = self.lock();
         let by = self.check_power(&st, actor, target, |p| (p.ban, p.ban_power))?;
+        Self::check_rivals(&st, actor, target)?;
         if actor == target {
             return Err("tu ne peux pas te bannir toi-même".into());
         }
@@ -5053,6 +5071,7 @@ impl Server {
         if st.clients.get(&target).is_some_and(|t| t.bot) {
             return Err("un bot ne se déplace pas : il répond dans tous les canaux".into());
         }
+        Self::check_rivals(&st, actor, target)?;
         let ousted = channel == st.default_channel
             && st
                 .clients

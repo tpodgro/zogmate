@@ -621,7 +621,7 @@ function pokerRules() {
     card.append(el('h2', '', tr('Règles de la partie')));
     if (cash) {
       facts(tr('Cashgame'), [[tr('Blindes, fixes'), `${cash} / ${cash * 2}`], [tr("Pour s'asseoir"), tr`${amount(cash * 40)} à ${amount(cash * 400)} Sparks`], [tr("Valeur d'un jeton"), tr('1 Spark')], [tr('Temps pour jouer'), `${s.seconds} s`]]);
-      card.append(el('p', 'muted', tr('Chacun arrive, se recave et repart quand il veut, avec ses jetons.')));
+      card.append(el('p', 'muted', tr('Chacun arrive, se recave et repart quand il veut, avec ses jetons. Arriver en cours de partie coûte une grosse blinde.')));
       const nets = felt.nets.map(([id, n]) => [t.seats.find((x) => x.identity === id), n]).filter(([seat]) => seat).sort((a, b) => b[1] - a[1]);
       if (nets.length) facts(tr('Depuis son arrivée'), nets.map(([seat, n]) => [seat.name, (n > 0 ? '+' : '−') + amount(Math.abs(n))]));
     } else {
