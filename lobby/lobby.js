@@ -965,6 +965,9 @@ function litAt(color, { sky, day, fx, fy, behind, warm, own }, [ax, ay], low) {
   const heat = warm * (behind ? 1.5 * (1 - z) ** 1.6 * Math.max(0, x * fx + y * fy + 0.25) : 0.95 * lit(fx * 0.8, fy * 0.8, 0.45) ** 1.4), gloss = lit(-0.36, -0.52, 0.775) ** 16 * 0.17 * (0.6 + 0.4 * day);
   return '#' + channels(color).map((n, i) => { const c = n / 255, v = c * shade * mixed(1, sky[i], part) + (c * 0.55 + 0.2) * [1, 0.56, 0.24][i] * heat; return Math.round(clamp(v + Math.max(0, 1 - v) * gloss) * 255).toString(16).padStart(2, '0'); }).join('');
 }
+// Un accessoire est d'un seul ton par pièce : l'ombre du corps rendrait grise une aile sur
+// deux. À gauche et à droite, la même lumière.
+const pieceLit = (color, light, [x, y], low) => blend(litAt(color, light, [x, y], low), litAt(color, light, [2 * FLAME_X - x, y], low), 0.5);
 // La couleur de la flamme là où se trouve cette pièce : une matière la fait varier.
 const partMiddle = (points) => points.reduce((a, b) => [a[0] + b[0] / points.length, a[1] + b[1] / points.length], [0, 0]);
 const flameInk = (color, matter) => (p) => matterAt(color, matter, partMiddle(p.points)[1]);
@@ -992,9 +995,9 @@ function paintParts(g, parts, { color, light, now, form, mood }, open, turned = 
   for (const p of parts) for (const points of turned ? turned(p.points, p.turn, p.side, p) : [p.points]) {
     let ink = p.color === 'F' ? own(p) : p.color;
     if (light && !p.glow) {
-      const lit = litAt(ink, light, partMiddle(points), now.pose.sag * 150);
-      // Une barbe ou un costume est au pied, dans l'ombre : il garde l'essentiel de sa couleur.
-      ink = p.hair ? blend(lit, ink, 0.85) : lit;
+      const lit = pieceLit(ink, light, partMiddle(points), now.pose.sag * 150);
+      // Une barbe ou un costume est au pied, dans l'ombre : il garde l'essentiel de sa couleur. Des ailes aussi.
+      ink = p.hair || p.turn === 'back' ? blend(lit, ink, 0.85) : lit;
     }
     // Un outil a déjà son relief : le lieu le teinte à moitié.
     if (p.image) { paintImage(g, { ...p, points }, blend(ink, '#ffffff', 0.5), open); continue; }
