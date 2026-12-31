@@ -1060,10 +1060,17 @@ impl Light {
         Color32::from_rgb(out[0], out[1], out[2])
     }
 
+    /// Couleur d'un accessoire, d'un seul ton par pièce. L'ombre du corps rendrait grise
+    /// une aile sur deux : à gauche et à droite, la même lumière.
+    fn on_piece(&self, color: Color32, at: Pos2, low: f32) -> Color32 {
+        let other = pos2(2.0 * CX - at.x, at.y);
+        mix(self.on(color, at, low), self.on(color, other, low), 0.5)
+    }
+
     /// Couleur d'une barbe. Elle est au pied, là où l'ombre du corps ferait gris un
-    /// poil blanc : elle garde l'essentiel de la couleur choisie.
+    /// poil blanc : elle garde l'essentiel de la couleur choisie. Des ailes aussi.
     fn on_hair(&self, color: Color32, at: Pos2, low: f32) -> Color32 {
-        mix(self.on(color, at, low), color, 0.85)
+        mix(self.on_piece(color, at, low), color, 0.85)
     }
 }
 
@@ -1747,10 +1754,10 @@ impl Flame<'_> {
             let mut color = p.color.unwrap_or_else(own);
             if let Some(light) = self.light.as_ref().filter(|_| !p.glow) {
                 let low = self.now.pose.sag * 150.0;
-                color = if p.hair {
+                color = if p.hair || p.hold == Hold::Back {
                     light.on_hair(color, middle, low)
                 } else {
-                    light.on(color, middle, low)
+                    light.on_piece(color, middle, low)
                 };
                 if p.image.is_some() {
                     // Un outil a déjà son relief : le lieu le teinte à moitié.
@@ -2755,6 +2762,40 @@ mod tests {
                 assert!(white.r().min(white.g()).min(white.b()) > 200, "{white:?}");
                 let black = light.on_hair(Color32::from_rgb(0x1f, 0x1b, 0x1e), at, 0.0);
                 assert!(black.r().max(black.g()).max(black.b()) < 80, "{black:?}");
+            }
+        }
+    }
+
+    /// Où que soit le feu, deux ailes blanches sont du même blanc, et deux oreilles de la
+    /// même couleur.
+    #[test]
+    fn both_halves_of_a_pair_are_lit_alike() {
+        for (day, warm, x, behind) in [
+            (0.0, 0.0, 0.0, false),
+            (0.2, 0.7, -0.8, true),
+            (0.2, 0.7, 0.8, false),
+            (1.0, 0.3, 0.6, false),
+        ] {
+            let light = Light {
+                sky: [0.8, 0.9, 1.2],
+                day,
+                fire: vec2(x, -0.6),
+                behind,
+                warm,
+                own: 0.0,
+            };
+            for y in [80.0, 240.0, 330.0] {
+                let [left, right] = [pos2(80.0, y), pos2(320.0, y)];
+                let gap = |a: Color32, b: Color32| {
+                    let far = |i: usize| a[i].abs_diff(b[i]);
+                    far(0).max(far(1)).max(far(2))
+                };
+                let ear = |at| light.on_piece(Color32::from_rgb(0xe8, 0xb0, 0x4a), at, 0.0);
+                assert!(gap(ear(left), ear(right)) <= 1);
+                let wing = |at| light.on_hair(Color32::WHITE, at, 0.0);
+                assert!(gap(wing(left), wing(right)) <= 1);
+                let white = wing(left);
+                assert!(white.r().min(white.g()).min(white.b()) > 215, "{white:?}");
             }
         }
     }
