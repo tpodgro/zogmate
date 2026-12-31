@@ -40,6 +40,8 @@ pub enum What {
         items: Vec<Item>,
     },
     Bought(Item),
+    /// Un achat rendu : un objet, ou un pack entier.
+    Returned(Vec<Item>),
     /// Mise d'une partie, ou Sparks apportés à un cashgame.
     Bet,
     Won,
@@ -76,7 +78,7 @@ impl Move {
             What::Gain(Gain::Code(_)) | What::Code | What::Received(_) => Kind::Received,
             What::Gain(_) | What::Season | What::Feedback => Kind::Earned,
             What::Sent(_) | What::Offered { .. } => Kind::Sent,
-            What::Bought(_) => Kind::Spent,
+            What::Bought(_) | What::Returned(_) => Kind::Spent,
             What::Bet | What::Won | What::Refunded | What::CashedOut => Kind::Played,
             What::Adjusted | What::Unknown if self.change < 0 => Kind::Spent,
             What::Adjusted | What::Unknown => Kind::Received,

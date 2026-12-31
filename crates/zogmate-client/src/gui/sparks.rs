@@ -155,6 +155,7 @@ pub struct Sparks {
     pub(super) giving: Option<super::giving::Giving>,
     pub(super) feedback: super::feedback::Draft,
     pub(super) history: super::moves::History,
+    pub(super) returns: super::returns::Desk,
     /// Voix achetée à l'instant, à choisir tout de suite.
     bought_voice: Option<&'static str>,
     small: Option<egui::TextureHandle>,
@@ -222,6 +223,8 @@ fn refusal(code: &str) -> &'static str {
             tr("Le code d'un parrain se donne dans la semaine qui suit ton arrivée.")
         }
         "price_changed" => tr("La vitrine vient de changer : regarde le nouveau prix."),
+        "not_returnable" => tr("Cet achat ne se rembourse plus."),
+        "returned_enough" => tr("Tu as fait tes remboursements du mois."),
         "wishes_full" => tr("Ta liste d'envies est pleine : enlève d'abord un objet."),
         "they_own_it" => tr("Cette personne l'a déjà."),
         "no_account" => tr("Cette personne n'a pas activé ses Sparks."),
@@ -871,6 +874,7 @@ impl App {
             }
         }
         self.quests_tick();
+        self.returns_tick();
         self.wager_tick();
         if due(self.sparks.beat, BEAT)
             && let Some(beat) = self.voice_beat()
@@ -1053,6 +1057,7 @@ impl App {
                 | Action::Deal { .. }
                 | Action::Wish { .. }
                 | Action::Pack(_)
+                | Action::Return(_)
                 | Action::Redeem(_)
                 | Action::Sponsor(_)
                 | Action::Invite { .. }
@@ -1100,16 +1105,21 @@ impl App {
                 } else if let (Action::Quest(quest), true) = (&action, again(&code)) {
                     self.sparks.state = None;
                     self.sparks.quests.retain(|(q, _)| q != quest);
+                } else if let Action::Worn(items) = &action {
+                    // À redire quand le registre répondra.
+                    self.sparks.returns.told(items, false);
+                    self.sparks.state = None;
                 } else if code == "network"
                     && matches!(
                         action,
                         Action::Send { .. }
+                            | Action::Return(_)
                             | Action::Gift { .. }
                             | Action::GiftPack { .. }
                             | Action::Deal { to: Some(_), .. }
                     )
                 {
-                    // Le don est peut-être parti : le solde le dira.
+                    // Le don, ou l'achat rendu, est peut-être parti : le solde le dira.
                     let text = tr("Pas de réponse. Vérifie ton solde avant de recommencer.");
                     self.sparks.message = Some((text.into(), true));
                     self.ask_sparks(Action::Open);
@@ -1201,6 +1211,8 @@ impl App {
                 self.sparks.message = Some((text, false));
                 self.sparks.giving = None;
             }
+            Action::Worn(items) => self.sparks.returns.told(items, true),
+            Action::Return(item) => self.returned(*item),
             Action::SendLimit(_) => self.sparks.send.limit = None,
             Action::PlayLimit(_) => self.sparks.send.play = None,
             Action::Buy((voices::FAMILY, n)) => {
@@ -1244,8 +1256,7 @@ impl App {
             _ => false,
         };
         if bought && self.profile.fitting.is_some() && self.to_unlock().is_none() {
-            let text = tr("C'est à toi. Valide pour le porter.");
-            self.sparks.message = Some((text.into(), false));
+            self.sparks.message = Some((self.bought_text(), false));
         }
     }
 
@@ -1295,6 +1306,7 @@ impl App {
         self.sparks.asked.clear();
         self.sparks.erasing = false;
         self.sparks.history = Default::default();
+        self.sparks.returns = Default::default();
         self.sparks.send = Draft::default();
         self.sparks.giving = None;
     }
@@ -1870,6 +1882,9 @@ impl App {
             // Un registre plus ancien ne saurait pas répondre.
             if state.history {
                 self.ui_history_row(ui);
+            }
+            if state.returns.is_some() {
+                self.ui_returns_row(ui);
             }
             if let Some(season) = &state.season {
                 self.ui_season(ui, season);

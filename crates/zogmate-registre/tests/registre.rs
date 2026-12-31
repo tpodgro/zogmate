@@ -2802,3 +2802,138 @@ fn the_site_counts_a_visitor_once_a_day() {
     );
     assert_eq!(clicks["browser"].as_u64(), Some(1));
 }
+
+/// Un compte avec de quoi acheter.
+fn rich(l: &mut Ledger, now: u64) {
+    open(l, "a", now);
+    l.adjust("a", 5_000, "", now).unwrap();
+}
+
+fn give_back(l: &mut Ledger, item: (u8, u8), now: u64) -> Result<u32, Refusal> {
+    l.act("a", Action::Return(item), now).map(|s| s.balance)
+}
+
+#[test]
+fn an_unworn_purchase_is_returned_for_fourteen_days() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    rich(&mut l, MONDAY);
+    let s = l.act("a", Action::Buy((1, 2)), MONDAY).unwrap();
+    let returns = s.returns.unwrap();
+    assert_eq!((returns.left, returns.purchases.len()), (3, 1));
+    assert_eq!(returns.purchases[0].until, MONDAY + 14 * DAY);
+    l.act("a", Action::Buy((2, 1)), MONDAY).unwrap();
+    let last = MONDAY + 14 * DAY - 1;
+    // Relu depuis le journal, il se rend toujours.
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!(l.overview(last).days.last().unwrap().1.spent, 0);
+    let before = balance(&mut l, "a");
+    assert_eq!(give_back(&mut l, (1, 2), last), Ok(before + 100));
+    assert_eq!(l.unlocked("a").items, vec![(2, 1)]);
+    // Ni deux fois, ni un jour trop tard, ni ce qui n'a jamais été acheté.
+    let refused = Err(Refusal::NotReturnable);
+    assert_eq!(give_back(&mut l, (1, 2), last), refused);
+    assert_eq!(give_back(&mut l, (2, 1), last + 1), refused);
+    assert_eq!(give_back(&mut l, (9, 9), last), refused);
+    let s = open(&mut l, "a", last + 1);
+    assert!(s.returns.unwrap().purchases.is_empty());
+    let mine = history(&mut l, "a", last);
+    assert_eq!(mine.last(), Some(&(100, What::Returned(vec![(1, 2)]))));
+    // Le jour de l'achat, il ne reste que l'autre objet de dépensé.
+    let days = l.overview(last).days;
+    let spent: u64 = days.iter().map(|(_, t)| t.spent).sum();
+    assert_eq!(spent, 250);
+    let (now, items) = (balance(&mut l, "a"), l.unlocked("a").items);
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!((balance(&mut l, "a"), l.unlocked("a").items), (now, items));
+}
+
+#[test]
+fn a_worn_purchase_is_returned_within_the_hour() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    rich(&mut l, MONDAY);
+    let worn = |l: &mut Ledger, items: &[(u8, u8)], now| {
+        let s = l.act("a", Action::Worn(items.to_vec()), now).unwrap();
+        s.returns.unwrap().purchases
+    };
+    l.act("a", Action::Buy((1, 2)), MONDAY).unwrap();
+    // Ce qui n'est pas un achat ne compte pas, et n'écrit rien.
+    let size = || std::fs::metadata(dir.journal()).unwrap().len();
+    let before = size();
+    assert!(!worn(&mut l, &[(2, 1), (9, 9)], MONDAY)[0].worn);
+    assert_eq!(size(), before);
+    let seen = worn(&mut l, &[(1, 2)], MONDAY + 60);
+    assert_eq!((seen[0].worn, seen[0].until), (true, MONDAY + 3_600));
+    let after = size();
+    worn(&mut l, &[(1, 2)], MONDAY + 120);
+    assert_eq!(size(), after);
+    drop(l);
+    let mut l = dir.ledger();
+    assert!(give_back(&mut l, (1, 2), MONDAY + 3_599).is_ok());
+    // Racheté, il est de nouveau jamais porté.
+    l.act("a", Action::Buy((1, 2)), MONDAY + DAY).unwrap();
+    let two = MONDAY + 3 * DAY;
+    assert!(worn(&mut l, &[(1, 2)], two).is_empty());
+    let refused = Err(Refusal::NotReturnable);
+    assert_eq!(give_back(&mut l, (1, 2), two), refused);
+}
+
+#[test]
+fn a_pack_is_returned_whole_at_the_price_paid() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    rich(&mut l, MONDAY);
+    let before = balance(&mut l, "a");
+    let s = l.act("a", Action::Pack(1), MONDAY).unwrap();
+    let pack = &s.returns.unwrap().purchases[0];
+    assert_eq!((pack.items.len(), pack.price), (2, 250));
+    drop(l);
+    let mut l = dir.ledger();
+    // Porter un seul de ses objets suffit.
+    l.act("a", Action::Worn(vec![(2, 1)]), MONDAY).unwrap();
+    let late = MONDAY + 3_600;
+    assert_eq!(give_back(&mut l, (1, 2), late), Err(Refusal::NotReturnable));
+    assert_eq!(give_back(&mut l, (1, 2), late - 1), Ok(before));
+    assert!(l.unlocked("a").items.is_empty());
+}
+
+#[test]
+fn returns_stop_at_three_a_month_and_skip_gifts() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    rich(&mut l, MONDAY);
+    for left in (0..3).rev() {
+        l.act("a", Action::Buy((1, 2)), MONDAY).unwrap();
+        let s = l.act("a", Action::Return((1, 2)), MONDAY).unwrap();
+        assert_eq!(s.returns.unwrap().left, left);
+    }
+    l.act("a", Action::Buy((1, 2)), MONDAY).unwrap();
+    let refused = Err(Refusal::ReturnedEnough);
+    assert_eq!(give_back(&mut l, (1, 2), MONDAY), refused);
+    // Le mois suivant repart de zéro.
+    let month = rules::month_of(MONDAY / DAY);
+    let next = (1..32).map(|d| MONDAY + d * DAY);
+    let mut next = next.filter(|t| rules::month_of(t / DAY) != month);
+    let next = next.next().unwrap();
+    l.act("a", Action::Buy((2, 1)), next).unwrap();
+    assert!(give_back(&mut l, (2, 1), next).is_ok());
+    // Un cadeau ne se rend d'aucun côté, ni un objet repris par l'administrateur.
+    let later = next + 8 * DAY;
+    open(&mut l, "b", later);
+    gift_at(&mut l, "b", (2, 1), later);
+    let refused = Err(Refusal::NotReturnable);
+    assert_eq!(give_back(&mut l, (2, 1), later), refused);
+    let theirs = l.act("b", Action::Return((2, 1)), later);
+    assert_eq!(theirs, Err(Refusal::NotReturnable));
+    l.act("a", Action::Buy((2, 1)), later).unwrap();
+    l.take("a", (2, 1), later).unwrap();
+    assert_eq!(give_back(&mut l, (2, 1), later), refused);
+}
+
+fn gift_at(l: &mut Ledger, to: &str, item: (u8, u8), now: u64) {
+    let to = to.to_string();
+    l.act("a", Action::Gift { to, item }, now).unwrap();
+}

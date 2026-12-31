@@ -112,7 +112,9 @@ demandes :
   (compté jusqu'à cinq), tes défis du jour réussis (poker quelqu'un, réagir à un
   message, etc., sans dire qui ni quoi), tes premières fois (rejoindre un serveur,
   ajouter un ami, etc.), tes
-  parrainages, tes codes, tes achats, et les Sparks
+  parrainages, tes codes, tes achats, le moment où tu portes pour la première fois un objet
+  acheté depuis moins de quatorze jours (il ne se rembourse alors plus que dans l'heure qui
+  suit l'achat), et les Sparks
   et les objets que tu offres (à qui, et combien ou lesquels).
   Les défis de la semaine et ta saison se calculent avec ces mêmes nouvelles : le
   registre retient tes étoiles, tes défis réussis et tes paliers.
