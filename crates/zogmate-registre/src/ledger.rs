@@ -12,7 +12,7 @@ use crate::cash::{Nets, Tables};
 use crate::creators::{self, Creator, Door, Invited, Origin, Row, Tracked};
 use crate::feedback::{self, Board, Feedbacks, Mine, Sheet as FeedbackSheet};
 use crate::moves::{self, Move, What};
-use crate::pots::{Pots, Stake};
+use crate::pots::{self, Pots, Stake};
 use crate::rules::{
     self, Catalogue, DAY, First, Item, Prize, Quest, SendLimits, Status, Tier, Topic, Weekly,
 };
@@ -206,7 +206,7 @@ pub(crate) enum Event {
         id: String,
         table: String,
         amount: u32,
-        /// Places payées à la fin. Absent : une seule.
+        /// Places payées à la fin. Absent : une seule. Zéro : voir `pots::EVEN`.
         #[serde(default = "one", skip_serializing_if = "is_one")]
         places: u8,
     },
@@ -1610,6 +1610,7 @@ impl Ledger {
         let table = match &action {
             Action::Stake { table, .. }
             | Action::StakeShared { table, .. }
+            | Action::Wager { table, .. }
             | Action::Ranking { table, .. }
             | Action::Unstake { table }
             | Action::Playing { table, .. }
@@ -1669,7 +1670,13 @@ impl Ledger {
                 table,
                 amount,
                 places,
-            } => self.stake(id, &table, amount, places, now)?,
+            } => {
+                if places == pots::EVEN {
+                    return Err(Refusal::BadRequest);
+                }
+                self.stake(id, &table, amount, places, now)?
+            }
+            Action::Wager { table, amount } => self.stake(id, &table, amount, pots::EVEN, now)?,
             Action::Unstake { table } => self.pots.unstake(id, &table),
             Action::Playing { table, players } => self.pots.playing(id, &table, players, now),
             Action::Concede { table } => self.pots.concede(id, &table),

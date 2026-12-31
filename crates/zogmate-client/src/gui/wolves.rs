@@ -973,6 +973,9 @@ impl App {
     ) {
         let Some(ending) = v.ending else { return };
         let (title, why, ink) = self::ending(ending);
+        let pot = self.pot_text(t, &[]).unwrap_or_default();
+        let why = format!("{why} {pot}");
+        let why = why.trim_end();
         let rays = if ink == PALE { 0xff5a40 } else { 0xffd678 };
         let p = ui.painter().with_clip_rect(all);
         village::rays(&p, pos2(all.center().x, all.top() + 40.0), 560.0, rays);

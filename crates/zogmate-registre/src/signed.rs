@@ -111,6 +111,11 @@ pub enum Action {
         amount: u32,
         places: u8,
     },
+    /// Pareil, pour un jeu hors poker : les gagnants se partagent tout à parts égales.
+    Wager {
+        table: String,
+        amount: u32,
+    },
     /// La reprend, avant le début.
     Unstake {
         table: String,
@@ -129,7 +134,8 @@ pub enum Action {
     Claim {
         table: String,
     },
-    /// La partie est finie : les identités des places payées, dans l'ordre.
+    /// La partie est finie : les identités des places payées, dans l'ordre. Pour un jeu
+    /// hors poker, tous ses gagnants, ou personne si elle s'est arrêtée avant la fin.
     Ranking {
         table: String,
         order: Vec<String>,

@@ -41,6 +41,18 @@ pub fn prizes(pot: u32, places: u8, players: usize) -> Vec<u32> {
     won
 }
 
+/// La plus grande mise des jeux hors poker, en Sparks. Deux amis peuvent s'y entendre
+/// en se parlant ailleurs : elle reste petite.
+pub const MAX_WAGER: u32 = 100;
+
+/// La cagnotte en parts égales. Ce qui ne se divise pas va aux premiers, un Spark
+/// chacun.
+pub fn even(pot: u32, winners: usize) -> Vec<u32> {
+    let n = winners as u32;
+    let part = |i| pot / n + u32::from(i < pot % n);
+    (0..n).map(part).collect()
+}
+
 /// Jetons donnés à chacun au début d'une partie de poker.
 pub const CHIPS: u32 = 1500;
 
@@ -453,6 +465,10 @@ pub enum Act {
     // ---- Protocole 50 ----
     /// Combien de joueurs se partagent le pot d'un tournoi (gérant, avant le début).
     Winners(u8),
+    // ---- Protocole 52 ----
+    /// La mise de chacun dans un jeu hors poker, en Sparks (gérant, avant le début).
+    /// Zéro : partie gratuite.
+    Wager(u32),
 }
 
 /// S'entraîner avec des robots : ouvert à tout gérant. Le reste déclenche ce qu'on
@@ -685,6 +701,16 @@ pub struct Felt {
     pub nets: Vec<(String, i64)>,
 }
 
+/// La mise d'un jeu hors poker (protocole 52).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wager {
+    /// Sparks misés par chacun. Zéro : partie gratuite.
+    pub stake: u32,
+    /// Les identités de ceux qui se partagent la cagnotte, une fois la partie finie.
+    /// Personne n'a gagné : la liste est vide, et chacun retrouve sa mise.
+    pub winners: Option<Vec<String>>,
+}
+
 /// Secondes pour voter une pause ou une reprise.
 pub const BALLOT: u64 = 30;
 
@@ -823,6 +849,14 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn winners_get_even_parts() {
+        assert_eq!(even(300, 1), [300]);
+        assert_eq!(even(100, 3), [34, 33, 33]);
+        assert_eq!(even(2, 3), [1, 1, 0]);
+        assert!(even(100, 0).is_empty());
     }
 
     #[test]

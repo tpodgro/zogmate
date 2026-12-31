@@ -1,5 +1,5 @@
 //! Client automatique pour les démonstrations et les tests manuels :
-//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3] [--play] [--bold] [--stake] [--cheer] [--host draw|poker|refuge|wolves [--seats N] [--room N]]`
+//! `cargo run --example bot -- 127.0.0.1 Alice [--share] [--share-sound] [--camera [--camera-apart]] [--file chemin] [--say "texte"] [--channel Nom] [--mute] [--deaf] [--card poll|event] [--vote N] [--skin 0,0,1,3] [--play] [--bold] [--stake] [--cheer] [--host draw|poker|refuge|wolves [--seats N] [--room N] [--wager N]]`
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,7 +10,7 @@ use zogmate_client::session::{Command, ConnectParams, Event, Session};
 use zogmate_proto::card::{CardBody, Meeting, Poll};
 use zogmate_proto::games::{
     Act, CHEER_EVERY, CHEERS, DrawPhase, Felt, Ink, Kind, Move, Setup, Stage, THROW_EVERY, THROWS,
-    Table,
+    Table, Wager,
 };
 use zogmate_proto::refuge::{
     BREATH, NOTICE, Place, RefugeAct, RefugePhase, RefugeView, SPEED, Steps,
@@ -63,6 +63,7 @@ fn main() {
     let mut me = String::new();
     let mut night: Option<Night> = None;
     let mut winners = 1;
+    let mut bet = Wager::default();
     loop {
         match s.events.recv_timeout(Duration::from_secs(3600)) {
             Ok(Event::Server(ServerMsg::Welcome {
@@ -281,9 +282,13 @@ fn main() {
                     if let Some(room) = value("--room").and_then(|v| v.parse().ok()) {
                         s.msg(ClientMsg::Game(Act::Room(room)));
                     }
+                    if let Some(stake) = value("--wager").and_then(|v| v.parse().ok()) {
+                        s.msg(ClientMsg::Game(Act::Wager(stake)));
+                    }
                 }
             }
             Ok(Event::Server(ServerMsg::Winners(n))) => winners = n,
+            Ok(Event::Server(ServerMsg::Wager(w))) => bet = w,
             // Il s'assoit avec les spectateurs.
             Ok(Event::Server(ServerMsg::Table(Some(_)) | ServerMsg::Poker(..)))
                 if flag("--sit") =>
@@ -301,8 +306,10 @@ fn main() {
             {
                 let seats = value("--seats").and_then(|v| v.parse().ok()).unwrap_or(2);
                 if flag("--stake") {
-                    stake(&s, &nick, &t, winners);
+                    stake(&s, &nick, &t, winners, &bet);
                 }
+                let unpaid = bet.stake > 0 && t.seats.iter().any(|s| !s.paid);
+                let seats = if unpaid { usize::MAX } else { seats };
                 play(&s, &t, seats, flag("--bold"));
                 if let Stage::Refuge(v) = &t.stage {
                     println!("{:?} : {} sur {}, {:?}", v.phase, v.done, v.total, v.ending);
@@ -408,13 +415,15 @@ fn ask(nick: &str, action: Action) -> Option<Answer> {
 }
 
 /// Dépose sa mise, puis dit au registre comment la partie se passe.
-fn stake(s: &Session, nick: &str, t: &Table, winners: u8) {
+fn stake(s: &Session, nick: &str, t: &Table, winners: u8, bet: &Wager) {
     let Some(seat) = t.me.map(usize::from) else {
         return;
     };
     let table = t.id.clone();
-    let amount = t.setup.stake();
+    let amount = t.setup.stake().max(bet.stake);
     let action = match &t.stage {
+        Stage::Waiting if bet.stake > 0 && !t.seats[seat].paid => Action::Wager { table, amount },
+        _ if let Some(order) = bet.winners.clone() => Action::Ranking { table, order },
         Stage::Waiting if amount > 0 && !t.seats[seat].paid => match winners {
             1 => Action::Stake { table, amount },
             places => Action::StakeShared {
