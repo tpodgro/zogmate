@@ -1326,6 +1326,16 @@ impl App {
         let line = egui::Layout::right_to_left(egui::Align::Center);
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(bar).layout(line));
         row.spacing_mut().item_spacing.x = 2.0;
+        // La croix tout à droite, réduire juste avant, comme sur une fenêtre.
+        let closes = host || mine;
+        if self.play.far {
+            let tip = tr("Arrêter de regarder");
+            if icons::button_with(&mut row, icons::CLOSE, tip, 40.0, None, false).clicked() {
+                self.unwatch_game();
+            }
+        } else if closes {
+            self.ui_close_button(&mut row, t);
+        }
         let tip = tr("Revoir le lobby, la partie continue");
         if icons::button_with(&mut row, icons::MINIMIZE, tip, 40.0, None, false).clicked() {
             self.play.shown = false;
@@ -1347,32 +1357,16 @@ impl App {
         }
         if self.play.far {
             tools += 2.0;
-            let tip = tr("Arrêter de regarder");
-            if icons::button_with(&mut row, icons::CLOSE, tip, 40.0, None, false).clicked() {
-                self.unwatch_game();
-            }
             let tip = tr("Entrer dans le canal");
             if icons::button_with(&mut row, icons::JOIN, tip, 40.0, None, false).clicked() {
                 self.play.enter = true;
             }
         }
-        if host || mine {
+        if closes {
             tools += 1.0;
-            let r = icons::button_with(
-                &mut row,
-                icons::CLOSE,
-                tr("Fermer la partie"),
-                40.0,
-                None,
-                false,
-            );
-            let running = t.stage != Stage::Waiting && !finished(t);
-            let ask = if running && !kind_of_poker(t) && self.play.bet.stake > 0 {
-                tr("Fermer la partie pour tout le monde ? Chacun retrouvera sa mise.")
-            } else {
-                tr("Fermer la partie pour tout le monde ?")
-            };
-            self.confirm(&r, ask, Act::Close);
+            if self.play.far {
+                self.ui_close_button(&mut row, t);
+            }
         }
         if t.me.is_some() {
             tools += 1.0;
@@ -1521,6 +1515,19 @@ impl App {
             let center = pos2((from + end) / 2.0, y - 4.0);
             sketch::word(ui, center, end - from - 10.0, &d.word, p.strong);
         }
+    }
+
+    /// La croix qui ferme la partie pour tout le monde, après confirmation.
+    fn ui_close_button(&mut self, row: &mut egui::Ui, t: &Table) {
+        let tip = tr("Fermer la partie");
+        let r = icons::button_with(row, icons::CLOSE, tip, 40.0, None, false);
+        let running = t.stage != Stage::Waiting && !finished(t);
+        let ask = if running && !kind_of_poker(t) && self.play.bet.stake > 0 {
+            tr("Fermer la partie pour tout le monde ? Chacun retrouvera sa mise.")
+        } else {
+            tr("Fermer la partie pour tout le monde ?")
+        };
+        self.confirm(&r, ask, Act::Close);
     }
 
     /// Est-ce que j'ignore les objets que lance cette personne ?
