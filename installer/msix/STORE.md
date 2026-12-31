@@ -164,6 +164,7 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
+> SPARKS: an item you never wore can be refunded in Sparks for 14 days.
 > PROFILE: an Alpha Flame badge for the very first accounts, and one click copies your friend code.
 > QUESTS: every completed quest is announced.
 > ACCOUNT: Zogmate remembers your backup after an update.
@@ -236,6 +237,7 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
+> SPARKS : un objet jamais porté se rembourse en Sparks pendant 14 jours.
 > PROFIL : un badge Flamme Alpha pour les tout premiers comptes, et un clic copie ton code ami.
 > QUÊTES : chaque quête réussie s'annonce.
 > COMPTE : Zogmate se souvient de ta sauvegarde après une mise à jour.
