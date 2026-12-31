@@ -13,7 +13,7 @@ use zogmate_proto::games::{
     Act, CHIPS, DrawPhase, Felt, House, Kind, MAX_WAGER, Move, PokerSetup, Rebuy, Setup, Stage,
     Table, Wager,
 };
-use zogmate_proto::{ClientMsg, ServerMsg};
+use zogmate_proto::{ClientId, ClientMsg, ServerMsg};
 use zogmate_registre::http::{Answer, Service};
 use zogmate_registre::ledger::Ledger;
 use zogmate_registre::rules::Catalogue;
@@ -23,6 +23,7 @@ const HOME: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 struct Player<'a> {
     s: Session,
+    me: ClientId,
     home: std::path::PathBuf,
     bank: &'a Service,
 }
@@ -40,6 +41,15 @@ impl Player<'_> {
         let (status, answer) = self.bank.ask(&body, HOME, now);
         assert_eq!(status, 200, "{answer}");
         serde_json::from_value(answer).unwrap()
+    }
+
+    /// Quitte cette table, et attend que le serveur l'ait vu : sinon, un autre pourrait
+    /// vouloir en ouvrir une nouvelle trop tôt.
+    fn quit(&self, table: &str) {
+        self.act(Act::Leave);
+        self.table("parti", |t, _| {
+            (t.id == table && t.me.is_none()).then_some(())
+        });
     }
 
     /// Attend que la table soit comme il faut.
@@ -123,7 +133,7 @@ impl Player<'_> {
     }
 }
 
-fn connect(server: &str, nick: &str, home: &Path) -> Session {
+fn connect(server: &str, nick: &str, home: &Path) -> (Session, ClientId) {
     let s = Session::connect(ConnectParams {
         server: server.into(),
         nickname: nick.into(),
@@ -144,7 +154,7 @@ fn connect(server: &str, nick: &str, home: &Path) -> Session {
     loop {
         let left = end.saturating_duration_since(Instant::now());
         match s.events.recv_timeout(left).expect("bienvenue") {
-            Event::Server(ServerMsg::Welcome { .. }) => return s,
+            Event::Server(ServerMsg::Welcome { your_id, .. }) => return (s, your_id),
             Event::Disconnected { reason, .. } => panic!("connexion échouée : {reason}"),
             _ => {}
         }
@@ -175,7 +185,8 @@ fn sparks_follow_the_chips() {
         [("Ana", 0), ("Bob", 1), ("Zoe", 2)].map(|(n, i)| connect(&server, n, &homes[i]));
 
     // La table s'ouvre, et dit qui est qui.
-    ana.msg(ClientMsg::Game(Act::Open(Setup::new(Kind::Poker))));
+    ana.0
+        .msg(ClientMsg::Game(Act::Open(Setup::new(Kind::Poker))));
     let mut ledger = Ledger::open(&dir.join("journal.jsonl"), Catalogue::builtin()).unwrap();
     for home in &homes {
         let (cert, _) = net::load_or_create_identity(home).unwrap();
@@ -185,13 +196,16 @@ fn sparks_follow_the_chips() {
         ledger.adjust(&id, 500, "essai", now).unwrap();
     }
     let bank = Service::new(ledger, seal, "x".into());
-    let [ana, bob, zoe] = [(ana, 0), (bob, 1), (zoe, 2)].map(|(s, i)| Player {
+    let [ana, bob, zoe] = [(ana, 0), (bob, 1), (zoe, 2)].map(|((s, me), i)| Player {
         s,
+        me,
         home: homes[i].clone(),
         bank: &bank,
     });
     let house = House { rebuy: 0, cash: 1 };
     ana.act(Act::House(house));
+    // Les connexions n'ont pas d'ordre entre elles : la table doit être ouverte.
+    bob.table("la table", |_, _| Some(()));
     bob.act(Act::Join);
     let id = ana.table("deux joueurs", |t, f| {
         (t.seats.len() == 2 && f.house == house).then(|| t.id.clone())
@@ -239,7 +253,7 @@ fn sparks_follow_the_chips() {
 
     // Chacun quitte la table et retrouve ses jetons en Sparks.
     let leave = |p: &Player| {
-        p.act(Act::Leave);
+        p.quit(&id);
         p.ask(Action::CashOut {
             table: id.clone(),
             hand,
@@ -253,7 +267,6 @@ fn sparks_follow_the_chips() {
     assert!(balances.contains(&560) && balances.contains(&440));
     changes_the_stakes(&ana, &bob);
     joins_a_paid_tournament(&ana, &bob, &zoe);
-    ana.act(Act::Close);
     shares_the_pot([&ana, &bob, &zoe]);
     draws_for_sparks([&ana, &bob, &zoe]);
     drop(running);
@@ -425,14 +438,29 @@ fn shares_the_pot(players: [&Player; 3]) {
             signature: ticket.signature,
         });
     }
-    ana.table("trois mises", |t, _| {
-        t.seats.iter().all(|s| s.paid).then_some(())
+    let names: Vec<String> = ana.table("trois mises", |t, _| {
+        let names = || t.seats.iter().map(|s| s.identity.clone()).collect();
+        t.seats.iter().all(|s| s.paid).then(names)
     });
     ana.act(Act::Start);
     ana.ask(Action::Playing {
         table: id.clone(),
         players: 3,
     });
+
+    // Le gérant ne peut ni enlever un adversaire, ni annuler la partie.
+    ana.act(Act::Remove(names[1].clone()));
+    refused(ana, "on n'enlève personne d'une partie avec mise");
+    ana.act(Act::Close);
+    refused(ana, "un tournoi avec mise se joue jusqu'au bout");
+    ana.s.msg(ClientMsg::Move {
+        client: bob.me,
+        channel: 1,
+    });
+    refused(
+        ana,
+        "tu joues des Sparks contre cette personne : attends la fin de la partie",
+    );
 
     // Zoé s'en va la première ; les deux autres jouent leur tapis jusqu'au bout.
     zoe.act(Act::Leave);
@@ -532,6 +560,9 @@ fn joins_a_paid_tournament(ana: &Player, bob: &Player, zoe: &Player) {
     zoe.table("partie", |t, f| {
         (t.me.is_none() && f.rebuy == Rebuy::No).then_some(())
     });
+    for p in [bob, ana] {
+        p.quit(&id);
+    }
 }
 
 /// Le gérant change la mise alors que tout le monde a misé : chacun reste assis,

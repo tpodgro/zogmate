@@ -2123,36 +2123,53 @@ function channelMenu(c, ev) {
   });
 }
 
+// Un volume glisse vers sa nouvelle valeur : posé d'un coup, il grésille quand on tire le curseur.
+const glide = (param, to) => param.setTargetAtTime(to, audio.currentTime, 0.015);
+// Molette au-dessus d'un curseur : un pas à la fois, sans faire défiler ce qu'il y a derrière.
+function wheelSteps(node, act) {
+  node.addEventListener('wheel', (e) => { if (!e.deltaY) return; e.preventDefault(); act(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+}
+// Une ligne de volume : l'icône coupe ou remet, le curseur règle, et le nombre s'écrit.
+// Tout a une largeur fixe : rien ne bouge sous la souris. `done` : une fois le réglage fini.
+function volumeLine({ max, tip, off, on, get, set, toggle, done = () => {} }) {
+  const row = el('div', 'slider'), mute = el('button', 'ghost sq'), vol = el('input'), num = el('input', 'volume-number');
+  let glyph = '';
+  const draw = () => {
+    const now = get(), next = now > 0 ? 'volume' : 'volumeOff';
+    vol.value = now;
+    if (document.activeElement !== num) num.value = now;
+    if (next === glyph) return;
+    glyph = next; setIcon(mute, glyph, 17);
+    mute.classList.toggle('off', !now); mute.title = now > 0 ? off : on; mute.setAttribute('aria-label', mute.title);
+  };
+  const change = (v) => { set(Math.max(0, Math.min(max, Math.round(v)))); draw(); };
+  mute.type = 'button'; vol.type = 'range'; vol.min = 0; vol.max = max; vol.title = tip + tr(' (molette : 1 % à la fois)'); vol.setAttribute('aria-label', tip);
+  num.type = 'number'; num.min = 0; num.max = max; num.title = tr('Volume exact, en %'); num.setAttribute('aria-label', tr('Volume en pour cent'));
+  vol.oninput = () => change(+vol.value); vol.onchange = done;
+  num.oninput = () => { if (num.value !== '') change(+num.value); }; num.onblur = draw; num.onchange = done;
+  let later = 0;
+  wheelSteps(vol, (way) => { change(get() + way); clearTimeout(later); later = setTimeout(done, 300); });
+  mute.onclick = (e) => { e.stopPropagation(); toggle(); draw(); done(); };
+  draw();
+  row.append(mute, vol, num, el('span', 'muted', '%'));
+  return row;
+}
 // `before` : le volume à lui rendre, quand on coupe quelqu'un d'un clic.
 function setUserVolume(u, volume, before = 0) {
   if (volume === 100) delete S.userVolume[u.identity]; else S.userVolume[u.identity] = volume;
   if (before) S.mutedVolume[u.identity] = before; else delete S.mutedVolume[u.identity];
   store.set('userVolume', S.userVolume); store.set('mutedVolume', S.mutedVolume);
   const p = peers.get(u.id);
-  if (p) p.gain.gain.value = peerGain(u.id);
+  if (p) glide(p.gain.gain, peerGain(u.id));
 }
 // Volume d'une personne : l'icône la coupe ou la rétablit, le curseur la règle.
 function volumeRow(u) {
-  const row = el('div', 'slider'), mute = el('button', 'ghost sq'), vol = el('input'), shown = el('span', 'muted small');
   const volume = () => S.userVolume[u.identity] ?? 100;
-  const draw = () => {
-    const on = volume() > 0;
-    vol.value = volume(); shown.textContent = volume() + ' %';
-    setIcon(mute, on ? 'volume' : 'volumeOff', 17);
-    mute.classList.toggle('off', !on);
-    mute.title = on ? tr('Couper pour toi seulement') : tr('Réactiver le son');
-  };
-  vol.type = 'range'; vol.min = 0; vol.max = 200;
-  vol.title = tr('Son volume, pour toi seulement');
-  vol.oninput = () => { setUserVolume(u, +vol.value); draw(); };
-  mute.onclick = (e) => {
-    e.stopPropagation();
-    if (volume() > 0) setUserVolume(u, 0, volume()); else setUserVolume(u, S.mutedVolume[u.identity] || 100);
-    draw();
-  };
-  draw();
-  row.append(mute, vol, shown);
-  return row;
+  return volumeLine({
+    max: 200, tip: tr('Son volume, pour toi seulement'), off: tr('Couper pour toi seulement'), on: tr('Réactiver le son'),
+    get: volume, set: (v) => setUserVolume(u, v),
+    toggle: () => { if (volume() > 0) setUserVolume(u, 0, volume()); else setUserVolume(u, S.mutedVolume[u.identity] || 100); },
+  });
 }
 // Ce que l'administrateur d'un canal peut faire de ceux qui y sont.
 function channelItems(m, u) {
@@ -5433,9 +5450,9 @@ function duck() {
 function applyVolumes() {
   if (!master) return;
   duck();
-  voices.gain.value = S.settings.voices / 100;
+  glide(voices.gain, S.settings.voices / 100);
   for (const [id, p] of peers) {
-    p.gain.gain.value = peerGain(id);
+    glide(p.gain.gain, peerGain(id));
     p.play.port.postMessage(S.settings.evenVoices !== false);
   }
 }
@@ -6126,7 +6143,7 @@ function refreshCard() {
   if (!card) return;
   const box = $('card');
   // Pas de reconstruction pendant qu'on règle son volume.
-  if (!box.hidden && box.contains(document.activeElement) && document.activeElement.type === 'range') return;
+  if (!box.hidden && box.contains(document.activeElement) && document.activeElement.matches('.slider input')) return;
   box.replaceChildren(profileView(card.identity, card.name));
   box.hidden = false;
   if (phone()) { box.style.left = box.style.top = ''; return; }
@@ -6290,9 +6307,7 @@ function profileView(identity, fallback) {
     row.append(b);
   } else {
     if (!bot) {
-      const slide = volumeRow(u), vol = slide.querySelector('input');
-      vol.onchange = () => vol.blur();
-      body.append(slide);
+      body.append(volumeRow(u));
     }
     const talk = el('button', 'primary with-icon'); talk.append(icon('mail', 16), tr('Message'));
     talk.onclick = () => { closeCard(); openDm(u.id); };
@@ -6797,6 +6812,7 @@ $('viewer-volume').oninput = (ev) => {
   store.set('settings', S.settings);
   applyVolumes();
 };
+wheelSteps($('viewer-volume'), (way) => { const vol = $('viewer-volume'); vol.value = +vol.value + way; vol.oninput({ target: vol }); });
 
 // --- Streams Twitch -----------------------------------------------------------------------
 // Le stream s'ouvre dans un autre onglet.

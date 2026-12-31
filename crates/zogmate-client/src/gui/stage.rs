@@ -427,7 +427,7 @@ impl App {
             camera,
             reach,
         });
-        self.cmd(Command::ChangeShare(self.settings.saver.share(
+        self.cmd(Command::ChangeShare(self.settings.saving().share(
             ShareOptions {
                 source,
                 audio: true,
@@ -800,7 +800,7 @@ impl App {
                 camera,
                 reach: picker.reach,
             };
-            let opts = self.settings.saver.share(ShareOptions {
+            let opts = self.settings.saving().share(ShareOptions {
                 source,
                 audio,
                 all_sound,
@@ -2176,7 +2176,11 @@ impl App {
             act = TileAct::Dropped(d.0);
         }
 
-        let hovered = ui.rect_contains_pointer(rect) || self.clips.menu == Some(id);
+        // Trop étroite pour un curseur couché, elle l'ouvre debout au-dessus de l'icône.
+        let upright = egui::Id::new(("volume-debout", id));
+        let hovered = ui.rect_contains_pointer(rect)
+            || self.clips.menu == Some(id)
+            || player::upright_open(ui, upright);
         let sounding = self
             .controls
             .share_sound
@@ -2296,17 +2300,14 @@ impl App {
             let glyph = |icon: &str| -> egui::WidgetText {
                 icons::text_sized(icon, "", 16.0, Some(Color32::WHITE)).into()
             };
+            let round = |ui: &mut egui::Ui, text: egui::WidgetText| {
+                let b = egui::Button::new(text)
+                    .corner_radius(18)
+                    .min_size(egui::Vec2::splat(36.0));
+                tinted(ui, true, Color32::TRANSPARENT, b)
+            };
             let small = |ui: &mut egui::Ui, text: egui::WidgetText, tip: &str| {
-                tinted(
-                    ui,
-                    true,
-                    Color32::TRANSPARENT,
-                    egui::Button::new(text)
-                        .corner_radius(18)
-                        .min_size(egui::Vec2::splat(36.0)),
-                )
-                .on_hover_text(tip)
-                .clicked()
+                round(ui, text).on_hover_text(tip).clicked()
             };
             // Arrêter de regarder.
             let tip = if is_camera(id) {
@@ -2388,24 +2389,28 @@ impl App {
             if wide && let Some(v) = player::volume(ui, 84.0, volume, 1.5) {
                 new_volume = Some(v);
             }
-            if sound
-                && small(
-                    ui,
-                    glyph(if muted {
-                        icons::VOLUME_OFF
-                    } else {
-                        icons::VOLUME
-                    }),
-                    if hushed {
-                        tr("Entendre ce stream")
-                    } else if muted {
-                        tr("Réactiver le son de ce partage")
-                    } else {
-                        tr("Couper le son de ce partage")
-                    },
-                )
-            {
-                sound_clicked = true;
+            if sound {
+                let icon = match muted {
+                    true => icons::VOLUME_OFF,
+                    false => icons::VOLUME,
+                };
+                let tip = if hushed {
+                    tr("Entendre ce stream")
+                } else if muted {
+                    tr("Réactiver le son de ce partage")
+                } else {
+                    tr("Couper le son de ce partage")
+                };
+                let b = round(ui, glyph(icon));
+                if wide {
+                    sound_clicked = b.on_hover_text(tip).clicked();
+                } else {
+                    b.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip)
+                    });
+                    sound_clicked = b.clicked();
+                    new_volume = player::upright(ui, upright, &b, volume, 1.5);
+                }
             }
         }
         if new_volume.is_some() || sound_clicked {

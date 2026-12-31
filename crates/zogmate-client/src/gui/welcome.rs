@@ -927,11 +927,11 @@ impl App {
         self.close_ask = true;
     }
 
-    /// La croix range la fenêtre près de l'horloge. Sans icône où la ranger,
-    /// elle ferme.
+    /// La croix range la fenêtre près de l'horloge. Sans icône où la ranger, ou
+    /// si on l'a choisi, elle ferme.
     pub(super) fn close_tick(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.closing {
-            if self.tray.shown() {
+            if self.tray.shown() && !self.settings.close_quits {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.put_away(ctx);
             } else if self.guests() > 0 {

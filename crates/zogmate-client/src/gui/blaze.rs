@@ -364,7 +364,12 @@ pub fn hover(ui: &egui::Ui, r: &Response, rect: Rect, radius: f32, color: Color3
 /// traîne derrière.
 pub fn slider(ui: &mut egui::Ui, slider: egui::Slider<'_>) -> Response {
     let from = ui.painter().add(Shape::Noop);
-    let r = ui.add(slider);
+    // egui préfère les nombres ronds sous la souris : le curseur sauterait de 5 en 5.
+    let r = ui.add(slider.smart_aim(false));
+    if r.drag_started() {
+        // Les flèches prennent le relais, un pas à la fois.
+        r.request_focus();
+    }
     let held = motion::toward(ui.ctx(), r.id.with("tenu"), r.dragged(), motion::NORMAL);
     if held <= 0.0 {
         return r;

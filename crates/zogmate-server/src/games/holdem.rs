@@ -29,6 +29,9 @@ pub struct Player {
     pub coming: u32,
     /// Ce que ce coup lui a rapporté ou coûté, une fois fini.
     pub gain: i64,
+    /// Arrivé à un cashgame déjà lancé : il paie la grosse blinde de son premier coup.
+    /// Sinon, partir et revenir à chaque tour éviterait de la payer.
+    fresh: bool,
 }
 
 impl Player {
@@ -46,6 +49,7 @@ impl Player {
             before: chips,
             coming: 0,
             gain: 0,
+            fresh: false,
         }
     }
 }
@@ -118,6 +122,7 @@ impl Holdem {
     pub fn sit(&mut self, chips: u32) {
         let mut one = Player::new(0);
         (one.status, one.coming) = (Status::Out, chips);
+        one.fresh = self.cash.is_some() && self.number > 0;
         self.players.push(one);
     }
 
@@ -204,6 +209,11 @@ impl Holdem {
         let big = self.after(small, inside).unwrap_or(0);
         self.pay(small, self.blinds.0);
         self.pay(big, self.blinds.1);
+        for i in 0..self.players.len() {
+            if inside(&self.players[i]) && std::mem::take(&mut self.players[i].fresh) {
+                self.pay(i, self.blinds.1.saturating_sub(self.players[i].bet));
+            }
+        }
         (self.current, self.step) = (self.blinds.1, self.blinds.1);
         self.turn = Some(big);
         self.advance()
@@ -229,7 +239,9 @@ impl Holdem {
         // Seul encore à pouvoir miser, une relance ne servirait à rien.
         let mut others = self.players.iter().enumerate();
         let alone = !others.any(|(j, o)| j != i && o.status == Status::Playing);
-        if p.acted || most <= self.current || alone {
+        // Plusieurs petits tapis peuvent, ensemble, valoir une vraie relance.
+        let closed = p.acted && self.current.saturating_sub(p.bet) < self.step;
+        if closed || most <= self.current || alone {
             return (call, (0, 0));
         }
         (call, ((self.current + self.step).min(most), most))
@@ -311,9 +323,16 @@ impl Holdem {
             self.finish();
             return Next::Over;
         }
-        let current = self.current;
         let playing = |p: &Player| p.status == Status::Playing;
         let able = self.players.iter().filter(|p| playing(p)).count();
+        if able == 1 {
+            // Face à des tapis plus petits que la grosse blinde, il ne doit rien de
+            // plus : sans cela, laisser passer son tour lui ferait perdre le coup.
+            let others = self.players.iter().filter(|p| !playing(p));
+            let most = others.map(|p| p.bet).max().unwrap_or(0);
+            self.current = self.current.min(most);
+        }
+        let current = self.current;
         let owes = |p: &Player| playing(p) && (p.bet < current || !p.acted && able > 1);
         let from = self.turn.unwrap_or(self.button);
         self.turn = self.after(from, owes);
@@ -379,6 +398,8 @@ impl Holdem {
         levels.sort_unstable();
         levels.dedup();
         let mut under = 0;
+        // Chaque pot, et ceux qui le gagnent.
+        let mut pots: Vec<(u32, Vec<usize>)> = vec![];
         for level in levels.into_iter().filter(|l| *l > 0) {
             let part = |p: &Player| p.put.min(level).saturating_sub(under);
             let amount: u32 = self.players.iter().map(part).sum();
@@ -393,6 +414,14 @@ impl Holdem {
             let value = |i: usize| values[i].as_ref().map_or(0, |v| v.0);
             let top = runners.iter().map(|i| value(*i)).max().unwrap_or(0);
             runners.retain(|i| value(*i) == top);
+            // Les mêmes gagnants : un seul pot, pour que les jetons impairs de
+            // chaque niveau n'aillent pas tous au même.
+            match pots.last_mut() {
+                Some((pot, same)) if *same == runners => *pot += amount,
+                _ => pots.push((amount, runners)),
+            }
+        }
+        for (amount, mut runners) in pots {
             // Les jetons qui ne se partagent pas vont aux premiers après le
             // donneur.
             let n = self.players.len();
@@ -536,6 +565,17 @@ mod tests {
         assert!(value("Ks Kd 4h 4c As") > value("Ks Kd 4h 4c Qs"));
     }
 
+    /// Joue le coup jusqu'au bout sans plus rien miser.
+    fn check_down(t: &mut Holdem) {
+        while !t.over {
+            match t.turn {
+                Some(i) if t.options(i).0 > 0 => t.play(Move::Call).unwrap(),
+                Some(_) => t.play(Move::Check).unwrap(),
+                None => t.street(),
+            };
+        }
+    }
+
     /// Une table prête, avec ces jetons, où la place 0 va donner.
     fn table(chips: &[u32]) -> Holdem {
         let mut t = Holdem::new(chips.len(), 0);
@@ -643,6 +683,76 @@ mod tests {
         t.play(Move::Call).unwrap();
         assert_eq!(t.play(Move::Call), Ok(Next::Street));
         assert_eq!(t.pot(), 390);
+    }
+
+    #[test]
+    fn short_all_ins_add_up_to_a_raise() {
+        let mut t = table(&[1500, 150, 200, 1500]);
+        t.deal(0);
+        assert_eq!(t.turn, Some(3));
+        t.play(Move::Raise(100)).unwrap();
+        t.play(Move::Call).unwrap();
+        t.play(Move::Raise(150)).unwrap();
+        // 50 de plus, puis encore 50 : à eux deux, plus que la relance de 80.
+        t.play(Move::Raise(200)).unwrap();
+        assert_eq!((t.turn, t.options(3)), (Some(3), (100, (280, 1500))));
+    }
+
+    #[test]
+    fn a_blind_covers_a_shorter_all_in() {
+        // La grosse blinde n'a que 5 jetons : la petite, à 10, n'a rien à ajouter.
+        let mut t = table(&[1500, 5]);
+        assert_eq!(t.deal(0), Next::Street);
+        assert!(t.shown);
+        check_down(&mut t);
+        assert_eq!(chips(&t).iter().sum::<u32>(), 1505);
+        assert!(t.players[0].chips >= 1495);
+    }
+
+    #[test]
+    fn odd_chips_are_shared() {
+        let mut t = table(&[1500; 5]);
+        let d = deck("2s 3s 4h Ah Ad 7s 8d 9c Kh Kd 2c Qh Qd Qs 3c Ts 3d 9d");
+        t.deal_from(d, 0);
+        // 3 et 0 ont la même main ; 4, 1 et 2 se couchent après avoir misé 23, 10 et 20.
+        t.players[0].cards = cards("Ad Kd");
+        t.players[3].cards = cards("Ah Kh");
+        for (p, put) in t.players.iter_mut().zip([40, 11, 20, 40, 24]) {
+            (p.bet, p.put, p.chips) = (put, put, 1500 - put);
+        }
+        for i in [1, 2, 4] {
+            t.players[i].status = Status::Folded;
+        }
+        (t.current, t.turn) = (40, None);
+        check_down(&mut t);
+        // 135 jetons : un seul est impair, même avec cinq mises différentes.
+        assert_eq!((t.players[3].won, t.players[0].won), (68, 67));
+    }
+
+    /// Partir et revenir ne fait pas éviter la grosse blinde.
+    #[test]
+    fn a_newcomer_posts_the_big_blind() {
+        let mut t = Holdem::cash(&[100; 4], (1, 2));
+        t.button = 3;
+        t.deal(0);
+        assert_eq!(t.pot(), 3, "personne n'arrive au premier coup");
+        check_down(&mut t);
+        // Le donneur suivant est 1, les blindes 2 et 3.
+        t.sit(100);
+        t.sit(0);
+        t.deal(0);
+        assert_eq!((t.button, t.players[4].bet, t.pot()), (1, 2, 5));
+        // Il a déjà payé, et peut encore relancer.
+        assert_eq!((t.turn, t.options(4).0), (Some(4), 0));
+        assert!(t.options(4).1.1 > 0);
+        check_down(&mut t);
+        t.deal(0);
+        assert_eq!((t.button, t.pot()), (2, 3));
+        // Celui qui attendait sans jetons paie à son premier coup.
+        check_down(&mut t);
+        t.players[5].coming = 100;
+        t.deal(0);
+        assert!(t.players[5].bet >= 1);
     }
 
     #[test]

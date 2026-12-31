@@ -140,7 +140,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Économie de ressources** : dans Réglages, « Économie », trois interrupteurs au
   choix. Le réseau (voix à 24 kbit/s, partages plus légers, fichiers envoyés
   doucement), le processeur (moins d'animations) et la mémoire (décor moins
-  détaillé). Tes autres réglages reviennent dès que tu les coupes.
+  détaillé). Tes autres réglages reviennent dès que tu les coupes. Sous Windows, ces
+  économies peuvent aussi ne s'activer que pendant qu'un jeu est en plein écran, toutes
+  ou seulement celles que tu choisis.
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
   l'application revient toute seule dans le canal où tu étais.
 - **Casque débranché** : rebranche-le ou rallume-le, le son et le micro
@@ -411,7 +413,9 @@ complémentaires* puis *Exécuter quand même*.
   On peut aussi miser des Sparks au poker : celui
   qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
-  minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. En
+  minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. Un tournoi
+  avec mise ne se ferme pas en cours de route, et personne ne se sert de son rôle pour
+  exclure, bannir ou déplacer celui contre qui il joue des Sparks. En
   cashgame, les comptes d'un coup valent quand les joueurs présents ont envoyé les
   mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Les autres jeux se
   jouent aussi avec une mise, de 100 Sparks au plus par joueur : les gagnants se partagent

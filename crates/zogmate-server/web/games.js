@@ -387,37 +387,28 @@ function renderStrip() {
     tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' || ((stage === 'Refuge' || stage === 'Wolves') && t.stage[stage].phase === 'Over') ? act('Leave') : askGame(inCash() ? tr('Quitter la table ? Tu repars avec tes jetons, ce coup-ci est abandonné.') : stage !== 'Over' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
   }
   if (!G.far && mayDrill()) { tool('tool', tr('Mode test'), () => { G.drill = !G.drill; renderGame(); }); strip.lastChild.setAttribute('aria-pressed', !!G.drill); }
-  if (G.far) {
-    tool('join', tr('Entrer dans le canal'), () => joinGameChannel());
-    tool('close', tr('Arrêter de regarder'), unwatchGame);
-  } else if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(kind !== 'Poker' && stakeOf(t) > 0 && stage !== 'Waiting' && !G.bet.winners ? tr('Fermer la partie pour tout le monde ? Chacun retrouvera sa mise.') : tr('Fermer la partie pour tout le monde ?'), 'Close'));
+  if (G.far) tool('join', tr('Entrer dans le canal'), () => joinGameChannel());
   // À l'étroit, le son rejoint les options : le nom du jeu garde sa place.
   const tight = kind === 'Poker' && strip.clientWidth < 600;
   if (kind === 'Poker') { tool('info', tr('Règles de la partie'), pokerRules); tool('recent', tr('Historique des mains'), () => { G.history = !G.history; renderHands(); }); tool('tune', tr('Options du poker'), (e) => openMenu(e, (m) => { if (tight) m.node(gameVolumeRow()); m.node(nudgeMenu()); })); }
   if (!tight) tool(gameVolume() > 0 ? 'volume' : 'volumeOff', tr('Son du jeu'), (e) => openMenu(e, (m) => m.node(gameVolumeRow())));
   tool('minimize', tr('Revoir le lobby, la partie continue'), hideGame);
+  // La croix tout à droite, réduire juste avant, comme sur une fenêtre.
+  if (G.far) tool('close', tr('Arrêter de regarder'), unwatchGame);
+  else if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(kind !== 'Poker' && stakeOf(t) > 0 && stage !== 'Waiting' && !G.bet.winners ? tr('Fermer la partie pour tout le monde ? Chacun retrouvera sa mise.') : tr('Fermer la partie pour tout le monde ?'), 'Close'));
   tickGame();
 }
 const joinGameChannel = () => { const c = S.channels.get(G.table.channel); if (c) joinChannel(c); };
 // Le son du jeu : l'icône le coupe ou le remet, le curseur règle son volume.
 function gameVolumeRow() {
-  const row = el('div', 'slider'), mute = el('button', 'ghost sq'), vol = el('input'), shown = el('span', 'muted small');
-  const draw = () => {
-    const now = gameVolume(), tip = now > 0 ? tr('Couper le son du jeu') : tr('Remettre le son du jeu');
-    vol.value = now; shown.textContent = now + ' %';
-    setIcon(mute, now > 0 ? 'volume' : 'volumeOff', 18);
-    mute.classList.toggle('off', now === 0); mute.title = tip; mute.setAttribute('aria-label', tip);
-    renderStrip();
-  };
-  mute.type = 'button'; vol.type = 'range'; vol.min = 0; vol.max = 100;
-  vol.title = tr('Volume du jeu, pour toi seulement'); vol.setAttribute('aria-label', tr('Volume du jeu, pour toi seulement'));
-  vol.oninput = () => { setGameVolume(+vol.value); draw(); };
-  // Réglé : on fait entendre ce que ça donne.
-  vol.onchange = () => gameEffect('rejoint');
-  mute.onclick = (e) => { e.stopPropagation(); setGameVolume(gameVolume() > 0 ? 0 : Math.max(20, S.settings.gameVolume ?? 100)); draw(); gameEffect('rejoint'); };
-  draw();
-  row.append(mute, vol, shown);
-  return row;
+  return volumeLine({
+    max: 100, tip: tr('Volume du jeu, pour toi seulement'), off: tr('Couper le son du jeu'), on: tr('Remettre le son du jeu'),
+    // La barre du jeu n'est refaite que si son icône change.
+    get: gameVolume, set: (v) => { const was = gameVolume() > 0; setGameVolume(v); if (was !== v > 0) renderStrip(); },
+    toggle: () => { setGameVolume(gameVolume() > 0 ? 0 : Math.max(20, S.settings.gameVolume ?? 100)); renderStrip(); },
+    // Réglé : on fait entendre ce que ça donne.
+    done: () => gameEffect('rejoint'),
+  });
 }
 // Ce qui suit l'horloge, entre deux nouvelles du serveur.
 function tickGame() {

@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use zogmate_client::audio::{Blocks, TransmitMode};
-use zogmate_client::saver::Saver;
+use zogmate_client::saver::{self, InGame, Saver};
 use zogmate_client::sounds::{Notice, Sound};
 use zogmate_server::chimes::{self, Set};
 
@@ -304,6 +304,8 @@ pub struct Settings {
     pub limit_updates: bool,
     /// Version que cet appareil a déjà tenté d'installer tout seul.
     pub update_tried: String,
+    /// La croix ferme Zogmate au lieu de le ranger près de l'horloge.
+    pub close_quits: bool,
     /// On a déjà dit que la croix range Zogmate près de l'horloge.
     pub tray_told: bool,
     /// Dernière modification des réglages partagés (secondes Unix).
@@ -370,6 +372,8 @@ pub struct Settings {
     pub calm: bool,
     /// Économie de ressources, propre à cet ordinateur.
     pub saver: Saver,
+    /// Ce qui s'y ajoute pendant qu'une application est en plein écran.
+    pub saver_game: InGame,
     /// Ma silhouette (0 = celle de mon identité).
     pub shape: u8,
     /// Sa tenue : un numéro par famille (voir `zogmate_proto::skin`), et si je l'ai
@@ -547,6 +551,7 @@ impl Default for Settings {
             auto_update: true,
             limit_updates: false,
             update_tried: String::new(),
+            close_quits: false,
             tray_told: false,
             account_updated: 0,
             folders: Vec::new(),
@@ -569,6 +574,7 @@ impl Default for Settings {
             scene_hidden: false,
             calm: false,
             saver: Saver::default(),
+            saver_game: InGame::default(),
             shape: 0,
             skin: Vec::new(),
             skin_set: false,
@@ -753,27 +759,32 @@ impl Settings {
         toml::Table::from_iter(known).try_into().ok()
     }
 
-    /// Touches de ce raccourci (0 = aucune).
+    /// Ce qui est ménagé en ce moment, plein écran compris.
+    pub fn saving(&self) -> Saver {
+        self.saver.with(self.saver_game, saver::full())
+    }
+
     /// Presque rien ne bouge : je l'ai demandé, ou pour ménager le processeur.
     pub fn still(&self) -> bool {
-        self.calm || self.saver.cpu
+        self.calm || self.saving().cpu
     }
 
     /// Les flammes en volume, sauf s'il faut ménager l'ordinateur.
     pub fn solid(&self) -> bool {
-        self.solid_flames && !self.saver.cpu && !self.saver.memory
+        self.solid_flames && !self.saving().cpu && !self.saving().memory
     }
 
     /// Les images du tchat s'affichent sans qu'on les demande.
     pub fn shows_images(&self) -> bool {
-        self.auto_download_images && !self.saver.network
+        self.auto_download_images && !self.saving().network
     }
 
     /// Les mises à jour se téléchargent toutes seules.
     pub fn fetches_updates(&self) -> bool {
-        self.auto_update && !self.saver.network
+        self.auto_update && !self.saving().network
     }
 
+    /// Touches de ce raccourci (0 = aucune).
     pub fn shortcut(&self, act: super::keys::Act) -> u32 {
         self.shortcuts.get(act.id()).copied().unwrap_or(0)
     }
@@ -829,6 +840,7 @@ impl Settings {
         s.folded = d.folded;
         s.language = d.language;
         s.saver = d.saver;
+        s.saver_game = d.saver_game;
         s.limit_updates = d.limit_updates;
         s.servers.retain(|b| !b.hosted);
         // « Vu pour la dernière fois » change sans cesse : chaque appareil
@@ -885,6 +897,7 @@ impl Settings {
         r.media_volume = self.media_volume;
         r.language = self.language.clone();
         r.saver = self.saver;
+        r.saver_game = self.saver_game;
         r.limit_updates = self.limit_updates;
         r.sync_devices = self.sync_devices;
         r.account_updated = self.account_updated;
@@ -1521,6 +1534,11 @@ mod tests {
                 network: true,
                 ..Default::default()
             },
+            saver_game: InGame {
+                on: true,
+                memory: false,
+                ..Default::default()
+            },
             sync_devices: true,
             ..Default::default()
         };
@@ -1534,6 +1552,7 @@ mod tests {
         assert_eq!(b.ptt_key, 0x42);
         assert!(b.sync_devices);
         assert!(b.saver.network && !b.still());
+        assert!(b.saver_game.on && !b.saver_game.memory);
         let addresses: Vec<&str> = b.servers.iter().map(|s| s.address.as_str()).collect();
         assert_eq!(addresses, ["192.168.1.2", "Les-copains#0123456789"]);
         assert_eq!(b.friends[0].last_seen, 900);

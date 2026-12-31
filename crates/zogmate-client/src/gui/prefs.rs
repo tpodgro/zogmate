@@ -221,8 +221,13 @@ impl App {
         if let Some(sound) = changed.sample {
             self.controls.sample(sound);
         }
+        // Un curseur qu'on tire change à chaque image : le son suit tout de suite, mais
+        // écrire sur le disque et prévenir le serveur attendent qu'il soit lâché.
+        let sliding = changed.any && ctx.input(|i| i.pointer.primary_down());
         if changed.any {
-            self.settings.saver.apply();
+            if !sliding {
+                zogmate_client::saver::choose(self.settings.saver, self.settings.saver_game);
+            }
             self.controls.set_sfx_volume(if self.settings.sounds {
                 self.settings.sound_volume
             } else {
@@ -245,8 +250,12 @@ impl App {
             self.controls.set_mic_gain(self.settings.mic_gain);
             super::calibrate::apply_treatment(&self.controls, &self.settings);
             self.keys.set_ptt(self.settings.ptt_key);
-            self.settings.save();
-            if self.view.is_some() {
+            if sliding {
+                self.unsaved = Some(std::time::Instant::now());
+            } else {
+                self.settings.save();
+            }
+            if self.view.is_some() && !sliding {
                 self.send(ClientMsg::SetPrefs {
                     accept_pokes: self.settings.accept_pokes,
                 });
@@ -337,6 +346,19 @@ impl App {
                 "Par-dessus une application en plein écran"
                 | "Quand une application est en plein écran",
             ) if !cfg!(windows) => return None,
+            (LOOK, "Fermeture directe") if !cfg!(windows) => return None,
+            (
+                _,
+                "Économiser en plein écran"
+                | "Réseau en jeu"
+                | "Processeur en jeu"
+                | "Mémoire en jeu",
+            ) if !cfg!(windows) => {
+                return None;
+            }
+            (_, "Réseau en jeu" | "Processeur en jeu" | "Mémoire en jeu") => {
+                there(s.saver_game.on, "Économiser en plein écran")
+            }
             (_, "Par-dessus une application en plein écran") if s.alerts => {
                 there(s.alerts_outside, "Hors de Zogmate, sur le bureau")
             }
@@ -520,6 +542,17 @@ impl App {
             if form::pick(ui, tr("Langue"), "", &mut s.language, &langs) {
                 i18n::set(&s.language);
                 changed.any = true;
+            }
+            // Ailleurs, il n'y a pas d'icône où se ranger : la croix ferme toujours.
+            if cfg!(windows) {
+                changed.any |= form::toggle(
+                    ui,
+                    &mut s.close_quits,
+                    tr("Fermeture directe"),
+                    tr(
+                        "La croix ferme complètement Zogmate. Sinon, il reste ouvert près de l'horloge",
+                    ),
+                );
             }
             changed.any |= form::toggle(
                 ui,
@@ -1031,12 +1064,65 @@ impl App {
                 tr("Décor du lobby et images du tchat moins détaillés, flammes sans 3D"),
             );
         });
+        if cfg!(windows) {
+            self.saver_game(ui, changed);
+        }
         form::note(
             ui,
             tr(
                 "Tes autres réglages ne changent pas : ils reviennent dès que tu coupes l'économie. Un partage d'écran déjà lancé garde sa qualité.",
             ),
         );
+    }
+
+    /// Les mêmes économies, seulement pendant un jeu.
+    fn saver_game(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+        let always = self.settings.saver;
+        let s = &mut self.settings.saver_game;
+        let hint = |already: bool, hint| {
+            if already {
+                tr("Déjà économisé en permanence")
+            } else {
+                hint
+            }
+        };
+        form::group(ui, tr("Pendant un jeu"), |ui| {
+            changed.any |= form::toggle(
+                ui,
+                &mut s.on,
+                tr("Économiser en plein écran"),
+                tr(
+                    "Quand un jeu ou une autre application prend tout l'écran. Tout revient quelques secondes après sa fermeture",
+                ),
+            );
+            if !s.on {
+                return;
+            }
+            changed.any |= form::toggle(
+                ui,
+                &mut s.network,
+                tr("Réseau en jeu"),
+                hint(
+                    always.network,
+                    tr("Voix, partages, fichiers, images et mises à jour"),
+                ),
+            );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.cpu,
+                tr("Processeur en jeu"),
+                hint(always.cpu, tr("Animations et flammes en 3D")),
+            );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.memory,
+                tr("Mémoire en jeu"),
+                hint(
+                    always.memory,
+                    tr("Décor du lobby, images du tchat et flammes en 3D"),
+                ),
+            );
+        });
     }
 
     fn developer_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {

@@ -5,7 +5,7 @@ use super::i18n::tr;
 use super::look::Face;
 use super::theme::{self, pal};
 use super::{
-    Action, App, ChatTab, ImgState, ServerView, emoji, icons, look, motion, paint_avatar,
+    Action, App, ChatTab, ImgState, ServerView, emoji, icons, look, motion, paint_avatar, player,
     seniority, tinted,
 };
 use eframe::egui::{self, RichText};
@@ -881,15 +881,12 @@ pub fn volume_row(
             ui.spacing_mut().slider_width = width;
             // Le fond des cartes a la couleur habituelle du rail.
             ui.visuals_mut().widgets.inactive.bg_fill = theme::mix(p.hover, p.strong, 0.12);
-            let r = ui
-                .add(percent(&mut vol, 2.0).show_value(false))
-                .on_hover_text(tr("Son volume, pour toi seulement"));
-            let shown = format!("{:.0} %", vol * 100.0);
-            ui.label(RichText::new(shown).color(p.dim).size(13.0));
-            if r.changed() {
+            let tip = tr("Son volume, pour toi seulement");
+            let changed = player::level(ui, &mut vol, 2.0, tip);
+            if changed {
                 controls.set_user_volume(id, vol);
             }
-            muted || r.changed()
+            muted || changed
         })
         .inner;
     if let Some(identity) = identity.filter(|_| changed) {
@@ -905,6 +902,7 @@ pub fn volume_row(
 /// Curseur en pour cent.
 pub fn percent(value: &mut f32, max: f32) -> egui::Slider<'_> {
     egui::Slider::new(value, 0.0..=max)
+        .step_by(0.01)
         .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
         .custom_parser(|t| {
             let t = t.trim().trim_end_matches('%').trim();

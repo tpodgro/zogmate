@@ -327,6 +327,11 @@ impl Game {
         }
     }
 
+    /// Des Sparks se jouent en ce moment.
+    fn at_stake(&self) -> bool {
+        self.running() && (self.stake() > 0 || self.is_cash())
+    }
+
     fn here(&self) -> Vec<bool> {
         self.chairs.iter().map(Chair::here).collect()
     }
@@ -1247,9 +1252,27 @@ const BEHIND: &str =
 const OLD_WAGER: &str = "mets Zogmate à jour pour jouer avec une mise";
 const BEHIND_WAGER: &str =
     "un joueur assis doit d'abord mettre Zogmate à jour pour jouer avec une mise";
+const TO_THE_END: &str = "un tournoi avec mise se joue jusqu'au bout";
+/// À qui voudrait écarter son adversaire, ou supprimer le canal où il joue.
+pub(super) const RIVALS: &str =
+    "tu joues des Sparks contre cette personne : attends la fin de la partie";
+pub(super) const IN_PLAY: &str = "tu joues des Sparks dans ce canal : attends la fin de la partie";
 const AWAY: &str = "tu regardes la partie d'un autre canal : arrête d'abord de la regarder";
 
 impl Server {
+    /// Ces deux personnes jouent des Sparks l'une contre l'autre : aucune ne se sert
+    /// de son rôle pour écarter l'autre, qui y perdrait son coup ou sa mise.
+    pub(super) fn rivals(st: &Inner, one: &str, other: &str) -> bool {
+        let both = |g: &Game| g.playing(one).is_some() && g.playing(other).is_some();
+        one != other && st.games.values().any(|g| g.at_stake() && both(g))
+    }
+
+    /// Cette personne joue des Sparks dans ce canal.
+    pub(super) fn gambles_in(st: &Inner, identity: &str, channel: ChannelId) -> bool {
+        let g = st.games.get(&channel);
+        g.is_some_and(|g| g.at_stake() && g.playing(identity).is_some())
+    }
+
     /// Quelqu'un agit dans la partie qu'il a sous les yeux.
     pub fn game(&self, id: ClientId, act: Act) -> Res {
         let mut st = self.lock();
@@ -1393,7 +1416,7 @@ impl Server {
                 }
                 let i = g.seat_of(&who).ok_or("cette personne ne joue pas")?;
                 // Elle y perdrait sa mise, au profit de qui l'enlève.
-                if g.wager.stake > 0 && g.running() {
+                if g.at_stake() {
                     return Err("on n'enlève personne d'une partie avec mise".into());
                 }
                 if !g.chairs[i].left {
@@ -1526,6 +1549,10 @@ impl Server {
             Act::Close => {
                 if !host && !manages {
                     return Err(NOT_HOST.into());
+                }
+                // Qui va perdre un tournoi ne l'annule pas.
+                if g.at_stake() && !g.is_cash() && matches!(g.play, Play::Poker(_)) {
+                    return Err(TO_THE_END.into());
                 }
                 // Un coup de cashgame va à son terme : fermer n'annule pas une perte.
                 if g.is_cash() && matches!(&g.play, Play::Poker(p) if !p.table.over) {
@@ -2319,6 +2346,32 @@ mod tests {
         }
         g.start().unwrap();
         g
+    }
+
+    #[test]
+    fn sparks_are_at_stake_until_the_end() {
+        let mut g = Game::empty(Setup::new(Kind::Poker), "Ana".into());
+        for (i, name) in ["Ana", "Bob"].into_iter().enumerate() {
+            let id = Some(i as ClientId + 1);
+            g.chairs.push(Chair::new(name.into(), name.into(), id));
+        }
+        g.start().unwrap();
+        assert!(!g.at_stake(), "une partie gratuite");
+        g.play = Play::Waiting;
+        g.house.cash = 1;
+        for c in &mut g.chairs {
+            c.stack = 100;
+        }
+        assert!(!g.at_stake());
+        g.start().unwrap();
+        assert!(g.at_stake(), "un cashgame lancé");
+        g.play = Play::Waiting;
+        assert!(!g.at_stake());
+
+        let mut g = wagered(Kind::Draw, &["Ana", "Bob"]);
+        assert!(g.at_stake());
+        g.leave(1);
+        assert!(!g.at_stake(), "la partie est finie");
     }
 
     fn winners(g: &mut Game) -> Option<Vec<String>> {

@@ -449,6 +449,7 @@ pub struct Btn<'a> {
     wide: bool,
     enabled: bool,
     copies: bool,
+    others: &'a [&'a str],
 }
 
 impl<'a> Btn<'a> {
@@ -461,6 +462,7 @@ impl<'a> Btn<'a> {
             wide: false,
             enabled: true,
             copies: false,
+            others: &[],
         }
     }
     pub fn main(label: &'a str) -> Self {
@@ -502,6 +504,13 @@ impl<'a> Btn<'a> {
     /// Copie quelque chose : il le dit lui-même un instant.
     pub fn copies(mut self) -> Self {
         self.copies = true;
+        self
+    }
+
+    /// Garde la place du plus long de ces textes : le bouton ne change pas de
+    /// largeur quand le sien change.
+    pub fn others(mut self, others: &'a [&'a str]) -> Self {
+        self.others = others;
         self
     }
 
@@ -553,6 +562,10 @@ impl<'a> Btn<'a> {
         let text = laid.galley.clone();
         let pad = if small { 16.0 } else { 22.0 };
         let mut width = text.size().x + lead + 2.0 * pad;
+        for other in self.others {
+            let laid = emoji::fit(ui, other, &font, faded, room);
+            width = width.max(laid.galley.size().x + lead + 2.0 * pad);
+        }
         if self.wide {
             // À l'étroit, les marges cèdent avant que le bouton déborde.
             let least = text.size().x + lead + 16.0;
@@ -1304,6 +1317,8 @@ pub fn pick<T: PartialEq + Clone>(
 pub fn slide(ui: &mut egui::Ui, label: &str, hint: &str, slider: egui::Slider<'_>) -> bool {
     row(ui, label, hint, 250.0, |ui| {
         ui.spacing_mut().slider_width = 170.0;
+        // Le nombre garde sa place : « 9 % » et « 100 % » ne poussent pas la barre.
+        ui.spacing_mut().interact_size.x = 68.0;
         blaze::slider(ui, slider).changed()
     })
 }

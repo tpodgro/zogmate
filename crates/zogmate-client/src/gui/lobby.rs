@@ -1711,7 +1711,7 @@ impl App {
         let turning = lobby.turn(&ctx, area, &scenery, calm, dragging);
         let view = View::cover(area, foot, grow, lobby.look, plan);
         let mut useful = (view.width / pixel / 160.0).ceil() as u32 * 160;
-        if self.settings.saver.memory {
+        if self.settings.saving().memory {
             useful = useful.min(1280);
         }
         lobby.prepare(

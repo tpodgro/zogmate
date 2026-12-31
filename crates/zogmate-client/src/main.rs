@@ -247,6 +247,7 @@ use tour::Spot;
 use tree::DragChannel;
 use zogmate_client::audio::{self, AudioOptions, Blocks, Controls, TransmitMode};
 use zogmate_client::net;
+use zogmate_client::saver;
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session};
 use zogmate_client::sounds::Sound;
 use zogmate_client::update;
@@ -998,7 +999,9 @@ impl App {
             o.input_options.max_click_dist = 10.0;
         });
         let settings = Settings::load();
-        settings.saver.apply();
+        saver::choose(settings.saver, settings.saver_game);
+        let waker = ctx.clone();
+        saver::watch(move || waker.request_repaint());
         i18n::set(&settings.language);
         theme::apply(ctx, &settings.theme);
         let mut settings = settings;
@@ -1058,6 +1061,7 @@ impl App {
         let new_here =
             !settings.mic_checked && settings.servers.is_empty() && settings.friends.is_empty();
         let welcome = new_here.then(|| welcome::Welcome::new(auto_connect));
+        let tray = tray::Tray::new(cc, controls.clone());
         let mut app = Self {
             report: None,
             settings,
@@ -1073,7 +1077,7 @@ impl App {
             rules_due: None,
             closing: false,
             close_ask: false,
-            tray: tray::Tray::new(cc),
+            tray,
             thanks: false,
             narrow: false,
             narrow_side: false,
@@ -1277,6 +1281,7 @@ impl App {
         let overlay = self.overlay.clone();
         let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             overlay.wake();
+            tray::listen();
             ctx.request_repaint();
         });
         self.overlay.forget();
@@ -6746,7 +6751,7 @@ fn user_items(
     ui.separator();
     if v.address == trial::ADDRESS {
         // Personne à qui écrire : seul le volume a un effet.
-        profile::volume_row(ui, controls, c.id, None, 110.0);
+        profile::volume_row(ui, controls, c.id, None, 138.0);
         return;
     }
     if (bot || v.may(rights::PRIVATE))
@@ -6916,7 +6921,7 @@ fn person_items(
         actions.push(Action::AddFriend(c.id));
         ui.close();
     }
-    profile::volume_row(ui, controls, c.id, Some(&c.identity), 110.0);
+    profile::volume_row(ui, controls, c.id, Some(&c.identity), 138.0);
 }
 
 /// Copie le numéro qu'un bot attend pour ce canal ou cette personne.
