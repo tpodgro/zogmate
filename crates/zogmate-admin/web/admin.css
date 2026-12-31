@@ -89,6 +89,19 @@ button.capture { height: auto; padding: 0; border-radius: 12px; overflow: hidden
 dialog.large { width: auto; max-width: calc(100vw - 32px); }
 dialog.large img { display: block; max-width: 100%; max-height: calc(100vh - 180px); margin: auto; border-radius: 12px; }
 
+.messages { display: grid; gap: 4px; margin: 0 0 16px; padding: 0; list-style: none; }
+button.message { width: 100%; min-height: 52px; padding: 10px 16px; border-radius: 12px; background: var(--creux); color: var(--texte); font-weight: 400; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; text-align: left; }
+button.message:hover { background: var(--surface); }
+.message .qui { flex: 0 0 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message .sujet { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.message time { color: var(--texte-discret); font-size: 14px; font-variant-numeric: tabular-nums; }
+.message.nouveau .qui, .message.nouveau .sujet { color: var(--texte-fort); font-weight: 600; }
+.objet { font-size: 20px; overflow-wrap: anywhere; }
+.propos a { color: var(--focus); }
+a.bouton { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 99px; background: var(--orange); color: var(--sur-orange); font-weight: 600; font-size: 14px; text-decoration: none; }
+a.bouton:hover { background: var(--orange-survol); }
+textarea { width: 100%; padding: 12px 14px; border: 1px solid transparent; border-radius: 12px; background: var(--champ); color: var(--texte-fort); font: 400 15px/1.45 Rubik, sans-serif; resize: vertical; }
+
 .objets { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .objets li { display: flex; align-items: center; gap: 4px; background: var(--surface); border-radius: 99px; padding-left: 14px; font-size: 14px; }
 .objets button { min-height: 36px; padding: 0 12px; font-size: 13px; background: none; color: var(--texte-discret); }
@@ -133,19 +146,21 @@ dialog::backdrop { background: var(--voile); }
 dialog form, dialog .pile { display: grid; gap: 16px; }
 dialog .fin { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .code { font-size: clamp(18px, 5.4vw, 25px); font-weight: 700; color: var(--texte-fort); background: var(--champ); border-radius: 12px; padding: 16px 8px; text-align: center; font-variant-numeric: tabular-nums; user-select: all; }
+.code.petit { font-size: 15px; text-align: left; padding: 12px 16px; overflow-wrap: anywhere; }
 .annonce { position: fixed; right: 24px; bottom: 24px; background: #26272C; color: var(--texte-fort); padding: 14px 20px; border-radius: 16px; box-shadow: 0 8px 28px rgba(0, 0, 0, .45); font-weight: 500; }
 
 @media (max-width: 760px) {
   .panel { grid-template-columns: minmax(0, 1fr); grid-template-rows: 1fr auto; }
   #page { padding: 24px 16px; order: 0; }
-  nav { order: 1; flex-direction: row; height: auto; top: auto; bottom: 0; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); gap: 2px; justify-content: space-around; }
+  nav { order: 1; flex-direction: row; height: auto; top: auto; bottom: 0; padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); gap: 2px; overflow-x: auto; scrollbar-width: none; }
   nav .logo { display: none; }
-  /* Sept boutons : chacun prend la place de son mot, réduit à l'essentiel. */
+  /* Neuf boutons ne tiennent pas sur un téléphone : la barre défile. */
   nav .large { display: none; }
-  nav a { flex: 1 1 auto; flex-direction: column; gap: 2px; font-size: 12px; padding: 6px 0; justify-content: center; text-align: center; line-height: 1.15; }
-  nav a[href="#vue"], nav a { min-width: 0; }
-  #sortir { margin: 0; padding: 0; font-size: 12px; white-space: normal; flex: 1 1 auto; min-width: 0; line-height: 1.15; }
+  nav a { flex: 1 0 66px; flex-direction: column; gap: 2px; font-size: 12px; padding: 6px 0; justify-content: center; text-align: center; line-height: 1.15; }
+  #sortir { margin: 0; padding: 0; font-size: 12px; white-space: normal; flex: 1 0 66px; line-height: 1.15; }
   .carte { padding: 16px; }
+  .message .qui { flex: 1 1 0; }
+  .message .sujet { flex: 1 0 100%; order: 1; }
   .lignes time { margin-left: auto; }
   .lignes .discret { margin-left: -14px; }
   .annonce { left: 16px; right: 16px; bottom: calc(84px + env(safe-area-inset-bottom)); }

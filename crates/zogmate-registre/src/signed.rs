@@ -171,6 +171,9 @@ pub enum Action {
         text: String,
         /// Version de l'application.
         version: String,
+        /// Mon pseudo, pour savoir à qui répondre. Vide : une application d'avant.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
         /// Une capture d'écran, voir `feedback::pack`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         picture: Option<String>,

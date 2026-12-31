@@ -268,6 +268,9 @@ pub(crate) enum Event {
         topic: Topic,
         text: String,
         version: String,
+        /// Le pseudo de son auteur ce jour-là.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
         /// Une capture est jointe, dans un fichier à part (voir `picture_path`).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         picture: bool,
@@ -460,6 +463,7 @@ impl Event {
                 topic,
                 text: String::new(),
                 version: String::new(),
+                name: String::new(),
                 picture: false,
             }),
             Event::Opened { ref id, .. }
@@ -1515,9 +1519,10 @@ impl Ledger {
                 topic,
                 text,
                 version,
+                name,
                 picture,
             } => {
-                self.board.add(at, id, *n, *topic, text, version);
+                self.board.add(at, id, *n, *topic, text, version, name);
                 if *picture {
                     self.board.illustrate(*n);
                 }
@@ -1706,8 +1711,9 @@ impl Ledger {
                 topic,
                 text,
                 version,
+                name,
                 picture,
-            } => self.feedback(id, topic, &text, version, picture.as_deref(), now)?,
+            } => self.feedback(id, topic, &text, version, &name, picture.as_deref(), now)?,
             Action::Erase => vec![],
         };
         let gains = events
@@ -2556,12 +2562,14 @@ impl Ledger {
         Ok(vec![Event::PlayLimitChosen { id, limit }])
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn feedback(
         &self,
         id: &str,
         topic: Topic,
         text: &str,
         version: String,
+        name: &str,
         picture: Option<&str>,
         now: u64,
     ) -> Result<Vec<Event>, Refusal> {
@@ -2598,6 +2606,7 @@ impl Ledger {
             topic,
             text: text.to_string(),
             version,
+            name: feedback::signature(name),
             picture: picture.is_some(),
         }])
     }

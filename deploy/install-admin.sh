@@ -3,6 +3,7 @@
 #
 #   sudo sh ./install-admin.sh admin.exemple.org
 #   sudo sh ./install-admin.sh admin.exemple.org --nouvel-acces
+#   sudo sh ./install-admin.sh admin.exemple.org --courrier
 #
 # À lancer sur la machine du registre des Sparks (install-registre.sh), après
 # lui. Le panel écoute en local ; le serveur web déjà en place (nginx ou Caddy)
@@ -10,6 +11,9 @@
 #
 # Le script est relançable : il met à jour le programme sans changer l'accès.
 # --nouvel-acces remplace la clé et le téléphone, si l'un des deux est perdu.
+# --courrier relie la boîte mail, ou change son mot de passe. Une mise à jour la
+# garde. Autre boîte que contact@zogmate.com chez Infomaniak : variables
+# ZOGMATE_COURRIER, ZOGMATE_IMAP et ZOGMATE_SMTP (machine:port).
 set -eu
 
 DOMAIN="${1:-}"
@@ -36,7 +40,7 @@ esac
 # Le navigateur envoie toujours le domaine en minuscules.
 DOMAIN="$(printf %s "$DOMAIN" | tr 'A-Z' 'a-z')"
 case "$MODE" in
-    ""|--nouvel-acces) ;;
+    ""|--nouvel-acces|--courrier) ;;
     *) echo "Option inconnue : $MODE" >&2; exit 1 ;;
 esac
 if [ ! -f "$HERE/zogmate-admin" ]; then
@@ -75,6 +79,26 @@ elif [ "$MODE" = --nouvel-acces ]; then
     acces --remplacer
 fi
 
+if [ "$MODE" = --courrier ]; then
+    ADRESSE="${ZOGMATE_COURRIER:-contact@zogmate.com}"
+    if [ -t 0 ]; then
+        printf 'Mot de passe de %s (il ne s'"'"'affiche pas) : ' "$ADRESSE"
+        trap 'stty echo; exit 1' INT TERM
+        stty -echo
+    fi
+    IFS= read -r SECRET || true
+    if [ -t 0 ]; then stty echo; trap - INT TERM; echo; fi
+    # Par l'entrée standard : un mot de passe dans la commande se lirait dans ps.
+    printf '%s\n' "$SECRET" | runuser -u zogmate-admin -- "$BIN" --dossier "$DATA" courrier --adresse "$ADRESSE" \
+        --imap "${ZOGMATE_IMAP:-mail.infomaniak.com:993}" --smtp "${ZOGMATE_SMTP:-mail.infomaniak.com:587}"
+    unset SECRET
+fi
+# Sans boîte mail, le panel ne parle qu'à cette machine. Avec, il doit joindre
+# le serveur de la boîte, dont les adresses peuvent changer.
+RESEAU="IPAddressDeny=any
+IPAddressAllow=localhost"
+if [ -f "$DATA/courrier.json" ]; then RESEAU=""; fi
+
 cat > /etc/systemd/system/zogmate-admin.service <<UNIT
 [Unit]
 Description=Panel d'administration de Zogmate
@@ -90,8 +114,8 @@ ExecStart=$BIN --dossier $DATA --origine https://$DOMAIN servir --adresse 127.0.
 Restart=on-failure
 RestartSec=3
 
-# Durcissement : le service n'écrit que dans son dossier et ne parle qu'à
-# cette machine.
+# Durcissement : le service n'écrit que dans son dossier et, sans boîte mail,
+# ne parle qu'à cette machine.
 NoNewPrivileges=true
 ProtectSystem=strict
 ReadWritePaths=$DATA
@@ -102,8 +126,7 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-IPAddressDeny=any
-IPAddressAllow=localhost
+$RESEAU
 CapabilityBoundingSet=
 UMask=0077
 

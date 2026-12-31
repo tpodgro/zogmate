@@ -35,6 +35,8 @@ const PICTURE_PATH: &str = "/sparks/feedback";
 const PICTURE_BODY: usize = 700 * 1024;
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(45);
 const PICTURES_AT_ONCE: usize = 16;
+/// Le temps laissé pour emporter une réponse du panel, pièce jointe comprise.
+const DOWNLOAD: Duration = Duration::from_secs(60);
 const MAX_CONNECTIONS: usize = 512;
 
 /// Par adresse : demandes par minute, et comptes ouverts par jour. Une bande
@@ -609,14 +611,16 @@ where
     each(listener, move |mut stream, peer, _slot| {
         let handle = handle.clone();
         async move {
-            let whole = async {
-                let response = match read_request(&mut stream, None).await? {
-                    Ok(request) => handle(request, peer).await,
-                    Err(reply) => reply.into(),
-                };
-                write_response(&mut stream, response).await
+            let Ok(request) = read_request(&mut stream, None).await else {
+                return;
             };
-            let _ = tokio::time::timeout(TIMEOUT, whole).await;
+            // `handle` limite lui-même son attente : une boîte mail est plus lente
+            // que le registre.
+            let response = match request {
+                Ok(request) => handle(request, peer).await,
+                Err(reply) => reply.into(),
+            };
+            let _ = tokio::time::timeout(DOWNLOAD, write_response(&mut stream, response)).await;
         }
     })
     .await;

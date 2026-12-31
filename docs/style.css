@@ -418,6 +418,7 @@ footer .wrap { width: min(1560px, 100% - 48px); }
 
 /* Les pages sur un sujet, comme « Alternative à TeamSpeak ». */
 .tete { padding: clamp(150px, 20vh, 210px) 0 clamp(64px, 8vw, 110px); background: var(--orange); color: #141518; --focus: #141518; text-align: center; }
+.tete .lead a { color: inherit; }
 .tete h1 { max-width: 15em; margin: 0 auto 22px; color: #141518; font-size: clamp(42px, 6vw, 92px); letter-spacing: -.03em; }
 .tete .cta { justify-content: center; margin-top: 30px; }
 .tete .btn { background: #141518; color: #fff; }

@@ -43,6 +43,13 @@ const ERRORS = {
   has_creator_code: 'Cette personne a déjà un code créateur ouvert. Ferme-le avant.',
   not_opened: "Ce compte n'existe pas.",
   unavailable: "Le registre n'a pas pu enregistrer. Le disque du VPS est peut-être plein.",
+  too_big: 'Ce texte est trop long.',
+  bad_reply: 'Écris une réponse, de 10 000 caractères au plus.',
+  mail_refused: "La boîte mail refuse l'adresse ou le mot de passe. S'il a changé, relance install-admin.sh sur le VPS avec --courrier.",
+  mail_down: 'La boîte mail ne répond pas. Réessaie dans un instant.',
+  mail_missing: "Ce message n'est plus là : il a peut-être été rangé ailleurs.",
+  mail_too_big: 'Ce message est trop lourd pour le panel. Ouvre-le sur le site de ta messagerie.',
+  mail_nobody: "Ce message n'a pas d'adresse à qui répondre.",
   network: 'Le panel ne répond pas. Vérifie ta connexion.',
 };
 const TOPICS = { idea: 'Idée', bug: 'Problème', other: 'Autre' };
@@ -77,13 +84,15 @@ async function post(path, body) {
   if (value.error === 'signed_out') showDoor();
   throw new Refusal(value.error);
 }
-// Un ordre au registre. Un changement peut demander un nouveau code du téléphone.
-async function ask(order) {
-  try { return await post('/api/registre', order); } catch (e) {
+// Une demande qui change quelque chose peut réclamer un nouveau code du téléphone.
+async function vouched(path, body) {
+  try { return await post(path, body); } catch (e) {
     if (e.code !== 'confirm' || !await confirmPhone()) throw e.code === 'confirm' ? new Refusal('cancelled') : e;
-    return post('/api/registre', order);
+    return post(path, body);
   }
 }
+// Un ordre au registre.
+const ask = (order) => vouched('/api/registre', order);
 
 let quiet;
 function say(text) {
@@ -505,14 +514,14 @@ function feedbackCard(f) {
     const main = status === (f.status === 'accepted' ? 'done' : 'accepted');
     return button(gain ? `${verb} (+${gain})` : verb, main ? 'petit principal' : 'petit', async () => {
       const now = await ask({ judge: { n: f.n, status } });
-      say(now.paid > f.paid ? `${done} : ${count(now.paid - f.paid, 'Spark versé', 'Sparks versés')} à #${f.tag}.` : `${done}.`);
+      say(now.paid > f.paid ? `${done} : ${count(now.paid - f.paid, 'Spark versé', 'Sparks versés')} à ${author(f)}.` : `${done}.`);
       await open();
     });
   };
   // Un feedback traité est clos : il n'y a plus rien à décider.
   const next = f.status === 'done' ? [] : ['accepted', 'done', 'ignored'].filter((s) => s !== f.status);
   return el('article', { className: 'carte' },
-    el('div', { className: 'rang' }, el('span', { className: 'etat' }, TOPICS[f.topic]), el('strong', {}, `#${f.tag}`),
+    el('div', { className: 'rang' }, el('span', { className: 'etat' }, TOPICS[f.topic]), el('strong', {}, author(f)),
       el('span', { className: 'aide' }, `${moment(f.at)}, version ${f.version || 'inconnue'}, n° ${f.n}`),
       f.paid > 0 && el('span', { className: 'etat bon' }, `+${number(f.paid)} Sparks`)),
     el('p', { className: 'propos' }, f.text),
@@ -520,6 +529,8 @@ function feedbackCard(f) {
     el('div', { className: 'rang' }, next.map(move),
       button('Voir le compte', 'petit discret', () => { wanted = f.id; location.hash = 'comptes'; })));
 }
+// Les feedbacks d'avant la 0.42 n'ont pas de pseudo.
+const author = (f) => `${f.name || ''}#${f.tag}`;
 // Les personnes qui aident le plus. Un registre d'avant ce classement ne l'envoie pas.
 function topCard(top) {
   const columns = [['Envoyés', (p) => p.sent], ['Retenus', (p) => p.kept], ['Traités', (p) => p.done], ['Sparks versés', (p) => p.paid]];
@@ -528,7 +539,7 @@ function topCard(top) {
     el('div', { className: 'tableau', tabIndex: 0, role: 'region', 'aria-label': 'Top utilisateurs feedback' }, el('table', {},
       el('thead', {}, el('tr', {}, ['Compte', ...columns.map(([name]) => name)].map((name) => el('th', { scope: 'col' }, name)))),
       el('tbody', {}, top.map((p, i) => el('tr', {},
-        el('th', { scope: 'row' }, `${i + 1}. `, button(`#${p.tag}`, 'petit discret', () => { wanted = p.id; location.hash = 'comptes'; })),
+        el('th', { scope: 'row' }, `${i + 1}. `, button(author(p), 'petit discret', () => { wanted = p.id; location.hash = 'comptes'; })),
         columns.map(([, of]) => el('td', {}, number(of(p))))))))));
 }
 async function pageFeedback() {
@@ -548,9 +559,110 @@ async function pageFeedback() {
     shelf !== 'top' && hidden > 0 && el('p', { className: 'aide' }, `Les ${number(list.length)} plus récents sont affichés, ${number(hidden)} de plus sont gardés.`)].filter(Boolean);
 }
 
+// --- Emails
+
+const FOLDERS = { inbox: 'Reçus', feedback: 'Copies de feedbacks', sent: 'Envoyés', archive: 'Archives', junk: 'Indésirables', trash: 'Corbeille' };
+let folder = 'inbox';
+const size = (n) => (n < 1e6 ? `${number(Math.max(1, Math.round(n / 1e3)))} Ko` : `${number(Math.round(n / 1e5) / 10)} Mo`);
+// Les adresses web d'un message, cliquables et montrées en entier : on voit où elles mènent.
+function linked(text) {
+  return text.split(/(https?:\/\/[^\s<>"]+)/).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const [, url, rest] = part.match(/^(.*?)([.,;:!?)\]]*)$/s);
+    return [el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, url), rest];
+  }).flat();
+}
+// Range un message, dit où il est passé, et propose de revenir en arrière.
+function sorter(m, uid, back) {
+  const go = (text, to, done) => button(text, 'petit', async () => {
+    await post('/api/courrier/ranger', { folder, uid, to });
+    say(done);
+    await back();
+  });
+  return [
+    folder !== 'inbox' && folder !== 'sent' && folder !== 'feedback' && go('Remettre dans Reçus', 'inbox', 'Message remis dans Reçus.'),
+    folder !== 'archive' && go('Archiver', 'archive', 'Message archivé.'),
+    folder !== 'sent' && go('Marquer non lu', 'unread', 'Message marqué non lu.'),
+    folder !== 'trash' && go('Mettre à la corbeille', 'trash', 'Message mis à la corbeille.'),
+  ];
+}
+function fileButton(f, uid, n) {
+  const name = f.name || `piece-${n + 1}`;
+  return button(`${name} (${size(f.size)})`, 'petit', async () => {
+    const { data } = await post('/api/courrier/piece', { folder, uid, n });
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    // Sans type : le navigateur l'enregistre, il ne l'ouvre pas ici.
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+    el('a', { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  });
+}
+async function openLetter(uid) {
+  const mine = turn;
+  const m = await post('/api/courrier/lire', { folder, uid });
+  // Une autre page s'est ouverte entre-temps.
+  if (mine !== turn) return;
+  const back = async () => { await open(); $('page').focus(); };
+  const text = el('textarea', { rows: 8, maxLength: 10000, required: true });
+  const answer = m.reply_to && form({ className: 'carte' }, async () => {
+    const { to } = await vouched('/api/courrier/repondre', { folder, uid, text: text.value });
+    say(`Réponse envoyée à ${to}.`);
+    await back();
+  }, el('h2', {}, 'Répondre'), el('label', {}, `À ${m.reply_to}`, text),
+  m.reply_to.toLowerCase() !== m.address.toLowerCase() && el('p', { className: 'aide' }, `Attention, ce message demande une réponse à une autre adresse que la sienne (${m.address}).`),
+  el('div', {}, el('button', { className: 'principal' }, 'Envoyer la réponse')));
+  $('page').replaceChildren(...[
+    el('div', { className: 'onglets' }, button('Retour à la liste', 'petit', back)),
+    el('article', { className: 'carte' }, el('h1', { className: 'objet' }, m.subject || 'Sans objet'),
+      el('div', {}, el('strong', {}, m.name || m.address), m.name && ` ${m.address}`,
+        el('p', { className: 'aide' }, [m.at && moment(m.at), m.to.length && `à ${m.to.join(', ')}`, m.cc.length && `copie à ${m.cc.join(', ')}`].filter(Boolean).join(', '))),
+      el('p', { className: 'propos' }, m.text ? linked(m.text) : 'Ce message ne contient pas de texte.'),
+      m.cut && el('p', { className: 'aide' }, 'La suite de ce message est trop longue pour être affichée ici.'),
+      m.files.length > 0 && el('div', { className: 'rang' }, m.files.map((f, n) => fileButton(f, uid, n))),
+      el('div', { className: 'rang' }, folder === 'feedback' && el('a', { className: 'bouton', href: '#feedback' }, 'Traiter dans Feedback'), sorter(m, uid, back))),
+    answer].filter(Boolean));
+  scrollTo(0, 0);
+  $('page').focus();
+}
+function letterRow(m) {
+  const who = m.name || m.address || 'Inconnu';
+  const row = button('', `message${m.seen || folder === 'sent' ? '' : ' nouveau'}`, () => openLetter(m.uid));
+  row.append(...[el('span', { className: 'qui' }, folder === 'sent' ? `À ${who}` : who), el('span', { className: 'sujet' }, m.subject || 'Sans objet'),
+    m.answered && el('span', { className: 'etat bon' }, 'Répondu'), !m.seen && folder !== 'sent' && el('span', { className: 'etat' }, 'Non lu'), m.at && el('time', {}, moment(m.at))].filter(Boolean));
+  return el('li', {}, row);
+}
+async function pageMail() {
+  const title = (text) => head('Emails', text);
+  let first;
+  try { first = await post('/api/courrier', { folder }); } catch (e) {
+    if (e.code === 'signed_out') throw e;
+    if (e.code !== 'no_mail') return [title('La boîte mail de Zogmate.'), folderTabs(), el('p', { className: 'carte erreur' }, e.message)];
+    return [title('Lis les emails reçus et réponds-y depuis le panel.'), card("La boîte mail n'est pas encore reliée",
+      el('p', {}, "Sur le VPS, dans le dossier du panel, relance l'installation avec --courrier. Elle demande le mot de passe de la boîte, vérifie qu'il marche, puis le garde sur le VPS."),
+      el('p', { className: 'code petit' }, `sudo sh ./install-admin.sh ${location.host} --courrier`))];
+  }
+  const list = el('ul', { className: 'messages' }, first.list.map(letterRow));
+  const more = button('Voir plus', '', async () => {
+    const next = await post('/api/courrier', { folder, skip: list.children.length });
+    list.append(...next.list.map(letterRow));
+    more.hidden = !next.list.length || list.children.length >= next.total;
+  });
+  more.hidden = first.list.length >= first.total;
+  const unread = folder !== 'sent' && first.unread ? `, ${count(first.unread, 'non lu', 'non lus')}` : '';
+  return [title(`${first.address} : ${count(first.total, 'message', 'messages')}${unread} dans ce dossier.`), folderTabs(),
+    first.list.length ? list : el('p', { className: 'carte aide' }, 'Aucun message ici.'), more];
+}
+function folderTabs() {
+  return el('div', { className: 'rang onglets', role: 'group', 'aria-label': 'Dossier' }, Object.entries(FOLDERS).map(([key, name]) => {
+    const tab = button(name, 'petit', async () => { folder = key; await open(); });
+    tab.setAttribute('aria-pressed', key === folder);
+    return tab;
+  }));
+}
+
 // --- Historique
 
-const KINDS = { all: 'Tout', sparks: 'Sparks', items: 'Cosmétiques', codes: 'Codes et avantages', feedback: 'Feedback', limits: 'Limites' };
+const KINDS = { all: 'Tout', sparks: 'Sparks', items: 'Cosmétiques', codes: 'Codes et avantages', feedback: 'Feedback', mail: 'Emails', limits: 'Limites' };
 const PAGE = 50;
 async function pageHistory() {
   const all = await post('/api/historique');
@@ -601,7 +713,7 @@ async function pageSecurity() {
 
 // --- Navigation
 
-const PAGES = { vue: pageOverview, codes: pageCodes, createurs: pageCreators, comptes: pageAccounts, feedback: pageFeedback, historique: pageHistory, securite: pageSecurity };
+const PAGES = { vue: pageOverview, codes: pageCodes, createurs: pageCreators, comptes: pageAccounts, feedback: pageFeedback, emails: pageMail, historique: pageHistory, securite: pageSecurity };
 let turn = 0;
 async function open() {
   const key = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'vue';
@@ -619,6 +731,8 @@ async function open() {
   $('porte').hidden = true;
   $('panel').hidden = false;
   $('page').replaceChildren(...content);
+  // Sur un téléphone, la barre défile jusqu'à la page ouverte.
+  document.querySelector('nav a[aria-current]').scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 function showDoor() {
   turn++;
