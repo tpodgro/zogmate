@@ -2,6 +2,9 @@
 //! jour d'ouverture du compte est dans la preuve signée par le registre :
 //! personne ne peut se vieillir. Les badges s'en déduisent, avec la même liste
 //! que le client web (`assets/badges.json`).
+//!
+//! Un badge à part, dans `assets/badge-alpha.json`, va aux comptes du tout début :
+//! c'est le registre qui dit lesquels.
 
 use super::alerts::Go;
 use super::cards::MONTHS;
@@ -14,11 +17,15 @@ use serde::Deserialize;
 use std::sync::OnceLock;
 use zogmate_registre::rules::DAY;
 
+/// Ce que dit le badge des premiers.
+const BEGINNING: &str = "Là depuis le tout début";
+
 /// Un badge, et ce qu'il faut attendre pour l'avoir.
 #[derive(Deserialize)]
 struct Badge {
     nom: String,
     /// Mois d'attente. Zéro : une semaine.
+    #[serde(default)]
     mois: u32,
     clair: String,
     sombre: String,
@@ -32,6 +39,15 @@ fn badges() -> &'static [Badge] {
     ALL.get_or_init(|| {
         serde_json::from_str(include_str!("../../../../assets/badges.json"))
             .expect("badges.json lisible")
+    })
+}
+
+/// Celui des tout premiers comptes. Le temps ne le donne pas.
+fn alpha() -> &'static Badge {
+    static ONE: OnceLock<Badge> = OnceLock::new();
+    ONE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../assets/badge-alpha.json"))
+            .expect("badge-alpha.json lisible")
     })
 }
 
@@ -128,7 +144,6 @@ fn paint(painter: &egui::Painter, center: egui::Pos2, radius: f32, badge: Option
 /// Le badge le plus ancien de quelqu'un, et depuis quand il est là.
 pub fn line(ui: &mut egui::Ui, day: u64) {
     let Some(since) = date(day) else { return };
-    let p = pal();
     let now = today();
     let badge = earned(since, now)
         .checked_sub(1)
@@ -139,6 +154,18 @@ pub fn line(ui: &mut egui::Ui, day: u64) {
         Some(b) => format!("{} · {on}", word(&b.nom)),
         None => on,
     };
+    row(ui, badge, &first, &second);
+}
+
+/// Le badge des premiers, pour qui l'a.
+pub fn alpha_line(ui: &mut egui::Ui) {
+    let badge = alpha();
+    row(ui, Some(badge), word(&badge.nom), tr(BEGINNING));
+}
+
+/// Un badge, et deux lignes de texte à côté.
+fn row(ui: &mut egui::Ui, badge: Option<&Badge>, first: &str, second: &str) {
+    let p = pal();
     let size = egui::vec2(ui.available_width(), 40.0);
     let (r, response) = ui.allocate_exact_size(size, egui::Sense::hover());
     paint(
@@ -153,8 +180,8 @@ pub fn line(ui: &mut egui::Ui, day: u64) {
         let at = egui::pos2(left, r.top() + y);
         super::emoji::paint_line(ui, at, text, font, ink, room);
     };
-    text(12.0, &first, theme::bold_font(13.5), p.strong);
-    text(29.0, &second, egui::FontId::proportional(12.0), p.dim);
+    text(12.0, first, theme::bold_font(13.5), p.strong);
+    text(29.0, second, egui::FontId::proportional(12.0), p.dim);
     let label = format!("{first}. {second}");
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &label));
 }
@@ -171,6 +198,31 @@ impl App {
             return self.sparks.owned.as_ref()?.since;
         }
         self.view.as_ref()?.proofs.get(identity)?.1.since
+    }
+
+    /// Cette personne a-t-elle le badge des premiers, preuve à l'appui ?
+    pub(super) fn alpha(&self, identity: &str) -> bool {
+        if identity == self.my_identity {
+            return self.sparks.owned.as_ref().is_some_and(|o| o.alpha);
+        }
+        let proofs = self.view.as_ref().map(|v| &v.proofs);
+        proofs
+            .and_then(|p| p.get(identity))
+            .is_some_and(|p| p.1.alpha)
+    }
+
+    /// Annonce le badge des premiers, une seule fois. Un nouvel appareil le retient
+    /// sans rien dire.
+    pub(super) fn new_alpha(&mut self, got: bool) {
+        if !got || self.settings.sparks_alpha_seen {
+            return;
+        }
+        self.settings.sparks_alpha_seen = true;
+        self.settings.save();
+        if self.settings.sparks_receipt.is_some() {
+            let text = tf!("Nouveau badge : {}. {}.", word(&alpha().nom), tr(BEGINNING));
+            self.toast_to(text, false, Go::Settings(super::prefs::PROFILE));
+        }
     }
 
     /// Annonce un badge qui vient de se débloquer. Un nouvel appareil retient ceux
@@ -216,6 +268,9 @@ impl App {
             return;
         };
         line(ui, day);
+        if self.alpha(&self.my_identity) {
+            alpha_line(ui);
+        }
         let got = earned(since, today());
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
@@ -297,7 +352,7 @@ mod tests {
     #[test]
     fn the_list_is_whole() {
         assert!(badges().is_sorted_by(|a, b| a.mois < b.mois));
-        for badge in badges() {
+        for badge in badges().iter().chain([alpha()]) {
             assert!(
                 super::super::i18n::en_for_tests(&badge.nom),
                 "{}",

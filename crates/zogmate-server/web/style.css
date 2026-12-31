@@ -855,6 +855,7 @@ html.phone #login { overflow-y: auto; align-items: safe center; } html.phone #lo
 @keyframes rise { from { opacity: 0; transform: translateY(4px); } }
 .profile .band { height: 84px; }
 .profile-body { padding: 0 18px 18px; display: flex; flex-direction: column; gap: 8px; }
+button.my-tag { align-self: flex-start; gap: 6px; }
 .profile-top { display: flex; justify-content: space-between; align-items: flex-end; margin-top: -54px; }
 .profile-top .avatar { margin-bottom: 4px; }
 .flame-open { position: relative; flex: none; min-height: 0; padding: 0; margin: 0 0 4px; border-radius: 50%; background: none; line-height: 0; cursor: pointer; } .flame-open:is(:hover, :active) { background: none; }

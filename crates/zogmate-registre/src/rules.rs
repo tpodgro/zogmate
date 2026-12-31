@@ -99,6 +99,10 @@ pub const SEND_DELAY: u64 = 7 * DAY;
 /// en ouvrant des comptes.
 pub const SEND_AT_ONCE_BEFORE: u64 = 1_798_401_600;
 
+/// Les comptes ouverts jusqu'au 31 décembre 2026 à 13 h 54 min 51 s, heure de Paris,
+/// ont le badge des premiers. Une date passée : personne ne peut plus l'avoir.
+pub const ALPHA_UNTIL: u64 = 1_798_721_691;
+
 /// Le moment à partir duquel un compte ouvert à `opened` peut donner.
 pub fn send_from(opened: u64) -> u64 {
     if opened < SEND_AT_ONCE_BEFORE {

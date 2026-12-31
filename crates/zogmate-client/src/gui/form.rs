@@ -1316,10 +1316,113 @@ pub fn text<'a>(value: &'a mut String, hint: &str, width: f32) -> egui::TextEdit
         .margin(egui::vec2(12.0, 9.0))
 }
 
+/// Champ de mot de passe, avec un œil pour le lire ou le cacher. Il se cache de
+/// nouveau dès qu'il quitte l'écran.
+pub fn secret(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32) -> egui::Response {
+    const SIDE: f32 = 28.0;
+    let id = ui.next_auto_id().with("oeil");
+    let pass = ui.ctx().cumulative_pass_nr();
+    let seen: Option<u64> = ui.data(|d| d.get_temp(id));
+    let mut shown = seen.is_some_and(|s| pass <= s + 1);
+    // Le texte s'arrête avant l'œil, posé dans le champ.
+    let margin = egui::Margin {
+        left: 12,
+        right: SIDE as i8 + 10,
+        top: 9,
+        bottom: 9,
+    };
+    let edit = text(value, hint, width).password(!shown).margin(margin);
+    let r = ui.add(edit);
+    let at = egui::pos2(r.rect.right() - 5.0 - SIDE / 2.0, r.rect.center().y);
+    let spot = egui::Rect::from_center_size(at, egui::Vec2::splat(SIDE));
+    let (icon, tip) = if shown {
+        (icons::EYE_OFF, tr("Cacher le mot de passe"))
+    } else {
+        (icons::EYE, tr("Afficher le mot de passe"))
+    };
+    let eye = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(spot), |ui| {
+            icons::button(ui, icon, tip)
+        })
+        .inner
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if eye.clicked() {
+        shown = !shown;
+        // On continue d'écrire là où l'on en était.
+        r.request_focus();
+    }
+    ui.data_mut(|d| {
+        if shown {
+            d.insert_temp(id, pass);
+        } else {
+            d.remove_temp::<u64>(id);
+        }
+    });
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use egui::{Event, Pos2, Rect};
+
+    /// L'œil montre le mot de passe, le cache, et ne le laisse pas affiché pour la
+    /// fois suivante.
+    #[test]
+    fn the_eye_shows_and_hides_the_password() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let mut word = String::from("braise42");
+        let mut time = 0.0;
+        // Une image : la place du champ, et le mot de passe s'y lit-il ?
+        let mut see = |here: bool, events: Vec<Event>| {
+            time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 200.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut rect = Rect::NOTHING;
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if here {
+                        rect = secret(ui, &mut word, "", 200.0).rect;
+                    }
+                });
+            });
+            let read = out.shapes.iter().any(|s| match &s.shape {
+                egui::Shape::Text(t) => t.galley.text().contains("braise42"),
+                _ => false,
+            });
+            (rect, read)
+        };
+        see(true, vec![]);
+        let (rect, read) = see(true, vec![]);
+        assert!(!read);
+        let eye = egui::pos2(rect.right() - 19.0, rect.center().y);
+        let button = |pressed| Event::PointerButton {
+            pos: eye,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let press = |see: &mut dyn FnMut(bool, Vec<Event>) -> (Rect, bool)| {
+            see(true, vec![Event::PointerMoved(eye), button(true)]);
+            see(true, vec![button(false)]);
+            see(true, vec![]).1
+        };
+        assert!(press(&mut see));
+        assert!(see(true, vec![]).1);
+        // On continue d'écrire dans le champ.
+        assert!(ctx.wants_keyboard_input());
+        assert!(!press(&mut see));
+        assert!(press(&mut see));
+        // La page se ferme, puis revient.
+        see(false, vec![]);
+        see(false, vec![]);
+        assert!(!see(true, vec![]).1);
+    }
 
     /// Deux choix à la suite dans le même panneau, comme Lumière et Lieu dans les
     /// réglages de la scène : chacun répond à son propre clic.

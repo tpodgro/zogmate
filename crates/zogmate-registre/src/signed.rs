@@ -171,6 +171,9 @@ pub enum Action {
         text: String,
         /// Version de l'application.
         version: String,
+        /// Mon pseudo, pour savoir à qui répondre. Vide : une application d'avant.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
         /// Une capture d'écran, voir `feedback::pack`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         picture: Option<String>,
@@ -274,6 +277,10 @@ pub struct Unlocked {
     /// Rien : pas de compte, ou un registre d'avant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
+    /// Le compte était là au tout début (`rules::ALPHA_UNTIL`) : il a le badge des
+    /// premiers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alpha: bool,
     /// Ma liste d'envies : on la voit pour savoir quoi m'offrir.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wishes: Vec<Item>,

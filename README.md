@@ -120,6 +120,8 @@ complémentaires* puis *Exécuter quand même*.
   réglages tout faits.
 - **Tes réglages restent les tiens** : une mise à jour ne change ni tes volumes,
   ni ceux des autres, ni ton micro. Un fichier abîmé reprend sa dernière copie.
+  Une quête réussie juste avant est payée au retour, et un autre appareil resté sur
+  une version plus ancienne n'efface rien.
 - **Même volume pour tout le monde** : ceux qui sont trop forts baissent, ceux
   qu'on entend mal remontent, peu à peu et sans suivre chaque mot. À couper dans
   Réglages, « Voix et micro ».
@@ -376,7 +378,8 @@ complémentaires* puis *Exécuter quand même*.
   serveur, puis tu l'appelles.
 - **Ancienneté** : le profil dit depuis quand tu es là (« Membre depuis 2 ans ») et
   montre ton badge, d'une semaine à vingt ans. La date vient de ton compte Sparks,
-  signée par le registre.
+  signée par le registre. Les comptes ouverts avant le 31 décembre 2026 à 13 h 54,
+  heure de Paris, ont en plus le badge **Flamme Alpha**.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui tremble).
   Le petit mot peut être **lu à voix haute** chez lui, avec la voix que tu choisis.
   Sa flamme réagit avec l'**animation** que tu choisis (sursaut, salto, crêpe, fusée,
@@ -413,7 +416,7 @@ complémentaires* puis *Exécuter quand même*.
   cours de partie fait perdre sa mise ; si la partie est fermée avant la fin, elle est rendue. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
-  codes cadeaux, corrige un compte, lit les feedbacks, classe qui en envoie
+  codes cadeaux, corrige un compte, lit les feedbacks et les emails reçus par `contact@zogmate.com`, classe qui en envoie
   d'utiles, et garde l'historique de ce que
   l'administrateur a fait (`deploy/install-admin.sh`). Il s'installe comme une app depuis le
   navigateur, avec sa propre icône.

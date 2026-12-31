@@ -15,6 +15,8 @@ const SHOWN: usize = 200;
 const TOP: usize = 10;
 /// Longueur de l'extrait rendu à son auteur : l'état voyage chaque minute.
 const EXCERPT: usize = 120;
+/// Longueur d'un pseudo, comme sur un serveur.
+const NAME_MAX: usize = 32;
 
 /// Une capture, telle qu'elle voyage : du JPEG, en base64.
 pub fn pack(jpeg: &[u8]) -> String {
@@ -27,12 +29,26 @@ pub fn unpack(picture: &str) -> Option<Vec<u8>> {
     (jpeg.len() <= PICTURE_MAX && jpeg.starts_with(&[0xFF, 0xD8, 0xFF])).then_some(jpeg)
 }
 
+/// Le pseudo donné par l'application, sans rien d'invisible ni de trop long. Il ne
+/// prouve rien : seul le tag désigne un compte.
+pub fn signature(name: &str) -> String {
+    let odd = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
+    };
+    let kept: String = name.chars().filter(|c| !odd(*c)).collect();
+    let kept: String = kept.trim().chars().take(NAME_MAX).collect();
+    kept.trim_end().to_string()
+}
+
 /// Un feedback, tel que l'administrateur le voit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Sheet {
     pub n: u32,
     pub id: String,
     pub tag: String,
+    /// Son pseudo ce jour-là. Vide : l'application ne le donnait pas encore.
+    pub name: String,
     pub at: u64,
     pub topic: Topic,
     pub text: String,
@@ -66,6 +82,8 @@ pub struct Mine {
 pub struct Contributor {
     pub id: String,
     pub tag: String,
+    /// Son dernier pseudo connu, ou rien.
+    pub name: String,
     pub sent: usize,
     /// Retenus, traités compris.
     pub kept: usize,
@@ -92,7 +110,17 @@ pub(crate) struct Board {
 
 impl Board {
     /// `id` est vide si le compte a été effacé : seul le numéro reste pris.
-    pub fn add(&mut self, at: u64, id: &str, n: u32, topic: Topic, text: &str, version: &str) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn add(
+        &mut self,
+        at: u64,
+        id: &str,
+        n: u32,
+        topic: Topic,
+        text: &str,
+        version: &str,
+        name: &str,
+    ) {
         self.last = self.last.max(n);
         if id.is_empty() {
             return;
@@ -101,6 +129,7 @@ impl Board {
             n,
             id: id.to_string(),
             tag: zogmate_proto::tag_of(id),
+            name: name.to_string(),
             at,
             topic,
             text: text.to_string(),
@@ -199,6 +228,7 @@ impl Board {
                 people.push(Contributor {
                     id: sheet.id.clone(),
                     tag: sheet.tag.clone(),
+                    name: String::new(),
                     sent: 0,
                     kept: 0,
                     done: 0,
@@ -208,6 +238,9 @@ impl Board {
             });
             let person = &mut people[place];
             person.sent += 1;
+            if !sheet.name.is_empty() {
+                person.name.clone_from(&sheet.name);
+            }
             person.kept += usize::from(matches!(sheet.status, Status::Accepted | Status::Done));
             person.done += usize::from(sheet.status == Status::Done);
             person.paid += sheet.paid;

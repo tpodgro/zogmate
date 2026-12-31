@@ -2058,6 +2058,7 @@ fn feedback(text: &str) -> Action {
         topic: Topic::Idea,
         text: text.into(),
         version: "0.30.0".into(),
+        name: "Zoé".into(),
         picture: None,
     }
 }
@@ -2067,6 +2068,7 @@ fn illustrated(text: &str, jpeg: &[u8]) -> Action {
         topic: Topic::Bug,
         text: text.into(),
         version: "0.39.0".into(),
+        name: "Tim".into(),
         picture: Some(pack(jpeg)),
     }
 }
@@ -2202,6 +2204,31 @@ fn erasing_an_account_erases_its_feedbacks() {
     let journal = std::fs::read_to_string(dir.journal()).unwrap();
     assert!(!journal.contains("secret"), "{journal}");
     assert!(!journal.contains("\"a\""), "{journal}");
+    assert_eq!(journal.matches("Zoé").count(), 2, "{journal}");
+}
+
+#[test]
+fn a_feedback_says_who_wrote_it() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    let mut send = |text: &str, called: &str| {
+        let mut action = feedback(text);
+        let Action::Feedback { name, .. } = &mut action else {
+            unreachable!()
+        };
+        *name = called.into();
+        l.act("a", action, MONDAY).unwrap();
+    };
+    send("Une première idée", " Zoé\n\u{202E} ");
+    send("Une deuxième idée", &"é".repeat(40));
+    // Une application d'avant ne dit pas son pseudo : le dernier connu reste au top.
+    send("Une troisième idée", "");
+    drop(l);
+    let seen = dir.ledger().feedbacks(Status::New);
+    let names: Vec<&str> = seen.list.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["", &"é".repeat(32), "Zoé"]);
+    assert_eq!(seen.top[0].name, "é".repeat(32));
 }
 
 #[test]
@@ -2320,6 +2347,32 @@ fn the_proof_says_since_when() {
     let old = r#"{"identity":"a","all":false,"items":[]}"#;
     let old: zogmate_registre::signed::Unlocked = serde_json::from_str(old).unwrap();
     assert_eq!(old.since, None);
+}
+
+/// Le badge des premiers va aux comptes ouverts avant l'heure dite, et à eux seuls.
+#[test]
+fn the_first_accounts_keep_their_badge() {
+    use zogmate_registre::rules::ALPHA_UNTIL;
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    assert!(!l.unlocked("ancien").alpha);
+    open(&mut l, "ancien", ALPHA_UNTIL);
+    open(&mut l, "nouveau", ALPHA_UNTIL + 1);
+    // Revenir plus tard, ou redémarrer le registre, n'y change rien.
+    open(&mut l, "ancien", ALPHA_UNTIL + 400 * DAY);
+    drop(l);
+    let mut l = dir.ledger();
+    assert!(l.unlocked("ancien").alpha);
+    assert!(!l.unlocked("nouveau").alpha);
+    // Effacé puis rouvert, c'est un nouveau compte.
+    l.act("ancien", Action::Erase, ALPHA_UNTIL + 401 * DAY)
+        .unwrap();
+    open(&mut l, "ancien", ALPHA_UNTIL + 402 * DAY);
+    assert!(!l.unlocked("ancien").alpha);
+    // Une preuve d'avant se lit toujours.
+    let old = r#"{"identity":"a","all":false,"items":[]}"#;
+    let old: zogmate_registre::signed::Unlocked = serde_json::from_str(old).unwrap();
+    assert!(!old.alpha);
 }
 
 /// Passé le dernier palier, les étoiles rapportent encore.

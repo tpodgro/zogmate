@@ -116,12 +116,14 @@ demandes :
   et les objets que tu offres (à qui, et combien ou lesquels).
   Les défis de la semaine et ta saison se calculent avec ces mêmes nouvelles : le
   registre retient tes étoiles, tes défis réussis et tes paliers.
-  Jamais tes messages, ta voix, ton pseudo ni l'adresse des serveurs. Tant que l'application est ouverte, elle reste
+  Jamais tes messages, ta voix ni l'adresse des serveurs, et ton pseudo seulement si
+  tu envoies un feedback. Tant que l'application est ouverte, elle reste
   connectée au registre, qui la prévient dès que ton solde ou tes objets changent. Il voit
   donc ton adresse IP pendant ce temps, et ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres. Elle dit aussi
   quel jour ton compte Sparks a été ouvert, sans l'heure : c'est ta date de création,
-  affichée sur ton profil avec ton badge d'ancienneté. Elle contient aussi ta liste
+  affichée sur ton profil avec ton badge d'ancienneté. Elle dit de même si ton compte fait
+  partie des tout premiers, qui ont le badge Flamme Alpha. Elle contient aussi ta liste
   d'envies, si tu en fais une : les membres de ces serveurs la voient sur ton profil. Le
   registre la garde tant que tu n'en retires pas les objets.
   Si tu donnes le **code d'un créateur** en arrivant, le registre retient que ton compte est
@@ -135,24 +137,31 @@ demandes :
   avec quoi il repart. Il ne reçoit ni les cartes, ni le nom du serveur.
   L'administrateur du registre peut retrouver un compte par son tag ou son code de
   parrainage, voir son solde, ses objets et les codes cadeaux utilisés, et les
-  corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles. Le journal du
+  corriger. Il ne voit pas quand ou avec qui tu parles, et ne voit ton pseudo que sur tes
+  feedbacks. Le journal du
   registre garde les dons, avec l'identité des deux personnes. Celle qui reçoit voit
   de qui vient le don. Un objet offert suit la même règle.
   Le registre te rend, quand tu ouvres l'historique de tes Sparks, les derniers mouvements
   de ton solde. Personne d'autre ne peut le demander.
   Si tu envoies un feedback (Réglages, Feedback), le registre garde ton texte, son
-  sujet, sa date et la version de l'application, avec ta clé publique d'identité.
-  L'administrateur lit le texte et voit ton tag, puis dit si le feedback est retenu ou
+  sujet, sa date et la version de l'application, avec ton pseudo du moment et ta clé
+  publique d'identité. L'administrateur lit le texte et voit ton pseudo et ton tag, puis dit si le feedback est retenu ou
   traité. Il voit aussi un classement des comptes selon leurs feedbacks envoyés, retenus
   et traités. Si tu y joins une capture d'écran, il la voit aussi : elle part réduite, sans ce
   que le fichier disait d'autre (lieu, appareil, date). Le registre garde les 200
   dernières captures reçues, hors de ses sauvegardes, et efface les tiennes avec ton compte.
+  Une copie du feedback (texte, capture, pseudo, tag, date et version) arrive aussi dans la boîte
+  `contact@zogmate.com`, hébergée par Infomaniak. Effacer ton compte n'efface pas cette copie :
+  écris à cette adresse pour la faire retirer.
   Refuser les Sparks arrête les envois et garde tes objets. Au même endroit, tu peux
   effacer ton compte Sparks : le registre retire aussitôt ton identité, ton solde,
   tes objets, tes parrainages, tes codes et tes feedbacks. Un don reste compté chez l'autre personne,
   sans ton identité. Ton compte reste dans les sauvegardes du registre, gardées trente
   jours. Si l'administrateur a corrigé ton compte, ton tag reste dans son
   journal. Les serveurs oublient tes objets à ta prochaine connexion.
+- **Nous écrire** : un message envoyé à `contact@zogmate.com` arrive dans une boîte hébergée
+  par Infomaniak. L'administrateur le lit et y répond, aussi depuis son panel, qui n'en garde
+  pas de copie. Le journal du panel retient à quelle adresse une réponse est partie.
 - **Lien d'un créateur** (`zogmate.com/?code=…`) : sur cette adresse seulement, le site
   prévient le registre de la visite et des clics vers le Microsoft Store, l'installeur ou la
   version web. Il n'y a ni cookie ni identifiant. Pour ne compter chacun qu'une fois par jour,

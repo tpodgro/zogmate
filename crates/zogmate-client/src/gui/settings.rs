@@ -398,16 +398,35 @@ pub struct Settings {
     pub sparks_season_seen: (u32, u8),
     /// Combien de badges d'ancienneté m'ont été annoncés.
     pub sparks_medal_seen: usize,
+    /// Le badge des premiers m'a été annoncé.
+    pub sparks_alpha_seen: bool,
     /// Dernier jour où une envie m'a été annoncée dans la vitrine.
     pub sparks_shop_seen: u64,
     /// Gains uniques déjà reçus, que je ne veux plus voir dans la liste.
     pub sparks_hidden: Vec<String>,
+    /// Ce que j'ai réussi et que le registre n'a peut-être pas encore payé, avec son
+    /// jour : fermer Zogmate, pour une mise à jour par exemple, ne le perd pas.
+    pub sparks_deeds: Vec<(super::sparks::Deed, u64)>,
     /// Mon compte a été sauvegardé dans un fichier.
     pub backed_up: bool,
     /// Dernier rappel de sauvegarder mon compte (secondes Unix).
     pub backup_told: u64,
     /// Personnes dont je bloque quelque chose, par identité.
     pub blocked: BTreeMap<String, Blocked>,
+}
+
+/// Juste après une mise à jour, un antivirus peut tenir un fichier un instant : on
+/// insiste, plutôt que de repartir sans lui.
+fn read_patiently(path: &Path) -> Option<String> {
+    use std::io::ErrorKind::{InvalidData, NotFound};
+    for _ in 0..20 {
+        match std::fs::read_to_string(path) {
+            Ok(text) => return Some(text),
+            Err(e) if matches!(e.kind(), NotFound | InvalidData) => return None,
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
+    None
 }
 
 /// Ce que je ne veux plus recevoir de quelqu'un.
@@ -563,9 +582,11 @@ impl Default for Settings {
             sparks_present_seen: 0,
             sparks_season_seen: (0, 0),
             sparks_medal_seen: 0,
+            sparks_alpha_seen: false,
             sparks_shop_seen: 0,
             sparks_feedback_seen: 0,
             sparks_hidden: Vec::new(),
+            sparks_deeds: Vec::new(),
             backed_up: false,
             backup_told: 0,
             stage_place: Default::default(),
@@ -700,13 +721,10 @@ impl Settings {
     }
 
     /// Relit les réglages. Une mise à jour ne doit jamais les perdre : fichier
-    /// abîmé ou introuvable, on reprend la copie faite au lancement d'avant.
+    /// abîmé ou introuvable, on reprend la copie du dernier enregistrement.
     fn read(path: &Path) -> Self {
         let copy = path.with_extension("bak");
-        let load = |p: &Path| {
-            let text = std::fs::read_to_string(p).ok()?;
-            Self::parse(&text)
-        };
+        let load = |p: &Path| Self::parse(&read_patiently(p)?);
         if let Some(s) = load(path) {
             let _ = std::fs::copy(path, copy);
             return s;
@@ -807,6 +825,7 @@ impl Settings {
         s.update_tried.clear();
         s.tray_told = d.tray_told;
         s.backup_told = d.backup_told;
+        s.sparks_deeds = d.sparks_deeds;
         s.folded = d.folded;
         s.language = d.language;
         s.saver = d.saver;
@@ -872,6 +891,7 @@ impl Settings {
         r.update_tried = self.update_tried.clone();
         r.tray_told = self.tray_told;
         r.backup_told = self.backup_told;
+        r.sparks_deeds = self.sparks_deeds.clone();
         r.folded = self.folded.clone();
         let mut servers: Vec<Bookmark> =
             self.servers.iter().filter(|b| b.hosted).cloned().collect();
@@ -890,6 +910,61 @@ impl Settings {
         *self = r;
         self.tidy_folders();
         true
+    }
+
+    /// Comme [`Self::apply_shared`], pour deux appareils du même compte déjà en
+    /// route. Un réglage que l'autre ne connaît pas (sa version est plus ancienne)
+    /// ou que je ne comprends pas garde ma valeur, et ce qui est acquis le reste.
+    /// Rien si le texte est illisible ; vrai si l'autre appareil a quelque chose à
+    /// apprendre de celui-ci.
+    pub fn sync_shared(&mut self, text: &str) -> Option<bool> {
+        let mut all: toml::Table = text.parse().ok()?;
+        all.retain(|key, value| {
+            let alone = toml::Table::from_iter([(key.to_string(), value.clone())]);
+            alone.try_into::<Self>().is_ok()
+        });
+        let mine = toml::Table::try_from(&*self).ok()?;
+        // Absent des réglages d'origine, un réglage vide ne s'écrit pas : on ne peut
+        // pas dire que l'autre l'ignore.
+        for key in toml::Table::try_from(Self::default()).ok()?.keys() {
+            if let (false, Some(value)) = (all.contains_key(key), mine.get(key)) {
+                all.insert(key.clone(), value.clone());
+            }
+        }
+        let before = self.clone();
+        if !self.apply_shared(&toml::to_string(&all).ok()?) {
+            return None;
+        }
+        Some(self.keep_marks(&before))
+    }
+
+    /// Ce qui ne se défait pas : l'autre appareil a pu l'ignorer en enregistrant
+    /// ses réglages après les miens. Vrai si quelque chose lui manquait.
+    fn keep_marks(&mut self, mine: &Self) -> bool {
+        let marks = |s: &Self| {
+            (
+                (s.backed_up, s.toured),
+                (s.sparks_gift_seen, s.sparks_present_seen),
+                (s.sparks_feedback_seen, s.sparks_shop_seen),
+                (s.sparks_season_seen, s.sparks_medal_seen),
+            )
+        };
+        let theirs = marks(self);
+        self.backed_up |= mine.backed_up;
+        self.toured |= mine.toured;
+        // Compte Sparks effacé là-bas : ses numéros repartent de zéro.
+        if !self.sparks_erased {
+            self.sparks_gift_seen = self.sparks_gift_seen.max(mine.sparks_gift_seen);
+            self.sparks_present_seen = self.sparks_present_seen.max(mine.sparks_present_seen);
+            self.sparks_feedback_seen = self.sparks_feedback_seen.max(mine.sparks_feedback_seen);
+            self.sparks_shop_seen = self.sparks_shop_seen.max(mine.sparks_shop_seen);
+            self.sparks_season_seen = self.sparks_season_seen.max(mine.sparks_season_seen);
+            self.sparks_medal_seen = self.sparks_medal_seen.max(mine.sparks_medal_seen);
+            if self.sparks_receipt.is_none() {
+                self.sparks_receipt = mine.sparks_receipt.clone();
+            }
+        }
+        marks(self) != theirs
     }
 
     /// Comment cette notification se fait entendre. Sans choix, comme avant
@@ -990,8 +1065,10 @@ impl Settings {
             .and_then(|()| std::fs::rename(&new, path))
             // Un antivirus peut tenir le fichier : on écrit alors dedans.
             .or_else(|_| std::fs::write(path, &text));
-        if let Err(e) = written {
-            tracing::warn!("enregistrement des réglages : {e}");
+        match written {
+            // La copie suit : si elle sert un jour, il n'y manquera rien.
+            Ok(()) => drop(std::fs::copy(path, path.with_extension("bak"))),
+            Err(e) => tracing::warn!("enregistrement des réglages : {e}"),
         }
     }
 
@@ -1255,6 +1332,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zogmate_registre::rules::First;
 
     #[test]
     fn the_muted_game_comes_back_at_its_volume() {
@@ -1350,7 +1428,7 @@ mod tests {
         // Enregistrer par-dessus un fichier existant marche aussi.
         s.volume = 0.5;
         s.write(&path);
-        assert_eq!(Settings::read(&path).volume, 0.5);
+        // Sans même relancer Zogmate, la copie a le dernier enregistrement.
         for broken in ["", "volume = 0.", "volume = 0.2\n[user_vol"] {
             std::fs::write(&path, broken).unwrap();
             let s = Settings::read(&path);
@@ -1462,6 +1540,64 @@ mod tests {
         // Les deux appareils partagent désormais exactement la même chose.
         assert_eq!(b.shared_toml(), shared);
         assert!(!b.apply_shared("ceci n'est pas du TOML ["));
+    }
+
+    /// Un autre appareil, resté sur une version d'avant ou réglé sans savoir,
+    /// ne me fait rien perdre.
+    #[test]
+    fn another_device_never_undoes_what_is_done() {
+        let mut mine = Settings {
+            backed_up: true,
+            toured: true,
+            sparks_gift_seen: 4,
+            sparks_season_seen: (0, 3),
+            poke_shake: !Settings::default().poke_shake,
+            ..Default::default()
+        };
+        mine.sparks_deeds
+            .push((super::super::sparks::Deed::First(First::Clip), 9));
+        let theirs = Settings {
+            nickname: "Thomas".into(),
+            sparks_gift_seen: 6,
+            ..Default::default()
+        };
+        // Sa version ne connaît pas ce réglage, et la mienne ne comprend pas l'autre.
+        let mut text: toml::Table = theirs.shared_toml().parse().unwrap();
+        text.remove("poke_shake");
+        text.insert("mode".into(), "Inconnu".into());
+        let text = toml::to_string(&text).unwrap();
+        let shake = mine.poke_shake;
+        assert_eq!(mine.sync_shared(&text), Some(true));
+        assert_eq!(mine.nickname, "Thomas");
+        assert!(mine.backed_up && mine.toured && mine.poke_shake == shake);
+        assert_eq!(
+            (mine.sparks_gift_seen, mine.sparks_season_seen),
+            (6, (0, 3))
+        );
+        assert_eq!(mine.sparks_deeds.len(), 1);
+        // L'autre l'apprend à son tour, et la discussion s'arrête là.
+        let mut theirs = theirs;
+        assert_eq!(theirs.sync_shared(&mine.shared_toml()), Some(false));
+        assert!(theirs.backed_up);
+        assert_eq!(mine.sync_shared(&theirs.shared_toml()), Some(false));
+        assert_eq!(mine.sync_shared("ceci n'est pas du TOML ["), None);
+    }
+
+    /// Une mise à jour ferme Zogmate avant la réponse du registre.
+    #[test]
+    fn a_deed_waits_for_the_next_launch() {
+        use super::super::sparks::Deed;
+        let deeds = vec![
+            (Deed::First(First::Clip), 3),
+            (Deed::Quest(zogmate_registre::rules::Quest::Poke), 20_000),
+        ];
+        let s = Settings {
+            sparks_deeds: deeds.clone(),
+            ..Default::default()
+        };
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert_eq!(Settings::parse(&text).unwrap().sparks_deeds, deeds);
+        assert!(!s.shared_toml().contains("poke = "));
     }
 
     #[test]

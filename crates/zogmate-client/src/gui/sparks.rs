@@ -8,8 +8,9 @@ use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{App, ServerView, icons, motion, profile};
 use eframe::egui::{self, RichText};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use zogmate_client::follow::Follow;
@@ -137,8 +138,9 @@ pub struct Sparks {
     beat: Option<Instant>,
     opened: Option<Instant>,
     asked: HashSet<First>,
-    /// Fait depuis le lancement, et quel jour.
-    did: HashMap<Deed, u64>,
+    /// Le dernier état reçu. Il reste quand le registre ne répond plus : ce qui a
+    /// été payé entre-temps s'annonce quand même.
+    last: Option<State>,
     /// Défis annoncés au registre, et pour quel jour.
     quests: HashSet<(Quest, u64)>,
     /// J'ai cliqué pour effacer mon compte, il reste à confirmer.
@@ -272,10 +274,44 @@ fn quest_name(quest: Quest) -> &'static str {
 }
 
 /// Quelque chose qui rapporte, et qui ne se voit qu'au moment où je le fais.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Deed {
     First(First),
     Quest(Quest),
+}
+
+/// Le registre n'a pas pu compter cette demande : elle est à refaire.
+fn again(code: &str) -> bool {
+    matches!(code, "network" | "too_many" | "unavailable")
+}
+
+/// Un gain, tel qu'il s'annonce : une quête réussie se dit comme telle.
+fn told(gain: Gain) -> String {
+    match gain {
+        Gain::First(_) | Gain::Quest(_) | Gain::Week | Gain::Days(_) => {
+            tf!("Quête réussie : {}", reason(gain))
+        }
+        _ => reason(gain).to_string(),
+    }
+}
+
+/// Les quêtes payées depuis `before` sans que `now` en parle : la réponse s'est
+/// perdue, ou un autre de mes appareils les a réussies.
+fn unannounced(before: &State, now: &State) -> Vec<(Gain, u32)> {
+    let firsts = FIRSTS
+        .into_iter()
+        .filter(|f| now.did(*f) && !before.did(*f));
+    let firsts = firsts.map(|f| (Gain::First(f), f.amount()));
+    let days = before.daily.as_ref().zip(now.daily.as_ref());
+    let days = days.filter(|(old, new)| old.day == new.day);
+    let quests = days.into_iter().flat_map(|(old, new)| {
+        let new = new.quests.iter().filter(|(_, done)| *done);
+        new.filter(|(q, _)| old.quests.contains(&(*q, false)))
+            .map(|(q, _)| (Gain::Quest(*q), rules::QUEST))
+    });
+    let known = |gain: &Gain| now.gains.iter().any(|(g, _)| g == gain);
+    firsts.chain(quests).filter(|(g, _)| !known(g)).collect()
 }
 
 /// Les objets offerts après `seen`, encore à moi. Sur un nouvel appareil, les plus
@@ -758,6 +794,17 @@ impl App {
             && shared.any(|s| !matches!(s.source, zogmate_client::screen::Source::Camera(_)))
     }
 
+    /// Le registre n'a pas encore dit ce qu'il sait de mon compte. Injoignable, on
+    /// ne l'attend pas longtemps.
+    pub(super) fn sparks_awaited(&self) -> bool {
+        let patience = Duration::from_secs(30);
+        let asked = self.sparks.opened;
+        live()
+            && !self.settings.sparks_off
+            && self.sparks.state.is_none()
+            && asked.is_none_or(|at| at.elapsed() < patience)
+    }
+
     /// Une demande faite d'un clic attend sa réponse.
     pub(super) fn sparks_busy(&self) -> bool {
         self.sparks.busy
@@ -818,6 +865,7 @@ impl App {
                 .filter(|f| !self.sparks.asked.contains(f) && self.has_done(*f))
                 .collect();
             for first in new {
+                self.sparks_did(Deed::First(first));
                 self.sparks.asked.insert(first);
                 self.ask_sparks(Action::First(first));
             }
@@ -952,13 +1000,19 @@ impl App {
             .filter(|q| !self.sparks.quests.contains(&(*q, day)) && self.quest_done(*q, day))
             .collect();
         for quest in new {
+            // Une victoire ne dure pas : sans réponse, il faudra s'en souvenir.
+            self.sparks_did(Deed::Quest(quest));
             self.sparks.quests.insert((quest, day));
             self.ask_sparks(Action::Quest(quest));
         }
     }
 
     fn quest_done(&self, quest: Quest, day: u64) -> bool {
-        if self.sparks.did.get(&Deed::Quest(quest)) == Some(&day) {
+        if self
+            .settings
+            .sparks_deeds
+            .contains(&(Deed::Quest(quest), day))
+        {
             return true;
         }
         let Some(v) = self.view.as_ref().filter(|_| self.trial.is_none()) else {
@@ -1037,13 +1091,13 @@ impl App {
                     self.sparks.history.fail();
                 } else if let Action::First(first) = action {
                     // À refaire quand le registre répondra.
-                    if code == "network" {
+                    if again(&code) {
                         self.sparks.state = None;
                         self.sparks.asked.remove(&first);
                     }
                 } else if matches!(action, Action::Feedback { .. }) {
                     self.sparks.feedback.said = Some((refusal(&code).into(), true));
-                } else if let (Action::Quest(quest), "network") = (&action, code.as_str()) {
+                } else if let (Action::Quest(quest), true) = (&action, again(&code)) {
                     self.sparks.state = None;
                     self.sparks.quests.retain(|(q, _)| q != quest);
                 } else if code == "network"
@@ -1086,12 +1140,15 @@ impl App {
             return;
         };
         let gains = answer.state.gains.iter();
-        let mut gains: Vec<_> = gains.map(|(g, n)| (*n, reason(*g).to_string())).collect();
+        let last = self.sparks.last.take();
+        let lost = last.as_ref().map(|s| unannounced(s, &answer.state));
+        let gains = gains.copied().chain(lost.into_iter().flatten());
+        let mut gains: Vec<_> = gains.map(|(g, n)| (n, told(g))).collect();
         gains.extend(self.new_gifts(&answer.state.received));
         gains.extend(self.new_rewards(answer.state.feedbacks.as_deref().unwrap_or_default()));
         if let Some(season) = &answer.state.season {
-            let before = self.sparks.state.as_ref().and_then(|s| s.season.clone());
-            gains.extend(super::season::new_weeklies(before.as_ref(), season));
+            let before = last.as_ref().and_then(|s| s.season.as_ref());
+            gains.extend(super::season::new_weeklies(before, season));
             let fresh = self.settings.sparks_receipt.is_none();
             gains.extend(self.new_tiers(season, fresh));
         }
@@ -1153,11 +1210,14 @@ impl App {
         }
         let presents = self.new_presents(&answer.state.presents, &owned);
         self.new_medal(owned.since);
+        self.new_alpha(owned.alpha);
         self.sparks.owned = Some(owned);
         let moves = std::mem::take(&mut answer.state.moves);
         let before = self.sparks.state.as_ref().map(|s| s.balance);
         let moved = before != Some(answer.state.balance);
+        self.sparks.last = Some(answer.state.clone());
         self.sparks.state = Some(answer.state);
+        self.settle_deeds();
         if action == Action::History {
             self.sparks.history.fill(moves);
         } else if moved {
@@ -1189,6 +1249,25 @@ impl App {
         }
     }
 
+    /// Le registre fait foi : ce qu'il a payé n'est plus à demander, et un compte
+    /// qu'il sait sauvegardé l'est, même si mes réglages l'ont oublié.
+    fn settle_deeds(&mut self) {
+        let Some(state) = &self.sparks.state else {
+            return;
+        };
+        let s = &mut self.settings;
+        let (before, day) = (s.sparks_deeds.len(), today());
+        s.sparks_deeds.retain(|(deed, at)| match deed {
+            Deed::First(first) => !state.did(*first),
+            Deed::Quest(_) => *at == day,
+        });
+        let found = !s.backed_up && state.did(First::Backup);
+        s.backed_up |= found;
+        if found || s.sparks_deeds.len() != before {
+            s.save();
+        }
+    }
+
     /// Mon compte n'existe plus : ne pas en rouvrir un sans moi.
     fn sparks_erased(&mut self) {
         self.refuse_sparks(true);
@@ -1198,7 +1277,9 @@ impl App {
         self.settings.sparks_feedback_seen = 0;
         self.settings.sparks_season_seen = (0, 0);
         self.settings.sparks_medal_seen = 0;
+        self.settings.sparks_alpha_seen = false;
         self.settings.sparks_shop_seen = 0;
+        self.settings.sparks_deeds.clear();
         self.settings.save();
         self.toast(tr("Ton compte Sparks est effacé."), false);
     }
@@ -1209,6 +1290,7 @@ impl App {
         self.sparks.message = None;
         self.sparks.opened = None;
         self.sparks.state = None;
+        self.sparks.last = None;
         self.sparks.follow = None;
         self.sparks.asked.clear();
         self.sparks.erasing = false;
@@ -1400,14 +1482,28 @@ impl App {
 
     /// Je viens de faire ceci : c'est peut-être une première fois, ou un défi.
     pub(super) fn sparks_did(&mut self, deed: Deed) {
-        self.sparks.did.insert(deed, today());
+        let day = today();
+        let paid = |s: &State| matches!(deed, Deed::First(first) if s.did(first));
+        let known = self
+            .settings
+            .sparks_deeds
+            .iter()
+            .any(|(d, at)| *d == deed && (*at == day || matches!(deed, Deed::First(_))));
+        if known || self.settings.sparks_off || self.sparks.state.as_ref().is_some_and(paid) {
+            return;
+        }
+        let deeds = &mut self.settings.sparks_deeds;
+        // Les défis d'hier ne se demandent plus.
+        deeds.retain(|(d, at)| *at == day || matches!(d, Deed::First(_)));
+        deeds.push((deed, day));
+        self.settings.save();
     }
 
     fn has_done(&self, first: First) -> bool {
         let s = &self.settings;
         let v = self.view.as_ref().filter(|_| self.trial.is_none());
         match first {
-            _ if self.sparks.did.contains_key(&Deed::First(first)) => true,
+            _ if s.sparks_deeds.iter().any(|(d, _)| *d == Deed::First(first)) => true,
             First::Flame => s.look_set || s.skin_set || s.shape != 0,
             First::Server => v.is_some() && !self.in_call(),
             First::Friend => !s.friends.is_empty(),
@@ -2207,6 +2303,38 @@ fn tier_name(tier: Tier) -> &'static str {
 mod tests {
     use super::*;
 
+    /// La réponse s'est perdue, ou un autre appareil l'a fait : ça se dit une fois.
+    #[test]
+    fn a_quest_is_always_announced_and_only_once() {
+        let state = |firsts: &[First], done: bool, day: u64| State {
+            firsts: firsts.to_vec(),
+            daily: Some(Daily {
+                day,
+                quests: vec![(Quest::Poke, done), (Quest::Win, false)],
+                voice: (false, 0),
+                blocks: 0,
+                share: (false, 0),
+                game: (false, 0),
+                crowd: (false, 0),
+                week: false,
+            }),
+            ..Default::default()
+        };
+        let before = state(&[First::Flame], false, 5);
+        let mut now = state(&[First::Flame, First::Backup], true, 5);
+        let backup = (Gain::First(First::Backup), 30);
+        let poke = (Gain::Quest(Quest::Poke), rules::QUEST);
+        assert_eq!(unannounced(&before, &now), [backup, poke]);
+        // Le registre le dit déjà dans sa réponse.
+        now.gains = vec![poke];
+        assert_eq!(unannounced(&before, &now), [backup]);
+        assert_eq!(unannounced(&now, &now), []);
+        // Le lendemain, les défis ont changé.
+        assert_eq!(unannounced(&before, &state(&[], true, 6)), []);
+        assert!(told(backup.0).ends_with(first_name(First::Backup)));
+        assert_ne!(told(backup.0), reason(backup.0));
+    }
+
     #[test]
     fn a_present_is_told_once_and_only_if_kept() {
         let now = 30 * rules::DAY;
@@ -2231,6 +2359,7 @@ mod tests {
             all: false,
             items: vec![(1, 2), (1, 3), (3, 1)],
             since: None,
+            alpha: false,
             wishes: vec![],
         };
         assert_eq!(unseen(&all, 0, now, &owned), [(3, 1), (1, 3)]);

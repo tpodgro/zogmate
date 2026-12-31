@@ -90,6 +90,7 @@ fn prove(s: &Session, seal: &Seal, identity: &str, all: bool) {
         all,
         items: vec![],
         since: None,
+        alpha: false,
         wishes: vec![],
     });
     s.msg(ClientMsg::SetReceipt {
