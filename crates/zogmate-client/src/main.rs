@@ -164,6 +164,8 @@ mod remote;
 mod report;
 #[path = "gui/resume.rs"]
 mod resume;
+#[path = "gui/returns.rs"]
+mod returns;
 #[path = "gui/rules.rs"]
 mod rules;
 #[path = "gui/sea.rs"]
@@ -3109,6 +3111,7 @@ impl eframe::App for App {
         self.ui_giving(ctx);
         self.ui_outfit_editor(ctx);
         self.ui_history(ctx);
+        self.ui_returns(ctx);
         self.ui_game_choice(ctx);
         self.ui_share_picker(ctx);
         self.ui_clips(ctx);

@@ -85,6 +85,16 @@ pub(crate) enum Event {
         item: Item,
         price: u32,
     },
+    /// Premier port d'objets achetés, puis un achat rendu avec son prix.
+    Worn {
+        id: String,
+        items: Vec<Item>,
+    },
+    Returned {
+        id: String,
+        items: Vec<Item>,
+        price: u32,
+    },
     Sponsored {
         id: String,
         by: String,
@@ -308,6 +318,8 @@ impl Event {
             Event::Opened { id, .. }
             | Event::Earned { id, .. }
             | Event::Bought { id, .. }
+            | Event::Worn { id, .. }
+            | Event::Returned { id, .. }
             | Event::Sponsored { id, .. }
             | Event::Together { id }
             | Event::Invited { id, .. }
@@ -469,6 +481,8 @@ impl Event {
             Event::Opened { ref id, .. }
             | Event::Earned { ref id, .. }
             | Event::Bought { ref id, .. }
+            | Event::Worn { ref id, .. }
+            | Event::Returned { ref id, .. }
             | Event::Sponsored { ref id, .. }
             | Event::Together { ref id }
             | Event::Adjusted { ref id, .. }
@@ -582,6 +596,46 @@ struct Account {
     /// Derniers mouvements du solde, dans le même ordre.
     moves: Vec<Move>,
     pass: Pass,
+    /// Achats récents, du plus ancien au plus récent, et combien j'en ai rendu dans
+    /// le dernier mois où je l'ai fait.
+    purchases: Vec<Purchase>,
+    returned: (u64, u32),
+}
+
+/// Un achat qui peut encore se rendre : un objet, ou ceux d'un pack.
+#[derive(Debug)]
+struct Purchase {
+    /// Ligne du journal : les objets d'un pack s'y trouvent ensemble.
+    line: u64,
+    at: u64,
+    /// Chaque objet, et ce qu'il a coûté.
+    items: Vec<(Item, u32)>,
+    worn: bool,
+}
+
+impl Purchase {
+    fn has(&self, item: Item) -> bool {
+        self.items.iter().any(|(i, _)| *i == item)
+    }
+
+    /// Jusqu'à quand il se rend (secondes Unix).
+    fn until(&self) -> u64 {
+        self.at
+            + if self.worn {
+                rules::RETURN_WORN
+            } else {
+                rules::RETURN_DELAY
+            }
+    }
+
+    fn view(&self) -> Returnable {
+        Returnable {
+            items: self.items.iter().map(|(i, _)| *i).collect(),
+            price: self.items.iter().map(|(_, p)| p).sum(),
+            worn: self.worn,
+            until: self.until(),
+        }
+    }
 }
 
 /// Ce que je peux perdre au jeu en un jour. Baisser cette limite vaut tout de
@@ -887,6 +941,10 @@ pub enum Refusal {
     WishesFull,
     /// La vitrine a changé : cet objet coûte plus que le prix affiché.
     PriceChanged,
+    /// Cet achat n'existe pas, ou ne se rend plus.
+    NotReturnable,
+    /// Assez d'achats rendus ce mois-ci.
+    ReturnedEnough,
     /// Assez de feedbacks pour aujourd'hui.
     FeedbackEnough,
     /// Le disque a refusé l'écriture : rien n'a été compté.
@@ -933,6 +991,26 @@ pub struct Sending {
     /// Ce registre sait aussi offrir un objet.
     #[serde(default)]
     pub gifts: bool,
+}
+
+/// Un achat que je peux rendre.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Returnable {
+    pub items: Vec<Item>,
+    /// Ce qu'il a coûté, et que je retrouve.
+    pub price: u32,
+    pub worn: bool,
+    /// Jusqu'à quand (secondes Unix), si rien ne change.
+    pub until: u64,
+}
+
+/// Mes achats à rendre.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Returns {
+    /// Encore ce mois-ci.
+    pub left: u32,
+    /// Du plus ancien au plus récent.
+    pub purchases: Vec<Returnable>,
 }
 
 /// Ma limite de jeu.
@@ -1071,6 +1149,9 @@ pub struct State {
     /// Rien : ce registre ne connaît ni la vitrine, ni les envies.
     #[serde(default)]
     pub shop: Option<Shop>,
+    /// Rien : ce registre ne reprend pas les achats.
+    #[serde(default)]
+    pub returns: Option<Returns>,
     /// Ce registre sait rendre l'historique.
     #[serde(default)]
     pub history: bool,
@@ -1088,8 +1169,9 @@ impl State {
 pub struct Ledger {
     path: PathBuf,
     journal: File,
-    /// Fin de la dernière ligne complète.
+    /// Fin de la dernière ligne complète, et combien de lignes sont comptées.
     end: u64,
+    lines: u64,
     catalogue: Catalogue,
     accounts: HashMap<String, Account>,
     by_code: HashMap<String, String>,
@@ -1144,6 +1226,7 @@ impl Ledger {
             path: path.to_path_buf(),
             journal,
             end: end as u64,
+            lines: 0,
             catalogue,
             accounts: HashMap::new(),
             by_code: HashMap::new(),
@@ -1164,6 +1247,7 @@ impl Ledger {
             }
             let entry: Entry = serde_json::from_slice(line)
                 .with_context(|| format!("journal illisible, ligne {}", n + 1))?;
+            ledger.lines += 1;
             for event in &entry.events {
                 ledger.apply(entry.at, event);
             }
@@ -1229,6 +1313,7 @@ impl Ledger {
             return Err(Refusal::Unavailable);
         }
         self.end += line.len() as u64;
+        self.lines += 1;
         for event in &entry.events {
             self.apply(at, event);
         }
@@ -1295,7 +1380,39 @@ impl Ledger {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.shift(at, -i64::from(*price), What::Bought(*item));
                 account.items.insert(*item);
+                let purchases = &mut account.purchases;
+                purchases.retain(|p| at < p.at + rules::RETURN_DELAY);
+                match purchases.last_mut().filter(|p| p.line == self.lines) {
+                    Some(pack) => pack.items.push((*item, *price)),
+                    None => purchases.push(Purchase {
+                        line: self.lines,
+                        at,
+                        items: vec![(*item, *price)],
+                        worn: false,
+                    }),
+                }
                 self.totals.entry(day).or_default().spent += u64::from(*price);
+            }
+            Event::Worn { id, items } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                for purchase in &mut account.purchases {
+                    purchase.worn |= items.iter().any(|i| purchase.has(*i));
+                }
+            }
+            Event::Returned { id, items, price } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.shift(at, i64::from(*price), What::Returned(items.clone()));
+                account.items.retain(|i| !items.contains(i));
+                // Rendu, il ne me fait plus envie.
+                account.wishes.retain(|i| !items.contains(i));
+                count(&mut account.returned, rules::month_of(day), 1);
+                let of = |p: &Purchase| items.iter().any(|i| p.has(*i));
+                if let Some(n) = account.purchases.iter().position(of) {
+                    // Ces Sparks n'ont finalement pas été dépensés ce jour-là.
+                    let bought = account.purchases.remove(n).at / DAY;
+                    let spent = &mut self.totals.entry(bought).or_default().spent;
+                    *spent = spent.saturating_sub(u64::from(*price));
+                }
             }
             Event::Sponsored { id, by } => {
                 self.accounts.entry(id.clone()).or_default().sponsor = Some(by.clone());
@@ -1423,6 +1540,11 @@ impl Ledger {
             Event::Taken { id, item } => {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.items.remove(item);
+                // Ce que l'administrateur a repris ne se rend plus.
+                for purchase in &mut account.purchases {
+                    purchase.items.retain(|(i, _)| i != item);
+                }
+                account.purchases.retain(|p| !p.items.is_empty());
             }
             Event::TierCleared { id } => {
                 self.accounts.entry(id.clone()).or_default().tier = None;
@@ -1665,6 +1787,8 @@ impl Ledger {
             }
             Action::Wish { item, on } => self.wish(id, item, on)?,
             Action::Pack(n) => self.buy_pack(id, n)?,
+            Action::Worn(items) => self.wear(id, items, now),
+            Action::Return(item) => self.give_back(id, item, now)?,
             Action::Redeem(code) => self.redeem(id, &code, now)?,
             Action::Send { to, amount } => self.send(id, to, amount, now)?,
             Action::Gift { to, item } => self.gift(id, to, item, now)?,
@@ -1782,6 +1906,13 @@ impl Ledger {
             pictures: true,
             season: self.season(id, now),
             shop: Some(self.shop(now)),
+            returns: Some(Returns {
+                left: self.returns_left(account, now),
+                purchases: (account.purchases.iter())
+                    .filter(|p| now < p.until())
+                    .map(Purchase::view)
+                    .collect(),
+            }),
             history: true,
             moves: if history {
                 account.moves.clone()
@@ -2410,6 +2541,41 @@ impl Ledger {
             }
         };
         Ok(missing.into_iter().map(share).collect())
+    }
+
+    /// Ce que je porte pour la première fois, parmi mes achats encore à rendre.
+    fn wear(&self, id: &str, mut items: Vec<Item>, now: u64) -> Vec<Event> {
+        let purchases = &self.accounts[id].purchases;
+        let fresh = |i: &Item| {
+            let mut unworn = purchases.iter().filter(|p| !p.worn && now < p.until());
+            unworn.any(|p| p.has(*i))
+        };
+        items.retain(fresh);
+        items.sort_unstable();
+        items.dedup();
+        if items.is_empty() {
+            return vec![];
+        }
+        let id = id.to_string();
+        vec![Event::Worn { id, items }]
+    }
+
+    fn returns_left(&self, account: &Account, now: u64) -> u32 {
+        let month = rules::month_of(now / DAY);
+        left(rules::RETURNS_MONTHLY, account.returned, month)
+    }
+
+    /// Rend un achat au prix payé. Un cadeau n'en est pas un : il est chez l'autre.
+    fn give_back(&self, id: &str, item: Item, now: u64) -> Result<Vec<Event>, Refusal> {
+        let account = &self.accounts[id];
+        let found = account.purchases.iter().find(|p| p.has(item));
+        let found = found.filter(|p| now < p.until());
+        let Returnable { items, price, .. } = found.ok_or(Refusal::NotReturnable)?.view();
+        if self.returns_left(account, now) == 0 {
+            return Err(Refusal::ReturnedEnough);
+        }
+        let id = id.to_string();
+        Ok(vec![Event::Returned { id, items, price }])
     }
 
     /// À qui j'offre un objet. Offrir attend comme un don, contre les comptes

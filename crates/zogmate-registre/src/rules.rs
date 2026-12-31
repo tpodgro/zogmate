@@ -424,6 +424,13 @@ pub const SHOP_DISCOUNT: u32 = 30;
 /// Ce que la vitrine prend chaque jour dans chaque rayon : peu commun, rare,
 /// épique, puis légendaire et mythique ensemble.
 const SHOP: [usize; 4] = [2, 2, 1, 1];
+/// Un achat jamais porté se rend pendant quatorze jours. Porté, il ne se rend que
+/// dans l'heure qui suit l'achat : sinon, la boutique prêterait ses objets.
+pub const RETURN_DELAY: u64 = 14 * DAY;
+pub const RETURN_WORN: u64 = 3_600;
+/// Achats rendus au plus par mois. Un pack compte pour un.
+pub const RETURNS_MONTHLY: u32 = 3;
+
 /// Objets qu'une liste d'envies peut contenir.
 pub const WISHES: usize = 6;
 

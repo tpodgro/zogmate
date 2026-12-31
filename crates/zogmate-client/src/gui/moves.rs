@@ -39,7 +39,7 @@ impl History {
     }
 }
 
-fn names(items: &[Item]) -> String {
+pub(super) fn names(items: &[Item]) -> String {
     let names: Vec<_> = items.iter().map(|i| present_name(*i)).collect();
     capitalize(&names.join(", "))
 }
@@ -59,6 +59,7 @@ impl App {
             What::Sent(to) => (tf!("Envoyé à {}", self.name_of(to)), String::new()),
             What::Offered { to, items } => (tf!("Cadeau pour {}", self.name_of(to)), names(items)),
             What::Bought(item) => (names(&[*item]), tr("Achat").to_string()),
+            What::Returned(items) => (names(items), tr("Remboursement").to_string()),
             What::Bet => plain(tr("Mise dans une partie")),
             What::Won => plain(tr("Partie gagnée")),
             What::Refunded => plain(tr("Mise rendue")),

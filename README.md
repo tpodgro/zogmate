@@ -405,6 +405,9 @@ complémentaires* puis *Exécuter quand même*.
   les personnes de ton serveur la voient sur ton profil et peuvent te l'offrir.
   L'**historique**, en haut de Réglages, Sparks, montre ce que tu as gagné, reçu, envoyé,
   dépensé et misé, jour par jour : les 200 derniers mouvements de chaque sorte.
+  Un achat se **rembourse** au même endroit, au prix payé : pendant quatorze jours si tu ne
+  l'as jamais porté, pendant une heure après l'achat sinon, et trois fois par mois au plus.
+  Un pack se rend en entier, un cadeau ne se rend pas.
   On peut aussi miser des Sparks au poker : celui
   qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq

@@ -64,6 +64,11 @@ pub enum Action {
     Buy(Item),
     /// Pack de tenue, par son numéro : tous ses objets que je n'ai pas encore.
     Pack(u8),
+    /// Je porte ces objets : achetés, ils ne se rendent plus que dans l'heure.
+    Worn(Vec<Item>),
+    /// Rend l'achat où se trouve cet objet, et reprend ce qu'il a coûté. Un pack se
+    /// rend en entier.
+    Return(Item),
     /// Code cadeau.
     Redeem(String),
     /// Donne mes Sparks à quelqu'un, désigné par son identité.
