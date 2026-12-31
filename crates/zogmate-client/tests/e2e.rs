@@ -6757,9 +6757,9 @@ fn players_throw_things_at_each_other() {
     assert_eq!(thrown(&zoe), (1, 0, "🍅".to_string()));
 }
 
-/// Au poker, qui a perdu ne lance plus rien ; le gagnant, si.
+/// Au poker, qui a perdu ne lance plus rien, et on ne lui lance plus rien.
 #[test]
-fn a_beaten_player_throws_nothing() {
+fn a_beaten_player_is_left_alone() {
     let srv = server("battu", |_| {});
     let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
     play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
@@ -6793,18 +6793,9 @@ fn a_beaten_player_throws_nothing() {
         players[from].s.msg(ClientMsg::Throw { seat, item });
     };
     throw(loser);
-    wait(&players[loser].s, "refus", |ev| match ev {
-        Event::Server(ServerMsg::Error { message }) => {
-            message.contains("tu as perdu").then_some(())
-        }
-        _ => None,
-    });
+    assert!(refusal(players[loser]).contains("tu as perdu"));
     throw(1 - loser);
-    let from = wait(&players[loser].s, "objet", |ev| match ev {
-        Event::Server(ServerMsg::Thrown { from, .. }) => Some(from),
-        _ => None,
-    });
-    assert_eq!(usize::from(from), 1 - loser);
+    assert!(refusal(players[1 - loser]).contains("ce joueur a perdu"));
 }
 
 /// La table de poker, avec ce qu'elle a en plus des autres jeux.
