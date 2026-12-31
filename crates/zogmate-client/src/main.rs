@@ -247,6 +247,7 @@ use tour::Spot;
 use tree::DragChannel;
 use zogmate_client::audio::{self, AudioOptions, Blocks, Controls, TransmitMode};
 use zogmate_client::net;
+use zogmate_client::saver;
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session};
 use zogmate_client::sounds::Sound;
 use zogmate_client::update;
@@ -998,7 +999,9 @@ impl App {
             o.input_options.max_click_dist = 10.0;
         });
         let settings = Settings::load();
-        settings.saver.apply();
+        saver::choose(settings.saver, settings.saver_game);
+        let waker = ctx.clone();
+        saver::watch(move || waker.request_repaint());
         i18n::set(&settings.language);
         theme::apply(ctx, &settings.theme);
         let mut settings = settings;

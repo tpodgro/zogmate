@@ -222,7 +222,7 @@ impl App {
             self.controls.sample(sound);
         }
         if changed.any {
-            self.settings.saver.apply();
+            zogmate_client::saver::choose(self.settings.saver, self.settings.saver_game);
             self.controls.set_sfx_volume(if self.settings.sounds {
                 self.settings.sound_volume
             } else {
@@ -337,6 +337,18 @@ impl App {
                 "Par-dessus une application en plein écran"
                 | "Quand une application est en plein écran",
             ) if !cfg!(windows) => return None,
+            (
+                _,
+                "Économiser en plein écran"
+                | "Réseau en jeu"
+                | "Processeur en jeu"
+                | "Mémoire en jeu",
+            ) if !cfg!(windows) => {
+                return None;
+            }
+            (_, "Réseau en jeu" | "Processeur en jeu" | "Mémoire en jeu") => {
+                there(s.saver_game.on, "Économiser en plein écran")
+            }
             (_, "Par-dessus une application en plein écran") if s.alerts => {
                 there(s.alerts_outside, "Hors de Zogmate, sur le bureau")
             }
@@ -1031,12 +1043,65 @@ impl App {
                 tr("Décor du lobby et images du tchat moins détaillés, flammes sans 3D"),
             );
         });
+        if cfg!(windows) {
+            self.saver_game(ui, changed);
+        }
         form::note(
             ui,
             tr(
                 "Tes autres réglages ne changent pas : ils reviennent dès que tu coupes l'économie. Un partage d'écran déjà lancé garde sa qualité.",
             ),
         );
+    }
+
+    /// Les mêmes économies, seulement pendant un jeu.
+    fn saver_game(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+        let always = self.settings.saver;
+        let s = &mut self.settings.saver_game;
+        let hint = |already: bool, hint| {
+            if already {
+                tr("Déjà économisé en permanence")
+            } else {
+                hint
+            }
+        };
+        form::group(ui, tr("Pendant un jeu"), |ui| {
+            changed.any |= form::toggle(
+                ui,
+                &mut s.on,
+                tr("Économiser en plein écran"),
+                tr(
+                    "Quand un jeu ou une autre application prend tout l'écran. Tout revient quelques secondes après sa fermeture",
+                ),
+            );
+            if !s.on {
+                return;
+            }
+            changed.any |= form::toggle(
+                ui,
+                &mut s.network,
+                tr("Réseau en jeu"),
+                hint(
+                    always.network,
+                    tr("Voix, partages, fichiers, images et mises à jour"),
+                ),
+            );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.cpu,
+                tr("Processeur en jeu"),
+                hint(always.cpu, tr("Animations et flammes en 3D")),
+            );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.memory,
+                tr("Mémoire en jeu"),
+                hint(
+                    always.memory,
+                    tr("Décor du lobby, images du tchat et flammes en 3D"),
+                ),
+            );
+        });
     }
 
     fn developer_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
