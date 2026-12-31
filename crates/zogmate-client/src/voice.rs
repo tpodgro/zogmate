@@ -195,9 +195,14 @@ impl Leak {
         }
     }
 
+    /// Les haut-parleurs se taisent depuis assez longtemps.
+    fn quiet(&self) -> bool {
+        self.silent >= Self::STILL
+    }
+
     /// Faut-il retirer l'écho ? Oui tant qu'on ne sait pas.
     fn present(&self) -> bool {
-        self.clear < self.needed && self.silent < Self::STILL
+        self.clear < self.needed && !self.quiet()
     }
 
     fn compare(&mut self) {
@@ -248,11 +253,20 @@ struct Echo {
     /// l'un à l'autre au milieu d'un mot ne s'entend pas.
     dry: VecDeque<f32>,
     far: <HeapRb<f32> as Split>::Cons,
+    /// Rien ne joue : `line` se repose, et ce que le micro vient de capter attend ici, pour
+    /// qu'elle reprenne comme si elle ne s'était jamais arrêtée.
+    resting: bool,
+    recent: VecDeque<f32>,
+    /// Sans repos, pour comparer.
+    #[cfg(test)]
+    restless: bool,
 }
 
 impl Echo {
     /// Retard de `line`, en échantillons (19 ms).
     const DELAY: usize = 910;
+    /// Ce qu'elle réécoute avant de reprendre : 200 ms, bien plus que son retard.
+    const RECENT: usize = TEN_MS * 20;
 
     fn new(treatment: &Treatment) -> Option<Self> {
         let format = AudioFormat::ten_ms(SAMPLE_RATE, 1);
@@ -269,6 +283,10 @@ impl Echo {
             part: 0.0,
             dry: VecDeque::from(vec![0.0; Self::DELAY]),
             far: treatment.tap()?,
+            resting: false,
+            recent: VecDeque::new(),
+            #[cfg(test)]
+            restless: false,
         })
     }
 
@@ -280,6 +298,10 @@ impl Echo {
         while self.far.occupied_len() >= TEN_MS {
             self.far.pop_slice(&mut far);
             self.leak.played(&far);
+            if self.resting && self.leak.quiet() {
+                continue;
+            }
+            self.wake();
             let _ = self.line.handle_render_frame(&far);
         }
         self.leak.captured(frame);
@@ -287,7 +309,14 @@ impl Echo {
         for part in frame.as_chunks_mut::<TEN_MS>().0 {
             let mut clean = [0f32; TEN_MS];
             // Calculé même au casque : il est prêt si les haut-parleurs reviennent.
-            let done = matches!(self.line.process_capture_frame(part, &mut clean), Ok(true));
+            let done = if self.resting {
+                self.recent.extend(part.iter());
+                let old = self.recent.len().saturating_sub(Self::RECENT);
+                self.recent.drain(..old);
+                false
+            } else {
+                matches!(self.line.process_capture_frame(part, &mut clean), Ok(true))
+            };
             let goal = if done { goal } else { 0.0 };
             let from = std::mem::replace(&mut self.part, goal);
             self.dry.extend(part.iter());
@@ -296,6 +325,28 @@ impl Echo {
                 let now = from + (goal - from) * i as f32 / TEN_MS as f32;
                 *out = dry + (clean - dry) * now;
             }
+        }
+        // Plus rien ne joue, et cette trame est déjà sortie sans elle. Pas avant la fin : elle
+        // doit avoir reçu autant du micro que des haut-parleurs.
+        self.resting |= self.leak.quiet() && self.part == 0.0;
+        #[cfg(test)]
+        if self.restless {
+            self.resting = false;
+        }
+    }
+}
+
+impl Echo {
+    /// Le son revient : elle réécoute les derniers instants, sans rien qui jouait.
+    fn wake(&mut self) {
+        if !std::mem::take(&mut self.resting) {
+            return;
+        }
+        let recent = std::mem::take(&mut self.recent);
+        let (recent, _) = recent.as_slices();
+        for part in recent.as_chunks::<TEN_MS>().0 {
+            let _ = self.line.handle_render_frame(&[0.0; TEN_MS]);
+            let _ = self.line.process_capture_frame(part, &mut [0.0; TEN_MS]);
         }
     }
 }
@@ -727,6 +778,70 @@ mod tests {
         for (i, s) in out[TEN_MS..].iter().enumerate() {
             assert!((s - speech(i)).abs() < 1e-6);
         }
+    }
+
+    /// Une pause des haut-parleurs repose l'annulation d'écho : à la reprise, elle
+    /// l'enlève aussi bien, et aussi vite, que si elle n'avait jamais cessé.
+    #[test]
+    fn a_rest_does_not_let_the_echo_through() {
+        let run = |restless: bool| {
+            let set = quiet_set();
+            let mut echo = Echo::new(&set).unwrap();
+            echo.restless = restless;
+            let mut seed = 1u32;
+            let mut noise = || {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                seed as f32 / u32::MAX as f32 - 0.5
+            };
+            let mut low = 0f32;
+            let mut far = Vec::new();
+            let (mut out, mut heard, mut rested) = (Vec::new(), Vec::new(), 0);
+            for n in 0..1100 {
+                let at = n * FRAME_SAMPLES;
+                // 6 s de son, 6 s de silence où je parle, puis du son.
+                let plays = n % 600 < 300 || n >= 900;
+                let played: [f32; FRAME_SAMPLES] = std::array::from_fn(|i| {
+                    low += (noise() - low) * 0.2;
+                    let burst = if ((at + i) / 12_000).is_multiple_of(3) {
+                        0.05
+                    } else {
+                        0.5
+                    };
+                    if plays { low * burst } else { 0.0 }
+                });
+                far.extend_from_slice(&played);
+                set.heard(&played);
+                let mut f: [f32; FRAME_SAMPLES] = std::array::from_fn(|i| {
+                    let echo = (at + i).checked_sub(4_000).map_or(0.0, |i| far[i] * 0.3);
+                    let me = if plays { 0.0 } else { speech(at + i) };
+                    echo + me + noise() * 0.0005
+                });
+                heard.extend_from_slice(&f);
+                echo.process(&mut f);
+                rested += u32::from(echo.resting);
+                out.extend_from_slice(&f);
+            }
+            (out, heard, rested)
+        };
+        let ((always, heard, none), (rest, _, rested)) = (run(true), run(false));
+        assert_eq!(none, 0);
+        assert!(rested > 200, "{rested}");
+        // Pendant la pause, ma voix sort à l'identique.
+        assert_eq!(always[400 * 960..600 * 960], rest[400 * 960..600 * 960]);
+        // À la reprise, par demi-seconde.
+        for from in [600usize, 625, 650, 700, 800] {
+            let part = |x: &[f32]| rms_db(&x[from * 960..(from + 25) * 960]);
+            let (a, b, raw) = (part(&always), part(&rest), part(&heard));
+            eprintln!("{from} : micro {raw:.1}, sans repos {a:.1}, avec {b:.1} dB");
+            assert!(b < a + 1.0, "{from} : {b:.1} dB au lieu de {a:.1}");
+        }
+        let jump = |x: &[f32]| {
+            x.windows(2)
+                .map(|w| (w[1] - w[0]).abs())
+                .fold(0.0, f32::max)
+        };
+        let around = 598 * 960..606 * 960;
+        assert!(jump(&rest[around.clone()]) < jump(&always[around]) * 1.2 + 0.002);
     }
 
     #[test]
