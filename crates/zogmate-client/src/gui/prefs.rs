@@ -337,6 +337,7 @@ impl App {
                 "Par-dessus une application en plein écran"
                 | "Quand une application est en plein écran",
             ) if !cfg!(windows) => return None,
+            (LOOK, "Fermeture directe") if !cfg!(windows) => return None,
             (_, "Par-dessus une application en plein écran") if s.alerts => {
                 there(s.alerts_outside, "Hors de Zogmate, sur le bureau")
             }
@@ -520,6 +521,17 @@ impl App {
             if form::pick(ui, tr("Langue"), "", &mut s.language, &langs) {
                 i18n::set(&s.language);
                 changed.any = true;
+            }
+            // Ailleurs, il n'y a pas d'icône où se ranger : la croix ferme toujours.
+            if cfg!(windows) {
+                changed.any |= form::toggle(
+                    ui,
+                    &mut s.close_quits,
+                    tr("Fermeture directe"),
+                    tr(
+                        "La croix ferme complètement Zogmate. Sinon, il reste ouvert près de l'horloge",
+                    ),
+                );
             }
             changed.any |= form::toggle(
                 ui,

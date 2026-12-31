@@ -115,6 +115,7 @@ pub const SPOTS: &[Spot] = &[
     at(CONTACTS, "Personnes bloquées", "débloquer blocage ignorer unblock ignore"),
     at(LOOK, "Thème", "sombre clair couleurs mode nuit dark light colors"),
     at(LOOK, "Langue", "français anglais english french"),
+    at(LOOK, "Fermeture directe", "croix fermer quitter réduire minimiser horloge fenêtre close quit minimize tray window"),
     at(LOOK, "Masquer la scène du lobby", "cacher hide"),
     at(LOOK, "Lieu du lobby", "décor scène fond background scenery"),
     at(LOOK, "Jour et nuit", "lumière heure lobby light"),
