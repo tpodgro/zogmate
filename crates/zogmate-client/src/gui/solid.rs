@@ -23,9 +23,25 @@ void main() {
 
 struct Program {
     program: glow::Program,
+    /// Où vont ses réglages : le pilote les cherche par leur nom, une fois pour toutes.
+    inputs: Vec<(&'static str, glow::UniformLocation)>,
     vertices: glow::VertexArray,
     _corners: glow::Buffer,
 }
+
+impl Program {
+    /// Rien si le programme ne se sert pas de ce réglage.
+    fn at(&self, name: &str) -> Option<&glow::UniformLocation> {
+        (self.inputs.iter().find(|(n, _)| *n == name)).map(|(_, at)| at)
+    }
+}
+
+/// Tous les réglages de `flamme.glsl`, de `feu.glsl` et de `VERTEX`.
+const INPUTS: [&str; 19] = [
+    "u_place", "u_axes", "u_box", "u_tip", "u_bend", "u_root", "u_count", "u_body", "u_color",
+    "u_sky", "u_fire", "u_power", "u_ends", "u_foot", "u_cut", "u_floor", "u_pixel", "u_time",
+    "u_force",
+];
 
 struct Programs {
     flame: Program,
@@ -74,12 +90,11 @@ impl Solids {
             let p = &programs.fire;
             unsafe {
                 gl.use_program(Some(p.program));
-                let at = |name: &str| gl.get_uniform_location(p.program, name);
-                gl.uniform_2_f32(at("u_place").as_ref(), 0.0, -1.0);
-                gl.uniform_4_f32(at("u_axes").as_ref(), 1.0, 0.0, 0.0, 2.0);
-                gl.uniform_4_f32(at("u_box").as_ref(), -1.0, 0.0, 1.0, 1.0);
-                gl.uniform_1_f32(at("u_time").as_ref(), time);
-                gl.uniform_1_f32(at("u_force").as_ref(), force);
+                gl.uniform_2_f32(p.at("u_place"), 0.0, -1.0);
+                gl.uniform_4_f32(p.at("u_axes"), 1.0, 0.0, 0.0, 2.0);
+                gl.uniform_4_f32(p.at("u_box"), -1.0, 0.0, 1.0, 1.0);
+                gl.uniform_1_f32(p.at("u_time"), time);
+                gl.uniform_1_f32(p.at("u_force"), force);
                 square(gl, p);
             }
         })
@@ -162,6 +177,9 @@ unsafe fn prepare(gl: &glow::Context, source: &str, main: &str) -> Result<Progra
         if !gl.get_program_link_status(program) {
             return Err(gl.get_program_info_log(program));
         }
+        let inputs = (INPUTS.into_iter())
+            .filter_map(|name| Some((name, gl.get_uniform_location(program, name)?)))
+            .collect();
         let vertices = gl.create_vertex_array()?;
         gl.bind_vertex_array(Some(vertices));
         let corners = gl.create_buffer()?;
@@ -176,6 +194,7 @@ unsafe fn prepare(gl: &glow::Context, source: &str, main: &str) -> Result<Progra
         gl.bind_vertex_array(None);
         Ok(Program {
             program,
+            inputs,
             vertices,
             _corners: corners,
         })
@@ -203,20 +222,19 @@ unsafe fn draw(
     let color = [v.color.r(), v.color.g(), v.color.b()].map(|c| f32::from(c) / 255.0);
     unsafe {
         gl.use_program(Some(p.program));
-        let at = |name: &str| gl.get_uniform_location(p.program, name);
         let four = |name: &str, [a, b, c, d]: [f32; 4]| {
-            gl.uniform_4_f32(at(name).as_ref(), a, b, c, d);
+            gl.uniform_4_f32(p.at(name), a, b, c, d);
         };
         let three = |name: &str, [a, b, c]: [f32; 3]| {
-            gl.uniform_3_f32(at(name).as_ref(), a, b, c);
+            gl.uniform_3_f32(p.at(name), a, b, c);
         };
-        gl.uniform_2_f32(at("u_place").as_ref(), place.x, place.y);
+        gl.uniform_2_f32(p.at("u_place"), place.x, place.y);
         four("u_axes", [across.x, across.y, up.x, up.y]);
         four("u_box", v.around);
-        gl.uniform_4_f32_slice(at("u_tip").as_ref(), v.tips.as_flattened());
-        gl.uniform_4_f32_slice(at("u_bend").as_ref(), v.bends.as_flattened());
-        gl.uniform_4_f32_slice(at("u_root").as_ref(), v.roots.as_flattened());
-        gl.uniform_1_i32(at("u_count").as_ref(), v.count as i32);
+        gl.uniform_4_f32_slice(p.at("u_tip"), v.tips.as_flattened());
+        gl.uniform_4_f32_slice(p.at("u_bend"), v.bends.as_flattened());
+        gl.uniform_4_f32_slice(p.at("u_root"), v.roots.as_flattened());
+        gl.uniform_1_i32(p.at("u_count"), v.count as i32);
         four("u_body", [v.body[0], v.body[1], v.body[2], 0.0]);
         three("u_color", color);
         three("u_sky", light.sky);
@@ -225,9 +243,9 @@ unsafe fn draw(
         four("u_ends", v.ends[0]);
         four("u_foot", v.ends[1]);
         three("u_cut", v.cut);
-        gl.uniform_1_f32(at("u_floor").as_ref(), v.floor);
+        gl.uniform_1_f32(p.at("u_floor"), v.floor);
         let pixel = 1.0 / (v.unit * info.pixels_per_point);
-        gl.uniform_1_f32(at("u_pixel").as_ref(), pixel);
+        gl.uniform_1_f32(p.at("u_pixel"), pixel);
         square(gl, p);
     }
 }
