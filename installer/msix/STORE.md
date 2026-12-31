@@ -164,11 +164,10 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> POKER: fairer when Sparks are at stake, and bets set 1 by 1.
-> ICON: it lights up with your voice when the window is minimized.
-> GAMING: Zogmate can save resources only while an app is in full screen.
-> CLOSE: the cross can really close Zogmate, if you choose so in Settings.
-> VOLUMES: smoother sliders.
+> LIGHTER: 3D flames and the campfire ask less of your graphics card, with the same picture.
+> VOICE: mixing uses less processor time, with the same quality.
+> SHARING: faster colour conversion for screen sharing.
+> HIDDEN WINDOW: Zogmate slows down when other windows cover it.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -237,11 +236,10 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> POKER : plus juste quand des Sparks sont en jeu, et une mise qui se règle de 1 en 1.
-> ICÔNE : elle s'allume avec ta voix quand la fenêtre est réduite.
-> EN JEU : Zogmate peut économiser seulement quand une application est en plein écran.
-> CROIX : elle peut fermer Zogmate pour de bon, si tu le choisis dans les Réglages.
-> VOLUMES : des curseurs plus doux.
+> PLUS LÉGER : les flammes 3D et le feu de camp demandent moins à ta carte graphique, avec la même image.
+> VOIX : le mixage utilise moins le processeur, avec la même qualité.
+> PARTAGE : des couleurs converties plus vite pendant un partage d'écran.
+> FENÊTRE CACHÉE : Zogmate ralentit quand d'autres fenêtres le cachent.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**
