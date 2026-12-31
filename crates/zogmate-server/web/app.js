@@ -1230,6 +1230,7 @@ function onControl(m) {
     case 'Recess': onRecess(v); break;
     case 'Room': G.room = v; break;
     case 'Winners': G.winners = v; break;
+    case 'Wager': G.bet = v; break;
     case 'Stands': onStands(v); break;
     case 'Bans': S.bans = v; deskNews('bans'); break;
     case 'ChannelBans': S.channelBans.set(v.channel, v.bans); if (!desk || !desk.banning) deskNews('access'); break;

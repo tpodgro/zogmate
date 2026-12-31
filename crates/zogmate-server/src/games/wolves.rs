@@ -786,6 +786,11 @@ impl Wolves {
         }
     }
 
+    /// Ceux qui ont gagné, morts compris.
+    pub fn winners(&self) -> Vec<usize> {
+        (0..self.souls.len()).filter(|i| self.wins(*i)).collect()
+    }
+
     fn wins(&self, i: usize) -> bool {
         let torn = self.torn().is_some_and(|(a, b)| i == a || i == b);
         !self.souls[i].left

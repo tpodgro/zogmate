@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use zogmate_client::sounds::{Notice, Sound};
 use zogmate_client::styles;
 use zogmate_proto::games::{
-    self, Act, Brief, DrawPhase, DrawSetup, Felt, House, Kind, MAX_STAKE, MAX_WORDS, Move,
-    PokerSetup, Rebuy, Said, Seat, Setup, Stage, Status, Table,
+    self, Act, Brief, DrawPhase, DrawSetup, Felt, House, Kind, MAX_STAKE, MAX_WAGER, MAX_WORDS,
+    Move, PokerSetup, Rebuy, Said, Seat, Setup, Stage, Status, Table,
 };
 use zogmate_proto::refuge::{Place, RefugePhase, RefugeSetup, Voices};
 use zogmate_proto::wolves::WolfPhase;
@@ -49,6 +49,11 @@ const BEAT: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_secs(8);
 /// Le gagnant insiste jusqu'à ce que le pot soit réglé.
 const CLAIM: Duration = Duration::from_secs(20);
+/// La table disparue, on laisse au serveur le temps de dire où je suis, avant de la
+/// croire fermée.
+const VANISHED: Duration = Duration::from_secs(3);
+/// Et s'il a perdu ma connexion : il ne garde plus ma place après ce temps.
+const FORSAKEN: Duration = Duration::from_secs(200);
 
 /// Ma mise dans une partie, tant que le registre ne l'a pas réglée.
 struct Wager {
@@ -58,8 +63,94 @@ struct Wager {
     said: Option<(Action, Instant)>,
     /// La partie a commencé avec ma mise.
     started: bool,
-    /// J'ai gagné : ce que je réclame au registre, même si la table a changé depuis.
+    /// La partie est finie : ce que je réclame au registre, ou qui a gagné, même si la
+    /// table a changé depuis.
     won: Option<Action>,
+    /// Hors poker, les gagnants se partagent tout, et chacun dit qui ils sont.
+    even: bool,
+    /// Le canal de la partie.
+    channel: ChannelId,
+    /// Depuis quand je ne vois plus la table.
+    gone: Option<Instant>,
+    /// Ma connexion l'a perdue : je ne sais pas comment la partie a fini.
+    lost: bool,
+}
+
+impl Wager {
+    fn new(t: &Table) -> Self {
+        Self {
+            table: t.id.clone(),
+            pot: 0,
+            said: None,
+            started: false,
+            won: None,
+            even: !kind_of_poker(t),
+            channel: t.channel,
+            gone: None,
+            lost: false,
+        }
+    }
+
+    /// Ce que je dis au registre d'une partie hors poker, et tous les combien. `here` :
+    /// le canal où je suis. Rien : on attend.
+    fn even_news(
+        &mut self,
+        table: Option<&Table>,
+        bet: &games::Wager,
+        here: ChannelId,
+    ) -> Option<(Action, Duration)> {
+        let id = self.table.clone();
+        let quit = Action::Concede { table: id.clone() };
+        if let Some(t) = table {
+            (self.gone, self.lost) = (None, false);
+            if t.me.is_none() {
+                return Some((quit, BEAT));
+            }
+            let running = t.stage != Stage::Waiting && !finished(t);
+            self.started |= running;
+            if finished(t) {
+                self.hear_winners(bet);
+                return self.won.clone().map(|won| (won, CLAIM));
+            }
+            let paid = t.seats.iter().filter(|s| s.paid).count() as u8;
+            let players = if running { paid } else { 0 };
+            return Some((Action::Playing { table: id, players }, BEAT));
+        }
+        if !self.started {
+            return Some((Action::Unstake { table: id }, BEAT));
+        }
+        let gone = self.gone.get_or_insert_with(Instant::now).elapsed();
+        if self.lost {
+            // La partie continue sans moi, ou les autres diront comment elle a fini.
+            return (gone >= FORSAKEN).then_some((quit, BEAT));
+        }
+        if gone < VANISHED {
+            return None;
+        }
+        if here != self.channel {
+            return Some((quit, BEAT));
+        }
+        // Fermée avant la fin : personne n'a gagné.
+        let nobody = Action::Ranking {
+            table: id,
+            order: vec![],
+        };
+        self.won = Some(nobody.clone());
+        Some((nobody, CLAIM))
+    }
+
+    /// Les gagnants que dit le serveur, retenus dès qu'ils sont connus.
+    fn hear_winners(&mut self, bet: &games::Wager) {
+        if let Some(winners) = bet.winners.as_ref().filter(|_| self.even && self.started) {
+            let ranking = || Action::Ranking {
+                table: self.table.clone(),
+                order: winners.clone(),
+            };
+            if self.won.is_none() {
+                self.won = Some(ranking());
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -99,6 +190,10 @@ pub struct Play {
     /// Places payées de ce tournoi (protocole 50). Zéro : le serveur n'en dit rien, et
     /// le gagnant emporte tout.
     pub(super) winners: u8,
+    /// La mise de ce jeu hors poker, et ses gagnants (protocole 52).
+    bet: games::Wager,
+    /// Le serveur connaît ces mises.
+    knows_bets: bool,
     /// Le serveur sait partager le pot.
     knows_winners: bool,
     /// Le serveur connaît les salles : on peut en choisir une.
@@ -182,9 +277,16 @@ impl Play {
         self.settled = self.wager.take().map(|w| w.table);
     }
 
+    /// Ma mise, à suivre sans plus voir la table.
+    fn lose_sight(&mut self) -> Option<Wager> {
+        let mut wager = self.wager.take()?;
+        (wager.lost, wager.gone) = (true, None);
+        Some(wager)
+    }
+
     /// La connexion s'arrête : la table disparaît, ma mise reste suivie.
     pub fn leave(&mut self) {
-        let (wager, cash) = (self.wager.take(), self.cash.take());
+        let (wager, cash) = (self.lose_sight(), self.cash.take());
         *self = Self {
             wager,
             cash,
@@ -194,7 +296,7 @@ impl Play {
 
     /// Met la table de côté le temps d'un appel ; ma mise reste suivie.
     pub fn put_aside(&mut self) -> Self {
-        let (wager, cash) = (self.wager.take(), self.cash.take());
+        let (wager, cash) = (self.lose_sight(), self.cash.take());
         let rest = Self {
             wager,
             cash,
@@ -211,6 +313,32 @@ impl Play {
         self.cashed = now.cashed.or(self.cashed.take());
     }
 
+    /// Les Sparks misés par chacun, quel que soit le jeu.
+    pub(super) fn stake_of(&self, t: &Table) -> u32 {
+        if kind_of_poker(t) {
+            t.setup.stake()
+        } else {
+            self.bet.stake
+        }
+    }
+
+    /// Tout ce qui est misé.
+    fn pot(&self, t: &Table) -> u32 {
+        self.stake_of(t).saturating_mul(self.entries(t))
+    }
+
+    /// Ce que gagne chacun, par place à la table. `order` : le classement de la partie.
+    fn gains(&self, t: &Table, order: &[usize]) -> Vec<(usize, u32)> {
+        if kind_of_poker(t) {
+            return order.iter().copied().zip(self.prizes(t)).collect();
+        }
+        let winners = self.bet.winners.as_deref().unwrap_or_default();
+        let parts = games::even(self.pot(t), winners.len());
+        let seat = |id: &String| t.seats.iter().position(|s| s.identity == *id);
+        let seats = winners.iter().map(seat).zip(parts);
+        seats.filter_map(|(i, n)| Some((i?, n))).collect()
+    }
+
     /// Mises déposées pour ce tournoi, recaves comprises.
     pub fn entries(&self, t: &Table) -> u32 {
         let of = |i: usize| self.felt.entries.get(i).map_or(1, |n| u32::from(*n).max(1));
@@ -221,7 +349,7 @@ impl Play {
     /// Ce que gagne chaque place payée de ce tournoi, de la première à la dernière.
     /// Vide s'il est gratuit.
     pub(super) fn prizes(&self, t: &Table) -> Vec<u32> {
-        let pot = t.setup.stake().saturating_mul(self.entries(t));
+        let pot = self.pot(t);
         if pot == 0 {
             return vec![];
         }
@@ -230,8 +358,10 @@ impl Play {
     }
 
     /// Déposer ma mise, pour le partage que la table annonce.
-    fn stake(&self, table: String, amount: u32) -> Action {
+    fn stake(&self, t: &Table) -> Action {
+        let (table, amount) = (t.id.clone(), self.stake_of(t));
         match self.winners {
+            _ if !kind_of_poker(t) => Action::Wager { table, amount },
             0 | 1 => Action::Stake { table, amount },
             places => Action::StakeShared {
                 table,
@@ -591,6 +721,14 @@ impl App {
             ServerMsg::Recess(now) => self.play.halt.hear(now),
             ServerMsg::Room(room) => self.play.room = room,
             ServerMsg::Winners(n) => self.play.winners = n,
+            ServerMsg::Wager(bet) => {
+                // Il parle de la table que j'ai sous les yeux, avant de la renvoyer.
+                let id = self.play.table.as_ref().map(|t| &t.id);
+                if let Some(w) = self.play.wager.as_mut().filter(|w| Some(&w.table) == id) {
+                    w.hear_winners(&bet);
+                }
+                self.play.bet = bet;
+            }
             ServerMsg::Stands(all) => {
                 super::stands::settle(&mut self.play.bench, &all);
                 self.play.stands = all;
@@ -908,8 +1046,11 @@ impl App {
         }
         self.effects(&cues);
         if restaked {
-            let text = tr("Poker : les réglages ont changé, tes Sparks te sont rendus.");
-            self.toast_to(text, false, Go::Game);
+            let text = tf!(
+                "{} : les réglages ont changé, tes Sparks te sont rendus.",
+                name(kind)
+            );
+            self.toast_to(&text, false, Go::Game);
         }
         self.drop_alerts(|(sound, who)| match sound {
             _ if who == recess::ALERT => false,
@@ -949,6 +1090,16 @@ impl App {
                     "Tu regardes {} dans {}",
                     name(kind),
                     v.channel_name(t.channel)
+                )
+            }
+            (false, Stage::Waiting)
+                if self.play.stake_of(t) > 0 && !self.play.felt.house.is_cash() =>
+            {
+                tf!(
+                    "{} propose une partie : {}, mise de {} Sparks",
+                    host,
+                    name(kind),
+                    poker::amount(self.play.stake_of(t))
                 )
             }
             (false, Stage::Waiting) => tf!("{} propose une partie : {}", host, name(kind)),
@@ -1079,6 +1230,7 @@ impl App {
             self.play.knows_tests = v.protocol >= 42;
             self.play.knows_rooms = v.protocol >= 49;
             self.play.knows_winners = v.protocol >= 50;
+            self.play.knows_bets = v.protocol >= 52;
             self.play.night.set_place(refuge::place_of(&table.setup));
             self.ui_strip(ui, &table, v);
             if table.stage != Stage::Waiting {
@@ -1214,7 +1366,13 @@ impl App {
                 None,
                 false,
             );
-            self.confirm(&r, tr("Fermer la partie pour tout le monde ?"), Act::Close);
+            let running = t.stage != Stage::Waiting && !finished(t);
+            let ask = if running && !kind_of_poker(t) && self.play.bet.stake > 0 {
+                tr("Fermer la partie pour tout le monde ? Chacun retrouvera sa mise.")
+            } else {
+                tr("Fermer la partie pour tout le monde ?")
+            };
+            self.confirm(&r, ask, Act::Close);
         }
         if t.me.is_some() {
             tools += 1.0;
@@ -1226,12 +1384,8 @@ impl App {
                 None,
                 false,
             );
-            let over = match &t.stage {
-                Stage::Refuge(r) => r.phase == RefugePhase::Over,
-                Stage::Wolves(w) => w.phase == WolfPhase::Over,
-                _ => false,
-            };
-            if t.stage == Stage::Waiting || over {
+            let over = finished(t);
+            if t.stage == Stage::Waiting || over && !matches!(t.stage, Stage::Over(_)) {
                 if r.clicked() {
                     self.act(Act::Leave);
                 }
@@ -1241,7 +1395,7 @@ impl App {
                     && matches!(&t.stage, Stage::Poker(p) if t.me.is_some_and(|i| {
                         p.hands.get(usize::from(i)).is_some_and(|h| h.status == Status::Out)
                     }));
-                let lost = matches!(&t.stage, Stage::Poker(_)) && t.setup.stake() > 0 && !safe;
+                let lost = !over && self.play.stake_of(t) > 0 && !safe;
                 let ask = if self.play.felt.house.is_cash() {
                     tr("Quitter la table ? Tu repars avec tes jetons, ce coup-ci est abandonné.")
                 } else if lost {
@@ -1484,6 +1638,7 @@ impl App {
             self.ui_ready(ui, t, seats, host);
             self.ui_stands(ui, t, seats);
             if host {
+                self.ui_wager(ui, t);
                 match &t.setup {
                     Setup::Draw(d) => self.ui_draw_setup(ui, d.clone()),
                     Setup::Poker(s) => self.ui_poker_setup(ui, s.clone(), t),
@@ -1506,7 +1661,7 @@ impl App {
     /// Les places : une flamme par joueur, puis les places libres.
     fn ui_chairs(&self, ui: &mut egui::Ui, t: &Table, seats: &Seats, host: bool) {
         let cash = self.play.felt.house.is_cash();
-        let staked = t.setup.stake() > 0 || cash;
+        let staked = self.play.stake_of(t) > 0 || cash;
         let title = tf!("Joueurs ({} sur {})", t.seats.len(), t.setup.seats());
         ui.add_space(4.0);
         ui.label(theme::title(title));
@@ -1590,7 +1745,7 @@ impl App {
 
     /// Le bouton qui fait avancer : rejoindre, miser ou commencer.
     fn ui_ready(&mut self, ui: &mut egui::Ui, t: &Table, seats: &Seats, host: bool) {
-        let stake = t.setup.stake();
+        let stake = self.play.stake_of(t);
         let paid = seats.me.is_some_and(|i| t.seats[i].paid);
         ui.add_space(4.0);
         if self.play.far {
@@ -1613,6 +1768,13 @@ impl App {
             if Btn::main(label).big().wide().enabled(!full).show(ui) {
                 self.act(Act::Join);
             }
+            if stake > 0 && !full && !kind_of_poker(t) {
+                let text = tf!(
+                    "Chacun mise {} Sparks. Assieds-toi d'abord : rien n'est misé tant que tu ne l'as pas confirmé.",
+                    stake
+                );
+                form::note(ui, &text);
+            }
             return;
         }
         let cash = self.play.felt.house.is_cash();
@@ -1632,6 +1794,8 @@ impl App {
             let label = tf!("Miser {} Sparks", stake);
             let limited = self.played_enough(stake);
             let enough = balance.is_some_and(|b| b >= stake) && !limited && sparks::live();
+            // Un pot à la fois : celui d'avant doit être versé.
+            let owed = self.play.wager.as_ref().is_some_and(|w| w.won.is_some());
             let busy = self.sparks_busy() || self.play.wager.is_some();
             if Btn::main(&label)
                 .big()
@@ -1639,7 +1803,7 @@ impl App {
                 .enabled(enough && !busy)
                 .show(ui)
             {
-                self.click_sparks(self.play.stake(t.id.clone(), stake));
+                self.click_sparks(self.play.stake(t));
             }
             ui.horizontal(|ui| {
                 let (at, _) = ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::hover());
@@ -1650,6 +1814,8 @@ impl App {
                     Some(_) if veiled => tr(sparks::VEILED).to_string(),
                     Some(b) if b < stake => tf!("Tu as {} Sparks, il t'en manque {}.", b, stake - b),
                     Some(_) if limited => tr(sparks::PLAYED).to_string(),
+                    Some(_) if owed => tr("Le pot de la partie d'avant est en route. Tu pourras miser dès qu'il est versé.").to_string(),
+                    Some(b) if !kind_of_poker(t) => format!("{} {}", tf!("Tu as {} Sparks.", b), split_rule(t.setup.kind())),
                     Some(b) if self.play.winners > 1 => tf!("Tu as {} Sparks. Le pot se partage ({}), et chacun retrouve sa mise si la partie n'a pas lieu.", b, split_text(self.play.winners)),
                     Some(b) => tf!("Tu as {} Sparks. Le dernier en jeu emporte tout, et chacun retrouve sa mise si la partie n'a pas lieu.", b),
                 };
@@ -1707,7 +1873,51 @@ impl App {
         } else if stake > 0 && missing > 0 {
             form::note(ui, tr("On commence quand chacun a déposé sa mise."));
         }
-        self.ui_crew(ui, t);
+        // Les robots ne misent pas.
+        if stake == 0 {
+            self.ui_crew(ui, t);
+        }
+    }
+
+    /// Partie gratuite, ou avec une mise. Le poker a la sienne dans ses réglages.
+    fn ui_wager(&mut self, ui: &mut egui::Ui, t: &Table) {
+        if kind_of_poker(t) || !self.play.knows_bets || !sparks::live() {
+            return;
+        }
+        let stake = self.play.bet.stake;
+        let mut new = stake;
+        form::group(ui, tr("Mise"), |ui| {
+            let choices = [0u32, 10, 25, 50, 100].map(|n| match n {
+                0 => (n, tr("Gratuit").to_string()),
+                n => (n, n.to_string()),
+            });
+            let hint = match stake {
+                0 => tr("En Sparks, par joueur."),
+                _ => split_rule(t.setup.kind()),
+            };
+            pills(ui, tr("Mise de chacun"), hint, &mut new, &choices);
+            // Posée avant la rangée, cette hauteur centre le texte sur le champ.
+            ui.spacing_mut().interact_size = vec2(96.0, 32.0);
+            ui.horizontal(|ui| {
+                ui.label(tf!("Ou le montant de ton choix, jusqu'à {}", MAX_WAGER));
+                let other = egui::DragValue::new(&mut new)
+                    .range(0..=MAX_WAGER)
+                    .speed(0.0)
+                    .update_while_editing(false);
+                ui.add(other);
+            });
+            ui.add_space(12.0);
+            if t.seats.iter().any(|s| s.paid) {
+                form::note(
+                    ui,
+                    tr("Changer la mise rend ses Sparks à chacun : il faudra miser à nouveau."),
+                );
+                ui.add_space(12.0);
+            }
+        });
+        if new != stake {
+            self.act(Act::Wager(new));
+        }
     }
 
     fn ui_draw_setup(&mut self, ui: &mut egui::Ui, d: DrawSetup) {
@@ -1980,11 +2190,10 @@ impl App {
         let kind = t.setup.kind();
         let order: Vec<usize> = order.iter().map(|i| usize::from(*i)).collect();
         let Some(first) = order.first() else { return };
-        let prizes = self.play.prizes(t);
+        let gains = self.play.gains(t, &order);
         // Un seul gagnant : le pot, sous le titre, dit déjà tout.
         let prize = |i: usize| {
-            let place = order.iter().position(|o| *o == i)?;
-            let won = prizes.get(place).filter(|_| prizes.len() > 1)?;
+            let (_, won) = gains.iter().find(|g| g.0 == i && gains.len() > 1)?;
             Some(tf!("{} Sparks", poker::amount(*won)))
         };
         self.ui_podium(ui, all, (&t.id, &order), seats, |i| {
@@ -1993,7 +2202,12 @@ impl App {
                 .or_else(|| prize(i))
         });
         let middle = egui::Align2::CENTER_CENTER;
-        let title = if seats.me == Some(*first) {
+        let tied = kind == Kind::Draw && gains.len() > 1;
+        let title = if tied && gains.iter().any(|g| Some(g.0) == seats.me) {
+            tr("Égalité ! Tu partages le pot.").to_string()
+        } else if tied {
+            tf!("Égalité ! {} joueurs se partagent le pot.", gains.len())
+        } else if seats.me == Some(*first) {
             tr("Tu gagnes la partie !").to_string()
         } else {
             tf!("{} gagne la partie !", seats.name(*first))
@@ -2008,11 +2222,7 @@ impl App {
         p.galley_with_override_text_color(shade, laid.galley.clone(), dark);
         p.galley(at, laid.galley.clone(), Color32::WHITE);
         laid.paint(ui, at);
-        let won = seats.me.and_then(|me| {
-            let place = order.iter().position(|i| *i == me)?;
-            prizes.get(place).copied()
-        });
-        if let Some(text) = self.pot_text(t, won) {
+        if let Some(text) = self.pot_text(t, &order) {
             let at = pos2(all.center().x, at.y + size.y + 14.0);
             p.text(at, middle, text, theme::bold_font(16.0), theme::HEART);
         }
@@ -2052,12 +2262,20 @@ impl App {
         }
     }
 
-    /// Ce que devient le pot, sous le nom du gagnant. `won` : ce qui m'en revient.
-    fn pot_text(&self, t: &Table, won: Option<u32>) -> Option<String> {
-        let pot = t.setup.stake().saturating_mul(self.play.entries(t));
+    /// Ce que devient le pot, sous le nom du gagnant. `order` : le classement, s'il y en
+    /// a un.
+    pub(super) fn pot_text(&self, t: &Table, order: &[usize]) -> Option<String> {
+        let pot = self.play.pot(t);
         if pot == 0 {
             return None;
         }
+        let nobody = |w: &Vec<String>| w.is_empty();
+        if !kind_of_poker(t) && self.play.bet.winners.as_ref().is_some_and(nobody) {
+            return Some(tr("Chacun retrouve sa mise.").to_string());
+        }
+        let me = t.me.map(usize::from);
+        let gains = self.play.gains(t, order);
+        let won = gains.iter().find(|g| Some(g.0) == me).map(|g| g.1);
         let waiting = self.play.wager.as_ref().is_some_and(|w| w.table == t.id);
         Some(match won.filter(|_| waiting) {
             Some(won) if won < pot => tf!("Ta part de {} Sparks arrive…", won),
@@ -2077,7 +2295,7 @@ impl App {
     pub(super) fn wager_tick(&mut self) {
         if let Some(t) = self.play.table.as_deref() {
             // On va me proposer de miser : mon solde a pu changer ailleurs.
-            let new = (t.id.clone(), t.setup.stake());
+            let new = (t.id.clone(), self.play.stake_of(t));
             if new.1 > 0 && self.play.checked.as_ref() != Some(&new) {
                 self.play.checked = Some(new);
                 self.ask_sparks(Action::Open);
@@ -2089,21 +2307,16 @@ impl App {
             && table.is_some_and(|t| t.me.is_some_and(|i| !t.seats[usize::from(i)].paid));
         if self.play.wager.is_none()
             && let Some(t) = table
-            && t.setup.stake() > 0
+            && self.play.stake_of(t) > 0
             && (entering
                 || t.me.is_some_and(|i| t.seats[usize::from(i)].paid)
                     && self.play.settled.as_ref() != Some(&t.id))
-            && !matches!(t.stage, Stage::Over(_))
+            && !finished(t)
         {
             // Ou Zogmate a redémarré en pleine partie : ma mise y est toujours.
+            let wager = Wager::new(t);
             self.play.settled = None;
-            self.play.wager = Some(Wager {
-                table: t.id.clone(),
-                pot: 0,
-                said: None,
-                started: false,
-                won: None,
-            });
+            self.play.wager = Some(wager);
         }
         self.cash_tick();
         let away = self.view.is_none();
@@ -2111,7 +2324,8 @@ impl App {
         let felt = &self.play.felt;
         let winners = self.play.winners;
         let prizes = table.map_or(0, |t| self.play.prizes(t).len());
-        let stake = table.map(|t| self.play.stake(t.id.clone(), t.setup.stake()));
+        let stake = table.map(|t| self.play.stake(t));
+        let here = self.view.as_ref().map_or(0, ServerView::my_channel);
         let Some(w) = &mut self.play.wager else {
             return;
         };
@@ -2121,6 +2335,10 @@ impl App {
             _ if let Some(claim) = &w.won => (claim.clone(), CLAIM),
             // Connexion perdue : je peux revenir. Le registre patiente un moment.
             None if away => return,
+            _ if w.even => match w.even_news(current, &self.play.bet, here) {
+                Some(news) => news,
+                None => return,
+            },
             Some(t) if t.me.is_some() => {
                 let me = usize::from(t.me.unwrap_or_default());
                 let players = t.seats.iter().filter(|s| s.paid).count() as u8;
@@ -2208,6 +2426,7 @@ impl App {
         if let (
             Action::Stake { table, .. }
             | Action::StakeShared { table, .. }
+            | Action::Wager { table, .. }
             | Action::Rebuy { table, .. }
             | Action::Bring { table, .. },
             Some(ticket),
@@ -2215,13 +2434,25 @@ impl App {
         {
             // En cours de partie, elle est déjà suivie.
             let followed = self.play.wager.as_ref().is_some_and(|w| w.table == *table);
-            if matches!(action, Action::Stake { .. } | Action::StakeShared { .. }) && !followed {
-                self.play.wager = Some(Wager {
-                    table: table.clone(),
-                    pot: 0,
-                    said: None,
-                    started: false,
-                    won: None,
+            let first = matches!(
+                action,
+                Action::Stake { .. } | Action::StakeShared { .. } | Action::Wager { .. }
+            );
+            if first && !followed {
+                self.play.wager = Some(match &self.play.table {
+                    Some(t) if t.id == *table => Wager::new(t),
+                    // La table a changé entre-temps : la mise se reprend.
+                    _ => Wager {
+                        table: table.clone(),
+                        pot: 0,
+                        said: None,
+                        started: false,
+                        won: None,
+                        even: matches!(action, Action::Wager { .. }),
+                        channel: 0,
+                        gone: None,
+                        lost: false,
+                    },
                 });
             }
             if self.play.table.as_ref().is_some_and(|t| t.id == *table) {
@@ -2234,6 +2465,7 @@ impl App {
         let about = match action {
             Action::Stake { table, .. }
             | Action::StakeShared { table, .. }
+            | Action::Wager { table, .. }
             | Action::Ranking { table, .. }
             | Action::Unstake { table }
             | Action::Playing { table, .. }
@@ -2303,6 +2535,28 @@ fn ground(ui: &egui::Ui, kind: Kind, stage: &Stage) {
 
 fn kind_of_poker(t: &Table) -> bool {
     t.setup.kind() == Kind::Poker
+}
+
+/// La partie est finie, et ses gagnants sont connus.
+fn finished(t: &Table) -> bool {
+    match &t.stage {
+        Stage::Over(_) => true,
+        Stage::Refuge(r) => r.phase == RefugePhase::Over,
+        Stage::Wolves(w) => w.phase == WolfPhase::Over,
+        _ => false,
+    }
+}
+
+/// Qui gagne les mises d'un jeu hors poker.
+fn split_rule(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Draw => tr(
+            "Le gagnant emporte tout, et une égalité se partage. Partir en cours de partie fait perdre sa mise. Elle est rendue si la partie est annulée.",
+        ),
+        _ => tr(
+            "Le camp gagnant se partage tout, éliminés compris. Partir en cours de partie fait perdre sa mise. Elle est rendue si la partie est annulée.",
+        ),
+    }
 }
 
 /// Un jeu à choisir : son dessin, son nom, ce qu'on y fait.
@@ -2393,6 +2647,9 @@ fn left_in(p: &games::PokerView, felt: &Felt) -> usize {
 fn ui_summary(ui: &mut egui::Ui, t: &Table, play: &Play) {
     let (house, room) = (play.felt.house, play.room);
     let mut tags = vec![];
+    if !kind_of_poker(t) && play.bet.stake > 0 {
+        tags.push(tf!("Mise : {} Sparks", play.bet.stake));
+    }
     if t.setup.kind() == Kind::Poker && room > 0 {
         tags.push(super::parlor::room_name(room).to_string());
     }

@@ -3,7 +3,7 @@
 
 use super::{
     Channel, ChannelId, Client, Inner, Res, Server, V30, V33, V34, V35, V39, V42, V43, V44, V45,
-    V49, V50,
+    V49, V50, V52,
 };
 use crate::games::holdem::{Holdem, Next};
 use crate::games::refuge::Refuge;
@@ -15,8 +15,9 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use zogmate_proto::games::{
     Act, BALLOT, Ballot, Brief, CHEER_EVERY, CHEERS, CHIPS, DrawPhase, DrawView, Felt, HIDDEN,
-    Hand, House, Ink, Kind, MAX_GUESS, Move, PRIZES, Paused, PokerSetup, PokerView, ROBOT, ROOMS,
-    Rebuy, Recess, Said, Seat, Setup, Stage, Status, THROW_EVERY, THROWS, Table, Test,
+    Hand, House, Ink, Kind, MAX_GUESS, MAX_WAGER, Move, PRIZES, Paused, PokerSetup, PokerView,
+    ROBOT, ROOMS, Rebuy, Recess, Said, Seat, Setup, Stage, Status, THROW_EVERY, THROWS, Table,
+    Test, Wager,
 };
 use zogmate_proto::refuge::{Place, RefugeAct};
 use zogmate_proto::{ClientId, ServerMsg, clean_message, rights, sparks};
@@ -43,6 +44,9 @@ const PAYING: Duration = Duration::from_secs(45);
 const FORGOTTEN: Duration = Duration::from_secs(1800);
 /// Après un refus, la même personne attend avant de proposer encore une pause.
 const REFUSED: Duration = Duration::from_secs(60);
+/// Avec une mise, un dessin attend ainsi le retour des joueurs qui ont perdu leur
+/// connexion.
+const RETURN: Duration = Duration::from_secs(5);
 
 struct Chair {
     identity: String,
@@ -156,6 +160,8 @@ pub(super) struct Game {
     room: u8,
     /// Combien de joueurs se partagent le pot d'un tournoi.
     places: u8,
+    /// Hors poker : les Sparks misés par chacun, et une fois la partie finie, qui a gagné.
+    wager: Wager,
     /// Les comptes d'un cashgame, et le nombre de coups qu'ils couvrent.
     books: BTreeMap<String, Account>,
     hand: u32,
@@ -185,18 +191,25 @@ pub(super) struct Game {
 
 impl Game {
     fn new(setup: Setup, host: &Client) -> Self {
-        let mut game = Self {
+        let mut game = Self::empty(setup, host.info.identity.clone());
+        game.sit(host);
+        game
+    }
+
+    fn empty(setup: Setup, host: String) -> Self {
+        Self {
             id: random_hex(32),
             setup,
             house: House::default(),
             room: 0,
             places: 1,
+            wager: Wager::default(),
             books: BTreeMap::new(),
             hand: 0,
             rolling: false,
             closing: false,
             closed: false,
-            host: host.info.identity.clone(),
+            host,
             chairs: vec![],
             lodgers: vec![],
             neighbors: vec![],
@@ -208,9 +221,7 @@ impl Game {
             vote: None,
             refused: BTreeMap::new(),
             stands: vec![],
-        };
-        game.sit(host);
-        game
+        }
     }
 
     fn sit(&mut self, c: &Client) {
@@ -254,6 +265,40 @@ impl Game {
     /// ne saurait pas réclamer sa part.
     fn shares(&self) -> bool {
         self.places > 1 && self.setup.stake() > 0 && !self.is_cash()
+    }
+
+    /// Les Sparks misés par chacun, quel que soit le jeu.
+    fn stake(&self) -> u32 {
+        self.setup.stake().max(self.wager.stake)
+    }
+
+    /// Une version qui ne connaît pas cette mise croirait la partie gratuite, ou son
+    /// gagnant seul. Rend la première version qui la connaît, et de quoi le dire à
+    /// celui qui arrive, puis au gérant.
+    fn needs(&self) -> Option<(u32, [&'static str; 2])> {
+        if self.wager.stake > 0 {
+            return Some((V52, [OLD_WAGER, BEHIND_WAGER]));
+        }
+        self.shares().then_some((V50, [OUTDATED, BEHIND]))
+    }
+
+    /// La partie vient-elle de finir ? Ses gagnants ne changent plus, même s'ils s'en
+    /// vont.
+    fn crown(&mut self) {
+        if self.wager.stake == 0 || self.wager.winners.is_some() {
+            return;
+        }
+        let won: Vec<usize> = match &self.play {
+            Play::Refuge(r) if r.over() => r.winners(),
+            Play::Wolves(w) if w.over() => w.winners(),
+            _ => return,
+        };
+        self.wager.winners = Some(self.names(&won));
+    }
+
+    fn names(&self, seats: &[usize]) -> Vec<String> {
+        let name = |i: &usize| self.chairs[*i].identity.clone();
+        seats.iter().map(name).collect()
     }
 
     fn is_cash(&self) -> bool {
@@ -315,7 +360,7 @@ impl Game {
                 n => format!("il faut être au moins {n} pour jouer"),
             });
         }
-        if self.setup.stake() > 0 && self.chairs.iter().any(|c| !c.paid) {
+        if self.stake() > 0 && self.chairs.iter().any(|c| !c.paid) {
             return Err("tout le monde n'a pas encore déposé sa mise".into());
         }
         for c in &mut self.chairs {
@@ -404,6 +449,9 @@ impl Game {
                 }
                 if !self.setup.robots() {
                     return Err("les robots ne savent pas jouer à ce jeu".into());
+                }
+                if self.stake() > 0 && n > 0 {
+                    return Err("les robots ne misent pas de Sparks".into());
                 }
                 let people = self.chairs.iter().filter(|c| !c.robot).count();
                 let room = self.setup.seats().saturating_sub(people);
@@ -580,11 +628,12 @@ impl Game {
         true
     }
 
-    /// Une partie finie n'est plus en pause.
-    fn tidy_pause(&mut self) {
+    /// Une partie finie n'est plus en pause, et ses gagnants sont connus.
+    fn wrap_up(&mut self) {
         if !self.running() {
             (self.rest, self.vote) = (None, None);
         }
+        self.crown();
     }
 
     fn recess(&self, identity: &str) -> Recess {
@@ -623,9 +672,30 @@ impl Game {
             self.wait(Duration::from_secs(sketch::CHOOSE.into()));
             return;
         }
-        let mut order: Vec<u8> = (0..self.chairs.len() as u8).collect();
-        order.sort_by_key(|i| std::cmp::Reverse(self.chairs[usize::from(*i)].score));
-        self.play = Play::Over(order);
+        let staked = self.wager.stake > 0;
+        let stay = self.chairs.iter().filter(|c| !c.left).count();
+        if staked && !enough && stay >= 2 {
+            // Personne ne perd sa mise pour une connexion coupée un instant : sa place
+            // lui est gardée, et on l'attend.
+            s.phase = DrawPhase::Reveal;
+            s.choices.clear();
+            self.wait(RETURN);
+            return;
+        }
+        let mut order: Vec<usize> = (0..self.chairs.len()).collect();
+        // Qui est parti a perdu sa mise, même avec le plus de points.
+        order.sort_by_key(|i| {
+            let c = &self.chairs[*i];
+            (staked && c.left, std::cmp::Reverse(c.score))
+        });
+        if staked {
+            let best = self.chairs[order[0]].score;
+            let mut won = order.clone();
+            won.retain(|i| !self.chairs[*i].left && self.chairs[*i].score == best);
+            won.sort_unstable();
+            self.wager.winners = Some(self.names(&won));
+        }
+        self.play = Play::Over(order.iter().map(|i| *i as u8).collect());
         self.until = None;
     }
 
@@ -650,6 +720,11 @@ impl Game {
     fn check_sketch(&mut self) {
         let here = self.here();
         let Play::Draw(s) = &self.play else { return };
+        if self.wager.stake > 0 && self.chairs.iter().filter(|c| !c.left).count() < 2 {
+            // Il ne reste personne contre qui jouer : le pot est gagné.
+            self.next_artist();
+            return;
+        }
         match s.phase {
             DrawPhase::Choosing if !here[s.artist] => self.next_artist(),
             DrawPhase::Drawing if !here[s.artist] || s.all_found(&here) => self.reveal(),
@@ -1169,6 +1244,9 @@ const PAUSED: &str = "la partie est en pause";
 const OUTDATED: &str = "mets Zogmate à jour pour jouer un tournoi à plusieurs gagnants";
 const BEHIND: &str =
     "un joueur assis doit d'abord mettre Zogmate à jour pour jouer à plusieurs gagnants";
+const OLD_WAGER: &str = "mets Zogmate à jour pour jouer avec une mise";
+const BEHIND_WAGER: &str =
+    "un joueur assis doit d'abord mettre Zogmate à jour pour jouer avec une mise";
 const AWAY: &str = "tu regardes la partie d'un autre canal : arrête d'abord de la regarder";
 
 impl Server {
@@ -1206,10 +1284,17 @@ impl Server {
         let seat = g.playing(&me);
         let host = g.host == me;
         let clients = &st.clients;
+        // Ce qui empêche les joueurs assis de suivre cette mise.
         let outdated = |g: &Game| {
-            let ids = g.chairs.iter().filter_map(|c| c.client);
-            ids.filter_map(|id| clients.get(&id))
-                .any(|c| c.protocol < V50)
+            let (least, [_, why]) = g.needs()?;
+            let mut ids = g.chairs.iter().filter_map(|c| c.client);
+            ids.any(|id| clients.get(&id).is_some_and(|c| c.protocol < least))
+                .then_some(why)
+        };
+        // Et ce qui m'en empêche, moi.
+        let behind = |g: &Game| {
+            let (least, [why, _]) = g.needs()?;
+            (c.protocol < least).then_some(why)
         };
         if let Act::Watch(on) = act {
             if on && seat.is_some() {
@@ -1253,14 +1338,14 @@ impl Server {
                 if seat.is_some() {
                     return Ok(());
                 }
-                if g.shares() && c.protocol < V50 {
-                    return Err(OUTDATED.into());
+                if let Some(why) = behind(g) {
+                    return Err(why.into());
                 }
                 let cash = g.is_cash();
                 let enters = !cash && matches!(g.play, Play::Poker(_));
                 if !cash
                     && !enters
-                    && (g.setup.stake() > 0 && !g.waiting()
+                    && (g.stake() > 0 && !g.waiting()
                         || matches!(g.play, Play::Refuge(_) | Play::Wolves(_)))
                 {
                     return Err(STARTED.into());
@@ -1307,6 +1392,10 @@ impl Server {
                     return Err(NOT_HOST.into());
                 }
                 let i = g.seat_of(&who).ok_or("cette personne ne joue pas")?;
+                // Elle y perdrait sa mise, au profit de qui l'enlève.
+                if g.wager.stake > 0 && g.running() {
+                    return Err("on n'enlève personne d'une partie avec mise".into());
+                }
                 if !g.chairs[i].left {
                     g.leave(i);
                 }
@@ -1325,13 +1414,19 @@ impl Server {
                 if g.chairs.len() > setup.seats() {
                     return Err("il y a trop de joueurs pour ce jeu".into());
                 }
-                if g.staked() && setup.stake() != g.setup.stake() {
+                // Chacun a misé pour ce jeu, et ce montant.
+                let same = setup.kind() == g.setup.kind() && setup.stake() == g.setup.stake();
+                let before = std::mem::replace(&mut g.setup, setup);
+                if let Some(why) = outdated(g) {
+                    g.setup = before;
+                    return Err(why.into());
+                }
+                if g.staked() && !same {
                     g.unstake();
                 }
-                let before = std::mem::replace(&mut g.setup, setup);
-                if g.shares() && outdated(g) {
-                    g.setup = before;
-                    return Err(BEHIND.into());
+                // Le poker a sa propre mise.
+                if matches!(g.setup, Setup::Poker(_)) {
+                    g.wager = Wager::default();
                 }
                 if !g.setup.robots() {
                     g.chairs.retain(|c| !c.robot);
@@ -1378,13 +1473,30 @@ impl Server {
             Act::Winners(places) => {
                 let places = places.clamp(1, PRIZES.len() as u8);
                 let before = std::mem::replace(&mut g.places, places);
-                if g.shares() && outdated(g) {
+                if let Some(why) = outdated(g) {
                     g.places = before;
-                    return Err(BEHIND.into());
+                    return Err(why.into());
                 }
                 // Chacun a misé pour l'ancien partage.
                 if g.staked() && places != before {
                     g.unstake();
+                }
+            }
+            Act::Wager(_) if !host => return Err(NOT_HOST.into()),
+            Act::Wager(_) if !g.waiting() => return Err(STARTED.into()),
+            Act::Wager(_) if matches!(g.setup, Setup::Poker(_)) => return Err(NO_GAME.into()),
+            Act::Wager(stake) => {
+                let stake = stake.min(MAX_WAGER);
+                let before = std::mem::replace(&mut g.wager.stake, stake);
+                if let Some(why) = outdated(g) {
+                    g.wager.stake = before;
+                    return Err(why.into());
+                }
+                if g.staked() && stake != before {
+                    g.unstake();
+                }
+                if stake > 0 {
+                    g.chairs.retain(|c| !c.robot);
                 }
             }
             Act::Start if !host => return Err(NOT_HOST.into()),
@@ -1407,6 +1519,7 @@ impl Server {
                     (c.score, c.paid, c.entries) = (0, false, 0);
                 }
                 g.id = random_hex(32);
+                g.wager.winners = None;
                 g.play = Play::Waiting;
                 g.until = None;
             }
@@ -1425,10 +1538,10 @@ impl Server {
             }
             Act::Ticket { body, signature } => {
                 let seat = seat.ok_or("tu ne joues pas")?;
-                if g.shares() && c.protocol < V50 {
-                    return Err(OUTDATED.into());
+                if let Some(why) = behind(g) {
+                    return Err(why.into());
                 }
-                let stake = g.setup.stake();
+                let stake = g.stake();
                 let wrong = || "cette mise n'est pas valable".to_string();
                 let amount = |kind| ticket(kind, &body, &signature, &g.id, &me);
                 if g.is_cash() {
@@ -1603,7 +1716,7 @@ impl Server {
             }
         }
         if let Some(g) = st.games.get_mut(&channel) {
-            g.tidy_pause();
+            g.wrap_up();
         }
         Self::send_table(st, channel);
         Self::send_games(st);
@@ -1841,6 +1954,13 @@ impl Server {
         Some(ServerMsg::Winners(g.places))
     }
 
+    /// La mise de sa partie hors poker, à dire avant la table elle-même.
+    fn wager_msg(st: &Inner, c: &Client) -> Option<ServerMsg> {
+        let g = st.games.get(&c.table_channel());
+        let g = g.filter(|g| c.protocol >= V52 && !matches!(g.setup, Setup::Poker(_)))?;
+        Some(ServerMsg::Wager(g.wager.clone()))
+    }
+
     /// Les spectateurs assis à la partie que `c` a sous les yeux. Ceux qui regardent
     /// d'un canal qu'il ne voit pas n'y figurent pas.
     fn stands_msg(st: &Inner, c: &Client) -> ServerMsg {
@@ -1867,6 +1987,9 @@ impl Server {
             }
             if let Some(places) = Self::winners_msg(st, c) {
                 Self::send_to(c, &places);
+            }
+            if let Some(wager) = Self::wager_msg(st, c) {
+                Self::send_to(c, &wager);
             }
             Self::send_to(c, &Self::table_msg(st, c));
         }
@@ -1927,6 +2050,7 @@ impl Server {
         let mut changed = vec![];
         for (channel, g) in &mut st.games {
             if g.play_robots(now) {
+                g.crown();
                 changed.push(*channel);
             }
         }
@@ -1994,6 +2118,7 @@ impl Server {
         let mut out = Vec::from_iter(Self::recess_msg(st, c));
         out.extend(Self::room_msg(st, c));
         out.extend(Self::winners_msg(st, c));
+        out.extend(Self::wager_msg(st, c));
         if c.protocol >= V44 {
             out.push(Self::stands_msg(st, c));
         }
@@ -2051,6 +2176,7 @@ impl Server {
             } else {
                 continue;
             }
+            g.crown();
             changed.push(*channel);
         }
         Self::refresh_stands(st);
@@ -2125,7 +2251,7 @@ impl Server {
                 }
             }
             if moved {
-                g.tidy_pause();
+                g.wrap_up();
                 g.touched = now;
                 changed.push(*channel);
             }
@@ -2178,6 +2304,96 @@ fn ticket(kind: &[u8], body: &str, signature: &str, table: &str, identity: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Une partie commencée, à 50 Sparks la place.
+    fn wagered(kind: Kind, names: &[&str]) -> Game {
+        let mut g = Game::empty(Setup::new(kind), names[0].into());
+        g.wager.stake = 50;
+        for (i, name) in names.iter().enumerate() {
+            let (name, id) = (name.to_string(), i as ClientId + 1);
+            g.chairs.push(Chair::new(name.clone(), name, Some(id)));
+        }
+        assert!(g.start().is_err(), "sans les mises");
+        for c in &mut g.chairs {
+            c.paid = true;
+        }
+        g.start().unwrap();
+        g
+    }
+
+    fn winners(g: &mut Game) -> Option<Vec<String>> {
+        g.wrap_up();
+        g.wager.winners.clone()
+    }
+
+    #[test]
+    fn a_tied_drawing_shares_the_pot() {
+        let mut g = wagered(Kind::Draw, &["Ana", "Bob", "Zoe", "Max"]);
+        for (c, score) in g.chairs.iter_mut().zip([70, 200, 200, 300]) {
+            c.score = score;
+        }
+        // Max part avec le plus de points : il a perdu.
+        g.leave(3);
+        assert_eq!(winners(&mut g), None);
+        while g.running() {
+            g.next_artist();
+        }
+        let first = winners(&mut g).unwrap();
+        assert_eq!(first, ["Bob", "Zoe"]);
+        assert!(matches!(&g.play, Play::Over(order) if *order == [1, 2, 0, 3]));
+        // Partir une fois la partie finie ne change plus rien.
+        g.leave(1);
+        assert_eq!(winners(&mut g).unwrap(), first);
+    }
+
+    #[test]
+    fn a_lost_connection_does_not_lose_the_stake_at_once() {
+        let mut g = wagered(Kind::Draw, &["Ana", "Bob"]);
+        (g.chairs[1].client, g.chairs[1].since) = (None, Some(Instant::now()));
+        g.next_artist();
+        assert!(g.running() && g.until.is_some());
+        assert_eq!(winners(&mut g), None);
+        // Il revient, et la partie reprend.
+        (g.chairs[1].client, g.chairs[1].since) = (Some(2), None);
+        g.next_artist();
+        assert!(matches!(&g.play, Play::Draw(s) if s.phase == DrawPhase::Choosing));
+        // Sa place n'est plus gardée : l'autre gagne.
+        g.leave(1);
+        assert_eq!(winners(&mut g).unwrap(), ["Ana"]);
+    }
+
+    #[test]
+    fn a_whole_side_wins_the_wager() {
+        let names = ["Ana", "Bob", "Zoe", "Max", "Lou", "Tim"];
+        let mut g = wagered(Kind::Wolves, &names);
+        let role = |g: &Game, i: usize| match &g.play {
+            Play::Wolves(w) => w.view(Some(i)).role,
+            _ => panic!(),
+        };
+        let wolf = |g: &Game, i: usize| role(g, i) == Some(zogmate_proto::wolves::Role::Wolf);
+        let (wolves, village): (Vec<usize>, Vec<usize>) = (0..6).partition(|i| wolf(&g, *i));
+        // Tous les Loups-garous s'en vont : le village entier gagne.
+        for i in wolves {
+            assert_eq!(winners(&mut g), None);
+            g.leave(i);
+        }
+        let team: Vec<&str> = village.iter().map(|i| names[*i]).collect();
+        assert_eq!(winners(&mut g).unwrap(), team);
+        g.leave(village[0]);
+        assert_eq!(winners(&mut g).unwrap(), team);
+
+        let mut g = wagered(Kind::Refuge, &names);
+        let blows = |g: &Game, i: usize| match &g.play {
+            Play::Refuge(r) => r.view(Some(i), Instant::now()).blowers.contains(&(i as u8)),
+            _ => panic!(),
+        };
+        let (blowers, flames): (Vec<usize>, Vec<usize>) = (0..6).partition(|i| blows(&g, *i));
+        for i in blowers {
+            g.leave(i);
+        }
+        let team: Vec<&str> = flames.iter().map(|i| names[*i]).collect();
+        assert_eq!(winners(&mut g).unwrap(), team);
+    }
 
     /// Un client d'avant ne reçoit jamais un jeu qu'il ne sait pas lire.
     #[test]

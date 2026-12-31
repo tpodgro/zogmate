@@ -14,6 +14,8 @@ const G = {
   room: 0,
   // Places payées de ce tournoi, dites elles aussi juste avant (protocole 50).
   winners: 1,
+  // La mise d'un jeu hors poker, et ses gagnants une fois la partie finie (protocole 52).
+  bet: { stake: 0, winners: null },
   // Mon coup de poker choisi d'avance, et s'il faut confirmer que je me couche.
   pre: null, confirm: false,
   // La pause et son vote, leur arrivée, et l'état d'avant tant que la table n'a pas suivi.
@@ -43,7 +45,7 @@ const act = (what) => send({ Game: what });
 const kindOf = (t) => Object.keys(t.setup)[0];
 const setupOf = (t) => t.setup[kindOf(t)];
 const stageOf = (t) => (typeof t.stage === 'string' ? t.stage : Object.keys(t.stage)[0]);
-const stakeOf = (t) => setupOf(t).stake || 0;
+const stakeOf = (t) => (kindOf(t) === 'Poker' ? setupOf(t).stake : G.bet.stake) || 0;
 const inCash = () => !!G.felt && G.felt.house.cash > 0;
 // Mises déposées pour ce tournoi, recaves comprises.
 const entriesOf = (t) => t.seats.reduce((n, s, i) => n + (s.paid ? Math.max(1, (G.felt && G.felt.entries[i]) || 1) : 0), 0);
@@ -58,6 +60,18 @@ function prizesOf(t) {
   const won = PRIZES[places - 1].map((part) => Math.floor(pot * part / 100));
   won[0] += pot - won.reduce((sum, n) => sum + n, 0);
   return won;
+}
+// Ce que gagne chacun, par place à la table : le classement au poker, sinon des parts égales comme `even` dans `zogmate-proto`.
+function gainsOf(t, order = []) {
+  if (kindOf(t) === 'Poker') return new Map(prizesOf(t).map((n, place) => [order[place], n]));
+  const pot = stakeOf(t) * entriesOf(t), names = G.bet.winners || [], n = names.length;
+  return new Map(names.map((id, k) => [t.seats.findIndex((s) => s.identity === id), Math.floor(pot / n) + (k < pot % n ? 1 : 0)]));
+}
+// Ce que devient le pot, à la fin.
+function potText(t) {
+  const pot = stakeOf(t) * entriesOf(t);
+  if (!pot) return '';
+  return kindOf(t) !== 'Poker' && G.bet.winners && !G.bet.winners.length ? tr('Chacun retrouve sa mise.') : tr`Pot : ${pot} Sparks`;
 }
 // Les jetons d'une place, avec ceux qui arrivent.
 const stackOf = (t, i) => (stageOf(t) === 'Poker' ? t.stage.Poker.hands[i].chips : 0) + (G.felt ? G.felt.coming[i] || 0 : 0);
@@ -210,7 +224,7 @@ function onTable(table, felt = null) {
   let before = G.table, chosen = null;
   const feltBefore = G.felt, wasFar = G.far;
   G.far = !!table && table.channel !== myChannel();
-  G.felt = felt; if (!table) { G.room = 0; G.winners = 1; }
+  G.felt = felt; if (!table) { G.room = 0; G.winners = 1; G.bet = { stake: 0, winners: null }; }
   G.table = table; G.at = performance.now();
   // Une nouvelle partie part d'une carte vide.
   if (table && before && stageOf(before) === 'Refuge' && stageOf(table) !== 'Refuge') forgetNight();
@@ -370,13 +384,13 @@ function renderStrip() {
     strip.lastChild.disabled = !hosting() && !!G.recess.ballot;
   }
   if (t.me !== null) {
-    tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' || ((stage === 'Refuge' || stage === 'Wolves') && t.stage[stage].phase === 'Over') ? act('Leave') : askGame(inCash() ? tr('Quitter la table ? Tu repars avec tes jetons, ce coup-ci est abandonné.') : stage === 'Poker' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
+    tool('leave', tr('Quitter la partie'), () => (stage === 'Waiting' || ((stage === 'Refuge' || stage === 'Wolves') && t.stage[stage].phase === 'Over') ? act('Leave') : askGame(inCash() ? tr('Quitter la table ? Tu repars avec tes jetons, ce coup-ci est abandonné.') : stage !== 'Over' && stakeOf(t) > 0 ? tr('Quitter la partie ? Ta mise sera perdue.') : tr('Quitter la partie ?'), 'Leave')));
   }
   if (!G.far && mayDrill()) { tool('tool', tr('Mode test'), () => { G.drill = !G.drill; renderGame(); }); strip.lastChild.setAttribute('aria-pressed', !!G.drill); }
   if (G.far) {
     tool('join', tr('Entrer dans le canal'), () => joinGameChannel());
     tool('close', tr('Arrêter de regarder'), unwatchGame);
-  } else if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(tr('Fermer la partie pour tout le monde ?'), 'Close'));
+  } else if (hosting() || managesChannel(t.channel)) tool('close', tr('Fermer la partie'), () => askGame(kind !== 'Poker' && stakeOf(t) > 0 && stage !== 'Waiting' && !G.bet.winners ? tr('Fermer la partie pour tout le monde ? Chacun retrouvera sa mise.') : tr('Fermer la partie pour tout le monde ?'), 'Close'));
   // À l'étroit, le son rejoint les options : le nom du jeu garde sa place.
   const tight = kind === 'Poker' && strip.clientWidth < 600;
   if (kind === 'Poker') { tool('info', tr('Règles de la partie'), pokerRules); tool('recent', tr('Historique des mains'), () => { G.history = !G.history; renderHands(); }); tool('tune', tr('Options du poker'), (e) => openMenu(e, (m) => { if (tight) m.node(gameVolumeRow()); m.node(nudgeMenu()); })); }
@@ -675,7 +689,7 @@ function renderWaiting() {
     if (here.length < least && least > 2) note(tr`Il faut être au moins ${least}. Tout le canal voit ta partie et peut la rejoindre.`);
     else if (here.length < least) note(tr('Il faut être au moins deux. Tout le canal voit ta partie et peut la rejoindre.'));
     else if (stake && missing) note(tr('On commence quand chacun a déposé sa mise.'));
-    crewChoice(t, kind, page);
+    if (!stake) crewChoice(t, kind, page); // les robots ne misent pas
     page.append(gameSetup(t, kind));
   } else {
     const s = setupOf(t), tags = el('div', 'game-tags');
@@ -685,6 +699,7 @@ function renderWaiting() {
       : kind === 'Refuge' ? [PLACE_NAMES[nightPlace(s)], { Near: tr('Voix de près'), Meetings: tr('Voix aux réunions'), Always: tr('Voix toujours ouvertes') }[s.voices], tr`Souffleurs : ${blowersFor(s, Math.max(4, t.seats.length))}`, tr`${choresEach(s)} corvées chacun`, tr`${s.talk} s pour voter`]
       : kind === 'Wolves' ? [castText(villageCast(s, Math.max(least, t.seats.length)), Math.max(least, t.seats.length)), s.mayor ? tr('Avec un maire') : '', s.reveal ? '' : tr('Rôles secrets'), tr`${turnLabel(s.talk)} de débat`]
       : [G.room ? roomName(G.room) : '', G.felt && G.felt.house.rebuy ? tr`Recave jusqu'au niveau ${G.felt.house.rebuy}` : '', stake ? tr`Mise : ${stake} Sparks` : tr('Gratuit'), stake && G.winners > 1 ? winnersLabel(G.winners) : '', tr`${s.seconds} s pour jouer`, tr`Blindes toutes les ${s.level} min`];
+    if (stake && kind !== 'Poker') all.unshift(tr`Mise : ${stake} Sparks`);
     for (const text of all) if (text) tags.append(el('span', '', text));
     page.append(tags);
   }
@@ -934,17 +949,18 @@ addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey
 
 // --- La fin ------------------------------------------------------------------------------------------
 function renderOver() {
-  const t = G.table, { body } = G.nodes, order = t.stage.Over, kind = kindOf(t), pot = stakeOf(t) * entriesOf(t);
+  const t = G.table, { body } = G.nodes, order = t.stage.Over, kind = kindOf(t), pot = potText(t);
   // Un seul gagnant : le pot, sous le titre, dit déjà tout.
-  const prizes = prizesOf(t), prize = (place) => (prizes.length > 1 && prizes[place] ? tr`${amount(prizes[place])} Sparks` : '');
+  const gains = gainsOf(t, order), prize = (place) => (gains.size > 1 && gains.get(order[place]) ? tr`${amount(gains.get(order[place]))} Sparks` : '');
+  const tied = kind === 'Draw' && gains.size > 1;
   if (!order.length) { body.textContent = ''; return; }
   // Le décor reste en place : lui seul sait où en sont les flammes.
   let scene = body.querySelector('.decor');
   if (!scene) { body.textContent = ''; scene = runDecor('podium'); body.append(scene); }
   while (scene.nextSibling) scene.nextSibling.remove();
   const head = el('div', 'over-head'), foot = el('div', 'over-foot'), names = el('ol', 'podium-names');
-  head.append(el('h2', '', order[0] === t.me ? tr('Tu gagnes la partie !') : tr`${seatName(order[0])} gagne la partie !`));
-  if (pot) head.append(el('p', 'pot', tr`Pot : ${pot} Sparks`));
+  head.append(el('h2', '', tied ? (gains.has(t.me) ? tr('Égalité ! Tu partages le pot.') : tr`Égalité ! ${gains.size} joueurs se partagent le pot.`) : order[0] === t.me ? tr('Tu gagnes la partie !') : tr`${seatName(order[0])} gagne la partie !`));
+  if (pot) head.append(el('p', 'pot', pot));
   order.slice(0, 3).forEach((i, place) => {
     const one = el('li', 'podium-name'); one.dataset.place = place;
     one.append(el('b', 'clip', seatName(i))); if (kind === 'Draw') one.append(el('span', '', tr`${t.seats[i].score} points`)); else if (prize(place)) one.append(el('span', '', prize(place)));

@@ -407,7 +407,10 @@ complémentaires* puis *Exécuter quand même*.
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
   minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. En
   cashgame, les comptes d'un coup valent quand les joueurs présents ont envoyé les
-  mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Ce que l'application envoie pour les compter
+  mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Les autres jeux se
+  jouent aussi avec une mise, de 100 Sparks au plus par joueur : les gagnants se partagent
+  tout à parts égales, l'équipe entière au refuge et au Loup-garou, éliminés compris. Partir en
+  cours de partie fait perdre sa mise ; si la partie est fermée avant la fin, elle est rendue. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
   codes cadeaux, corrige un compte, lit les feedbacks, classe qui en envoie

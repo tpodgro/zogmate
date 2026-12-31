@@ -304,7 +304,7 @@ function endPage(t, v) {
     Village: [tr('Le village gagne !'), tr('Plus aucun Loup-garou ne rôde.')], Wolves: [tr('Les Loups-garous gagnent !'), tr('Le village ne peut plus leur résister.')],
     Lovers: [tr('Les amoureux gagnent !'), tr('Seuls au monde, et de camps opposés.')], Nobody: [tr('Personne ne gagne'), tr('Il ne reste plus personne au village.')],
   }[v.ending];
-  page.append(el('h2', won ? 'gold' : 'danger', title), el('p', '', why));
+  page.append(el('h2', won ? 'gold' : 'danger', title), el('p', '', `${why} ${potText(t)}`.trim()));
   const grid = el('div', 'rf-votes'), order = t.seats.map((_, i) => i).sort((a, b) => v.winners.includes(b) - v.winners.includes(a));
   for (const i of order) {
     const role = cardOf(v, i), card = el('div', 'rf-vote' + (v.winners.includes(i) ? ' won' : '')), marks = el('div', 'vl-marks'); card.dataset.seat = i;

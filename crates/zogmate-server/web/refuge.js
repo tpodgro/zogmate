@@ -461,11 +461,11 @@ function renderMeeting(t, v, n) {
 
 // --- Le matin -----------------------------------------------------------------------------------------------
 function renderDawn(t, v, n) {
-  once('dawn', [v.ending, v.blowers, v.gone, hosting(), t.seats.map((s) => s.name)], () => {
+  once('dawn', [v.ending, v.blowers, v.gone, hosting(), potText(t), t.seats.map((s) => s.name)], () => {
     const won = v.ending === 'Chores' || v.ending === 'Chased', page = el('div', 'rf-page'), all = t.seats.map((_, i) => i);
     n.body.querySelector('.rf-page')?.remove(); n.faces = [];
     const why = { Chores: tr("Toutes les corvées sont faites : le grand feu tiendra jusqu'au matin."), Chased: tr('Plus aucun Souffleur dans le refuge.'), Outnumbered: tr('Il ne reste plus assez de flammes pour leur résister.'), Storm: tr("Personne n'a tenu les volets : la tempête a éteint le grand feu.") }[v.ending];
-    page.append(el('h2', won ? 'gold' : 'danger', won ? tr('Les flammes gagnent !') : tr('Les Souffleurs gagnent !')), el('p', 'rf-note', why));
+    page.append(el('h2', won ? 'gold' : 'danger', won ? tr('Les flammes gagnent !') : tr('Les Souffleurs gagnent !')), el('p', 'rf-note', `${why} ${potText(t)}`.trim()));
     // Les gagnants d'abord.
     const rows = [[tr('Souffleurs'), 'danger', all.filter((i) => blows(v, i))], [tr('Flammes'), 'gold', all.filter((i) => !blows(v, i))]];
     if (won) rows.reverse();
