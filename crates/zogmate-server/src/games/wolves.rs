@@ -301,32 +301,52 @@ impl Wolves {
         self.duties.clear();
     }
 
-    /// La partie est-elle finie ? `soon` : on arrête aussi quand le village ne peut
-    /// plus rien contre des Loups-garous aussi nombreux que lui.
-    fn check(&mut self, soon: bool) -> bool {
+    /// Un maire du village peut-il encore renverser un vote à égalité ? Si le maire
+    /// vient de mourir, ou n'est pas encore élu, un Villageois peut le devenir.
+    fn swing(&self) -> bool {
+        let may_be = match self.mayor {
+            Some(i) => !self.alive(i) || !self.is(i, Role::Wolf),
+            None => self.setup.mayor,
+        };
+        // Après le vote, il faut encore passer la nuit sans perdre personne.
+        let safe = !self.dusk || self.living().any(|i| self.is(i, Role::Witch) && self.heal);
+        // Seul face à un Loup-garou, même un maire a perdu.
+        may_be && safe && self.living().count() > 2
+    }
+
+    /// Le village ne peut-il plus rien contre les Loups-garous ? Ils sont au moins
+    /// aussi nombreux que lui, et il n'a plus de quoi renverser les choses.
+    fn hopeless(&self, wolves: usize, others: usize) -> bool {
+        // Ceux que le village peut encore emporter : la potion de mort, un Chasseur
+        // vivant, ou un Chasseur mort qui n'a pas tiré.
+        let armed = |i: &usize| match self.souls[*i].role {
+            Role::Hunter => true,
+            Role::Witch => self.poison,
+            _ => false,
+        };
+        let shots = self.living().filter(armed).count() + self.duties.len();
+        // Deux Loups-garous amoureux tombent ensemble.
+        let wolf = |i| self.alive(i) && self.is(i, Role::Wolf);
+        let paired = self.lovers.is_some_and(|(a, b)| wolf(a) && wolf(b));
+        let pack = wolves - usize::from(shots > 0 && paired);
+        pack > shots && pack >= others + shots + usize::from(self.swing())
+    }
+
+    /// La partie est-elle finie ? On n'attend pas quand son issue est déjà certaine.
+    fn check(&mut self) -> bool {
         if self.over() {
             return true;
         }
-        let alive: Vec<usize> = self.living().collect();
-        let wolves = alive.iter().filter(|i| self.is(**i, Role::Wolf)).count();
-        let others = alive.len() - wolves;
-        let torn = self.torn().filter(|(a, _)| self.alive(*a));
-        let armed = |i: &usize| match self.souls[*i].role {
-            Role::Hunter => true,
-            Role::Witch => self.heal || self.poison,
-            Role::Wolf => false,
-            // Au vote, la voix double du maire peut encore renverser les choses.
-            _ => self.mayor == Some(*i) && !self.dusk,
-        } || self.mayor == Some(*i) && !self.dusk && !self.is(*i, Role::Wolf);
-        let why = if alive.is_empty() {
+        let alive = self.living().count();
+        let wolves = self.living().filter(|i| self.is(*i, Role::Wolf)).count();
+        let torn = self.torn().is_some_and(|(a, _)| self.alive(a));
+        let why = if alive == 0 {
             WolfEnding::Nobody
-        } else if torn.is_some() && alive.len() == 2 {
-            WolfEnding::Lovers
         } else if wolves == 0 {
             WolfEnding::Village
-        } else if others == 0
-            || soon && wolves >= others && torn.is_none() && !alive.iter().any(armed)
-        {
+        } else if torn && alive == 2 && self.duties.is_empty() {
+            WolfEnding::Lovers
+        } else if !torn && self.hopeless(wolves, alive - wolves) {
             WolfEnding::Wolves
         } else {
             return false;
@@ -335,9 +355,12 @@ impl Wolves {
         true
     }
 
-    /// Après des morts : le Chasseur tire, le maire passe la main, puis la partie
-    /// finit ou continue.
+    /// Après des morts : la partie finit si tout est joué. Sinon le Chasseur tire, le
+    /// maire passe la main, et elle continue.
     fn resolve(&mut self, now: Instant) {
+        if self.check() {
+            return;
+        }
         if let Some(i) = self.duties.first().copied() {
             self.acting = Some(i);
             self.exposed.push(i);
@@ -345,11 +368,7 @@ impl Wolves {
             return;
         }
         self.acting = None;
-        let vacant = self.mayor.filter(|i| !self.alive(*i));
-        if self.check(vacant.is_none()) {
-            return;
-        }
-        if let Some(i) = vacant {
+        if let Some(i) = self.mayor.filter(|i| !self.alive(*i)) {
             self.acting = Some(i);
             self.enter(WolfPhase::Heir, now);
         } else if self.dusk {
@@ -373,11 +392,28 @@ impl Wolves {
         if self.mayor == Some(i) {
             self.mayor = self.any_living();
         }
+        self.forget_the_dead();
         if self.acting == Some(i) {
             self.resolve(now);
-        } else if self.duties.is_empty() {
-            self.check(false);
+        } else {
+            self.check();
         }
+    }
+
+    /// On ne désigne plus qui vient de partir, ni son amoureux : ceux qui l'avaient
+    /// choisi choisissent à nouveau.
+    fn forget_the_dead(&mut self) {
+        let alive: Vec<bool> = self.souls.iter().map(|s| s.alive).collect();
+        let gone = |to: u8| !alive[usize::from(to)];
+        // Les voix d'un vote déjà fini restent affichées telles quelles.
+        let voting = matches!(self.phase, WolfPhase::Election | WolfPhase::Vote);
+        for s in &mut self.souls {
+            s.mark = s.mark.filter(|to| !gone(*to));
+            if voting && s.vote.flatten().is_some_and(gone) {
+                s.vote = None;
+            }
+        }
+        self.victim = self.victim.filter(|i| alive[*i]);
     }
 
     // -- Le jour -----------------------------------------------------------------
@@ -1109,6 +1145,119 @@ mod tests {
         v.here[0] = false;
         v.game.leave(0, v.now);
         assert_eq!(v.view(2).ending, Some(WolfEnding::Village));
+    }
+
+    /// Une partie sans pouvoirs ni amoureux, juste après des morts : qui reste, qui
+    /// est maire, et si c'est le jour.
+    fn after(cast: &[Role], dead: &[usize], mayor: Option<usize>, day: bool) -> Village {
+        let mut v = Village::new(cast, WolvesSetup::default());
+        for i in dead {
+            v.game.souls[*i].alive = false;
+        }
+        (v.game.mayor, v.game.dusk) = (mayor, !day);
+        (v.game.heal, v.game.poison) = (false, false);
+        v
+    }
+
+    #[test]
+    fn a_mayor_killed_at_three_names_nobody() {
+        // Le Loup-garou dévore le maire : il ne reste que lui et un Villageois.
+        let cast = [Wolf, Villager, Villager, Villager, Villager];
+        let mut v = after(&cast, &[3, 4], Some(1), false);
+        v.game.night(v.now);
+        v.until(P::Wolves);
+        assert!(v.act(0, WolfAct::Mark(1)));
+        v.until(P::News);
+        while v.game.phase == P::News {
+            v.wait(100);
+        }
+        assert_eq!(v.game.phase, P::Over);
+        assert_eq!(v.view(2).ending, Some(WolfEnding::Wolves));
+        assert_eq!(v.view(2).winners, [0]);
+    }
+
+    #[test]
+    fn the_game_ends_as_soon_as_it_is_settled() {
+        use WolfEnding as E;
+        let four = [Wolf, Wolf, Villager, Villager, Villager];
+        let five = [Wolf, Villager, Villager, Hunter, Witch];
+        type Case<'a> = (&'a [Role], &'a [usize], Option<usize>, bool, Option<E>);
+        let cases: [Case; 12] = [
+            // Un contre un : maire ou non, le Loup-garou a gagné.
+            (&five, &[2, 3, 4], Some(1), true, Some(E::Wolves)),
+            (&five, &[2, 3, 4], Some(0), true, Some(E::Wolves)),
+            (&five, &[2, 3, 4], Some(2), false, Some(E::Wolves)),
+            // Deux contre deux, de jour : la voix double du village compte encore,
+            // qu'il ait un maire ou qu'il puisse en avoir un.
+            (&four, &[4], Some(2), true, None),
+            (&four, &[4], Some(4), true, None),
+            (&four, &[4], Some(0), true, Some(E::Wolves)),
+            // Après le vote, il est trop tard.
+            (&four, &[4], Some(2), false, Some(E::Wolves)),
+            (&four, &[4], Some(4), false, Some(E::Wolves)),
+            // Deux contre un : la voix double ne fait qu'égalité.
+            (&four, &[3, 4], Some(2), true, Some(E::Wolves)),
+            // Le Chasseur peut emporter le dernier Loup-garou.
+            (&five, &[1, 2, 4], Some(1), false, None),
+            (&five, &[0], Some(1), true, Some(E::Village)),
+            (&five, &[0, 1, 2, 3, 4], Some(1), true, Some(E::Nobody)),
+        ];
+        for (n, (cast, dead, mayor, day, ending)) in cases.into_iter().enumerate() {
+            let mut v = after(cast, dead, mayor, day);
+            v.game.resolve(v.now);
+            assert_eq!(v.game.ending, ending, "cas {n}");
+        }
+        // Seule contre un Loup-garou, la Sorcière espère tant qu'elle a sa potion de mort.
+        for (heal, poison) in [(false, true), (true, false)] {
+            let mut v = after(&five, &[1, 2, 3], None, false);
+            (v.game.heal, v.game.poison) = (heal, poison);
+            v.game.setup.mayor = false;
+            v.game.resolve(v.now);
+            assert_eq!(v.game.over(), !poison);
+        }
+    }
+
+    #[test]
+    fn the_hunter_only_shoots_if_it_matters() {
+        let shot = |cast: &[Role], dead: &[usize]| {
+            let mut v = after(cast, dead, None, false);
+            v.game.setup.mayor = false;
+            v.game.kill(0, Fate::Night);
+            v.game.resolve(v.now);
+            (v.game.phase, v.game.ending)
+        };
+        let cast = [Hunter, Wolf, Wolf, Villager, Villager];
+        // Plus de Loup-garou : le village a gagné, inutile de viser un innocent.
+        assert_eq!(shot(&cast, &[1, 2]), (P::Over, Some(WolfEnding::Village)));
+        // Un seul Loup-garou : il peut l'emporter, même s'il ne reste que lui.
+        assert_eq!(shot(&cast, &[2, 3]), (P::Hunter, None));
+        assert_eq!(shot(&cast, &[2, 3, 4]), (P::Hunter, None));
+        // Deux contre un : sa flèche ne sauve plus personne.
+        assert_eq!(shot(&cast, &[3]), (P::Over, Some(WolfEnding::Wolves)));
+    }
+
+    #[test]
+    fn nobody_votes_against_someone_who_left() {
+        let cast = [Wolf, Villager, Villager, Villager, Villager, Villager];
+        let mut v = Village::new(&cast, WolvesSetup::default());
+        v.until(P::Election);
+        for i in 0..5 {
+            assert!(v.act(i, WolfAct::Vote(Some(5))));
+        }
+        v.here[5] = false;
+        v.game.leave(5, v.now);
+        assert!(v.view(0).may, "sa voix est à redonner");
+        v.all_vote(Some(1));
+        v.until(P::Elected);
+        assert_eq!(v.view(0).mayor, Some(1));
+        v.until(P::Vote);
+        for (i, to) in [(0, 4), (1, 4), (2, 0), (3, 0)] {
+            assert!(v.act(i, WolfAct::Vote(Some(to))));
+        }
+        v.here[4] = false;
+        v.game.leave(4, v.now);
+        v.until(P::Verdict);
+        assert_eq!(v.view(1).chased, Some(0));
     }
 
     /// Des parties entières, jouées par des robots qui ne savent que ce qu'ils
