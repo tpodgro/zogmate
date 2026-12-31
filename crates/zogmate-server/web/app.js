@@ -264,6 +264,7 @@ const ICONS = {
   undo: 'M289-200q-13 0-21.5-8.5T259-230q0-13 8.5-21.5T289-260h280q70 0 120.5-46.5T740-422q0-69-50.5-115.5T569-584H274l93 93q9 9 9 21t-9 21q-9 9-21 9t-21-9L181-593q-5-5-7-10t-2-11q0-6 2-11t7-10l144-144q9-9 21-9t21 9q9 9 9 21t-9 21l-93 93h294q95 0 163.5 64T800-422q0 94-68.5 158T568-200H289Z',
   cards: 'm610-409 29-105q2-9-1-18t-11-14l-90-62q-6-5-13.5-2t-9.5 11l-29 105q-2 9 1 18t11 14l90 62q6 5 13.5 2t9.5-11ZM195-160l-66-27q-32-14-43.5-48t6.5-67l103-245v387Zm142 58q-34 0-58-24t-24-58v-313l137 368q3 8 6.5 14t9.5 13h-71Zm183-25q-23 8-46-2t-31-33L251-684q-8-23 2.5-46t33.5-31l319-115q23-8 46.5 2t31.5 33l193 521q8 23-2 46t-33 31L520-127Z',
   bell: 'M190-200q-13 0-21.5-8.5T160-230q0-13 8.5-21.5T190-260h50v-304q0-84 49.5-150.5T420-798v-22q0-25 17.5-42.5T480-880q25 0 42.5 17.5T540-820v22q81 17 130.5 83.5T720-564v304h50q13 0 21.5 8.5T800-230q0 13-8.5 21.5T770-200H190ZM480-80q-33 0-56.5-23.5T400-160h160q0 33-23.5 56.5T480-80Z',
+  eyeOff: 'M794-86 648-229q-41 15-83 22t-85 7q-136 0-247-75.5T56-471q-4-7-5.5-14T49-500q0-8 1.5-15t5.5-14q26-46 56-89t70-78L77-801q-9-9-9-21t9-21q9-9 21.5-9t21.5 9l716 716q8 8 8 19.5T836-87q-8 10-20.5 10T794-86ZM480-330q14 0 28.5-2t28.5-8L320-557q-5 14-7.5 28.5T310-500q0 71 49.5 120.5T480-330Zm5-470q135 0 245.5 76T905-528q4 7 5.5 13.5T912-500q0 8-1.5 14.5T905-472q-24 45-53.5 86.5T784-311q-11 10-25 9t-25-12l-93-93q-5-5-6-12.5t2-14.5q7-16 10-32.5t3-33.5q0-71-49.5-120.5T480-670q-17 0-33.5 3T414-657q-7 3-14.5 2t-12.5-6l-59-60q-14-14-10-33.5t23-25.5q35-11 71.5-15.5T485-800Zm72 219q20 20 28.5 46.5T589-480q-1 5-6 7.5t-10-2.5L455-593q-4-4-2.5-9.5t6.5-7.5q26-5 52 2.5t46 26.5Z',
 };
 function icon(name, size = 16, cls = '', tip = '') {
   const s = el('span', 'ic ' + cls);
@@ -1435,7 +1436,7 @@ function renameDialog() {
   const me = S.clients.get(S.me);
   dialog(tr('Changer de pseudo'), (card, ok) => {
     const input = el('input'); input.maxLength = 32; input.value = me.nickname; input.placeholder = tr('Ton pseudo');
-    card.append(emojiField(input), el('div', 'muted small', tr`Visible tout de suite par tout le monde. Ton tag #${tagOf(me.identity)} ne change pas : tes amis te retrouvent toujours.`));
+    card.append(emojiField(input), el('div', 'muted small', tr`Visible tout de suite par tout le monde. Ton tag #${tagOf(me.identity)} ne change pas : tes amis te retrouvent toujours.`), myTag());
     ok(tr('Enregistrer'), () => {
       const nickname = input.value.trim();
       if (!nickname) return false;
@@ -5984,7 +5985,16 @@ $('btn-deaf').onclick = () => {
   beep(S.deafened ? 'deafen' : 'undeafen');
 };
 $('btn-quit').onclick = confirmLeave;
-$('me-tag').onclick = () => { const me = S.clients.get(S.me); if (me) copy(`${me.nickname}#${tagOf(me.identity)}`, tr('Tag copié.')); };
+function copyTag() { const me = S.clients.get(S.me); if (me) copy(`${me.nickname}#${tagOf(me.identity)}`, tr('Tag copié.')); }
+$('me-tag').onclick = copyTag;
+// Mon tag, sur ma carte et sous mon pseudo : un clic le copie, pour qu'on m'ajoute en ami.
+function myTag() {
+  const b = el('button', 'link small with-icon my-tag');
+  b.type = 'button'; b.title = tr('Ton tag : clique pour copier « pseudo#TAG » et le donner à tes amis');
+  b.append('#' + tagOf(S.clients.get(S.me).identity), icon('copy', 13));
+  b.onclick = copyTag;
+  return b;
+}
 
 // Boutons de souris qui peuvent servir de touche. Le clic gauche et le clic droit
 // restent à la page.
@@ -6234,7 +6244,7 @@ function profileView(identity, fallback) {
     top.append(role);
   }
   const who = el('div', 'profile-name strong clip', name); who.style.color = nameColor(name, lookOf(identity));
-  body.append(top, who, el('div', 'muted small', '#' + tagOf(identity)));
+  body.append(top, who, me ? myTag() : el('div', 'muted small', '#' + tagOf(identity)));
   const about = (S.profiles.get(identity) || {}).about;
   const bot = S.botIds.has(identity);
   if (bot) botAbout(body, about || '');

@@ -302,6 +302,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Ce code a expiré.", "This code has expired."),
     ("Copier", "Copy"),
     ("Copié", "Copied"),
+    ("Afficher le mot de passe", "Show password"),
+    ("Cacher le mot de passe", "Hide password"),
     ("Valables encore {} min {} s, pour un seul appairage. Ne montre ni le QR code ni le code : ils donnent accès à ton compte.", "Valid for another {} min {} s, for a single pairing. Do not show the QR code or the code to anyone: they give access to your account."),
     ("Terminer", "Finish"),
     ("Retrouver mon compte sur cet appareil", "Get my account on this device"),

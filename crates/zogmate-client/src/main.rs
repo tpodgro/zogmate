@@ -5120,6 +5120,8 @@ impl App {
                             .color(pal().dim)
                             .small(),
                         );
+                    let tag = format!("#{}", zogmate_proto::tag_of(&self.my_identity));
+                    copied_code |= profile::my_tag(ui, &tag, self.my_friend_code().is_some());
                     let wanted = name.trim().to_string();
                     let valid = !wanted.is_empty();
                     if buttons(ui, tr("Enregistrer"), valid, &mut keep) || (enter && valid) {

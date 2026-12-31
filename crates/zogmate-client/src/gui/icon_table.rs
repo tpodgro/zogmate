@@ -288,3 +288,5 @@ pub const UNDO: &str = "\u{e08d}";
 pub const CARDS: &str = "\u{e08e}";
 /// Icône : centre de notifications.
 pub const BELL: &str = "\u{e08f}";
+/// Icône : cacher.
+pub const EYE_OFF: &str = "\u{e090}";

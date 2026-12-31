@@ -222,11 +222,13 @@ impl App {
             self.settings_open = true;
             self.settings_tab = super::prefs::PROFILE;
         }
-        if close || edit || !actions.is_empty() {
+        // Copier mon code laisse la carte ouverte : elle le confirme sur place.
+        let leaves = |a: &Action| !matches!(a, Action::CopyFriendCode);
+        if close || edit || actions.iter().any(leaves) {
             self.profile.card = None;
         }
         for a in actions {
-            self.apply(a);
+            self.apply_ctx(ctx, a);
         }
     }
 
@@ -325,11 +327,12 @@ impl App {
                 let ink = look::name_color(name, v.look(identity));
                 let font = theme::bold_font(18.0);
                 emoji::line(ui, name, font, ink, egui::Sense::hover());
-                ui.label(
-                    RichText::new(format!("#{}", zogmate_proto::tag_of(identity)))
-                        .color(p.dim)
-                        .small(),
-                );
+                let tag = format!("#{}", zogmate_proto::tag_of(identity));
+                if !me {
+                    ui.label(RichText::new(tag).color(p.dim).small());
+                } else if my_tag(ui, &tag, self.my_friend_code().is_some()) {
+                    actions.push(Action::CopyFriendCode);
+                }
                 let about = v.profiles.get(identity).map_or("", |p| p.about.as_str());
                 let bot = v.bot_ids.contains(identity);
                 if bot {
@@ -803,6 +806,42 @@ struct VolumeNote {
     volume: f32,
     /// Le volume à lui rendre, si elle vient d'être coupée.
     muted: Option<f32>,
+}
+
+/// Mon tag, sur ma carte et sous mon pseudo : un clic copie de quoi m'ajouter en ami, et une coche le
+/// confirme. `ready` : ai-je déjà un code à donner ?
+pub(super) fn my_tag(ui: &mut egui::Ui, tag: &str, ready: bool) -> bool {
+    let p = pal();
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let text = ui
+        .painter()
+        .layout_no_wrap(tag.to_string(), font, egui::Color32::PLACEHOLDER);
+    let size = egui::vec2(text.size().x + 20.0, text.size().y.max(18.0));
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let tip = tr("Copier ton code ami : qui le reçoit peut t'ajouter de n'importe où");
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    let done = r.id.with("copie");
+    if r.clicked() && ready {
+        motion::copy(ui.ctx(), done);
+    }
+    let lit = if r.has_focus() {
+        1.0
+    } else {
+        motion::hover(ui, &r)
+    };
+    let ink = theme::mix(p.dim, p.strong, lit);
+    let at = egui::pos2(rect.left(), rect.center().y - text.size().y / 2.0);
+    let icon_at = egui::pos2(rect.right() - 7.0, rect.center().y);
+    ui.painter().galley(at, text, ink);
+    let (icon, ink) = if motion::copied(ui.ctx(), done) {
+        (icons::CHECK, p.green)
+    } else {
+        (icons::COPY, ink)
+    };
+    icons::paint(ui.painter(), icon, icon_at, 14.0, ink);
+    r.on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// Où un curseur de volume laisse son réglage, pour qu'il soit retenu.

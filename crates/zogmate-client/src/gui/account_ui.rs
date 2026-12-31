@@ -628,13 +628,8 @@ impl App {
         }
         ui.horizontal(|ui| {
             ui.label(tr("Mot de passe"));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.account.password)
-                    .password(true)
-                    .hint_text(tr("8 caractères au moins"))
-                    .margin(egui::vec2(12.0, 9.0))
-                    .desired_width(200.0),
-            );
+            let hint = tr("8 caractères au moins");
+            form::secret(ui, &mut self.account.password, hint, 200.0);
         });
         let strong = self.account.password.chars().count() >= 8;
         ui.horizontal(|ui| {
