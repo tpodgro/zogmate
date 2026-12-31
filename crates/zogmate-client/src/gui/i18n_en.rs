@@ -3635,7 +3635,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Qu'est-ce qui rendrait Zogmate meilleur ?", "What would make Zogmate better?"),
     ("Que faisais-tu, et que s'est-il passé ?", "What were you doing, and what happened?"),
     ("Dis ce que tu penses de Zogmate.", "Say what you think of Zogmate."),
-    ("Le créateur de Zogmate reçoit ton texte, ta capture si tu en joins une, la version de l'application et le tag de ton compte. N'y mets rien de secret.", "The creator of Zogmate receives your text, your screenshot if you attach one, the app version and your account tag. Don't include anything secret."),
+    ("Le créateur de Zogmate reçoit ton texte, ta capture si tu en joins une, la version de l'application, ton pseudo et le tag de ton compte. N'y mets rien de secret.", "The creator of Zogmate receives your text, your screenshot if you attach one, the app version, your nickname and your account tag. Don't include anything secret."),
     ("Cette image ne s'ouvre pas.", "This image can't be opened."),
     ("Il n'y a pas d'image dans le presse-papiers.", "There is no image in the clipboard."),
     ("Je prépare l'image…", "Preparing the image…"),

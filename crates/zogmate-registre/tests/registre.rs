@@ -2058,6 +2058,7 @@ fn feedback(text: &str) -> Action {
         topic: Topic::Idea,
         text: text.into(),
         version: "0.30.0".into(),
+        name: "Zoé".into(),
         picture: None,
     }
 }
@@ -2067,6 +2068,7 @@ fn illustrated(text: &str, jpeg: &[u8]) -> Action {
         topic: Topic::Bug,
         text: text.into(),
         version: "0.39.0".into(),
+        name: "Tim".into(),
         picture: Some(pack(jpeg)),
     }
 }
@@ -2202,6 +2204,31 @@ fn erasing_an_account_erases_its_feedbacks() {
     let journal = std::fs::read_to_string(dir.journal()).unwrap();
     assert!(!journal.contains("secret"), "{journal}");
     assert!(!journal.contains("\"a\""), "{journal}");
+    assert_eq!(journal.matches("Zoé").count(), 2, "{journal}");
+}
+
+#[test]
+fn a_feedback_says_who_wrote_it() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "a", MONDAY);
+    let mut send = |text: &str, called: &str| {
+        let mut action = feedback(text);
+        let Action::Feedback { name, .. } = &mut action else {
+            unreachable!()
+        };
+        *name = called.into();
+        l.act("a", action, MONDAY).unwrap();
+    };
+    send("Une première idée", " Zoé\n\u{202E} ");
+    send("Une deuxième idée", &"é".repeat(40));
+    // Une application d'avant ne dit pas son pseudo : le dernier connu reste au top.
+    send("Une troisième idée", "");
+    drop(l);
+    let seen = dir.ledger().feedbacks(Status::New);
+    let names: Vec<&str> = seen.list.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["", &"é".repeat(32), "Zoé"]);
+    assert_eq!(seen.top[0].name, "é".repeat(32));
 }
 
 #[test]

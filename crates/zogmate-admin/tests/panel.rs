@@ -41,6 +41,7 @@ fn site(registre_key: &str) -> Site {
         topic: Topic::Idea,
         text: "Un thème violet".into(),
         version: "0.30.0".into(),
+        name: "Zoé".into(),
         picture: Some(zogmate_registre::feedback::pack(b"\xFF\xD8\xFFcapture")),
     };
     ledger
@@ -133,6 +134,11 @@ fn nothing_works_from_outside() {
         "historique",
         "services",
         "confirmer",
+        "courrier",
+        "courrier/lire",
+        "courrier/piece",
+        "courrier/ranger",
+        "courrier/repondre",
         "sortir",
     ] {
         let path = format!("POST /api/{path}");
@@ -244,6 +250,18 @@ fn feedbacks_are_read_and_judged() {
     assert!(account.contains(r#""balance":50"#), "{account}");
     let (_, seen) = s.send("POST /api/historique", &signed, "");
     assert!(seen.contains("Feedback n° 1 accepté") && !seen.contains("violet"));
+}
+
+#[test]
+fn a_panel_without_a_mailbox_says_so() {
+    let s = site("bonne");
+    let signed = s.enter();
+    let (status, answer) = s.send("POST /api/courrier", &signed, r#"{"folder":"inbox"}"#);
+    assert_eq!(status, 502);
+    assert!(answer.contains("no_mail"), "{answer}");
+    let empty = r#"{"folder":"inbox","uid":1,"text":" "}"#;
+    let (status, answer) = s.send("POST /api/courrier/repondre", &signed, empty);
+    assert!(status == 400 && answer.contains("bad_reply"), "{answer}");
 }
 
 #[test]

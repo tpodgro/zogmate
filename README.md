@@ -415,7 +415,7 @@ complémentaires* puis *Exécuter quand même*.
   cours de partie fait perdre sa mise ; si la partie est fermée avant la fin, elle est rendue. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
-  codes cadeaux, corrige un compte, lit les feedbacks, classe qui en envoie
+  codes cadeaux, corrige un compte, lit les feedbacks et les emails reçus par `contact@zogmate.com`, classe qui en envoie
   d'utiles, et garde l'historique de ce que
   l'administrateur a fait (`deploy/install-admin.sh`). Il s'installe comme une app depuis le
   navigateur, avec sa propre icône.
