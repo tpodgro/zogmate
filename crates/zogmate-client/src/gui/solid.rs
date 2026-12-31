@@ -3,7 +3,7 @@
 //! aussi (`assets/feu.glsl`).
 
 use super::flame::{Light, Volume};
-use eframe::egui::{self, Rect};
+use eframe::egui::{self, Pos2, Rect, vec2};
 use eframe::egui_glow::{self, glow};
 use glow::HasContext as _;
 use std::sync::{Arc, Mutex};
@@ -37,10 +37,10 @@ impl Program {
 }
 
 /// Tous les réglages de `flamme.glsl`, de `feu.glsl` et de `VERTEX`.
-const INPUTS: [&str; 19] = [
+const INPUTS: [&str; 20] = [
     "u_place", "u_axes", "u_box", "u_tip", "u_bend", "u_root", "u_count", "u_body", "u_color",
     "u_sky", "u_fire", "u_power", "u_ends", "u_foot", "u_cut", "u_floor", "u_pixel", "u_time",
-    "u_force",
+    "u_force", "u_bed",
 ];
 
 struct Programs {
@@ -84,15 +84,29 @@ impl Solids {
         })
     }
 
-    /// Le feu de camp, qui remplit ce rectangle.
-    pub fn fire(&self, rect: Rect, time: f32, force: f32) -> egui::PaintCallback {
+    /// Le feu de camp, son pied en `at` : il remplit le rond `bed` et monte de `high`,
+    /// en unités de la scène. Mêmes bords que `campfire` dans `scene.js`.
+    pub fn fire(
+        &self,
+        at: Pos2,
+        unit: f32,
+        bed: [f32; 3],
+        high: f32,
+        time: f32,
+        force: f32,
+    ) -> egui::PaintCallback {
+        let [wide, back, front] = bed;
+        let (side, top, low) = (wide * 1.12, high * 1.05 + back * 0.7, front + 0.05);
+        let rect = Rect::from_min_max(at - vec2(side, top) * unit, at + vec2(side, low) * unit);
         self.callback(rect, move |gl, programs, _| {
             let p = &programs.fire;
             unsafe {
                 gl.use_program(Some(p.program));
-                gl.uniform_2_f32(p.at("u_place"), 0.0, -1.0);
-                gl.uniform_4_f32(p.at("u_axes"), 1.0, 0.0, 0.0, 2.0);
-                gl.uniform_4_f32(p.at("u_box"), -1.0, 0.0, 1.0, 1.0);
+                let up = 2.0 / (top + low);
+                gl.uniform_2_f32(p.at("u_place"), 0.0, low * up - 1.0);
+                gl.uniform_4_f32(p.at("u_axes"), 1.0 / side, 0.0, 0.0, up);
+                gl.uniform_4_f32(p.at("u_box"), -side, -low, side, top);
+                gl.uniform_4_f32(p.at("u_bed"), wide, back, front, high);
                 gl.uniform_1_f32(p.at("u_time"), time);
                 gl.uniform_1_f32(p.at("u_force"), force);
                 square(gl, p);

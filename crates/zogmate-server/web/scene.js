@@ -30,7 +30,7 @@ const stage3d = {
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.enableVertexAttribArray(0);
     // Les programmes des flammes et du feu arrivent à part : en attendant, tout est à plat.
     const later = (file, main, names) => fetch(file).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((source) => (this.gl === gl ? this.program(FLAME_VERTEX, `precision highp float;\n${source}\nvoid main(){gl_FragColor=${main}();}`, names) : null)).catch((e) => log(file, e));
-    later('feu.glsl', 'fire', ['u_place', 'u_box', 'u_time', 'u_force']).then((p) => { this.camp = p; });
+    later('feu.glsl', 'fire', ['u_place', 'u_box', 'u_time', 'u_force', 'u_bed']).then((p) => { this.camp = p; });
     later('flamme.glsl', 'flame', ['u_place', 'u_box', 'u_tip', 'u_bend', 'u_root', 'u_count', 'u_body', 'u_color', 'u_sky', 'u_fire', 'u_power', 'u_pixel', 'u_floor', 'u_ends', 'u_foot', 'u_cut']).then((p) => { this.flames = p; });
     return true;
   },
@@ -83,14 +83,15 @@ const stage3d = {
       gl.drawElements(gl.TRIANGLES, n * m * 6, gl.UNSIGNED_SHORT, 0);
     }
   },
-  // Le feu de camp, dans le coin de l'image : `w` et `h` en pixels.
-  campfire(w, h, t, force) {
+  // Le feu de camp, dans le coin de l'image : `w` et `h` en pixels, le reste en unités de la scène.
+  campfire(w, h, t, force, bed, high, [side, top, low]) {
     const gl = this.gl, f = this.camp;
     this.size(Math.max(this.canvas.width, w), Math.max(this.canvas.height, h));
     gl.viewport(0, this.canvas.height - h, w, h);
     gl.useProgram(f.p);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.corners); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.uniform4f(f.u_place, 0, -1, 1, 2); gl.uniform4f(f.u_box, -1, 0, 1, 1);
+    const up = 2 / (top + low);
+    gl.uniform4f(f.u_place, 0, low * up - 1, 1 / side, up); gl.uniform4f(f.u_box, -side, -low, side, top); gl.uniform4f(f.u_bed, ...bed, high);
     gl.uniform1f(f.u_time, t); gl.uniform1f(f.u_force, force);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   },
