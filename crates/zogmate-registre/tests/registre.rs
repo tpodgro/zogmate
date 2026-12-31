@@ -2349,6 +2349,32 @@ fn the_proof_says_since_when() {
     assert_eq!(old.since, None);
 }
 
+/// Le badge des premiers va aux comptes ouverts avant l'heure dite, et à eux seuls.
+#[test]
+fn the_first_accounts_keep_their_badge() {
+    use zogmate_registre::rules::ALPHA_UNTIL;
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    assert!(!l.unlocked("ancien").alpha);
+    open(&mut l, "ancien", ALPHA_UNTIL);
+    open(&mut l, "nouveau", ALPHA_UNTIL + 1);
+    // Revenir plus tard, ou redémarrer le registre, n'y change rien.
+    open(&mut l, "ancien", ALPHA_UNTIL + 400 * DAY);
+    drop(l);
+    let mut l = dir.ledger();
+    assert!(l.unlocked("ancien").alpha);
+    assert!(!l.unlocked("nouveau").alpha);
+    // Effacé puis rouvert, c'est un nouveau compte.
+    l.act("ancien", Action::Erase, ALPHA_UNTIL + 401 * DAY)
+        .unwrap();
+    open(&mut l, "ancien", ALPHA_UNTIL + 402 * DAY);
+    assert!(!l.unlocked("ancien").alpha);
+    // Une preuve d'avant se lit toujours.
+    let old = r#"{"identity":"a","all":false,"items":[]}"#;
+    let old: zogmate_registre::signed::Unlocked = serde_json::from_str(old).unwrap();
+    assert!(!old.alpha);
+}
+
 /// Passé le dernier palier, les étoiles rapportent encore.
 #[test]
 fn a_season_goes_on_after_the_last_tier() {

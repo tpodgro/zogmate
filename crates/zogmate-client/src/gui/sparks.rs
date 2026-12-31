@@ -1210,6 +1210,7 @@ impl App {
         }
         let presents = self.new_presents(&answer.state.presents, &owned);
         self.new_medal(owned.since);
+        self.new_alpha(owned.alpha);
         self.sparks.owned = Some(owned);
         let moves = std::mem::take(&mut answer.state.moves);
         let before = self.sparks.state.as_ref().map(|s| s.balance);
@@ -1276,6 +1277,7 @@ impl App {
         self.settings.sparks_feedback_seen = 0;
         self.settings.sparks_season_seen = (0, 0);
         self.settings.sparks_medal_seen = 0;
+        self.settings.sparks_alpha_seen = false;
         self.settings.sparks_shop_seen = 0;
         self.settings.sparks_deeds.clear();
         self.settings.save();
@@ -2357,6 +2359,7 @@ mod tests {
             all: false,
             items: vec![(1, 2), (1, 3), (3, 1)],
             since: None,
+            alpha: false,
             wishes: vec![],
         };
         assert_eq!(unseen(&all, 0, now, &owned), [(3, 1), (1, 3)]);

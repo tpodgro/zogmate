@@ -398,6 +398,8 @@ pub struct Settings {
     pub sparks_season_seen: (u32, u8),
     /// Combien de badges d'ancienneté m'ont été annoncés.
     pub sparks_medal_seen: usize,
+    /// Le badge des premiers m'a été annoncé.
+    pub sparks_alpha_seen: bool,
     /// Dernier jour où une envie m'a été annoncée dans la vitrine.
     pub sparks_shop_seen: u64,
     /// Gains uniques déjà reçus, que je ne veux plus voir dans la liste.
@@ -580,6 +582,7 @@ impl Default for Settings {
             sparks_present_seen: 0,
             sparks_season_seen: (0, 0),
             sparks_medal_seen: 0,
+            sparks_alpha_seen: false,
             sparks_shop_seen: 0,
             sparks_feedback_seen: 0,
             sparks_hidden: Vec::new(),

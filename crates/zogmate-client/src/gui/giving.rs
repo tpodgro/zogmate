@@ -258,6 +258,7 @@ mod tests {
             all: false,
             items,
             since: None,
+            alpha: false,
             wishes: vec![],
         }
     }
