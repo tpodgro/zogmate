@@ -3002,6 +3002,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Prochain objet dans {} s", "Next throw in {} s"),
     ("Objets lancés", "Thrown objects"),
     ("tu as perdu : tu ne peux plus rien lancer", "you lost: you can't throw anything anymore"),
+    ("ce joueur a perdu : on ne lui lance plus rien", "this player lost: nothing can be thrown at them anymore"),
     ("Lancer cet objet", "Throw this"),
     ("Lancer un objet sur {}", "Throw something at {}"),
     ("Sur qui ?", "At whom?"),

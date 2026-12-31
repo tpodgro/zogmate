@@ -119,8 +119,8 @@ pub fn ignore_item(ui: &mut egui::Ui, on: bool) -> bool {
         .clicked()
 }
 
-/// Ceux que je peux viser.
-fn targets(t: &Table) -> Vec<usize> {
+/// Ceux que je peux viser : qui a perdu ne pourrait pas répondre.
+fn targets(t: &Table, felt: &Felt) -> Vec<usize> {
     let gone = |i: usize| match &t.stage {
         Stage::Refuge(r) => r.phase != RefugePhase::Over && r.gone.contains(&(i as u8)),
         Stage::Wolves(w) => w.phase != WolfPhase::Over && w.dead.contains(&(i as u8)),
@@ -128,7 +128,7 @@ fn targets(t: &Table) -> Vec<usize> {
     };
     let me = t.me.map(usize::from);
     let all = t.seats.iter().enumerate();
-    all.filter(|(i, s)| s.here && Some(*i) != me && !gone(*i))
+    all.filter(|(i, s)| s.here && Some(*i) != me && !gone(*i) && !t.lost(felt, *i))
         .map(|(i, _)| i)
         .collect()
 }
@@ -177,8 +177,13 @@ impl Tosses {
     }
 
     /// Sous les réactions : un objet, puis sur qui. À deux, la cible est toute trouvée.
-    pub fn menu(&mut self, ui: &mut egui::Ui, t: &Table) -> Option<(usize, &'static str)> {
-        let all = targets(t);
+    pub fn menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        t: &Table,
+        felt: &Felt,
+    ) -> Option<(usize, &'static str)> {
+        let all = targets(t, felt);
         if all.is_empty() {
             return None;
         }
@@ -217,11 +222,12 @@ impl Tosses {
         &mut self,
         ui: &egui::Ui,
         t: &Table,
+        felt: &Felt,
         seats: &Seats,
         may: bool,
         blocked: &BTreeMap<String, Blocked>,
     ) -> Option<Aimed> {
-        let all = if may { targets(t) } else { vec![] };
+        let all = if may { targets(t, felt) } else { vec![] };
         let me = t.me.map(usize::from);
         let someone = |i: usize| Some(i) != me && t.seats.get(i).is_some_and(|s| !s.robot());
         let mut chosen = None;

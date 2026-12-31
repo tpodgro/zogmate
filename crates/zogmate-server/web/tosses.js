@@ -26,7 +26,7 @@ function pokerLost(t, seat) {
 
 function tossTargets(t) {
   const v = t.stage.Refuge || t.stage.Wolves, gone = v && v.phase !== 'Over' ? v.gone || v.dead : [];
-  return t.seats.map((s, i) => i).filter((i) => i !== t.me && t.seats[i].here && !gone.includes(i));
+  return t.seats.map((s, i) => i).filter((i) => i !== t.me && t.seats[i].here && !gone.includes(i) && !pokerLost(t, i));
 }
 function throwAt(seat, item) {
   if (performance.now() - tosses.sent < THROW_EVERY) return;
