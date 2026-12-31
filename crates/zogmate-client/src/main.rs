@@ -839,10 +839,8 @@ impl Toast {
     /// Le temps de le lire.
     fn life(&self) -> Duration {
         Duration::from_secs(match self {
-            // Plusieurs lignes à lire.
-            _ if self.gains.len() > 1 => 8,
-            _ if !self.gains.is_empty() => 4,
-            _ if self.error || self.go.is_some() => 8,
+            // Quelque chose à lire, ou une quête réussie.
+            _ if self.error || self.go.is_some() || !self.gains.is_empty() => 8,
             _ => 5,
         })
     }

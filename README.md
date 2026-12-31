@@ -120,6 +120,8 @@ complémentaires* puis *Exécuter quand même*.
   réglages tout faits.
 - **Tes réglages restent les tiens** : une mise à jour ne change ni tes volumes,
   ni ceux des autres, ni ton micro. Un fichier abîmé reprend sa dernière copie.
+  Une quête réussie juste avant est payée au retour, et un autre appareil resté sur
+  une version plus ancienne n'efface rien.
 - **Même volume pour tout le monde** : ceux qui sont trop forts baissent, ceux
   qu'on entend mal remontent, peu à peu et sans suivre chaque mot. À couper dans
   Réglages, « Voix et micro ».
