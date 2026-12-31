@@ -119,6 +119,13 @@ impl Sound {
         matches!(self, Join | Leave)
     }
 
+    /// Va de soi quand j'arrive sur un serveur : je suis remis dans mon canal, les
+    /// autres reviennent en même temps que moi, une partie y est en cours. Le son de
+    /// mon arrivée suffit ; ensemble, ils faisaient un bruit fort et brouillé.
+    pub fn comes_with_arrival(self) -> bool {
+        self.is_presence() || matches!(self, Sound::Moved | Sound::GameNew)
+    }
+
     /// La voix sait-elle le dire ? Une phrase ferait attendre qui me chuchote :
     /// là, c'est un son ou rien. Un cadeau n'a pas de phrase enregistrée.
     pub fn is_spoken(self) -> bool {

@@ -10,7 +10,8 @@ use zogmate_client::audio::{AudioOptions, Controls, TransmitMode};
 use zogmate_client::net;
 use zogmate_client::session::{ConnectParams, Event, Session};
 use zogmate_proto::games::{
-    Act, CHIPS, Felt, House, Kind, Move, PokerSetup, Rebuy, Setup, Stage, Table,
+    Act, CHIPS, DrawPhase, Felt, House, Kind, MAX_WAGER, Move, PokerSetup, Rebuy, Setup, Stage,
+    Table, Wager,
 };
 use zogmate_proto::{ClientMsg, ServerMsg};
 use zogmate_registre::http::{Answer, Service};
@@ -56,6 +57,38 @@ impl Player<'_> {
                 Err(_) => panic!("délai dépassé : {what}"),
             }
         }
+    }
+
+    /// Pareil, pour un jeu hors poker, dont la mise arrive juste avant la table.
+    fn bet<T>(&self, what: &str, f: impl Fn(&Table, &Wager) -> Option<T>) -> T {
+        let end = Instant::now() + Duration::from_secs(20);
+        let mut wager = None;
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            match self.s.events.recv_timeout(left) {
+                Ok(Event::Server(ServerMsg::Wager(w))) => wager = Some(w),
+                Ok(Event::Server(ServerMsg::Table(Some(t)))) => {
+                    if let Some(v) = f(&t, &wager.take().expect("la mise avant la table")) {
+                        return v;
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => panic!("délai dépassé : {what}"),
+            }
+        }
+    }
+
+    /// Dépose sa mise dans un jeu hors poker.
+    fn wager(&self, table: &str, amount: u32) {
+        let answer = self.ask(Action::Wager {
+            table: table.into(),
+            amount,
+        });
+        let ticket = answer.ticket.expect("une preuve");
+        self.act(Act::Ticket {
+            body: ticket.body,
+            signature: ticket.signature,
+        });
     }
 
     /// Dépose la mise d'un tournoi. Rend la preuve donnée au serveur.
@@ -222,8 +255,131 @@ fn sparks_follow_the_chips() {
     joins_a_paid_tournament(&ana, &bob, &zoe);
     ana.act(Act::Close);
     shares_the_pot([&ana, &bob, &zoe]);
+    draws_for_sparks([&ana, &bob, &zoe]);
     drop(running);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Un Gribouille avec une mise : elle change, chacun mise, deux joueurs s'en vont, et le
+/// dernier emporte tout. Puis une partie fermée trop tôt, où chacun retrouve sa mise.
+fn draws_for_sparks(players: [&Player; 3]) {
+    let [ana, bob, zoe] = players;
+    let balances = || players.map(|p| p.ask(Action::Open).state.balance);
+    let before = balances();
+    // Chacun attend de voir la table ouverte pour s'y asseoir.
+    let join = |before: &str| {
+        for p in [bob, zoe] {
+            p.bet("une table ouverte", |t, _| {
+                (t.stage == Stage::Waiting && t.id != before).then_some(())
+            });
+            p.act(Act::Join);
+        }
+    };
+    ana.act(Act::Open(Setup::new(Kind::Draw)));
+    join("");
+    ana.bet("trois joueurs", |t, w| {
+        (t.seats.len() == 3).then(|| assert_eq!(w, &Wager::default()))
+    });
+    // La mise est plafonnée, et seul le gérant la choisit.
+    bob.act(Act::Wager(10));
+    ana.act(Act::Wager(5000));
+    let old = ana.bet("la mise", |t, w| {
+        (w.stake > 0).then(|| {
+            assert_eq!(w.stake, MAX_WAGER);
+            t.id.clone()
+        })
+    });
+    bob.wager(&old, MAX_WAGER);
+    ana.bet("la mise de Bob", |t, _| t.seats[1].paid.then_some(()));
+    ana.act(Act::Wager(30));
+    let id = ana.bet("une autre mise", |t, w| {
+        (w.stake == 30).then(|| {
+            assert!(t.id != old && t.seats.iter().all(|s| !s.paid));
+            t.id.clone()
+        })
+    });
+    bob.ask(Action::Unstake { table: old });
+    let begin = |id: &str| {
+        for p in players {
+            p.wager(id, 30);
+        }
+        ana.bet("trois mises", |t, _| {
+            t.seats.iter().all(|s| s.paid).then_some(())
+        });
+        ana.act(Act::Start);
+        for p in players {
+            p.bet("la partie", |t, _| {
+                matches!(&t.stage, Stage::Draw(d) if d.phase == DrawPhase::Choosing).then_some(())
+            });
+            p.ask(Action::Playing {
+                table: id.into(),
+                players: 3,
+            });
+        }
+    };
+    begin(&id);
+    assert_eq!(balances(), before.map(|b| b - 30));
+
+    // On n'enlève personne ; on peut partir, et on y perd sa mise.
+    ana.act(Act::Pick(0));
+    let names = ana.bet("le dessin", |t, _| {
+        let drawing = matches!(&t.stage, Stage::Draw(d) if d.phase == DrawPhase::Drawing);
+        drawing.then(|| {
+            t.seats
+                .iter()
+                .map(|s| s.identity.clone())
+                .collect::<Vec<_>>()
+        })
+    });
+    ana.act(Act::Remove(names[1].clone()));
+    refused(ana, "on n'enlève personne d'une partie avec mise");
+    for p in [zoe, bob] {
+        p.act(Act::Leave);
+        p.ask(Action::Concede { table: id.clone() });
+    }
+    let winners = ana.bet("la fin", |t, w| {
+        let over = matches!(t.stage, Stage::Over(_));
+        assert_eq!(over, w.winners.is_some());
+        w.winners.clone()
+    });
+    assert_eq!(winners, names[..1]);
+    ana.ask(Action::Ranking {
+        table: id.clone(),
+        order: winners,
+    });
+    let won = balances();
+    assert_eq!(won, [before[0] + 60, before[1] - 30, before[2] - 30]);
+
+    // Une autre, que le gérant ferme en plein milieu.
+    ana.act(Act::Again);
+    join(&id);
+    let next = ana.bet("trois joueurs", |t, w| {
+        (t.seats.len() == 3 && t.id != id).then(|| {
+            assert_eq!((w.stake, &w.winners), (30, &None));
+            t.id.clone()
+        })
+    });
+    begin(&next);
+    ana.act(Act::Close);
+    for p in players {
+        p.ask(Action::Ranking {
+            table: next.clone(),
+            order: vec![],
+        });
+    }
+    assert_eq!(balances(), won);
+}
+
+/// Attend que le serveur refuse ce que ce joueur vient de demander.
+fn refused(p: &Player, why: &str) {
+    let end = Instant::now() + Duration::from_secs(10);
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match p.s.events.recv_timeout(left).expect("un refus") {
+            Event::Server(ServerMsg::Error { message }) if message == why => return,
+            _ => {}
+        }
+    }
 }
 
 /// Le pot partagé entre les deux premiers : le serveur dit qui ils sont, et le registre

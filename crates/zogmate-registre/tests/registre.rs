@@ -1562,6 +1562,128 @@ fn an_erased_account_leaves_its_share() {
     assert_eq!(balance(&mut dir.ledger(), "a"), 148);
 }
 
+fn wager(amount: u32) -> Action {
+    Action::Wager {
+        table: TABLE.into(),
+        amount,
+    }
+}
+
+/// Une partie hors poker, à 50 Sparks la place.
+fn wagered(dir: &Dir, ids: &[&str]) -> Ledger {
+    let mut l = dir.ledger();
+    for id in ids {
+        open(&mut l, id, MONDAY - 7 * DAY);
+        l.adjust(id, 100, "", MONDAY).unwrap();
+        assert_eq!(fate(&mut l, id, wager(50), MONDAY), Some(Fate::Open));
+    }
+    l.act(ids[0], playing(ids.len() as u8), MONDAY).unwrap();
+    l
+}
+
+#[test]
+fn a_winning_team_shares_everything() {
+    let dir = Dir::new();
+    // Plus de monde qu'à une table de poker.
+    let ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+    let mut l = wagered(&dir, &ids);
+    // « j » s'en va en cours de partie.
+    l.act("j", concede(), MONDAY + 60).unwrap();
+    let team = ["a", "b", "c"];
+    for id in &ids[..8] {
+        l.act(id, ranking(&team), MONDAY + 90).unwrap();
+        assert_eq!(balance(&mut l, "a"), 50);
+    }
+    // Le dernier perdant est d'accord lui aussi.
+    let lost = l.act("i", ranking(&team), MONDAY + 91).unwrap();
+    assert_eq!(lost.stake.unwrap().fate, Fate::Lost);
+    drop(l);
+    let mut l = dir.ledger();
+    for (id, has) in [("a", 217), ("b", 217), ("c", 216), ("d", 50), ("j", 50)] {
+        assert_eq!(balance(&mut l, id), has, "{id}");
+    }
+}
+
+#[test]
+fn a_cancelled_game_returns_the_stakes() {
+    let dir = Dir::new();
+    let mut l = wagered(&dir, &["a", "b", "c"]);
+    l.act("a", ranking(&[]), MONDAY + 60).unwrap();
+    // Un tricheur ne profite pas de la fermeture.
+    l.act("b", ranking(&["b"]), MONDAY + 60).unwrap();
+    l.act("c", ranking(&[]), MONDAY + 60).unwrap();
+    assert_eq!(balance(&mut l, "b"), 50);
+    let end = l.act("b", ranking(&[]), MONDAY + 61).unwrap();
+    assert_eq!(end.stake.unwrap().fate, Fate::Refunded);
+    for id in ["a", "b", "c"] {
+        assert_eq!(balance(&mut l, id), 100, "{id}");
+    }
+}
+
+#[test]
+fn a_loser_who_lies_only_cancels_the_game() {
+    let dir = Dir::new();
+    let mut l = wagered(&dir, &["a", "b", "c"]);
+    for s in [0, 300, 600, 899] {
+        l.act("a", ranking(&["a"]), MONDAY + s).unwrap();
+        l.act("b", ranking(&["a"]), MONDAY + s).unwrap();
+        l.act("c", ranking(&["c"]), MONDAY + s).unwrap();
+        assert_eq!(balance(&mut l, "a"), 50);
+    }
+    let end = l.act("a", ranking(&["a"]), MONDAY + 900).unwrap();
+    assert_eq!(end.stake.unwrap().fate, Fate::Refunded);
+}
+
+#[test]
+fn a_silent_loser_does_not_hold_the_pot() {
+    let dir = Dir::new();
+    let mut l = wagered(&dir, &["a", "b"]);
+    l.act("b", playing(2), MONDAY + 1).unwrap();
+    let mut at = |s| fate(&mut l, "a", ranking(&["a"]), MONDAY + s);
+    assert_eq!(at(120), Some(Fate::Playing));
+    assert_eq!(at(301), Some(Fate::Won));
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (150, 50));
+}
+
+#[test]
+fn a_game_believed_over_goes_on() {
+    let dir = Dir::new();
+    let mut l = wagered(&dir, &["a", "b"]);
+    l.act("a", ranking(&[]), MONDAY + 1).unwrap();
+    // Longtemps après, la partie dure encore : rien n'est rendu.
+    for m in 1..=30 {
+        for id in ["a", "b"] {
+            l.act(id, playing(2), MONDAY + m * 60).unwrap();
+        }
+    }
+    assert_eq!(balance(&mut l, "a"), 50);
+    l.act("b", ranking(&["b"]), MONDAY + 1860).unwrap();
+    l.act("a", ranking(&["b"]), MONDAY + 1860).unwrap();
+    assert_eq!((balance(&mut l, "a"), balance(&mut l, "b")), (50, 150));
+}
+
+#[test]
+fn wagers_stay_small_and_apart() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    for id in ["a", "b"] {
+        open(&mut l, id, MONDAY - 7 * DAY);
+        l.adjust(id, 500, "", MONDAY).unwrap();
+    }
+    for wrong in [wager(0), wager(101), stake_for(0)] {
+        assert_eq!(l.act("a", wrong, MONDAY), Err(Refusal::BadRequest));
+    }
+    l.act("a", wager(100), MONDAY).unwrap();
+    // Personne ne mise pour un autre partage, ni une fois la partie commencée.
+    let other = l.act("b", stake(TABLE, 100), MONDAY);
+    assert_eq!(other, Err(Refusal::PotClosed));
+    l.act("b", wager(100), MONDAY).unwrap();
+    l.act("a", playing(2), MONDAY).unwrap();
+    open(&mut l, "c", MONDAY - 7 * DAY);
+    l.adjust("c", 500, "", MONDAY).unwrap();
+    assert_eq!(l.act("c", wager(100), MONDAY), Err(Refusal::PotClosed));
+}
+
 fn rebuy(entry: u8) -> Action {
     Action::Rebuy {
         table: TABLE.into(),

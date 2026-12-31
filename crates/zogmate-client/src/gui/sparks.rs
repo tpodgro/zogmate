@@ -1009,6 +1009,7 @@ impl App {
                 | Action::PlayLimit(_)
                 | Action::Stake { .. }
                 | Action::StakeShared { .. }
+                | Action::Wager { .. }
                 | Action::Bring { .. }
                 | Action::Feedback { .. }
                 | Action::Erase
@@ -1060,7 +1061,9 @@ impl App {
                     self.ask_sparks(Action::Open);
                 } else if clicked || opening {
                     self.sparks.message = Some((refusal(&code).into(), true));
-                    if let Action::Stake { table, .. } | Action::StakeShared { table, .. } = &action
+                    if let Action::Stake { table, .. }
+                    | Action::StakeShared { table, .. }
+                    | Action::Wager { table, .. } = &action
                         && self.enters_with(table)
                     {
                         // Assis à la table, je ne vois pas ce message.

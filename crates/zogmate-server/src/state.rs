@@ -316,6 +316,8 @@ const V49: u32 = 49;
 const V50: u32 = 50;
 /// Protocole des chuchotements refusés pendant un partage.
 const V51: u32 = 51;
+/// Protocole des mises hors poker.
+const V52: u32 = 52;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 

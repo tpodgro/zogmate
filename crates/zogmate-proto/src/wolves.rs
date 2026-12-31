@@ -307,7 +307,11 @@ pub fn robot(
         WolfPhase::Election => Some(WolfAct::Vote(among(&|_| true))),
         WolfPhase::Vote => Some(WolfAct::Vote(suspect())),
         WolfPhase::Hunter => Some(WolfAct::Shoot(suspect())),
-        WolfPhase::Heir => suspect().map(WolfAct::Heir),
+        // Le maire laisse sa place à son camp, autant qu'il le sache.
+        WolfPhase::Heir => among(&|i| wolf && role(i) == Some(Role::Wolf))
+            .or_else(|| among(&|i| role(i) != Some(Role::Wolf)))
+            .or_else(|| among(&|_| true))
+            .map(WolfAct::Heir),
         WolfPhase::Lovers
         | WolfPhase::News
         | WolfPhase::Elected
@@ -319,6 +323,37 @@ pub fn robot(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_robot_mayor_leaves_the_seat_to_its_side() {
+        for (mine, heir) in [(Role::Wolf, 1), (Role::Seer, 2)] {
+            let v = WolvesView {
+                phase: WolfPhase::Heir,
+                day: 2,
+                role: Some(mine),
+                known: vec![(0, mine), (1, Role::Wolf)],
+                dead: vec![0],
+                lovers: None,
+                mayor: Some(0),
+                acting: Some(0),
+                may: true,
+                shown: None,
+                victim: None,
+                heal: false,
+                poison: false,
+                healed: false,
+                marks: vec![],
+                glimpse: None,
+                voted: vec![],
+                ballots: vec![],
+                news: vec![],
+                chased: None,
+                ending: None,
+                winners: vec![],
+            };
+            assert_eq!(robot(&v, 0, 3, |_| 0), Some(WolfAct::Heir(heir)));
+        }
+    }
 
     #[test]
     fn every_village_is_fair_from_the_start() {

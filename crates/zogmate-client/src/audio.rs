@@ -556,10 +556,21 @@ impl Controls {
     }
     /// Joue un son de notification.
     pub fn play(&self, sound: crate::sounds::Sound) {
+        if sound.comes_with_arrival() && self.arriving() {
+            return;
+        }
         if !self.silent(sound) && !self.too_soon(sound) {
             let (data, spoken) = self.voiced(sound);
             self.play_at(data, None, spoken);
         }
+    }
+    /// Le son de mon arrivée sur le serveur attend encore, ou s'entend en ce moment.
+    fn arriving(&self) -> bool {
+        let mine = [Sound::Connected, Sound::Back].map(|s| self.voiced(s).0);
+        self.sfx.lock().is_ok_and(|q| {
+            q.iter()
+                .any(|p| mine.iter().any(|data| Arc::ptr_eq(data, &p.0)))
+        })
     }
     /// Un poke : le bruit de son animation, sauf si la voix l'annonce.
     pub fn play_poke(&self, style: u8) {
@@ -1348,6 +1359,7 @@ fn open_sink(device: &Option<String>) -> Result<(cpal::Stream, Sink, Arc<Link>)>
     stream.play().context("démarrage de la sortie")?;
     let link = needs.link.clone();
     let sink = Sink::Device {
+        opened: Instant::now(),
         prod,
         sides: Box::new([
             Resampler::new(SAMPLE_RATE, rate),
@@ -1890,8 +1902,12 @@ fn capture_thread(
 // Thread de mixage
 // ---------------------------------------------------------------------------
 
+/// Temps pendant lequel une sortie qui vient de s'ouvrir garde plus d'avance.
+const SETTLING: Duration = Duration::from_secs(3);
+
 enum Sink {
     Device {
+        opened: Instant,
         prod: OutputQueue,
         sides: Box<[Resampler; 2]>,
         rate: usize,
@@ -1913,11 +1929,19 @@ impl Sink {
 
     /// Échantillons à garder d'avance : 40 ms, davantage si la carte son
     /// demande de gros blocs (Bluetooth) ou s'est déjà trouvée à court.
-    fn target(rate: usize, needs: &OutputNeeds) -> usize {
+    /// `open` : depuis quand elle est ouverte. Au début, Zogmate finit souvent de se
+    /// lancer et occupe la machine : on prend plus d'avance, sinon le premier son
+    /// sort haché.
+    fn target(rate: usize, needs: &OutputNeeds, open: Duration) -> usize {
         let block = needs.block.load(Ordering::Relaxed);
         let shortages = needs.underruns.load(Ordering::Relaxed).min(8) as usize;
         let wanted = (rate * 40 / 1000).max(block + rate * 25 / 1000) + shortages * rate / 100;
-        wanted.min(rate * 300 / 1000)
+        let least = if open < SETTLING {
+            rate * 150 / 1000
+        } else {
+            0
+        };
+        wanted.max(least).min(rate * 300 / 1000)
     }
 }
 
@@ -2001,8 +2025,12 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
         // de la carte son qui cadence tout, sans dérive.
         let ready = match &mut sink {
             Sink::Device {
-                prod, rate, needs, ..
-            } => prod.waiting() < Sink::target(*rate, needs),
+                prod,
+                rate,
+                needs,
+                opened,
+                ..
+            } => prod.waiting() < Sink::target(*rate, needs, opened.elapsed()),
             Sink::Null { next } => due(next),
         };
         if !ready {
@@ -2687,5 +2715,56 @@ mod tests {
         assert_eq!(line(), [mute, phrase(Sound::Poke)]);
         c.preview(Sound::Unmute);
         assert_eq!(line(), [phrase(Sound::Poke), unmute]);
+    }
+
+    /// Fait sonner `list` d'un coup et rend ce qui sort.
+    fn heard_together(list: &[Sound]) -> Vec<f32> {
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        c.mix_sounds(true);
+        c.set_sfx_sets(|_| zogmate_server::chimes::chosen(""));
+        list.iter().for_each(|s| c.play(*s));
+        let mut out = Vec::new();
+        while !c.sfx.lock().unwrap().is_empty() {
+            let mut mix = [0f32; FRAME_SAMPLES * 2];
+            c.mix_sfx(&mut mix);
+            out.extend(mix.chunks(2).map(|s| s[0]));
+        }
+        out
+    }
+
+    /// De retour tout seul après une mise à jour : on arrive, on est remis dans son
+    /// canal et les autres reviennent au même instant. Un seul son, pas un vacarme.
+    #[test]
+    fn coming_back_makes_one_sound() {
+        use Sound::*;
+        for first in [Connected, Back] {
+            let all = heard_together(&[first, Moved, Join, Leave, GameNew]);
+            assert!(
+                !all.is_empty() && all == heard_together(&[first]),
+                "{first:?}"
+            );
+        }
+        // Ce qui m'attend s'entend quand même, et le reste une fois l'arrivée finie.
+        assert_ne!(heard_together(&[Back, Private]), heard_together(&[Back]));
+        assert_ne!(heard_together(&[Moved, Join]), heard_together(&[Moved]));
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        c.mix_sounds(true);
+        c.set_sfx_sets(|_| zogmate_server::chimes::chosen(""));
+        c.play(Back);
+        c.mix_sfx(&mut vec![0.0; SAMPLE_RATE as usize * 4]);
+        c.play(Moved);
+        assert_eq!(c.sfx.lock().unwrap().len(), 1);
+    }
+
+    /// L'application qui démarre occupe la machine : la sortie prend de l'avance,
+    /// puis revient au délai court.
+    #[test]
+    fn a_fresh_output_keeps_more_ahead() {
+        let needs = OutputNeeds::default();
+        assert_eq!(Sink::target(48_000, &needs, Duration::ZERO), 7_200);
+        assert_eq!(Sink::target(48_000, &needs, SETTLING), 1_920);
+        // Une carte son qui demande davantage est toujours servie.
+        needs.block.store(12_000, Ordering::Relaxed);
+        assert_eq!(Sink::target(48_000, &needs, Duration::ZERO), 13_200);
     }
 }

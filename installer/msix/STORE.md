@@ -98,8 +98,8 @@ honnêtement :
 - le contenu échangé n'est pas modéré par l'éditeur (chaque serveur a ses
   propres modérateurs) ;
 - pas d'achats, pas de publicité, pas de partage de position ;
-- **jeu d'argent simulé : oui**. Le canal propose un poker (Texas hold'em, en tournoi ou en cashgame), gratuit
-  ou en misant des Sparks. Les Sparks se gagnent en utilisant l'application : ils ne
+- **jeu d'argent simulé : oui**. Le canal propose un poker (Texas hold'em, en tournoi ou en cashgame) et trois
+  autres jeux, gratuits ou en misant des Sparks. Les Sparks se gagnent en utilisant l'application : ils ne
   s'achètent pas, ne se revendent pas et ne s'échangent contre aucun argent ni lot ;
 - jeu d'argent réel, mises en argent réel ou en cryptomonnaie : **non**.
 
@@ -151,7 +151,7 @@ nouvelle note, réponds comme ci-dessus.
 > Per channel, server-wide or private. Paste images, drop files, play videos in place, color emoji and GIF search.
 >
 > GAMES
-> Start a game in your channel: Scribble, where one draws and the others guess, Who Blew It?, where a traitor hides among you, Werewolf, where the village hunts its wolves, or Texas hold'em poker, free or with Sparks at stake. Sparks are points you earn in the app: they can't be bought or turned into money.
+> Start a game in your channel: Scribble, where one draws and the others guess, Who Blew It?, where a traitor hides among you, Werewolf, where the village hunts its wolves, or Texas hold'em poker. Every game is free, or can be played with Sparks at stake. Sparks are points you earn in the app: they can't be bought or turned into money.
 >
 > FRIENDS AND DIRECT CALLS
 > Add a friend with a friend code, then call them without any server, machine to machine, end-to-end encrypted.
@@ -164,8 +164,9 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> WHAT'S NEW: Settings now shows what changed in each version, in English or French.
-> POKER: you can no longer throw objects at a player who is out.
+> GAMES: Scribble, Who Blew It? and Werewolf can now be played with Sparks at stake, up to 100 each. The winners share the pot.
+> WEREWOLF: the game ends as soon as it is settled.
+> SOUNDS: a single sound when you come back after an update.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -221,7 +222,7 @@ voice server, team chat
 > Par canal, global ou privé. Colle des images, dépose des fichiers, lis les vidéos sur place, émojis en couleur et recherche de GIF.
 >
 > JEUX
-> Lance une partie dans ton canal : Gribouille, où l'un dessine et les autres devinent, Qui a soufflé ?, où un traître se cache parmi vous, Loup-garou, où le village cherche ses loups, ou un poker Texas hold'em, gratuit ou en misant des Sparks. Les Sparks sont des points gagnés dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
+> Lance une partie dans ton canal : Gribouille, où l'un dessine et les autres devinent, Qui a soufflé ?, où un traître se cache parmi vous, Loup-garou, où le village cherche ses loups, ou un poker Texas hold'em. Chaque jeu est gratuit, ou se joue en misant des Sparks. Les Sparks sont des points gagnés dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 >
 > AMIS ET APPELS DIRECTS
 > Ajoute un ami avec son code ami, puis appelle-le sans serveur, d'une machine à l'autre, chiffré de bout en bout.
@@ -234,8 +235,9 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> NOUVEAUTÉS : les réglages montrent maintenant ce qui a changé dans chaque version, en français ou en anglais.
-> POKER : on ne peut plus lancer d'objets sur un joueur éliminé.
+> JEUX : Gribouille, Qui a soufflé ? et Loup-garou peuvent se jouer en misant des Sparks, 100 au plus chacun. Les gagnants se partagent le pot.
+> LOUP-GAROU : la partie s'arrête dès que tout est joué.
+> SONS : un seul son quand tu reviens après une mise à jour.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**

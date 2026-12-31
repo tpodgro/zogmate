@@ -128,9 +128,9 @@ demandes :
   venu avec ce code, et si ton application vient du Microsoft Store, de l'installeur ou
   d'ailleurs. Il en tire des totaux par code et par mois : combien d'inscrits, combien sont
   restés trois jours. Le créateur et l'administrateur voient ces totaux, jamais qui s'est inscrit.
-  Si tu mises des Sparks au poker, le registre reçoit aussi le numéro de la partie,
-  tiré au hasard, ta mise, et si tu as gagné ou perdu : il sait donc quels comptes
-  ont misé dans la même partie. En cashgame, il reçoit après chaque coup ce que chaque
+  Si tu mises des Sparks dans un jeu, le registre reçoit aussi le numéro de la partie,
+  tiré au hasard, ta mise, et qui a gagné : il sait donc quels comptes
+  ont misé dans la même partie. Au poker en cashgame, il reçoit après chaque coup ce que chaque
   compte de la table a gagné ou perdu depuis son arrivée, ce que chacun apporte et ce
   avec quoi il repart. Il ne reçoit ni les cartes, ni le nom du serveur.
   L'administrateur du registre peut retrouver un compte par son tag ou son code de
