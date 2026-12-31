@@ -844,13 +844,18 @@ pub fn fill(mesh: &mut Mesh, points: &[Pos2], color: Color32, feather: f32) {
         points.to_vec()
     };
     let first = mesh.vertices.len() as u32;
+    mesh.reserve_vertices(n * 2);
+    mesh.reserve_triangles(n * 3 - 2);
+    let normal = |a: Pos2, b: Pos2| {
+        let v = (b - a).normalized();
+        vec2(v.y, -v.x)
+    };
+    let mut before = normal(pts[n - 1], pts[0]);
     for i in 0..n {
-        let (a, b, c) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
-        let normal = |v: egui::Vec2| {
-            let v = v.normalized();
-            vec2(v.y, -v.x)
-        };
-        let out = normal(b - a) + normal(c - b);
+        let b = pts[i];
+        let after = normal(b, pts[if i + 1 == n { 0 } else { i + 1 }]);
+        let out = before + after;
+        before = after;
         let out = out / out.length_sq().max(0.6) * feather;
         mesh.colored_vertex(b - out, color);
         mesh.colored_vertex(b + out, Color32::TRANSPARENT);
@@ -861,7 +866,21 @@ pub fn fill(mesh: &mut Mesh, points: &[Pos2], color: Color32, feather: f32) {
         mesh.add_triangle(a, a + 1, b);
         mesh.add_triangle(b, a + 1, b + 1);
     }
-    // On retire les oreilles une à une.
+    // Sans creux, chaque coin est une oreille : le résultat est cet éventail, inutile de
+    // chercher. C'est le cas des ronds et des traits, de loin les plus nombreux.
+    if round(&pts) {
+        let last = n as u32 - 1;
+        for i in 1..last {
+            mesh.add_triangle(first + last * 2, first + (i - 1) * 2, first + i * 2);
+        }
+        return;
+    }
+    ears(mesh, first, &pts);
+}
+
+/// Remplit l'intérieur de ce contour en retirant ses oreilles une à une.
+fn ears(mesh: &mut Mesh, first: u32, pts: &[Pos2]) {
+    let n = pts.len();
     let cross = |a: Pos2, b: Pos2, c: Pos2| (b - a).x * (c - a).y - (b - a).y * (c - a).x;
     let mut left: Vec<u32> = (0..n as u32).collect();
     let mut i = 0;
@@ -1095,6 +1114,25 @@ fn fill_lit(
         left.push([p, m, r]);
         left.push([m, q, r]);
     }
+}
+
+/// Ce contour, dans le sens de `fill`, tourne-t-il toujours du même côté, et une seule fois ?
+fn round(pts: &[Pos2]) -> bool {
+    let n = pts.len();
+    let side = |i: usize| pts[(i + 1) % n] - pts[i];
+    let mut last = side(n - 1);
+    let mut turn = 0.0;
+    for i in 0..n {
+        let next = side(i);
+        let (cross, dot) = (last.x * next.y - last.y * next.x, last.dot(next));
+        if cross <= 1e-6 || dot < 0.0 && n > 4 {
+            return false;
+        }
+        // Un tour complet passe une seule fois de la gauche à la droite.
+        turn += f32::from(u8::from(last.x < 0.0 && next.x >= 0.0));
+        last = next;
+    }
+    turn == 1.0
 }
 
 /// Où se posent les yeux.
@@ -2520,16 +2558,12 @@ fn ribbon(
 /// Un trait à bouts ronds.
 fn stroke(mesh: &mut Mesh, points: &[Pos2], width: f32, color: Color32, feather: f32) {
     let r = width / 2.0;
-    let dot = |c: Pos2| -> Vec<Pos2> {
-        (0..12)
-            .map(|i| {
-                let (sin, cos) = (i as f32 / 12.0 * TAU).sin_cos();
-                c + vec2(cos, sin) * r
-            })
-            .collect()
-    };
+    let dot: [egui::Vec2; 12] = std::array::from_fn(|i| {
+        let (sin, cos) = (i as f32 / 12.0 * TAU).sin_cos();
+        vec2(cos, sin) * r
+    });
     for p in points {
-        fill(mesh, &dot(*p), color, feather);
+        fill(mesh, &dot.map(|d| *p + d), color, feather);
     }
     for w in points.windows(2) {
         let n = (w[1] - w[0]).normalized().rot90() * r;
@@ -2589,6 +2623,48 @@ pub fn embers(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
+
+    /// Le raccourci des contours sans creux donne les mêmes triangles que la recherche.
+    #[test]
+    fn a_round_shape_is_cut_the_same_way() {
+        let mut found = 0;
+        for n in 3..40u32 {
+            for turns in 1..3u32 {
+                for lean in [0.0, 0.3] {
+                    let pts: Vec<Pos2> = (0..n)
+                        .map(|i| {
+                            let a = i as f32 / n as f32 * TAU * turns as f32 + lean;
+                            pos2(80.0 + 40.0 * a.cos(), 70.0 + 25.0 * a.sin())
+                        })
+                        .collect();
+                    assert!(turns == 1 || !round(&pts), "{n} coins, {turns} tours");
+                    if !round(&pts) {
+                        continue;
+                    }
+                    found += 1;
+                    let (mut quick, mut slow) = (Mesh::default(), Mesh::default());
+                    fill(&mut quick, &pts, Color32::WHITE, 0.5);
+                    ears(&mut slow, 0, &pts);
+                    // On compare les triangles, pas le coin par lequel chacun commence.
+                    let all = |m: &[u32]| -> HashSet<[u32; 3]> {
+                        (m.as_chunks::<3>().0.iter())
+                            .map(|t| {
+                                let mut t = *t;
+                                let least = (0..3).min_by_key(|i| t[*i]).unwrap();
+                                t.rotate_left(least);
+                                t
+                            })
+                            .collect()
+                    };
+                    assert_eq!(all(&quick.indices[n as usize * 6..]), all(&slow.indices));
+                }
+            }
+        }
+        assert!(found > 60, "{found}");
+        let hollow = [(0.0, 0.0), (9.0, 0.0), (3.0, 3.0), (0.0, 9.0)];
+        assert!(!round(&hollow.map(|(x, y)| pos2(x, y))));
+    }
 
     fn area(mesh: &Mesh) -> f32 {
         let at = |i: u32| mesh.vertices[i as usize].pos;
