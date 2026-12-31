@@ -6748,7 +6748,7 @@ fn user_items(
     ui.separator();
     if v.address == trial::ADDRESS {
         // Personne à qui écrire : seul le volume a un effet.
-        profile::volume_row(ui, controls, c.id, None, 110.0);
+        profile::volume_row(ui, controls, c.id, None, 138.0);
         return;
     }
     if (bot || v.may(rights::PRIVATE))
@@ -6918,7 +6918,7 @@ fn person_items(
         actions.push(Action::AddFriend(c.id));
         ui.close();
     }
-    profile::volume_row(ui, controls, c.id, Some(&c.identity), 110.0);
+    profile::volume_row(ui, controls, c.id, Some(&c.identity), 138.0);
 }
 
 /// Copie le numéro qu'un bot attend pour ce canal ou cette personne.

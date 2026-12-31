@@ -1086,6 +1086,9 @@ pub struct Speaker {
     last: [f32; 2],
     /// Une prise de parole est en cours de lecture.
     live: bool,
+    /// Volume de la trame d'avant : on glisse vers le nouveau au lieu d'y sauter,
+    /// sinon tirer un curseur fait grésiller. `None` après un silence.
+    gain: Option<f32>,
 }
 
 impl Speaker {
@@ -1108,6 +1111,7 @@ impl Speaker {
             },
             last: [0.0; 2],
             live: false,
+            gain: None,
         }
     }
 
@@ -2075,6 +2079,7 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
             for ((id, share), s) in sp.iter_mut() {
                 let one = &mut one[..FRAME_SAMPLES * s.channels];
                 let Some(talking) = s.render(one, &controls) else {
+                    s.gain = None;
                     continue;
                 };
                 // Protège les oreilles, même si l'autre a une version qui
@@ -2107,8 +2112,9 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
                 if talking {
                     if *share { &mut sounding } else { &mut active }.insert(*id);
                 }
+                dsp::ramp(one, s.gain.replace(vol).unwrap_or(vol), vol);
                 for (m, v) in bus.iter_mut().zip(one.iter()) {
-                    *m += v * vol;
+                    *m += v;
                 }
             }
         }

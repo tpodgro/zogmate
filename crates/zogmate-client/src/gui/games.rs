@@ -9,7 +9,7 @@ use super::premove::{Outcome, Premove};
 use super::theme::{self, pal};
 use super::{
     App, ServerView, blaze, cash, cheers, cues, emoji, hands, icons, lobby, look, motion, nudge,
-    pace, poker, profile, recess, refuge, sketch, sparks, tosses, village, wolves,
+    pace, player, poker, recess, refuge, sketch, sparks, tosses, village, wolves,
 };
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, pos2, vec2};
 use std::collections::HashMap;
@@ -1574,22 +1574,21 @@ impl App {
             }
             ui.spacing_mut().slider_width = 150.0;
             ui.visuals_mut().widgets.inactive.bg_fill = theme::mix(p.hover, p.strong, 0.12);
-            let r = ui
-                .add(profile::percent(&mut volume, 1.0).show_value(false))
-                .on_hover_text(tr("Volume du jeu, pour toi seulement"));
-            let shown = egui::RichText::new(format!("{:.0} %", volume * 100.0));
-            ui.add_sized(
-                [44.0, 20.0],
-                egui::Label::new(shown.color(p.dim).size(13.0)),
-            );
-            if r.changed() {
+            let tip = tr("Volume du jeu, pour toi seulement");
+            let changed = player::level(ui, &mut volume, 1.0, tip);
+            if changed {
                 self.settings.set_game_loudness(volume);
             }
-            if toggled || r.changed() {
+            if toggled || changed {
                 self.controls.set_effects(volume);
             }
-            // Réglé : on enregistre, et on fait entendre ce que ça donne.
-            if toggled || r.drag_stopped() || r.changed() && !r.dragged() {
+            // Réglé : on enregistre, et on fait entendre ce que ça donne. Tiré, il
+            // attend d'être lâché.
+            let pulled = ui.id().with("son-du-jeu");
+            let down = ui.input(|i| i.pointer.primary_down());
+            let waits = changed || ui.data(|d| d.get_temp(pulled)).unwrap_or(false);
+            ui.data_mut(|d| d.insert_temp(pulled, waits && down));
+            if toggled || waits && !down {
                 self.settings.save();
                 self.effects(&["rejoint"]);
             }

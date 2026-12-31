@@ -3232,6 +3232,8 @@ pub static EN: &[(&str, &str)] = &[
     ("On dépose ta mise…", "Putting in your stake…"),
     ("Se recaver : {} Sparks", "Rebuy: {} Sparks"),
     ("Clique pour écrire le montant", "Click to type the amount"),
+    ("Un de plus (reste appuyé pour continuer)", "One more (hold to keep going)"),
+    ("Un de moins (reste appuyé pour continuer)", "One less (hold to keep going)"),
     ("Tu quittes la table avec {} Sparks.", "You leave the table with {} Sparks."),
     ("{} lancera la table dès que deux joueurs auront des jetons. On peut aussi arriver plus tard.", "{} will start the table once two players have chips. You can also come later."),
     ("On commence dès que deux joueurs ont des jetons.", "The game starts as soon as two players have chips."),

@@ -221,8 +221,13 @@ impl App {
         if let Some(sound) = changed.sample {
             self.controls.sample(sound);
         }
+        // Un curseur qu'on tire change à chaque image : le son suit tout de suite, mais
+        // écrire sur le disque et prévenir le serveur attendent qu'il soit lâché.
+        let sliding = changed.any && ctx.input(|i| i.pointer.primary_down());
         if changed.any {
-            self.settings.saver.apply();
+            if !sliding {
+                self.settings.saver.apply();
+            }
             self.controls.set_sfx_volume(if self.settings.sounds {
                 self.settings.sound_volume
             } else {
@@ -245,8 +250,12 @@ impl App {
             self.controls.set_mic_gain(self.settings.mic_gain);
             super::calibrate::apply_treatment(&self.controls, &self.settings);
             self.keys.set_ptt(self.settings.ptt_key);
-            self.settings.save();
-            if self.view.is_some() {
+            if sliding {
+                self.unsaved = Some(std::time::Instant::now());
+            } else {
+                self.settings.save();
+            }
+            if self.view.is_some() && !sliding {
                 self.send(ClientMsg::SetPrefs {
                     accept_pokes: self.settings.accept_pokes,
                 });
