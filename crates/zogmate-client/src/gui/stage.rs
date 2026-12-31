@@ -427,7 +427,7 @@ impl App {
             camera,
             reach,
         });
-        self.cmd(Command::ChangeShare(self.settings.saver.share(
+        self.cmd(Command::ChangeShare(self.settings.saving().share(
             ShareOptions {
                 source,
                 audio: true,
@@ -800,7 +800,7 @@ impl App {
                 camera,
                 reach: picker.reach,
             };
-            let opts = self.settings.saver.share(ShareOptions {
+            let opts = self.settings.saving().share(ShareOptions {
                 source,
                 audio,
                 all_sound,

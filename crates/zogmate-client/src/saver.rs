@@ -1,10 +1,14 @@
 //! « Économie de ressources » : ce que l'utilisateur a choisi de ménager sur cet
 //! ordinateur. Les réglages d'origine ne changent pas : ils sont plafonnés tant
 //! que l'économie est active, et reviennent dès qu'on la coupe.
+//!
+//! Elle peut aussi ne s'activer que pendant qu'une application est en plein écran.
 
+use crate::front::Fullscreen;
 use crate::screen::ShareOptions;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -14,6 +18,33 @@ pub struct Saver {
     pub cpu: bool,
     pub memory: bool,
 }
+
+/// Ce qu'il faut ménager en plus pendant qu'une application est en plein écran.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct InGame {
+    pub on: bool,
+    pub network: bool,
+    pub cpu: bool,
+    pub memory: bool,
+}
+
+impl Default for InGame {
+    /// Coupé, mais tout est choisi : l'activer suffit.
+    fn default() -> Self {
+        Self {
+            on: false,
+            network: true,
+            cpu: true,
+            memory: true,
+        }
+    }
+}
+
+/// Une application est en plein écran, et l'utilisateur veut en tenir compte.
+static FULL: AtomicBool = AtomicBool::new(false);
+/// Ses choix, relus quand une application passe en plein écran ou en sort.
+static CHOICE: Mutex<Option<(Saver, InGame)>> = Mutex::new(None);
 
 static NETWORK: AtomicBool = AtomicBool::new(false);
 static CPU: AtomicBool = AtomicBool::new(false);
@@ -31,8 +62,17 @@ const UPLOAD: u64 = 40_000;
 const DOWNLOAD: u64 = 200_000;
 
 impl Saver {
-    /// Prend effet tout de suite, même en pleine discussion.
-    pub fn apply(self) {
+    /// Ce qui est ménagé en ce moment. `full` : une application est en plein écran.
+    pub fn with(self, game: InGame, full: bool) -> Self {
+        let more = game.on && full;
+        Self {
+            network: self.network || more && game.network,
+            cpu: self.cpu || more && game.cpu,
+            memory: self.memory || more && game.memory,
+        }
+    }
+
+    fn apply(self) {
         NETWORK.store(self.network, Relaxed);
         CPU.store(self.cpu, Relaxed);
         MEMORY.store(self.memory, Relaxed);
@@ -51,6 +91,81 @@ impl Saver {
             opts.quality = opts.quality.min(SHARE_QUALITY);
         }
         opts
+    }
+}
+
+fn choice() -> MutexGuard<'static, Option<(Saver, InGame)>> {
+    CHOICE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Prend effet tout de suite, même en pleine discussion.
+pub fn choose(saver: Saver, game: InGame) {
+    let mut choice = choice();
+    *choice = Some((saver, game));
+    if !game.on {
+        FULL.store(false, Relaxed);
+    }
+    saver.with(game, full()).apply();
+}
+
+/// Une application est-elle en plein écran ? Toujours faux si l'utilisateur ne veut
+/// pas en tenir compte.
+pub fn full() -> bool {
+    FULL.load(Relaxed)
+}
+
+/// Guette le plein écran. Sur son propre fil : pendant un jeu, la fenêtre de Zogmate
+/// peut être réduite et ne plus rien calculer. `wake` la réveille à chaque changement.
+pub fn watch(wake: impl Fn() + Send + 'static) {
+    let look = move || {
+        let mut seen = Fullscreen::default();
+        let mut steady = Steady::default();
+        loop {
+            std::thread::sleep(EVERY);
+            if !choice().is_some_and(|(_, game)| game.on) {
+                (seen, steady) = Default::default();
+                continue;
+            }
+            let now = steady.step(seen.there());
+            let choice = choice();
+            let Some((saver, game)) = choice.filter(|(_, game)| game.on) else {
+                continue;
+            };
+            if FULL.swap(now, Relaxed) != now {
+                saver.with(game, now).apply();
+                drop(choice);
+                wake();
+            }
+        }
+    };
+    let thread = std::thread::Builder::new().name("zog-plein-ecran".into());
+    if let Err(e) = thread.spawn(look) {
+        tracing::warn!("surveillance du plein écran : {e}");
+    }
+}
+
+/// Le plein écran est regardé à cet intervalle.
+const EVERY: Duration = Duration::from_secs(1);
+
+/// Un jeu qui se lance ou qui charge peut quitter le plein écran un instant : le décor
+/// ne se recalcule pas à chaque fois.
+#[derive(Default)]
+struct Steady {
+    on: bool,
+    /// Combien de fois de suite on a vu le contraire.
+    against: u32,
+}
+
+impl Steady {
+    const ENTER: u32 = 2;
+    const LEAVE: u32 = 4;
+
+    fn step(&mut self, seen: bool) -> bool {
+        self.against = if seen == self.on { 0 } else { self.against + 1 };
+        if self.against >= if self.on { Self::LEAVE } else { Self::ENTER } {
+            (self.on, self.against) = (seen, 0);
+        }
+        self.on
     }
 }
 
@@ -177,6 +292,34 @@ mod tests {
             ..opts
         });
         assert_eq!((small.max_height, small.fps), (480, 5));
+    }
+
+    #[test]
+    fn a_full_screen_app_adds_only_what_was_chosen() {
+        let always = Saver {
+            memory: true,
+            ..Default::default()
+        };
+        let mut game = InGame {
+            network: false,
+            ..Default::default()
+        };
+        // Pas activé : le plein écran ne change rien.
+        assert_eq!(always.with(game, true), always);
+        game.on = true;
+        assert_eq!(always.with(game, false), always);
+        let now = always.with(game, true);
+        assert!(!now.network && now.cpu && now.memory);
+    }
+
+    #[test]
+    fn a_short_change_does_not_count() {
+        let mut steady = Steady::default();
+        let mut run = |seen: &[bool]| seen.iter().map(|s| steady.step(*s)).collect::<Vec<_>>();
+        assert_eq!(run(&[true, false, true, true]), [false, false, false, true]);
+        // Un écran de chargement, puis la fin de la partie.
+        assert_eq!(run(&[false, false, true]), [true; 3]);
+        assert_eq!(run(&[false; 5]), [true, true, true, false, false]);
     }
 
     #[test]

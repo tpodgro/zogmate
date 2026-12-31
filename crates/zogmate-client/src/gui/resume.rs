@@ -212,7 +212,7 @@ impl App {
         }
         if let Some(i) = self.stage.interrupted.take_if(|i| i.channel == here) {
             let reach = self.reach_here(i.sharing.reach);
-            self.cmd(Command::StartShare(self.settings.saver.share(
+            self.cmd(Command::StartShare(self.settings.saving().share(
                 ShareOptions {
                     source: i.sharing.source,
                     audio: i.sharing.sound,

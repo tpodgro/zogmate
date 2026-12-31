@@ -18,6 +18,66 @@ pub fn other_app_fullscreen() -> bool {
     }
 }
 
+/// L'application en plein écran, même quand on la quitte des yeux : un jeu en « plein
+/// écran fenêtré » tourne toujours pendant qu'on clique sur un autre écran.
+#[derive(Default)]
+pub struct Fullscreen {
+    /// Sa fenêtre et son programme.
+    #[cfg(windows)]
+    last: Option<(isize, u32)>,
+}
+
+impl Fullscreen {
+    #[cfg(windows)]
+    pub fn there(&mut self) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        if other_app_fullscreen() {
+            let window = unsafe { GetForegroundWindow() };
+            self.last = Some((window as isize, owner(window)));
+            return true;
+        }
+        self.last = self.last.filter(|&(window, pid)| {
+            let window = window as windows_sys::Win32::Foundation::HWND;
+            // Une fenêtre fermée n'a plus de programme.
+            pid != 0 && owner(window) == pid && on_screen(window) && covers_screen(window)
+        });
+        self.last.is_some()
+    }
+
+    #[cfg(not(windows))]
+    pub fn there(&mut self) -> bool {
+        other_app_fullscreen()
+    }
+}
+
+/// Le programme de cette fenêtre, zéro si elle n'existe pas.
+#[cfg(windows)]
+fn owner(window: windows_sys::Win32::Foundation::HWND) -> u32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    pid
+}
+
+/// Ni cachée, ni mise de côté par Windows : une application du Store fermée, ou une
+/// fenêtre d'un autre bureau virtuel.
+#[cfg(windows)]
+fn on_screen(window: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    let mut cloaked = 0u32;
+    // SAFETY : Windows écrit quatre octets, la taille annoncée.
+    unsafe {
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_CLOAKED as u32,
+            (&raw mut cloaked).cast(),
+            size_of::<u32>() as u32,
+        );
+        IsWindowVisible(window) != 0 && cloaked == 0
+    }
+}
+
 /// Un moment où ne pas déranger : la même chose, ou une présentation.
 #[cfg(windows)]
 pub fn busy() -> bool {
@@ -381,6 +441,51 @@ mod tests {
     fn asking_about_no_window_is_harmless() {
         assert!(refresh_rate(0).is_none_or(|hertz| hertz >= 20));
         assert!(!covered(0));
+    }
+
+    /// Un jeu qu'on ne regarde plus compte encore, jusqu'à sa fermeture.
+    #[cfg(windows)]
+    #[test]
+    fn a_game_left_running_still_counts() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE,
+            SW_SHOWNOACTIVATE, ShowWindow, WS_EX_NOACTIVATE, WS_POPUP,
+        };
+        let class: Vec<u16> = "Static\0".encode_utf16().collect();
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                GetSystemMetrics(SM_CXSCREEN),
+                GetSystemMetrics(SM_CYSCREEN),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        let last = Some((window as isize, owner(window)));
+        unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+        assert!(Fullscreen { last }.there());
+        unsafe { ShowWindow(window, SW_HIDE) };
+        assert_eq!(Fullscreen { last }.there(), other_app_fullscreen());
+        unsafe { DestroyWindow(window) };
+        assert_eq!(Fullscreen { last }.there(), other_app_fullscreen());
+    }
+
+    /// Une fenêtre fermée entre-temps ne passe pas pour un jeu qui tourne.
+    #[cfg(windows)]
+    #[test]
+    fn a_closed_game_is_forgotten() {
+        let mut seen = Fullscreen {
+            last: Some((0x7FFF_FFF0, 1234)),
+        };
+        assert_eq!(seen.there(), other_app_fullscreen());
     }
 
     #[test]

@@ -140,7 +140,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Économie de ressources** : dans Réglages, « Économie », trois interrupteurs au
   choix. Le réseau (voix à 24 kbit/s, partages plus légers, fichiers envoyés
   doucement), le processeur (moins d'animations) et la mémoire (décor moins
-  détaillé). Tes autres réglages reviennent dès que tu les coupes.
+  détaillé). Tes autres réglages reviennent dès que tu les coupes. Sous Windows, ces
+  économies peuvent aussi ne s'activer que pendant qu'un jeu est en plein écran, toutes
+  ou seulement celles que tu choisis.
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
   l'application revient toute seule dans le canal où tu étais.
 - **Casque débranché** : rebranche-le ou rallume-le, le son et le micro
