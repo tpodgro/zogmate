@@ -401,23 +401,14 @@ function renderStrip() {
 const joinGameChannel = () => { const c = S.channels.get(G.table.channel); if (c) joinChannel(c); };
 // Le son du jeu : l'icône le coupe ou le remet, le curseur règle son volume.
 function gameVolumeRow() {
-  const row = el('div', 'slider'), mute = el('button', 'ghost sq'), vol = el('input'), shown = el('span', 'muted small');
-  const draw = () => {
-    const now = gameVolume(), tip = now > 0 ? tr('Couper le son du jeu') : tr('Remettre le son du jeu');
-    vol.value = now; shown.textContent = now + ' %';
-    setIcon(mute, now > 0 ? 'volume' : 'volumeOff', 18);
-    mute.classList.toggle('off', now === 0); mute.title = tip; mute.setAttribute('aria-label', tip);
-    renderStrip();
-  };
-  mute.type = 'button'; vol.type = 'range'; vol.min = 0; vol.max = 100;
-  vol.title = tr('Volume du jeu, pour toi seulement'); vol.setAttribute('aria-label', tr('Volume du jeu, pour toi seulement'));
-  vol.oninput = () => { setGameVolume(+vol.value); draw(); };
-  // Réglé : on fait entendre ce que ça donne.
-  vol.onchange = () => gameEffect('rejoint');
-  mute.onclick = (e) => { e.stopPropagation(); setGameVolume(gameVolume() > 0 ? 0 : Math.max(20, S.settings.gameVolume ?? 100)); draw(); gameEffect('rejoint'); };
-  draw();
-  row.append(mute, vol, shown);
-  return row;
+  return volumeLine({
+    max: 100, tip: tr('Volume du jeu, pour toi seulement'), off: tr('Couper le son du jeu'), on: tr('Remettre le son du jeu'),
+    // La barre du jeu n'est refaite que si son icône change.
+    get: gameVolume, set: (v) => { const was = gameVolume() > 0; setGameVolume(v); if (was !== v > 0) renderStrip(); },
+    toggle: () => { setGameVolume(gameVolume() > 0 ? 0 : Math.max(20, S.settings.gameVolume ?? 100)); renderStrip(); },
+    // Réglé : on fait entendre ce que ça donne.
+    done: () => gameEffect('rejoint'),
+  });
 }
 // Ce qui suit l'horloge, entre deux nouvelles du serveur.
 function tickGame() {

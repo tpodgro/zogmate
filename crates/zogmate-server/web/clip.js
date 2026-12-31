@@ -391,7 +391,7 @@ function clipPlayer(cut, screen, range) {
     get paused() { return !playing; },
     play: () => { playing = true; },
     pause: () => { playing = false; },
-    volume: (v) => { gain.gain.value = v * v; },
+    volume: (v) => { glide(gain.gain, v * v); },
     close: () => { over = true; hold(); gain.disconnect(); },
   };
 }
