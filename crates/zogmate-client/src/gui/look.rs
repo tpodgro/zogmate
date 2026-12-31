@@ -294,6 +294,14 @@ pub fn paint_with(
     voice: Option<f32>,
     stir: Stir,
 ) {
+    // Hors de la vue, par exemple plus bas dans la liste : rien à dessiner ni à animer. Les
+    // plus grands objets débordent, d'où cette marge.
+    if !ui.is_rect_visible(egui::Rect::from_center_size(
+        center,
+        egui::Vec2::splat(radius * 8.0),
+    )) {
+        return;
+    }
     let (at, size) = startle::standing(center, radius);
     let pixel = 1.0 / ui.ctx().pixels_per_point();
     let color = badge_color(name, face.look);

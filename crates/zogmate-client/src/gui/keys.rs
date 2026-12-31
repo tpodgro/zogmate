@@ -101,6 +101,15 @@ struct Shared {
 }
 
 impl Shared {
+    /// Aucune touche ni aucun raccourci n'est choisi.
+    fn idle(&self) -> bool {
+        let none = |key: &AtomicU32| key.load(Ordering::Relaxed) == 0;
+        none(&self.ptt)
+            && none(&self.reply)
+            && self.whisper.lock().is_ok_and(|w| w.is_empty())
+            && self.acts.lock().is_ok_and(|a| a.is_empty())
+    }
+
     /// Chuchoter à cette personne ne servirait à rien. Quand on ne la voit pas, le
     /// serveur ne dit pas si elle est là : on n'en sait rien, et on se tait.
     fn fails(&self, want: ClientId) -> bool {
@@ -308,7 +317,9 @@ fn watch(controls: &Controls, overlay: &Overlay, shared: &Shared, ctx: &egui::Co
     let mut reported = Instant::now();
     let mut failed = false;
     loop {
-        std::thread::sleep(Duration::from_millis(10));
+        // Sans aucune touche choisie, il n'y a rien à guetter d'aussi près.
+        let nap = if shared.idle() { 100 } else { 10 };
+        std::thread::sleep(Duration::from_millis(nap));
         let ptt = shared.ptt.load(Ordering::Relaxed);
         controls.ptt_down.store(ptt::held(ptt), Ordering::Relaxed);
         let mut keys = shared.whisper.lock().map_or(Vec::new(), |k| k.clone());

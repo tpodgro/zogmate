@@ -19,9 +19,9 @@ use eframe::egui::{self, Color32, Mesh, Pos2, Rect, epaint::Vertex, pos2, vec2};
 use fast_image_resize as fir;
 use std::collections::{HashMap, HashSet};
 use std::f32::consts::{PI, TAU};
-use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 use zogmate_client::audio;
 use zogmate_proto::{ChannelId, ClientId, PLACES};
@@ -482,7 +482,7 @@ impl View {
 
     /// La même, découpée en autant de cases qu'on veut.
     fn ground_in(&self, texture: egui::TextureId, tint: Color32, (wide, high): (u32, u32)) -> Mesh {
-        let mut mesh = Mesh::with_texture(texture);
+        let mut mesh = grid(texture, wide, high);
         let side = |i: u32, n: u32| (i as f32 / n as f32 - 0.5) * self.plan.margin + 0.5;
         for j in 0..=high {
             for i in 0..=wide {
@@ -948,6 +948,10 @@ impl Lobby {
         let rate = if calm || r.dragged() { 30.0 } else { 2.5 };
         ease(&mut self.look.x, goal.x, rate, dt);
         ease(&mut self.look.y, goal.y, rate, dt);
+        // Arrivée à un centième de pixel près, la vue se pose.
+        if (goal - self.look).length() < 0.00005 {
+            self.look = goal;
+        }
         (goal - self.look).length() > 0.002
     }
 }
@@ -1224,14 +1228,28 @@ pub(super) fn glow(mesh: &mut Mesh, at: Pos2, size: egui::Vec2, color: Color32, 
         let f = |c: u8| (f32::from(c) * k * part) as u8;
         Color32::from_rgba_premultiplied(f(color.r()), f(color.g()), f(color.b()), 0)
     };
-    let first = mesh.vertices.len() as u32;
-    mesh.colored_vertex(at, add(1.0));
-    // Deux couronnes : la lumière tombe vite puis s'étale.
+    // Éteinte, elle n'ajoute rien.
+    let middle = add(1.0);
+    if middle == Color32::TRANSPARENT {
+        return;
+    }
+    // Le même cercle sert à chaque lueur : il y en a des dizaines par image.
     const N: u32 = 28;
-    for (r, part) in [(0.4, 0.46), (1.0, 0.0)] {
-        for i in 0..N {
+    static CIRCLE: LazyLock<[egui::Vec2; N as usize]> = LazyLock::new(|| {
+        std::array::from_fn(|i| {
             let (sin, cos) = (i as f32 / N as f32 * TAU).sin_cos();
-            mesh.colored_vertex(at + vec2(cos * size.x, sin * size.y) * r, add(part));
+            vec2(cos, sin)
+        })
+    });
+    let first = mesh.vertices.len() as u32;
+    mesh.reserve_vertices(2 * N as usize + 1);
+    mesh.reserve_triangles(3 * N as usize);
+    mesh.colored_vertex(at, middle);
+    // Deux couronnes : la lumière tombe vite puis s'étale.
+    for (r, part) in [(0.4, 0.46), (1.0, 0.0)] {
+        let color = add(part);
+        for side in CIRCLE.iter() {
+            mesh.colored_vertex(at + *side * size * r, color);
         }
     }
     for i in 0..N {
@@ -1506,9 +1524,17 @@ pub fn hearth(ui: &egui::Ui, rect: Rect, fire: f32) {
     }
 }
 
+/// De quoi recevoir une image découpée en autant de cases, d'un seul coup.
+fn grid(texture: egui::TextureId, wide: u32, high: u32) -> Mesh {
+    let mut mesh = Mesh::with_texture(texture);
+    mesh.reserve_vertices(((wide + 1) * (high + 1)) as usize);
+    mesh.reserve_triangles((2 * wide * high) as usize);
+    mesh
+}
+
 /// Une image à plat, découpée en cases.
 fn sheet(texture: egui::TextureId, rect: Rect, tint: Color32, (wide, high): (u32, u32)) -> Mesh {
-    let mut mesh = Mesh::with_texture(texture);
+    let mut mesh = grid(texture, wide, high);
     for j in 0..=high {
         for i in 0..=wide {
             let k = vec2(i as f32 / wide as f32, j as f32 / high as f32);
@@ -1821,17 +1847,20 @@ impl App {
                 }
                 painter.add(mesh);
             };
-            let cut = if journey.is_some() {
-                (150, 96)
-            } else {
-                (36, 24)
+            // Le lointain glisse d'un bloc, et le décor aussi quand la vue est de face :
+            // un seul rectangle donne alors la même image.
+            let cut = |flat: bool| match (&journey, flat) {
+                (Some(_), _) => (150, 96),
+                (None, true) => (1, 1),
+                (None, false) => (36, 24),
             };
+            let still = view.pan == egui::Vec2::ZERO;
             let tint = Color32::WHITE.gamma_multiply(fade);
             if let Some(far) = scene.far.as_ref().filter(|_| distant) {
                 let [x0, y0, x1, y1] = plan.far;
                 let slide = view.pan * FAR;
                 let rect = Rect::from_min_max(view.flat(x0, y0), view.flat(x1, y1));
-                paint(sheet(far.id(), rect.translate(slide), tint, cut));
+                paint(sheet(far.id(), rect.translate(slide), tint, cut(true)));
                 // Un seul ciel : celui de l'ancien lieu en voyage, sinon le nouveau.
                 let rect = rect.translate(slide);
                 match &plan.sea {
@@ -1845,7 +1874,7 @@ impl App {
             if !close {
                 continue;
             }
-            paint(view.ground_in(scene.ground.id(), tint, cut));
+            paint(view.ground_in(scene.ground.id(), tint, cut(still)));
             paint(seats_mesh(scene, &view, plan, &life, crowd, fade));
             // Deux lumières s'ajoutent : l'une baisse quand l'autre monte.
             let shine = if *old && !travelling { left } else { fade };
@@ -1856,7 +1885,7 @@ impl App {
                     + 0.05 * (time * 5.7 + 1.0).sin();
                 let k = (0.25 + 1.1 * lobby.fire) * flicker * shine;
                 let tint = Color32::WHITE.gamma_multiply(k.min(1.0));
-                paint(view.ground_in(glow.id(), tint, cut));
+                paint(view.ground_in(glow.id(), tint, cut(still)));
             }
         }
         if let Some(j) = &journey {

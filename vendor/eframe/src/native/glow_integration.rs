@@ -446,26 +446,11 @@ impl WinitApp for GlowWinitApp<'_> {
         &mut self,
         _: &ActiveEventLoop,
         _: winit::event::DeviceId,
-        event: winit::event::DeviceEvent,
+        _event: winit::event::DeviceEvent,
     ) -> crate::Result<EventResult> {
-        if let winit::event::DeviceEvent::MouseMotion { delta } = event {
-            if let Some(running) = &mut self.running {
-                let mut glutin = running.glutin.borrow_mut();
-                if let Some(viewport) = glutin
-                    .focused_viewport
-                    .and_then(|viewport| glutin.viewports.get_mut(&viewport))
-                {
-                    if let Some(egui_winit) = viewport.egui_winit.as_mut() {
-                        egui_winit.on_mouse_motion(delta);
-                    }
-
-                    if let Some(window) = viewport.window.as_ref() {
-                        return Ok(EventResult::RepaintNext(window.id()));
-                    }
-                }
-            }
-        }
-
+        // Zogmate: the original redraws the focused window each time the mouse moves, even far
+        // outside of it. Nothing here uses the raw motion of the mouse, and the moves over the
+        // window arrive as `CursorMoved`.
         Ok(EventResult::Wait)
     }
 

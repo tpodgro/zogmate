@@ -1351,6 +1351,7 @@ fn open_mic(device: &Option<String>) -> Result<(cpal::Stream, Source, Arc<Link>)
     stream.play().context("démarrage du micro")?;
     let source = Source::Mic {
         cons,
+        link: link.clone(),
         resampler: Resampler::new(rate, SAMPLE_RATE),
         pending: Vec::with_capacity(FRAME_SAMPLES * 4),
     };
@@ -1420,6 +1421,7 @@ where
                 let _ = prod.try_push(sum / channels as f32);
             }
             link.captured(sound);
+            link.ring();
         },
         move |e| watch.error("erreur micro", &e),
         None,
@@ -1581,6 +1583,7 @@ where
                     *out = T::from_sample_(side(last, i, channels) * gain);
                 }
             }
+            needs.link.ring();
         },
         move |e| watch.error("erreur haut-parleurs", &e),
         None,
@@ -1595,6 +1598,7 @@ where
 enum Source {
     Mic {
         cons: Cons,
+        link: Arc<Link>,
         resampler: Resampler,
         pending: Vec<f32>,
     },
@@ -1606,6 +1610,16 @@ enum Source {
     Silence {
         next: Instant,
     },
+}
+
+/// Le plus long sommeil d'un fil du son : il doit voir à temps qu'on change d'appareil ou
+/// que tout s'arrête.
+const NAP: Duration = Duration::from_millis(20);
+
+/// Dort jusqu'à l'heure de la trame suivante.
+fn doze(next: Instant) {
+    let left = next.saturating_duration_since(Instant::now());
+    std::thread::sleep(left.clamp(Duration::from_millis(1), NAP));
 }
 
 /// Vrai une fois par trame, à l'heure. Après un retard, on ne rattrape rien.
@@ -1632,6 +1646,14 @@ impl Source {
         Source::Silence { next }
     }
 
+    /// Dort jusqu'à ce qu'il y ait peut-être du nouveau.
+    fn wait(&self) {
+        match self {
+            Source::Mic { link, .. } => link.wait(NAP),
+            Source::Tone { next, .. } | Source::Silence { next } => doze(*next),
+        }
+    }
+
     /// Remplit `frame` (48 kHz, échelle ±1.0). Renvoie `false` si rien n'est prêt.
     fn next_frame(&mut self, frame: &mut [f32; FRAME_SAMPLES]) -> bool {
         match self {
@@ -1639,6 +1661,7 @@ impl Source {
                 cons,
                 resampler,
                 pending,
+                ..
             } => {
                 let mut tmp = [0f32; 512];
                 loop {
@@ -1752,7 +1775,7 @@ fn capture_thread(
             chain = voice.then(Chain::default);
         }
         if !source.next_frame(&mut frame) {
-            std::thread::sleep(Duration::from_millis(2));
+            source.wait();
             continue;
         }
 
@@ -2038,7 +2061,10 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
             Sink::Null { next } => due(next),
         };
         if !ready {
-            std::thread::sleep(Duration::from_millis(2));
+            match &sink {
+                Sink::Device { needs, .. } => needs.link.wait(NAP),
+                Sink::Null { next } => doze(*next),
+            }
             continue;
         }
 

@@ -19,10 +19,16 @@ vec4 fire() {
   for (int i = 0; i < 3; i++) {
     float k = float(i), high = 1.0 - 0.21 * k, seed = 17.0 * k;
     vec2 p = vec2(v_at.x, v_at.y / high);
-    // La langue ondule de plus en plus vers sa pointe.
-    p.x += (smoke(vec2(p.x * 0.9 + seed, p.y * 1.7 - t * (1.15 + 0.2 * k))) - 0.5) * 1.0 * p.y + (k - 1.0) * 0.16 * (1.0 - p.y);
+    if (p.y >= 1.0) continue;
     // Étroite au pied, ronde au tiers, puis effilée.
     float wide = 0.60 * smoothstep(-0.16, 0.30, p.y) * pow(clamp(1.0 - p.y, 0.0, 1.0), 0.95) * 1.32;
+    // `smoke` va de 0 à 1 : plus loin que cela du milieu, la langue ne peut pas être là, et
+    // le bruit, qui coûte presque tout, n'est pas calculé.
+    float reach = wide + 0.62 * 0.32 * (0.22 + 0.75 * p.y) + 0.001, lean = (k - 1.0) * 0.16 * (1.0 - p.y);
+    if (abs(p.x + lean) > reach + 0.5 * p.y) continue;
+    // La langue ondule de plus en plus vers sa pointe.
+    p.x += (smoke(vec2(p.x * 0.9 + seed, p.y * 1.7 - t * (1.15 + 0.2 * k))) - 0.5) * 1.0 * p.y + lean;
+    if (abs(p.x) > reach) continue;
     float bite = smoke(vec2(p.x * 2.6 + seed, p.y * 2.4 - t * (1.9 + 0.3 * k)));
     float heat = (wide - abs(p.x)) / 0.62 - (bite - 0.32) * (0.22 + 0.75 * p.y);
     float shape = smoothstep(0.0, 0.055, heat), core = clamp(heat * 1.35 + 0.20 * k - 0.60 * p.y + 0.10, 0.0, 1.0);

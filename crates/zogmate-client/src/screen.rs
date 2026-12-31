@@ -1877,7 +1877,8 @@ impl Encoder {
         let mut w = (h as u64 * sw as u64 / sh.max(1) as u64) as u32;
         w = (w & !1).clamp(2, 16384);
         h = (h & !1).clamp(2, 16384);
-        let pixels: &mut [u8] = if (w, h) != (frame.width, frame.height) {
+        let resized = (w, h) != (frame.width, frame.height);
+        let pixels: &mut [u8] = if resized {
             self.scaled.resize((w * h * 4) as usize, 0);
             let src = fir::images::Image::from_slice_u8(
                 frame.width,
@@ -1960,8 +1961,7 @@ impl Encoder {
                 coder.encode(pixels, key)
             });
             if let Some(Ok(out)) = out {
-                self.prev.clear();
-                self.prev.extend_from_slice(pixels);
+                self.keep(frame, resized);
                 (self.width, self.height) = (w, h);
                 return Ok(out.map(|(data, key)| {
                     let (w, h) = (w as u16, h as u16);
@@ -2033,8 +2033,7 @@ impl Encoder {
             })
         })?;
 
-        self.prev.clear();
-        self.prev.extend_from_slice(pixels);
+        self.keep(frame, resized);
         self.width = w;
         self.height = h;
         Ok(Some((
@@ -2049,6 +2048,19 @@ impl Encoder {
 }
 
 impl Encoder {
+    /// Garde l'image envoyée pour la comparer à la suivante. Elle est échangée
+    /// avec la précédente, pas copiée : tout est réécrit à l'image d'après.
+    fn keep(&mut self, mut frame: Frame, resized: bool) {
+        let sent = if self.pane.is_some() {
+            &mut self.sheet
+        } else if resized {
+            &mut self.scaled
+        } else {
+            &mut frame.bgra
+        };
+        std::mem::swap(&mut self.prev, sent);
+    }
+
     /// Qualité JPEG des prochaines images.
     pub fn set_quality(&mut self, quality: u8) {
         self.opts.quality = quality;

@@ -304,24 +304,57 @@ impl Whistle {
             *s *= 0.5 - 0.5 * w;
         }
         let whole = x.iter().map(|s| s * s).sum::<f32>() * Self::SIZE as f32 / 2.0;
-        let mut power = [0f32; Self::BINS.end];
-        for bin in Self::BINS {
-            let (mut re, mut im) = (0f32, 0f32);
-            let mut at = 0;
-            for s in &x {
-                re += s * self.wave[at];
-                // Le sinus est le cosinus, un quart de tour plus tôt.
-                im += s * self.wave[(at + Self::SIZE * 3 / 4) % Self::SIZE];
-                at = (at + bin) % Self::SIZE;
-            }
-            power[bin] = re * re + im * im;
-        }
+        let power = self.powers(&x);
         let top = (Self::BINS.start + 1..Self::BINS.end - 1)
             .max_by(|a, b| power[*a].total_cmp(&power[*b]))?;
         let around = &power[top - 1..=top + 1];
         let sum: f32 = around.iter().sum();
         let shift = (around[2] - around[0]) / sum.max(1e-12);
         (sum > self.purity * whole).then_some((top as f32 + shift) * Self::STEP)
+    }
+}
+
+impl Whistle {
+    /// Puissance de chaque raie de `BINS`. Le calcul se fait en deux temps : la trame est
+    /// prise un échantillon sur `STRIDE`, et ces petites transformées, qui se répètent d'une
+    /// raie à l'autre, ne sont faites qu'une fois. Cinq fois moins d'opérations.
+    fn powers(&self, x: &[f32; Self::SIZE]) -> [f32; Self::BINS.end] {
+        const STRIDE: usize = 20;
+        const SHORT: usize = Whistle::SIZE / STRIDE;
+        // Le sinus est le cosinus, un quart de tour plus tôt.
+        let turn = |at: usize| {
+            let at = at % Self::SIZE;
+            (
+                self.wave[at],
+                self.wave[(at + Self::SIZE * 3 / 4) % Self::SIZE],
+            )
+        };
+        let mut parts = [[(0f32, 0f32); STRIDE]; SHORT];
+        // Le son n'a pas de partie imaginaire : la moitié des raies donne l'autre.
+        for k in 0..=SHORT / 2 {
+            let turns: [_; SHORT] = std::array::from_fn(|n| turn(k * n * STRIDE));
+            for from in 0..STRIDE {
+                let (mut re, mut im) = (0f32, 0f32);
+                for (n, (cos, sin)) in turns.iter().enumerate() {
+                    let s = x[from + n * STRIDE];
+                    re += s * cos;
+                    im += s * sin;
+                }
+                parts[k][from] = (re, im);
+                parts[(SHORT - k) % SHORT][from] = (re, if k == 0 { im } else { -im });
+            }
+        }
+        let mut power = [0f32; Self::BINS.end];
+        for bin in Self::BINS {
+            let (mut re, mut im) = (0f32, 0f32);
+            for (from, (a, b)) in parts[bin % SHORT].iter().enumerate() {
+                let (cos, sin) = turn(bin * from);
+                re += a * cos - b * sin;
+                im += a * sin + b * cos;
+            }
+            power[bin] = re * re + im * im;
+        }
+        power
     }
 }
 
@@ -389,6 +422,32 @@ mod tests {
             im += *s as f64 * a.sin();
         }
         (re * re + im * im) / (x.len() as f64).powi(2) * 4.0
+    }
+
+    /// Le calcul rapide des raies donne ce que donne leur définition.
+    #[test]
+    fn quick_powers_are_the_real_ones() {
+        let whistle = Whistle::voice();
+        let mut seed = 7u32;
+        let x: [f32; Whistle::SIZE] = std::array::from_fn(|i| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = seed as f32 / u32::MAX as f32 - 0.5;
+            noise * 0.2 + (i as f32 * 0.7).sin() * 0.5
+        });
+        let quick = whistle.powers(&x);
+        for bin in Whistle::BINS {
+            let (mut re, mut im) = (0.0, 0.0);
+            for (i, s) in x.iter().enumerate() {
+                let a = (i * bin) as f64 / Whistle::SIZE as f64 * 2.0 * PI;
+                re += *s as f64 * a.cos();
+                im += *s as f64 * a.sin();
+            }
+            let real = re * re + im * im;
+            assert!(
+                (quick[bin] as f64 - real).abs() < 1e-3 * real + 1e-4,
+                "{bin}"
+            );
+        }
     }
 
     #[test]
