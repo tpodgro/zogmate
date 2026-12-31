@@ -304,6 +304,8 @@ pub struct Settings {
     pub limit_updates: bool,
     /// Version que cet appareil a déjà tenté d'installer tout seul.
     pub update_tried: String,
+    /// La croix ferme Zogmate au lieu de le ranger près de l'horloge.
+    pub close_quits: bool,
     /// On a déjà dit que la croix range Zogmate près de l'horloge.
     pub tray_told: bool,
     /// Dernière modification des réglages partagés (secondes Unix).
@@ -547,6 +549,7 @@ impl Default for Settings {
             auto_update: true,
             limit_updates: false,
             update_tried: String::new(),
+            close_quits: false,
             tray_told: false,
             account_updated: 0,
             folders: Vec::new(),

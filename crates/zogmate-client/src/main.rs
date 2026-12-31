@@ -1058,6 +1058,7 @@ impl App {
         let new_here =
             !settings.mic_checked && settings.servers.is_empty() && settings.friends.is_empty();
         let welcome = new_here.then(|| welcome::Welcome::new(auto_connect));
+        let tray = tray::Tray::new(cc, controls.clone());
         let mut app = Self {
             report: None,
             settings,
@@ -1073,7 +1074,7 @@ impl App {
             rules_due: None,
             closing: false,
             close_ask: false,
-            tray: tray::Tray::new(cc),
+            tray,
             thanks: false,
             narrow: false,
             narrow_side: false,
@@ -1277,6 +1278,7 @@ impl App {
         let overlay = self.overlay.clone();
         let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             overlay.wake();
+            tray::listen();
             ctx.request_repaint();
         });
         self.overlay.forget();
