@@ -1336,6 +1336,18 @@ fn tongue(w: f32, h: f32, t: f32, q: f32) -> Vec<Pos2> {
     out
 }
 
+/// Les langues du feu, du fond vers l'avant : leur pied dans le rond du foyer (de -1 à 1),
+/// et leur taille en parts du rond et du feu. Les mêmes que dans `feu.glsl`.
+const LICKS: [[f32; 4]; 7] = [
+    [-0.46, 0.52, 0.46, 0.62],
+    [0.48, 0.50, 0.46, 0.66],
+    [0.0, 0.22, 0.62, 1.0],
+    [-0.72, -0.02, 0.36, 0.46],
+    [0.73, -0.04, 0.36, 0.42],
+    [-0.34, -0.40, 0.46, 0.56],
+    [0.36, -0.44, 0.44, 0.50],
+];
+
 /// `bed` : le rond à remplir, comme `Plan::bed` ; `None`, un feu étroit posé sur ses
 /// bûches. `solid` : où dessiner et avec quoi quand la carte graphique calcule le feu.
 /// Mêmes règles que `paintFire` dans `lobby.js`.
@@ -1365,17 +1377,29 @@ fn paint_fire(
         painter.add(solids.fire(at, unit, bed, 0.7 + 2.3 * fire, t, force));
         embers -= force;
     } else if fire > 0.09 {
-        // À plat aussi, le feu va d'un bord à l'autre.
-        let (w, h) = bed.map_or((w, h), |[wide, ..]| (wide * 68.0, h.max(52.0)));
         let tongues = [
             (1.0, 1.0, ORANGE),
             (0.68, 0.68, Color32::from_rgb(0xff, 0x8f, 0x3f)),
             (0.36, 0.38, Color32::from_rgb(0xff, 0xd9, 0x8a)),
         ];
-        for (a, c, color) in tongues {
-            let shape = tongue(w * a, h * c, t * (1.0 + a / 9.0), a * 5.0);
-            let shape: Vec<Pos2> = shape.iter().map(|p| at + p.to_vec2() * k).collect();
-            flame::fill(mesh, &shape, color, pixel * 0.5);
+        let mut lick = |foot: Pos2, w: f32, h: f32, seed: f32| {
+            for (a, c, color) in tongues {
+                let shape = tongue(w * a, h * c, t * (1.0 + a / 9.0), a * 5.0 + seed);
+                let shape: Vec<Pos2> = shape.iter().map(|p| foot + p.to_vec2() * k).collect();
+                flame::fill(mesh, &shape, color, pixel * 0.5);
+            }
+        };
+        match bed {
+            // À plat aussi, le feu va d'un bord à l'autre.
+            Some([wide, back, front]) => {
+                let (mid, deep) = ((back - front) / 2.0, (back + front) / 2.0);
+                for (i, [x, y, w, h]) in LICKS.into_iter().enumerate() {
+                    let foot = at + vec2(x * wide, -mid - y * deep) * unit;
+                    let high = h * (0.7 + 2.3 * fire) * 68.0;
+                    lick(foot, w * wide * 56.0, high, i as f32 * 1.7);
+                }
+            }
+            None => lick(at, w, h, 0.0),
         }
     }
     // Étincelles, puis braises quand le feu dort.

@@ -741,16 +741,26 @@ function tongue(g, w, h, t, q) {
 // unités de la scène (de côté, au-dessus, en dessous).
 const fireForce = (fire) => clamp((fire - 0.09) * 12), fireHigh = (fire) => 0.7 + 2.3 * fire;
 const fireBox = ([wide, back, front], fire) => [wide * 1.12, fireHigh(fire) * 1.05 + back * 0.7, front + 0.05];
+// Ses langues, du fond vers l'avant : leur pied dans le rond (de -1 à 1), et leur taille en
+// parts du rond et du feu. Les mêmes que dans `feu.glsl`.
+const LICKS = [[-0.46, 0.52, 0.46, 0.62], [0.48, 0.5, 0.46, 0.66], [0, 0.22, 0.62, 1], [-0.72, -0.02, 0.36, 0.46], [0.73, -0.04, 0.36, 0.42], [-0.34, -0.4, 0.46, 0.56], [0.36, -0.44, 0.44, 0.5]];
 // `bed` : le rond à remplir (`foyer` dans places.json) ; sans lui, un feu étroit posé sur
 // ses bûches. `own` : l'image calculée par la carte. Mêmes règles que `paint_fire` dans `lobby.rs`.
 function paintFire(g, x, y, unit, fire, t, own, bed) {
-  const k = unit / 75, high = fire * 170, h = bed && !own ? Math.max(high, 52) : high, w = bed ? bed[0] * 68 : 20 + fire * 44, embers = own ? 1 - fireForce(fire) : 1, flicker = 1 + 0.05 * Math.sin(t * 9) + 0.04 * Math.sin(t * 5.7), big = unit * (0.55 + fire * 0.6) * flicker;
+  const k = unit / 75, high = fire * 170, w = 20 + fire * 44, embers = own ? 1 - fireForce(fire) : 1, flicker = 1 + 0.05 * Math.sin(t * 9) + 0.04 * Math.sin(t * 5.7), big = unit * (0.55 + fire * 0.6) * flicker;
   glow(g, x, y - high * k * 0.3, 3.4 * big, 2.5 * big, '#ff7a34', 0.1 + fire * 0.34);
   if (fire > 0.09 && own) { const [side, top, low] = fireBox(bed, fire).map((v) => v * unit); g.drawImage(own, x - side, y - top, side * 2, top + low); }
-  else if (fire > 0.09) for (const [a, c, color] of [[1, 1, '#ff502b'], [0.68, 0.68, '#ff8f3f'], [0.36, 0.38, '#ffd98a']]) {
-    g.save(); g.translate(x, y); g.scale(k, k); g.fillStyle = color;
-    tongue(g, w * a, h * c, t * (1 + a / 9), a * 5);
-    g.restore();
+  else if (fire > 0.09) {
+    const lick = (fx, fy, w, h, seed) => {
+      for (const [a, c, color] of [[1, 1, '#ff502b'], [0.68, 0.68, '#ff8f3f'], [0.36, 0.38, '#ffd98a']]) {
+        g.save(); g.translate(fx, fy); g.scale(k, k); g.fillStyle = color;
+        tongue(g, w * a, h * c, t * (1 + a / 9), a * 5 + seed);
+        g.restore();
+      }
+    };
+    // À plat aussi, le feu va d'un bord à l'autre.
+    if (bed) LICKS.forEach(([fx, fy, w, h], i) => lick(x + fx * bed[0] * unit, y - ((bed[1] - bed[2]) / 2 + fy * (bed[1] + bed[2]) / 2) * unit, w * bed[0] * 56, h * fireHigh(fire) * 68, i * 1.7));
+    else lick(x, y, w, high, 0);
   }
   // Étincelles, puis braises quand le feu dort.
   const [sparks, wide, deep] = bed ? [bed[0] * 1.8, bed[0] * 1.35, (bed[1] + bed[2]) * 3.6] : [1, 1, 1];
