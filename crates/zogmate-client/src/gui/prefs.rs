@@ -354,7 +354,9 @@ impl App {
             (_, "Installer les mises à jour dès qu'elles arrivent") if !store => return None,
             (
                 UPDATES,
-                "Installer les mises à jour dès qu'elles arrivent" | "Vérifier maintenant",
+                "Installer les mises à jour dès qu'elles arrivent"
+                | "Vérifier maintenant"
+                | "Nouveautés",
             ) if store => there(true, ""),
             (UPDATES, _) if store => return None,
             (_, "L'installer automatiquement" | "Limiter la vitesse de téléchargement")

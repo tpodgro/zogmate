@@ -1656,6 +1656,10 @@ impl Server {
         if g.lost(seat) {
             return Err("tu as perdu : tu ne peux plus rien lancer".into());
         }
+        // Il ne pourrait pas répondre.
+        if g.lost(to) {
+            return Err("ce joueur a perdu : on ne lui lance plus rien".into());
+        }
         let c = st.clients.get_mut(&id).ok_or("client inconnu")?;
         if c.threw.is_some_and(|at| at.elapsed() < THROW_PACE) {
             return Err("tu lances trop vite".into());

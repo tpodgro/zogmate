@@ -164,15 +164,8 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> FAST UPDATES: Zogmate downloads its updates at full speed. On a small connection, you can limit the download speed in Settings.
-> MORE ROOM AROUND THE FIRE: the circle grows when there are many of you, and names no longer cover the people next to you.
-> SEVERAL PEOPLE AT ONCE: Shift + click to select them, then move or moderate them together.
-> POKER TOURNAMENTS: the table host chooses how many players share the pot, from one to four.
-> THROWN OBJECTS: one every 15 seconds, and none once you are out. Right-click someone to ignore theirs.
-> SCREEN SHARES: the volume you chose comes back after a mute, even after a restart.
-> WHISPERS WHILE SHARING: choose whether people can whisper to you while you share your screen.
-> FEEDBACK: send up to 20 a day.
-> Security and stability are stronger too.
+> WHAT'S NEW: Settings now shows what changed in each version, in English or French.
+> POKER: you can no longer throw objects at a player who is out.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -241,15 +234,8 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> MISES À JOUR RAPIDES : Zogmate les télécharge à pleine vitesse. Sur une petite connexion, tu peux limiter la vitesse dans les réglages.
-> PLUS DE PLACE AUTOUR DU FEU : le cercle s'agrandit quand vous êtes nombreux, et les noms ne cachent plus les voisins.
-> PLUSIEURS PERSONNES À LA FOIS : Maj + clic pour les sélectionner, puis déplace-les ou modère-les ensemble.
-> TOURNOI DE POKER : le gérant choisit combien de joueurs se partagent le pot, de un à quatre.
-> OBJETS LANCÉS : un toutes les 15 secondes, et plus aucun une fois éliminé. Un clic droit permet d'ignorer ceux de quelqu'un.
-> STREAMS : le volume choisi revient après une coupure, même après un redémarrage.
-> CHUCHOTEMENTS EN STREAM : choisis si on peut te chuchoter pendant que tu partages ton écran.
-> FEEDBACK : tu peux en envoyer 20 par jour.
-> La sécurité et la stabilité sont aussi renforcées.
+> NOUVEAUTÉS : les réglages montrent maintenant ce qui a changé dans chaque version, en français ou en anglais.
+> POKER : on ne peut plus lancer d'objets sur un joueur éliminé.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**

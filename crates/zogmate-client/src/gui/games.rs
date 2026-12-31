@@ -1112,7 +1112,11 @@ impl App {
             if on_felt {
                 let may = tosses::allowed(v, &table, &self.play.felt);
                 let blocked = &self.settings.blocked;
-                match self.play.tosses.aim(ui, &table, &seats, may, blocked) {
+                match self
+                    .play
+                    .tosses
+                    .aim(ui, &table, &self.play.felt, &seats, may, blocked)
+                {
                     Some(tosses::Aimed::Throw(seat, item)) => self.throw(seat, item),
                     Some(tosses::Aimed::Ignore(seat)) => self.ignore(&table.seats[seat]),
                     None => {}
@@ -1261,7 +1265,7 @@ impl App {
             let emoji = self.play.cheers.button(&mut row, |ui| {
                 open = true;
                 if tosses::allowed(v, t, &self.play.felt) {
-                    thrown = tosses.menu(ui, t);
+                    thrown = tosses.menu(ui, t, &self.play.felt);
                 }
                 thrown.is_some()
             });

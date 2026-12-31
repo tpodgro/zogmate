@@ -1013,6 +1013,7 @@ pub(super) fn settings_section(
             tr("S'il y en a une, Zogmate l'installe tout de suite et redémarre."),
         );
     }
+    super::news::show(ui);
     changed
 }
 
