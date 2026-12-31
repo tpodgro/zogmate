@@ -164,9 +164,10 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> GAMES: Scribble, Who Blew It? and Werewolf can now be played with Sparks at stake, up to 100 each. The winners share the pot.
-> WEREWOLF: the game ends as soon as it is settled.
-> SOUNDS: a single sound when you come back after an update.
+> PROFILE: an Alpha Flame badge for the very first accounts, and one click copies your friend code.
+> QUESTS: every completed quest is announced.
+> ACCOUNT: Zogmate remembers your backup after an update.
+> FEEDBACK: your nickname is sent with it, so we know who to answer.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -235,9 +236,10 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> JEUX : Gribouille, Qui a soufflé ? et Loup-garou peuvent se jouer en misant des Sparks, 100 au plus chacun. Les gagnants se partagent le pot.
-> LOUP-GAROU : la partie s'arrête dès que tout est joué.
-> SONS : un seul son quand tu reviens après une mise à jour.
+> PROFIL : un badge Flamme Alpha pour les tout premiers comptes, et un clic copie ton code ami.
+> QUÊTES : chaque quête réussie s'annonce.
+> COMPTE : Zogmate se souvient de ta sauvegarde après une mise à jour.
+> FEEDBACK : ton pseudo part avec, pour savoir à qui répondre.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**
