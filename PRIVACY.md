@@ -121,7 +121,8 @@ demandes :
   donc ton adresse IP pendant ce temps, et ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres. Elle dit aussi
   quel jour ton compte Sparks a été ouvert, sans l'heure : c'est ta date de création,
-  affichée sur ton profil avec ton badge d'ancienneté. Elle contient aussi ta liste
+  affichée sur ton profil avec ton badge d'ancienneté. Elle dit de même si ton compte fait
+  partie des tout premiers, qui ont le badge Flamme Alpha. Elle contient aussi ta liste
   d'envies, si tu en fais une : les membres de ces serveurs la voient sur ton profil. Le
   registre la garde tant que tu n'en retires pas les objets.
   Si tu donnes le **code d'un créateur** en arrivant, le registre retient que ton compte est

@@ -2758,6 +2758,8 @@ const EN = new Map([
   ["Membre depuis {} ans", "Member for {} years"],
   ["Prochain badge : {}, le {}", "Next badge: {}, on {}"],
   ["Tu as tous les badges.", "You have every badge."],
+  ["Flamme Alpha", "Alpha Flame"],
+  ["Là depuis le tout début", "Here since the very beginning"],
   ["Une semaine", "One week"],
   ["1 mois", "1 month"],
   ["{} mois", "{} months"],

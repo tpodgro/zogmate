@@ -6177,15 +6177,25 @@ function seniorityLine(since) {
   line.append(medal(badge, 36), text);
   return line;
 }
+// Le badge des tout premiers comptes : le registre dit qui l'a.
+const isAlpha = (identity) => S.proofs.get(identity)?.alpha === true;
+function alphaLine() {
+  const line = el('div', 'seniority'), text = el('div', 'grow');
+  text.append(el('div', 'strong clip', tr(ALPHA.nom)), el('div', 'muted small clip', tr('Là depuis le tout début')));
+  line.append(medal(ALPHA, 36), text);
+  return line;
+}
 // Mes badges, et le prochain.
-function seniorityBox(since) {
+function seniorityBox(since, alpha) {
   const box = el('div', 'seniority-box'), row = el('div', 'medals'), got = badgesEarned(since, Math.floor(Date.now() / DAY_MS)), next = BADGES[got];
   BADGES.forEach((b, i) => {
     const m = medal(i < got ? b : null, 32);
     m.title = `${tr(b.nom)} · ${badgeWait(b.mois)}`; m.setAttribute('role', 'img'); m.setAttribute('aria-label', m.title);
     row.append(m);
   });
-  box.append(seniorityLine(since), row, el('div', 'muted small', next ? tr`Prochain badge : ${tr(next.nom)}, le ${writtenDay(badgeDay(since, next))}` : tr('Tu as tous les badges.')));
+  box.append(seniorityLine(since));
+  if (alpha) box.append(alphaLine());
+  box.append(row, el('div', 'muted small', next ? tr`Prochain badge : ${tr(next.nom)}, le ${writtenDay(badgeDay(since, next))}` : tr('Tu as tous les badges.')));
   return box;
 }
 // Ce que sait faire un bot. Une ligne « !commande Pseudo : ce qu'elle fait »
@@ -6241,6 +6251,7 @@ function profileView(identity, fallback) {
   else if (about) { const p = el('div', 'profile-about'); linkify(p, about); body.append(p); }
   const since = bot ? null : sinceOf(identity);
   if (since != null) body.append(seniorityLine(since));
+  if (!bot && isAlpha(identity)) body.append(alphaLine());
   const channel = twitchOf(identity);
   if (channel && u && onTwitch(u)) {
     const b = el('button', 'twitch-watch with-icon'); b.append(icon('live', 16), tr('Regarder son stream Twitch'));

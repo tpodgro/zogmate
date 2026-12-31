@@ -342,6 +342,10 @@ impl App {
                     ui.add_space(3.0);
                     seniority::line(ui, since);
                 }
+                if !bot && self.alpha(identity) {
+                    ui.add_space(3.0);
+                    seniority::alpha_line(ui);
+                }
                 let wishes = if bot { vec![] } else { self.wishes(identity) };
                 if !wishes.is_empty() {
                     ui.add_space(3.0);

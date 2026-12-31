@@ -3724,6 +3724,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Tu as tous les badges.", "You have every badge."),
     ("Nouveau badge : {}. {}.", "New badge: {}. {}."),
     ("Une semaine", "One week"),
+    ("Flamme Alpha", "Alpha Flame"),
+    ("Là depuis le tout début", "Here since the very beginning"),
     ("1 mois", "1 month"),
     ("{} mois", "{} months"),
     ("{} ans", "{} years"),

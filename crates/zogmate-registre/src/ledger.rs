@@ -1590,6 +1590,7 @@ impl Ledger {
             all: account.is_some_and(|a| a.tier == Some(Tier::Admin)),
             items: account.map_or(vec![], |a| a.items.iter().copied().collect()),
             since: account.map(|a| a.opened / DAY),
+            alpha: account.is_some_and(|a| a.opened <= rules::ALPHA_UNTIL),
             wishes: account.map_or(vec![], Account::wishes),
         }
     }
