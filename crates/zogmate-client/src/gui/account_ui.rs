@@ -49,6 +49,8 @@ pub fn export_to(path: PathBuf) -> bool {
         settings.account_updated,
     )
     .and_then(|b| account::export_file(&path, &password, &b))
+    // Le compte reste souvent sur ce PC : réinstallé, Zogmate s'en souvient.
+    .map(|()| settings.save())
     .is_ok()
 }
 
@@ -265,9 +267,10 @@ impl App {
         let incoming = self.account.sync.lock().unwrap().incoming.take();
         if let Some((text, stamp)) = incoming
             && stamp > self.settings.account_updated
-            && self.settings.apply_shared(&text)
+            && let Some(teach) = self.settings.sync_shared(&text)
         {
-            self.settings.account_updated = stamp;
+            // Il lui manquait quelque chose : mes réglages repartent vers lui.
+            self.settings.account_updated = if teach { now().max(stamp + 1) } else { stamp };
             self.settings.save();
             self.account.last_shared = self.settings.shared_toml();
             super::theme::apply(ctx, &self.settings.theme);
@@ -306,6 +309,8 @@ impl App {
     /// compte qui disparaîtrait avec ce PC.
     pub(super) fn backup_tick(&mut self, ctx: &egui::Context) {
         let busy = self.welcome.is_some() || self.calibrate.is_some() || self.trial.is_some();
+        // Le registre sait peut-être que c'est déjà fait.
+        let busy = busy || self.sparks_awaited();
         if busy || !remind(&self.settings, now()) || !ctx.input(|i| i.focused) {
             return;
         }
@@ -393,6 +398,8 @@ impl App {
                 true,
             ));
         }
+        // Ces quêtes-là étaient celles de l'ancien compte.
+        self.settings.sparks_deeds.clear();
         self.settings.account_updated = bundle.updated;
         self.settings.sync_devices = true;
         self.settings.save();

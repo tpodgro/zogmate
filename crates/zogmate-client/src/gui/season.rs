@@ -90,7 +90,11 @@ pub fn new_weeklies(before: Option<&Season>, now: &Season) -> Vec<(u32, String)>
     new.map(|(q, ..)| {
         (
             0,
-            tf!("{} : +{} étoiles", weekly_name(*q), rules::STARS_WEEKLY),
+            tf!(
+                "Quête réussie : {} (+{} étoiles)",
+                weekly_name(*q),
+                rules::STARS_WEEKLY
+            ),
         )
     })
     .collect()
