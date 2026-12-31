@@ -4,7 +4,7 @@
 const tr = (s, ...v) => (typeof s === 'string' ? (document.documentElement.lang === 'en' && EN[s]) || s : s.reduce((a, b, i) => a + v[i - 1] + b));
 const FAUX = {}, $ = (id) => (id === 'spots' ? document.getElementById('places') : FAUX[id] ||= document.createElement(id === 'screen' ? 'canvas' : 'div'));
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
-const S = { me: 1, clients: new Map(), channels: new Map(), talking: new Set(), levels: new Map(), muzzled: new Set(), asleep: new Set(), afk: {}, settings: { lobbyPlace: 1 }, userVolume: {}, watching: 0 };
+const S = { me: 1, clients: new Map(), channels: new Map(), talking: new Set(), levels: new Map(), muzzled: new Set(), asleep: new Set(), picked: new Set(), afk: {}, settings: { lobbyPlace: 1 }, userVolume: {}, watching: 0 };
 const myChannel = () => 1, textOnly = () => false, layScreen = () => {}, chosenScreen = () => ({ width: 0, height: 0 }), eyeOf = () => null, log = () => {};
 const peopleIn = (canal) => [...S.clients.values()].filter((c) => c.channel === canal);
 const earnedSkin = (qui) => [...S.clients.values()].find((c) => c.identity === qui).skin;
@@ -1742,21 +1742,28 @@ function tongue(g, w, h, t, q) {
   g.bezierCurveTo(w * 1.04, -h * 0.14, w * 0.8, 4, 0, 4);
   g.fill();
 }
-function paintFire(g, x, y, unit, fire, t, own) {
-  const k = unit / 75, h = fire * 170, w = 20 + fire * 44, flicker = 1 + 0.05 * Math.sin(t * 9) + 0.04 * Math.sin(t * 5.7), big = unit * (0.55 + fire * 0.6) * flicker;
-  glow(g, x, y - h * k * 0.3, 3.4 * big, 2.5 * big, '#ff7a34', 0.1 + fire * 0.34);
-  if (fire > 0.09 && own) g.drawImage(own, x - w * 2.1 * k, y - h * 1.32 * k, w * 4.2 * k, h * 1.4 * k);
+// Le feu en volume : son éclat, sa hauteur, et ce qu'il occupe autour de son pied, en
+// unités de la scène (de côté, au-dessus, en dessous).
+const fireForce = (fire) => clamp((fire - 0.09) * 12), fireHigh = (fire) => 0.7 + 2.3 * fire;
+const fireBox = ([wide, back, front], fire) => [wide * 1.12, fireHigh(fire) * 1.05 + back * 0.7, front + 0.05];
+// `bed` : le rond à remplir (`foyer` dans places.json) ; sans lui, un feu étroit posé sur
+// ses bûches. `own` : l'image calculée par la carte. Mêmes règles que `paint_fire` dans `lobby.rs`.
+function paintFire(g, x, y, unit, fire, t, own, bed) {
+  const k = unit / 75, high = fire * 170, h = bed && !own ? Math.max(high, 52) : high, w = bed ? bed[0] * 68 : 20 + fire * 44, embers = own ? 1 - fireForce(fire) : 1, flicker = 1 + 0.05 * Math.sin(t * 9) + 0.04 * Math.sin(t * 5.7), big = unit * (0.55 + fire * 0.6) * flicker;
+  glow(g, x, y - high * k * 0.3, 3.4 * big, 2.5 * big, '#ff7a34', 0.1 + fire * 0.34);
+  if (fire > 0.09 && own) { const [side, top, low] = fireBox(bed, fire).map((v) => v * unit); g.drawImage(own, x - side, y - top, side * 2, top + low); }
   else if (fire > 0.09) for (const [a, c, color] of [[1, 1, '#ff502b'], [0.68, 0.68, '#ff8f3f'], [0.36, 0.38, '#ffd98a']]) {
     g.save(); g.translate(x, y); g.scale(k, k); g.fillStyle = color;
     tongue(g, w * a, h * c, t * (1 + a / 9), a * 5);
     g.restore();
   }
   // Étincelles, puis braises quand le feu dort.
+  const [sparks, wide, deep] = bed ? [bed[0] * 1.8, bed[0] * 1.35, (bed[1] + bed[2]) * 3.6] : [1, 1, 1];
   for (let i = 0; i < 14; i++) {
-    const life = (t * (0.24 + 0.05 * (i % 4)) + i / 14) % 1, sx = i * 37 % 60 - 30 + Math.sin(t * 1.7 + i) * 12 * life, sy = -h * 0.3 - life * (60 + fire * 190);
+    const life = (t * (0.24 + 0.05 * (i % 4)) + i / 14) % 1, sx = (i * 37 % 60 - 30) * sparks + Math.sin(t * 1.7 + i) * 12 * life, sy = -high * 0.3 - life * (60 + fire * 190);
     const r = (1 - life) * 3.6 * Math.max(0.4, k) * Math.min(0.8, fire) * Math.sin(life * Math.PI);
     if (r > 0.2) glow(g, x + sx * k, y + sy * k, r * 2.6, r * 2.6, '#ffb066', 0.9);
-    if (i < 9) glow(g, x + (i - 4) * 11 * k, y + (i * 5 % 4 - 1) * 4 * k, 9 * k, 9 * k, '#ff502b', 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(t * 1.3 + i * 2.1)));
+    if (i < 9 && embers > 0) glow(g, x + (i - 4) * 11 * wide * k, y + (i * 5 % 4 - 1) * 4 * deep * k, 9 * k, 9 * k, '#ff502b', (0.25 + 0.45 * (0.5 + 0.5 * Math.sin(t * 1.3 + i * 2.1))) * embers);
   }
 }
 
@@ -2536,10 +2543,10 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   // Le feu, calculé par la carte puis gardé : les flammes utilisent la même image.
   let camp = null;
   if (solid && stage3d.camp && lobby.fire > 0.09) {
-    const k = unit / 75, cw = Math.min(700, Math.ceil((20 + lobby.fire * 44) * 4.2 * k * ratio)), ch = Math.min(900, Math.ceil(lobby.fire * 238 * k * ratio));
+    const [side, top, low] = fireBox(plan.foyer, lobby.fire), cw = Math.min(700, Math.ceil(side * 2 * unit * ratio)), ch = Math.min(900, Math.ceil((top + low) * unit * ratio));
     camp = lobby.camp ||= document.createElement('canvas');
     camp.width = cw; camp.height = ch;
-    stage3d.campfire(cw, ch, t, clamp((lobby.fire - 0.09) * 12)); camp.getContext('2d').drawImage(stage3d.canvas, 0, 0, cw, ch, 0, 0, cw, ch);
+    stage3d.campfire(cw, ch, t, fireForce(lobby.fire), plan.foyer, fireHigh(lobby.fire), [side, top, low]); camp.getContext('2d').drawImage(stage3d.canvas, 0, 0, cw, ch, 0, 0, cw, ch);
   }
   // Les flammes en volume se calculent d'un coup, puis chacune prend sa place.
   if (solid) {
@@ -2548,7 +2555,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     stage3d.volumes(list, ratio).forEach((cell, i) => { list[i].cell = cell; });
   }
   for (const f of drawn) {
-    if (f.fire) { paintFire(g, fx, fy, unit, lobby.fire, t, camp); continue; }
+    if (f.fire) { paintFire(g, fx, fy, unit, lobby.fire, t, camp, plan.foyer); continue; }
     paintShadow(g, ...f.shade);
     startleBend(g, f.x, f.y, f.size, f.pose, () => {
       if (!f.cell) { paintFlame(g, f.x, f.y, f.size, f); return; }
@@ -2715,7 +2722,7 @@ const stage3d = {
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.enableVertexAttribArray(0);
     // Les programmes des flammes et du feu arrivent à part : en attendant, tout est à plat.
     const later = (file, main, names) => fetch(file).then((r) => (r.ok ? r.text() : Promise.reject(r.status))).then((source) => (this.gl === gl ? this.program(FLAME_VERTEX, `precision highp float;\n${source}\nvoid main(){gl_FragColor=${main}();}`, names) : null)).catch((e) => log(file, e));
-    later('lobby/feu.glsl', 'fire', ['u_place', 'u_box', 'u_time', 'u_force']).then((p) => { this.camp = p; });
+    later('lobby/feu.glsl', 'fire', ['u_place', 'u_box', 'u_time', 'u_force', 'u_bed']).then((p) => { this.camp = p; });
     later('lobby/flamme.glsl', 'flame', ['u_place', 'u_box', 'u_tip', 'u_bend', 'u_root', 'u_count', 'u_body', 'u_color', 'u_sky', 'u_fire', 'u_power', 'u_pixel', 'u_floor', 'u_ends', 'u_foot', 'u_cut']).then((p) => { this.flames = p; });
     return true;
   },
@@ -2768,14 +2775,15 @@ const stage3d = {
       gl.drawElements(gl.TRIANGLES, n * m * 6, gl.UNSIGNED_SHORT, 0);
     }
   },
-  // Le feu de camp, dans le coin de l'image : `w` et `h` en pixels.
-  campfire(w, h, t, force) {
+  // Le feu de camp, dans le coin de l'image : `w` et `h` en pixels, le reste en unités de la scène.
+  campfire(w, h, t, force, bed, high, [side, top, low]) {
     const gl = this.gl, f = this.camp;
     this.size(Math.max(this.canvas.width, w), Math.max(this.canvas.height, h));
     gl.viewport(0, this.canvas.height - h, w, h);
     gl.useProgram(f.p);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.corners); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.uniform4f(f.u_place, 0, -1, 1, 2); gl.uniform4f(f.u_box, -1, 0, 1, 1);
+    const up = 2 / (top + low);
+    gl.uniform4f(f.u_place, 0, low * up - 1, 1 / side, up); gl.uniform4f(f.u_box, -side, -low, side, top); gl.uniform4f(f.u_bed, ...bed, high);
     gl.uniform1f(f.u_time, t); gl.uniform1f(f.u_force, force);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   },
