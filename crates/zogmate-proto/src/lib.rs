@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 52;
+pub const PROTOCOL_VERSION: u32 = 53;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -48,7 +48,8 @@ pub const PROTOCOL_VERSION: u32 = 52;
 /// la 49 la salle où se joue un poker ;
 /// la 50 le nombre de places payées d'un tournoi de poker ;
 /// la 51 les chuchotements refusés pendant un partage d'écran ;
-/// la 52 les parties avec mise des jeux hors poker.
+/// la 52 les parties avec mise des jeux hors poker ;
+/// la 53 l'alias du serveur, choisi dans ses réglages.
 /// Le serveur n'envoie à un client que ce qu'il comprend, et un client
 /// refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
@@ -119,6 +120,7 @@ pub const MAX_CHAT: usize = 8000;
 /// Longueur d'une recherche dans les messages, en caractères.
 pub const MAX_SEARCH: usize = 100;
 
+pub mod alias;
 pub mod bots;
 pub mod card;
 pub mod format;
@@ -1454,6 +1456,9 @@ pub enum ClientMsg {
     /// Accepte ou non les chuchotements pendant que je partage mon écran (oui au
     /// départ). Un canal qui les refuse passe avant.
     ShareWhispers(bool),
+    // ---- Protocole 53 ----
+    /// Choisit l'alias du serveur, ou le rend (droit de régler le serveur).
+    SetAlias(Option<String>),
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1854,6 +1859,10 @@ pub enum ServerMsg {
     // ---- Protocole 52 ----
     /// La mise de cette partie hors poker, et ses gagnants. Arrive juste avant la table.
     Wager(games::Wager),
+    // ---- Protocole 53 ----
+    /// L'alias du serveur, pour ceux qui règlent le serveur : juste avant
+    /// `Settings`, puis à chaque changement.
+    Alias(alias::Chosen),
 }
 
 // ---------------------------------------------------------------------------

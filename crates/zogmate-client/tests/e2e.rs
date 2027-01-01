@@ -784,6 +784,97 @@ fn detects_server_impersonation() {
     });
 }
 
+/// Petit DNS d'essai : `_zogmate._udp.club.test` mène à 127.0.0.1, sur `port`,
+/// qui peut changer.
+/// Tout autre nom n'existe pas.
+fn fake_dns(port: Arc<std::sync::atomic::AtomicU16>) -> std::net::SocketAddr {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let at = socket.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 1500];
+        while let Ok((n, from)) = socket.recv_from(&mut buf) {
+            // La question suit l'en-tête de 12 octets : un nom, puis 4 octets.
+            let name = buf[12..n].iter().position(|b| *b == 0).unwrap() + 1;
+            let question = &buf[12..12 + name + 4];
+            let wanted = b"\x08_zogmate\x04_udp\x04club\x04test\0\0\x21\0\x01";
+            let known = question.eq_ignore_ascii_case(wanted);
+            let mut out = buf[..2].to_vec();
+            out.extend([0x81, if known { 0x80 } else { 0x83 }]);
+            out.extend([0, 1, 0, u8::from(known), 0, 0, 0, 0]);
+            out.extend(question);
+            if known {
+                // Même nom, SRV, une minute, 17 octets : priorité, poids, port, cible.
+                out.extend([0xc0, 12, 0, 33, 0, 1, 0, 0, 0, 60, 0, 17, 0, 0, 0, 0]);
+                out.extend(port.load(Ordering::Relaxed).to_be_bytes());
+                out.extend(b"\x03127\x010\x010\x011\0");
+            }
+            let _ = socket.send_to(&out, from);
+        }
+    });
+    at
+}
+
+/// Le nom de domaine seul mène au serveur, sur un port qui n'est pas l'habituel.
+#[test]
+fn connects_with_a_domain_alias() {
+    let mut srv = server("alias", |_| {});
+    let real: std::net::SocketAddr = srv.addr.parse().unwrap();
+    let port = Arc::new(std::sync::atomic::AtomicU16::new(real.port()));
+    unsafe { std::env::set_var("ZOGMATE_DNS", fake_dns(port.clone()).to_string()) };
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        use zogmate_client::net::resolve;
+        use zogmate_server::alias;
+        let (key, addr) = resolve(" Club.test ").await.unwrap();
+        // L'identité est retenue sous le nom tapé.
+        assert_eq!((key.as_str(), addr), ("Club.test:9987", real));
+        // Un port tapé l'emporte, et un domaine sans alias reste ce qu'il est.
+        assert!(resolve("club.test:9987").await.is_err());
+        assert_eq!(alias::find("autre.test").await, None);
+    });
+
+    srv.addr = "club.test".into();
+    let alice = join(&srv, "Alice");
+    assert!(!alice.identity.is_empty());
+
+    // La version web passe par le même alias.
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let at = listener.local_addr().unwrap();
+    rt.spawn(zogmate_server::gateway::serve(
+        listener,
+        zogmate_server::gateway::Options {
+            allow_private: true,
+            ..Default::default()
+        },
+    ));
+    use std::io::{Read, Write};
+    let mut tcp = std::net::TcpStream::connect(at).unwrap();
+    tcp.write_all(b"GET /app/gw/club.test/check HTTP/1.1\r\nHost: essai\r\n\r\n")
+        .unwrap();
+    let mut answer = String::new();
+    tcp.read_to_string(&mut answer).unwrap();
+    assert!(answer.contains("\"ok\":true"), "{answer}");
+
+    // L'alias mène maintenant à un autre serveur : qui connaissait le premier
+    // est prévenu, et n'entre pas.
+    let other = server("alias-autre", |_| {});
+    let moved: std::net::SocketAddr = other.addr.parse().unwrap();
+    port.store(moved.port(), Ordering::Relaxed);
+    let s = connect_as(&srv, "Alice", None, TransmitMode::Vad);
+    let reason = wait(&s, "refus", |ev| match ev {
+        Event::Disconnected { reason, .. } => Some(reason),
+        Event::Server(_) => panic!("entré sur un autre serveur sans être prévenu"),
+        _ => None,
+    });
+    assert!(
+        reason.contains(zogmate_client::net::IDENTITY_CHANGED),
+        "{reason}"
+    );
+}
+
 #[test]
 fn friend_requests_are_relayed() {
     let srv = server("friends", |_| {});
@@ -926,6 +1017,97 @@ fn connects_with_a_server_name() {
             "{private}"
         );
     });
+
+    // Même annuaire d'essai : un alias court, du registre jusqu'au serveur.
+    {
+        use zogmate_registre::signed::{Request, Seal};
+        use zogmate_registre::{http::Service, ledger::Ledger, rules::Catalogue};
+        let dir = tmp("alias-registre");
+        let ledger = Ledger::open(&dir.join("journal.jsonl"), Catalogue::builtin()).unwrap();
+        let seal = Seal::load_or_generate(&dir).unwrap();
+        let service = Arc::new(Service::new(ledger, seal, "cle".into()));
+        let other = server("names-autre", |_| {});
+        let now = zogmate_registre::now();
+        let home = "192.0.2.1".parse().unwrap();
+        let note = |srv: &TestServer, name: Option<&str>, at: u64| {
+            let (cert, key) = zogmate_server::tls::load_or_generate(&srv.dir.join("data")).unwrap();
+            let name = name.map(String::from);
+            let request = Request::sign_alias(&cert, key.secret_der(), at, name, Some(0)).unwrap();
+            let data = serde_json::to_vec(&request).unwrap();
+            let (status, answer) = service.alias(&data, home, at);
+            assert_eq!(status, 200, "{answer}");
+            // La même demande, renvoyée par quelqu'un d'autre, ne passe pas.
+            assert_eq!(service.alias(&data, home, at).0, 409);
+            answer
+        };
+        for hour in (0..168).rev() {
+            note(&srv, Some("zogma"), now - hour * 3600);
+            note(&other, Some("autre"), now - hour * 3600);
+        }
+        let serving = tokio::runtime::Runtime::new().unwrap();
+        let listener = serving
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let at = listener.local_addr().unwrap();
+        serving.spawn(zogmate_registre::http::serve(listener, service.clone()));
+        let url = format!("http://{at}/sparks/alias");
+        unsafe { std::env::set_var("ZOGMATE_ALIAS_URL", url) };
+
+        let by_alias = |addr: &str| {
+            let typed = TestServer {
+                addr: addr.into(),
+                fingerprint: String::new(),
+                key: None,
+                web_port: None,
+                server: srv.server.clone(),
+                dir: srv.dir.clone(),
+                _rt: tokio::runtime::Runtime::new().unwrap(),
+            };
+            let s = connect_as(&typed, "Alias", None, TransmitMode::Vad);
+            wait(&s, "réponse", |ev| match ev {
+                Event::Disconnected { reason, .. } => Some(Err(reason)),
+                Event::Server(ServerMsg::Welcome { .. }) => Some(Ok(())),
+                _ => None,
+            })
+        };
+        assert_eq!(by_alias("Zogma"), Ok(()));
+        // La version web suit le même alias.
+        rt.block_on(async {
+            let found = zogmate_server::badge::find("zogma").await.unwrap();
+            assert_eq!(found.map(|f| names::code_of(&f)), Some(code.clone()));
+            assert_eq!(zogmate_server::badge::find("inconnu").await.unwrap(), None);
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            use zogmate_server::gateway::{self, Options};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let at = listener.local_addr().unwrap();
+            let options = Options {
+                allow_private: true,
+                ..Default::default()
+            };
+            tokio::spawn(gateway::serve(listener, options));
+            let mut tcp = tokio::net::TcpStream::connect(at).await.unwrap();
+            let ask = b"GET /app/gw/Zogma/check HTTP/1.1\r\nHost: essai\r\n\r\n";
+            tcp.write_all(ask).await.unwrap();
+            let mut answer = String::new();
+            tcp.read_to_string(&mut answer).await.unwrap();
+            assert!(answer.contains("\"ok\":true"), "{answer}");
+        });
+
+        // L'alias passe à un autre serveur : qui connaissait le premier le sait.
+        rt.block_on(async {
+            let secret = names::server_secret(&names::code_of(&other.fingerprint));
+            let addr = other.addr.parse().unwrap();
+            let directory = names::directory().unwrap();
+            directory.publish(&secret, &[addr]).await.unwrap();
+        });
+        note(&srv, None, now);
+        assert_eq!(note(&other, Some("zogma"), now), "active");
+        let refused = by_alias("zogma").unwrap_err();
+        assert!(
+            refused.contains(zogmate_client::net::IDENTITY_CHANGED),
+            "{refused}"
+        );
+    }
 
     // Même annuaire d'essai : appairage d'un deuxième appareil par code.
     {
@@ -1832,6 +2014,53 @@ fn settings_of(admin: &Client) -> zogmate_proto::ServerSettings {
         Event::Server(ServerMsg::Settings(s)) => Some(s),
         _ => None,
     })
+}
+
+#[test]
+fn an_administrator_chooses_the_alias() {
+    use zogmate_proto::alias::{Chosen, Standing};
+    let srv = server("alias-choisi", |_| {});
+    let admin = join(&srv, "Alice");
+    become_admin(&srv, &admin);
+    let member = join(&srv, "Bob");
+    let set = |who: &Client, name: &str| who.s.msg(ClientMsg::SetAlias(Some(name.into())));
+    let refused = |who: &Client| {
+        wait(&who.s, "refus", |ev| match ev {
+            Event::Server(ServerMsg::Error { message }) => Some(message),
+            _ => None,
+        })
+    };
+    let shown = |who: &Client| {
+        wait(&who.s, "alias", |ev| match ev {
+            Event::Server(ServerMsg::Alias(a)) => Some(a),
+            _ => None,
+        })
+    };
+    // Un serveur qui ne se publie pas ne peut pas en avoir.
+    set(&admin, "zogma");
+    assert!(refused(&admin).contains("pas publié"));
+    srv.server.show_alias(Chosen {
+        able: true,
+        ..Chosen::default()
+    });
+    assert!(shown(&admin).able);
+    set(&member, "zogma");
+    assert!(refused(&member).contains("ton rôle"));
+    set(&admin, "zogma.club");
+    assert!(refused(&admin).contains("3 à 24"));
+    set(&admin, " Zogma ");
+    let now = shown(&admin);
+    assert_eq!((now.name.as_deref(), now.standing), (Some("zogma"), None));
+    srv.server.show_alias(Chosen {
+        standing: Some(Standing::Taken),
+        ..now
+    });
+    assert_eq!(shown(&admin).standing, Some(Standing::Taken));
+    // Il arrive avec les réglages du serveur.
+    admin.s.msg(ClientMsg::GetSettings);
+    assert_eq!(shown(&admin).standing, Some(Standing::Taken));
+    admin.s.msg(ClientMsg::SetAlias(None));
+    assert_eq!(shown(&admin).name, None);
 }
 
 #[test]

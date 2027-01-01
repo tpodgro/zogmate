@@ -150,6 +150,17 @@ fn known_servers_path(dir: &Path) -> PathBuf {
     dir.join("known_servers.toml")
 }
 
+/// La clé sous laquelle un serveur est retenu. Les majuscules d'un nom ne comptent
+/// pas : « Zogma » et « zogma » sont le même.
+fn known_as(known: &BTreeMap<String, String>, key: &str) -> Option<String> {
+    let same = |k: &&String| k.eq_ignore_ascii_case(key);
+    known
+        .get_key_value(key)
+        .map(|(k, _)| k)
+        .or_else(|| known.keys().find(same))
+        .cloned()
+}
+
 fn load_known(dir: &Path) -> BTreeMap<String, String> {
     std::fs::read_to_string(known_servers_path(dir))
         .ok()
@@ -203,20 +214,35 @@ pub const IDENTITY_CHANGED: &str = "L'identité de ce serveur a changé";
 /// Oublie l'identité épinglée d'un serveur (après réinstallation légitime).
 pub fn forget_server(dir: &Path, server: &str) {
     let mut known = load_known(dir);
-    if known.remove(&server_key(server)).is_some() {
+    let key = server_key(server);
+    let before = known.len();
+    known.retain(|k, _| !k.eq_ignore_ascii_case(&key));
+    if known.len() != before {
         let _ = save_known(dir, &known);
     }
 }
 
-/// Résout `hôte[:port]`.
+/// Résout `hôte[:port]`. Un nom de domaine sans port peut être l'alias d'un
+/// serveur installé ailleurs. L'identité reste retenue sous le nom tapé : un
+/// alias détourné vers une autre machine se voit.
 pub async fn resolve(server: &str) -> Result<(String, SocketAddr)> {
-    let with_port = server_key(server);
-    let addr = tokio::net::lookup_host(&with_port)
+    let key = server_key(server);
+    let typed = server.trim();
+    let alias = if typed.contains(':') {
+        None
+    } else {
+        zogmate_server::alias::find(typed).await
+    };
+    let target = match alias {
+        Some((host, port)) => format!("{host}:{port}"),
+        None => key.clone(),
+    };
+    let addr = tokio::net::lookup_host(&target)
         .await
-        .with_context(|| format!("résolution de {with_port}"))?
+        .with_context(|| format!("résolution de {target}"))?
         .next()
-        .ok_or_else(|| anyhow!("aucune adresse pour {with_port}"))?;
-    Ok((with_port, addr))
+        .ok_or_else(|| anyhow!("aucune adresse pour {target}"))?;
+    Ok((key, addr))
 }
 
 /// Écrit un fichier que seul ce compte de l'ordinateur peut lire. Sous Windows, le
@@ -316,8 +342,23 @@ pub async fn connect_from(
         });
         return connect_identity(addrs, identity, dir, knock).await;
     }
+    // Alias court : le registre dit quel serveur c'est, et l'annuaire où il est.
+    let mut unsure = None;
+    if let Some(name) = zogmate_proto::alias::clean(server) {
+        match zogmate_server::badge::find(&name).await {
+            Ok(Some(identity)) => return connect_alias(server, &identity, dir).await,
+            // Peut-être le nom d'un ordinateur de la maison.
+            Ok(None) => {}
+            Err(e) => unsure = Some(e),
+        }
+    }
     let Some(code) = names::parse_code(server) else {
-        let (key, addr) = resolve(server).await?;
+        let found = resolve(server).await;
+        // On ne sait pas si l'alias existe : ne pas dire qu'il est faux.
+        let (key, addr) = match (found, unsure) {
+            (Err(_), Some(e)) => return Err(e),
+            (found, _) => found?,
+        };
         return connect_to(&key, addr, dir, None).await;
     };
     // Nom de serveur : l'adresse courante vient de l'annuaire décentralisé.
@@ -340,6 +381,28 @@ pub async fn connect_from(
             Mismatch::Wrong => anyhow!("le serveur trouvé n'est pas celui que désigne ce nom"),
             Mismatch::Failed(e) => e,
         })
+}
+
+/// Rejoint le serveur `identity`, désigné par l'alias `typed`. Il est retenu sous
+/// l'alias : s'il mène un jour à un autre serveur, on le dit.
+async fn connect_alias(typed: &str, identity: &str, dir: &Path) -> Result<Connected> {
+    use zogmate_server::names;
+    let addrs = names::directory()?
+        .resolve(&names::server_secret(&names::code_of(identity)))
+        .await
+        .context("recherche du serveur par son nom")?;
+    if addrs.is_empty() {
+        bail!("aucun serveur en ligne sous ce nom pour l'instant");
+    }
+    let wanted = identity.to_ascii_lowercase();
+    connect_any(server_key(typed), addrs, dir, None, move |fp| {
+        fp.replace(':', "").to_ascii_lowercase() == wanted
+    })
+    .await
+    .map_err(|e| match e {
+        Mismatch::Wrong => anyhow!("le serveur trouvé n'est pas celui que désigne ce nom"),
+        Mismatch::Failed(e) => e,
+    })
 }
 
 /// Le serveur répond-il ? On s'y connecte sans se présenter, puis on repart :
@@ -519,7 +582,7 @@ async fn connect_to(
 ) -> Result<Connected> {
     let key = key.to_string();
     let mut known = load_known(dir);
-    let expected = known.get(&key).cloned();
+    let expected = known_as(&known, &key).and_then(|k| known.get(&k).cloned());
 
     let (id_cert, id_key) = load_or_create_identity(dir)?;
     let provider = crypto_provider();

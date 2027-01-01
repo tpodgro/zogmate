@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+use zogmate_proto::alias::Chosen;
 use zogmate_proto::card::{Card, CardBody, GOING, MAYBE};
 use zogmate_proto::rights::{self, Access, ChannelAccess, Rights};
 use zogmate_proto::sparks::Proof;
@@ -318,6 +319,8 @@ const V50: u32 = 50;
 const V51: u32 = 51;
 /// Protocole des mises hors poker.
 const V52: u32 = 52;
+/// Protocole de l'alias du serveur.
+const V53: u32 = 53;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -608,6 +611,9 @@ pub struct Server {
     rings: Mutex<Vec<Ring>>,
     /// Quelqu'un vient de donner sa chaîne Twitch.
     twitch_changed: std::sync::Arc<tokio::sync::Notify>,
+    /// Alias du serveur (voir [`crate::badge`]).
+    alias: Mutex<Chosen>,
+    alias_changed: tokio::sync::Notify,
     inner: Mutex<Inner>,
 }
 
@@ -836,6 +842,8 @@ impl Server {
             lounge: std::sync::RwLock::new(None),
             rings: Mutex::new(Vec::new()),
             twitch_changed: Default::default(),
+            alias: Default::default(),
+            alias_changed: Default::default(),
             inner: Mutex::new(inner),
         })
     }
@@ -890,7 +898,63 @@ impl Server {
         if !a.may(rights::SERVER) {
             return Err("ton rôle ne peut pas voir les réglages du serveur".into());
         }
+        if a.protocol >= V53 {
+            Self::send_to(a, &ServerMsg::Alias(self.alias()));
+        }
         Self::send_to(a, &ServerMsg::Settings(self.settings()));
+        Ok(())
+    }
+
+    /// L'alias du serveur, et où il en est.
+    pub fn alias(&self) -> Chosen {
+        self.alias.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Retient l'alias et le montre à ceux qui règlent le serveur.
+    pub fn show_alias(&self, new: Chosen) {
+        *self.alias.lock().unwrap_or_else(|e| e.into_inner()) = new.clone();
+        let st = self.lock();
+        let bosses = st.clients.values().filter(|c| c.may(rights::SERVER));
+        for c in bosses.filter(|c| c.protocol >= V53) {
+            Self::send_to(c, &ServerMsg::Alias(new.clone()));
+        }
+    }
+
+    /// Attend qu'un autre alias soit choisi.
+    pub async fn alias_soon(&self) {
+        self.alias_changed.notified().await;
+    }
+
+    pub fn set_alias(&self, actor: ClientId, name: Option<String>) -> Res {
+        {
+            let st = self.lock();
+            let Some(a) = st.clients.get(&actor) else {
+                return Ok(());
+            };
+            if !a.may(rights::SERVER) {
+                return Err(NO_SERVER.into());
+            }
+        }
+        let wanted = name.filter(|n| !n.trim().is_empty());
+        let name = match &wanted {
+            None => None,
+            Some(n) => Some(
+                zogmate_proto::alias::clean(n)
+                    .ok_or("un alias a 3 à 24 lettres sans accent, chiffres ou tirets")?,
+            ),
+        };
+        let old = self.alias();
+        if !old.able {
+            return Err("ce serveur ne peut pas avoir d'alias : il n'est pas publié".into());
+        }
+        if old.name != name {
+            self.show_alias(Chosen {
+                name,
+                standing: None,
+                able: true,
+            });
+            self.alias_changed.notify_one();
+        }
         Ok(())
     }
 
@@ -1029,6 +1093,13 @@ impl Server {
         for id in ids {
             self.apply_role_locked(&mut st, id, Role::Admin as RoleKey);
         }
+    }
+
+    /// Identités des personnes connectées, sans les bots.
+    pub fn people(&self) -> Vec<String> {
+        let st = self.lock();
+        let people = st.clients.values().filter(|c| !c.bot);
+        people.map(|c| c.info.identity.clone()).collect()
     }
 
     /// Personnes connectées et nom de leur canal (pour l'écran d'hébergement).

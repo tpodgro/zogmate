@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 pub struct Config {
     /// Nom affiché aux clients.
     pub name: String,
+    /// Alias court, attribué par le registre de Zogmate (voir [`crate::badge`]).
+    pub alias: Option<String>,
     /// Message d'accueil.
     pub motd: String,
     /// Règlement : les nouveaux venus doivent l'accepter avant d'entrer.
@@ -130,6 +132,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             name: "Serveur Zogmate".into(),
+            alias: None,
             motd: "Bienvenue sur Zogmate !".into(),
             rules: String::new(),
             bind: SocketAddr::from(([0, 0, 0, 0], zogmate_proto::DEFAULT_PORT)),
@@ -173,6 +176,7 @@ const HEADER: &str = "\
 # Configuration du serveur Zogmate.
 # Toutes les clés sont optionnelles. Redémarre le serveur après modification.
 #
+#   alias = \"monserveur\"          nom court à taper pour entrer (voir le README)
 #   password = \"secret\"            mot de passe pour entrer sur le serveur
 #   rules = \"\"\"...\"\"\"              règlement à accepter avant d'entrer
 #   max_clients = 0                 0 = illimité

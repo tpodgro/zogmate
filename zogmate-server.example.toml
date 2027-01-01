@@ -7,6 +7,11 @@
 name = "Mon serveur"
 motd = "Bienvenue !"
 
+# Alias : un nom court à taper pour entrer (3 à 24 lettres, chiffres ou tirets).
+# Il s'ouvre après une semaine en ligne avec au moins trois personnes passées, et
+# se perd après 30 jours sans activité. Demande announce = true.
+# alias = "monserveur"
+
 # Règlement : chaque nouveau venu doit l'accepter avant d'entrer.
 rules = """
 1. Respect entre membres.

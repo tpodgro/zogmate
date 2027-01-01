@@ -36,6 +36,8 @@ const BOT_NAME: usize = 32;
 #[derive(Clone, PartialEq)]
 struct Draft {
     settings: ServerSettings,
+    /// Alias écrit, si le serveur peut en avoir un.
+    alias: Option<String>,
     banner: BannerEdit,
     extra: Extra,
     rights: BTreeMap<RoleKey, Rights>,
@@ -200,6 +202,8 @@ impl App {
         keys.retain(|_| v.fine());
         let draft = Draft {
             settings,
+            alias: (v.alias.as_ref().filter(|a| a.able))
+                .map(|a| a.name.clone().unwrap_or_default()),
             banner: BannerEdit::new(v.banner.as_ref()),
             extra: Extra::new(v),
             rights: keys.into_iter().map(|k| (k, v.rights_of(k))).collect(),
@@ -336,7 +340,10 @@ impl App {
             }
         }
         let dirty = desk.now != desk.was;
-        let ready = desk.now.banner.valid() && !desk.now.settings.name.trim().is_empty();
+        let typed = desk.now.alias.as_deref().map_or("", str::trim);
+        let ready = desk.now.banner.valid()
+            && !desk.now.settings.name.trim().is_empty()
+            && (typed.is_empty() || zogmate_proto::alias::clean(typed).is_some());
         let title = desk.was.settings.name.clone();
         let mut out = Asked::default();
         let mut tab = desk.tab;
@@ -413,6 +420,11 @@ impl App {
             wanted.sanitize();
             self.send(ClientMsg::UpdateSettings(wanted));
         }
+        if new.alias != old.alias
+            && let Some(alias) = &new.alias
+        {
+            self.send(ClientMsg::SetAlias(zogmate_proto::alias::clean(alias)));
+        }
         if new.banner != old.banner {
             self.send(ClientMsg::SetServerBanner {
                 banner: new.banner.wanted(),
@@ -472,6 +484,17 @@ impl App {
                     form::row(ui, tr("Nom"), "", 330.0, |ui| {
                         ui.add(form::text(&mut now.settings.name, "", 310.0).char_limit(48));
                     });
+                    if let (Some(typed), Some(known)) = (&mut now.alias, &v.alias) {
+                        let kept = known.name.as_deref() == Some(typed.trim());
+                        let hint = match kept {
+                            true => super::host_ui::alias_hint(known.standing),
+                            false => super::host_ui::alias_rule(typed).to_string(),
+                        };
+                        form::row(ui, tr("Alias"), &hint, 330.0, |ui| {
+                            let most = zogmate_proto::alias::MAX;
+                            ui.add(form::text(typed, tr("Aucun"), 310.0).char_limit(most));
+                        });
+                    }
                 });
                 form::group(ui, tr("Image du serveur"), |ui| {
                     ui.add_space(10.0);

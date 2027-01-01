@@ -573,6 +573,78 @@ Ce que cela protège, et ce que cela ne protège pas :
 Sur un serveur en ligne de commande, le nom s'affiche au démarrage ; `announce
 = false` dans la configuration désactive l'annonce.
 
+### Alias court
+
+Ton serveur peut avoir un nom court, sans code : tes amis tapent `zogma` et entrent.
+Connecté comme administrateur, ouvre le menu du serveur, puis **Réglages du serveur**,
+« Identité », « Alias ». Tu y vois aussi où il en est. Cela marche pour un VPS comme pour
+un PC, et depuis le navigateur. Le serveur et l'application doivent être plus récents que
+la 0.44.0, et le serveur garder `announce = true` (c'est le cas au départ).
+
+Tu peux aussi l'écrire dans `zogmate-server.toml`, tout en haut : `alias = "zogma"`. Le
+dernier des deux que tu changes l'emporte.
+
+- **Réservé aussitôt, ouvert après une semaine** : le serveur doit être resté en ligne
+  au moins 151 heures sur les 168 dernières, et avoir vu passer au moins trois personnes
+  différentes en une semaine, toi compris. Une réservation qui n'aboutit pas en deux
+  semaines peut être prise par un autre serveur.
+- **Un serveur actif le garde**, sur un VPS comme sur un PC. Sans trois personnes
+  différentes par semaine, ses administrateurs sont prévenus dans l'application au bout
+  de 7 jours, l'alias est suspendu à 14 jours, puis libéré à 30 jours. Suspendu, il
+  revient dès que le serveur est de nouveau actif. Un serveur éteint ne peut prévenir
+  personne, mais les mêmes délais courent.
+- **Un alias par serveur**, de 3 à 24 lettres sans accent, chiffres ou tirets. Certains
+  noms sont refusés.
+- **Si l'alias passe à un autre serveur**, l'application prévient ceux qui étaient déjà
+  entrés avec lui, et ne les fait pas entrer sans leur accord. La version web ne le
+  vérifie pas.
+
+C'est le registre de Zogmate qui attribue les alias. S'il est en panne, le nom complet
+`TonServeur#K7QF2M9XTB` marche toujours.
+
+### Alias : un nom de domaine, sans port
+
+Si tu as un nom de domaine, tes amis peuvent entrer avec lui seul : `exemple.fr` au
+lieu de `vocal.exemple.fr:9988`. Il leur faut une version plus récente que la 0.44.0.
+Le même guide est sur [zogmate.com/alias](https://zogmate.com/alias/).
+
+1. Ta machine doit avoir un nom. Sinon, ajoute un enregistrement **A**, par exemple
+   `vocal`, avec l'adresse IP de ton serveur.
+2. Là où tu gères ton domaine, ouvre la « zone DNS » et ajoute un enregistrement **SRV** :
+
+   | Champ | Valeur |
+   |---|---|
+   | Type | `SRV` |
+   | Nom, source ou sous-domaine | `_zogmate._udp` |
+   | Priorité, poids | `0`, `0` |
+   | Port | celui de ton serveur (`9987` au départ, `9988` dans l'exemple) |
+   | Cible | `vocal.exemple.fr` (le nom qui mène à ta machine, jamais une adresse IP) |
+   | TTL | laisse la valeur proposée |
+
+3. Vérifie, dans un terminal Windows ou Linux. Ton port et ta cible doivent s'afficher :
+
+   ```sh
+   nslookup -type=SRV _zogmate._udp.exemple.fr
+   ```
+
+   Un changement prend souvent quelques minutes, parfois quelques heures.
+4. Tape `exemple.fr` dans « Invitation ou adresse ».
+
+Si le formulaire est différent :
+
+- **Le protocole a son propre champ** (Infomaniak) : mets seulement `_zogmate` en source
+  et choisis **UDP**, pas TCP. Le nom affiché doit donner `_zogmate._udp.exemple.fr`.
+- **Le domaine apparaît deux fois dans la cible** : termine-la par un point,
+  `vocal.exemple.fr.`
+- **Cloudflare** : mets l'enregistrement A de la cible en « DNS only ». Son proxy ne
+  laisse pas passer la voix.
+
+Ton site web sur `exemple.fr` n'est pas touché, et l'ancienne adresse marche toujours.
+La version web comprend aussi l'alias. Les amis restés sur une version plus ancienne de
+l'application gardent l'adresse complète. Si l'alias mène un jour à un autre serveur,
+l'application le signale à ceux qui connaissaient le premier, et ne les fait pas entrer
+sans leur accord. La version web, elle, ne le vérifie pas.
+
 ### Appels directs
 
 Chaque application tient un petit salon privé qui n'accepte que tes amis.

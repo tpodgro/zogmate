@@ -510,6 +510,8 @@ struct ServerView {
     /// Pokes par minute d'une même personne (0 = sans limite), si le serveur
     /// connaît ce réglage.
     poke_limit: Option<u16>,
+    /// Alias du serveur, si je peux le régler et que le serveur le connaît.
+    alias: Option<zogmate_proto::alias::Chosen>,
     /// Personnes endormies, si le serveur le dit.
     asleep: HashSet<ClientId>,
     /// Le serveur a fini de se décrire.
@@ -1712,6 +1714,7 @@ impl App {
                 afk: (0, None),
                 idle_kick: None,
                 poke_limit: None,
+                alias: None,
                 asleep: HashSet::new(),
                 profiles: HashMap::new(),
                 looks: None,
@@ -2029,6 +2032,7 @@ impl App {
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
+            ServerMsg::Alias(alias) => v.alias = Some(alias),
             ServerMsg::PokeLimit(limit) => v.poke_limit = Some(limit),
             ServerMsg::ChannelGuards(list) => v.guards = Some(list.into_iter().collect()),
             ServerMsg::EntryPowers(list) => v.entry_powers = list.into_iter().collect(),

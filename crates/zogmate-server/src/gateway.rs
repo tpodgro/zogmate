@@ -23,7 +23,9 @@
 //! qui s'occupe du certificat (Caddy, nginx). Elle voit passer en clair ce
 //! qu'elle relaie : c'est le prix d'une connexion sans avertissement.
 
+use crate::alias;
 use crate::api;
+use crate::badge;
 use crate::names;
 use crate::visitor::{self, parse_address};
 use crate::web::{PAGE_CSP, SECURITY_HEADERS, asset, index_page, inline_safe};
@@ -46,6 +48,8 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_HEAD: usize = 16 * 1024;
 /// Durée pendant laquelle une recherche dans l'annuaire est gardée.
 const RESOLVE_CACHE: Duration = Duration::from_secs(120);
+/// Noms gardés à la fois : au-delà, on redemande.
+const MAX_ALIASES: usize = 10_000;
 /// L'activité d'un serveur sert à tous les visiteurs d'un site pendant ce temps :
 /// le serveur n'en reçoit qu'une demande, quel que soit leur nombre.
 const OVERVIEW_CACHE: Duration = Duration::from_secs(5);
@@ -222,8 +226,8 @@ impl Default for Options {
 enum Target {
     /// `Nom#CODE` : cherché dans l'annuaire, identité vérifiée par le code.
     Named(String),
-    /// `hôte` ou `hôte:port`.
-    Host(String, u16),
+    /// `hôte` ou `hôte:port`. Sans port, le nom peut être un alias.
+    Host(String, Option<u16>),
 }
 
 fn parse_target(text: &str) -> Result<Target, String> {
@@ -243,18 +247,20 @@ fn parse_target(text: &str) -> Result<Target, String> {
         .trim_start_matches("https://")
         .trim_end_matches('/');
     if let Ok(addr) = text.parse::<SocketAddr>() {
-        return Ok(Target::Host(addr.ip().to_string(), addr.port()));
+        return Ok(Target::Host(addr.ip().to_string(), Some(addr.port())));
     }
     if let Ok(ip) = text.parse::<IpAddr>() {
-        return Ok(Target::Host(ip.to_string(), DEFAULT_PORT));
+        return Ok(Target::Host(ip.to_string(), None));
     }
     let (host, port) = match text.rsplit_once(':') {
         Some((host, port)) => (
             host,
-            port.parse::<u16>()
-                .map_err(|_| "port invalide".to_string())?,
+            Some(
+                port.parse::<u16>()
+                    .map_err(|_| "port invalide".to_string())?,
+            ),
         ),
-        None => (text, DEFAULT_PORT),
+        None => (text, None),
     };
     let valid = !host.is_empty()
         && host
@@ -376,6 +382,9 @@ type Downstream = BufReader<TcpStream>;
 /// Ce qu'un serveur montrait à cet instant.
 type Known = (Instant, Arc<Vec<u8>>);
 
+/// Ce que désignait un alias à cet instant.
+type Aimed = (Instant, Target);
+
 struct Gateway {
     options: Options,
     connector: TlsConnector,
@@ -384,6 +393,8 @@ struct Gateway {
     seats: Mutex<HashMap<IpAddr, usize>>,
     /// Code de serveur → adresses trouvées dans l'annuaire.
     resolved: Mutex<HashMap<String, (Instant, Vec<SocketAddr>)>>,
+    /// Nom tapé sans port → ce qu'il désigne.
+    aliases: Mutex<HashMap<String, Aimed>>,
     /// Dernière activité lue de chaque serveur.
     overviews: Mutex<HashMap<Target, Known>>,
     /// Le serveur web placé devant ne transmet pas l'adresse des visiteurs :
@@ -769,6 +780,45 @@ impl Gateway {
         }
     }
 
+    /// Le serveur que désigne un nom tapé sans port : un alias court, un nom de
+    /// domaine qui mène ailleurs, ou rien de plus que lui-même. Gardé un moment :
+    /// une page le demande à chaque fichier.
+    async fn aim(&self, target: &Target) -> Target {
+        let Target::Host(host, None) = target else {
+            return target.clone();
+        };
+        let cached = self
+            .aliases
+            .lock()
+            .ok()
+            .and_then(|map| map.get(host).cloned())
+            .filter(|(at, _)| at.elapsed() < RESOLVE_CACHE);
+        if let Some((_, aimed)) = cached {
+            return aimed;
+        }
+        let aimed = match zogmate_proto::alias::clean(host) {
+            Some(name) => match badge::find(&name).await {
+                Ok(found) => found.map(|server| Target::Named(names::code_of(&server))),
+                // Le registre ne répond pas : on redemandera tout de suite.
+                Err(e) => {
+                    tracing::debug!("passerelle : {e:#}");
+                    return target.clone();
+                }
+            },
+            None => alias::find(host)
+                .await
+                .map(|(host, port)| Target::Host(host, Some(port))),
+        };
+        let aimed = aimed.unwrap_or_else(|| target.clone());
+        if let Ok(mut map) = self.aliases.lock() {
+            map.retain(|_, (at, _)| at.elapsed() < RESOLVE_CACHE);
+            if map.len() < MAX_ALIASES {
+                map.insert(host.clone(), (Instant::now(), aimed.clone()));
+            }
+        }
+        aimed
+    }
+
     /// Adresses possibles d'un serveur demandé.
     async fn resolve(&self, target: &Target) -> Result<Vec<SocketAddr>, String> {
         let found: Vec<SocketAddr> = match target {
@@ -801,10 +851,13 @@ impl Gateway {
                     }
                 }
             }
-            Target::Host(host, port) => tokio::net::lookup_host((host.as_str(), *port))
-                .await
-                .map_err(|_| "adresse de serveur introuvable".to_string())?
-                .collect(),
+            Target::Host(host, port) => {
+                let port = port.unwrap_or(DEFAULT_PORT);
+                tokio::net::lookup_host((host.as_str(), port))
+                    .await
+                    .map_err(|_| "adresse de serveur introuvable".to_string())?
+                    .collect()
+            }
         };
         let allowed: Vec<SocketAddr> = found
             .into_iter()
@@ -818,6 +871,7 @@ impl Gateway {
 
     /// Ouvre une connexion chiffrée vers le serveur et vérifie son identité.
     async fn connect(&self, target: &Target) -> Result<Upstream, String> {
+        let target = &self.aim(target).await;
         let addrs = self.resolve(target).await?;
         let mut last = "serveur injoignable".to_string();
         for addr in addrs.into_iter().take(6) {
@@ -1133,6 +1187,7 @@ pub async fn serve(listener: TcpListener, options: Options) {
         connections: AtomicUsize::new(0),
         seats: Mutex::default(),
         resolved: Mutex::new(HashMap::new()),
+        aliases: Mutex::new(HashMap::new()),
         overviews: Mutex::new(HashMap::new()),
         proxy_reported: AtomicBool::new(false),
     });
@@ -1168,15 +1223,19 @@ mod tests {
         );
         assert_eq!(
             parse_target("82.64.10.20:9000"),
-            Ok(Target::Host("82.64.10.20".into(), 9000))
+            Ok(Target::Host("82.64.10.20".into(), Some(9000)))
         );
         assert_eq!(
             parse_target("82.64.10.20"),
-            Ok(Target::Host("82.64.10.20".into(), DEFAULT_PORT))
+            Ok(Target::Host("82.64.10.20".into(), None))
         );
         assert_eq!(
             parse_target("https://Vocal.Exemple.org:9987/"),
-            Ok(Target::Host("vocal.exemple.org".into(), 9987))
+            Ok(Target::Host("vocal.exemple.org".into(), Some(9987)))
+        );
+        assert_eq!(
+            parse_target("zogmate://exemple.org"),
+            Ok(Target::Host("exemple.org".into(), None))
         );
         assert!(parse_target("").is_err());
         assert!(parse_target("Les-copains#K7").is_err());

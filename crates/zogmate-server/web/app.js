@@ -103,7 +103,7 @@ const S = {
   profiles: new Map(), presence: new Map(), abouts: new Map(), rules: '', social: false,
   // Qui regarde chaque partage d'écran.
   viewers: new Map(),
-  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null, pokeLimit: null, asleep: new Set(),
+  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null, pokeLimit: null, alias: null, asleep: new Set(),
   profile: Object.assign({ set: false, about: '' }, store.get('profile', {})),
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
   guards: null, entryPowers: new Map(), rights: new Map(), access: new Map(), muzzled: new Set(), botIds: new Set(), staff: null,
@@ -997,6 +997,7 @@ function onControl(m) {
     case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(endedText(v.sharer), toHere); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'IdleKick': S.idleKick = v; break;
+    case 'Alias': S.alias = v; aliasChanged(); break;
     case 'PokeLimit': {
       const first = S.pokeLimit == null;
       S.pokeLimit = v;
@@ -1373,7 +1374,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.guards = null; S.entryPowers = new Map(); S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.botIds = new Set(); S.staff = null;
-  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.shareNoWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null;
+  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.shareNoWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null; S.alias = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
   hideAlerts(() => true); // chacun a un nouvel identifiant
@@ -7631,8 +7632,13 @@ $('password-show').onclick = () => { askServerPassword(); $('password').focus();
 function findAddress(pasted) {
   const link = pasted.match(/https?:\/\/\S+[?&]s=([^&\s]+)/);
   if (link) { try { return decodeURIComponent(link[1]); } catch { /* lien abîmé : on cherche ailleurs */ } }
+  // Un alias court est donné en lien.
+  const alias = pasted.match(/zogmate:\/\/([a-z0-9-]{3,24})\/?(?=[\s«»"'“”()<>,;.!]|$)/i);
+  if (alias) return alias[1];
   const words = pasted.split(/\s+/).map((w) => w.replace(/^[«»"'“”()<>,;.!]+|[«»"'“”()<>,;.!]+$/g, '').replace(/^zogmate:\/\//, '').replace(/\/$/, ''));
-  return words.find((w) => /^[^#]+#[a-z0-9]{10}$/i.test(w)) || words.find((w) => /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(w)) || pasted.trim();
+  return words.find((w) => /^[^#]+#[a-z0-9]{10}$/i.test(w)) || words.find((w) => /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(w))
+    // Un nom de domaine, le dernier : le nom du serveur, cité avant, peut en avoir l'air.
+    || words.findLast((w) => /^([a-z0-9-]+\.)+[a-z][a-z0-9-]*(:\d+)?$/i.test(w)) || pasted.trim();
 }
 // Au collage, avant que le champ ne perde les retours à la ligne.
 $('server').addEventListener('paste', (e) => {

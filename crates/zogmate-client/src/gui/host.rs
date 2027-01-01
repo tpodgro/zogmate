@@ -380,6 +380,7 @@ impl Hosting {
                     published: zogmate_server::host::announce(&cfg, &running)
                         .map(|(_, status)| status),
                 });
+                zogmate_server::badge::start(&cfg, &running, &data_dir, false);
                 zogmate_server::census::start(&cfg, zogmate_server::census::Place::Pc);
                 set(&state, HostState::Running(run.clone()));
                 repaint.request_repaint();
@@ -451,6 +452,11 @@ impl Hosting {
             self.cfg.name = s.name;
             self.cfg.password = s.password;
             self.cfg.max_clients = s.max_clients;
+            self.save_config();
+        }
+        let alias = run.server.alias();
+        if alias.able && alias.name != zogmate_server::badge::asked(&self.cfg) {
+            self.cfg.alias = alias.name;
             self.save_config();
         }
     }

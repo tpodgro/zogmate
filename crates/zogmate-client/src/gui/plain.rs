@@ -38,6 +38,14 @@ pub fn find_address(pasted: &str) -> String {
     {
         return name.trim_end_matches('/').to_string();
     }
+    // Un alias court est donné en lien.
+    if let Some(alias) = pasted
+        .split_whitespace()
+        .filter_map(|w| w.trim_matches(edges).strip_prefix("zogmate://"))
+        .find_map(|w| zogmate_proto::alias::clean(w.trim_end_matches('/')))
+    {
+        return alias;
+    }
     // Sans nom publié, l'invitation donne une adresse IP au milieu du texte.
     let numeric = |w: &&str| {
         w.parse::<std::net::IpAddr>().is_ok() || w.parse::<std::net::SocketAddr>().is_ok()
@@ -115,7 +123,9 @@ pub fn connection(raw: &str, server: &str) -> Problem {
         return i18n::td(raw).into();
     } else if raw.starts_with("résolution de") || raw.starts_with("aucune adresse") {
         if bare_name(server) {
-            tr("Ce nom est incomplet. Il se termine par un code, comme MonServeur#K7QF2M9XTB.")
+            tr(
+                "Aucun serveur n'a cet alias. Vérifie-le, ou demande le nom entier, comme MonServeur#K7QF2M9XTB.",
+            )
         } else {
             tr(
                 "Cette adresse est introuvable. Vérifie qu'elle est bien écrite et que tu es connecté à Internet.",
@@ -125,7 +135,9 @@ pub fn connection(raw: &str, server: &str) -> Problem {
         tr(
             "Ce serveur n'est pas en ligne. Demande à la personne qui l'héberge de le démarrer, ou vérifie le code après le #.",
         )
-    } else if raw.starts_with("recherche du serveur par son nom") {
+    } else if raw.starts_with("recherche du serveur par son nom")
+        || raw.starts_with("recherche de l'alias")
+    {
         tr("La recherche du serveur n'a pas abouti. Vérifie ta connexion Internet, puis réessaie.")
     } else if raw.starts_with("pas de réponse")
         || raw.starts_with("injoignable")

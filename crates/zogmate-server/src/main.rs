@@ -181,6 +181,13 @@ async fn run(args: Args) -> Result<()> {
             "    À donner à la place de l'adresse IP : il suit le serveur si son adresse change."
         );
     }
+    if let Some(name) = zogmate_server::badge::start(&cfg, &running, &data_dir, true) {
+        println!();
+        println!("  Alias demandé      : {name}");
+        println!(
+            "    Il s'ouvre après une semaine en ligne, avec au moins trois personnes passées."
+        );
+    }
     if cfg.count {
         println!();
         println!("  Compte des serveurs : ce serveur se signale au projet Zogmate, sans son nom.");
