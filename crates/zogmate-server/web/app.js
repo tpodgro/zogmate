@@ -103,7 +103,7 @@ const S = {
   profiles: new Map(), presence: new Map(), abouts: new Map(), rules: '', social: false,
   // Qui regarde chaque partage d'écran.
   viewers: new Map(),
-  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null, pokeLimit: null, alias: null, asleep: new Set(),
+  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null, pokeLimit: null, alias: null, openAlias: null, asleep: new Set(),
   profile: Object.assign({ set: false, about: '' }, store.get('profile', {})),
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
   guards: null, entryPowers: new Map(), rights: new Map(), access: new Map(), muzzled: new Set(), botIds: new Set(), staff: null,
@@ -997,6 +997,7 @@ function onControl(m) {
     case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(endedText(v.sharer), toHere); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'IdleKick': S.idleKick = v; break;
+    case 'OpenAlias': S.openAlias = v; break;
     case 'Alias': S.alias = v; aliasChanged(); break;
     case 'PokeLimit': {
       const first = S.pokeLimit == null;
@@ -1374,7 +1375,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.guards = null; S.entryPowers = new Map(); S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.botIds = new Set(); S.staff = null;
-  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.shareNoWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null; S.alias = null;
+  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.shareNoWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null; S.alias = null; S.openAlias = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
   hideAlerts(() => true); // chacun a un nouvel identifiant
@@ -2342,7 +2343,7 @@ function pokeDialog(u) {
 
 const serverMenu = (ev) => openMenu(ev, serverItems);
 function serverItems(m) {
-  m.item(tr('Copier le lien navigateur'), () => copy(GATEWAY ? location.href : location.origin, tr('Lien navigateur copié.')), { icon: 'link' });
+  m.item(tr('Copier le lien navigateur'), () => copy(serverLink(), tr('Lien navigateur copié.')), { icon: 'link' });
   if (!S.settings.sceneHidden) m.item(tr('Revoir la visite'), startTour, { icon: 'info' });
   m.sep();
   m.item(tr('Changer de pseudo…'), renameDialog, { icon: 'edit' });
@@ -2822,9 +2823,16 @@ function renderLive() {
   bar.textContent = '';
   if (!bar.hidden) bar.append(shareCard(other));
 }
+// Le lien à donner : avec l'alias du serveur, s'il en a un d'ouvert.
+function serverLink() {
+  if (!GATEWAY) return location.origin;
+  const url = new URL(location.href);
+  if (S.openAlias) url.searchParams.set('s', S.openAlias);
+  return url.href;
+}
 // La feuille de partage du téléphone, ou une copie du lien.
 function shareLink() {
-  const url = GATEWAY ? location.href : location.origin;
+  const url = serverLink();
   if (navigator.share) navigator.share({ title: S.serverName, text: tr`Rejoins-moi sur ${S.serverName}`, url }).catch(() => {});
   else copy(url, tr('Lien du serveur copié.'));
 }
@@ -3359,7 +3367,7 @@ $('pins').onclick = (ev) => {
 // --- Liens vers un message : zogmate://adresse/m/étiquette-numéro ------------------------------
 const MESSAGE_LINK = /zogmate:\/\/(\S+?)\/m\/([0-9a-fA-F]+)-(\d+)/g;
 function copyLink(id) {
-  const address = (GATEWAY ? TARGET : location.host).replace(/ /g, '-');
+  const address = (S.openAlias || (GATEWAY ? TARGET : location.host)).replace(/ /g, '-');
   copy(`zogmate://${address}/m/${S.tag}-${id}`, tr('Lien copié : colle-le dans un message pour citer celui-ci.'));
 }
 function findMessage(id) {

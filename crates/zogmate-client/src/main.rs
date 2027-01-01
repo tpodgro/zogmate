@@ -516,6 +516,10 @@ struct ServerView {
     poke_limit: Option<u16>,
     /// Alias du serveur, si je peux le régler et que le serveur le connaît.
     alias: Option<zogmate_proto::alias::Chosen>,
+    /// Alias qui mène au serveur, pour inviter avec.
+    open_alias: Option<String>,
+    /// Nom de domaine qui suffit pour le rejoindre (voir `Event::Shorter`).
+    shorter: Option<String>,
     /// Personnes endormies, si le serveur le dit.
     asleep: HashSet<ClientId>,
     /// Le serveur a fini de se décrire.
@@ -1400,6 +1404,11 @@ impl App {
                     );
                 }
             }
+            Event::Shorter(name) => {
+                if let Some(v) = &mut self.view {
+                    v.shorter = Some(name);
+                }
+            }
             Event::Server(msg) => self.handle_server(msg),
             Event::AudioError(e) => {
                 tracing::warn!("audio indisponible : {e}");
@@ -1723,6 +1732,8 @@ impl App {
                 idle_kick: None,
                 poke_limit: None,
                 alias: None,
+                open_alias: None,
+                shorter: None,
                 asleep: HashSet::new(),
                 profiles: HashMap::new(),
                 looks: None,
@@ -2040,6 +2051,7 @@ impl App {
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
+            ServerMsg::OpenAlias(name) => v.open_alias = name,
             ServerMsg::Alias(alias) => v.alias = Some(alias),
             ServerMsg::PokeLimit(limit) => v.poke_limit = Some(limit),
             ServerMsg::ChannelGuards(list) => v.guards = Some(list.into_iter().collect()),
@@ -3734,11 +3746,18 @@ impl App {
         });
     }
 
-    /// Adresse à donner pour rejoindre le serveur courant. Sur celui que
+    /// Adresse à donner pour rejoindre le serveur courant, la plus courte : son
+    /// alias, sinon son nom de domaine, sinon celle que j'ai tapée. Sur celui que
     /// j'héberge : son nom public (ou l'adresse Internet), pas 127.0.0.1.
     fn invite_address(&self) -> Option<String> {
         let view = self.view.as_ref()?;
+        if let Some(alias) = &view.open_alias {
+            return Some(alias.clone());
+        }
         let Some(run) = self.hosted_running(&view.address) else {
+            if let Some(name) = &view.shorter {
+                return Some(name.clone());
+            }
             return Some(host::renamed(&view.address, &view.name, &view.fingerprint));
         };
         welcome::run_address(&run)

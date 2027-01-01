@@ -85,6 +85,17 @@ pub struct Chosen {
     pub able: bool,
 }
 
+impl Chosen {
+    /// L'alias, s'il mène au serveur en ce moment.
+    pub fn open(self) -> Option<String> {
+        let leads = matches!(
+            self.standing,
+            Some(Standing::Active | Standing::Quiet { .. })
+        );
+        self.name.filter(|_| leads)
+    }
+}
+
 /// Le serveur que désigne un alias : l'empreinte de son certificat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Found {

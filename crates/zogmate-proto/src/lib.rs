@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 53;
+pub const PROTOCOL_VERSION: u32 = 54;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -49,7 +49,8 @@ pub const PROTOCOL_VERSION: u32 = 53;
 /// la 50 le nombre de places payées d'un tournoi de poker ;
 /// la 51 les chuchotements refusés pendant un partage d'écran ;
 /// la 52 les parties avec mise des jeux hors poker ;
-/// la 53 l'alias du serveur, choisi dans ses réglages.
+/// la 53 l'alias du serveur, choisi dans ses réglages ;
+/// la 54 l'alias du serveur dans les invitations de chacun.
 /// Le serveur n'envoie à un client que ce qu'il comprend, et un client
 /// refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
@@ -1863,6 +1864,10 @@ pub enum ServerMsg {
     /// L'alias du serveur, pour ceux qui règlent le serveur : juste avant
     /// `Settings`, puis à chaque changement.
     Alias(alias::Chosen),
+    // ---- Protocole 54 ----
+    /// L'alias qui mène au serveur, pour inviter avec. `None` : il n'en a pas,
+    /// ou il n'est pas ouvert.
+    OpenAlias(Option<String>),
 }
 
 // ---------------------------------------------------------------------------

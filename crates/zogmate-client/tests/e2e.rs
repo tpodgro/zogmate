@@ -785,7 +785,7 @@ fn detects_server_impersonation() {
 }
 
 /// Petit DNS d'essai : `_zogmate._udp.club.test` mène à 127.0.0.1, sur `port`,
-/// qui peut changer.
+/// qui peut changer. Celui de `potes.test` mène à `vocal.potes.test`.
 /// Tout autre nom n'existe pas.
 fn fake_dns(port: Arc<std::sync::atomic::AtomicU16>) -> std::net::SocketAddr {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -797,16 +797,25 @@ fn fake_dns(port: Arc<std::sync::atomic::AtomicU16>) -> std::net::SocketAddr {
             let name = buf[12..n].iter().position(|b| *b == 0).unwrap() + 1;
             let question = &buf[12..12 + name + 4];
             let wanted = b"\x08_zogmate\x04_udp\x04club\x04test\0\0\x21\0\x01";
-            let known = question.eq_ignore_ascii_case(wanted);
+            let potes = b"\x08_zogmate\x04_udp\x05potes\x04test\0\0\x21\0\x01";
+            let target: &[u8] = if question.eq_ignore_ascii_case(wanted) {
+                b"\x03127\x010\x010\x011\0"
+            } else if question.eq_ignore_ascii_case(potes) {
+                b"\x05vocal\x05potes\x04test\0"
+            } else {
+                b""
+            };
+            let known = !target.is_empty();
             let mut out = buf[..2].to_vec();
             out.extend([0x81, if known { 0x80 } else { 0x83 }]);
             out.extend([0, 1, 0, u8::from(known), 0, 0, 0, 0]);
             out.extend(question);
             if known {
-                // Même nom, SRV, une minute, 17 octets : priorité, poids, port, cible.
-                out.extend([0xc0, 12, 0, 33, 0, 1, 0, 0, 0, 60, 0, 17, 0, 0, 0, 0]);
+                // Même nom, SRV, une minute, taille : priorité, poids, port, cible.
+                let size = 6 + target.len() as u8;
+                out.extend([0xc0, 12, 0, 33, 0, 1, 0, 0, 0, 60, 0, size, 0, 0, 0, 0]);
                 out.extend(port.load(Ordering::Relaxed).to_be_bytes());
-                out.extend(b"\x03127\x010\x010\x011\0");
+                out.extend(target);
             }
             let _ = socket.send_to(&out, from);
         }
@@ -832,6 +841,17 @@ fn connects_with_a_domain_alias() {
         // Un port tapé l'emporte, et un domaine sans alias reste ce qu'il est.
         assert!(resolve("club.test:9987").await.is_err());
         assert_eq!(alias::find("autre.test").await, None);
+        // L'adresse complète a un nom plus court, s'il mène au même port.
+        let port = real.port();
+        let short = alias::shorter(&format!("Vocal.potes.test:{port}")).await;
+        assert_eq!(short.as_deref(), Some("potes.test"));
+        for none in ["vocal.potes.test:1", "potes.test", "127.0.0.1:9988"] {
+            assert_eq!(alias::shorter(none).await, None, "{none}");
+        }
+        assert_eq!(
+            alias::shorter(&format!("vocal.autre.test:{port}")).await,
+            None
+        );
     });
 
     srv.addr = "club.test".into();
@@ -2056,6 +2076,31 @@ fn an_administrator_chooses_the_alias() {
         ..now
     });
     assert_eq!(shown(&admin).standing, Some(Standing::Taken));
+    // Ouvert, il sert à inviter : tout le monde l'apprend, même en arrivant.
+    let open = |who: &Client, wanted: Option<&str>| {
+        wait(&who.s, "alias ouvert", |ev| match ev {
+            Event::Server(ServerMsg::OpenAlias(a)) => (a.as_deref() == wanted).then_some(()),
+            _ => None,
+        })
+    };
+    let chosen = |standing| Chosen {
+        name: Some("zogma".into()),
+        standing: Some(standing),
+        able: true,
+    };
+    srv.server.show_alias(chosen(Standing::Active));
+    open(&member, Some("zogma"));
+    let late = connect_as(&srv, "Carol", None, TransmitMode::Vad);
+    let at_once = wait(&late, "alias à l'arrivée", |ev| match ev {
+        Event::Server(ServerMsg::OpenAlias(a)) => Some(a),
+        _ => None,
+    });
+    assert_eq!(at_once.as_deref(), Some("zogma"));
+    srv.server
+        .show_alias(chosen(Standing::Suspended { days: 9 }));
+    open(&member, None);
+    srv.server.show_alias(chosen(Standing::Taken));
+    while shown(&admin).standing != Some(Standing::Taken) {}
     // Il arrive avec les réglages du serveur.
     admin.s.msg(ClientMsg::GetSettings);
     assert_eq!(shown(&admin).standing, Some(Standing::Taken));
