@@ -2091,10 +2091,11 @@ fn an_administrator_chooses_the_alias() {
     srv.server.show_alias(chosen(Standing::Active));
     open(&member, Some("zogma"));
     let late = connect_as(&srv, "Carol", None, TransmitMode::Vad);
-    wait(&late, "alias à l'arrivée", |ev| match ev {
-        Event::Server(ServerMsg::OpenAlias(a)) => Some(assert_eq!(a.as_deref(), Some("zogma"))),
+    let at_once = wait(&late, "alias à l'arrivée", |ev| match ev {
+        Event::Server(ServerMsg::OpenAlias(a)) => Some(a),
         _ => None,
     });
+    assert_eq!(at_once.as_deref(), Some("zogma"));
     srv.server
         .show_alias(chosen(Standing::Suspended { days: 9 }));
     open(&member, None);
