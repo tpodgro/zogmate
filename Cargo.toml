@@ -4,7 +4,7 @@ members = ["crates/zogmate-proto", "crates/zogmate-server", "crates/zogmate-clie
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.46.0"
+version = "0.47.0"
 edition = "2024"
 # PolyForm Strict n'a pas d'identifiant SPDX : on donne le fichier.
 license-file = "LICENSE"
