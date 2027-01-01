@@ -496,7 +496,10 @@ complémentaires* puis *Exécuter quand même*.
   balance quand il y a du nouveau, avec le nombre de nouveautés. Un clic
   sur une ligne mène à ce qu'elle annonce. Ce qui s'adresse à toi y est même si tu as
   coupé sa bulle ; ce que tu lis, ce qui n'est plus vrai et les messages effacés s'en
-  vont ou s'éteignent tout seuls. La liste se vide quand tu fermes Zogmate.
+  vont ou s'éteignent tout seuls. La croix d'une ligne l'enlève de la cloche sans rien
+  ouvrir ; « Voir l'historique » mène à une page avec les nouvelles et celles déjà vues,
+  cent au plus : les plus anciennes déjà vues s'effacent d'abord. Tout se vide quand tu
+  fermes Zogmate.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
   désactivable). Le téléchargement va à pleine vitesse ; sur une petite connexion, « Limiter la
