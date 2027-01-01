@@ -16,8 +16,30 @@ pub struct HostRun {
     pub web_port: Option<u16>,
     /// Accessibilité depuis Internet, connue quelques secondes après le démarrage.
     pub reach: Mutex<Option<Reach>>,
-    /// Nom à partager à la place de l'adresse IP, et état de sa publication.
-    pub name: Option<(String, Arc<Mutex<zogmate_server::names::Published>>)>,
+    pub fingerprint: String,
+    /// État de la publication dans l'annuaire ; `None` si l'option est désactivée.
+    pub published: Option<Arc<Mutex<zogmate_server::names::Published>>>,
+}
+
+impl HostRun {
+    /// Nom à partager à la place de l'adresse IP, s'il est annoncé. Il suit
+    /// les renommages.
+    pub fn share_name(&self) -> Option<String> {
+        self.published.as_ref()?;
+        let name = self.server.settings().name;
+        Some(zogmate_server::names::share_name(&name, &self.fingerprint))
+    }
+}
+
+/// L'adresse `Nom#CODE` d'un serveur, avec le nom qu'il porte aujourd'hui.
+/// Une autre adresse reste telle quelle.
+pub fn renamed(address: &str, name: &str, fingerprint: &str) -> String {
+    use zogmate_server::names;
+    if names::parse_code(address) == Some(names::code_of(fingerprint)) {
+        names::share_name(name, fingerprint)
+    } else {
+        address.into()
+    }
 }
 
 #[derive(Clone)]
@@ -354,8 +376,11 @@ impl Hosting {
                     port: running.addr.port(),
                     web_port: running.web_port,
                     reach: Mutex::new(None),
-                    name: zogmate_server::host::announce(&cfg, &running),
+                    fingerprint: running.fingerprint.clone(),
+                    published: zogmate_server::host::announce(&cfg, &running)
+                        .map(|(_, status)| status),
                 });
+                zogmate_server::badge::start(&cfg, &running, &data_dir, false);
                 zogmate_server::census::start(&cfg, zogmate_server::census::Place::Pc);
                 set(&state, HostState::Running(run.clone()));
                 repaint.request_repaint();
@@ -429,6 +454,11 @@ impl Hosting {
             self.cfg.max_clients = s.max_clients;
             self.save_config();
         }
+        let alias = run.server.alias();
+        if alias.able && alias.name != zogmate_server::badge::asked(&self.cfg) {
+            self.cfg.alias = alias.name;
+            self.save_config();
+        }
     }
 }
 
@@ -436,5 +466,58 @@ impl Drop for Hosting {
     fn drop(&mut self) {
         // Retire la redirection de port avant de quitter.
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shared_name_follows_a_rename() {
+        let dir = std::env::temp_dir().join(format!("zogmate-renomme-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let cfg = Config {
+            name: "Les Potes".into(),
+            bind: "127.0.0.1:0".parse().unwrap(),
+            upnp: false,
+            ..Default::default()
+        };
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let running = rt
+            .block_on(async { zogmate_server::start(&cfg, &dir) })
+            .unwrap();
+        let code = zogmate_server::names::code_of(&running.fingerprint);
+        let mut run = HostRun {
+            server: running.server.clone(),
+            port: running.addr.port(),
+            web_port: None,
+            reach: Mutex::new(None),
+            fingerprint: running.fingerprint.clone(),
+            published: Some(Default::default()),
+        };
+        let before = run.share_name().unwrap();
+        assert_eq!(before, format!("Les-Potes#{code}"));
+
+        let mut s = run.server.settings();
+        s.name = "La Bande".into();
+        run.server.apply_settings(s);
+        let after = format!("La-Bande#{code}");
+        assert_eq!(run.share_name().unwrap(), after);
+
+        // Chez un membre entré avec l'ancien nom.
+        let fp = &running.fingerprint;
+        assert_eq!(renamed(&before, "La Bande", fp), after);
+        assert_eq!(
+            renamed("zogmate.com:9988", "La Bande", fp),
+            "zogmate.com:9988"
+        );
+        assert_eq!(renamed("AMI#0123456789", "La Bande", fp), "AMI#0123456789");
+
+        // Annonce désactivée : pas de nom à partager.
+        run.published = None;
+        assert_eq!(run.share_name(), None);
+        drop(rt);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

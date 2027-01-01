@@ -103,7 +103,7 @@ const S = {
   profiles: new Map(), presence: new Map(), abouts: new Map(), rules: '', social: false,
   // Qui regarde chaque partage d'écran.
   viewers: new Map(),
-  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null, pokeLimit: null, asleep: new Set(),
+  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null, pokeLimit: null, alias: null, asleep: new Set(),
   profile: Object.assign({ set: false, about: '' }, store.get('profile', {})),
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
   guards: null, entryPowers: new Map(), rights: new Map(), access: new Map(), muzzled: new Set(), botIds: new Set(), staff: null,
@@ -997,6 +997,7 @@ function onControl(m) {
     case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(endedText(v.sharer), toHere); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'IdleKick': S.idleKick = v; break;
+    case 'Alias': S.alias = v; aliasChanged(); break;
     case 'PokeLimit': {
       const first = S.pokeLimit == null;
       S.pokeLimit = v;
@@ -1027,7 +1028,7 @@ function onControl(m) {
     }
     case 'Listening':
       if (v.channel) S.listening.set(v.client, v.channel); else S.listening.delete(v.client);
-      renderTree(); renderVoiceStatus(); break;
+      applyVolumes(); renderTree(); renderVoiceStatus(); break;
     case 'Rejected':
       // Après une mise à jour, tout le monde revient d'un coup : on patiente.
       if (S.resume && /serveur plein|trop de connexions/i.test(v.reason || '')) { const ws = S.ws; S.ws = null; if (ws) ws.close(); lost(); break; }
@@ -1373,7 +1374,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.guards = null; S.entryPowers = new Map(); S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.botIds = new Set(); S.staff = null;
-  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.shareNoWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null;
+  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.shareNoWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null; S.alias = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
   hideAlerts(() => true); // chacun a un nouvel identifiant
@@ -5135,13 +5136,16 @@ function pcmOf(ad, sides) {
 
 // Avec plusieurs partages à l'écran, on entend celui qu'on a choisi, ou tous.
 const audible = (sharer) => sharer === S.watching || (allSounds && S.wall.includes(sharer));
-// Vrai si je n'entends cette personne qu'à travers un partage que je regarde.
+// Le partage que je regarde par lequel j'entends cette personne. Dans mon canal, ou
+// dans celui que j'écoute, je l'entends sans lui, sauf son coupé.
 function throughShare(id) {
   const c = S.clients.get(id);
   // De quelqu'un que je ne vois pas, je n'entends que son partage.
   if (!c && S.wall.includes(id)) return { heard: audible(id) };
-  if (!c || !S.voiced || c.channel === myChannel() || c.channel === S.listening.get(S.me)) return null;
-  const from = S.wall.filter((w) => S.voiced.has(w) && S.clients.get(w)?.channel === c.channel);
+  if (!c) return null;
+  const near = c.channel === myChannel() || c.channel === S.listening.get(S.me);
+  if (near && !S.deafened) return null;
+  const from = S.wall.filter((w) => (near || S.voiced?.has(w)) && S.clients.get(w)?.channel === c.channel);
   return from.length ? { heard: from.some(audible) } : null;
 }
 // Un jeu ou une vidéo couvrirait les voix s'il était joué tel quel : le son d'un
@@ -5151,7 +5155,7 @@ function peerGain(id) {
   if (typeof id === 'string') return (clipHushed && id === 's' + clipHushed) || !audible(+id.slice(1)) ? 0 : share * 0.5;
   const c = S.clients.get(id);
   const through = throughShare(id);
-  return ((c && S.userVolume[c.identity]) ?? 100) / 100 * (!through ? 1 : through.heard ? share : 0);
+  return ((c && S.userVolume[c.identity]) ?? 100) / 100 * (!through ? (S.deafened ? 0 : 1) : through.heard ? share : 0);
 }
 // La voix de quelqu'un, ou le son de son partage (« s » devant son numéro).
 function peer(id) {
@@ -5398,11 +5402,11 @@ function loudness(pcm) {
 
 function onVoice(data) {
   if (S.held || !audioReady || !CAN_HEAR || data.length < 8) return;
-  // Son coupé : plus de voix, mais toujours le partage qu'on regarde, qui a son volume.
-  if (S.deafened && !(data[7] & FLAG_SHARE)) return;
   const dv = new DataView(data.buffer, data.byteOffset);
   const sender = dv.getUint32(1, true);
   const flags = data[7];
+  // Son coupé : il ne reste que le partage qu'on regarde et ses voix, à son volume.
+  if (S.deafened && !(flags & FLAG_SHARE) && ((flags & FLAG_WHISPER) || !throughShare(sender))) return;
   const opus = data.subarray(8);
   if ((flags & FLAG_WHISPER) && blocks(S.clients.get(sender), 'whispers')) return;
   // Les derniers sons d'un partage qu'on vient de quitter.
@@ -5981,6 +5985,8 @@ $('on-air-off').onclick = () => { S.settings.streamVoice = false; store.set('set
 
 function pushState() {
   send({ SetState: { muted: S.held || S.muted, deafened: S.held || S.deafened } });
+  // Son coupé, les voix d'un stream prennent son volume.
+  applyVolumes();
   renderButtons();
 }
 
@@ -6628,7 +6634,66 @@ function useStream(stream) {
   if (share.alone) return;
   shareSound(stream, track);
 }
-const camOpts = () => ({ place: S.settings.camPlace || 'bottom-right', size: S.settings.camSize || 'medium' });
+const camOpts = () => ({ place: S.settings.camPlace || 'bottom-right', size: S.settings.camSize || 'medium', x: S.settings.camX ?? 1, y: S.settings.camY ?? 1 });
+// La place et la taille de la webcam, suivies en direct par le partage en cours.
+function poseCam(prefs) {
+  for (const [key, value] of Object.entries(prefs)) setPref(key, value);
+  if (share && share.cam) share.worker.postMessage({ cam: camOpts() });
+}
+// L'image partagée en petit, et la webcam à y glisser.
+function placeCam() {
+  const videos = [];
+  const live = (stream) => { const v = playing(stream); videos.push(v); return v; };
+  modal((card, close) => {
+    card.append(el('h2', '', tr('Place de la webcam')), el('p', 'muted', tr('Glisse ta webcam où tu veux sur ton partage.')));
+    const pad = el('div', 'cam-pad'), box = el('div', 'cam-spot'), row = el('div', 'row ending'), ok = el('button', 'primary', tr("C'est bon"));
+    const screen = share && !share.alone && share.stream ? live(share.stream) : null, cam = share && share.cam ? live(share.cam) : null;
+    if (screen) pad.append(screen);
+    if (cam) box.append(cam); else setIcon(box, 'camera', 24);
+    box.tabIndex = 0; box.setAttribute('role', 'img'); box.setAttribute('aria-label', tr('Ta webcam : glisse-la, ou déplace-la avec les flèches'));
+    pad.append(box); ok.onclick = close; row.append(ok); card.append(pad, row);
+    const ratio = (v, or) => (v && v.videoWidth ? v.videoWidth / v.videoHeight : or);
+    // Mêmes tailles que `drawCam` et même marge que `compose`, dans `share.js`.
+    const lay = () => {
+      let wide = ratio(screen, 16 / 9);
+      if (S.settings.shareStretched && wide > 1) wide = Math.max(wide, 16 / 9);
+      pad.style.aspectRatio = wide; pad.style.maxWidth = `calc(56vh * ${wide})`;
+      const W = pad.clientWidth, H = pad.clientHeight, now = camOpts(), shape = ratio(cam, 16 / 9), gap = W / 60;
+      const h = Math.min(W * { small: 0.15, medium: 0.22, large: 0.32 }[now.size] / shape, H * 0.6), w = h * shape;
+      const x = now.place === 'free' ? (W - w) * now.x : now.place.endsWith('left') ? gap : W - gap - w;
+      const y = now.place === 'free' ? (H - h) * now.y : now.place.startsWith('top') ? gap : H - gap - h;
+      Object.assign(box.style, { width: `${w}px`, height: `${h}px`, left: `${x}px`, top: `${y}px` });
+      return { x, y, roomX: W - w, roomY: H - h };
+    };
+    const put = (x, y, { roomX, roomY }) => {
+      const part = (v, room) => (room > 0 ? Math.max(0, Math.min(1, v / room)) : 0);
+      poseCam({ camPlace: 'free', camX: part(x, roomX), camY: part(y, roomY) });
+      lay();
+    };
+    box.onpointerdown = (e) => {
+      if (e.button) return;
+      const from = lay();
+      box.setPointerCapture(e.pointerId);
+      box.onpointermove = (m) => put(from.x + m.clientX - e.clientX, from.y + m.clientY - e.clientY, from);
+      box.onpointerup = box.onpointercancel = () => { box.onpointermove = null; };
+    };
+    box.onkeydown = (e) => {
+      const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (!way) return;
+      e.preventDefault();
+      const from = lay();
+      put(from.x + way[0] * 8, from.y + way[1] * 8, from);
+    };
+    for (const v of videos) v.onresize = lay;
+    const watcher = new ResizeObserver(() => {
+      if (pad.isConnected && pad.clientWidth) { lay(); return; }
+      // Fermée, de quelque façon que ce soit.
+      watcher.disconnect();
+      for (const v of videos) v.srcObject = null;
+    });
+    setTimeout(() => { lay(); watcher.observe(pad); });
+  });
+}
 // Joint la webcam à l'écran partagé, ou l'enlève.
 async function shareCamera(on) {
   if (!on) {
@@ -6766,12 +6831,12 @@ function shareMenu(ev) {
     }
     if (share) m.item(tr('Arrêter le partage'), () => stopShare(), { icon: 'screenStop', cls: 'danger' });
     if (canCamera() && canScreen() && !(share && share.alone)) {
-      const pose = (key, value) => { setPref(key, value); if (share && share.cam) share.worker.postMessage({ cam: camOpts() }); };
       const now = camOpts();
       m.sub(tr('Place de la webcam'), (n) => {
-        for (const [v, name] of [['bottom-right', tr('Superposée, en bas à droite')], ['bottom-left', tr('Superposée, en bas à gauche')], ['top-right', tr('Superposée, en haut à droite')], ['top-left', tr('Superposée, en haut à gauche')], ['apart', tr("Séparée : chacun la place où il veut")]]) n.item(name, () => pose('camPlace', v), { checked: now.place === v });
+        n.item(tr('Où je veux, en la glissant…'), () => placeCam(), { checked: now.place === 'free' });
+        for (const [v, name] of [['bottom-right', tr('Superposée, en bas à droite')], ['bottom-left', tr('Superposée, en bas à gauche')], ['top-right', tr('Superposée, en haut à droite')], ['top-left', tr('Superposée, en haut à gauche')], ['apart', tr("Séparée : chacun la place où il veut")]]) n.item(name, () => poseCam({ camPlace: v }), { checked: now.place === v });
         n.sep();
-        for (const [v, name] of [['small', tr('Petite')], ['medium', tr('Moyenne')], ['large', tr('Grande')]]) n.item(name, () => pose('camSize', v), { checked: now.size === v });
+        for (const [v, name] of [['small', tr('Petite')], ['medium', tr('Moyenne')], ['large', tr('Grande')]]) n.item(name, () => poseCam({ camSize: v }), { checked: now.size === v });
       }, { icon: 'camera' });
     }
     if (S.reaches) {
@@ -7631,8 +7696,13 @@ $('password-show').onclick = () => { askServerPassword(); $('password').focus();
 function findAddress(pasted) {
   const link = pasted.match(/https?:\/\/\S+[?&]s=([^&\s]+)/);
   if (link) { try { return decodeURIComponent(link[1]); } catch { /* lien abîmé : on cherche ailleurs */ } }
+  // Un alias court est donné en lien.
+  const alias = pasted.match(/zogmate:\/\/([a-z0-9-]{3,24})\/?(?=[\s«»"'“”()<>,;.!]|$)/i);
+  if (alias) return alias[1];
   const words = pasted.split(/\s+/).map((w) => w.replace(/^[«»"'“”()<>,;.!]+|[«»"'“”()<>,;.!]+$/g, '').replace(/^zogmate:\/\//, '').replace(/\/$/, ''));
-  return words.find((w) => /^[^#]+#[a-z0-9]{10}$/i.test(w)) || words.find((w) => /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(w)) || pasted.trim();
+  return words.find((w) => /^[^#]+#[a-z0-9]{10}$/i.test(w)) || words.find((w) => /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(w))
+    // Un nom de domaine, le dernier : le nom du serveur, cité avant, peut en avoir l'air.
+    || words.findLast((w) => /^([a-z0-9-]+\.)+[a-z][a-z0-9-]*(:\d+)?$/i.test(w)) || pasted.trim();
 }
 // Au collage, avant que le champ ne perde les retours à la ligne.
 $('server').addEventListener('paste', (e) => {

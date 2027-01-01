@@ -54,6 +54,8 @@ pub(super) fn tremor(t: f32) -> Option<egui::Vec2> {
 pub struct Extras {
     /// Texture de l'aperçu de mon partage d'écran et sa version.
     pub preview: Option<(egui::TextureHandle, u64)>,
+    /// Où ma webcam est posée sur cet aperçu, en parts de l'image.
+    pub preview_camera: Option<[f32; 4]>,
     poke: Option<PokeBanner>,
     /// Tremblement de la fenêtre : début et position d'origine.
     shake: Option<(Instant, egui::Pos2)>,
@@ -102,12 +104,15 @@ fn paste_dir() -> PathBuf {
 }
 
 /// Crayon posé en bas à droite de l'aperçu de mon partage. Vrai au clic.
-fn edit_badge(ui: &egui::Ui, image: egui::Rect) -> bool {
+fn edit_badge(ui: &egui::Ui, image: egui::Rect, camera: egui::Rect) -> bool {
     let tip = tr("Changer de fenêtre ou d'écran");
-    let spot = egui::Rect::from_min_size(
-        image.right_bottom() - egui::Vec2::splat(42.0),
-        egui::Vec2::splat(34.0),
-    );
+    let side = egui::Vec2::splat(34.0);
+    let mut spot =
+        egui::Rect::from_min_size(image.right_bottom() - side - egui::Vec2::splat(8.0), side);
+    // Jamais sur la webcam, qui se glisse : il passe en haut.
+    if spot.intersects(camera) {
+        spot = egui::Rect::from_min_size(image.right_top() + egui::vec2(-42.0, 8.0), side);
+    }
     let r = ui
         .interact(spot, ui.id().with("share-edit"), egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -407,11 +412,12 @@ impl App {
                 .as_ref()
                 .is_none_or(|(_, ver)| *ver != view.version)
         {
+            self.extras.preview_camera = view.inset;
             let img =
                 egui::ColorImage::from_rgba_premultiplied([view.width, view.height], &view.rgba);
             match &mut self.extras.preview {
                 Some((tex, ver)) => {
-                    tex.set(img, egui::TextureOptions::LINEAR);
+                    super::stage::repaint(tex, img);
                     *ver = view.version;
                 }
                 None => {
@@ -426,6 +432,7 @@ impl App {
         let mut stop = false;
         let mut change = false;
         let mut all_sound = false;
+        let mut moved = None;
         let muted = self.share_muted();
         let mut unmute = false;
         let mut voices = self.settings.share_voices;
@@ -503,9 +510,11 @@ impl App {
                         {
                             change = true;
                         }
-                        if self.stage.sharing.as_ref().is_some_and(|s| s.camera.is_some()) {
-                            ui.label(icons::text_sized(icons::CAMERA, "", 14.0, Some(p.dim)))
-                                .on_hover_text(tr("avec ta webcam"));
+                        if let Some(id) = self.shared_camera() {
+                            let tip = tr("L'image de ta webcam");
+                            if icons::button(ui, icons::CAMERA, tip).clicked() {
+                                self.open_studio(id);
+                            }
                         }
                         match &trouble {
                             Some((text, _)) if hidden => {
@@ -626,8 +635,19 @@ impl App {
                                     .on_hover_text(tr(
                                         "Ce que voient les personnes qui regardent ton partage",
                                     ));
-                                if ui.rect_contains_pointer(r.rect) {
-                                    change |= edit_badge(ui, r.rect);
+                                let inset = self.extras.preview_camera;
+                                let joined = self.stage.sharing.as_ref();
+                                let joined = joined.is_some_and(|s| s.camera.is_some());
+                                let mut camera = egui::Rect::NOTHING;
+                                if let Some([x, y, w, h]) = inset.filter(|_| joined) {
+                                    camera = egui::Rect::from_min_size(
+                                        r.rect.min + egui::vec2(x, y) * r.rect.size(),
+                                        egui::vec2(w, h) * r.rect.size(),
+                                    );
+                                    moved = super::stage::drag_camera(ui, r.rect, camera);
+                                }
+                                if moved.is_none() && ui.rect_contains_pointer(r.rect) {
+                                    change |= edit_badge(ui, r.rect, camera);
                                 }
                             });
                         }
@@ -654,6 +674,9 @@ impl App {
         if heard != self.settings.stream_voice {
             self.settings.stream_voice = heard;
             self.settings.save();
+        }
+        if let Some((place, dropped)) = moved {
+            self.place_camera(place, dropped);
         }
         if all_sound {
             self.change_share_sound(true);

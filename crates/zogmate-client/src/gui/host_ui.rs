@@ -394,6 +394,16 @@ impl App {
                     let edit = form::text(&mut cfg.name, tr("Nom"), 260.0).char_limit(48);
                     changed |= ui.add(edit).lost_focus();
                 });
+                let mut alias = cfg.alias.clone().unwrap_or_default();
+                let hint = alias_rule(&alias);
+                form::row(ui, tr("Alias"), hint, 280.0, |ui| {
+                    let most = zogmate_proto::alias::MAX;
+                    let edit = form::text(&mut alias, tr("Aucun"), 260.0).char_limit(most);
+                    if ui.add(edit).changed() {
+                        cfg.alias = Some(alias.clone()).filter(|a| !a.trim().is_empty());
+                        changed = true;
+                    }
+                });
                 let mut word = cfg.password.clone().unwrap_or_default();
                 let hint = tr("Vide : qui a l'invitation peut entrer");
                 form::row(ui, tr("Mot de passe"), hint, 280.0, |ui| {
@@ -745,7 +755,13 @@ fn other_ways(
         format!(":{}", run.port)
     };
     form::group(ui, "", |ui| {
-        if let Some((name, status)) = &run.name {
+        let alias = run.server.alias();
+        if let Some(name) = &alias.name
+            && way(ui, tr("Alias"), name, &alias_hint(alias.standing))
+        {
+            copied = Some(tr("Alias copié."));
+        }
+        if let (Some(name), Some(status)) = (run.share_name(), &run.published) {
             let hint = match status.lock().map(|s| s.clone()).unwrap_or_default() {
                 Published::Ok => tr("Il suit le serveur même si ton adresse change").to_string(),
                 Published::Pending => tr("Publication dans l'annuaire en cours…").to_string(),
@@ -754,7 +770,7 @@ fn other_ways(
                     super::i18n::te(&e)
                 ),
             };
-            if way(ui, tr("Nom du serveur"), name, &hint) {
+            if way(ui, tr("Nom du serveur"), &name, &hint) {
                 copied = Some(tr("Nom du serveur copié."));
             }
         }
@@ -782,6 +798,51 @@ fn other_ways(
         }
     });
     copied
+}
+
+/// Ce qu'il faut savoir d'un alias pendant qu'on l'écrit.
+pub(super) fn alias_rule(typed: &str) -> &'static str {
+    match typed.trim() {
+        "" => tr("Un nom court à taper pour entrer, comme « zogma »"),
+        a if zogmate_proto::alias::clean(a).is_none() => {
+            tr("3 à 24 lettres sans accent, chiffres ou tirets")
+        }
+        _ => tr("Il s'ouvre après une semaine en ligne, avec au moins 3 personnes passées"),
+    }
+}
+
+/// Où en est l'alias du serveur.
+pub(super) fn alias_hint(standing: Option<zogmate_proto::alias::Standing>) -> String {
+    use zogmate_proto::alias::{HOURS, Standing};
+    match standing {
+        None => tr("Demande en cours…").into(),
+        Some(Standing::Active) => tr("Il suffit de le taper pour entrer").into(),
+        Some(Standing::Waiting { hours, .. }) if hours < HOURS => {
+            tf!(
+                "Réservé. Il s'ouvre après {} h en ligne sur une semaine ({} h pour l'instant)",
+                HOURS,
+                hours
+            )
+        }
+        Some(Standing::Waiting { .. }) => {
+            tr("Réservé. Il s'ouvre dès que 3 personnes sont passées dans la semaine").into()
+        }
+        Some(Standing::Quiet { days }) => {
+            tf!(
+                "Ton serveur est trop calme : alias suspendu dans {} j",
+                days
+            )
+        }
+        Some(Standing::Suspended { days }) => tf!(
+            "Suspendu, et libéré dans {} j. Il revient dès que 3 personnes passent dans la semaine",
+            days
+        ),
+        Some(Standing::Taken) => tr("Déjà pris par un autre serveur : choisis-en un autre").into(),
+        Some(Standing::Refused | Standing::Free) => {
+            tr("Ce nom n'est pas accepté : choisis-en un autre").into()
+        }
+        Some(Standing::TooMany) => tr("Trop d'alias demandés depuis ta connexion").into(),
+    }
 }
 
 /// Une adresse et son bouton « Copier ». Renvoie vrai si on a copié.

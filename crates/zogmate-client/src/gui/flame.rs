@@ -827,9 +827,14 @@ fn thinned(points: Vec<Pos2>, closed: bool, slack: f32) -> Vec<Pos2> {
 /// Remplit un contour quelconque, bord adouci compris. egui ne sait remplir que
 /// des formes sans creux.
 pub fn fill(mesh: &mut Mesh, points: &[Pos2], color: Color32, feather: f32) {
+    filled(mesh, points, color, feather);
+}
+
+/// Combien d'indices font son bord adouci : ils viennent avant ceux de l'intérieur.
+fn filled(mesh: &mut Mesh, points: &[Pos2], color: Color32, feather: f32) -> usize {
     let n = points.len();
     if n < 3 {
-        return;
+        return 0;
     }
     let area: f32 = (0..n)
         .map(|i| {
@@ -843,7 +848,8 @@ pub fn fill(mesh: &mut Mesh, points: &[Pos2], color: Color32, feather: f32) {
     } else {
         points.to_vec()
     };
-    let first = mesh.vertices.len() as u32;
+    let start = (mesh.vertices.len(), mesh.indices.len());
+    let first = start.0 as u32;
     mesh.reserve_vertices(n * 2);
     mesh.reserve_triangles(n * 3 - 2);
     let normal = |a: Pos2, b: Pos2| {
@@ -873,14 +879,23 @@ pub fn fill(mesh: &mut Mesh, points: &[Pos2], color: Color32, feather: f32) {
         for i in 1..last {
             mesh.add_triangle(first + last * 2, first + (i - 1) * 2, first + i * 2);
         }
-        return;
+        return n * 6;
     }
-    ears(mesh, first, &pts);
+    if ears(mesh, first, &pts) {
+        return n * 6;
+    }
+    mesh.vertices.truncate(start.0);
+    mesh.indices.truncate(start.1);
+    swept(mesh, &pts, color, feather)
 }
 
-/// Remplit l'intérieur de ce contour en retirant ses oreilles une à une.
-fn ears(mesh: &mut Mesh, first: u32, pts: &[Pos2]) {
+/// Remplit l'intérieur de ce contour en retirant ses oreilles une à une. Faux s'il se
+/// recoupe : ses triangles déborderaient alors de la forme.
+fn ears(mesh: &mut Mesh, first: u32, pts: &[Pos2]) -> bool {
+    /// Ce qu'on peut couvrir de trop sans que cela se voie, en points carrés.
+    const SLACK: f32 = 0.5;
     let n = pts.len();
+    let mut wrong = 0.0;
     let cross = |a: Pos2, b: Pos2, c: Pos2| (b - a).x * (c - a).y - (b - a).y * (c - a).x;
     let mut left: Vec<u32> = (0..n as u32).collect();
     let mut i = 0;
@@ -912,6 +927,10 @@ fn ears(mesh: &mut Mesh, first: u32, pts: &[Pos2]) {
             let j = (0..m)
                 .min_by(|&a, &b| size(a).total_cmp(&size(b)))
                 .unwrap_or(0);
+            wrong += size(j) / 2.0;
+            if wrong > SLACK {
+                return false;
+            }
             left.remove(j);
             missed = 0;
             i = j.saturating_sub(1);
@@ -929,7 +948,110 @@ fn ears(mesh: &mut Mesh, first: u32, pts: &[Pos2]) {
     }
     if let [a, b, c] = left[..] {
         mesh.add_triangle(first + a * 2, first + b * 2, first + c * 2);
+        let turn = cross(pts[a as usize], pts[b as usize], pts[c as usize]);
+        wrong += (-turn).max(0.0) / 2.0;
     }
+    wrong <= SLACK
+}
+
+/// Remplit un contour qui se recoupe : en tournant, un dessin se replie au bord de la
+/// flamme. On le tranche à chaque coin et à chaque croisement ; entre deux coupes, ses bords
+/// ne se croisent plus. Est plein ce que le contour entoure, comme dans un navigateur. Rend
+/// la même chose que `filled`.
+fn swept(mesh: &mut Mesh, pts: &[Pos2], color: Color32, feather: f32) -> usize {
+    /// Deux coupes plus proches n'en font qu'une.
+    const NEAR: f32 = 0.02;
+    let n = pts.len();
+    let side = |i: usize| (pts[i], pts[(i + 1) % n]);
+    // Un bord s'adoucit vers le dehors. Là où le contour revient sur ses pas, ou passe à
+    // l'intérieur de la forme, il n'y a pas de bord.
+    let empty = |p: Pos2| {
+        let around = (0..n).map(side).map(|(a, b)| {
+            let right = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x) > 0.0;
+            match (a.y <= p.y, b.y <= p.y) {
+                (true, false) if right => 1,
+                (false, true) if !right => -1,
+                _ => 0,
+            }
+        });
+        around.sum::<i32>() == 0
+    };
+    let before = mesh.indices.len();
+    for (a, b) in (0..n).map(side) {
+        let out = (b - a).normalized().rot90() * feather;
+        let (middle, step) = (a.lerp(b, 0.5), out * 0.5);
+        let out = match (empty(middle + step), empty(middle - step)) {
+            (true, false) => out,
+            (false, true) => -out,
+            _ => continue,
+        };
+        let corner = mesh.vertices.len() as u32;
+        for p in [a, b] {
+            mesh.colored_vertex(p, color);
+            mesh.colored_vertex(p + out, Color32::TRANSPARENT);
+        }
+        mesh.add_triangle(corner, corner + 1, corner + 2);
+        mesh.add_triangle(corner + 2, corner + 1, corner + 3);
+    }
+    let rim = mesh.indices.len() - before;
+    let mut cuts: Vec<f32> = pts.iter().map(|p| p.y).collect();
+    for i in 0..n {
+        let (a, b) = side(i);
+        let (left, right) = (a.x.min(b.x), a.x.max(b.x));
+        let (top, low) = (a.y.min(b.y), a.y.max(b.y));
+        for j in i + 1..n {
+            let (c, d) = side(j);
+            if c.y.max(d.y) <= top
+                || c.y.min(d.y) >= low
+                || c.x.max(d.x) < left
+                || c.x.min(d.x) > right
+            {
+                continue;
+            }
+            let (along, other, gap) = (b - a, d - c, c - a);
+            let turn = along.x * other.y - along.y * other.x;
+            let (s, t) = (
+                (gap.x * other.y - gap.y * other.x) / turn,
+                (gap.x * along.y - gap.y * along.x) / turn,
+            );
+            if (0.0..=1.0).contains(&s) && (0.0..=1.0).contains(&t) {
+                cuts.push(a.y + along.y * s);
+            }
+        }
+    }
+    cuts.sort_by(f32::total_cmp);
+    cuts.dedup_by(|b, a| *b - *a < NEAR);
+    let rank = |y: f32| cuts.partition_point(|c| *c <= y).saturating_sub(1);
+    // Chaque bord, dans les tranches qu'il traverse : où il y entre, où il en sort, son sens.
+    let mut bands: Vec<Vec<(f32, f32, i32)>> = vec![Vec::new(); cuts.len()];
+    for i in 0..n {
+        let (a, b) = side(i);
+        let (high, low, way) = if a.y < b.y { (a, b, 1) } else { (b, a, -1) };
+        let at = |y: f32| lerp(high.x, low.x, cl((y - high.y) / (low.y - high.y)));
+        for k in rank(high.y)..rank(low.y) {
+            bands[k].push((at(cuts[k]), at(cuts[k + 1]), way));
+        }
+    }
+    for (band, y) in bands.iter_mut().zip(cuts.windows(2)) {
+        band.sort_by(|a, b| (a.0 + a.1).total_cmp(&(b.0 + b.1)));
+        let (mut around, mut from) = (0, (0.0, 0.0));
+        for &(top, low, way) in band.iter() {
+            if around == 0 {
+                from = (top, low);
+            }
+            around += way;
+            if around != 0 || (top - from.0).max(low - from.1) < feather * 0.6 {
+                continue;
+            }
+            let corner = mesh.vertices.len() as u32;
+            for (x, y) in [(from.0, y[0]), (top, y[0]), (low, y[1]), (from.1, y[1])] {
+                mesh.colored_vertex(pos2(x, y), color);
+            }
+            mesh.add_triangle(corner, corner + 1, corner + 2);
+            mesh.add_triangle(corner, corner + 2, corner + 3);
+        }
+    }
+    rim
 }
 
 /// Ce qui reste d'un contour du bon côté d'une ligne, où `inside` est positif. Un
@@ -1085,16 +1207,13 @@ fn fill_lit(
     largest: f32,
 ) {
     let mut flat = Mesh::default();
-    fill(&mut flat, points, Color32::WHITE, feather);
+    let edge = filled(&mut flat, points, Color32::WHITE, feather);
     let first = mesh.vertices.len() as u32;
     for v in &flat.vertices {
         let inside = v.color != Color32::TRANSPARENT;
         mesh.colored_vertex(v.pos, if inside { color(v.pos) } else { v.color });
     }
-    let edge = flat.vertices.len() as u32 / 2 * 6;
-    let (rim, inner) = flat
-        .indices
-        .split_at((edge as usize).min(flat.indices.len()));
+    let (rim, inner) = flat.indices.split_at(edge);
     for t in rim.as_chunks::<3>().0 {
         mesh.add_triangle(first + t[0], first + t[1], first + t[2]);
     }
@@ -2627,6 +2746,24 @@ pub fn embers(
     }
 }
 
+/// Les braises en couronne, au bord d'un bouton rond : elles s'allument du bas vers le
+/// haut, des deux côtés à la fois, avec la force de la voix.
+pub fn ember_ring(painter: &egui::Painter, center: Pos2, radius: f32, level: f32, off: Color32) {
+    const COUNT: usize = 18;
+    let away = radius * 0.82;
+    for i in 0..COUNT {
+        let turn = (i as f32 + 0.5) / COUNT as f32 * std::f32::consts::TAU;
+        // 0 tout en bas, 1 tout en haut.
+        let height = (1.0 - turn.cos()) / 2.0;
+        let k = cl((level - height) * 6.0 + 0.5);
+        let low = Color32::from_rgb(0xff, 0x50, 0x2b);
+        let high = Color32::from_rgb(0xff, 0xd0, 0x8a);
+        let color = mix(off, mix(low, high, height), k);
+        let at = center + vec2(turn.sin(), turn.cos()) * away;
+        painter.circle_filled(at, radius * (0.045 + 0.035 * k), color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2715,6 +2852,85 @@ mod tests {
                         (got - whole).abs() < whole * 0.05,
                         "{shape} {mood:?} {step} : {got} au lieu de {whole}"
                     );
+                }
+            }
+        }
+    }
+
+    /// En tournant, un maquillage ou un tatouage se replie au bord de la flamme : on n'en
+    /// peint que l'intérieur, jamais un grand aplat en travers du visage.
+    #[test]
+    fn a_folded_shape_never_spills() {
+        use zogmate_proto::skin::{MAKEUP, PLACES, TATTOO, count};
+        let clean = |points: &[Pos2], what: &str| {
+            let sides = || points.iter().zip(points.iter().cycle().skip(1));
+            let inside = |p: Pos2| {
+                let around = sides().map(|(a, b)| {
+                    let turn = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+                    i32::from(a.y <= p.y && b.y > p.y && turn > 0.0)
+                        - i32::from(b.y <= p.y && a.y > p.y && turn < 0.0)
+                });
+                around.sum::<i32>() != 0
+            };
+            let near = |p: Pos2| {
+                sides().any(|(a, b)| {
+                    let along = *b - *a;
+                    let k = cl((p - *a).dot(along) / along.length_sq().max(1e-9));
+                    p.distance(*a + along * k) < 1.5
+                })
+            };
+            let mut mesh = Mesh::default();
+            let rim = filled(&mut mesh, points, Color32::WHITE, 0.6);
+            assert!(mesh.is_valid());
+            for t in mesh.indices[rim..].as_chunks::<3>().0 {
+                let [a, b, c] = t.map(|i| mesh.vertices[i as usize].pos.to_vec2());
+                let middle = ((a + b + c) / 3.0).to_pos2();
+                assert!(inside(middle) || near(middle), "{what} : {middle:?}");
+            }
+            area(&mesh)
+        };
+        // Un nœud : ses deux moitiés tournent en sens contraire, et toutes deux sont pleines.
+        let knot = [(0.0, 0.0), (40.0, 30.0), (40.0, 0.0), (0.0, 30.0)];
+        let got = clean(&knot.map(|(x, y)| pos2(x, y)), "nœud");
+        assert!((600.0..700.0).contains(&got), "{got}");
+        for place in [MAKEUP, TATTOO] {
+            for item in 1..=count(place) {
+                let mut skin = [0; PLACES];
+                skin[place] = item;
+                let form = Form::new("abc", 2).dressed(&skin);
+                for step in 0..12 {
+                    let (back, spin) = turned_by(step as f32 / 12.0 * TAU);
+                    let flame = Flame {
+                        form: &form,
+                        now: Now::default(),
+                        mood: Mood::Calm,
+                        color: Color32::RED,
+                        gaze: Gaze::default(),
+                        back,
+                        spin,
+                        light: None,
+                    };
+                    let (hull, bones) = (hull(&form), grow(&form, flame.now).1);
+                    let turn = flame.turning(&hull, &bones, false);
+                    let wearer = skin::Wearer {
+                        skin: form.skin,
+                        one: false,
+                        wide: form.wide,
+                        phase: form.phase,
+                        mood: Mood::Calm,
+                        back,
+                        spin,
+                        solid: true,
+                    };
+                    let pieces = skin::pieces(wearer, When::Under, flame.now, flame.gaze);
+                    for p in pieces.iter().filter(|p| p.width == 0.0) {
+                        for l in turn.of(p, &p.points) {
+                            clean(
+                                &thinned(l.points, true, 0.12),
+                                &format!("{place} {item} {step}"),
+                            );
+                        }
+                    }
                 }
             }
         }

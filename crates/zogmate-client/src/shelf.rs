@@ -39,6 +39,14 @@ impl Kept {
         }
     }
 
+    /// Ce qu'il prend en mémoire.
+    pub fn held(&self) -> usize {
+        match self {
+            Self::Memory(bytes) => bytes.len(),
+            Self::Disk { .. } => 0,
+        }
+    }
+
     pub fn read(&self) -> io::Result<Bytes> {
         match self {
             Self::Memory(bytes) => Ok(bytes.clone()),

@@ -354,6 +354,7 @@ function showServerDesk(settings) {
     settings, banner: S.banner ? { image: S.banner.image, link: S.banner.link } : null, roles: S.customRoles, icons: Object.fromEntries(S.roleIcons),
     afk: { minutes: S.afk.minutes || 30, on: S.afk.minutes > 0 && S.channels.has(S.afk.channel), channel: S.channels.has(S.afk.channel) ? S.afk.channel : null },
     kick: { minutes: S.idleKick || 60, on: S.idleKick > 0 }, pokes: S.pokeLimit,
+    alias: S.alias && S.alias.able ? S.alias.name || '' : null,
     entry: S.guards ? Object.fromEntries(S.entryPowers) : null,
     rights: Object.fromEntries(fine() ? roleOrder().map((k) => [k, rightsOf(k)]) : []),
   });
@@ -375,7 +376,7 @@ function showServerDesk(settings) {
     ],
     opened() { if (d.tab === 'staff') send('GetStaff'); if (d.tab === 'bans') send('ListBans'); },
     dirty: () => !same(d.now, d.was),
-    ready: () => (!d.now.settings || !!d.now.settings.name.trim()) && linkOk(d.now.banner),
+    ready: () => (!d.now.settings || !!d.now.settings.name.trim()) && linkOk(d.now.banner) && aliasOk(d.now.alias),
     cancel() { d.now = copyOf(d.was); if (!SERVER_ROLES(d).some((r) => r[0] === d.role)) d.role = 0; },
     save() { saveServer(d); d.was = copyOf(d.now); d.title = d.now.settings.name; toast(tr('Réglages du serveur enregistrés.')); },
     page: (box, tab) => SERVER_PAGES[tab](box, d.now, d),
@@ -390,11 +391,34 @@ function pokeLimits(now) {
   return all;
 }
 const sendPokeLimit = () => { if (S.pokeLimit != null) send({ LimitPokes: S.settings.pokeLimit ?? null }); };
+// --- Alias du serveur (protocole 53) ---
+const aliasOk = (a) => !a || !a.trim() || (/^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$/i.test(a.trim()) && /[a-z]/i.test(a) && !/^localhost$/i.test(a.trim()));
+function aliasHint(typed) {
+  const a = typed.trim().toLowerCase();
+  if (!a) return tr('Un nom court à taper pour entrer, comme « zogma »');
+  if (!aliasOk(a)) return tr('3 à 24 lettres sans accent, chiffres ou tirets');
+  if (!S.alias || a !== S.alias.name) return tr("Il s'ouvre après une semaine en ligne, avec au moins 3 personnes passées");
+  const at = S.alias.standing;
+  if (!at) return tr('Demande en cours…');
+  if (at === 'active') return tr('Il suffit de le taper pour entrer');
+  // 151 heures, comme `HOURS` dans zogmate-proto.
+  if (at.waiting) return at.waiting.hours < 151 ? tr`Réservé. Il s'ouvre après ${151} h en ligne sur une semaine (${at.waiting.hours} h pour l'instant)` : tr("Réservé. Il s'ouvre dès que 3 personnes sont passées dans la semaine");
+  if (at.quiet) return tr`Ton serveur est trop calme : alias suspendu dans ${at.quiet.days} j`;
+  if (at.suspended) return tr`Suspendu, et libéré dans ${at.suspended.days} j. Il revient dès que 3 personnes passent dans la semaine`;
+  if (at === 'taken') return tr('Déjà pris par un autre serveur : choisis-en un autre');
+  if (at === 'too_many') return tr("Trop d'alias demandés depuis ta connexion");
+  return tr("Ce nom n'est pas accepté : choisis-en un autre");
+}
+function aliasChanged() {
+  const hint = $('alias-hint');
+  if (hint && desk && desk.kind === 'server') hint.textContent = aliasHint(desk.now.alias || '');
+}
 const linkOk = (b) => !b || !b.link.trim() || /^https?:\/\/[^\s]+$/.test(b.link.trim());
 const sentBanner = (b) => (b ? { file: b.image.id, link: b.link.trim() } : null);
 function saveServer(d) {
   const { now, was } = d;
   if (!same(now.settings, was.settings)) send({ UpdateSettings: now.settings });
+  if (now.alias !== was.alias) send({ SetAlias: (now.alias || '').trim() || null });
   if (!same(now.banner, was.banner)) send({ SetServerBanner: { banner: sentBanner(now.banner) } });
   if (!same(now.roles, was.roles)) send({ SetCustomRoles: { roles: now.roles } });
   if (!same(now.icons, was.icons)) send({ SetRoleIcons: Object.entries(now.icons).map(([k, i]) => [+k, i]) });
@@ -420,6 +444,12 @@ const SERVER_PAGES = {
     name.maxLength = 48; name.value = s.name; name.setAttribute('aria-label', tr('Nom du serveur'));
     name.oninput = () => { s.name = name.value; deskFoot(); };
     deskRow(g, tr('Nom du serveur'), '', name, { wide: true });
+    if (now.alias != null) {
+      const alias = el('input');
+      alias.maxLength = 24; alias.value = now.alias; alias.placeholder = tr('aucun'); alias.autocapitalize = 'off'; alias.spellcheck = false; alias.setAttribute('aria-label', tr('Alias'));
+      deskRow(g, tr('Alias'), aliasHint(now.alias), alias, { wide: true }).querySelector('.muted').id = 'alias-hint';
+      alias.oninput = () => { now.alias = alias.value; aliasChanged(); deskFoot(); };
+    }
     const face = deskGroup(box, tr('Image du serveur')), line = el('div', 'desk-media'), view = el('span', 'desk-icon'), side = el('div');
     if (s.icon) { const img = el('img'); img.alt = ''; img.src = `${api(`file/${s.icon}`)}?t=${S.token}`; view.append(img); } else view.textContent = initials(s.name);
     const file = el('input'), row = el('div', 'row'); file.type = 'file'; file.accept = 'image/*'; file.hidden = true;

@@ -255,6 +255,9 @@ pub(super) fn invitation_text(server: &str, address: &str, password: bool) -> St
         SITE
     ));
     text.push('\n');
+    // Écrit en lien, un alias court se retrouve au milieu du texte.
+    let alias = zogmate_proto::alias::clean(address).map(|a| format!("zogmate://{a}"));
+    let address = alias.as_deref().unwrap_or(address);
     text.push_str(&tf!("IP du serveur : {}", address));
     if password {
         text.push('\n');
@@ -266,7 +269,7 @@ pub(super) fn invitation_text(server: &str, address: &str, password: bool) -> St
 /// Ce qu'il faut donner pour rejoindre un serveur hébergé ici : son nom
 /// public, ou à défaut son adresse Internet.
 pub(super) fn run_address(run: &HostRun) -> Option<String> {
-    run.name.as_ref().map(|(n, _)| n.clone()).or_else(|| {
+    run.share_name().or_else(|| {
         let reach = run.reach.lock().ok()?.clone()?;
         reach.share_ip.map(|ip| {
             if run.port == zogmate_proto::DEFAULT_PORT {
@@ -1119,6 +1122,8 @@ mod tests {
             "82.64.1.2",
             "82.64.1.2:9988",
             "zm.zogma.club:9988",
+            "zogma.club",
+            "zogma",
             "vocal.exemple.fr",
         ] {
             for (name, password) in [("Les Copains", true), ("zogma.club", false)] {

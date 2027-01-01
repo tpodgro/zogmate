@@ -12,7 +12,6 @@ use zogmate_proto::games::plain;
 
 /// Volets, et côté OBS de l'overlay : ce qu'il faut ouvrir pour voir une ligne.
 pub const ADVANCED: &str = "voix-plus";
-pub const QUALITY: &str = "qualite";
 pub const ALERTS: &str = "alertes";
 pub const VOICES: &str = "voix";
 pub const OBS: &str = "obs";
@@ -90,8 +89,8 @@ pub const SPOTS: &[Spot] = &[
     at(SCREEN, "Étirer l'image", "4/3 bandes noires stretched black bars"),
     at(SCREEN, "Accepter les chuchotements", "stream chuchoter whisper partage"),
     at(SCREEN, "Cacher mon solde de Sparks", "masquer stream points hide balance"),
-    inside(SCREEN, QUALITY, "Résolution", "qualité 720p 1080p native quality"),
-    inside(SCREEN, QUALITY, "Images par seconde", "fps fluide qualité ips smooth quality"),
+    at(SCREEN, "Résolution", "qualité 720p 1080p 1440p native quality"),
+    at(SCREEN, "Images par seconde", "fps fluide qualité ips smooth quality"),
     at(OVERLAY, "Afficher l'overlay", "en jeu superposition ingame"),
     at(OVERLAY, "Afficher ou masquer", "overlay raccourci touche shortcut key"),
     at(OVERLAY, "Style", "overlay apparence look"),

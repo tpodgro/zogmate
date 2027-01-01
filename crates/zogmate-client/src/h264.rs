@@ -890,7 +890,13 @@ mod tests {
     #[test]
     #[ignore = "mesure de vitesse"]
     fn speed() {
-        for (w, h, fps) in [(1280, 720, 30), (1920, 1080, 30), (1920, 1080, 60)] {
+        for (w, h, fps) in [
+            (1280, 720, 30),
+            (1920, 1080, 30),
+            (1920, 1080, 60),
+            (2560, 1440, 60),
+            (3840, 2160, 60),
+        ] {
             let mut coder = Coder::new(w, h, fps, 1.0).unwrap();
             let mut reader = Reader::new().unwrap();
             // Texture de photo qui défile, plus dure à encoder qu'une mire.

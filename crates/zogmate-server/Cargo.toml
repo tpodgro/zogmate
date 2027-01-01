@@ -16,6 +16,8 @@ path = "src/main.rs"
 
 [dependencies]
 zogmate-proto.workspace = true
+# Signe les demandes d'alias.
+zogmate-registre = { path = "../zogmate-registre" }
 anyhow.workspace = true
 bytes.workspace = true
 clap.workspace = true
@@ -43,6 +45,8 @@ pki-types = { package = "rustls-pki-types", version = "1" }
 curve25519-dalek = "5"
 futures-util = "0.3.34"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+# Alias d'un serveur : lit l'enregistrement SRV d'un nom de domaine.
+hickory-resolver = { version = "0.26", default-features = false, features = ["system-config", "tokio"] }
 
 [build-dependencies]
 winresource = "0.1.34"

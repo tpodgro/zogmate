@@ -59,6 +59,39 @@ pub enum CameraPlace {
     BottomRight,
     /// À part : chacun la place où il veut, ou la masque.
     Apart,
+    /// Là où je l'ai glissée : sa part, en dix-millièmes, de la place qui reste en
+    /// largeur et en hauteur. Elle ne sort donc jamais de l'image.
+    Free(u16, u16),
+}
+
+impl CameraPlace {
+    const WHOLE: f32 = 10_000.0;
+
+    /// Son coin en haut à gauche, dans une image qui lui laisse `room` en largeur
+    /// et en hauteur. `gap` : la marge des coins.
+    pub fn spot(self, room: (f32, f32), gap: f32) -> (f32, f32) {
+        let (w, h) = (room.0.max(0.0), room.1.max(0.0));
+        let (left, top) = (gap.min(w), gap.min(h));
+        match self {
+            Self::TopLeft => (left, top),
+            Self::TopRight => (w - left, top),
+            Self::BottomLeft => (left, h - top),
+            Self::BottomRight | Self::Apart => (w - left, h - top),
+            Self::Free(x, y) => {
+                let part = |v: u16| (v as f32 / Self::WHOLE).min(1.0);
+                (w * part(x), h * part(y))
+            }
+        }
+    }
+
+    /// La place libre qui met ce coin en `at`, ou au plus près.
+    pub fn free(at: (f32, f32), room: (f32, f32)) -> Self {
+        let part = |v: f32, room: f32| {
+            let share = if room > 0.0 { v / room } else { 0.0 };
+            (share.clamp(0.0, 1.0) * Self::WHOLE).round() as u16
+        };
+        Self::Free(part(at.0, room.0), part(at.1, room.1))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -72,7 +105,7 @@ pub enum CameraSize {
 
 impl CameraSize {
     /// Part de la largeur de l'écran, une fois superposée.
-    fn part(self) -> f32 {
+    pub fn part(self) -> f32 {
         match self {
             Self::Small => 0.15,
             Self::Medium => 0.22,
@@ -112,6 +145,12 @@ pub struct ShareOptions {
 }
 
 impl ShareOptions {
+    pub fn place_camera(&mut self, place: CameraPlace) {
+        if let Some(camera) = &mut self.camera {
+            camera.place = place;
+        }
+    }
+
     /// Les proportions du mode étiré, si cette image en a besoin. Une webcam ou
     /// une fenêtre plus haute que large gardent les leurs.
     fn widened(&self, w: u32, h: u32) -> Option<(u32, u32)> {
@@ -745,7 +784,8 @@ mod platform {
             }
             // Un changement de définition oblige à rouvrir : une fois suffit.
             for _ in 0..2 {
-                if self.copy.is_none() {
+                let fresh = self.copy.is_none();
+                if fresh {
                     if self.refused.is_some_and(|at| at.elapsed() < AGAIN) {
                         return None;
                     }
@@ -769,6 +809,11 @@ mod platform {
                     Err(e) => {
                         tracing::debug!("copie de l'écran à rouvrir : {e:#}");
                         self.copy = None;
+                        // Rouvrir coûte beaucoup de mémoire : pas à chaque image.
+                        if fresh {
+                            self.refused = Some(Instant::now());
+                            return None;
+                        }
                     }
                 }
             }
@@ -1690,6 +1735,9 @@ pub struct Encoder {
     /// L'écran et la webcam à part, réunis dans une seule image.
     sheet: Vec<u8>,
     pane: Option<CameraPane>,
+    /// La webcam posée sur la dernière image : x, y, largeur et hauteur, en parts
+    /// de l'image.
+    inset: Option<[f32; 4]>,
     /// Le H.264 est permis, et l'encodeur s'il sert.
     video: bool,
     coder: Option<h264::Coder>,
@@ -1760,22 +1808,15 @@ impl Inset {
         Ok(())
     }
 
-    /// Pose la webcam sur l'image, coins arrondis.
-    fn draw(&self, pixels: &mut [u8], w: usize, h: usize) {
+    /// Pose la webcam sur l'image, coins arrondis, et dit où.
+    fn draw(&self, pixels: &mut [u8], w: usize, h: usize) -> Option<[f32; 4]> {
         let (cw, ch) = (self.size.0 as usize, self.size.1 as usize);
-        let gap = w / 60;
-        if cw == 0 || cw + gap > w || ch + gap > h {
-            return;
+        if cw == 0 || cw > w || ch > h {
+            return None;
         }
-        use CameraPlace::*;
-        let x0 = match self.opts.place {
-            TopLeft | BottomLeft => gap,
-            _ => w - gap - cw,
-        };
-        let y0 = match self.opts.place {
-            TopLeft | TopRight => gap,
-            _ => h - gap - ch,
-        };
+        let room = ((w - cw) as f32, (h - ch) as f32);
+        let (x0, y0) = self.opts.place.spot(room, (w / 60) as f32);
+        let (x0, y0) = (x0 as usize, y0 as usize);
         let radius = cw as f32 / 18.0;
         for y in 0..ch {
             // Ce que l'arrondi enlève à gauche et à droite de cette ligne.
@@ -1787,6 +1828,8 @@ impl Inset {
             let len = (cw - 2 * cut) * 4;
             pixels[to..to + len].copy_from_slice(&self.pixels[from..from + len]);
         }
+        let (w, h) = (w as f32, h as f32);
+        Some([x0 as f32 / w, y0 as f32 / h, cw as f32 / w, ch as f32 / h])
     }
 }
 
@@ -1803,6 +1846,7 @@ impl Encoder {
             camera: None,
             sheet: Vec::new(),
             pane: None,
+            inset: None,
             video: false,
             no_video: false,
             coder: None,
@@ -1835,6 +1879,13 @@ impl Encoder {
             size: (0, 0),
             pixels: Vec::new(),
         });
+    }
+
+    /// Déplace la webcam jointe, dès la prochaine image.
+    pub fn place_camera(&mut self, place: CameraPlace) {
+        if let Some(inset) = &mut self.camera {
+            inset.opts.place = place;
+        }
     }
 
     /// Pourquoi la webcam s'est arrêtée, le cas échéant.
@@ -1902,12 +1953,13 @@ impl Encoder {
         };
         let (mut w, mut h) = (w as usize, h as usize);
         self.pane = None;
+        self.inset = None;
         let mut pixels: &[u8] = match &mut self.camera {
             None => pixels,
             Some(inset) => {
                 inset.refresh(w as u32, h as u32, &mut self.resizer)?;
                 if inset.opts.place != CameraPlace::Apart {
-                    inset.draw(pixels, w, h);
+                    self.inset = inset.draw(pixels, w, h);
                 }
                 pixels
             }
@@ -2096,6 +2148,7 @@ impl Encoder {
             self.resizer.resize(&src, &mut dst, &opts)?;
             &self.small
         };
+        view.inset = self.inset;
         view.width = w;
         view.height = h;
         view.rgba.resize(w * h * 4, 255);
@@ -2177,6 +2230,9 @@ pub struct ScreenView {
     /// Pareil pour la webcam seule, quand elle est à part.
     pub camera_version: u64,
     pub pane: Option<CameraPane>,
+    /// Dans l'aperçu de mon partage : où ma webcam est posée, en parts de l'image
+    /// (x, y, largeur, hauteur).
+    pub inset: Option<[f32; 4]>,
     /// La dernière image reçue était en H.264.
     pub video: bool,
 }
@@ -2279,8 +2335,15 @@ pub fn decode(frame: &ScreenFrame, pane: Option<CameraPane>) -> Result<Decoded> 
 }
 
 impl ScreenView {
-    pub fn apply(&mut self, d: Decoded) {
-        if self.width != d.width || self.height != d.height {
+    pub fn apply(&mut self, mut d: Decoded) {
+        // Une image entière prend la place de l'ancienne, sans copie.
+        let size = (d.width, d.height);
+        let entire = matches!(&d.rects[..], [(0, 0, w, h, data)]
+            if (*w, *h) == size && data.len() == w * h * 4);
+        if entire {
+            (self.width, self.height) = size;
+            self.rgba = std::mem::take(&mut d.rects[0].4);
+        } else if self.width != d.width || self.height != d.height {
             self.width = d.width;
             self.height = d.height;
             self.rgba = vec![0; d.width * d.height * 4];
@@ -2294,6 +2357,9 @@ impl ScreenView {
         }
         if whole || d.rects.iter().any(|r| r.1 + r.3 > edge) {
             self.camera_version += 1;
+        }
+        if entire {
+            return;
         }
         for (x, y, w, h, data) in d.rects {
             for row in 0..h {
@@ -2447,6 +2513,38 @@ mod tests {
         // Coin arrondi : l'écran se voit derrière.
         let (w, h) = (640 * 22 / 100, 78);
         assert!(!red(640 - 10 - w, 350 - 10 - h));
+    }
+
+    /// Glissée n'importe où, elle y va sans sortir de l'image, et l'aperçu dit où.
+    #[test]
+    fn camera_goes_where_it_is_dropped() {
+        let (_, mut enc) = with_camera(CameraPlace::BottomRight);
+        let blue = Frame {
+            width: 640,
+            height: 350,
+            bgra: [255, 0, 0, 255].repeat(640 * 350),
+            shape: None,
+        };
+        let (cw, ch) = (140.0, 78.0);
+        let room = (640.0 - cw, 350.0 - ch);
+        for (at, want) in [
+            ((200.0, 100.0), (200.0, 100.0)),
+            ((-50.0, 9000.0), (0.0, room.1)),
+            ((9000.0, -50.0), (room.0, 0.0)),
+        ] {
+            enc.place_camera(CameraPlace::free(at, room));
+            let (f, _) = enc.encode(blue.clone(), false).unwrap().unwrap();
+            assert!(!f.rects.is_empty());
+            let mut view = ScreenView::default();
+            enc.preview_into(&mut view, 640).unwrap();
+            let [x, y, w, h] = view.inset.unwrap();
+            let got = (x * 640.0, y * 350.0);
+            assert!((got.0 - want.0).abs() <= 1.0 && (got.1 - want.1).abs() <= 1.0);
+            assert!((w * 640.0 - cw).abs() < 0.1 && (h * 350.0 - ch).abs() < 0.1);
+            let red = |x: f32, y: f32| view.rgba[(y as usize * 640 + x as usize) * 4] > 200;
+            assert!(red(got.0 + cw / 2.0, got.1 + ch / 2.0));
+            assert!(!red(320.0, 300.0));
+        }
     }
 
     #[test]

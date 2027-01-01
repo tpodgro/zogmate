@@ -32,6 +32,16 @@ demandes :
   nulle part. L'administrateur de Zogmate ne voit que des totaux. Pour couper : serveur
   arrêté, « Compter ce serveur » dans ses réglages avancés, ou `count = false` dans la
   configuration.
+- **Alias court d'un serveur** (seulement si la personne qui héberge en choisit un) : toutes
+  les cinq minutes, le serveur envoie au registre de Zogmate l'alias voulu, son
+  certificat public, et depuis combien de temps trois personnes différentes n'y sont
+  plus passées. Jamais qui, ni son adresse de connexion. Pour faire ce calcul, le serveur
+  garde chez lui le dernier passage de chaque identité, pendant trente jours. Le registre
+  garde l'alias, l'empreinte du serveur, ses heures en ligne de la semaine et la date de sa
+  dernière activité. Il voit l'adresse IP qui l'envoie, et la garde en mémoire sans
+  l'écrire, pour limiter le nombre d'alias par foyer. L'alias est public : qui le connaît
+  peut trouver le serveur. Quand tu tapes un nom court, l'application demande au registre
+  quel serveur il désigne : il voit ce nom et ton adresse IP, et ne les note pas.
 - **Activité publique d'un serveur** (désactivée par défaut) : la personne qui
   héberge un serveur peut le montrer sur un site web. N'importe qui voit alors ses
   canaux et, pour chaque personne connectée, son pseudo, son rôle, sa couleur, son

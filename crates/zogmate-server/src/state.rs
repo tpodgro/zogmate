@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+use zogmate_proto::alias::Chosen;
 use zogmate_proto::card::{Card, CardBody, GOING, MAYBE};
 use zogmate_proto::rights::{self, Access, ChannelAccess, Rights};
 use zogmate_proto::sparks::Proof;
@@ -318,6 +319,8 @@ const V50: u32 = 50;
 const V51: u32 = 51;
 /// Protocole des mises hors poker.
 const V52: u32 = 52;
+/// Protocole de l'alias du serveur.
+const V53: u32 = 53;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -608,6 +611,9 @@ pub struct Server {
     rings: Mutex<Vec<Ring>>,
     /// Quelqu'un vient de donner sa chaîne Twitch.
     twitch_changed: std::sync::Arc<tokio::sync::Notify>,
+    /// Alias du serveur (voir [`crate::badge`]).
+    alias: Mutex<Chosen>,
+    alias_changed: tokio::sync::Notify,
     inner: Mutex<Inner>,
 }
 
@@ -836,6 +842,8 @@ impl Server {
             lounge: std::sync::RwLock::new(None),
             rings: Mutex::new(Vec::new()),
             twitch_changed: Default::default(),
+            alias: Default::default(),
+            alias_changed: Default::default(),
             inner: Mutex::new(inner),
         })
     }
@@ -890,7 +898,63 @@ impl Server {
         if !a.may(rights::SERVER) {
             return Err("ton rôle ne peut pas voir les réglages du serveur".into());
         }
+        if a.protocol >= V53 {
+            Self::send_to(a, &ServerMsg::Alias(self.alias()));
+        }
         Self::send_to(a, &ServerMsg::Settings(self.settings()));
+        Ok(())
+    }
+
+    /// L'alias du serveur, et où il en est.
+    pub fn alias(&self) -> Chosen {
+        self.alias.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Retient l'alias et le montre à ceux qui règlent le serveur.
+    pub fn show_alias(&self, new: Chosen) {
+        *self.alias.lock().unwrap_or_else(|e| e.into_inner()) = new.clone();
+        let st = self.lock();
+        let bosses = st.clients.values().filter(|c| c.may(rights::SERVER));
+        for c in bosses.filter(|c| c.protocol >= V53) {
+            Self::send_to(c, &ServerMsg::Alias(new.clone()));
+        }
+    }
+
+    /// Attend qu'un autre alias soit choisi.
+    pub async fn alias_soon(&self) {
+        self.alias_changed.notified().await;
+    }
+
+    pub fn set_alias(&self, actor: ClientId, name: Option<String>) -> Res {
+        {
+            let st = self.lock();
+            let Some(a) = st.clients.get(&actor) else {
+                return Ok(());
+            };
+            if !a.may(rights::SERVER) {
+                return Err(NO_SERVER.into());
+            }
+        }
+        let wanted = name.filter(|n| !n.trim().is_empty());
+        let name = match &wanted {
+            None => None,
+            Some(n) => Some(
+                zogmate_proto::alias::clean(n)
+                    .ok_or("un alias a 3 à 24 lettres sans accent, chiffres ou tirets")?,
+            ),
+        };
+        let old = self.alias();
+        if !old.able {
+            return Err("ce serveur ne peut pas avoir d'alias : il n'est pas publié".into());
+        }
+        if old.name != name {
+            self.show_alias(Chosen {
+                name,
+                standing: None,
+                able: true,
+            });
+            self.alias_changed.notify_one();
+        }
         Ok(())
     }
 
@@ -1029,6 +1093,13 @@ impl Server {
         for id in ids {
             self.apply_role_locked(&mut st, id, Role::Admin as RoleKey);
         }
+    }
+
+    /// Identités des personnes connectées, sans les bots.
+    pub fn people(&self) -> Vec<String> {
+        let st = self.lock();
+        let people = st.clients.values().filter(|c| !c.bot);
+        people.map(|c| c.info.identity.clone()).collect()
     }
 
     /// Personnes connectées et nom de leur canal (pour l'écran d'hébergement).
@@ -4707,11 +4778,12 @@ impl Server {
                 return;
             };
             // Comme micro ouvert : d'un autre canal, on n'entend que si le
-            // partage en emporte les voix.
+            // partage en emporte les voix. Le son coupé n'y change rien : c'est
+            // le son du stream, qui a son propre volume.
             for v in me.share.iter().flat_map(|s| s.viewers.keys()) {
                 if let Some(c) = st.clients.get(v)
                     && (c.info.channel == ch || c.listening == Some(ch) || me.share_voices)
-                    && !c.info.deafened
+                    && !c.bot
                 {
                     c.link.send_voice(&packet);
                 }
@@ -4735,12 +4807,12 @@ impl Server {
         if st.channels.get(&ch).is_some_and(|c| c.no_voice) {
             return;
         }
-        // Partages de ce canal qui emportent ses voix.
-        let voiced: Vec<(ClientId, &Share)> = st
+        // Partages de ce canal, et s'ils en emportent les voix.
+        let shares: Vec<(&Client, &Share)> = st
             .clients
             .values()
-            .filter(|c| c.share_voices && c.info.channel == ch)
-            .filter_map(|c| Some((c.info.id, c.share.as_ref()?)))
+            .filter(|c| c.info.channel == ch)
+            .filter_map(|c| Some((c, c.share.as_ref()?)))
             .collect();
         let Some(me) = st.clients.get(&from) else {
             return;
@@ -4748,16 +4820,22 @@ impl Server {
         // Un partage montré à tout le serveur n'emporte, vers ceux qui ne
         // pourraient pas entrer ici, que la voix de son auteur.
         let through = |c: &Client| {
-            let mut shares = voiced.iter();
-            shares.any(|(sharer, s)| {
-                s.viewers.contains_key(&c.info.id)
-                    && (*sharer == from || Self::may_visit(&st, c, ch))
+            shares.iter().any(|(sharer, s)| {
+                sharer.share_voices
+                    && s.viewers.contains_key(&c.info.id)
+                    && (sharer.info.id == from || Self::may_visit(&st, c, ch))
             })
+        };
+        // Son coupé, on n'entend plus que les voix du stream qu'on regarde :
+        // celles du canal où il a lieu.
+        let open = |c: &Client| {
+            let watches = |(_, s): &(&Client, &Share)| s.viewers.contains_key(&c.info.id);
+            !c.info.deafened || !c.bot && shares.iter().any(watches)
         };
         for c in st.clients.values() {
             if c.info.id != from
                 && (c.info.channel == ch || c.listening == Some(ch) || through(c))
-                && !c.info.deafened
+                && open(c)
                 && Self::game_hears(&st, ch, c, me)
             {
                 // Échec = client saturé ou parti : on jette le paquet, c'est de la voix.

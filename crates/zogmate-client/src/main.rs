@@ -224,6 +224,8 @@ mod vault;
 mod viewer;
 #[path = "gui/village.rs"]
 mod village;
+#[path = "gui/webcam.rs"]
+mod webcam;
 #[path = "gui/welcome.rs"]
 mod welcome;
 #[path = "gui/whole.rs"]
@@ -245,7 +247,7 @@ use std::time::{Duration, Instant};
 use theme::{bold, pal};
 use tour::Spot;
 use tree::DragChannel;
-use zogmate_client::audio::{self, AudioOptions, Blocks, Controls, TransmitMode};
+use zogmate_client::audio::{self, AudioOptions, Blocks, Controls, Through, TransmitMode};
 use zogmate_client::net;
 use zogmate_client::saver;
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session};
@@ -510,6 +512,8 @@ struct ServerView {
     /// Pokes par minute d'une même personne (0 = sans limite), si le serveur
     /// connaît ce réglage.
     poke_limit: Option<u16>,
+    /// Alias du serveur, si je peux le régler et que le serveur le connaît.
+    alias: Option<zogmate_proto::alias::Chosen>,
     /// Personnes endormies, si le serveur le dit.
     asleep: HashSet<ClientId>,
     /// Le serveur a fini de se décrire.
@@ -526,33 +530,32 @@ struct ServerView {
 }
 
 impl ServerView {
-    /// Qui je n'entends qu'à travers un partage que je regarde, et qui partage.
-    /// Entendue par deux partages, elle vient de celui que j'écoute (`heard`).
-    fn heard_through(&self, heard: Option<ClientId>) -> HashMap<ClientId, ClientId> {
-        let Some(voiced) = &self.voiced else {
-            return HashMap::new();
-        };
-        let near = [
+    /// Qui parle là où a lieu un partage que je regarde, et par quel partage.
+    /// Entendue par deux partages, une voix vient de celui que j'écoute (`heard`).
+    fn heard_through(&self, heard: Option<ClientId>) -> HashMap<ClientId, Through> {
+        let places = [
             Some(self.my_channel()),
             self.listening.get(&self.me).copied(),
         ];
-        let shares = self.watching.iter().filter(|id| voiced.contains(id));
-        let mut shares: Vec<ClientId> = shares.copied().collect();
+        let near = |s: &ClientInfo| places.contains(&Some(s.channel));
+        // D'ailleurs, un partage n'a de voix que si son auteur l'a voulu.
+        let voiced = |id| self.voiced.as_ref().is_some_and(|v| v.contains(&id));
+        let shares = self.watching.iter().filter_map(|id| self.clients.get(id));
+        let mut shares: Vec<&ClientInfo> = shares.filter(|s| near(s) || voiced(s.id)).collect();
         // Le dernier l'emporte.
-        shares.sort_by_key(|id| Some(*id) == heard);
+        shares.sort_by_key(|s| Some(s.id) == heard);
+        let through = |sharer, near| Through { sharer, near };
         shares
-            .iter()
-            .filter_map(|id| self.clients.get(id))
-            .filter(|s| !near.contains(&Some(s.channel)))
+            .into_iter()
             .flat_map(|s| {
                 let around = self.clients.values().filter(|c| c.channel == s.channel);
-                around.map(|c| (c.id, s.id))
+                around.map(move |c| (c.id, through(s.id, near(s))))
             })
             // De quelqu'un que je ne vois pas, je n'entends que son partage.
             .chain(
                 self.unseen_shares()
                     .filter(|s| self.watching.contains(&s.sharer))
-                    .map(|s| (s.sharer, s.sharer)),
+                    .map(|s| (s.sharer, through(s.sharer, false))),
             )
             .collect()
     }
@@ -811,12 +814,14 @@ enum Dialog {
     },
 }
 
-/// Ce que montre la fenêtre : accueil et amis, serveur rejoint, ou hébergement.
+/// Ce que montre la fenêtre : accueil et amis, serveur rejoint, hébergement,
+/// ou historique des notifications.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Home,
     Server,
     Host,
+    Notes,
 }
 
 struct Toast {
@@ -1000,6 +1005,7 @@ impl App {
         });
         let settings = Settings::load();
         saver::choose(settings.saver, settings.saver_game);
+        memory::limit();
         let waker = ctx.clone();
         saver::watch(move || waker.request_repaint());
         i18n::set(&settings.language);
@@ -1039,6 +1045,8 @@ impl App {
         let my_identity = net::load_or_create_identity(&net::config_dir())
             .map(|(cert, _)| zogmate_proto::identity_of(&cert))
             .unwrap_or_default();
+        zogmate_client::camera::effects::set_places(lobby::behind::open);
+        zogmate_client::camera::set_look(&settings.camera_look);
         let overlay = overlay::Overlay::new(controls.clone(), &settings.overlay, &settings.obs);
         let keys = keys::Keys::start(
             controls.clone(),
@@ -1712,6 +1720,7 @@ impl App {
                 afk: (0, None),
                 idle_kick: None,
                 poke_limit: None,
+                alias: None,
                 asleep: HashSet::new(),
                 profiles: HashMap::new(),
                 looks: None,
@@ -2029,6 +2038,7 @@ impl App {
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
+            ServerMsg::Alias(alias) => v.alias = Some(alias),
             ServerMsg::PokeLimit(limit) => v.poke_limit = Some(limit),
             ServerMsg::ChannelGuards(list) => v.guards = Some(list.into_iter().collect()),
             ServerMsg::EntryPowers(list) => v.entry_powers = list.into_iter().collect(),
@@ -3092,6 +3102,10 @@ impl eframe::App for App {
                     self.ui_friends(ctx);
                     self.ui_host(ctx);
                 }
+                Page::Notes => {
+                    self.ui_friends(ctx);
+                    self.ui_notes(ctx);
+                }
             }
             // Les partages regardés restent là, quelle que soit la page.
             self.ui_stage(ctx);
@@ -3119,6 +3133,7 @@ impl eframe::App for App {
         self.ui_returns(ctx);
         self.ui_game_choice(ctx);
         self.ui_share_picker(ctx);
+        self.ui_studio(ctx);
         self.ui_clips(ctx);
         self.ui_poke_banner(ctx);
         self.ui_call_banner(ctx);
@@ -3720,9 +3735,9 @@ impl App {
     /// Adresse à donner pour rejoindre le serveur courant. Sur celui que
     /// j'héberge : son nom public (ou l'adresse Internet), pas 127.0.0.1.
     fn invite_address(&self) -> Option<String> {
-        let address = self.view.as_ref()?.address.clone();
-        let Some(run) = self.hosted_running(&address) else {
-            return Some(address);
+        let view = self.view.as_ref()?;
+        let Some(run) = self.hosted_running(&view.address) else {
+            return Some(host::renamed(&view.address, &view.name, &view.fingerprint));
         };
         welcome::run_address(&run)
     }
@@ -4237,6 +4252,15 @@ impl App {
             (icons::MIC, tr("Couper le micro"))
         };
         let mut tip = self.with_shortcut(tip, keys::Act::Mute);
+        let talking = self.controls.transmitting.load(Ordering::Relaxed);
+        if !muted {
+            tip += "\n";
+            tip += if talking {
+                tr("On t'entend")
+            } else {
+                tr("Ta voix ne part pas en ce moment")
+            };
+        }
         // L'alerte est passée : le micro le rappelle à qui le survole.
         for name in v.carriers.iter().filter_map(|id| v.clients.get(id)) {
             tip += "\n";
@@ -4249,6 +4273,11 @@ impl App {
         }
         let painted = motion::painted(ui);
         let mic = round_button(ui, icon, &tip, muted.then_some(p.red), size);
+        // Mes braises, autour du micro : la preuve que ma voix part.
+        if talking && !muted {
+            let level = lobby::level(&self.controls, v.me, true);
+            flame::ember_ring(ui.painter(), mic.rect.center(), size / 2.0, level, p.hover);
+        }
         let nudge = motion::shake(motion::since(ui.ctx(), call, motion::AMPLE), 4.0);
         painted.shift(ui, egui::vec2(nudge, 0.0));
         if mic.clicked() {
@@ -4314,8 +4343,10 @@ impl App {
                 }));
             }
             grab.dnd_set_drag_payload(DragUser(v.me));
-            let side = purse.as_ref().map_or(40.0, |s| s.width(ui).max(40.0));
-            let width = (ui.available_width() - side - 8.0).max(40.0);
+            // Mon solde, seul à droite, à mi-hauteur de ma flamme.
+            let gap = ui.spacing().item_spacing.x;
+            let side = purse.as_ref().map_or(0.0, |s| s.width(ui) + gap);
+            let width = (ui.available_width() - side).max(40.0);
             ui.allocate_ui(egui::vec2(width, 40.0), |ui| {
                 ui.vertical(|ui| {
                     ui.set_width(width);
@@ -4353,29 +4384,9 @@ impl App {
                     }
                 });
             });
-            let embers = |ui: &mut egui::Ui| {
-                // Mes braises : la preuve que ma voix part.
-                let size = egui::vec2(40.0, 18.0);
-                let (place, r) = ui.allocate_exact_size(size, egui::Sense::hover());
-                let t = ui.input(|i| i.time) as f32;
-                flame::embers(ui.painter(), place, (10, 4), t, level, p.raised);
-                r.on_hover_text(if me_talking {
-                    tr("On t'entend")
-                } else {
-                    tr("Ta voix ne part pas en ce moment")
-                });
-            };
-            let Some(purse) = &purse else {
-                embers(ui);
-                return;
-            };
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                if purse.ui(ui) {
-                    actions.push(Action::OpenSparks);
-                }
-                embers(ui);
-            });
+            if purse.is_some_and(|s| s.ui(ui)) {
+                actions.push(Action::OpenSparks);
+            }
         });
         ui.add_space(6.0);
         // Micro coupé, mais le stream l'entend : cela doit se voir sans chercher.

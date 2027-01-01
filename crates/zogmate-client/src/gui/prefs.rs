@@ -1,7 +1,7 @@
 //! Réglages personnels : une fenêtre à rubriques, tout s'applique aussitôt.
 use super::form::{self, Btn, Page, Section};
 use super::i18n::{self, tr};
-use super::settings::Voicing;
+use super::settings::{Settings, Voicing};
 use super::theme::{self, pal};
 use super::{App, alerts, calibrate, finder, icons, profile, sparks, update_ui};
 use eframe::egui::{self, Color32, RichText};
@@ -165,6 +165,29 @@ struct Changed {
     preview: Option<Sound>,
     /// Son son, même quand la voix le dit.
     sample: Option<Sound>,
+}
+
+/// La résolution et les images par seconde d'un partage d'écran, chacune à part.
+/// Rend vrai si l'une des deux a changé.
+pub(super) fn share_quality(ui: &mut egui::Ui, s: &mut Settings) -> bool {
+    let heights = [
+        (720, "720p"),
+        (1080, "1080p"),
+        (1440, "1440p"),
+        (0, tr("Native")),
+    ];
+    let hint = tr("Native : la taille d'origine");
+    let size = form::pick(ui, tr("Résolution"), hint, &mut s.share_height, &heights);
+    let rates = [
+        (5, "5"),
+        (10, "10"),
+        (15, "15"),
+        (30, "30"),
+        (45, "45"),
+        (60, "60"),
+    ];
+    let hint = tr("Plus il y en a, plus c'est fluide et plus il faut de débit");
+    size | form::pick(ui, tr("Images par seconde"), hint, &mut s.share_fps, &rates)
 }
 
 impl App {
@@ -423,39 +446,9 @@ impl App {
         }
     }
 
-    /// Trois qualités en clair, les chiffres dessous.
     fn screen_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
         let s = &mut self.settings;
-        for (icon, name, hint, height, fps) in [
-            (
-                icons::GAMEPAD,
-                tr("Fluide"),
-                tr("720p, 60 images par seconde. Pour les jeux rapides."),
-                720,
-                60,
-            ),
-            (
-                icons::SCREEN,
-                tr("Nette"),
-                tr("1080p, 30 images par seconde. Convient presque toujours."),
-                1080,
-                30,
-            ),
-            (
-                icons::FULLSCREEN,
-                tr("Native"),
-                tr("La taille de ton écran. Demande une bonne connexion."),
-                0,
-                30,
-            ),
-        ] {
-            let on = (s.share_height, s.share_fps) == (height, fps);
-            if form::choice(ui, icon, name, hint, Some(on)) && !on {
-                (s.share_height, s.share_fps) = (height, fps);
-                changed.any = true;
-            }
-            ui.add_space(4.0);
-        }
+        form::group(ui, "", |ui| changed.any |= share_quality(ui, s));
         form::group(ui, "", |ui| {
             changed.any |= form::toggle(
                 ui,
@@ -483,24 +476,6 @@ impl App {
                     tr("Il disparaît de Zogmate tant que tu partages ton écran"),
                 );
             }
-        });
-        let more = tr("Choisir la résolution et les images par seconde");
-        form::fold(ui, finder::QUALITY, more, |ui| {
-            form::group(ui, "", |ui| {
-                let heights = [(720, "720p"), (1080, "1080p"), (0, tr("Native"))];
-                changed.any |= form::pick(ui, tr("Résolution"), "", &mut s.share_height, &heights);
-                let rates = [
-                    (5, "5"),
-                    (10, "10"),
-                    (15, "15"),
-                    (30, "30"),
-                    (45, "45"),
-                    (60, "60"),
-                ];
-                let hint = tr("Plus il y en a, plus c'est fluide et plus il faut de débit");
-                changed.any |=
-                    form::pick(ui, tr("Images par seconde"), hint, &mut s.share_fps, &rates);
-            });
         });
     }
 
@@ -648,7 +623,7 @@ impl App {
         let balance = self.sparks_balance();
         let veiled = self.sparks_veiled();
         let ready = !self.sparks_busy();
-        let (mut hear, mut choose, mut buy) = (None, None, None);
+        let (mut hear, mut choose, mut buy, mut undo) = (None, None, None, None);
         // Toujours là, repliée : les réglages dessous ne bougent pas quand on choisit « Voix ».
         form::fold(
             ui,
@@ -670,7 +645,11 @@ impl App {
                             (Some(p), _) => tf!("{} Sparks", p),
                             (None, _) => String::new(),
                         };
-                        form::row(ui, v.name, &hint, 290.0, |ui| {
+                        let bought = self.undo_voice(v.id);
+                        let sure = bought.as_ref().and_then(|p| self.undo_text(p));
+                        let room = if bought.is_some() { 420.0 } else { 290.0 };
+                        let hint = sure.unwrap_or(hint);
+                        form::row(ui, v.name, &hint, room, |ui| {
                             if v.id == now.id {
                                 Btn::quiet(tr("Choisie")).small().enabled(false).show(ui);
                             } else if owned {
@@ -687,6 +666,11 @@ impl App {
                             if Btn::plain(tr("Écouter")).small().show(ui) {
                                 hear = Some(v.id);
                             }
+                            if let Some(bought) = bought
+                                && let Some(clicked) = self.undo_buttons(ui, &bought)
+                            {
+                                undo = Some((bought, clicked));
+                            }
                         });
                     }
                     self.ui_sparks_message(ui);
@@ -700,6 +684,9 @@ impl App {
         }
         if let Some(id) = buy {
             self.buy_voice(id);
+        }
+        if let Some((purchase, clicked)) = undo {
+            self.undo(&purchase, clicked);
         }
         // Même hors connexion, et sans être à moi : c'est un essai.
         if let Some(phrase) = hear
