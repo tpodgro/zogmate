@@ -6629,7 +6629,66 @@ function useStream(stream) {
   if (share.alone) return;
   shareSound(stream, track);
 }
-const camOpts = () => ({ place: S.settings.camPlace || 'bottom-right', size: S.settings.camSize || 'medium' });
+const camOpts = () => ({ place: S.settings.camPlace || 'bottom-right', size: S.settings.camSize || 'medium', x: S.settings.camX ?? 1, y: S.settings.camY ?? 1 });
+// La place et la taille de la webcam, suivies en direct par le partage en cours.
+function poseCam(prefs) {
+  for (const [key, value] of Object.entries(prefs)) setPref(key, value);
+  if (share && share.cam) share.worker.postMessage({ cam: camOpts() });
+}
+// L'image partagée en petit, et la webcam à y glisser.
+function placeCam() {
+  const videos = [];
+  const live = (stream) => { const v = playing(stream); videos.push(v); return v; };
+  modal((card, close) => {
+    card.append(el('h2', '', tr('Place de la webcam')), el('p', 'muted', tr('Glisse ta webcam où tu veux sur ton partage.')));
+    const pad = el('div', 'cam-pad'), box = el('div', 'cam-spot'), row = el('div', 'row ending'), ok = el('button', 'primary', tr("C'est bon"));
+    const screen = share && !share.alone && share.stream ? live(share.stream) : null, cam = share && share.cam ? live(share.cam) : null;
+    if (screen) pad.append(screen);
+    if (cam) box.append(cam); else setIcon(box, 'camera', 24);
+    box.tabIndex = 0; box.setAttribute('role', 'img'); box.setAttribute('aria-label', tr('Ta webcam : glisse-la, ou déplace-la avec les flèches'));
+    pad.append(box); ok.onclick = close; row.append(ok); card.append(pad, row);
+    const ratio = (v, or) => (v && v.videoWidth ? v.videoWidth / v.videoHeight : or);
+    // Mêmes tailles que `drawCam` et même marge que `compose`, dans `share.js`.
+    const lay = () => {
+      let wide = ratio(screen, 16 / 9);
+      if (S.settings.shareStretched && wide > 1) wide = Math.max(wide, 16 / 9);
+      pad.style.aspectRatio = wide; pad.style.maxWidth = `calc(56vh * ${wide})`;
+      const W = pad.clientWidth, H = pad.clientHeight, now = camOpts(), shape = ratio(cam, 16 / 9), gap = W / 60;
+      const h = Math.min(W * { small: 0.15, medium: 0.22, large: 0.32 }[now.size] / shape, H * 0.6), w = h * shape;
+      const x = now.place === 'free' ? (W - w) * now.x : now.place.endsWith('left') ? gap : W - gap - w;
+      const y = now.place === 'free' ? (H - h) * now.y : now.place.startsWith('top') ? gap : H - gap - h;
+      Object.assign(box.style, { width: `${w}px`, height: `${h}px`, left: `${x}px`, top: `${y}px` });
+      return { x, y, roomX: W - w, roomY: H - h };
+    };
+    const put = (x, y, { roomX, roomY }) => {
+      const part = (v, room) => (room > 0 ? Math.max(0, Math.min(1, v / room)) : 0);
+      poseCam({ camPlace: 'free', camX: part(x, roomX), camY: part(y, roomY) });
+      lay();
+    };
+    box.onpointerdown = (e) => {
+      if (e.button) return;
+      const from = lay();
+      box.setPointerCapture(e.pointerId);
+      box.onpointermove = (m) => put(from.x + m.clientX - e.clientX, from.y + m.clientY - e.clientY, from);
+      box.onpointerup = box.onpointercancel = () => { box.onpointermove = null; };
+    };
+    box.onkeydown = (e) => {
+      const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (!way) return;
+      e.preventDefault();
+      const from = lay();
+      put(from.x + way[0] * 8, from.y + way[1] * 8, from);
+    };
+    for (const v of videos) v.onresize = lay;
+    const watcher = new ResizeObserver(() => {
+      if (pad.isConnected && pad.clientWidth) { lay(); return; }
+      // Fermée, de quelque façon que ce soit.
+      watcher.disconnect();
+      for (const v of videos) v.srcObject = null;
+    });
+    setTimeout(() => { lay(); watcher.observe(pad); });
+  });
+}
 // Joint la webcam à l'écran partagé, ou l'enlève.
 async function shareCamera(on) {
   if (!on) {
@@ -6767,12 +6826,12 @@ function shareMenu(ev) {
     }
     if (share) m.item(tr('Arrêter le partage'), () => stopShare(), { icon: 'screenStop', cls: 'danger' });
     if (canCamera() && canScreen() && !(share && share.alone)) {
-      const pose = (key, value) => { setPref(key, value); if (share && share.cam) share.worker.postMessage({ cam: camOpts() }); };
       const now = camOpts();
       m.sub(tr('Place de la webcam'), (n) => {
-        for (const [v, name] of [['bottom-right', tr('Superposée, en bas à droite')], ['bottom-left', tr('Superposée, en bas à gauche')], ['top-right', tr('Superposée, en haut à droite')], ['top-left', tr('Superposée, en haut à gauche')], ['apart', tr("Séparée : chacun la place où il veut")]]) n.item(name, () => pose('camPlace', v), { checked: now.place === v });
+        n.item(tr('Où je veux, en la glissant…'), () => placeCam(), { checked: now.place === 'free' });
+        for (const [v, name] of [['bottom-right', tr('Superposée, en bas à droite')], ['bottom-left', tr('Superposée, en bas à gauche')], ['top-right', tr('Superposée, en haut à droite')], ['top-left', tr('Superposée, en haut à gauche')], ['apart', tr("Séparée : chacun la place où il veut")]]) n.item(name, () => poseCam({ camPlace: v }), { checked: now.place === v });
         n.sep();
-        for (const [v, name] of [['small', tr('Petite')], ['medium', tr('Moyenne')], ['large', tr('Grande')]]) n.item(name, () => pose('camSize', v), { checked: now.size === v });
+        for (const [v, name] of [['small', tr('Petite')], ['medium', tr('Moyenne')], ['large', tr('Grande')]]) n.item(name, () => poseCam({ camSize: v }), { checked: now.size === v });
       }, { icon: 'camera' });
     }
     if (S.reaches) {

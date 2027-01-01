@@ -206,6 +206,8 @@ pub struct Settings {
     pub camera_id: Option<u64>,
     pub camera_place: zogmate_client::screen::CameraPlace,
     pub camera_size: zogmate_client::screen::CameraSize,
+    /// Ses couleurs, son cadrage et son arrière-plan.
+    pub camera_look: zogmate_client::camera::effects::Look,
     /// Ceux qui regardent mon partage d'un autre canal entendent le mien. Le nom
     /// a changé en 0.24, où c'est devenu le choix de départ : l'ancien réglage,
     /// enregistré même par qui n'y avait jamais touché, ne dit rien.
@@ -506,6 +508,7 @@ impl Default for Settings {
             camera_id: None,
             camera_place: Default::default(),
             camera_size: Default::default(),
+            camera_look: Default::default(),
             share_voices: true,
             share_to_channel: false,
             developer: false,
@@ -1400,6 +1403,29 @@ mod tests {
         let live = "mic_gain = 6.0\nvad_db = -52\nmic_checked = true\nmic_method = 3";
         assert_eq!(load(live), (false, 6.0, -52, true));
         assert!(!Settings::default().recheck_mic());
+    }
+
+    #[test]
+    fn the_webcam_stays_where_it_was_dropped() {
+        use zogmate_client::screen::CameraPlace::*;
+        for place in [Free(1234, 10_000), TopLeft] {
+            let look = zogmate_client::camera::effects::Look {
+                zoom: 150,
+                behind: zogmate_client::camera::effects::Behind::Scene,
+                place: 11,
+                moving: false,
+                ..Default::default()
+            };
+            let set = Settings {
+                camera_place: place,
+                camera_look: look.clone(),
+                ..Default::default()
+            };
+            let text = toml::to_string_pretty(&set).unwrap();
+            let back = Settings::parse(&text).unwrap();
+            assert_eq!(back.camera_place, place);
+            assert_eq!(back.camera_look, look);
+        }
     }
 
     #[test]
