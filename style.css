@@ -425,5 +425,6 @@ footer .wrap { width: min(1560px, 100% - 48px); }
 .tete .btn:hover { background: #2d2e34; }
 .tete .btn.neutre { background: #fff; color: #141518; font-weight: 700; }
 .tete .btn.neutre:hover { background: #ffe5de; }
+.sub + .terminal { margin: 28px 0; }
 .liste { display: grid; gap: 16px; margin-top: 28px; padding-left: 1.3em; font-size: 19px; line-height: 1.5; }
 .liste li::marker { color: var(--orange-texte); font-weight: 700; }
