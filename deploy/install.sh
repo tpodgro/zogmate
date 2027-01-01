@@ -78,6 +78,8 @@ UNIT
 systemctl daemon-reload
 systemctl enable zogmate >/dev/null 2>&1
 systemctl restart zogmate
+# Les serveurs offerts (offrir.sh) tournent avec le même programme.
+systemctl try-restart 'zogmate-offert@*' 2>/dev/null || true
 
 # Pare-feu : ouvre le port UDP si ufw ou firewalld est actif.
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
