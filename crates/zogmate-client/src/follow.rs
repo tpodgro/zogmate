@@ -21,7 +21,8 @@ const CONNECT: Duration = Duration::from_secs(20);
 /// Le registre donne un signe de vie toutes les vingt-cinq secondes.
 const SILENCE: Duration = Duration::from_secs(70);
 const RETRY: Duration = Duration::from_secs(4);
-const RETRY_MAX: Duration = Duration::from_secs(300);
+/// Pas plus : pendant ce temps, un don reçu ne se voit pas.
+const RETRY_MAX: Duration = Duration::from_secs(60);
 
 /// La connexion se ferme quand il disparaît.
 pub struct Follow {
