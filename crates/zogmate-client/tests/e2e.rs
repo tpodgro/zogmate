@@ -784,6 +784,97 @@ fn detects_server_impersonation() {
     });
 }
 
+/// Petit DNS d'essai : `_zogmate._udp.club.test` mène à 127.0.0.1, sur `port`,
+/// qui peut changer.
+/// Tout autre nom n'existe pas.
+fn fake_dns(port: Arc<std::sync::atomic::AtomicU16>) -> std::net::SocketAddr {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let at = socket.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 1500];
+        while let Ok((n, from)) = socket.recv_from(&mut buf) {
+            // La question suit l'en-tête de 12 octets : un nom, puis 4 octets.
+            let name = buf[12..n].iter().position(|b| *b == 0).unwrap() + 1;
+            let question = &buf[12..12 + name + 4];
+            let wanted = b"\x08_zogmate\x04_udp\x04club\x04test\0\0\x21\0\x01";
+            let known = question.eq_ignore_ascii_case(wanted);
+            let mut out = buf[..2].to_vec();
+            out.extend([0x81, if known { 0x80 } else { 0x83 }]);
+            out.extend([0, 1, 0, u8::from(known), 0, 0, 0, 0]);
+            out.extend(question);
+            if known {
+                // Même nom, SRV, une minute, 17 octets : priorité, poids, port, cible.
+                out.extend([0xc0, 12, 0, 33, 0, 1, 0, 0, 0, 60, 0, 17, 0, 0, 0, 0]);
+                out.extend(port.load(Ordering::Relaxed).to_be_bytes());
+                out.extend(b"\x03127\x010\x010\x011\0");
+            }
+            let _ = socket.send_to(&out, from);
+        }
+    });
+    at
+}
+
+/// Le nom de domaine seul mène au serveur, sur un port qui n'est pas l'habituel.
+#[test]
+fn connects_with_a_domain_alias() {
+    let mut srv = server("alias", |_| {});
+    let real: std::net::SocketAddr = srv.addr.parse().unwrap();
+    let port = Arc::new(std::sync::atomic::AtomicU16::new(real.port()));
+    unsafe { std::env::set_var("ZOGMATE_DNS", fake_dns(port.clone()).to_string()) };
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        use zogmate_client::net::resolve;
+        use zogmate_server::alias;
+        let (key, addr) = resolve(" Club.test ").await.unwrap();
+        // L'identité est retenue sous le nom tapé.
+        assert_eq!((key.as_str(), addr), ("Club.test:9987", real));
+        // Un port tapé l'emporte, et un domaine sans alias reste ce qu'il est.
+        assert!(resolve("club.test:9987").await.is_err());
+        assert_eq!(alias::find("autre.test").await, None);
+    });
+
+    srv.addr = "club.test".into();
+    let alice = join(&srv, "Alice");
+    assert!(!alice.identity.is_empty());
+
+    // La version web passe par le même alias.
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let at = listener.local_addr().unwrap();
+    rt.spawn(zogmate_server::gateway::serve(
+        listener,
+        zogmate_server::gateway::Options {
+            allow_private: true,
+            ..Default::default()
+        },
+    ));
+    use std::io::{Read, Write};
+    let mut tcp = std::net::TcpStream::connect(at).unwrap();
+    tcp.write_all(b"GET /app/gw/club.test/check HTTP/1.1\r\nHost: essai\r\n\r\n")
+        .unwrap();
+    let mut answer = String::new();
+    tcp.read_to_string(&mut answer).unwrap();
+    assert!(answer.contains("\"ok\":true"), "{answer}");
+
+    // L'alias mène maintenant à un autre serveur : qui connaissait le premier
+    // est prévenu, et n'entre pas.
+    let other = server("alias-autre", |_| {});
+    let moved: std::net::SocketAddr = other.addr.parse().unwrap();
+    port.store(moved.port(), Ordering::Relaxed);
+    let s = connect_as(&srv, "Alice", None, TransmitMode::Vad);
+    let reason = wait(&s, "refus", |ev| match ev {
+        Event::Disconnected { reason, .. } => Some(reason),
+        Event::Server(_) => panic!("entré sur un autre serveur sans être prévenu"),
+        _ => None,
+    });
+    assert!(
+        reason.contains(zogmate_client::net::IDENTITY_CHANGED),
+        "{reason}"
+    );
+}
+
 #[test]
 fn friend_requests_are_relayed() {
     let srv = server("friends", |_| {});

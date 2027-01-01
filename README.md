@@ -573,6 +573,26 @@ Ce que cela protège, et ce que cela ne protège pas :
 Sur un serveur en ligne de commande, le nom s'affiche au démarrage ; `announce
 = false` dans la configuration désactive l'annonce.
 
+### Alias : un nom de domaine, sans port
+
+Si tu as un nom de domaine, tes amis peuvent entrer avec lui seul : `exemple.fr` au
+lieu de `vocal.exemple.fr:9988`. Ajoute un enregistrement **SRV** là où tu gères ton
+domaine (OVH, Cloudflare, Gandi…) :
+
+| Champ | Valeur |
+|---|---|
+| Type | `SRV` |
+| Nom (sous-domaine) | `_zogmate._udp` |
+| Priorité, poids | `0`, `0` |
+| Port | `9988` (celui de ton serveur) |
+| Cible | `vocal.exemple.fr.` (le nom qui mène à ta machine) |
+
+Ton site web sur `exemple.fr` n'est pas touché, et l'ancienne adresse marche toujours.
+La version web comprend aussi l'alias. Les amis restés sur une version plus ancienne de
+l'application gardent l'adresse complète. Si l'alias mène un jour à un autre serveur,
+l'application le signale à ceux qui connaissaient le premier, et ne les fait pas entrer
+sans leur accord. La version web, elle, ne le vérifie pas.
+
 ### Appels directs
 
 Chaque application tient un petit salon privé qui n'accepte que tes amis.

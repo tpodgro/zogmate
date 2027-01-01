@@ -1,5 +1,6 @@
 //! Serveur vocal Zogmate (bibliothèque : utilisée par l'exécutable et les tests).
 
+pub mod alias;
 pub mod api;
 pub mod backup;
 mod bots;

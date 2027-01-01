@@ -208,15 +208,27 @@ pub fn forget_server(dir: &Path, server: &str) {
     }
 }
 
-/// Résout `hôte[:port]`.
+/// Résout `hôte[:port]`. Un nom de domaine sans port peut être l'alias d'un
+/// serveur installé ailleurs. L'identité reste retenue sous le nom tapé : un
+/// alias détourné vers une autre machine se voit.
 pub async fn resolve(server: &str) -> Result<(String, SocketAddr)> {
-    let with_port = server_key(server);
-    let addr = tokio::net::lookup_host(&with_port)
+    let key = server_key(server);
+    let typed = server.trim();
+    let alias = if typed.contains(':') {
+        None
+    } else {
+        zogmate_server::alias::find(typed).await
+    };
+    let target = match alias {
+        Some((host, port)) => format!("{host}:{port}"),
+        None => key.clone(),
+    };
+    let addr = tokio::net::lookup_host(&target)
         .await
-        .with_context(|| format!("résolution de {with_port}"))?
+        .with_context(|| format!("résolution de {target}"))?
         .next()
-        .ok_or_else(|| anyhow!("aucune adresse pour {with_port}"))?;
-    Ok((with_port, addr))
+        .ok_or_else(|| anyhow!("aucune adresse pour {target}"))?;
+    Ok((key, addr))
 }
 
 /// Écrit un fichier que seul ce compte de l'ordinateur peut lire. Sous Windows, le

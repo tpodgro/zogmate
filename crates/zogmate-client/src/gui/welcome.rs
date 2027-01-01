@@ -1119,6 +1119,7 @@ mod tests {
             "82.64.1.2",
             "82.64.1.2:9988",
             "zm.zogma.club:9988",
+            "zogma.club",
             "vocal.exemple.fr",
         ] {
             for (name, password) in [("Les Copains", true), ("zogma.club", false)] {
