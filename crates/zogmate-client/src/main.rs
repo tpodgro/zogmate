@@ -3720,9 +3720,9 @@ impl App {
     /// Adresse à donner pour rejoindre le serveur courant. Sur celui que
     /// j'héberge : son nom public (ou l'adresse Internet), pas 127.0.0.1.
     fn invite_address(&self) -> Option<String> {
-        let address = self.view.as_ref()?.address.clone();
-        let Some(run) = self.hosted_running(&address) else {
-            return Some(address);
+        let view = self.view.as_ref()?;
+        let Some(run) = self.hosted_running(&view.address) else {
+            return Some(host::renamed(&view.address, &view.name, &view.fingerprint));
         };
         welcome::run_address(&run)
     }

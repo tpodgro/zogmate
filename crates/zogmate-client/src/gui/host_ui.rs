@@ -745,7 +745,7 @@ fn other_ways(
         format!(":{}", run.port)
     };
     form::group(ui, "", |ui| {
-        if let Some((name, status)) = &run.name {
+        if let (Some(name), Some(status)) = (run.share_name(), &run.published) {
             let hint = match status.lock().map(|s| s.clone()).unwrap_or_default() {
                 Published::Ok => tr("Il suit le serveur même si ton adresse change").to_string(),
                 Published::Pending => tr("Publication dans l'annuaire en cours…").to_string(),
@@ -754,7 +754,7 @@ fn other_ways(
                     super::i18n::te(&e)
                 ),
             };
-            if way(ui, tr("Nom du serveur"), name, &hint) {
+            if way(ui, tr("Nom du serveur"), &name, &hint) {
                 copied = Some(tr("Nom du serveur copié."));
             }
         }

@@ -266,7 +266,7 @@ pub(super) fn invitation_text(server: &str, address: &str, password: bool) -> St
 /// Ce qu'il faut donner pour rejoindre un serveur hébergé ici : son nom
 /// public, ou à défaut son adresse Internet.
 pub(super) fn run_address(run: &HostRun) -> Option<String> {
-    run.name.as_ref().map(|(n, _)| n.clone()).or_else(|| {
+    run.share_name().or_else(|| {
         let reach = run.reach.lock().ok()?.clone()?;
         reach.share_ip.map(|ip| {
             if run.port == zogmate_proto::DEFAULT_PORT {
