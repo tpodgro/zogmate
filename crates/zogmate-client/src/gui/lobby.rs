@@ -27,6 +27,8 @@ use zogmate_client::audio;
 use zogmate_proto::{ChannelId, ClientId, PLACES};
 use zogmate_server::scenes;
 
+pub mod behind;
+
 /// Noms des lieux, dans l'ordre du protocole (le premier porte le numéro 1).
 pub const NAMES: [(&str, &str); PLACES as usize] = [
     ("salon", "Salon"),
@@ -681,7 +683,7 @@ pub const SCENE_TAB: u8 = 3;
 #[derive(Default)]
 pub struct Lobby {
     /// Images des lieux, dans les réglages de la scène.
-    minis: Option<Vec<Option<egui::TextureHandle>>>,
+    pub(super) minis: Option<Vec<Option<egui::TextureHandle>>>,
     /// Le lieu qu'on y choisit est pour tout le canal.
     for_all: bool,
     /// Taille montrée de l'écran, qui rejoint en douceur celle qu'il doit avoir.
@@ -1100,8 +1102,20 @@ fn small_lights(view: &View, hour: f32, t: f32) -> Mesh {
     mesh
 }
 
+/// Une petite image de chaque lieu, pour le choisir.
+pub(super) fn minis(ctx: &egui::Context) -> Vec<Option<egui::TextureHandle>> {
+    let open = |name: &&str| {
+        let bytes = scenes::image(&format!("{name}-mini.webp"))?;
+        let image = image::load_from_memory(bytes).ok()?.to_rgba8();
+        let size = [image.width() as usize, image.height() as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, &image);
+        Some(ctx.load_texture(*name, image, egui::TextureOptions::LINEAR))
+    };
+    scenes::NAMES.iter().map(open).collect()
+}
+
 /// Un lieu à choisir : son image, et son nom posé dessus. Vrai au clic.
-fn place_card(
+pub(super) fn place_card(
     ui: &mut egui::Ui,
     name: &str,
     picture: Option<&egui::TextureHandle>,
@@ -2490,16 +2504,7 @@ impl App {
                 ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
                 let width = ((ui.available_width() - 8.0) / 2.0).floor();
                 let ctx = ui.ctx().clone();
-                let minis = (self.lobby.minis).get_or_insert_with(|| {
-                    let open = |name: &&str| {
-                        let bytes = scenes::image(&format!("{name}-mini.webp"))?;
-                        let image = image::load_from_memory(bytes).ok()?.to_rgba8();
-                        let size = [image.width() as usize, image.height() as usize];
-                        let image = egui::ColorImage::from_rgba_unmultiplied(size, &image);
-                        Some(ctx.load_texture(*name, image, egui::TextureOptions::LINEAR))
-                    };
-                    scenes::NAMES.iter().map(open).collect()
-                });
+                let minis = self.lobby.minis.get_or_insert_with(|| minis(&ctx));
                 let places = egui::Grid::new("lieux").spacing([8.0, 8.0]);
                 let pick = |ui: &mut egui::Ui| {
                     for (i, (_, name)) in NAMES.iter().enumerate() {

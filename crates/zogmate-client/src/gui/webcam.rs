@@ -4,12 +4,12 @@
 use super::form::{self, Btn};
 use super::i18n::{te, tr};
 use super::theme::pal;
-use super::{App, icons};
+use super::{App, icons, lobby};
 use eframe::egui::{self, Color32};
 use std::sync::Arc;
 use std::time::Duration;
 use zogmate_client::access::What;
-use zogmate_client::camera::effects::{self, Behind, Filter, Look, Shape};
+use zogmate_client::camera::effects::{Behind, Filter, Look, Moment, Shape};
 use zogmate_client::camera::{self, Feed};
 
 /// Largeur de l'image montrée : inutile d'en envoyer plus à la carte graphique.
@@ -19,8 +19,6 @@ pub struct Studio {
     feed: Result<Arc<Feed>, String>,
     seen: u64,
     texture: Option<egui::TextureHandle>,
-    /// L'image choisie n'a pas pu être lue.
-    unread: bool,
 }
 
 impl App {
@@ -29,7 +27,6 @@ impl App {
             feed: camera::open(id).map_err(|e| format!("{e:#}")),
             seen: 0,
             texture: None,
-            unread: false,
         });
     }
 
@@ -53,14 +50,23 @@ impl App {
         let before = self.settings.camera_look.clone();
         let mut look = before.clone();
         let mut done = false;
+        let minis = self.lobby.minis.get_or_insert_with(|| lobby::minis(ctx));
         let title = tr("L'image de ta webcam");
         let open = form::dialog(ctx, "studio-webcam", 660.0, title, "", |ui| {
             studio.picture(ui, &mut look);
-            form::group(ui, "", |ui| {
-                studio.behind(ui, &mut look);
-                framing(ui, &mut look);
-                colors(ui, &mut look);
-            });
+            // L'image reste en vue quand les réglages défilent.
+            let room = (ctx.screen_rect().height() - 190.0 - 80.0 - studio.tall(ctx)).max(150.0);
+            egui::ScrollArea::vertical()
+                .max_height(room)
+                .min_scrolled_height(room)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    form::group(ui, "", |ui| {
+                        behind(ui, &mut look, minis);
+                        framing(ui, &mut look);
+                        colors(ui, &mut look);
+                    });
+                });
             form::ending(ui, |ui| {
                 done = Btn::main(tr("C'est bon")).show(ui);
                 let changed = look != Look::default();
@@ -68,11 +74,7 @@ impl App {
                     .enabled(changed)
                     .show(ui)
                 {
-                    // L'image choisie reste sous la main.
-                    look = Look {
-                        picture: look.picture.take(),
-                        ..Default::default()
-                    };
+                    look = Look::default();
                 }
             });
         });
@@ -124,10 +126,15 @@ impl Studio {
         }
     }
 
+    /// Hauteur de l'image montrée : moins dans une petite fenêtre.
+    fn tall(&self, ctx: &egui::Context) -> f32 {
+        (ctx.screen_rect().height() * 0.3).clamp(150.0, 270.0)
+    }
+
     /// Ce que verront les autres. Recadrée, l'image se glisse.
     fn picture(&self, ui: &mut egui::Ui, look: &mut Look) {
         let p = pal();
-        let most = egui::vec2(ui.available_width(), 270.0);
+        let most = egui::vec2(ui.available_width(), self.tall(ui.ctx()));
         let (row, _) = ui.allocate_exact_size(most, egui::Sense::hover());
         ui.painter()
             .rect_filled(row, 14.0, Color32::from_rgb(9, 9, 12));
@@ -198,57 +205,51 @@ impl Studio {
             look.at.1 = slide(look.at.1, d.y, size.y, vh, h);
         }
     }
+}
 
-    fn behind(&mut self, ui: &mut egui::Ui, look: &mut Look) {
-        let ways = [
-            (Behind::Real, tr("Le mien")),
-            (Behind::Blurred, tr("Flouté")),
-            (Behind::Hidden, tr("Très flouté")),
-            (Behind::Picture, tr("Une image")),
-        ];
-        let hint = match look.behind {
-            Behind::Real => "",
-            _ => tr("Demande un peu de processeur tant que la webcam filme"),
-        };
-        let was = look.behind;
-        form::pick(ui, tr("Arrière-plan"), hint, &mut look.behind, &ways);
-        if look.behind != Behind::Picture {
-            self.unread = false;
-            return;
-        }
-        let name = look.picture.as_deref().map(std::path::Path::new);
-        let name = name
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy());
-        let hint = match name {
-            _ if self.unread => tr("Cette image n'a pas pu être lue. Essaie une autre.").into(),
-            Some(n) => n.into_owned(),
-            None => tr("Choisis une image").to_string(),
-        };
-        let mut ask = look.picture.is_none() && was != Behind::Picture;
-        form::row(ui, tr("Quelle image"), &hint, 130.0, |ui| {
-            ask |= Btn::plain(tr("Choisir…"))
-                .icon(icons::IMAGE)
-                .small()
-                .show(ui);
-        });
-        if ask {
-            let chosen = rfd::FileDialog::new()
-                .set_title(tr("Choisis une image"))
-                .add_filter(tr("Images"), &["png", "jpg", "jpeg", "webp", "bmp"])
-                .pick_file();
-            if let Some(path) = chosen {
-                let path = path.to_string_lossy().into_owned();
-                self.unread = effects::load(&path, 16, 16).is_err();
-                if !self.unread {
-                    look.picture = Some(path);
+fn behind(ui: &mut egui::Ui, look: &mut Look, minis: &[Option<egui::TextureHandle>]) {
+    let ways = [
+        (Behind::Real, tr("Le mien")),
+        (Behind::Blurred, tr("Flouté")),
+        (Behind::Hidden, tr("Très flouté")),
+        (Behind::Scene, tr("Une scène")),
+    ];
+    let hint = match look.behind {
+        Behind::Real => "",
+        _ => tr("Demande un peu de processeur tant que la webcam filme"),
+    };
+    form::pick(ui, tr("Arrière-plan"), hint, &mut look.behind, &ways);
+    if look.behind != Behind::Scene {
+        return;
+    }
+    const WIDE: usize = 5;
+    ui.add_space(4.0);
+    let width = ((ui.available_width() - 8.0 * (WIDE - 1) as f32) / WIDE as f32).floor();
+    egui::Grid::new("scenes-webcam")
+        .spacing([8.0, 8.0])
+        .show(ui, |ui| {
+            for (i, (_, name)) in lobby::NAMES.iter().enumerate() {
+                let n = i as u8 + 1;
+                let picture = minis.get(i).and_then(Option::as_ref);
+                if lobby::place_card(ui, tr(name), picture, width, look.place == n) {
+                    look.place = n;
+                }
+                if i % WIDE == WIDE - 1 {
+                    ui.end_row();
                 }
             }
-            if look.picture.is_none() {
-                look.behind = was;
-            }
-        }
-    }
+        });
+    ui.add_space(4.0);
+    let moments = [
+        (Moment::Now, tr("L'heure qu'il est")),
+        (Moment::Morning, tr("Matin")),
+        (Moment::Day, tr("Jour")),
+        (Moment::Sunset, tr("Coucher")),
+        (Moment::Night, tr("Nuit")),
+    ];
+    form::pick(ui, tr("Lumière"), "", &mut look.moment, &moments);
+    let hint = tr("Neige, poissons, lumières. Éteint, la scène demande moins au processeur");
+    form::toggle(ui, &mut look.moving, tr("Animer la scène"), hint);
 }
 
 fn framing(ui: &mut egui::Ui, look: &mut Look) {

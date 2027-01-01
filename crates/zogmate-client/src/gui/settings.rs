@@ -1390,7 +1390,9 @@ mod tests {
         for place in [Free(1234, 10_000), TopLeft] {
             let look = zogmate_client::camera::effects::Look {
                 zoom: 150,
-                picture: Some("C:\\fond.png".into()),
+                behind: zogmate_client::camera::effects::Behind::Scene,
+                place: 11,
+                moving: false,
                 ..Default::default()
             };
             let set = Settings {

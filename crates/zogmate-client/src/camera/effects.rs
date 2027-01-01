@@ -7,6 +7,8 @@ use crate::screen::Frame;
 use anyhow::{Result, ensure};
 use fast_image_resize as fir;
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
+use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -48,7 +50,65 @@ pub enum Behind {
     Blurred,
     /// On n'y reconnaît plus rien.
     Hidden,
-    Picture,
+    /// Un lieu de Zogmate.
+    Scene,
+}
+
+/// La lumière du lieu mis derrière moi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Moment {
+    /// Celle de l'heure qu'il est.
+    #[default]
+    Now,
+    Morning,
+    Day,
+    Sunset,
+    Night,
+}
+
+impl Moment {
+    /// Le numéro de ses images, de 0 (le matin) à 3 (la nuit).
+    fn hour(self) -> usize {
+        use chrono::Timelike;
+        match self {
+            Self::Morning => 0,
+            Self::Day => 1,
+            Self::Sunset => 2,
+            Self::Night => 3,
+            Self::Now => match chrono::Local::now().hour() {
+                6..9 => 0,
+                9..18 => 1,
+                18..21 => 2,
+                _ => 3,
+            },
+        }
+    }
+}
+
+/// Un lieu à préparer : son numéro, à partir de 1, et celui de son heure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    pub place: u8,
+    pub hour: usize,
+}
+
+/// Un lieu prêt à se mettre derrière quelqu'un.
+pub trait Scenery: Send {
+    /// Dessine ce qu'on y voit après `t` secondes.
+    fn paint(&mut self, t: f32);
+    /// Le dernier dessin, en BGRA.
+    fn picture(&self) -> &[u8];
+    /// Il ne bougera plus : ne garde que son dernier dessin.
+    fn freeze(&mut self);
+}
+
+type Open = fn(Place, usize, usize) -> Option<Box<dyn Scenery>>;
+static PLACES: OnceLock<Open> = OnceLock::new();
+
+/// Qui dessine les lieux : l'application, qui les montre déjà dans ses canaux.
+pub fn set_places(open: Open) {
+    let _ = PLACES.set(open);
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,8 +125,10 @@ pub struct Look {
     /// place qui reste à gauche et en haut.
     pub at: (u32, u32),
     pub behind: Behind,
-    /// L'image mise derrière moi, avec [`Behind::Picture`].
-    pub picture: Option<String>,
+    /// Le lieu mis derrière moi, avec [`Behind::Scene`], sa lumière, et s'il bouge.
+    pub place: u8,
+    pub moment: Moment,
+    pub moving: bool,
 }
 
 impl Default for Look {
@@ -79,7 +141,9 @@ impl Default for Look {
             zoom: 100,
             at: (5000, 5000),
             behind: Behind::Real,
-            picture: None,
+            place: 1,
+            moment: Moment::Now,
+            moving: true,
         }
     }
 }
@@ -170,11 +234,13 @@ struct Person {
     skip: bool,
 }
 
-/// L'image de fond, à la taille où elle sert. `None` : illisible.
+/// Le lieu de derrière, à la taille où il sert. `None` : il n'a pas pu être dessiné.
 struct Backdrop {
-    path: String,
+    place: Place,
     size: (usize, usize),
-    bgra: Option<Vec<u8>>,
+    moving: bool,
+    scenery: Option<Box<dyn Scenery>>,
+    born: Instant,
 }
 
 #[derive(Default)]
@@ -202,7 +268,7 @@ impl Effects {
         } else {
             mask = Some(self.mask(&frame, area)?);
         }
-        if look.behind != Behind::Picture {
+        if look.behind != Behind::Scene {
             self.backdrop = None;
         }
         let mut out = match (cw, ch) == (w, h) {
@@ -216,13 +282,13 @@ impl Effects {
             }
         };
         if let Some(mask) = mask {
-            let picture = match look.behind {
-                Behind::Picture => self.picture(look.picture.as_deref(), cw, ch),
+            let scene = match look.behind {
+                Behind::Scene => self.scene(look, cw, ch),
                 _ => None,
             };
-            // Sans image lisible, la pièce reste cachée.
+            // Sans lieu, la pièce reste cachée.
             let blurred;
-            let behind = match picture {
+            let behind = match scene {
                 Some(p) => p,
                 None => {
                     let reach = if look.behind == Behind::Blurred { 1 } else { 4 };
@@ -287,50 +353,40 @@ impl Effects {
         resize(&person.sharp, from, Some(part), (w, h), fir::PixelType::U8)
     }
 
-    /// L'image choisie, qui couvre tout sans se déformer.
-    fn picture(&mut self, path: Option<&str>, w: usize, h: usize) -> Option<&Vec<u8>> {
-        let path = path?;
-        let same = |b: &Backdrop| b.path == path && b.size == (w, h);
-        if !self.backdrop.as_ref().is_some_and(same) {
-            let bgra = load(path, w, h)
-                .inspect_err(|e| tracing::warn!("arrière-plan de la webcam : {e:#}"))
-                .ok();
+    /// Le lieu choisi, qui bouge une image sur deux : jamais en même temps que le
+    /// détourage, pour que chaque image coûte à peu près autant.
+    fn scene(&mut self, look: &Look, w: usize, h: usize) -> Option<&[u8]> {
+        let place = Place {
+            place: look.place,
+            hour: look.moment.hour(),
+        };
+        let same = |b: &&mut Backdrop| (b.place, b.size, b.moving) == (place, (w, h), look.moving);
+        if let Some(b) = self.backdrop.as_mut().filter(same) {
+            let busy = self.person.as_ref().is_some_and(|p| p.skip);
+            if let Some(s) = b.scenery.as_mut().filter(|_| b.moving && !busy) {
+                s.paint(b.born.elapsed().as_secs_f32());
+            }
+        } else {
+            // L'ancien rend sa mémoire avant que le nouveau prenne la sienne.
+            self.backdrop = None;
+            let mut scenery = PLACES.get().and_then(|open| open(place, w, h));
+            if let Some(s) = &mut scenery {
+                s.paint(0.0);
+                if !look.moving {
+                    s.freeze();
+                }
+            }
             self.backdrop = Some(Backdrop {
-                path: path.into(),
+                place,
                 size: (w, h),
-                bgra,
+                moving: look.moving,
+                scenery,
+                born: Instant::now(),
             });
         }
-        self.backdrop.as_ref()?.bgra.as_ref()
+        let picture = self.backdrop.as_ref()?.scenery.as_ref()?.picture();
+        (picture.len() == w * h * 4).then_some(picture)
     }
-}
-
-/// Lit une image de fond, en BGRA.
-pub fn load(path: &str, w: usize, h: usize) -> Result<Vec<u8>> {
-    let mut reader = image::ImageReader::open(path)?.with_guessed_format()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(12_000);
-    limits.max_image_height = Some(12_000);
-    limits.max_alloc = Some(400 << 20);
-    reader.limits(limits);
-    let mut image = reader.decode()?.to_rgba8();
-    for px in image.as_chunks_mut::<4>().0 {
-        // Ce qui est transparent devient noir, jamais la pièce.
-        let a = px[3] as u32;
-        let dim = |v: u8| (v as u32 * a / 255) as u8;
-        *px = [dim(px[2]), dim(px[1]), dim(px[0]), 255];
-    }
-    let (iw, ih) = (image.width() as f64, image.height() as f64);
-    let scale = (iw / w as f64).min(ih / h as f64);
-    let (pw, ph) = (w as f64 * scale, h as f64 * scale);
-    let part = [(iw - pw) / 2.0, (ih - ph) / 2.0, pw, ph];
-    resize(
-        image.as_raw(),
-        (image.width(), image.height()),
-        Some(part),
-        (w, h),
-        U8X4,
-    )
 }
 
 const U8X4: fir::PixelType = fir::PixelType::U8x4;
@@ -505,28 +561,55 @@ mod tests {
         assert!(fx.person.is_none());
     }
 
+    /// Un lieu tout vert ; le numéro 2 n'existe pas.
+    struct Green(Vec<u8>, u32);
+
+    impl Scenery for Green {
+        fn paint(&mut self, _: f32) {
+            self.1 += 1;
+            let drawn = self.1.min(255) as u8;
+            self.0.as_chunks_mut::<4>().0.fill([drawn, 255, 0, 255]);
+        }
+        fn picture(&self) -> &[u8] {
+            &self.0
+        }
+        fn freeze(&mut self) {}
+    }
+
     #[test]
-    fn a_picture_replaces_the_room_and_not_the_person() {
-        let path = std::env::temp_dir().join(format!("zog-fond-{}.png", std::process::id()));
-        image::RgbImage::from_pixel(300, 500, image::Rgb([0, 255, 0]))
-            .save(&path)
-            .unwrap();
+    fn a_place_replaces_the_room_and_not_the_person() {
+        set_places(|p, w, h| {
+            (p.place == 1).then(|| Box::new(Green(vec![0; w * h * 4], 0)) as Box<dyn Scenery>)
+        });
         let mut look = Look {
-            behind: Behind::Picture,
-            picture: Some(path.to_string_lossy().into()),
+            behind: Behind::Scene,
             ..Default::default()
         };
         let frame = portrait();
-        let out = Effects::default().apply(&look, frame.clone()).unwrap();
-        let _ = std::fs::remove_file(path);
+        let mut fx = Effects::default();
+        let out = fx.apply(&look, frame.clone()).unwrap();
         for (x, y) in FACE {
             assert!(close(at(&out, x, y), at(&frame, x, y)), "visage {x} {y}");
         }
         for (x, y) in ROOM {
-            assert!(close(at(&out, x, y), [0, 255, 0]), "décor {x} {y}");
+            assert!(close(at(&out, x, y), [1, 255, 0]), "décor {x} {y}");
         }
-        // L'image a disparu : la pièce ne se montre pas pour autant.
-        look.picture = Some("/nulle/part.png".into());
+        // Il bouge une image sur deux ; figé, plus du tout.
+        for _ in 0..4 {
+            fx.apply(&look, frame.clone()).unwrap();
+        }
+        let drawn = |fx: &Effects| {
+            let b = fx.backdrop.as_ref().unwrap();
+            b.scenery.as_ref().unwrap().picture()[0]
+        };
+        assert_eq!(drawn(&fx), 3);
+        look.moving = false;
+        for _ in 0..4 {
+            fx.apply(&look, frame.clone()).unwrap();
+        }
+        assert_eq!(drawn(&fx), 1);
+        // Le lieu manque : la pièce ne se montre pas pour autant.
+        look.place = 2;
         let out = Effects::default().apply(&look, frame.clone()).unwrap();
         let moved = ROOM
             .iter()
@@ -626,12 +709,6 @@ mod tests {
                     zoom: 130,
                     at: (3000, 2000),
                     filter: Filter::Gray,
-                    ..Default::default()
-                },
-                Look {
-                    behind: Behind::Picture,
-                    picture: std::env::var("ZOGMATE_TEST_BACK").ok(),
-                    filter: Filter::Cold,
                     ..Default::default()
                 },
             ]

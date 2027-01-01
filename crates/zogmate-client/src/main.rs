@@ -1041,6 +1041,7 @@ impl App {
         let my_identity = net::load_or_create_identity(&net::config_dir())
             .map(|(cert, _)| zogmate_proto::identity_of(&cert))
             .unwrap_or_default();
+        zogmate_client::camera::effects::set_places(lobby::behind::open);
         zogmate_client::camera::set_look(&settings.camera_look);
         let overlay = overlay::Overlay::new(controls.clone(), &settings.overlay, &settings.obs);
         let keys = keys::Keys::start(

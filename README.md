@@ -209,8 +209,8 @@ complémentaires* puis *Exécuter quand même*.
   où tu veux sur l'image, avant le partage ou pendant, depuis l'aperçu, ou se pose
   dans un coin. Séparée, chacun la place, l'agrandit ou la masque de son côté. Dans
   l'application, « Son image » règle ses couleurs, son cadrage et son arrière-plan,
-  flouté ou remplacé par une image. Tout se calcule sur ton PC, et seulement si tu
-  t'en sers. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
+  flouté ou remplacé par un des onze lieux de Zogmate, à l'heure de ton choix, animé
+  ou non. Tout se calcule sur ton PC, et seulement si tu t'en sers. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
   Capture…) et dans le navigateur. Sur un téléphone, passe de la caméra selfie à
   celle du dos sans couper le partage.
 - **Streams Twitch** : donne ta chaîne dans ton profil. Quand tu es en direct,
