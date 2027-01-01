@@ -95,6 +95,7 @@ impl App {
                 if r.clicked() {
                     *chosen = Chosen::new(n);
                     self.controls.sample_poke(n);
+                    self.undo_forget();
                 }
                 continue;
             };
@@ -113,6 +114,7 @@ impl App {
             if r.clicked() {
                 *chosen = Chosen::new(n);
                 self.controls.sample_poke(n);
+                self.undo_forget();
             }
         }
         // Toujours là : la boîte ne change pas de taille quand on en essaie une.
@@ -130,22 +132,38 @@ impl App {
             (Some(p), Some(b)) if b < p => tf!("Il t'en manque {}.", p - b),
             (Some(_), Some(b)) => tf!("Tu en as {}.", b),
         };
-        let mut buy = false;
+        let bought = self.undo_item((pokes::FAMILY, chosen.style));
+        let sure = bought.as_ref().and_then(|p| self.undo_back(p));
+        // Ce qui s'est bien passé prend la place du texte : la boîte reste comme elle est.
+        let said = self.sparks.message.as_ref();
+        let said = said.filter(|(_, bad)| !bad).map(|(text, _)| text.clone());
+        let fine = said.is_some();
+        let hint = sure.or(said).unwrap_or(hint);
+        let (mut buy, mut undo) = (false, None);
         ui.horizontal(|ui| {
             ui.set_min_height(40.0);
-            form::note(ui, &hint);
-            if let Some(price) = price {
-                let enough = balance.is_some_and(|b| b >= price);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Les boutons d'abord : le texte passe à la ligne dans la place qui reste.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(price) = price {
+                    let enough = balance.is_some_and(|b| b >= price);
                     let button = Btn::main(tr("Débloquer l'animation")).small();
                     buy = button.enabled(enough && !self.sparks_busy()).show(ui);
-                });
-            }
+                } else if let Some(purchase) = &bought {
+                    undo = self.undo_buttons(ui, purchase);
+                }
+                let rest = egui::Layout::left_to_right(egui::Align::Center);
+                ui.with_layout(rest, |ui| form::note(ui, &hint));
+            });
         });
         if buy {
             self.buy_poke(chosen.style);
         }
-        self.ui_sparks_message(ui);
+        if let (Some(purchase), Some(undo)) = (bought, undo) {
+            self.undo(&purchase, undo);
+        }
+        if !fine {
+            self.ui_sparks_message(ui);
+        }
         price.is_none()
     }
 }

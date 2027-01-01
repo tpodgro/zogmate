@@ -1438,7 +1438,7 @@ impl App {
         }
         let time = ui.input(|i| i.time);
         ui.data_mut(|d| d.insert_temp(egui::Id::new(CHOSEN), time));
-        self.sparks.message = None;
+        self.undo_forget();
         let next = Fitting::next(self.profile.fitting.as_ref(), &self.worn(), part, to);
         self.profile.fitting = next;
     }
@@ -1530,7 +1530,7 @@ impl App {
         self.settings.look = look;
         self.settings.skin_set |= now.outfit.1 != self.settings.skin;
         (self.settings.shape, self.settings.skin) = now.outfit;
-        self.sparks.message = None;
+        self.undo_forget();
         self.look_chosen();
     }
 

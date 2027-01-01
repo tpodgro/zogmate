@@ -1669,7 +1669,7 @@ impl App {
         let on = !self.settings.sparks_off;
         let balance = self.sparks_balance();
         let veiled = self.sparks_veiled();
-        let (mut buy, mut leave) = (false, false);
+        let (mut buy, mut leave, mut undo) = (false, false, None);
         let frame = egui::Frame::new()
             .fill(p.panel)
             .corner_radius(16)
@@ -1746,7 +1746,13 @@ impl App {
             if self.sparks.giving.is_none() {
                 self.ui_sparks_message(ui);
             }
+            if trying.is_none() {
+                undo = self.ui_undo_fitted(ui);
+            }
         });
+        if let Some((purchase, undo)) = undo {
+            self.undo(&purchase, undo);
+        }
         if let (true, Some((trying, cost))) = (buy, trying) {
             match (trying, cost) {
                 // Jamais plus que le prix affiché, même si la vitrine vient de changer.

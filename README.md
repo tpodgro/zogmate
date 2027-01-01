@@ -414,6 +414,8 @@ complémentaires* puis *Exécuter quand même*.
   Un achat se **rembourse** au même endroit, au prix payé : pendant quatorze jours si tu ne
   l'as jamais porté, pendant une heure après l'achat sinon, et trois fois par mois au plus.
   Un pack se rend en entier, un cadeau ne se rend pas.
+  « Annuler l'achat » fait la même chose sans quitter l'objet : dans l'atelier, et à côté
+  d'une voix ou d'une animation de poke.
   On peut aussi miser des Sparks au poker : celui
   qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
