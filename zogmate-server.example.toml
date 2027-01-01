@@ -89,6 +89,14 @@ create_channels = true
 [api]
 public = false
 
+# Plafonds de l'hébergeur : pour qui prête un serveur à d'autres. Aucun administrateur
+# du serveur ne peut les dépasser ni les changer. 0 ou absent = aucun plafond.
+# [limits]
+# max_clients = 20       # connectés au maximum, bots compris
+# max_file_mb = 25       # taille d'un fichier, en Mo
+# max_storage_mb = 1024  # place de tous les fichiers gardés, en Mo
+# max_out_mbps = 50      # débit sortant des streams et des fichiers, en Mbit/s
+
 # Canaux permanents. Le premier est le canal d'arrivée.
 [[channels]]
 name = "Accueil"

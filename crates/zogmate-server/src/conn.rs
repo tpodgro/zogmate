@@ -1,6 +1,7 @@
 //! Gestion d'une connexion client : poignée de main, flux de contrôle,
 //! flux secondaires (fichiers, partage d'écran), datagrammes voix.
 
+use crate::door::Pending;
 use crate::link::Link;
 use crate::state::{CLIENT_QUEUE, Server};
 use crate::{store, tls};
@@ -15,8 +16,15 @@ use zogmate_proto::{
     read_screen_frame_raw, sanitize_filename, write_msg,
 };
 
-pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -> Result<()> {
-    let conn = incoming.await?;
+/// `pending` : sa place à la porte, rendue une fois la personne entrée ou refusée.
+pub async fn handle_connection(
+    server: Arc<Server>,
+    incoming: quinn::Incoming,
+    pending: Pending,
+) -> Result<()> {
+    let conn = tokio::time::timeout(Duration::from_secs(10), incoming)
+        .await
+        .context("délai de connexion dépassé")??;
     let remote = conn.remote_address();
     let identity = tls::peer_identity(&conn).context("client sans identité")?;
 
@@ -90,6 +98,7 @@ pub async fn handle_connection(server: Arc<Server>, incoming: quinn::Incoming) -
         Some(r) => Err(r),
         None => server.register(&nickname, identity, Link::Quic(conn.clone()), tx, protocol),
     };
+    drop(pending);
     let (id, greetings) = match registered {
         Ok(v) => v,
         Err(reason) => {
@@ -504,7 +513,7 @@ async fn upload(
     // Réserve un créneau d'envoi, libéré quoi qu'il arrive à la fin.
     server.begin_upload(id, size)?;
     let result = upload_inner(server, id, send, recv, name, size, mime).await;
-    server.end_upload(id);
+    server.end_upload(id, size);
     result
 }
 
@@ -614,6 +623,7 @@ async fn download(
         if n == 0 {
             break;
         }
+        server.pace_file(n).await;
         // Client parti : inutile de signaler une erreur.
         if send.write_all(&buf[..n]).await.is_err() {
             break;

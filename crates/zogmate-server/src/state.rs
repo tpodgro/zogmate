@@ -6,6 +6,7 @@ mod table;
 pub use bots::ELSEWHERE;
 
 use crate::config::Config;
+use crate::limits::{self, Flow, HostLimits, Second};
 use crate::link::{self, Link};
 use crate::store::{self, SavedChannel, Store, now};
 use crate::visitor::Origin;
@@ -78,6 +79,8 @@ const MAX_VOICE: usize = 4096;
 
 struct Viewer {
     tx: mpsc::Sender<Bytes>,
+    /// Depuis quand il regarde.
+    since: Instant,
     synced: bool,
     /// Sait lire le H.264.
     h264: bool,
@@ -100,6 +103,8 @@ struct Share {
     /// Canal fermé depuis lequel on a voulu le montrer à tout le serveur. Dans un
     /// autre canal fermé, il se referme (voir [`Server::narrow_shares_locked`]).
     sealed: Option<ChannelId>,
+    /// Ce que son auteur envoie.
+    flow: Flow,
 }
 
 impl Share {
@@ -497,6 +502,10 @@ struct Inner {
     /// La partie de chaque canal, et la dernière liste envoyée.
     games: BTreeMap<ChannelId, table::Game>,
     games_told: Option<ServerMsg>,
+    /// Images parties pendant la seconde en cours.
+    screens_out: Second,
+    /// Dernière vérification du débit des partages.
+    trimmed: Instant,
 }
 
 /// Un mot de passe vu d'un foyer (voir [`crate::visitor::home`]) : celui d'un
@@ -601,6 +610,11 @@ pub struct Server {
     /// Rôles ajoutés par les administrateurs.
     custom: std::sync::RwLock<Vec<CustomRole>>,
     pub max_connections_per_ip: u32,
+    limits: HostLimits,
+    /// Place réservée aux fichiers en cours d'envoi, en octets.
+    incoming: Mutex<u64>,
+    /// Fichiers envoyés aux gens pendant la seconde en cours.
+    files_out: Mutex<Second>,
     pub files_dir: PathBuf,
     /// Port TCP du client web, renseigné au démarrage (0 = désactivé).
     pub web_port: std::sync::atomic::AtomicU16,
@@ -627,6 +641,13 @@ pub struct Ring {
 
 type Res = Result<(), String>;
 
+const FULL: &str =
+    "ce serveur n'a plus de place pour les fichiers : supprime d'anciens messages qui en ont";
+const CROWDED: &str = "ce serveur a atteint son débit maximum : réessaie quand moins de personnes \
+                       regardent, ou demande un stream plus léger";
+/// Un partage peut dépasser un instant le débit permis, le temps d'une image complète.
+const PEAK: f64 = 2.0;
+
 impl Server {
     pub fn new(cfg: &Config, data_dir: &Path) -> Result<Self> {
         let store = Store::open(data_dir, cfg.history_size)?;
@@ -645,6 +666,8 @@ impl Server {
             sent_today: Default::default(),
             games: BTreeMap::new(),
             games_told: None,
+            screens_out: Second::new(Instant::now()),
+            trimmed: Instant::now(),
         };
         let mut by_name: HashMap<String, ChannelId> = HashMap::new();
         // Disposition modifiée depuis l'application : elle remplace les
@@ -833,10 +856,14 @@ impl Server {
             ..ServerSettings::default()
         });
         settings.sanitize();
+        cfg.limits.bound(&mut settings);
         Ok(Self {
             settings: std::sync::RwLock::new(settings),
             custom: std::sync::RwLock::new(inner.store.custom_roles().to_vec()),
             max_connections_per_ip: cfg.max_connections_per_ip,
+            limits: cfg.limits,
+            incoming: Mutex::new(0),
+            files_out: Mutex::new(Second::new(Instant::now())),
             files_dir,
             web_port: std::sync::atomic::AtomicU16::new(0),
             lounge: std::sync::RwLock::new(None),
@@ -863,8 +890,10 @@ impl Server {
     }
 
     /// Applique de nouveaux réglages (hébergeur ou administrateur) et prévient tout le monde.
-    pub fn apply_settings(&self, mut new: ServerSettings) {
+    /// Vrai si les plafonds de l'hébergeur les ont changés.
+    pub fn apply_settings(&self, mut new: ServerSettings) -> bool {
         new.sanitize();
+        let bounded = self.limits.bound(&mut new);
         // L'image doit être un fichier image déjà envoyé, de taille raisonnable.
         if self.icon_of(&new).is_none() {
             new.icon = None;
@@ -888,6 +917,7 @@ impl Server {
             );
         }
         self.refresh_rights_locked(&mut st);
+        bounded
     }
 
     pub fn get_settings(&self, actor: ClientId) -> Res {
@@ -975,13 +1005,13 @@ impl Server {
                 new.moderator = old.moderator;
             }
         }
-        self.apply_settings(new);
-        self.reply(
-            actor,
-            ServerMsg::Notice {
-                message: "Réglages du serveur enregistrés.".into(),
-            },
-        );
+        let message = if self.apply_settings(new) {
+            "Réglages enregistrés, dans la limite fixée par l'hébergeur de ce serveur."
+        } else {
+            "Réglages du serveur enregistrés."
+        };
+        let message = message.into();
+        self.reply(actor, ServerMsg::Notice { message });
         Ok(())
     }
 
@@ -1911,6 +1941,10 @@ impl Server {
         let settings = self.settings();
         let people = st.clients.values().filter(|c| !c.bot).count() as u32;
         if !bot && settings.max_clients > 0 && people >= settings.max_clients {
+            return Err("serveur plein".into());
+        }
+        let most = self.limits.max_clients as usize;
+        if most > 0 && st.clients.len() >= most {
             return Err("serveur plein".into());
         }
         if !bot && self.max_connections_per_ip > 0 {
@@ -5424,6 +5458,10 @@ impl Server {
     /// avec [`Server::end_upload`].
     pub fn begin_upload(&self, id: ClientId, size: u64) -> Res {
         let max = self.settings().max_file_mb.saturating_mul(1024 * 1024);
+        // Gardé jusqu'à la fin : deux envois à la fois ne prennent pas la même place.
+        let mut incoming = self.incoming.lock().unwrap_or_else(|e| e.into_inner());
+        let room = self.limits.storage();
+        let taken = room.map_or(0, |_| limits::stored(&self.files_dir));
         let mut st = self.lock();
         let st = &mut *st;
         let Some(c) = st.clients.get_mut(&id) else {
@@ -5431,6 +5469,9 @@ impl Server {
         };
         if c.uploads >= Self::MAX_UPLOADS {
             return Err("trop d'envois en même temps : attends qu'ils finissent".into());
+        }
+        if room.is_some_and(|room| taken.saturating_add(*incoming).saturating_add(size) > room) {
+            return Err(FULL.into());
         }
         let today = now() / 86_400;
         if st.sent_today.0 != today {
@@ -5443,15 +5484,40 @@ impl Server {
             return Err("tu as envoyé beaucoup de fichiers aujourd'hui : reviens demain".into());
         }
         *sent = total;
+        *incoming += size;
         c.uploads += 1;
         Ok(())
     }
 
     /// Libère un créneau d'envoi réservé par [`Server::begin_upload`].
-    pub fn end_upload(&self, id: ClientId) {
+    pub fn end_upload(&self, id: ClientId, size: u64) {
+        {
+            let mut incoming = self.incoming.lock().unwrap_or_else(|e| e.into_inner());
+            *incoming = incoming.saturating_sub(size);
+        }
         let mut st = self.lock();
         if let Some(c) = st.clients.get_mut(&id) {
             c.uploads = c.uploads.saturating_sub(1);
+        }
+    }
+
+    /// Attend son tour pour envoyer `bytes` d'un fichier à quelqu'un : les partages
+    /// d'écran passent d'abord, mais les fichiers avancent toujours un peu.
+    pub async fn pace_file(&self, bytes: usize) {
+        let Some(out) = self.limits.out() else {
+            return;
+        };
+        loop {
+            let now = Instant::now();
+            let room = (out - Self::screens_rate(&self.lock(), now)).max(out / 10.0);
+            let ready = {
+                let mut sent = self.files_out.lock().unwrap_or_else(|e| e.into_inner());
+                sent.take(bytes, room, now)
+            };
+            if ready {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
 
@@ -5493,6 +5559,7 @@ impl Server {
             h264: (c.protocol >= V20).then_some(false),
             reach: None,
             sealed: None,
+            flow: Flow::new(Instant::now()),
         };
         share.choose_codec();
         if let Some((reach, from)) = asked {
@@ -5703,12 +5770,19 @@ impl Server {
     /// jusqu'à la prochaine image clé au lieu de ralentir tout le monde.
     pub fn screen_frame(&self, id: ClientId, generation: u64, frame: Bytes, keyframe: bool) {
         let mut st = self.lock();
+        let st = &mut *st;
+        let out = self.limits.out();
+        let now = Instant::now();
+        if let Some(out) = out {
+            Self::trim_viewers(st, out, now);
+        }
         let Some(share) = st.clients.get_mut(&id).and_then(|c| c.share.as_mut()) else {
             return;
         };
         if share.generation != generation {
             return;
         }
+        share.flow.add(frame.len(), now);
         let mut need_key = false;
         let before = share.viewers.len();
         share.viewers.retain(|_, v| !v.tx.is_closed());
@@ -5726,9 +5800,11 @@ impl Server {
                 need_key = true;
                 continue;
             }
-            match v.tx.try_send(frame.clone()) {
-                Ok(()) => v.synced = true,
-                Err(_) => {
+            // Un pic trop fort : l'image est perdue, comme pour une connexion lente.
+            let fits = out.is_none_or(|out| st.screens_out.take(frame.len(), out * PEAK, now));
+            match fits && v.tx.try_send(frame.clone()).is_ok() {
+                true => v.synced = true,
+                false => {
                     v.synced = false;
                     need_key = true;
                 }
@@ -5743,7 +5819,48 @@ impl Server {
             share.request_keyframe();
         }
         if changed {
-            Self::tell_viewers(&st, id);
+            Self::tell_viewers(st, id);
+        }
+    }
+
+    /// Ce que les partages font sortir, en octets par seconde.
+    fn screens_rate(st: &Inner, now: Instant) -> f64 {
+        let shares = st.clients.values().filter_map(|c| c.share.as_ref());
+        shares
+            .map(|s| s.flow.rate(now) * s.viewers.len() as f64)
+            .sum()
+    }
+
+    /// Au-dessus du plafond de l'hébergeur, le dernier arrivé du partage le plus
+    /// lourd cesse de regarder. Un seul à la fois : cela suffit souvent.
+    fn trim_viewers(st: &mut Inner, out: f64, now: Instant) {
+        if now.saturating_duration_since(st.trimmed) < Duration::from_secs(1) {
+            return;
+        }
+        st.trimmed = now;
+        if Self::screens_rate(st, now) <= out {
+            return;
+        }
+        let weight = |s: &Share| s.flow.rate(now) * s.viewers.len() as f64;
+        let heaviest = st
+            .clients
+            .values()
+            .filter_map(|c| Some((c.info.id, c.share.as_ref()?)))
+            .max_by(|(_, a), (_, b)| weight(a).total_cmp(&weight(b)));
+        let Some((sharer, last)) = heaviest.and_then(|(id, s)| {
+            let last = s.viewers.iter().max_by_key(|(_, v)| v.since)?;
+            Some((id, *last.0))
+        }) else {
+            return;
+        };
+        if let Some(share) = st.clients.get_mut(&sharer).and_then(|c| c.share.as_mut()) {
+            share.viewers.remove(&last);
+        }
+        Self::tell_viewers(st, sharer);
+        if let Some(v) = st.clients.get(&last) {
+            Self::send_to(v, &ServerMsg::ScreenEnded { sharer });
+            let message = CROWDED.into();
+            Self::send_to(v, &ServerMsg::Error { message });
         }
     }
 
@@ -5813,6 +5930,8 @@ impl Server {
         let h264 = v.h264;
         let from = st.clients.get(&sharer);
         let allowed = from.is_some_and(|s| Self::may_watch(&st, v, s));
+        let now = Instant::now();
+        let others = Self::screens_rate(&st, now);
         let Some(s) = st.clients.get_mut(&sharer) else {
             return Err("utilisateur déconnecté".into());
         };
@@ -5829,9 +5948,16 @@ impl Server {
         let Some(share) = s.share.as_mut() else {
             return Err("cet utilisateur ne partage pas son écran".into());
         };
+        let after = others + share.flow.rate(now);
+        // Redemander le partage ne fait pas perdre son tour.
+        let since = share.viewers.get(&viewer).map(|v| v.since);
+        if since.is_none() && self.limits.out().is_some_and(|out| after > out) {
+            return Err(CROWDED.into());
+        }
         let (tx, mut rx) = mpsc::channel::<Bytes>(VIEWER_QUEUE);
         let new = Viewer {
             tx,
+            since: since.unwrap_or(now),
             synced: false,
             h264,
         };

@@ -912,6 +912,11 @@ pour toutes les options : nom, règlement, mot de passe, canaux, permissions des
 membres, limites. **Par défaut il n'y a aucune limite** de places ni de taille
 de fichier ; tu peux en fixer si ton serveur est public.
 
+Tu prêtes un serveur à quelqu'un ? La section `[limits]` fixe des **plafonds qu'aucun
+administrateur ne dépasse** : personnes connectées, taille et place des fichiers, débit
+des streams. Au débit maximum, un spectateur de plus est refusé avec un message clair, et
+la voix passe toujours.
+
 Le serveur garde 2 000 messages par canal (`history_size`). Un message supprimé
 l'est pour de bon, avec son fichier.
 
@@ -989,7 +994,9 @@ Clic droit sur un utilisateur ou un canal pour agir.
 - **Anti-abus** : anti-flood du chat, plafond de paquets voix, tailles de
   messages bornées, files d'attente bornées (un client lent est déconnecté au
   lieu de faire gonfler la mémoire), délai sur les mauvais mots de passe,
-  limite de connexions par adresse IP en option.
+  limite de connexions par adresse IP en option,
+  nombre d'arrivées borné par foyer. Quand trop de monde frappe à la fois, chacun doit
+  prouver son adresse avant que le serveur calcule quoi que ce soit pour lui.
 - **Client web** : HTTPS uniquement, politique de sécurité du contenu stricte,
   origine des WebSocket vérifiée, fichiers servis en téléchargement (seuls les
   images, sons et vidéos s'affichent, dans un bac à sable), jeton de session

@@ -348,6 +348,139 @@ fn file_size_limit() {
     assert!(err.contains("trop volumineux"), "{err}");
 }
 
+/// Les plafonds de l'hébergeur tiennent, même contre un administrateur.
+#[test]
+fn host_limits_hold_against_an_administrator() {
+    let srv = server("plafonds", |c| {
+        c.limits.max_clients = 2;
+        c.limits.max_file_mb = 1;
+        c.limits.max_storage_mb = 2;
+    });
+    let now = srv.server.settings();
+    assert_eq!((now.max_clients, now.max_file_mb), (2, 1));
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    let _bob = join(&srv, "Bob");
+    alice
+        .s
+        .msg(ClientMsg::UpdateSettings(zogmate_proto::ServerSettings {
+            name: "Illimité".into(),
+            max_clients: 0,
+            max_file_mb: 500,
+            ..now
+        }));
+    hear(&alice, "réglages ramenés sous les plafonds", |m| match m {
+        ServerMsg::Notice { message } => message.contains("hébergeur").then_some(()),
+        _ => None,
+    });
+    let now = srv.server.settings();
+    assert_eq!(now.name, "Illimité");
+    assert_eq!((now.max_clients, now.max_file_mb), (2, 1));
+
+    // Un envoi en cours réserve sa place, puis la rend.
+    let mb = 1024 * 1024;
+    srv.server.begin_upload(alice.me, mb).unwrap();
+    srv.server.begin_upload(alice.me, mb).unwrap();
+    let refused = srv.server.begin_upload(alice.me, 1).unwrap_err();
+    assert!(refused.contains("plus de place"), "{refused}");
+    srv.server.end_upload(alice.me, mb);
+    srv.server.end_upload(alice.me, mb);
+    // Les fichiers gardés comptent.
+    std::fs::write(
+        srv.server.files_dir.join("a".repeat(32)),
+        vec![0; 1_500_000],
+    )
+    .unwrap();
+    assert!(srv.server.begin_upload(alice.me, mb).is_err());
+    srv.server.begin_upload(alice.me, mb / 4).unwrap();
+}
+
+/// Une machine qui frappe sans cesse est vite refusée, sans gêner ceux qui sont là,
+/// puis la porte se rouvre.
+#[test]
+fn a_rush_of_arrivals_is_held_back() {
+    let srv = server("ruee", |_| {});
+    let alice = join(&srv, "Alice");
+    let dir = tmp("ruee-assaut");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let probe = |addr: String, dir: PathBuf| async move {
+        zogmate_client::net::probe(&addr, &dir).await.is_ok()
+    };
+    assert!(rt.block_on(probe(srv.addr.clone(), dir.clone())));
+    let rush: Vec<_> = (0..150)
+        .map(|_| rt.spawn(probe(srv.addr.clone(), dir.clone())))
+        .collect();
+    let entered = rt.block_on(async {
+        let mut n = 0;
+        for one in rush {
+            n += usize::from(one.await.unwrap());
+        }
+        n
+    });
+    // Trente sans preuve, trente avec, et ce qui se regagne entre-temps.
+    assert!((16..=90).contains(&entered), "{entered} entrées sur 150");
+    assert!(srv.server.nickname(alice.me).contains("Alice"));
+    std::thread::sleep(Duration::from_secs(3));
+    join(&srv, "Bob");
+}
+
+/// Au débit maximum de l'hébergeur, le dernier arrivé cesse de regarder, et
+/// personne d'autre ne s'ajoute.
+#[test]
+fn a_stream_stays_under_the_host_bandwidth() {
+    let srv = server("debit", |c| c.limits.max_out_mbps = 2);
+    let alice = join(&srv, "Alice");
+    let (bob, carol) = (join(&srv, "Bob"), join(&srv, "Carol"));
+    let (ctrl, _asked) = tokio::sync::mpsc::channel(64);
+    let generation = srv.server.start_share(alice.me, None, ctrl).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _inside = rt.enter();
+    srv.server.screen_watch(bob.me, alice.me, true).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    srv.server.screen_watch(carol.me, alice.me, true).unwrap();
+    // 1,6 Mbit/s par personne : il y a la place pour une seule.
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 80)
+        .encode(&[200; 32 * 16 * 3], 32, 16, jpeg_encoder::ColorType::Rgb)
+        .unwrap();
+    // La suite du fichier n'est pas lue, mais elle pèse.
+    jpeg.resize(10_000, 0);
+    let picture = zogmate_proto::ScreenFrame {
+        width: 32,
+        height: 16,
+        rects: vec![zogmate_proto::ScreenRect {
+            x: 0,
+            y: 0,
+            w: 32,
+            h: 16,
+            jpeg,
+        }],
+    };
+    let frame = zogmate_proto::encode_screen_frame(&picture, true, false, None).unwrap();
+    let (stop, go) = std::sync::mpsc::channel::<()>();
+    let (sharer, server) = (alice.me, srv.server.clone());
+    let feed = std::thread::spawn(move || {
+        while go.recv_timeout(Duration::from_millis(50)).is_err() {
+            server.screen_frame(sharer, generation, frame.clone(), true);
+        }
+    });
+    let refused = hear(
+        &carol,
+        "fin du partage pour la dernière arrivée",
+        |m| match m {
+            ServerMsg::Error { message } => Some(message),
+            _ => None,
+        },
+    );
+    assert!(refused.contains("débit maximum"), "{refused}");
+    let again = srv.server.screen_watch(carol.me, alice.me, true);
+    assert!(again.unwrap_err().contains("débit maximum"));
+    // Bob, arrivé avant, regarde toujours et peut redemander le partage.
+    srv.server.screen_watch(bob.me, alice.me, true).unwrap();
+    stop.send(()).unwrap();
+    feed.join().unwrap();
+}
+
 /// Un foyer IPv6 a des milliards d'adresses : elles comptent pour une.
 #[test]
 fn a_household_shares_its_limits() {
@@ -364,7 +497,7 @@ fn a_household_shares_its_limits() {
     let mb = 1024 * 1024;
     for _ in 0..50 {
         srv.server.begin_upload(alice.me, mb).unwrap();
-        srv.server.end_upload(alice.me);
+        srv.server.end_upload(alice.me, mb);
     }
     let refused = srv.server.begin_upload(alice.me, mb).unwrap_err();
     assert!(refused.contains("reviens demain"), "{refused}");

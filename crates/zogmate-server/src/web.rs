@@ -28,7 +28,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -235,6 +235,9 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
 
 /// Connexions HTTP simultanées au maximum (protection mémoire).
 const MAX_CONNECTIONS: usize = 1024;
+/// Et pour un même foyer, pour qu'il n'occupe pas toute la place à lui seul. Une
+/// passerelle de confiance, qui amène beaucoup de monde, n'y est pas tenue.
+const MAX_PER_HOME: usize = 128;
 /// Une image partagée par un navigateur, une fois ses morceaux réunis.
 const MAX_WEB_PICTURE: usize = 8 * 1024 * 1024;
 const MAX_HEAD: usize = 16 * 1024;
@@ -253,6 +256,7 @@ pub struct Web {
     /// Jeton de session → client connecté (pour les fichiers).
     tokens: Mutex<HashMap<String, ClientId>>,
     connections: AtomicUsize,
+    homes: Mutex<HashMap<IpAddr, usize>>,
     gateways: Gateways,
     /// L'API publique est activée.
     public_api: bool,
@@ -272,6 +276,7 @@ pub fn spawn(
         server,
         tokens: Mutex::new(HashMap::new()),
         connections: AtomicUsize::new(0),
+        homes: Mutex::new(HashMap::new()),
         gateways,
         public_api,
     });
@@ -289,11 +294,17 @@ pub fn spawn(
             let web = web.clone();
             let acceptor = acceptor.clone();
             tokio::spawn(async move {
-                if let Ok(Ok(tls)) = tokio::time::timeout(HEAD_TIMEOUT, acceptor.accept(tcp)).await
+                let home = visitor::home(remote.ip());
+                let local = tcp.local_addr().ok().map(|a| a.ip());
+                let crowded = web.arrive(home) > MAX_PER_HOME;
+                if (!crowded || web.gateways.trusts(remote.ip().to_canonical(), local).await)
+                    && let Ok(Ok(tls)) =
+                        tokio::time::timeout(HEAD_TIMEOUT, acceptor.accept(tcp)).await
                     && let Err(e) = web.clone().handle(BufReader::new(tls), remote).await
                 {
                     tracing::debug!(%remote, "web : {e}");
                 }
+                web.leave(home);
                 web.connections.fetch_sub(1, Ordering::Relaxed);
             });
         }
@@ -439,6 +450,24 @@ pub(crate) fn inline_safe(mime: &str) -> bool {
 }
 
 impl Web {
+    /// Une connexion de plus pour ce foyer. Renvoie combien il en a.
+    fn arrive(&self, home: IpAddr) -> usize {
+        let mut homes = self.homes.lock().unwrap_or_else(|e| e.into_inner());
+        let n = homes.entry(home).or_default();
+        *n += 1;
+        *n
+    }
+
+    fn leave(&self, home: IpAddr) {
+        let mut homes = self.homes.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = homes.get_mut(&home) {
+            *n -= 1;
+            if *n == 0 {
+                homes.remove(&home);
+            }
+        }
+    }
+
     fn client_for(&self, req: &Request) -> Option<ClientId> {
         let token = req.query.get("t")?;
         self.tokens
@@ -596,7 +625,7 @@ impl Web {
             return Ok(false);
         }
         let stored = store_upload(&self.server, id, stream, name, size, mime).await;
-        self.server.end_upload(id);
+        self.server.end_upload(id, size);
         match stored {
             Ok(info) => {
                 let body = serde_json::to_vec(&info).map_err(|e| e.to_string())?;
@@ -667,6 +696,7 @@ Cache-Control: private, max-age=3600\r\n{SECURITY_HEADERS}\r\n",
             if n == 0 {
                 return Err("fichier tronqué".into());
             }
+            self.server.pace_file(n).await;
             stream
                 .write_all(&buf[..n])
                 .await
