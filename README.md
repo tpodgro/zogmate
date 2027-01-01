@@ -935,6 +935,11 @@ lui envoyer. `couper`, `relancer`, `exporter`, `supprimer` et `recuperer` font l
 supprimé reste récupérable 30 jours. Le panel `zogmate-admin` fait la même chose depuis sa
 page « Serveurs offerts », quand il est installé sur la même machine que le serveur.
 
+On peut aussi te demander un serveur depuis l'application, dans « Créer un serveur ». Le
+panel règle le nombre de places offertes, et montre les demandes à accepter ou à refuser.
+À zéro, ou quand tout est pris, l'application n'en parle pas. La personne acceptée entre
+d'un clic et devient administratrice, sans recopier la clé.
+
 Le serveur garde 2 000 messages par canal (`history_size`). Un message supprimé
 l'est pour de bon, avec son fichier.
 

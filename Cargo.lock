@@ -6131,6 +6131,7 @@ dependencies = [
  "lettre",
  "mail-parser",
  "qrcode",
+ "rcgen",
  "ring",
  "rustls",
  "rustls-native-certs",

@@ -182,7 +182,7 @@ impl Line {
             Some("Feedback") => Kind::Feedback,
             Some("Email") => Kind::Mail,
             Some("Limites") => Kind::Limits,
-            Some("Serveur") => Kind::Servers,
+            Some("Serveur" | "Serveurs") => Kind::Servers,
             _ => Kind::Access,
         }
     }
@@ -394,6 +394,12 @@ fn change(order: &Admin) -> Option<String> {
             None => format!("#{} : choisit de nouveau sa limite d'envoi", who(id)),
         },
         Admin::Judge { n, status } => format!("Feedback n° {n} {}", status_name(*status)),
+        Admin::SetPlaces(places) => format!("Serveurs offerts : {places} places ouvertes"),
+        Admin::AcceptOffer { n, server, .. } => {
+            format!("Serveur offert {server} donné à la demande n° {n}")
+        }
+        Admin::RefuseOffer(n) => format!("Serveur offert refusé, demande n° {n}"),
+        Admin::EndOffer(server) => format!("Serveur offert {server} : place libérée"),
         Admin::BlockAlias { name, on } => match on {
             true => format!("Alias {name} retiré et bloqué"),
             false => format!("Alias {name} de nouveau autorisé"),
@@ -406,6 +412,7 @@ fn change(order: &Admin) -> Option<String> {
         | Admin::Redeemers(_)
         | Admin::Find(_)
         | Admin::Limits
+        | Admin::Offers
         | Admin::Feedbacks(_)
         | Admin::Picture(_) => return None,
     })
@@ -638,6 +645,13 @@ impl Panel {
                     return Err(refuse(403, "confirm"));
                 }
                 let text = self.offer(&order).await?;
+                // La place se libère pour une autre demande.
+                if let offers::Order::Delete(id) = &order {
+                    let (status, _) = self.order(Admin::EndOffer(id.clone())).await;
+                    if status != 200 {
+                        tracing::warn!("place de {id} non libérée au registre");
+                    }
+                }
                 match change {
                     // `text` porte la clé du serveur : elle n'entre pas au journal.
                     Some(what) => {
@@ -646,6 +660,57 @@ impl Panel {
                     }
                     None => (200, json!(offers::offers(&text))),
                 }
+            }
+            // Crée le serveur demandé, puis le dit à la personne par le registre.
+            "/api/offerts/accepter" => {
+                #[derive(Deserialize)]
+                struct Accept {
+                    n: u32,
+                    create: offers::Order,
+                }
+                let Accept { n, create } = parse(&r.body)?;
+                let offers::Order::Create { id, .. } = &create else {
+                    return Err(refuse(400, "bad_request"));
+                };
+                if !self.lock().guard.is_fresh(&access, token, now) {
+                    return Err(refuse(403, "confirm"));
+                }
+                // Une demande déjà réglée, ou retirée, ne crée rien.
+                let (status, desk) = self.order(Admin::Offers).await;
+                let waiting = |a: &Value| a["n"] == n && a["standing"] == "waiting";
+                if status != 200 {
+                    return Err((status, desk));
+                }
+                if !desk["asks"]
+                    .as_array()
+                    .is_some_and(|all| all.iter().any(waiting))
+                {
+                    return Err(refuse(422, "unknown_offer"));
+                }
+                let text = self.offer(&create).await?;
+                if let Some(what) = create.change() {
+                    self.lock().journal.add(now, what);
+                }
+                let (address, key) = offers::welcome(&text);
+                let told = match address {
+                    Some(address) => {
+                        let server = id.clone();
+                        let order = Admin::AcceptOffer {
+                            n,
+                            server,
+                            address,
+                            key,
+                        };
+                        let what = change(&order);
+                        let told = self.order(order).await.0 == 200;
+                        if let (Some(what), true) = (what, told) {
+                            self.lock().journal.add(now, what);
+                        }
+                        told
+                    }
+                    None => false,
+                };
+                (200, json!({ "text": text, "told": told }))
             }
             "/api/registre" => {
                 let order: Admin = parse(&r.body)?;

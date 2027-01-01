@@ -52,6 +52,7 @@ const ERRORS = {
   mail_nobody: "Ce message n'a pas d'adresse à qui répondre.",
   no_offers: "L'outil qui prête des serveurs n'est pas installé. Relance install-admin.sh sur le VPS.",
   offers_down: "L'outil qui prête des serveurs ne répond pas. Sur le VPS : journalctl -u 'zogmate-offrir@*'",
+  unknown_offer: "Cette demande n'attend plus de réponse : elle a été retirée, ou déjà traitée.",
   network: 'Le panel ne répond pas. Vérifie ta connexion.',
 };
 const TOPICS = { idea: 'Idée', bug: 'Problème', other: 'Autre' };
@@ -672,7 +673,7 @@ const copier = (text) => button('Copier', 'petit', async () => { await navigator
 function showDns(o) {
   const fields = [['Type', 'SRV'], ['Nom', `_zogmate._udp.${o.id}`], ['Priorité', '0'], ['Poids', '0'], ['Port', String(o.port)], ['Cible', `${DOMAIN}.`]];
   return dialog((close) => el('div', { className: 'pile' }, el('h2', {}, `${o.id}.${DOMAIN}`),
-    el('p', {}, `Ajoute cet enregistrement dans la zone DNS de ${DOMAIN}. L'adresse marche ensuite en quelques minutes, sans port à taper.`),
+    el('p', {}, `Facultatif, car le groupe entre déjà avec le nom du serveur. Pour une adresse plus courte, ajoute cet enregistrement dans la zone DNS de ${DOMAIN}. L'adresse marche ensuite en quelques minutes, sans port à taper.`),
     el('ul', { className: 'lignes serre' }, fields.map(([name, value]) => el('li', {}, el('span', {}, `${name} : `, el('strong', {}, value)), value.length > 4 && copier(value)))),
     el('p', { className: 'aide' }, `Chez Infomaniak, le protocole UDP a son propre champ. Le nom affiché à la fin doit être _zogmate._udp.${o.id}.${DOMAIN}. Si le serveur est supprimé, retire la ligne.`),
     el('div', { className: 'fin' }, el('button', { className: 'principal', onclick: () => close() }, 'Fermer'))));
@@ -704,8 +705,36 @@ function offerRow(o) {
     if (await sure(`Supprimer « ${o.name} » ?`, 'Il disparaît pour tout le groupe. Ses données restent 30 jours sur le VPS, puis s’effacent.', 'Supprimer')) await act({ delete: o.id }, 'Serveur supprimé.');
   }));
 }
+// Les demandes venues de l'application, et combien on en accepte.
+function requestsCard(desk, fill) {
+  const places = el('input', { type: 'number', min: 0, max: 20, value: desk.places, required: true });
+  const waiting = desk.asks.filter((a) => a.standing === 'waiting');
+  const row = (a) => el('li', {}, el('div', {}, el('strong', {}, a.wish.name), `, ${count(a.wish.people, 'personne', 'personnes')}`,
+    el('p', { className: 'propos' }, a.wish.about), el('div', { className: 'aide' }, `${a.wish.nickname}, le ${moment(a.at)}`)),
+  button('Accepter', 'petit', () => fill(a)),
+  button('Refuser', 'petit', async () => {
+    if (!await sure(`Refuser « ${a.wish.name} » ?`, "L'application le lui dira. Cette personne pourra refaire une demande.", 'Refuser')) return;
+    await ask({ refuse_offer: a.n });
+    say('Demande refusée.');
+    await open();
+  }));
+  return card('Demandes', form({ className: 'rang bas' }, async () => {
+    await ask({ set_places: Number(places.value) });
+    say('Places enregistrées.');
+    await open();
+  }, el('label', {}, 'Places ouvertes aux demandes', places), el('button', {}, 'Enregistrer')),
+  el('p', { className: 'aide' }, desk.places ? `${count(desk.left, 'place restante', 'places restantes')}. L'application propose un serveur offert tant qu'il en reste.` : "À 0, l'offre est fermée : l'application ne la montre pas."),
+  waiting.length ? el('ul', { className: 'lignes' }, waiting.map(row)) : el('p', { className: 'aide' }, 'Aucune demande en attente.'));
+}
 async function pageOffers() {
   const all = await post('/api/offerts', 'list');
+  let desk, trouble;
+  try { desk = await ask('offers'); } catch (e) {
+    if (e.code === 'signed_out') throw e;
+    trouble = el('p', { className: 'carte erreur' }, e.message);
+  }
+  // La demande à laquelle le formulaire répond.
+  let answered = null;
   const amount = (value, max) => el('input', { type: 'number', min: 1, max, value, required: true });
   const name = el('input', { maxLength: 40, required: true, placeholder: 'Les potes' });
   const id = el('input', { maxLength: 24, required: true, pattern: '[a-z0-9]([a-z0-9\\-]*[a-z0-9])?', title: 'Lettres minuscules, chiffres et tirets', autocapitalize: 'none', placeholder: 'les-potes' });
@@ -713,19 +742,38 @@ async function pageOffers() {
   id.oninput = () => { typed = id.value !== ''; };
   name.oninput = () => { if (!typed) id.value = plain(name.value).replaceAll(' ', '-').slice(0, 24).replace(/-$/, ''); };
   const [places, file, disk, rate] = [amount(20, 200), amount(25, 1000), amount(1024, 50000), amount(50, 1000)];
+  const title = el('h2', {}, 'Prêter un serveur');
+  const fill = (a) => {
+    answered = a;
+    title.textContent = `Répondre à ${a.wish.nickname}`;
+    name.value = a.wish.name;
+    typed = false;
+    name.oninput();
+    places.value = Math.max(20, Math.min(50, a.wish.people));
+    make.scrollIntoView({ block: 'center' });
+    id.focus();
+  };
   const make = form({ className: 'carte' }, async () => {
     const [n, f, d, r] = [places, file, disk, rate].map((i) => Number(i.value));
-    const { text } = await vouched('/api/offerts', { create: { id: id.value, name: name.value, places: n, file_mb: f, disk_mb: d, rate_mbps: r } });
+    const create = { create: { id: id.value, name: name.value, places: n, file_mb: f, disk_mb: d, rate_mbps: r } };
+    const { text, told } = await (answered ? vouched('/api/offerts/accepter', { n: answered.n, create }) : vouched('/api/offerts', create));
+    if (told) {
+      say(`« ${name.value} » est prêt : l'application de ${answered.wish.nickname} le lui dit.`);
+      const made = (await post('/api/offerts', 'list')).find((o) => o.id === id.value);
+      if (made) await showDns(made);
+      return open();
+    }
+    if (told === false) say("Le serveur est créé, mais l'application n'a pas pu être prévenue. Envoie-lui le nom et la clé.");
     await showOffer(`« ${name.value} » est prêt`, text, id.value);
     const made = (await post('/api/offerts', 'list')).find((o) => o.id === id.value);
     if (made) await showDns(made);
     await open();
-  }, el('h2', {}, 'Prêter un serveur'),
+  }, title,
   el('div', { className: 'grille' }, el('label', {}, 'Nom du serveur', name), el('label', {}, 'Identifiant', id), el('label', {}, 'Places', places),
     el('label', {}, 'Fichier, en Mo', file), el('label', {}, 'Disque, en Mo', disk), el('label', {}, 'Débit, en Mbit/s', rate)),
   el('p', { className: 'aide' }, "Son administrateur règle tout le reste, mais ne dépasse jamais ces plafonds. L'identifiant devient son adresse : les-potes donne les-potes." + DOMAIN + '.'),
   el('div', {}, el('button', { className: 'principal' }, 'Créer le serveur')));
-  return [head('Serveurs offerts', 'Chaque groupe a son serveur sur ton VPS, isolé des autres et du reste de la machine.'), make,
+  return [head('Serveurs offerts', 'Chaque groupe a son serveur sur ton VPS, isolé des autres et du reste de la machine.'), desk ? requestsCard(desk, fill) : trouble, make,
     card('Serveurs en place', all.length ? el('ul', { className: 'lignes' }, all.map(offerRow)) : el('p', { className: 'aide' }, 'Aucun serveur offert pour le moment.'))];
 }
 

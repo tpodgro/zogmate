@@ -394,6 +394,8 @@ pub struct Settings {
     pub favorites: BTreeSet<super::closet::Item>,
     /// Je refuse les Sparks : plus rien ne part vers le registre.
     pub sparks_off: bool,
+    /// J'ai demandé un serveur à Zogmate, et la réponse n'est pas réglée.
+    pub offer_asked: bool,
     /// Code d'un ami ou d'un créateur, donné au premier lancement, tant que le registre n'a pas
     /// répondu.
     pub sponsor_code: String,
@@ -594,6 +596,7 @@ impl Default for Settings {
             outfits: Vec::new(),
             favorites: BTreeSet::new(),
             sparks_off: false,
+            offer_asked: false,
             sponsor_code: String::new(),
             sparks_erased: false,
             sparks_receipt: None,

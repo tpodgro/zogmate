@@ -73,7 +73,12 @@ fn post(agent: &ureq::Agent, at: &str, request: &Request) -> Option<serde_json::
     serde_json::from_str(&text).ok()
 }
 
-fn ask(agent: &ureq::Agent, ahead: &mut i64, action: &Action) -> Result<Answer, String> {
+/// Signe une demande et l'envoie. L'erreur est le code du refus.
+pub(super) fn ask<T: serde::de::DeserializeOwned>(
+    agent: &ureq::Agent,
+    ahead: &mut i64,
+    action: &Action,
+) -> Result<T, String> {
     let lost = || "network".to_string();
     let (cert, key) = net::load_or_create_identity(&net::config_dir()).map_err(|_| lost())?;
     let mut at = url();
@@ -103,17 +108,21 @@ fn ask(agent: &ureq::Agent, ahead: &mut i64, action: &Action) -> Result<Answer, 
     }
 }
 
+pub(super) fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .http_status_as_error(false)
+        .user_agent(concat!("Zogmate/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
 /// Le fil qui parle au registre, une demande à la fois.
 fn worker(ctx: egui::Context) -> (mpsc::Sender<Action>, mpsc::Receiver<Reply>) {
     let (tx, todo) = mpsc::channel::<Action>();
     let (done, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(20)))
-            .http_status_as_error(false)
-            .user_agent(concat!("Zogmate/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into();
+        let agent = agent();
         let mut ahead = 0;
         for action in todo {
             let answer = ask(&agent, &mut ahead, &action);

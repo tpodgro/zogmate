@@ -16,6 +16,7 @@ use crate::clicks::{Click, Counter};
 use crate::creators::Door;
 use crate::follow::{self, Followers};
 use crate::ledger::{Ledger, Refusal, State};
+use crate::offers::{No, Offers, Standing};
 use crate::rules::{Item, SendLimits, Status, Tier};
 use crate::signed::{Action, CLOCK_SKEW, Checked, Receipt, Request, Seal};
 use serde::{Deserialize, Serialize};
@@ -133,6 +134,19 @@ pub enum Admin {
         n: u32,
         status: Status,
     },
+    /// Les demandes de serveur offert, et combien de places sont ouvertes.
+    Offers,
+    SetPlaces(u32),
+    /// Le serveur demandé existe : son identifiant, son adresse et sa clé.
+    AcceptOffer {
+        n: u32,
+        server: String,
+        address: String,
+        key: Option<String>,
+    },
+    RefuseOffer(u32),
+    /// Un serveur offert est supprimé, par son identifiant : sa place se libère.
+    EndOffer(String),
     /// Les alias des serveurs, puis en retirer un et le bloquer, ou le débloquer.
     Aliases,
     BlockAlias {
@@ -184,6 +198,7 @@ struct Inner {
     census: Census,
     clicks: Counter,
     aliases: Aliases,
+    offers: Offers,
 }
 
 pub struct Service {
@@ -203,11 +218,13 @@ impl Service {
     pub fn new(ledger: Ledger, seal: Seal, admin_key: String) -> Self {
         let clicks = Counter::open(ledger.beside("clics.json"));
         let aliases = Aliases::open(ledger.beside("alias.json"));
+        let offers = Offers::open(ledger.beside("offres.json"));
         Self {
             inner: Mutex::new(Inner {
                 ledger,
                 clicks,
                 aliases,
+                offers,
                 limits: Limits::default(),
                 census: Census::default(),
             }),
@@ -289,7 +306,25 @@ impl Service {
         };
         let id = checked.identity;
         let mut inner = self.lock();
-        let Inner { ledger, limits, .. } = &mut *inner;
+        let Inner {
+            ledger,
+            limits,
+            offers,
+            ..
+        } = &mut *inner;
+        let offered = match &checked.action {
+            Action::Offer => Some(Ok(())),
+            Action::AskServer(wish) => Some(offers.ask(&id, wish.clone(), from, now)),
+            Action::CancelServer => Some(offers.cancel(&id)),
+            Action::TookServer => Some(offers.taken(&id)),
+            _ => None,
+        };
+        if let Some(done) = offered {
+            return match done {
+                Ok(()) => (200, json!(offers.seen(&id))),
+                Err(no) => declined(no),
+            };
+        }
         if checked.action == Action::Open && !ledger.is_open(&id) {
             if limits.day != now / crate::rules::DAY {
                 limits.day = now / crate::rules::DAY;
@@ -316,6 +351,9 @@ impl Service {
             _ => None,
         };
         let erased = checked.action == Action::Erase;
+        if erased {
+            offers.forget(&id);
+        }
         let done = ledger.act(&id, checked.action, now);
         self.followers.tell(ledger.changed());
         match done {
@@ -415,9 +453,37 @@ impl Service {
             census,
             clicks,
             aliases,
+            offers,
             ..
         } = &mut *self.lock();
+        let offered = match &order {
+            Admin::Offers => Some(Ok(())),
+            Admin::SetPlaces(places) => Some(offers.set_places(*places)),
+            Admin::AcceptOffer {
+                n,
+                server,
+                address,
+                key,
+            } => {
+                let (address, key) = (address.clone(), key.clone());
+                Some(offers.answer(*n, server, Standing::Ready { address, key }, now))
+            }
+            Admin::RefuseOffer(n) => Some(offers.answer(*n, "", Standing::Refused, now)),
+            Admin::EndOffer(server) => Some(offers.end(server)),
+            _ => None,
+        };
+        if let Some(done) = offered {
+            return match done {
+                Ok(()) => (200, json!(offers.desk(now))),
+                Err(no) => declined(no),
+            };
+        }
         let done = match order {
+            Admin::Offers
+            | Admin::SetPlaces(_)
+            | Admin::AcceptOffer { .. }
+            | Admin::RefuseOffer(_)
+            | Admin::EndOffer(_) => Err(Refusal::BadRequest),
             Admin::Make {
                 tier,
                 uses,
@@ -513,6 +579,16 @@ impl Service {
         };
         reply.into()
     }
+}
+
+fn declined(no: No) -> Reply {
+    let status = match no {
+        No::Unavailable => 503,
+        No::BadRequest => 400,
+        No::TooMany => 429,
+        No::Full | No::Already => 422,
+    };
+    refuse(status, no.code())
 }
 
 fn refused(refusal: Refusal) -> Reply {
