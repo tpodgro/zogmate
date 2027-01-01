@@ -135,6 +135,7 @@ fn nothing_works_from_outside() {
         "historique",
         "services",
         "offerts",
+        "offerts/accepter",
         "confirmer",
         "courrier",
         "courrier/lire",
@@ -317,6 +318,91 @@ fn offered_servers_go_through_their_tool() {
     let (_, seen) = s.send("POST /api/historique", &signed, "");
     assert!(seen.contains("Serveur offert potes créé") && seen.contains(r#""kind":"servers""#));
     assert!(!seen.contains("abcdef") && !seen.contains("pris"), "{seen}");
+}
+
+/// D'une demande dans l'application au serveur donné, puis à la place rendue.
+#[cfg(unix)]
+#[test]
+fn a_wish_gets_its_server() {
+    use std::io::BufRead;
+    use zogmate_registre::offers::Wish;
+    use zogmate_registre::signed::Request;
+    let s = site("bonne");
+    let signed = s.enter();
+    let identity = rcgen::generate_simple_self_signed(vec!["zogmate".into()]).unwrap();
+    let app = |action: Action| {
+        let (cert, key) = (identity.cert.der(), identity.signing_key.serialize_der());
+        let request = Request::sign(cert, &key, zogmate_registre::now(), action).unwrap();
+        let body = serde_json::to_string(&request).unwrap();
+        let mut stream = std::net::TcpStream::connect(s.registre).unwrap();
+        let len = body.len();
+        write!(
+            stream,
+            "POST /sparks/v1 HTTP/1.1\r\nContent-Length: {len}\r\n\r\n{body}"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    let wish = || {
+        Action::AskServer(Wish {
+            name: "Les potes".into(),
+            people: 8,
+            about: "On joue ensemble le soir.".into(),
+            nickname: "Zoé".into(),
+        })
+    };
+    assert!(app(Action::Offer).contains(r#""open":false"#));
+    assert!(app(wish()).contains("offer_full"));
+    assert_eq!(s.order(&signed, r#"{"set_places":1}"#).0, 200);
+    assert!(app(wish()).contains("waiting"));
+    let (_, desk) = s.order(&signed, r#""offers""#);
+    assert!(desk.contains("On joue ensemble le soir."), "{desk}");
+
+    let socket = std::os::unix::net::UnixListener::bind(s.dir.join("offrir.sock")).unwrap();
+    let tool = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = socket.accept().unwrap();
+            let lines = std::io::BufReader::new(&stream).lines();
+            let count = lines
+                .take_while(|l| !l.as_ref().unwrap().is_empty())
+                .count();
+            assert!(count > 1);
+            let answer = "    Serveur            : Les-potes#K7QF2M9XTB\n    Clé administrateur : abcdef\nFIN 0\n";
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    let accept = |n: u32| {
+        let body = format!(
+            r#"{{"n":{n},"create":{{"create":{{"id":"potes","name":"Les potes","places":8,"file_mb":25,"disk_mb":1024,"rate_mbps":50}}}}}}"#
+        );
+        s.send("POST /api/offerts/accepter", &signed, &body)
+    };
+    // Une demande inconnue ne crée aucun serveur.
+    assert!(accept(9).1.contains("unknown_offer"));
+    let (_, done) = accept(1);
+    assert!(done.contains(r#""told":true"#), "{done}");
+    assert!(accept(1).1.contains("unknown_offer"));
+    let mine = app(Action::Offer);
+    assert!(
+        mine.contains("Les-potes#K7QF2M9XTB") && mine.contains("abcdef"),
+        "{mine}"
+    );
+    assert!(!app(Action::TookServer).contains("abcdef"));
+    let (_, seen) = s.send("POST /api/historique", &signed, "");
+    assert!(
+        seen.contains("donné à la demande n° 1") && !seen.contains("abcdef"),
+        "{seen}"
+    );
+
+    assert_eq!(
+        s.send("POST /api/offerts", &signed, r#"{"delete":"potes"}"#)
+            .0,
+        200
+    );
+    tool.join().unwrap();
+    assert!(app(Action::Offer).contains(r#""left":1,"mine":null"#));
 }
 
 #[test]

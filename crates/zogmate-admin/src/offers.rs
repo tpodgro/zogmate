@@ -105,6 +105,17 @@ impl Order {
     }
 }
 
+/// Le nom du serveur et sa clé, dans la réponse à une création. La clé manque si
+/// quelqu'un s'en est déjà servi.
+pub fn welcome(text: &str) -> (Option<String>, Option<String>) {
+    let after = |label: &str| {
+        let mut lines = text.lines().filter_map(|l| l.trim().split_once(':'));
+        let found = lines.find(|(name, _)| name.trim() == label);
+        found.map(|(_, value)| value.trim().to_string())
+    };
+    (after("Serveur"), after("Clé administrateur"))
+}
+
 /// Une ligne de `zogmate-offrir etat`.
 fn offer(line: &str) -> Option<Offer> {
     let mut f = line.split('\t');
@@ -206,6 +217,9 @@ mod tests {
         assert!(matches!(outcome("FIN 0"), Ok(t) if t.is_empty()));
         assert!(matches!(outcome("non\nFIN 1\n"), Err(Trouble::Refused(t)) if t == "non"));
         assert!(matches!(outcome("« Nom » tourne"), Err(Trouble::Down(_))));
+        let text = "« A » tourne sur le port 1.\n  À envoyer au groupe :\n    Serveur            : A#K7\n    Clé administrateur : ab12";
+        assert_eq!(welcome(text), (Some("A#K7".into()), Some("ab12".into())));
+        assert_eq!(welcome("rien"), (None, None));
         let seen = offers("deux\tDeux « 2 »\t10111\tactive\t8\t12\t1024\t40\nautre chose");
         assert_eq!(seen.len(), 1);
         assert_eq!((seen[0].port, seen[0].sent_mb), (10111, 40));

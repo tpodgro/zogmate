@@ -8,6 +8,7 @@
 use crate::cash::Nets;
 use crate::creators::Origin;
 use crate::medals::Game;
+use crate::offers;
 use crate::rules::{First, Item, Quest, Topic};
 use crate::{hex, unhex};
 use anyhow::{Context, Result, anyhow, ensure};
@@ -195,6 +196,15 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         picture: Option<String>,
     },
+    /// Où en est l'offre de serveurs, et ma demande (voir `offers`). Ni celle-ci ni
+    /// les trois suivantes ne demandent un compte Sparks.
+    Offer,
+    /// Demande un serveur offert.
+    AskServer(offers::Wish),
+    /// Retire ma demande.
+    CancelServer,
+    /// Je suis administrateur de mon serveur : sa clé peut s'effacer.
+    TookServer,
     /// Efface le compte et tout ce que le registre en sait.
     Erase,
 }

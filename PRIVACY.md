@@ -168,6 +168,12 @@ demandes :
   Une copie du feedback (texte, capture, pseudo, tag, date et version) arrive aussi dans la boîte
   `contact@zogmate.com`, hébergée par Infomaniak. Effacer ton compte n'efface pas cette copie :
   écris à cette adresse pour la faire retirer.
+  Si tu demandes un **serveur hébergé par Zogmate**, le registre garde ta demande : le nom du
+  serveur, le nombre de personnes, ta phrase sur le groupe, ton pseudo du moment, sa date et ta clé publique
+  d'identité. L'administrateur la lit pour répondre. Une demande refusée s'efface au bout de
+  trente jours, et tu peux retirer la tienne tant qu'elle attend. Une demande acceptée reste tant que le
+  serveur existe. L'application demande s'il reste des places quand tu ouvres « Créer un
+  serveur », sauf si tu as refusé les Sparks.
   Refuser les Sparks arrête les envois et garde tes objets. Au même endroit, tu peux
   effacer ton compte Sparks : le registre retire aussitôt ton identité, ton solde,
   tes objets, tes parrainages, tes codes et tes feedbacks. Un don reste compté chez l'autre personne,

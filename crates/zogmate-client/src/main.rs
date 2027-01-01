@@ -122,6 +122,8 @@ mod murmur;
 mod news;
 #[path = "gui/nudge.rs"]
 mod nudge;
+#[path = "gui/offers.rs"]
+mod offers;
 #[path = "gui/overlay.rs"]
 mod overlay;
 #[path = "gui/pace.rs"]
@@ -983,6 +985,7 @@ struct App {
     overlay: overlay::Overlay,
     overlay_ui: overlay::OverlayUi,
     sparks: sparks::Sparks,
+    offers: offers::Offers,
     /// Volumes modifiés, pas encore écrits sur le disque.
     unsaved: Option<Instant>,
 }
@@ -1160,6 +1163,7 @@ impl App {
             overlay,
             overlay_ui: Default::default(),
             sparks: Default::default(),
+            offers: Default::default(),
             unsaved: None,
         };
         app.take_place();
@@ -3044,6 +3048,7 @@ impl eframe::App for App {
         self.unpick_on_escape(ctx);
         self.look_tick(ctx);
         self.sparks_tick(ctx);
+        self.offers_tick(ctx);
         self.voice_tick();
         self.murmur(ctx.input(|i| i.time));
         theme::follow_system(ctx, &self.settings.theme);

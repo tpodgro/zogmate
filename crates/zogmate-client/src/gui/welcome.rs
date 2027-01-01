@@ -58,6 +58,8 @@ pub(super) struct Welcome {
     /// Ouvert depuis l'application, pour créer un serveur.
     later: bool,
     kind: Kind,
+    /// Un serveur hébergé par Zogmate, et non sur ce PC.
+    hosted: bool,
 }
 
 /// Le serveur de l'invitation répond-il ? Demandé avant de régler le micro,
@@ -134,6 +136,7 @@ impl Welcome {
             waiting: false,
             later: false,
             kind: Kind::default(),
+            hosted: false,
         }
     }
 
@@ -591,6 +594,17 @@ impl App {
         let i = self.host_index();
         let address = self.hostings[i].local_address();
         let name = self.hostings[i].cfg.name.clone();
+        let mut hosted = self.welcome.as_ref().is_some_and(|w| w.hosted);
+        let offer = self.ui_offer_choice(ui, &mut hosted);
+        if let Some(w) = &mut self.welcome {
+            w.hosted = hosted;
+        }
+        if offer {
+            if self.ui_offer(ui, &name) {
+                *go = Some(Step::Way);
+            }
+            return;
+        }
         let mut enter = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 18.0;
