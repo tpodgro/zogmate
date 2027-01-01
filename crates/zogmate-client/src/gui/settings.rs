@@ -130,6 +130,10 @@ pub struct WhisperKey {
     pub key: u32,
 }
 
+/// Hauteur et images par seconde d'un partage d'écran, au mieux : la taille d'origine,
+/// aussi fluide que possible.
+const BEST_SHARE: (u32, u32) = (0, 60);
+
 /// Change quand le calibrage du micro ne mesure plus de la même façon.
 const MIC_METHOD: u8 = 3;
 
@@ -184,6 +188,9 @@ pub struct Settings {
     pub shortcuts: std::collections::BTreeMap<String, u32>,
     pub share_height: u32,
     pub share_fps: u32,
+    /// La meilleure qualité a déjà remplacé l'ancien choix d'origine.
+    #[serde(default)]
+    pub share_best: bool,
     /// Mode étiré : pas de bandes noires autour d'un jeu en 4/3.
     pub share_stretched: bool,
     /// Pendant que je partage mon écran, mon solde de Sparks ne s'affiche nulle part.
@@ -487,8 +494,9 @@ impl Default for Settings {
             reply_key: 0,
             whisper_keys: Vec::new(),
             shortcuts: Default::default(),
-            share_height: 1080,
-            share_fps: 15,
+            share_height: BEST_SHARE.0,
+            share_fps: BEST_SHARE.1,
+            share_best: true,
             share_stretched: false,
             share_hides_sparks: false,
             hide_share_preview: false,
@@ -708,7 +716,7 @@ impl Settings {
             s.rendezvous = zogmate_client::net::random_hex(20);
             s.save();
         }
-        if s.recheck_mic() {
+        if s.recheck_mic() | s.raise_share() {
             s.save();
         }
         s.tidy_folders();
@@ -723,6 +731,19 @@ impl Settings {
         }
         self.mic_method = MIC_METHOD;
         self.mic_checked = false;
+        true
+    }
+
+    /// Un partage part désormais de la meilleure qualité. Qui a gardé l'ancien choix
+    /// d'origine y passe, une fois ; tout autre choix reste. Vrai s'il faut enregistrer.
+    fn raise_share(&mut self) -> bool {
+        if self.share_best {
+            return false;
+        }
+        self.share_best = true;
+        if (self.share_height, self.share_fps) == (1080, 15) {
+            (self.share_height, self.share_fps) = BEST_SHARE;
+        }
         true
     }
 
@@ -1408,6 +1429,24 @@ mod tests {
                 assert_eq!(new.get(&key), Some(&value), "{key}");
             }
         }
+    }
+
+    #[test]
+    fn a_share_starts_at_its_best() {
+        let new = Settings::default();
+        assert_eq!((new.share_height, new.share_fps), (0, 60));
+        assert!(new.share_audio && new.share_voices && !new.share_to_channel);
+        // L'ancien choix d'origine y passe une fois ; repris ensuite, il reste.
+        let mut s = Settings::parse("share_height = 1080\nshare_fps = 15").unwrap();
+        assert!(s.raise_share());
+        assert_eq!((s.share_height, s.share_fps), (0, 60));
+        (s.share_height, s.share_fps) = (1080, 15);
+        assert!(!s.raise_share());
+        assert_eq!((s.share_height, s.share_fps), (1080, 15));
+        // Un choix fait à la main ne bouge pas.
+        let mut s = Settings::parse("share_height = 720\nshare_fps = 60").unwrap();
+        s.raise_share();
+        assert_eq!((s.share_height, s.share_fps), (720, 60));
     }
 
     #[test]

@@ -718,21 +718,7 @@ impl App {
                     {
                         s.save();
                     }
-                    let mut quality = (s.share_height, s.share_fps);
-                    let mut kinds = vec![
-                        ((720, 60), tr("Fluide")),
-                        ((1080, 30), tr("Nette")),
-                        ((0, 30), tr("Native")),
-                    ];
-                    if !kinds.iter().any(|(q, _)| *q == quality) {
-                        kinds.push((quality, tr("La mienne")));
-                    }
-                    let hint = match quality.0 {
-                        0 => tf!("Taille d'origine, {} images par seconde", quality.1),
-                        h => tf!("{}p, {} images par seconde", h, quality.1),
-                    };
-                    if form::pick(ui, tr("Qualité"), &hint, &mut quality, &kinds) {
-                        (s.share_height, s.share_fps) = quality;
+                    if super::prefs::share_quality(ui, s) {
                         s.save();
                     }
                     if !alone

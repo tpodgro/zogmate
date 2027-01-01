@@ -286,6 +286,10 @@ fn draws_for_sparks(players: [&Player; 3]) {
                 (t.stage == Stage::Waiting && t.id != before).then_some(())
             });
             p.act(Act::Join);
+            // Assis avant que le suivant n'arrive : les places se donnent dans l'ordre.
+            p.bet("une place", |t, _| {
+                (t.id != before && t.me.is_some()).then_some(())
+            });
         }
     };
     ana.act(Act::Open(Setup::new(Kind::Draw)));
