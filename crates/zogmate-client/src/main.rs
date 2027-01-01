@@ -245,7 +245,7 @@ use std::time::{Duration, Instant};
 use theme::{bold, pal};
 use tour::Spot;
 use tree::DragChannel;
-use zogmate_client::audio::{self, AudioOptions, Blocks, Controls, TransmitMode};
+use zogmate_client::audio::{self, AudioOptions, Blocks, Controls, Through, TransmitMode};
 use zogmate_client::net;
 use zogmate_client::saver;
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session};
@@ -526,33 +526,32 @@ struct ServerView {
 }
 
 impl ServerView {
-    /// Qui je n'entends qu'à travers un partage que je regarde, et qui partage.
-    /// Entendue par deux partages, elle vient de celui que j'écoute (`heard`).
-    fn heard_through(&self, heard: Option<ClientId>) -> HashMap<ClientId, ClientId> {
-        let Some(voiced) = &self.voiced else {
-            return HashMap::new();
-        };
-        let near = [
+    /// Qui parle là où a lieu un partage que je regarde, et par quel partage.
+    /// Entendue par deux partages, une voix vient de celui que j'écoute (`heard`).
+    fn heard_through(&self, heard: Option<ClientId>) -> HashMap<ClientId, Through> {
+        let places = [
             Some(self.my_channel()),
             self.listening.get(&self.me).copied(),
         ];
-        let shares = self.watching.iter().filter(|id| voiced.contains(id));
-        let mut shares: Vec<ClientId> = shares.copied().collect();
+        let near = |s: &ClientInfo| places.contains(&Some(s.channel));
+        // D'ailleurs, un partage n'a de voix que si son auteur l'a voulu.
+        let voiced = |id| self.voiced.as_ref().is_some_and(|v| v.contains(&id));
+        let shares = self.watching.iter().filter_map(|id| self.clients.get(id));
+        let mut shares: Vec<&ClientInfo> = shares.filter(|s| near(s) || voiced(s.id)).collect();
         // Le dernier l'emporte.
-        shares.sort_by_key(|id| Some(*id) == heard);
+        shares.sort_by_key(|s| Some(s.id) == heard);
+        let through = |sharer, near| Through { sharer, near };
         shares
-            .iter()
-            .filter_map(|id| self.clients.get(id))
-            .filter(|s| !near.contains(&Some(s.channel)))
+            .into_iter()
             .flat_map(|s| {
                 let around = self.clients.values().filter(|c| c.channel == s.channel);
-                around.map(|c| (c.id, s.id))
+                around.map(move |c| (c.id, through(s.id, near(s))))
             })
             // De quelqu'un que je ne vois pas, je n'entends que son partage.
             .chain(
                 self.unseen_shares()
                     .filter(|s| self.watching.contains(&s.sharer))
-                    .map(|s| (s.sharer, s.sharer)),
+                    .map(|s| (s.sharer, through(s.sharer, false))),
             )
             .collect()
     }

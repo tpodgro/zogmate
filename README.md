@@ -267,7 +267,8 @@ complémentaires* puis *Exécuter quand même*.
   ambiances, sont calculés d'avance par `tools/gen-sons.py` ; ses cartes et les objets de
   ses mini-jeux, par `tools/gen-refuge.py` et `tools/gen-corvees.py` (avec Blender). Seul
   les coupe le volume du jeu, dans son bandeau : ni le son coupé, qui ne fait taire que
-  les voix, ni les réglages des notifications n'y changent rien.
+  les voix (celles d'un stream qu'on regarde restent, à son volume), ni les réglages des
+  notifications n'y changent rien.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa
   flamme : une réaction toutes les deux secondes, parmi douze. Il peut aussi **lancer un
   objet** sur un autre joueur (peau de banane, tomate, seau d'eau, bombe, rose…), depuis le
