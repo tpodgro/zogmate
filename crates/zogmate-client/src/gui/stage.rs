@@ -710,6 +710,7 @@ impl App {
                     let mut kinds = vec![
                         ((720, 60), tr("Fluide")),
                         ((1080, 30), tr("Nette")),
+                        ((1080, 60), tr("Nette et fluide")),
                         ((0, 30), tr("Native")),
                     ];
                     if !kinds.iter().any(|(q, _)| *q == quality) {

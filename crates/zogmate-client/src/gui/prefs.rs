@@ -423,7 +423,7 @@ impl App {
         }
     }
 
-    /// Trois qualités en clair, les chiffres dessous.
+    /// Quatre qualités en clair, les chiffres dessous.
     fn screen_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
         let s = &mut self.settings;
         for (icon, name, hint, height, fps) in [
@@ -440,6 +440,13 @@ impl App {
                 tr("1080p, 30 images par seconde. Convient presque toujours."),
                 1080,
                 30,
+            ),
+            (
+                icons::BOLT,
+                tr("Nette et fluide"),
+                tr("1080p, 60 images par seconde. Demande un bon PC et une bonne connexion."),
+                1080,
+                60,
             ),
             (
                 icons::FULLSCREEN,
