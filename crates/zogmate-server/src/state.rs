@@ -4778,11 +4778,12 @@ impl Server {
                 return;
             };
             // Comme micro ouvert : d'un autre canal, on n'entend que si le
-            // partage en emporte les voix.
+            // partage en emporte les voix. Le son coupé n'y change rien : c'est
+            // le son du stream, qui a son propre volume.
             for v in me.share.iter().flat_map(|s| s.viewers.keys()) {
                 if let Some(c) = st.clients.get(v)
                     && (c.info.channel == ch || c.listening == Some(ch) || me.share_voices)
-                    && !c.info.deafened
+                    && !c.bot
                 {
                     c.link.send_voice(&packet);
                 }
@@ -4806,12 +4807,12 @@ impl Server {
         if st.channels.get(&ch).is_some_and(|c| c.no_voice) {
             return;
         }
-        // Partages de ce canal qui emportent ses voix.
-        let voiced: Vec<(ClientId, &Share)> = st
+        // Partages de ce canal, et s'ils en emportent les voix.
+        let shares: Vec<(&Client, &Share)> = st
             .clients
             .values()
-            .filter(|c| c.share_voices && c.info.channel == ch)
-            .filter_map(|c| Some((c.info.id, c.share.as_ref()?)))
+            .filter(|c| c.info.channel == ch)
+            .filter_map(|c| Some((c, c.share.as_ref()?)))
             .collect();
         let Some(me) = st.clients.get(&from) else {
             return;
@@ -4819,16 +4820,22 @@ impl Server {
         // Un partage montré à tout le serveur n'emporte, vers ceux qui ne
         // pourraient pas entrer ici, que la voix de son auteur.
         let through = |c: &Client| {
-            let mut shares = voiced.iter();
-            shares.any(|(sharer, s)| {
-                s.viewers.contains_key(&c.info.id)
-                    && (*sharer == from || Self::may_visit(&st, c, ch))
+            shares.iter().any(|(sharer, s)| {
+                sharer.share_voices
+                    && s.viewers.contains_key(&c.info.id)
+                    && (sharer.info.id == from || Self::may_visit(&st, c, ch))
             })
+        };
+        // Son coupé, on n'entend plus que les voix du stream qu'on regarde :
+        // celles du canal où il a lieu.
+        let open = |c: &Client| {
+            let watches = |(_, s): &(&Client, &Share)| s.viewers.contains_key(&c.info.id);
+            !c.info.deafened || !c.bot && shares.iter().any(watches)
         };
         for c in st.clients.values() {
             if c.info.id != from
                 && (c.info.channel == ch || c.listening == Some(ch) || through(c))
-                && !c.info.deafened
+                && open(c)
                 && Self::game_hears(&st, ch, c, me)
             {
                 // Échec = client saturé ou parti : on jette le paquet, c'est de la voix.

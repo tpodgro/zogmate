@@ -3520,6 +3520,70 @@ fn a_share_carries_the_voices_of_its_channel_on_request() {
     until(&[], "plus de partage, plus de voix");
 }
 
+/// Son coupé, on n'entend plus que les voix du stream qu'on regarde : celles de son
+/// canal, qu'on y soit, ou d'ailleurs si celui qui partage les emporte.
+#[test]
+fn a_cut_sound_leaves_the_voices_of_the_watched_share() {
+    let srv = server("sonvoix", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let mut carol = join(&srv, "Carol");
+    let mut dave = join(&srv, "Dave");
+    let (home, away) = (carol.channel, carol.channel + 1);
+    move_to(&mut dave, away);
+    carol.s.controls.set_cut(false, true);
+    carol.s.msg(ClientMsg::SetState {
+        muted: true,
+        deafened: true,
+    });
+    bob.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        fps: 10,
+        ..Default::default()
+    }));
+    hear(&carol, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == bob.me && c.sharing => Some(()),
+        _ => None,
+    });
+    let until = |c: &Client, wanted: &[ClientId], what: &str| {
+        let wanted: std::collections::HashSet<_> = wanted.iter().copied().collect();
+        let start = Instant::now();
+        while *c.s.controls.speaking.lock().unwrap() != wanted {
+            assert!(start.elapsed() < Duration::from_secs(8), "{what}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    until(&carol, &[], "son coupé, sans regarder");
+    std::thread::sleep(Duration::from_millis(600));
+    until(&carol, &[], "toujours rien");
+
+    // Dans le canal du stream.
+    carol.s.send(Command::Watch(bob.me));
+    until(&carol, &[alice.me, bob.me], "les voix du stream");
+    carol.s.send(Command::Unwatch(bob.me));
+    until(&carol, &[], "plus de stream, plus de voix");
+
+    // D'un autre canal : les voix du stream si Bob les emporte, jamais celles d'ici.
+    move_to(&mut carol, away);
+    carol.s.send(Command::Watch(bob.me));
+    std::thread::sleep(Duration::from_millis(600));
+    until(&carol, &[], "Bob n'emporte pas les voix");
+    bob.s.msg(ClientMsg::ShareVoices(true));
+    until(&carol, &[alice.me, bob.me], "les voix emportées, sans Dave");
+
+    // Micro coupé, le streameur parle encore à ses spectateurs.
+    move_to(&mut carol, home);
+    carol.s.send(Command::Watch(bob.me));
+    bob.s.controls.on_air.store(true, Ordering::Relaxed);
+    bob.s.controls.muted.store(true, Ordering::Relaxed);
+    bob.s.msg(ClientMsg::SetState {
+        muted: true,
+        deafened: false,
+    });
+    alice.s.controls.muted.store(true, Ordering::Relaxed);
+    until(&carol, &[bob.me], "le streameur, micro coupé");
+}
+
 /// Ce que `c` sait des partages dont la portée a été choisie : ceux montrés à
 /// tout le serveur, et ceux réservés à leur canal.
 fn reaches(c: &Client, what: &str, open: &[&Client], narrow: &[&Client]) {

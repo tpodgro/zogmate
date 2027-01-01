@@ -237,6 +237,15 @@ impl Blocks {
     }
 }
 
+/// Par quel partage que je regarde j'entends quelqu'un.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Through {
+    pub sharer: ClientId,
+    /// Je l'entends aussi sans ce partage, parce que je suis dans son canal ou que
+    /// je l'écoute. Le volume du partage n'est alors le sien que son coupé.
+    pub near: bool,
+}
+
 /// Réglages partagés entre l'interface et les threads audio.
 pub struct Controls {
     pub muted: AtomicBool,
@@ -287,9 +296,8 @@ pub struct Controls {
     volume_bits: AtomicU32,
     /// Amener toutes les voix au même volume.
     pub even_voices: AtomicBool,
-    /// Personnes que je n'entends qu'à travers un partage, et qui partage :
-    /// le volume du partage est aussi le leur.
-    pub through_share: Mutex<HashMap<ClientId, ClientId>>,
+    /// Personnes qui parlent là où a lieu un partage que je regarde.
+    pub through_share: Mutex<HashMap<ClientId, Through>>,
     /// Volume de toutes les voix d'un coup (sans les partages d'écran).
     voice_volume_bits: AtomicU32,
     pub transmitting: AtomicBool,
@@ -2000,18 +2008,11 @@ struct Desk {
     voices: Limiter,
     shares: Limiter,
     out: Limiter,
-    /// Mon son était coupé à la trame d'avant.
-    deaf: bool,
 }
 
 impl Desk {
     /// Réunit les voix (mono, au centre) et les partages (stéréo) dans `shares`.
-    /// `deaf`, mon son coupé, ne fait taire que les voix : les partages ont leur
-    /// propre volume.
-    fn blend(&mut self, voices: &mut [f32], shares: &mut [f32], deaf: bool) {
-        let open = |deaf: bool| if deaf { 0.0 } else { 1.0 };
-        dsp::ramp(voices, open(self.deaf), open(deaf));
-        self.deaf = deaf;
+    fn blend(&mut self, voices: &mut [f32], shares: &mut [f32]) {
         self.voices.hold(voices, 0.9);
         self.shares.hold_stereo(shares, 0.35);
         for (v, sides) in voices.iter().zip(shares.chunks_mut(2)) {
@@ -2025,6 +2026,23 @@ fn share_gain(id: &ClientId, heard: &HashSet<ClientId>, volumes: &HashMap<Client
     match heard.contains(id) {
         true => volumes.get(id).copied().unwrap_or(1.0),
         false => 0.0,
+    }
+}
+
+/// Ce que mon son coupé et les partages que je regarde laissent d'une voix.
+/// `of_share` donne le volume d'un partage. Son coupé, il ne reste que les voix
+/// d'un partage que je regarde, à son volume : ni les autres, ni les chuchotements.
+fn voice_gain(
+    through: Option<&Through>,
+    deaf: bool,
+    whispers: bool,
+    of_share: impl Fn(&ClientId) -> f32,
+) -> f32 {
+    match through {
+        _ if deaf && whispers => 0.0,
+        Some(t) if deaf || !t.near => of_share(&t.sharer),
+        None if deaf => 0.0,
+        _ => 1.0,
     }
 }
 
@@ -2098,6 +2116,7 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
                 .unwrap_or_default();
             let hushed = controls.clips.hushed();
             let even = controls.even_voices.load(Ordering::Relaxed);
+            let deaf = controls.deafened.load(Ordering::Relaxed);
             let mut sp = speakers.lock().unwrap();
             // Gardé longtemps : on n'a pas à réapprendre le volume de quelqu'un
             // après chaque silence.
@@ -2114,7 +2133,7 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
                     let from = if *share { "un partage" } else { "une voix" };
                     tracing::info!("sifflement de {hz:.0} Hz coupé dans {from}");
                 }
-                let of_share = |id| share_gain(id, &heard, &share_volumes);
+                let of_share = |id: &ClientId| share_gain(id, &heard, &share_volumes);
                 let (bus, vol) = if *share {
                     let on = if hushed == Some(*id) { 0.0 } else { 1.0 };
                     (&mut mix[..], of_share(id) * SHARE_LEVEL * on)
@@ -2125,7 +2144,7 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
                     }
                     s.level.process(one, even);
                     let own = volumes.get(id).copied().unwrap_or(1.0);
-                    let around = through.get(id).map_or(1.0, of_share);
+                    let around = voice_gain(through.get(id), deaf, s.whispers(), of_share);
                     (&mut voices_bus[..], own * around * voices)
                 };
                 // Un clip garde le partage et la voix de celui qui partage, quels
@@ -2166,8 +2185,7 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
         // Devant le règlement, on n'entend rien du tout, pas même un partage.
         let held = controls.held.load(Ordering::Relaxed);
         let gain = if held { 0.0 } else { controls.volume() * duck };
-        let deaf = controls.deafened.load(Ordering::Relaxed);
-        desk.blend(&mut voices_bus, &mut mix, deaf);
+        desk.blend(&mut voices_bus, &mut mix);
         // Pendant que je parle, ce que j'entends baisse si je l'ai demandé.
         let low = match controls.treatment.duck_db.load(Ordering::Relaxed) {
             db if controls.transmitting.load(Ordering::Relaxed) => 10f32.powf(-(db as f32) / 20.0),
@@ -2438,7 +2456,7 @@ mod tests {
                     0.0
                 };
             }
-            desk.blend(&mut voice, &mut game, false);
+            desk.blend(&mut voice, &mut game);
             for ((sides, v), a) in game.chunks(2).zip(&voice).zip(&alone) {
                 assert!((v - a).abs() < 1e-4);
                 assert!(sides.iter().all(|s| s.abs() < 0.95));
@@ -2446,21 +2464,30 @@ mod tests {
         }
     }
 
-    /// Son coupé, les voix se taisent et le partage qu'on regarde reste.
+    /// Son coupé, il ne reste que les voix du partage qu'on regarde, à son volume.
     #[test]
-    fn a_cut_sound_silences_the_voices_not_the_shares() {
-        let mut desk = Desk::default();
-        let mut hear = |voice: f32, share: f32, deaf: bool| {
-            let mut voices = [voice; FRAME_SAMPLES];
-            let mut mix = [share; FRAME_SAMPLES * 2];
-            desk.blend(&mut voices, &mut mix, deaf);
-            mix[FRAME_SAMPLES * 2 - 1]
+    fn a_cut_sound_keeps_the_voices_of_the_watched_share() {
+        let gain = |through: Option<(ClientId, bool)>, deaf, whispers| {
+            let through = through.map(|(sharer, near)| Through { sharer, near });
+            voice_gain(through.as_ref(), deaf, whispers, |id| {
+                if *id == 7 { 0.25 } else { 0.0 }
+            })
         };
-        assert!((hear(0.2, 0.1, false) - 0.3).abs() < 1e-3);
-        hear(0.2, 0.1, true);
-        assert_eq!(hear(0.2, 0.0, true), 0.0);
-        assert!((hear(0.2, 0.1, true) - 0.1).abs() < 1e-3);
-        assert!((hear(0.2, 0.1, false) - 0.3).abs() < 1e-3);
+        let (near, far) = (Some((7, true)), Some((7, false)));
+        // Son ouvert : mon canal garde son volume.
+        assert_eq!(
+            [None, near, far].map(|t| gain(t, false, false)),
+            [1.0, 1.0, 0.25]
+        );
+        // Son coupé : tout passe par le partage.
+        assert_eq!(
+            [None, near, far].map(|t| gain(t, true, false)),
+            [0.0, 0.25, 0.25]
+        );
+        // D'un partage à l'écran qu'on n'écoute pas, rien.
+        assert_eq!(gain(Some((8, true)), true, false), 0.0);
+        // Un chuchotement n'est pas le son du stream.
+        assert_eq!([None, near, far].map(|t| gain(t, true, true)), [0.0; 3]);
     }
 
     /// Couper le son coupe le micro, et le rendre remet le micro comme il était.

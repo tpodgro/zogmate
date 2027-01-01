@@ -1028,7 +1028,7 @@ function onControl(m) {
     }
     case 'Listening':
       if (v.channel) S.listening.set(v.client, v.channel); else S.listening.delete(v.client);
-      renderTree(); renderVoiceStatus(); break;
+      applyVolumes(); renderTree(); renderVoiceStatus(); break;
     case 'Rejected':
       // Après une mise à jour, tout le monde revient d'un coup : on patiente.
       if (S.resume && /serveur plein|trop de connexions/i.test(v.reason || '')) { const ws = S.ws; S.ws = null; if (ws) ws.close(); lost(); break; }
@@ -5136,13 +5136,16 @@ function pcmOf(ad, sides) {
 
 // Avec plusieurs partages à l'écran, on entend celui qu'on a choisi, ou tous.
 const audible = (sharer) => sharer === S.watching || (allSounds && S.wall.includes(sharer));
-// Vrai si je n'entends cette personne qu'à travers un partage que je regarde.
+// Le partage que je regarde par lequel j'entends cette personne. Dans mon canal, ou
+// dans celui que j'écoute, je l'entends sans lui, sauf son coupé.
 function throughShare(id) {
   const c = S.clients.get(id);
   // De quelqu'un que je ne vois pas, je n'entends que son partage.
   if (!c && S.wall.includes(id)) return { heard: audible(id) };
-  if (!c || !S.voiced || c.channel === myChannel() || c.channel === S.listening.get(S.me)) return null;
-  const from = S.wall.filter((w) => S.voiced.has(w) && S.clients.get(w)?.channel === c.channel);
+  if (!c) return null;
+  const near = c.channel === myChannel() || c.channel === S.listening.get(S.me);
+  if (near && !S.deafened) return null;
+  const from = S.wall.filter((w) => (near || S.voiced?.has(w)) && S.clients.get(w)?.channel === c.channel);
   return from.length ? { heard: from.some(audible) } : null;
 }
 // Un jeu ou une vidéo couvrirait les voix s'il était joué tel quel : le son d'un
@@ -5152,7 +5155,7 @@ function peerGain(id) {
   if (typeof id === 'string') return (clipHushed && id === 's' + clipHushed) || !audible(+id.slice(1)) ? 0 : share * 0.5;
   const c = S.clients.get(id);
   const through = throughShare(id);
-  return ((c && S.userVolume[c.identity]) ?? 100) / 100 * (!through ? 1 : through.heard ? share : 0);
+  return ((c && S.userVolume[c.identity]) ?? 100) / 100 * (!through ? (S.deafened ? 0 : 1) : through.heard ? share : 0);
 }
 // La voix de quelqu'un, ou le son de son partage (« s » devant son numéro).
 function peer(id) {
@@ -5399,11 +5402,11 @@ function loudness(pcm) {
 
 function onVoice(data) {
   if (S.held || !audioReady || !CAN_HEAR || data.length < 8) return;
-  // Son coupé : plus de voix, mais toujours le partage qu'on regarde, qui a son volume.
-  if (S.deafened && !(data[7] & FLAG_SHARE)) return;
   const dv = new DataView(data.buffer, data.byteOffset);
   const sender = dv.getUint32(1, true);
   const flags = data[7];
+  // Son coupé : il ne reste que le partage qu'on regarde et ses voix, à son volume.
+  if (S.deafened && !(flags & FLAG_SHARE) && ((flags & FLAG_WHISPER) || !throughShare(sender))) return;
   const opus = data.subarray(8);
   if ((flags & FLAG_WHISPER) && blocks(S.clients.get(sender), 'whispers')) return;
   // Les derniers sons d'un partage qu'on vient de quitter.
@@ -5982,6 +5985,8 @@ $('on-air-off').onclick = () => { S.settings.streamVoice = false; store.set('set
 
 function pushState() {
   send({ SetState: { muted: S.held || S.muted, deafened: S.held || S.deafened } });
+  // Son coupé, les voix d'un stream prennent son volume.
+  applyVolumes();
   renderButtons();
 }
 
