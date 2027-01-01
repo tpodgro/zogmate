@@ -31,6 +31,8 @@ pub const WHOLE: Duration = Duration::from_secs(90);
 const SNAP: Duration = Duration::from_millis(150);
 /// Place prise au plus par un partage regardé.
 const MAX_BYTES: usize = 200 << 20;
+/// Pareil pour ce que le disque a refusé, qui reste en mémoire.
+const MAX_HELD: usize = 64 << 20;
 /// Au-delà sans image complète, on ne garde plus rien jusqu'à la prochaine : le
 /// serveur, trop ancien, n'en demande pas.
 const MAX_RUN: usize = 96 << 20;
@@ -61,6 +63,8 @@ pub struct Tape {
     /// Commence toujours par une image complète.
     shots: VecDeque<Shot>,
     bytes: usize,
+    /// Ce qui, là-dedans, est en mémoire.
+    held: usize,
     /// Une trame stéréo de 20 ms à chaque fois.
     sound: VecDeque<(Instant, Kept)>,
     /// Combien, à la fin, attendent encore en mémoire.
@@ -77,19 +81,23 @@ impl Tape {
             return;
         }
         self.bytes += raw.len();
+        self.held += raw.held();
         self.shots.push_back(Shot { at, raw, key });
         // Avant la dernière image complète qui précède le début, rien ne sert.
         let start = at.checked_sub(WHOLE);
         while let Some(next) = self.next_key()
-            && (self.bytes > MAX_BYTES || start.is_some_and(|s| self.shots[next].at <= s))
+            && (self.bytes > MAX_BYTES
+                || self.held > MAX_HELD
+                || start.is_some_and(|s| self.shots[next].at <= s))
         {
             for old in self.shots.drain(..next) {
                 self.bytes -= old.raw.len();
+                self.held -= old.raw.held();
             }
         }
-        if self.bytes > MAX_RUN && self.next_key().is_none() {
+        if (self.bytes > MAX_RUN || self.held > MAX_HELD) && self.next_key().is_none() {
             self.shots.clear();
-            self.bytes = 0;
+            (self.bytes, self.held) = (0, 0);
             self.lost = true;
         }
     }
@@ -1304,6 +1312,19 @@ mod tests {
         assert!(tape.shots[0].key && !tape.lost);
         assert_eq!(tape.bytes, tape.shots.len() << 20);
         assert!(tape.bytes <= MAX_BYTES);
+    }
+
+    /// Disque plein : le clip sera plus court, mais la mémoire ne se remplit pas.
+    #[test]
+    fn a_refusing_disk_does_not_fill_the_memory() {
+        let mut tape = Tape::default();
+        let t0 = clock();
+        let raw = Bytes::from(vec![0; 1 << 20]);
+        for i in 0..500 {
+            tape.see(t0 + ms(i * 10), raw.clone().into(), i % 20 == 0);
+            assert!(tape.held <= MAX_HELD && tape.held == tape.bytes);
+        }
+        assert!(tape.shots[0].key && tape.shots.len() > 20);
     }
 
     /// Tout part sur le disque, sauf la dernière seconde de son.

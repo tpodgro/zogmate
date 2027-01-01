@@ -68,7 +68,7 @@ pub(super) fn upload(
     let look = egui::TextureOptions::LINEAR;
     match texture {
         Some((serial, tex)) => {
-            tex.set(image, look);
+            super::stage::repaint(tex, image);
             *serial = frame.serial;
         }
         None => *texture = Some((frame.serial, ctx.load_texture("video", image, look))),
