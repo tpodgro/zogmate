@@ -510,9 +510,11 @@ impl App {
                         {
                             change = true;
                         }
-                        if self.stage.sharing.as_ref().is_some_and(|s| s.camera.is_some()) {
-                            ui.label(icons::text_sized(icons::CAMERA, "", 14.0, Some(p.dim)))
-                                .on_hover_text(tr("avec ta webcam"));
+                        if let Some(id) = self.shared_camera() {
+                            let tip = tr("L'image de ta webcam");
+                            if icons::button(ui, icons::CAMERA, tip).clicked() {
+                                self.open_studio(id);
+                            }
                         }
                         match &trouble {
                             Some((text, _)) if hidden => {

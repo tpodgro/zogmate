@@ -133,6 +133,8 @@ pub struct Stage {
     zooms: HashMap<ClientId, Zoom>,
     /// Webcams que je ne veux pas voir.
     hidden_cameras: HashSet<ClientId>,
+    /// Le réglage de l'image de ma webcam, ouvert.
+    pub(super) studio: Option<super::webcam::Studio>,
     /// Où la souris emmène la fenêtre des partages.
     dragged_to: Option<egui::Pos2>,
     /// La fenêtre à part, tant qu'elle est ouverte.
@@ -195,6 +197,7 @@ impl Default for Stage {
             scene_width: 0.0,
             zooms: HashMap::new(),
             hidden_cameras: HashSet::new(),
+            studio: None,
             dragged_to: None,
             window: None,
         }
@@ -490,6 +493,10 @@ impl App {
     }
 
     pub(super) fn ui_share_picker(&mut self, ctx: &egui::Context) {
+        // Le réglage de la webcam passe devant, et la rend en se fermant.
+        if self.stage.studio.is_some() {
+            return;
+        }
         let Some(mut picker) = self.stage.picker.take() else {
             return;
         };
@@ -536,6 +543,8 @@ impl App {
         let mut start = false;
         let mut reload = false;
         let mut fix_camera = false;
+        let mut tune = None;
+        let look = self.settings.camera_look.clone();
         let camera_access = self.consent.camera;
         let title = if picker.change {
             tr("Que veux-tu montrer à la place ?")
@@ -675,6 +684,11 @@ impl App {
                     if alone {
                         let hint = tr("Elle s'allume quand tu cliques sur Partager");
                         form::row(ui, tr("Ta webcam seule"), hint, 10.0, |_| ());
+                        if let Some(Source::Camera(id)) = picker.selected
+                            && super::webcam::entry(ui, &look)
+                        {
+                            tune = Some(id);
+                        }
                     } else {
                         ui.add_enabled_ui(can_sound, |ui| {
                             let mut on = picker.audio && can_sound;
@@ -694,8 +708,17 @@ impl App {
                             &mut picker.place,
                             &mut picker.size,
                             &picker.cameras,
-                            chosen.and_then(|i| i.texture.as_ref()),
+                            (
+chosen.and_then(|i| i.texture.as_ref()),
+look.shape.ratio().unwrap_or(16.0 / 9.0),
+),
                         );
+                        if picker.with_camera
+                            && let Some(id) = picker.camera
+                            && super::webcam::entry(ui, &look)
+                        {
+                            tune = Some(id);
+                        }
                     }
                     let v = self.view.as_ref();
                     let aimed = v.filter(|v| v.reaches.is_some());
@@ -772,6 +795,9 @@ impl App {
         });
         picker.voices = wanted;
         keep &= open;
+        if let Some(id) = tune {
+            self.open_studio(id);
+        }
         if fix_camera {
             self.consent.card = Some(What::Camera);
         }
@@ -2697,7 +2723,8 @@ fn ui_camera_choice(
     place: &mut CameraPlace,
     size: &mut CameraSize,
     all: &[camera::CameraInfo],
-    behind: Option<&egui::TextureHandle>,
+    // Ce qui est partagé, et la forme de la webcam.
+    (behind, ratio): (Option<&egui::TextureHandle>, f32),
 ) {
     let hint = if all.is_empty() {
         tr("Aucune webcam trouvée")
@@ -2744,7 +2771,7 @@ fn ui_camera_choice(
     };
     form::pick(ui, tr("Sa place"), hint, place, &places);
     if *place != CameraPlace::Apart {
-        place_pad(ui, place, *size, behind);
+        place_pad(ui, place, *size, behind, ratio);
     }
     let sizes = [
         (CameraSize::Small, tr("Petite")),
@@ -2760,6 +2787,7 @@ fn place_pad(
     place: &mut CameraPlace,
     size: CameraSize,
     behind: Option<&egui::TextureHandle>,
+    ratio: f32,
 ) {
     let p = pal();
     let most = egui::vec2(ui.available_width().min(320.0), 180.0);
@@ -2777,8 +2805,8 @@ fn place_pad(
             .paint_at(ui, image);
     }
     // Sa vraie forme n'est connue qu'une fois allumée : presque toujours du 16/9.
-    let w = image.width() * size.part();
-    let camera = egui::vec2(w, (w * 9.0 / 16.0).min(image.height() * 0.6));
+    let h = (image.width() * size.part() / ratio).min(image.height() * 0.6);
+    let camera = egui::vec2(h * ratio, h);
     let room = image.size() - camera;
     let (x, y) = place.spot((room.x, room.y), image.width() / 60.0);
     let camera = egui::Rect::from_min_size(image.min + egui::vec2(x, y), camera);

@@ -207,7 +207,10 @@ complémentaires* puis *Exécuter quand même*.
   fichiers temporaires qui s'effacent seuls, pas en mémoire.
 - **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se glisse
   où tu veux sur l'image, avant le partage ou pendant, depuis l'aperçu, ou se pose
-  dans un coin. Séparée, chacun la place, l'agrandit ou la masque de son côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
+  dans un coin. Séparée, chacun la place, l'agrandit ou la masque de son côté. Dans
+  l'application, « Son image » règle ses couleurs, son cadrage et son arrière-plan,
+  flouté ou remplacé par une image. Tout se calcule sur ton PC, et seulement si tu
+  t'en sers. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
   Capture…) et dans le navigateur. Sur un téléphone, passe de la caméra selfie à
   celle du dos sans couper le partage.
 - **Streams Twitch** : donne ta chaîne dans ton profil. Quand tu es en direct,
@@ -1153,6 +1156,11 @@ recherche de GIF utilise l'API de GIPHY (« Powered by GIPHY »).
 Les icônes de l'interface viennent de
 [Material Symbols](https://github.com/google/material-design-icons) (Google,
 Apache 2.0) ; `tools/gen-icons.py` les assemble.
+
+Le modèle qui détoure la personne devant sa webcam est « Selfie Segmenter » de
+[MediaPipe](https://github.com/google-ai-edge/mediapipe) (Google, Apache 2.0) ;
+`tools/gen-webcam.py` le range. Le portrait des tests est une photo de la NASA, dans
+le domaine public.
 
 Les voix qui annoncent les évènements sont des voix de synthèse, faites avec
 [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) de Kyutai (code MIT,

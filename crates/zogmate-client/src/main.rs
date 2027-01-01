@@ -224,6 +224,8 @@ mod vault;
 mod viewer;
 #[path = "gui/village.rs"]
 mod village;
+#[path = "gui/webcam.rs"]
+mod webcam;
 #[path = "gui/welcome.rs"]
 mod welcome;
 #[path = "gui/whole.rs"]
@@ -1039,6 +1041,7 @@ impl App {
         let my_identity = net::load_or_create_identity(&net::config_dir())
             .map(|(cert, _)| zogmate_proto::identity_of(&cert))
             .unwrap_or_default();
+        zogmate_client::camera::set_look(&settings.camera_look);
         let overlay = overlay::Overlay::new(controls.clone(), &settings.overlay, &settings.obs);
         let keys = keys::Keys::start(
             controls.clone(),
@@ -3119,6 +3122,7 @@ impl eframe::App for App {
         self.ui_returns(ctx);
         self.ui_game_choice(ctx);
         self.ui_share_picker(ctx);
+        self.ui_studio(ctx);
         self.ui_clips(ctx);
         self.ui_poke_banner(ctx);
         self.ui_call_banner(ctx);
