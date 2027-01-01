@@ -2,6 +2,7 @@
 //! à droite de celle de Zogmate si on préfère. On les jette en les faisant glisser
 //! hors de l'écran.
 
+use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{App, Toast, alerts, emoji, icons, motion, pace, sparks};
 use eframe::egui::{self, ViewportCommand};
@@ -18,6 +19,8 @@ const QUICK: f32 = 600.0;
 const GONE: f32 = WIDE + 40.0;
 /// Autour des bulles, dans leur propre fenêtre.
 const PAD: f32 = 12.0;
+/// Côté de la zone où un clic vise la croix.
+const REACH: f32 = 36.0;
 /// Taille de leur fenêtre avant de les avoir dessinées.
 const FIRST: egui::Vec2 = egui::vec2(WIDE + 2.0 * PAD, 80.0);
 
@@ -91,6 +94,8 @@ impl Toast {
 #[derive(Default)]
 struct Shown {
     clicked: Option<usize>,
+    /// Sa croix : elle se ferme, sans mener nulle part.
+    closed: Option<usize>,
     rects: Vec<egui::Rect>,
 }
 
@@ -162,7 +167,9 @@ impl App {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| self.bubbles(ui, &all, false))
             .inner;
-        if let Some(n) = shown.clicked {
+        if let Some(n) = shown.closed {
+            self.close_bubble(n);
+        } else if let Some(n) = shown.clicked {
             let text = self.toasts[n].text.clone();
             self.see_note(&text);
             match self.toasts[n].go.clone() {
@@ -170,6 +177,12 @@ impl App {
                 None => drop(self.toasts.remove(n)),
             }
         }
+    }
+
+    fn close_bubble(&mut self, n: usize) {
+        let t = self.toasts.remove(n);
+        self.see_note(&t.text);
+        self.ctx.request_repaint();
     }
 
     /// La scène montre cette bulle au-dessus d'une flamme.
@@ -234,7 +247,9 @@ impl App {
             place::shape(&title, &shown.rects, scale);
             shown
         });
-        if let Some(n) = shown.clicked {
+        if let Some(n) = shown.closed {
+            self.close_bubble(n);
+        } else if let Some(n) = shown.clicked {
             let t = self.toasts.remove(n);
             self.see_note(&t.text);
             // Un simple message (« Profil enregistré ») ne mène nulle part.
@@ -275,16 +290,19 @@ impl App {
             let whole = ui.opacity();
             let fade = 1.0 - (t.swipe.x / GONE).clamp(0.0, 1.0);
             ui.multiply_opacity(come.min(1.0) * stay * fade);
-            let rect = match t.gains.is_empty() {
-                true => bubble(ui, t, outside),
-                false => sparks::ui_gains(ui, &coin, &t.gains, age),
+            let (rect, cross) = match t.gains.is_empty() {
+                true => (bubble(ui, t, outside), None),
+                false => {
+                    let (rect, cross) = sparks::ui_gains(ui, &coin, &t.gains, age);
+                    (rect, Some(cross))
+                }
             };
-            ui.set_opacity(whole);
-
             let id = ui.id().with(("bulle", t.alert, &t.text, t.gains.len()));
-            let r = ui
-                .interact(rect, id, egui::Sense::click_and_drag())
-                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let (r, x) = touch(ui, rect, cross, id);
+            ui.set_opacity(whole);
+            if x.as_ref().is_some_and(|x| x.clicked()) {
+                out.closed = Some(n);
+            }
             if r.dragged() {
                 t.swipe.pull(r.drag_delta().x);
             } else {
@@ -299,7 +317,7 @@ impl App {
                 out.clicked = Some(n);
             }
             // Sous la souris, elle ne part pas toute seule.
-            if r.hovered() || r.dragged() {
+            if r.hovered() || r.dragged() || x.is_some_and(|x| x.hovered()) {
                 let more = Duration::from_secs_f32(dt);
                 t.at = (t.at + more).min(Instant::now());
                 t.out = t.out.map(|at| (at + more).min(Instant::now()));
@@ -311,6 +329,35 @@ impl App {
         }
         out
     }
+}
+
+/// Ce que la souris fait à une bulle, et à sa croix si elle en a une. Posée par-dessus,
+/// la croix garde ses clics pour elle ; la bulle se jette quand même en partant d'elle.
+fn touch(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    cross: Option<egui::Rect>,
+    id: egui::Id,
+) -> (egui::Response, Option<egui::Response>) {
+    let hand = egui::CursorIcon::PointingHand;
+    let r = ui.interact(rect, id, egui::Sense::click_and_drag());
+    let x = cross.map(|at| {
+        // Plus large que son dessin, pour ne pas la manquer.
+        let spot = egui::Rect::from_center_size(at.center(), egui::Vec2::splat(REACH));
+        let x = ui.interact(spot, id.with("croix"), egui::Sense::click());
+        x.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tr("Fermer")));
+        let p = pal();
+        if x.hovered() {
+            ui.painter().circle_filled(spot.center(), 14.0, p.hover);
+        }
+        let ink = if x.hovered() { p.strong } else { p.dim };
+        let (at, ink) = (at.shrink(1.5), egui::Stroke::new(1.5_f32, ink));
+        let line = |from, to| ui.painter().line_segment([from, to], ink);
+        line(at.left_top(), at.right_bottom());
+        line(at.right_top(), at.left_bottom());
+        x.on_hover_cursor(hand)
+    });
+    (r.on_hover_cursor(hand), x)
 }
 
 fn bubble(ui: &mut egui::Ui, t: &Toast, outside: bool) -> egui::Rect {
@@ -447,6 +494,48 @@ mod tests {
             gains: Vec::new(),
             at: Instant::now(),
         }
+    }
+
+    #[test]
+    fn the_cross_closes_and_the_rest_leads_somewhere() {
+        let rect = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), egui::vec2(300.0, 64.0));
+        let middle = egui::pos2(rect.right() - 22.0, rect.center().y);
+        let cross = egui::Rect::from_center_size(middle, egui::Vec2::splat(12.0));
+        // Ce qu'un clic à cet endroit touche : la bulle, sa croix.
+        let click = |at: egui::Pos2, cross: Option<egui::Rect>| {
+            let ctx = egui::Context::default();
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let moved = egui::Event::PointerMoved(at);
+            let mut hit = (false, false);
+            for events in [vec![], vec![moved], vec![button(true)], vec![button(false)]] {
+                let input = egui::RawInput {
+                    events,
+                    ..Default::default()
+                };
+                let _ = ctx.run(input, |ctx| {
+                    egui::Area::new(egui::Id::new("essai"))
+                        .fixed_pos(rect.min)
+                        .show(ctx, |ui| {
+                            ui.allocate_space(rect.size());
+                            let (r, x) = touch(ui, rect, cross, egui::Id::new("bulle"));
+                            hit.0 |= r.clicked();
+                            hit.1 |= x.is_some_and(|x| x.clicked());
+                        });
+                });
+            }
+            hit
+        };
+        assert_eq!(click(middle, Some(cross)), (false, true));
+        // Juste à côté de son dessin, c'est encore elle.
+        let beside = middle + egui::vec2(12.0, 12.0);
+        assert_eq!(click(beside, Some(cross)), (false, true));
+        assert_eq!(click(rect.center(), Some(cross)), (true, false));
+        assert_eq!(click(middle, None), (true, false));
     }
 
     #[test]
