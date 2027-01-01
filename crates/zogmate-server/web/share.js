@@ -20,7 +20,7 @@ let settle = 0; // images encore à envoyer après le dernier mouvement : elles 
 // L'écran seul, puis la feuille envoyée quand une webcam l'accompagne.
 let base = null, bctx = null, screenW = 0, screenH = 0;
 let cam = { place: 'off', size: 'medium' }, camLatest = null, camGen = 0, camReading = false;
-let camCanvas = null, camAt = 0, pane = null;
+let camCanvas = null, camAt = 0, pane = null, posed = false;
 const CAM_PART = { small: 0.15, medium: 0.22, large: 0.32 }, CAM_HEIGHT = { small: 240, medium: 360, large: 540 };
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -30,7 +30,8 @@ const keepCam = (frame) => { if (camLatest) camLatest.close(); camLatest = frame
 onmessage = ({ data }) => {
   if (data.opts) { opts = data.opts; max = quality = opts.quality || 72; key = true; }
   if (data.readable) read(data.readable);
-  if (data.cam) { cam = data.cam; key = true; if (cam.place === 'off') { camGen++; camReading = false; keepCam(null); camCanvas = null; } }
+  // Glissée, elle bouge à chaque instant : une image complète à chaque fois pèserait trop.
+  if (data.cam) { if (cam.place === 'free' && data.cam.place === 'free') posed = true; else key = true; cam = data.cam; if (cam.place === 'off') { camGen++; camReading = false; keepCam(null); camCanvas = null; } }
   if (data.camReadable) readCam(data.camReadable);
   if ('direct' in data) { generation++; reader = null; }
   if ('watched' in data) watched = data.watched;
@@ -94,8 +95,9 @@ async function step() {
   // La webcam bouge tout le temps : 25 images par seconde au plus.
   const moved = !!camLatest && now - camAt > 40;
   const refine = coder && settle > 0 && base;
-  if (!latest && !(key && base) && !(moved && base) && !refine) return;
-  settle = latest || moved ? 12 : settle - 1;
+  if (!latest && !((key || posed) && base) && !(moved && base) && !refine) return;
+  settle = latest || moved || posed ? 12 : settle - 1;
+  posed = false;
   if (latest) {
     const w0 = latest.displayWidth || latest.width, h0 = latest.displayHeight || latest.height;
     const scale = opts.height ? Math.min(1, opts.height / h0) : 1;
@@ -164,7 +166,10 @@ function compose() {
   ctx.drawImage(base, 0, 0);
   if (apart) { ctx.drawImage(camCanvas, 0, top); return; }
   const cw = camCanvas.width, ch = camCanvas.height, gap = Math.round(w / 60);
-  const x = cam.place.endsWith('left') ? gap : w - gap - cw, y = cam.place.startsWith('top') ? gap : h - gap - ch;
+  // Glissée : sa part, de 0 à 1, de la place qui reste. Sinon, dans un coin.
+  const free = cam.place === 'free';
+  const x = free ? Math.round((w - cw) * cam.x) : cam.place.endsWith('left') ? gap : w - gap - cw;
+  const y = free ? Math.round((h - ch) * cam.y) : cam.place.startsWith('top') ? gap : h - gap - ch;
   ctx.save();
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(x, y, cw, ch, cw / 18); else ctx.rect(x, y, cw, ch);

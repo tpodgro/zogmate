@@ -425,6 +425,9 @@ label.marks-row { display: flex; flex-direction: row; align-items: center; gap: 
 .cam-box { position: absolute; left: 12px; bottom: 12px; width: 26%; min-width: 110px; border-radius: 10px; overflow: hidden; box-shadow: 0 6px 22px #000a; cursor: move; touch-action: none; user-select: none; }
 .cam-box.big { width: 45%; } .cam-box[hidden] { display: none; } .cam-box canvas { display: block; width: 100%; }
 .cam-hide { position: absolute; top: 4px; right: 4px; padding: 4px 6px; background: #000a; color: #fff; opacity: 0; } .cam-box:hover .cam-hide, .cam-hide:focus-visible, html.phone #viewer.awake .cam-hide { opacity: 1; }
+/* Ma webcam, à glisser sur l'image que je partage. */
+.cam-pad { position: relative; width: 100%; margin: 0 auto 16px; border-radius: 10px; overflow: hidden; background: #09090c; } .cam-pad > video { display: block; width: 100%; height: 100%; object-fit: fill; }
+.cam-spot { position: absolute; display: grid; place-items: center; border-radius: 6px; overflow: hidden; background: var(--accent); color: var(--on-accent); box-shadow: 0 0 0 2px var(--accent); cursor: grab; touch-action: none; user-select: none; } .cam-spot:active { cursor: grabbing; } .cam-spot video { display: block; width: 100%; height: 100%; pointer-events: none; }
 /* Commandes de lecteur, en bas à droite au survol. */
 .viewer-tools { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 6px 0 14px; border-radius: 99px; background: #141518e6; color: #fff; opacity: 0; transition: opacity .22s; }
 #viewer:hover .viewer-tools, #viewer:focus-within .viewer-tools { opacity: 1; }

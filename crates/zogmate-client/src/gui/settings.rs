@@ -1382,6 +1382,20 @@ mod tests {
     }
 
     #[test]
+    fn the_webcam_stays_where_it_was_dropped() {
+        use zogmate_client::screen::CameraPlace::*;
+        for place in [Free(1234, 10_000), TopLeft] {
+            let set = Settings {
+                camera_place: place,
+                ..Default::default()
+            };
+            let text = toml::to_string_pretty(&set).unwrap();
+            let back = Settings::parse(&text).unwrap();
+            assert_eq!(back.camera_place, place);
+        }
+    }
+
+    #[test]
     fn an_update_keeps_what_was_set() {
         // Réglages d'une version d'avant la 0.19.2.
         let old = "volume = 0.4\n[user_volumes]\nfort = 0.4\nmuet = 0.0\nfaible = 1.8";

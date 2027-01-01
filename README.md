@@ -205,9 +205,9 @@ complémentaires* puis *Exécuter quand même*.
   navigateur te propose de les télécharger. Compte 10 à 15 Mo pour 30 secondes
   de jeu, en 1080p au plus. Dans l'application, ces 90 secondes attendent dans des
   fichiers temporaires qui s'effacent seuls, pas en mémoire.
-- **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se pose dans
-  le coin de ton choix. Séparée, chacun la place, l'agrandit ou la masque de son
-  côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
+- **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se glisse
+  où tu veux sur l'image, avant le partage ou pendant, depuis l'aperçu, ou se pose
+  dans un coin. Séparée, chacun la place, l'agrandit ou la masque de son côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
   Capture…) et dans le navigateur. Sur un téléphone, passe de la caméra selfie à
   celle du dos sans couper le partage.
 - **Streams Twitch** : donne ta chaîne dans ton profil. Quand tu es en direct,

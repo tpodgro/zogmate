@@ -442,6 +442,26 @@ impl App {
         )));
     }
 
+    /// Déplace la webcam de mon partage. Lâchée, sa place sert aussi la prochaine
+    /// fois.
+    pub(super) fn place_camera(&mut self, place: CameraPlace, dropped: bool) {
+        let mut moved = false;
+        let stage = &mut self.stage;
+        for s in [&mut stage.sharing, &mut stage.next_sharing] {
+            if let Some(c) = s.as_mut().and_then(|s| s.camera.as_mut()) {
+                moved |= c.place != place;
+                c.place = place;
+            }
+        }
+        if moved {
+            self.cmd(Command::PlaceCamera(place));
+        }
+        if dropped {
+            self.settings.camera_place = place;
+            self.settings.save();
+        }
+    }
+
     pub(super) fn open_share_picker(&mut self) {
         // Pendant un partage : part de ce qui est montré.
         let current = self.stage.sharing.as_ref().map(|s| s.source);
@@ -674,6 +694,7 @@ impl App {
                             &mut picker.place,
                             &mut picker.size,
                             &picker.cameras,
+                            chosen.and_then(|i| i.texture.as_ref()),
                         );
                     }
                     let v = self.view.as_ref();
@@ -2676,11 +2697,14 @@ fn ui_camera_choice(
     place: &mut CameraPlace,
     size: &mut CameraSize,
     all: &[camera::CameraInfo],
+    behind: Option<&egui::TextureHandle>,
 ) {
     let hint = if all.is_empty() {
         tr("Aucune webcam trouvée")
     } else if *place == CameraPlace::Apart {
         tr("À part : chacun la place où il veut")
+    } else if matches!(place, CameraPlace::Free(..)) {
+        tr("Là où tu l'as posée")
     } else {
         tr("Dans un coin de l'image")
     };
@@ -2714,13 +2738,103 @@ fn ui_camera_choice(
         (CameraPlace::BottomRight, "⬊"),
         (CameraPlace::Apart, tr("À part")),
     ];
-    form::pick(ui, tr("Sa place"), "", place, &places);
+    let hint = match *place {
+        CameraPlace::Apart => "",
+        _ => tr("Glisse-la où tu veux sur l'image, ou choisis un coin"),
+    };
+    form::pick(ui, tr("Sa place"), hint, place, &places);
+    if *place != CameraPlace::Apart {
+        place_pad(ui, place, *size, behind);
+    }
     let sizes = [
         (CameraSize::Small, tr("Petite")),
         (CameraSize::Medium, tr("Moyenne")),
         (CameraSize::Large, tr("Grande")),
     ];
     form::pick(ui, tr("Sa taille"), "", size, &sizes);
+}
+
+/// Ce qui va être partagé, en petit, et la webcam à y glisser.
+fn place_pad(
+    ui: &mut egui::Ui,
+    place: &mut CameraPlace,
+    size: CameraSize,
+    behind: Option<&egui::TextureHandle>,
+) {
+    let p = pal();
+    let most = egui::vec2(ui.available_width().min(320.0), 180.0);
+    let shape = behind.map_or(egui::vec2(16.0, 9.0), |t| t.size_vec2());
+    let image = shape * (most.x / shape.x).min(most.y / shape.y);
+    let row = egui::vec2(ui.available_width(), image.y + 14.0);
+    let (row, _) = ui.allocate_exact_size(row, egui::Sense::hover());
+    let image =
+        egui::Rect::from_min_size(egui::pos2(row.center().x - image.x / 2.0, row.top()), image);
+    let painter = ui.painter();
+    painter.rect_filled(image, 8.0, Color32::from_rgb(9, 9, 12));
+    if let Some(tex) = behind {
+        egui::Image::new((tex.id(), image.size()))
+            .corner_radius(8)
+            .paint_at(ui, image);
+    }
+    // Sa vraie forme n'est connue qu'une fois allumée : presque toujours du 16/9.
+    let w = image.width() * size.part();
+    let camera = egui::vec2(w, (w * 9.0 / 16.0).min(image.height() * 0.6));
+    let room = image.size() - camera;
+    let (x, y) = place.spot((room.x, room.y), image.width() / 60.0);
+    let camera = egui::Rect::from_min_size(image.min + egui::vec2(x, y), camera);
+    painter.rect_filled(camera, camera.width() / 18.0, p.accent);
+    let side = camera.height() * 0.6;
+    icons::paint(painter, icons::CAMERA, camera.center(), side, theme::INK);
+    if let Some((to, _)) = drag_camera(ui, image, camera) {
+        *place = to;
+    }
+}
+
+/// La webcam `camera`, posée sur `image`, se glisse. Renvoie sa nouvelle place, et
+/// si elle vient d'être lâchée.
+pub(super) fn drag_camera(
+    ui: &egui::Ui,
+    image: egui::Rect,
+    camera: egui::Rect,
+) -> Option<(CameraPlace, bool)> {
+    let id = ui.id().with("glisser-webcam");
+    let r = ui
+        .interact(camera, id, egui::Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::Grab);
+    // Tenue, elle n'a plus besoin de conseil : il cacherait l'image.
+    let r = match r.dragged() {
+        true => r,
+        false => r.on_hover_text(tr("Glisse ta webcam où tu veux")),
+    };
+    // Où elle est tenue : l'image de l'aperçu suit avec un peu de retard.
+    if r.drag_started()
+        && let Some(from) = ui.input(|i| i.pointer.press_origin())
+    {
+        ui.data_mut(|d| d.insert_temp(id, from - camera.min));
+    }
+    let edge = |rect: egui::Rect| {
+        let line = egui::Stroke::new(2.0_f32, pal().accent);
+        let round = rect.width() / 18.0;
+        ui.painter()
+            .rect_stroke(rect, round, line, egui::StrokeKind::Outside);
+    };
+    if !r.dragged() && !r.drag_stopped() {
+        if r.hovered() {
+            edge(camera);
+        }
+        return None;
+    }
+    let held: egui::Vec2 = ui.data(|d| d.get_temp(id))?;
+    let at = r.interact_pointer_pos()? - held - image.min;
+    let room = image.size() - camera.size();
+    let place = CameraPlace::free((at.x, at.y), (room.x, room.y));
+    let (x, y) = place.spot((room.x, room.y), 0.0);
+    edge(egui::Rect::from_min_size(
+        image.min + egui::vec2(x, y),
+        camera.size(),
+    ));
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    Some((place, r.drag_stopped()))
 }
 
 /// Carte d'un écran ou d'une fenêtre dans le choix du partage.
