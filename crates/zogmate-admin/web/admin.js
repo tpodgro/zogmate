@@ -50,6 +50,8 @@ const ERRORS = {
   mail_missing: "Ce message n'est plus là : il a peut-être été rangé ailleurs.",
   mail_too_big: 'Ce message est trop lourd pour le panel. Ouvre-le sur le site de ta messagerie.',
   mail_nobody: "Ce message n'a pas d'adresse à qui répondre.",
+  no_offers: "L'outil qui prête des serveurs n'est pas installé. Relance install-admin.sh sur le VPS.",
+  offers_down: "L'outil qui prête des serveurs ne répond pas. Sur le VPS : journalctl -u 'zogmate-offrir@*'",
   network: 'Le panel ne répond pas. Vérifie ta connexion.',
 };
 const TOPICS = { idea: 'Idée', bug: 'Problème', other: 'Autre' };
@@ -72,7 +74,7 @@ const midnight = () => new Date(Math.ceil(Date.now() / 1000 / DAY) * DAY * 1000)
 const dayName = (d) => new Date(d * DAY * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 class Refusal extends Error {
-  constructor(code) { super(ERRORS[code] || `Refusé (${code}).`); this.code = code; }
+  constructor(code, detail) { super(detail || ERRORS[code] || `Refusé (${code}).`); this.code = code; }
 }
 async function post(path, body) {
   let answer, value;
@@ -82,7 +84,7 @@ async function post(path, body) {
   } catch { throw new Refusal('network'); }
   if (answer.ok) return value;
   if (value.error === 'signed_out') showDoor();
-  throw new Refusal(value.error);
+  throw new Refusal(value.error, value.detail);
 }
 // Une demande qui change quelque chose peut réclamer un nouveau code du téléphone.
 async function vouched(path, body) {
@@ -660,9 +662,61 @@ function folderTabs() {
   }));
 }
 
+// --- Serveurs offerts
+
+const RUNNING = { active: ['En marche', 'bon'], inactive: ['Coupé', ''], activating: ['Redémarre', 'mal'], failed: ['En panne', 'mal'] };
+// Ce que l'outil répond : le nom et la clé du serveur, à transmettre au groupe.
+function showOffer(title, answer) {
+  const text = answer.split('groupe :\n').pop().split('\n').map((l) => l.trim().replace(/ +: /, ' : ')).join('\n');
+  return dialog((close) => el('div', { className: 'pile' }, el('h2', {}, title), el('p', { className: 'code petit propos' }, text),
+    text.includes('Clé') && el('p', {}, "La clé fait de la première personne qui s'en sert l'administrateur du serveur. Ne l'envoie qu'à elle."),
+    el('div', { className: 'fin' }, el('button', { className: 'discret', onclick: () => close() }, 'Fermer'),
+      button('Copier', 'principal', async () => { await navigator.clipboard.writeText(text); say('Copié.'); }))));
+}
+function offerRow(o) {
+  const [state, look] = RUNNING[o.state] || [o.state, 'mal'];
+  const act = async (order, done) => { await vouched('/api/offerts', order); say(done); await open(); };
+  return el('li', {}, el('div', {}, el('strong', {}, o.name), el('div', { className: 'aide' },
+    `${o.id}, port ${o.port}, ${count(o.places, 'place', 'places')}. Disque : ${number(o.disk_mb)} sur ${number(o.disk_max_mb)} Mo. Mémoire : ${number(o.memory_mb)} Mo. Envoyé depuis son démarrage : ${number(o.sent_mb)} Mo.`)),
+  el('span', { className: `etat ${look}` }, state),
+  button('Relancer', 'petit', async () => {
+    const { text } = await vouched('/api/offerts', { restart: o.id });
+    await showOffer(`« ${o.name} » est relancé`, text);
+    await open();
+  }),
+  o.state !== 'inactive' && button('Couper', 'petit', async () => {
+    if (await sure(`Couper « ${o.name} » ?`, 'Tout le monde est déconnecté. Rien ne s’efface : « Relancer » le remet en marche.', 'Couper')) await act({ stop: o.id }, 'Serveur coupé.');
+  }),
+  button('Supprimer', 'petit', async () => {
+    if (await sure(`Supprimer « ${o.name} » ?`, 'Il disparaît pour tout le groupe. Ses données restent 30 jours sur le VPS, puis s’effacent.', 'Supprimer')) await act({ delete: o.id }, 'Serveur supprimé.');
+  }));
+}
+async function pageOffers() {
+  const all = await post('/api/offerts', 'list');
+  const amount = (value, max) => el('input', { type: 'number', min: 1, max, value, required: true });
+  const name = el('input', { maxLength: 40, required: true, placeholder: 'Les potes' });
+  const id = el('input', { maxLength: 24, required: true, pattern: '[a-z0-9]([a-z0-9\\-]*[a-z0-9])?', title: 'Lettres minuscules, chiffres et tirets', autocapitalize: 'none', placeholder: 'les-potes' });
+  let typed = false;
+  id.oninput = () => { typed = id.value !== ''; };
+  name.oninput = () => { if (!typed) id.value = plain(name.value).replaceAll(' ', '-').slice(0, 24).replace(/-$/, ''); };
+  const [places, file, disk, rate] = [amount(20, 200), amount(25, 1000), amount(1024, 50000), amount(50, 1000)];
+  const make = form({ className: 'carte' }, async () => {
+    const [n, f, d, r] = [places, file, disk, rate].map((i) => Number(i.value));
+    const { text } = await vouched('/api/offerts', { create: { id: id.value, name: name.value, places: n, file_mb: f, disk_mb: d, rate_mbps: r } });
+    await showOffer(`« ${name.value} » est prêt`, text);
+    await open();
+  }, el('h2', {}, 'Prêter un serveur'),
+  el('div', { className: 'grille' }, el('label', {}, 'Nom du serveur', name), el('label', {}, 'Identifiant', id), el('label', {}, 'Places', places),
+    el('label', {}, 'Fichier, en Mo', file), el('label', {}, 'Disque, en Mo', disk), el('label', {}, 'Débit, en Mbit/s', rate)),
+  el('p', { className: 'aide' }, "Son administrateur règle tout le reste, mais ne dépasse jamais ces plafonds. L'identifiant ne sert qu'ici et sur le VPS."),
+  el('div', {}, el('button', { className: 'principal' }, 'Créer le serveur')));
+  return [head('Serveurs offerts', 'Chaque groupe a son serveur sur ton VPS, isolé des autres et du reste de la machine.'), make,
+    card('Serveurs en place', all.length ? el('ul', { className: 'lignes' }, all.map(offerRow)) : el('p', { className: 'aide' }, 'Aucun serveur offert pour le moment.'))];
+}
+
 // --- Historique
 
-const KINDS = { all: 'Tout', sparks: 'Sparks', items: 'Cosmétiques', codes: 'Codes et avantages', feedback: 'Feedback', mail: 'Emails', limits: 'Limites' };
+const KINDS = { all: 'Tout', sparks: 'Sparks', items: 'Cosmétiques', codes: 'Codes et avantages', feedback: 'Feedback', mail: 'Emails', servers: 'Serveurs', limits: 'Limites' };
 const PAGE = 50;
 async function pageHistory() {
   const all = await post('/api/historique');
@@ -713,7 +767,7 @@ async function pageSecurity() {
 
 // --- Navigation
 
-const PAGES = { vue: pageOverview, codes: pageCodes, createurs: pageCreators, comptes: pageAccounts, feedback: pageFeedback, emails: pageMail, historique: pageHistory, securite: pageSecurity };
+const PAGES = { vue: pageOverview, codes: pageCodes, createurs: pageCreators, comptes: pageAccounts, feedback: pageFeedback, emails: pageMail, serveurs: pageOffers, historique: pageHistory, securite: pageSecurity };
 let turn = 0;
 async function open() {
   const key = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'vue';

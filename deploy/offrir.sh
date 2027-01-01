@@ -7,6 +7,7 @@
 #   sudo ./offrir.sh relancer les-potes
 #   sudo ./offrir.sh exporter les-potes              archive à rendre au groupe
 #   sudo ./offrir.sh supprimer les-potes --oui       met de côté, effacé sous 30 jours
+#   sudo ./offrir.sh panel                           laisse le panel donner ces ordres
 #
 # Plafonds, au choix à la création :
 #   --places 20 --fichier 25 --disque 1024 --debit 50     (Mo, Mo, Mbit/s)
@@ -26,7 +27,7 @@ FIRST="${ZOGMATE_OFFERTS_PORT:-10110}"
 LAST=$((FIRST + 39))
 
 stop() { echo "$1" >&2; exit 1; }
-usage() { sed -n '4,12s/^# \{0,1\}//p' "$0" >&2; exit 1; }
+usage() { sed -n '4,13s/^# \{0,1\}//p' "$0" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || stop "Lancez ce script avec sudo."
 command -v systemctl >/dev/null 2>&1 || stop "systemd est requis."
@@ -36,6 +37,22 @@ VERSION="$(systemctl --version | sed -n '1s/^systemd \([0-9]*\).*/\1/p')"
 ORDER="${1:-}"
 [ -n "$ORDER" ] || usage
 shift
+
+# Le panel, par le socket : un argument par ligne, puis une ligne vide. Il ne peut
+# demander que ceci, et chaque ordre vérifie ses arguments comme au terminal.
+if [ "$ORDER" = ordre ]; then
+    while IFS= read -r LINE && [ -n "$LINE" ] && [ $# -lt 12 ]; do set -- "$@" "$LINE"; done
+    case "${1:-}" in
+        etat|creer|couper|relancer|supprimer) CODE=0; "$0" "$@" 2>&1 || CODE=$? ;;
+        *) echo "Ordre inconnu."; CODE=1 ;;
+    esac
+    echo "FIN $CODE"
+    exit 0
+fi
+
+# Un ordre à la fois : deux créations simultanées prendraient le même port.
+exec 9>/run/zogmate-offrir.lock
+flock 9
 
 # L'identifiant nomme le service et les dossiers : rien d'autre que ceci n'y entre.
 known() {
@@ -49,6 +66,7 @@ exists() {
     [ -f "$CONF/$1.toml" ] || stop "Aucun serveur offert « $1 »."
 }
 port_of() { sed -n 's/^bind = ".*:\([0-9]*\)"$/\1/p' "$CONF/$1.toml"; }
+limit_of() { sed -n "s/^$2 = \([0-9]*\)$/\1/p" "$CONF/$1.toml"; }
 name_of() { sed -n 's/^name = "\(.*\)"$/\1/p' "$CONF/$1.toml"; }
 
 # Le service est le même pour tous : « %i » est l'identifiant.
@@ -152,18 +170,47 @@ free_port() {
     stop "Plus de port libre entre $FIRST et $LAST."
 }
 
-# Ce qu'il faut envoyer au groupe, lu dans le journal du dernier démarrage.
-welcome() {
+# Le journal du dernier démarrage.
+lines() {
     run="$(systemctl show -p InvocationID --value "zogmate-offert@$1")"
-    lines="$(journalctl "_SYSTEMD_INVOCATION_ID=$run" --no-pager -o cat 2>/dev/null || true)"
+    journalctl "_SYSTEMD_INVOCATION_ID=$run" --no-pager -o cat 2>/dev/null || true
+}
+# Ce qu'il faut envoyer au groupe.
+welcome() {
+    seen="$(lines "$1")"
     echo "  À envoyer au groupe :"
-    echo "$lines" | sed -n 's/^ *Nom du serveur *: /    Serveur            : /p'
-    echo "$lines" | sed -n 's/^ *CLÉ ADMINISTRATEUR[^:]*: /    Clé administrateur : /p'
+    echo "$seen" | sed -n 's/^ *Nom du serveur *: /    Serveur            : /p'
+    echo "$seen" | sed -n 's/^ *CLÉ ADMINISTRATEUR[^:]*: /    Clé administrateur : /p'
 }
 
+# Une ligne par serveur, champs séparés par des tabulations. Le panel les lit
+# dans cet ordre (offers.rs).
+mo() { # « [not set] » quand il est éteint
+    case "$1" in ""|*[!0-9]*) echo 0 ;; *) echo "$1" | awk '{ print int($1 / 1048576) }' ;; esac
+}
+states() {
+    for f in "$CONF"/*.toml; do
+        [ -f "$f" ] || break
+        ID="$(basename "$f" .toml)"
+        UNITE="zogmate-offert@$ID"
+        DISK="$(du -sm "$DATA/$ID" 2>/dev/null | cut -f1)"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ID" "$(name_of "$ID")" "$(port_of "$ID")" \
+            "$(systemctl is-active "$UNITE" || true)" "$(limit_of "$ID" max_clients)" \
+            "$(mo "$(systemctl show -p MemoryCurrent --value "$UNITE")")" "${DISK:-0}" \
+            "$(limit_of "$ID" max_storage_mb)" "$(mo "$(systemctl show -p IPEgressBytes --value "$UNITE")")"
+    done
+}
+
+# Le nom et la clé s'affichent à la fin du démarrage, parfois après quelques
+# secondes de recherches sur le réseau.
 running() {
-    sleep 3
-    systemctl is-active --quiet "zogmate-offert@$1"
+    tries=0
+    while [ "$tries" -lt 30 ]; do
+        sleep 1
+        systemctl is-active --quiet "zogmate-offert@$1" || return 1
+        if lines "$1" | grep -q "Serveur démarré"; then return 0; fi
+        tries=$((tries + 1))
+    done
 }
 
 case "$ORDER" in
@@ -227,16 +274,47 @@ Pour recommencer : sudo $0 supprimer $ID --oui"
     welcome "$ID"
     ;;
 liste)
-    mo() { # « [not set] » quand il est éteint
-        case "$1" in ""|*[!0-9]*) echo 0 ;; *) echo "$1" | awk '{ print int($1 / 1048576) }' ;; esac
-    }
-    for f in "$CONF"/*.toml; do
-        [ -f "$f" ] || { echo "Aucun serveur offert."; break; }
-        ID="$(basename "$f" .toml)"
-        show() { systemctl show -p "$1" --value "zogmate-offert@$ID"; }
-        echo "$ID : « $(name_of "$ID") », port $(port_of "$ID"), $(systemctl is-active "zogmate-offert@$ID" || true)"
-        echo "    mémoire $(mo "$(show MemoryCurrent)") Mo, disque $(du -sm "$DATA/$ID" 2>/dev/null | cut -f1) Mo, envoyé $(mo "$(show IPEgressBytes)") Mo depuis son démarrage"
-    done
+    states | awk -F '\t' '
+        { printf "%s : « %s », port %s, %s places, %s\n", $1, $2, $3, $5, $4
+          printf "    mémoire %s Mo, disque %s sur %s Mo, envoyé %s Mo depuis son démarrage\n", $6, $7, $8, $9 }
+        END { if (!NR) print "Aucun serveur offert." }'
+    ;;
+etat) states ;;
+panel)
+    id zogmate-admin >/dev/null 2>&1 || stop "Installez d'abord le panel : install-admin.sh"
+    # Une copie que seul root change : c'est elle que le panel déclenche.
+    [ "$0" -ef /usr/local/sbin/zogmate-offrir ] || install -m 755 "$0" /usr/local/sbin/zogmate-offrir
+    cat > /etc/systemd/system/zogmate-offrir.socket <<'SOCKET'
+[Unit]
+Description=Ordres du panel pour les serveurs Zogmate offerts
+
+[Socket]
+ListenStream=/run/zogmate-offrir.sock
+SocketUser=zogmate-admin
+SocketMode=0600
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target
+SOCKET
+    # La réponse porte la clé d'un serveur : elle va au panel, pas au journal.
+    cat > /etc/systemd/system/zogmate-offrir@.service <<'SERVICE'
+[Unit]
+Description=Un ordre du panel pour les serveurs Zogmate offerts
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/local/sbin/zogmate-offrir ordre
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=120
+SERVICE
+    systemctl daemon-reload
+    systemctl enable zogmate-offrir.socket >/dev/null 2>&1
+    systemctl restart zogmate-offrir.socket
+    echo "Le panel peut prêter des serveurs."
     ;;
 couper)
     exists "${1:-}"

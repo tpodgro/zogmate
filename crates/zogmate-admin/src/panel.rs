@@ -3,6 +3,7 @@
 use crate::access::Access;
 use crate::guard::{Entry, Guard};
 use crate::mail::{self, Account, Copy, Folder, Move, Trouble};
+use crate::offers;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -160,6 +161,7 @@ enum Kind {
     Feedback,
     Mail,
     Limits,
+    Servers,
 }
 
 impl Line {
@@ -180,6 +182,7 @@ impl Line {
             Some("Feedback") => Kind::Feedback,
             Some("Email") => Kind::Mail,
             Some("Limites") => Kind::Limits,
+            Some("Serveur") => Kind::Servers,
             _ => Kind::Access,
         }
     }
@@ -237,6 +240,8 @@ pub struct Settings {
     pub registre_key: String,
     /// Ce qui doit tourner sur cette machine : un nom et un port.
     pub services: Vec<(String, u16)>,
+    /// Socket de l'outil qui prête des serveurs (`offers::socket`).
+    pub offers: PathBuf,
 }
 
 struct Inner {
@@ -626,6 +631,22 @@ impl Panel {
                 (status, json!({ "to": to }))
             }
             "/api/services" => (200, self.services().await),
+            "/api/offerts" => {
+                let order: offers::Order = parse(&r.body)?;
+                let change = order.change();
+                if change.is_some() && !self.lock().guard.is_fresh(&access, token, now) {
+                    return Err(refuse(403, "confirm"));
+                }
+                let text = self.offer(&order).await?;
+                match change {
+                    // `text` porte la clé du serveur : elle n'entre pas au journal.
+                    Some(what) => {
+                        self.lock().journal.add(now, what);
+                        (200, json!({ "text": text }))
+                    }
+                    None => (200, json!(offers::offers(&text))),
+                }
+            }
             "/api/registre" => {
                 let order: Admin = parse(&r.body)?;
                 if !sensible(&order, now) {
@@ -687,6 +708,20 @@ impl Panel {
                 refuse(502, "registre_down")
             }
         }
+    }
+
+    async fn offer(&self, order: &offers::Order) -> Result<String, Reply> {
+        let answer = offers::ask(self.settings.offers.clone(), order).await;
+        answer.map_err(|trouble| match trouble {
+            offers::Trouble::Missing => refuse(502, "no_offers"),
+            offers::Trouble::Down(e) => {
+                tracing::warn!("serveurs offerts : {e:#}");
+                refuse(502, "offers_down")
+            }
+            offers::Trouble::Refused(why) => {
+                (422, json!({ "error": "offer_refused", "detail": why }))
+            }
+        })
     }
 
     /// Demande quelque chose à la boîte mail, sans retenir le reste du panel.
