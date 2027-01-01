@@ -6,7 +6,7 @@ use super::alerts::{Alert, Go};
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
-use super::{App, ServerView, icons, motion, profile};
+use super::{App, ServerView, icons, motion, pace, profile};
 use eframe::egui::{self, RichText};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -481,11 +481,76 @@ pub const PLAYED: &str = "Ta limite de jeu ne te laisse pas miser autant aujourd
 /// Ce qui se lit à la place de mon solde quand je le cache.
 pub const VEILED: &str = "Ton solde est caché pendant ton partage.";
 
+/// Le compteur de mon solde, en mouvement : il monte vers sa nouvelle valeur quand
+/// je gagne des Sparks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Count {
+    /// Le solde avant les gains en train de s'afficher.
+    base: u32,
+    /// D'où part le nombre affiché, et où il va.
+    from: u32,
+    to: u32,
+    at: f64,
+}
+
+impl Count {
+    /// Le nombre monte pendant ce temps, comme dans la bulle qui annonce le gain.
+    const CLIMB: f32 = 0.9;
+    /// « +25 » s'envole et s'efface.
+    const WHOLE: f32 = 1.8;
+
+    fn still(balance: u32) -> Self {
+        Self {
+            base: balance,
+            from: balance,
+            to: balance,
+            at: f64::NEG_INFINITY,
+        }
+    }
+
+    fn age(&self, now: f64) -> f32 {
+        (now - self.at) as f32
+    }
+
+    /// Le solde vaut maintenant `balance`. Une dépense s'affiche aussitôt. Un gain
+    /// qui arrive pendant le précédent s'y ajoute, sans que le nombre recule.
+    fn see(self, balance: u32, now: f64) -> Self {
+        if balance < self.to {
+            return Self::still(balance);
+        }
+        let moving = self.age(now) < Self::WHOLE;
+        if balance == self.to {
+            return if moving { self } else { Self::still(balance) };
+        }
+        Self {
+            base: if moving { self.base } else { self.to },
+            from: self.shown(now),
+            to: balance,
+            at: now,
+        }
+    }
+
+    fn shown(&self, now: f64) -> u32 {
+        let k = motion::glide(self.age(now) / Self::CLIMB);
+        self.from + (f64::from(self.to - self.from) * f64::from(k)).round() as u32
+    }
+
+    /// Ce que je viens de gagner, et depuis combien de secondes.
+    fn gain(&self, now: f64) -> Option<(u32, f32)> {
+        let age = self.age(now);
+        (self.to > self.base && age < Self::WHOLE).then(|| (self.to - self.base, age))
+    }
+}
+
 /// Mon solde, à côté de ma flamme : la pièce et le nombre. Un clic ouvre la page
 /// Sparks.
 pub struct Purse {
     coin: egui::TextureHandle,
     balance: u32,
+    /// Le nombre affiché : il rattrape le solde.
+    shown: u32,
+    /// Ce que je viens de gagner, et depuis combien de secondes.
+    gain: Option<(u32, f32)>,
     /// Je partage mon écran, et je cache mon solde : des points à la place.
     veiled: bool,
 }
@@ -493,11 +558,11 @@ pub struct Purse {
 impl Purse {
     const HEIGHT: f32 = 20.0;
 
-    fn text(&self, ui: &egui::Ui) -> std::sync::Arc<egui::Galley> {
-        let text = match self.balance {
+    fn text(&self, ui: &egui::Ui, count: u32) -> std::sync::Arc<egui::Galley> {
+        let text = match count {
             _ if self.veiled => "•••".to_string(),
             // Au-delà, le nom n'aurait plus de place. L'infobulle dit tout.
-            100_000.. => format!("{}k", self.balance / 1_000),
+            100_000.. => format!("{}k", count / 1_000),
             n => n.to_string(),
         };
         let font = theme::bold_font(13.5);
@@ -505,13 +570,38 @@ impl Purse {
     }
 
     pub fn width(&self, ui: &egui::Ui) -> f32 {
-        self.text(ui).size().x + 30.0
+        // La place du nombre d'arrivée : rien ne bouge autour pendant qu'il monte.
+        let wide = |count| self.text(ui, count).size().x;
+        wide(self.balance).max(wide(self.shown)) + 30.0
+    }
+
+    /// Ce que je viens de gagner s'envole au-dessus de la pièce. Dessiné par-dessus
+    /// le reste : la barre où est mon solde est trop basse.
+    fn paint_gain(&self, ui: &egui::Ui, at: egui::Rect, coin: egui::Pos2) {
+        let Some((gain, age)) = self.gain else { return };
+        let layer = egui::LayerId::new(egui::Order::Middle, ui.id().with("gain"));
+        let painter = ui.ctx().layer_painter(layer);
+        let burst = age / Count::CLIMB;
+        if burst < 1.0 {
+            motion::sparks(&painter, coin, burst, 24.0, 11);
+        }
+        let k = age / Count::WHOLE;
+        let fade = (age / 0.15).min((1.0 - k) / 0.35).clamp(0.0, 1.0);
+        let text = format!("+{gain}");
+        let text = painter.layout_no_wrap(text, theme::bold_font(13.5), pal().strong);
+        let size = text.size() + egui::vec2(14.0, 4.0);
+        let center = at.center_top() - egui::vec2(0.0, 4.0 + 16.0 * motion::glide(k));
+        let place = egui::Rect::from_center_size(center, size);
+        let fill = theme::floating().gamma_multiply(fade);
+        painter.rect_filled(place, size.y / 2.0, fill);
+        let ink = pal().strong.gamma_multiply(fade);
+        painter.galley_with_override_text_color(place.center() - text.size() / 2.0, text, ink);
     }
 
     /// Rend `true` quand on clique dessus.
     pub fn ui(&self, ui: &mut egui::Ui) -> bool {
         let p = pal();
-        let text = self.text(ui);
+        let text = self.text(ui, self.shown);
         let size = egui::vec2(self.width(ui), Self::HEIGHT);
         let (at, r) = ui.allocate_exact_size(size, egui::Sense::click());
         let tip = if self.veiled {
@@ -530,9 +620,15 @@ impl Purse {
             .gamma_multiply(if r.hovered() { 1.0 } else { 0.55 });
         ui.painter().rect_filled(at, Self::HEIGHT / 2.0, fill);
         let coin = at.left_center() + egui::vec2(11.0, 0.0);
-        paint_coin(ui, &self.coin, coin, 16.0);
+        // La pièce gonfle et fait un tour sur elle-même pendant que le nombre monte.
+        let climb = self.gain.map(|(_, age)| age / Count::CLIMB);
+        let climb = climb.filter(|k| *k < 1.0);
+        let turn = climb.map_or(1.0, |k| (motion::glide(k) * std::f32::consts::TAU).cos());
+        let wide = 16.0 * motion::pop(climb, 0.3);
+        paint_coin_turned(ui, &self.coin, coin, wide, turn);
         let left = egui::pos2(at.left() + 22.0, at.center().y - text.size().y / 2.0);
         ui.painter().galley(left, text, p.strong);
+        self.paint_gain(ui, at, coin);
         r.clicked()
     }
 }
@@ -776,14 +872,31 @@ impl App {
         self.sparks.state.as_ref()?.play.as_ref()?.left
     }
 
-    /// Mon solde, à montrer. Rien tant qu'il n'est pas connu.
+    /// Mon solde, à montrer. Rien tant qu'il n'est pas connu. S'il a monté depuis la
+    /// dernière image où il se voyait, le gain s'anime.
     pub(super) fn purse(&mut self) -> Option<Purse> {
         let balance = self.sparks_balance()?;
         let coin = self.coin();
         let veiled = self.sparks_veiled();
+        // Un autre compte a son propre compteur : passer de l'un à l'autre n'est pas
+        // un gain.
+        let id = egui::Id::new(("solde", &self.my_identity));
+        let now = self.ctx.input(|i| i.time);
+        let before = self.ctx.data(|d| d.get_temp::<Count>(id));
+        // Caché, il ne dit pas non plus ce que je gagne.
+        let count = before
+            .filter(|_| !veiled && !motion::calm())
+            .map_or(Count::still(balance), |c| c.see(balance, now));
+        self.ctx.data_mut(|d| d.insert_temp(id, count));
+        let gain = count.gain(now);
+        if gain.is_some() {
+            pace::animate(&self.ctx, pace::LIVELY);
+        }
         Some(Purse {
             coin,
             balance,
+            shown: count.shown(now),
+            gain,
             veiled,
         })
     }
@@ -2317,6 +2430,36 @@ fn tier_name(tier: Tier) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Le compteur monte jusqu'au nouveau solde, sans reculer ni dépasser.
+    #[test]
+    fn a_gain_makes_the_count_climb() {
+        let rest = Count::still(100);
+        assert_eq!((rest.shown(5.0), rest.gain(5.0)), (100, None));
+        let first = rest.see(150, 10.0);
+        assert_eq!(
+            (first.shown(10.0), first.gain(10.0)),
+            (100, Some((50, 0.0)))
+        );
+        let halfway = first.shown(10.3);
+        assert!((101..150).contains(&halfway), "{halfway}");
+        // Le même solde, à l'image d'après, ne relance rien.
+        assert_eq!(first.see(150, 10.3), first);
+        // Un autre gain arrive pendant ce temps : les deux s'ajoutent.
+        let second = first.see(175, 10.3);
+        assert_eq!(second.shown(10.3), halfway);
+        assert_eq!(second.gain(10.3), Some((75, 0.0)));
+        assert_eq!((second.shown(11.3), second.gain(12.2)), (175, None));
+        // Une fois posé, le gain suivant repart de zéro.
+        let third = second.see(180, 20.0);
+        assert_eq!(third.gain(20.0), Some((5, 0.0)));
+    }
+
+    #[test]
+    fn an_expense_shows_at_once() {
+        let spent = Count::still(100).see(150, 10.0).see(40, 10.2);
+        assert_eq!((spent.shown(10.2), spent.gain(10.2)), (40, None));
+    }
 
     /// La réponse s'est perdue, ou un autre appareil l'a fait : ça se dit une fois.
     #[test]
