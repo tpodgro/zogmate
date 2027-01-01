@@ -36,6 +36,29 @@ impl Desk {
     }
 }
 
+/// Ce que je demande d'un clic, à côté d'un objet acheté.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Undo {
+    Ask,
+    Keep,
+    Send,
+}
+
+/// Le dernier achat qui contient un de ces objets, s'il peut encore se rendre.
+fn undoable(returns: &Returns, now: u64, wanted: impl Fn(Item) -> bool) -> Option<&Returnable> {
+    let mut latest = returns.purchases.iter().rev();
+    let found = latest.find(|p| now < p.until && p.items.iter().any(|i| wanted(*i)));
+    found.filter(|_| returns.left > 0)
+}
+
+fn months_left(left: u32) -> String {
+    match left {
+        0 => tr("Tu as fait tes remboursements du mois.").into(),
+        1 => tr("Encore un remboursement ce mois-ci.").into(),
+        n => tf!("Encore {} remboursements ce mois-ci.", n),
+    }
+}
+
 /// Cette tenue contient-elle cet objet ? Dans les deux places d'un second objet.
 fn wears(skin: &[u8], item: Item) -> bool {
     earned(skin, |slot, n| (slot, n) != item) != earned(skin, |_, _| true)
@@ -153,12 +176,7 @@ impl App {
                 "Tu récupères le prix payé, et l'objet s'en va. Un pack se rend en entier. Un cadeau ne se rembourse pas.",
             ),
         );
-        let left = match returns.left {
-            0 => tr("Tu as fait tes remboursements du mois.").to_string(),
-            1 => tr("Encore un remboursement ce mois-ci.").to_string(),
-            n => tf!("Encore {} remboursements ce mois-ci.", n),
-        };
-        form::note(ui, &left);
+        form::note(ui, &months_left(returns.left));
         ui.add_space(8.0);
         let now = zogmate_registre::now();
         let purchases = returns.purchases.iter().rev();
@@ -206,11 +224,91 @@ impl App {
         self.ui_sparks_message(ui);
     }
 
+    /// L'achat de cet objet, s'il peut s'annuler.
+    pub(super) fn undo_item(&self, item: Item) -> Option<Returnable> {
+        undoable(self.returns()?, zogmate_registre::now(), |i| i == item).cloned()
+    }
+
+    pub(super) fn undo_voice(&self, id: &str) -> Option<Returnable> {
+        self.undo_item((voices::FAMILY, voices::number(id)?))
+    }
+
+    /// Le dernier achat que montre l'atelier, à l'essai ou porté, s'il peut s'annuler.
+    fn undo_fitted(&self) -> Option<Returnable> {
+        let returns = self.returns()?;
+        let skin = self.fitted().outfit.1;
+        undoable(returns, zogmate_registre::now(), |i| wears(&skin, i)).cloned()
+    }
+
+    /// J'ai cliqué sur « Annuler l'achat », il reste à confirmer.
+    fn undo_sure(&self, purchase: &Returnable) -> bool {
+        let sure = self.sparks.returns.sure;
+        sure.is_some() && sure == purchase.items.first().copied()
+    }
+
+    /// Ce que l'annulation me rend, au moment de la confirmer.
+    pub(super) fn undo_back(&self, purchase: &Returnable) -> Option<String> {
+        let sure = self.undo_sure(purchase);
+        sure.then(|| tf!("Tu récupères {} Sparks.", purchase.price))
+    }
+
+    /// Pareil, avec les remboursements du mois, là où il y a la place.
+    pub(super) fn undo_text(&self, purchase: &Returnable) -> Option<String> {
+        let left = months_left(self.returns()?.left);
+        Some(format!("{} {left}", self.undo_back(purchase)?))
+    }
+
+    /// Annuler un achat, puis le confirmer. « Garder » prend toute la place
+    /// du premier bouton : un double clic ne rend rien.
+    pub(super) fn undo_buttons(&self, ui: &mut egui::Ui, purchase: &Returnable) -> Option<Undo> {
+        let ready = !self.sparks_busy();
+        let texts = [tr("Annuler l'achat"), tr("Garder")];
+        if !self.undo_sure(purchase) {
+            let ask = Btn::plain(texts[0]).small().others(&texts);
+            return ask.enabled(ready).show(ui).then_some(Undo::Ask);
+        }
+        let keep = Btn::quiet(texts[1]).small().others(&texts).show(ui);
+        let send = Btn::main(tr("Rembourser")).small().enabled(ready).show(ui);
+        if keep {
+            return Some(Undo::Keep);
+        }
+        send.then_some(Undo::Send)
+    }
+
+    pub(super) fn undo(&mut self, purchase: &Returnable, undo: Undo) {
+        let first = purchase.items.first().copied();
+        self.sparks.returns.sure = first.filter(|_| undo == Undo::Ask);
+        if let (Undo::Send, Some(item)) = (undo, first) {
+            self.click_sparks(Action::Return(item));
+        }
+    }
+
+    /// Je regarde autre chose : plus rien à confirmer, ni à en dire.
+    pub(super) fn undo_forget(&mut self) {
+        self.sparks.returns.sure = None;
+        self.sparks.message = None;
+    }
+
+    /// Dans l'atelier, sous le solde : annuler l'achat de ce qu'il montre.
+    pub(super) fn ui_undo_fitted(&self, ui: &mut egui::Ui) -> Option<(Returnable, Undo)> {
+        let purchase = self.undo_fitted()?;
+        ui.add_space(4.0);
+        let text = self
+            .undo_text(&purchase)
+            .unwrap_or_else(|| tf!("{} : {} Sparks", names(&purchase.items), purchase.price));
+        form::note(ui, &text);
+        let clicked = ui.horizontal_wrapped(|ui| self.undo_buttons(ui, &purchase));
+        clicked.inner.map(|undo| (purchase, undo))
+    }
+
     /// Ce que l'atelier dit après un achat.
     pub(super) fn bought_text(&self) -> String {
         let done = tr("C'est à toi. Valide pour le porter.");
-        if self.returns().is_none() {
+        let Some(returns) = self.returns() else {
             return done.into();
+        };
+        if returns.left == 0 {
+            return format!("{done} {}", months_left(0));
         }
         let days = rules::RETURN_DELAY / rules::DAY;
         let terms = tf!(
@@ -235,6 +333,29 @@ mod tests {
         let mut armed = vec![0; skin::PLACES];
         (armed[skin::TOOL], armed[skin::TOOL_2]) = (1, 9);
         assert!(wears(&armed, (skin::TOOL as u8, 9)));
+    }
+
+    #[test]
+    fn a_purchase_is_undone_while_it_can_be() {
+        let bought = |items: &[Item], until| Returnable {
+            items: items.to_vec(),
+            price: 10,
+            worn: false,
+            until,
+        };
+        let pack = bought(&[(1, 2), (2, 2)], 50);
+        let mut returns = Returns {
+            left: 1,
+            purchases: vec![pack.clone(), bought(&[(3, 4)], 90)],
+        };
+        // Un objet du pack suffit ; un objet jamais acheté ne s'annule pas.
+        assert_eq!(undoable(&returns, 10, |i| i == (2, 2)), Some(&pack));
+        assert_eq!(undoable(&returns, 10, |i| i == (5, 5)), None);
+        // De plusieurs, le dernier acheté ; puis le délai passe.
+        assert_eq!(undoable(&returns, 10, |_| true), returns.purchases.last());
+        assert_eq!(undoable(&returns, 50, |i| i == (2, 2)), None);
+        returns.left = 0;
+        assert_eq!(undoable(&returns, 10, |_| true), None);
     }
 
     #[test]

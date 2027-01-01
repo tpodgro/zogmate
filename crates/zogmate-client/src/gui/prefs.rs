@@ -648,7 +648,7 @@ impl App {
         let balance = self.sparks_balance();
         let veiled = self.sparks_veiled();
         let ready = !self.sparks_busy();
-        let (mut hear, mut choose, mut buy) = (None, None, None);
+        let (mut hear, mut choose, mut buy, mut undo) = (None, None, None, None);
         // Toujours là, repliée : les réglages dessous ne bougent pas quand on choisit « Voix ».
         form::fold(
             ui,
@@ -670,7 +670,11 @@ impl App {
                             (Some(p), _) => tf!("{} Sparks", p),
                             (None, _) => String::new(),
                         };
-                        form::row(ui, v.name, &hint, 290.0, |ui| {
+                        let bought = self.undo_voice(v.id);
+                        let sure = bought.as_ref().and_then(|p| self.undo_text(p));
+                        let room = if bought.is_some() { 420.0 } else { 290.0 };
+                        let hint = sure.unwrap_or(hint);
+                        form::row(ui, v.name, &hint, room, |ui| {
                             if v.id == now.id {
                                 Btn::quiet(tr("Choisie")).small().enabled(false).show(ui);
                             } else if owned {
@@ -687,6 +691,11 @@ impl App {
                             if Btn::plain(tr("Écouter")).small().show(ui) {
                                 hear = Some(v.id);
                             }
+                            if let Some(bought) = bought
+                                && let Some(clicked) = self.undo_buttons(ui, &bought)
+                            {
+                                undo = Some((bought, clicked));
+                            }
                         });
                     }
                     self.ui_sparks_message(ui);
@@ -700,6 +709,9 @@ impl App {
         }
         if let Some(id) = buy {
             self.buy_voice(id);
+        }
+        if let Some((purchase, clicked)) = undo {
+            self.undo(&purchase, clicked);
         }
         // Même hors connexion, et sans être à moi : c'est un essai.
         if let Some(phrase) = hear
