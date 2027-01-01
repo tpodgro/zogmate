@@ -1,10 +1,10 @@
 //! Le centre de notifications : la cloche de la bande de gauche garde ce que les
-//! bulles ont annoncé, pour retrouver ce à côté de quoi on est passé. Rien n'est
-//! écrit sur le disque : la liste repart de zéro avec Zogmate. `web/bell.js` fait
-//! la même chose dans le navigateur.
+//! bulles ont annoncé, pour retrouver ce à côté de quoi on est passé. Ce qu'on enlève de sa liste reste dans
+//! l'historique, une page à part. Rien n'est écrit sur le disque : tout repart de zéro
+//! avec Zogmate. `web/bell.js` fait la même chose dans le navigateur.
 
 use super::alerts::{self, Alert, Go, Key};
-use super::form::Btn;
+use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
 use super::{App, ChatTab, Page, ServerView, blaze, emoji, fmt_time, icons, motion, pace};
@@ -12,9 +12,11 @@ use eframe::egui::{self, Color32};
 use std::time::{Duration, Instant};
 use zogmate_client::sounds::Sound;
 
-/// Au-delà, les plus anciennes s'en vont.
+/// Au-delà, les plus anciennes déjà vues s'en vont.
 const MOST: usize = 100;
-const WIDE: f32 = 350.0;
+const WIDE: f32 = 370.0;
+/// Côté de la zone où un clic vise la croix.
+const REACH: f32 = 32.0;
 /// La taille des mèches : courtes, pour que le rond reste un rond.
 const WARM: f32 = 0.65;
 const YELLOW: Color32 = Color32::from_rgb(0xff, 0xe6, 0x80);
@@ -40,6 +42,8 @@ struct Note {
     seen: bool,
     /// Pas encore vue quand la liste s'est ouverte : elle y reste marquée.
     fresh: bool,
+    /// Enlevée de la cloche : elle n'est plus que dans l'historique.
+    away: bool,
     /// Les Sparks gagnés, réunis tant que je ne les ai pas vus.
     gains: Vec<(u32, String)>,
 }
@@ -57,6 +61,7 @@ impl Note {
             times: 1,
             seen: false,
             fresh: false,
+            away: false,
             gains: Vec::new(),
         }
     }
@@ -87,10 +92,20 @@ fn about_game(sound: Sound) -> bool {
     matches!(sound, GameNew | GameTurn | GameDraw | GameFound | GameOver)
 }
 
+/// Ce qu'on a cliqué dans une ligne.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Hit {
+    /// La ligne : ouvrir ce qu'elle annonce.
+    Row,
+    /// Sa croix : l'enlever, et rien d'autre.
+    Cross,
+}
+
 #[derive(Default)]
 pub(super) struct Bell {
     /// La plus récente d'abord.
     notes: Vec<Note>,
+    /// La liste ou l'historique est à l'écran.
     open: bool,
     /// Quand elle a sonné, et pour combien de nouveautés.
     rung: (Option<Instant>, usize),
@@ -98,19 +113,22 @@ pub(super) struct Bell {
 
 impl Bell {
     fn add(&mut self, mut n: Note) {
-        if let Some(at) = self.notes.iter().position(|old| n.repeats(old)) {
-            let old = self.notes.remove(at);
-            if !old.seen {
-                n.times = old.times + 1;
-                n.seen = false;
-            }
+        if let Some(at) = self.notes.iter().position(|o| !o.seen && n.repeats(o)) {
+            n.times = self.notes.remove(at).times + 1;
+            n.seen = false;
         }
-        if self.open {
-            n.fresh = !n.seen;
-            n.seen = true;
+        // Déjà vue, elle laisse sa place dans la cloche et reste dans l'historique,
+        // sauf si elle disait la même chose.
+        self.notes
+            .retain(|old| !(n.repeats(old) && old.text == n.text));
+        for old in self.notes.iter_mut().filter(|old| n.repeats(old)) {
+            old.away = true;
         }
         self.notes.insert(0, n);
-        self.notes.truncate(MOST);
+        while self.notes.len() > MOST {
+            let old = self.notes.iter().rposition(|n| n.seen && !n.fresh);
+            self.notes.remove(old.unwrap_or(self.notes.len() - 1));
+        }
     }
 
     fn add_gains(&mut self, new: &[(u32, String)], seen: bool) {
@@ -142,15 +160,23 @@ impl Bell {
         }
     }
 
-    /// La liste s'ouvre ou se ferme : tout ce qu'elle montre est vu.
-    fn show(&mut self, open: bool) {
-        if open != self.open {
-            for n in &mut self.notes {
-                n.fresh = open && !n.seen;
-                n.seen |= open;
+    /// La liste ou l'historique est-il à l'écran ? Ce qu'il montre est vu si je suis là
+    /// pour le voir, et y reste marqué jusqu'à ce qu'il se ferme.
+    fn show(&mut self, open: bool, here: bool) {
+        for n in &mut self.notes {
+            n.fresh &= open;
+            if open && here && !n.seen {
+                (n.seen, n.fresh) = (true, true);
             }
         }
         self.open = open;
+    }
+
+    /// Enlève celles-ci de la cloche, sans toucher à l'historique.
+    fn put_away(&mut self, which: impl Fn(usize) -> bool) {
+        for (_, n) in self.notes.iter_mut().enumerate().filter(|(i, _)| which(*i)) {
+            (n.seen, n.away) = (true, true);
+        }
     }
 
     /// Ce que ces alertes annonçaient sur ce serveur n'est plus vrai.
@@ -293,8 +319,13 @@ impl App {
     pub(super) fn ui_bell(&mut self, ui: &mut egui::Ui) -> Option<Go> {
         let p = pal();
         self.see_what_is_open();
+        let desk = self.settings_open || self.desk.is_some() || self.room.is_some();
+        let page = self.page == Page::Notes && !desk;
+        let here = self.focused;
+        // Ce qui vient d'arriver sous mes yeux ne fait pas sonner la cloche.
+        self.bell.show(self.bell.open, here);
         let (rect, r) = ui.allocate_exact_size(egui::vec2(66.0, 46.0), egui::Sense::click());
-        let lit = self.bell.open || r.hovered();
+        let lit = self.bell.open || page || r.hovered();
         let unseen = self.bell.unseen();
         // Un rond gris au repos. Du nouveau : il devient orange, trois petites
         // mèches lui poussent, et la clochette est jaune.
@@ -345,30 +376,47 @@ impl App {
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
                 ui.set_width(WIDE);
-                // Dessinée avant d'être marquée vue : la première image sait déjà
-                // ce qui est nouveau.
-                self.bell.show(true);
+                // La première image sait déjà ce qui est nouveau.
+                self.bell.show(true, here);
                 chosen = self.bell.list(ui, address.as_deref(), high);
                 if chosen.is_some() {
                     ui.close();
                 }
             });
-        if shown.is_none() {
-            self.bell.show(false);
-        }
+        // De la liste à l'historique, les nouveautés restent marquées.
+        self.bell.show(shown.is_some() || page, here);
         chosen
+    }
+
+    /// L'historique : les nouvelles, puis celles déjà vues.
+    pub(super) fn ui_notes(&mut self, ctx: &egui::Context) {
+        let address = self.view.as_ref().map(|v| v.address.clone());
+        self.bell.show(true, self.focused);
+        let chosen = egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(pal().chat))
+            .show(ctx, |ui| {
+                form::sheet(ui, "notifications", 760.0, |ui| {
+                    self.bell.history(ui, address.as_deref())
+                })
+            })
+            .inner;
+        if let Some(go) = chosen {
+            self.follow_alert(go);
+        }
     }
 }
 
 impl Bell {
+    /// La liste de la cloche : ce que je n'en ai pas encore enlevé.
     fn list(&mut self, ui: &mut egui::Ui, address: Option<&str>, high: f32) -> Option<Go> {
         let p = pal();
         let mut clear = false;
+        let any = self.notes.iter().any(|n| !n.away);
         ui.horizontal(|ui| {
             ui.set_min_height(34.0);
             ui.add_space(8.0);
             ui.label(theme::bold(tr("Notifications"), 16.0).color(p.strong));
-            if !self.notes.is_empty() {
+            if any {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     clear = Btn::quiet(tr("Vider la liste")).small().show(ui);
                 });
@@ -376,44 +424,114 @@ impl Bell {
         });
         ui.add_space(4.0);
         if clear {
-            self.notes.clear();
-        }
-        if self.notes.is_empty() {
-            ui.vertical_centered(|ui| {
-                ui.add_space(22.0);
-                ui.label(icons::text_sized(icons::BELL, "", 34.0, Some(p.dim)));
-                ui.add_space(6.0);
-                ui.label(theme::bold(tr("Rien de neuf"), 15.0).color(p.strong));
-                let hint = tr("Ce que tu manques t'attend ici.");
-                ui.label(egui::RichText::new(hint).size(13.5).color(p.dim));
-                ui.add_space(24.0);
-            });
-            return None;
+            self.put_away(|_| true);
         }
         let mut chosen = None;
-        egui::ScrollArea::vertical()
-            .max_height(high)
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for n in &self.notes {
-                    if n.row(ui, address) {
-                        chosen = n.way(address).cloned();
-                    }
+        if any && !clear {
+            let hit = egui::ScrollArea::vertical()
+                .max_height(high)
+                // Sans quoi la liste garde la petite taille de sa première image.
+                .min_scrolled_height(high)
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    self.rows(ui, address, |n| !n.away)
+                })
+                .inner;
+            match hit {
+                Some((i, Hit::Row)) => chosen = self.notes[i].way(address).cloned(),
+                Some((i, Hit::Cross)) => self.put_away(|n| n == i),
+                None => {}
+            }
+        } else {
+            nothing(ui);
+        }
+        if !self.notes.is_empty() {
+            ui.add_space(4.0);
+            ui.vertical_centered(|ui| {
+                if Btn::quiet(tr("Voir l'historique")).small().show(ui) {
+                    chosen = Some(Go::Notes);
                 }
             });
+        }
         chosen
+    }
+
+    /// Le contenu de la page d'historique.
+    fn history(&mut self, ui: &mut egui::Ui, address: Option<&str>) -> Option<Go> {
+        let hint = tr(
+            "Les 100 dernières, tant que Zogmate est ouvert. Les plus anciennes déjà vues s'effacent d'abord.",
+        );
+        form::heading(ui, tr("Historique des notifications"), hint);
+        if self.notes.is_empty() {
+            nothing(ui);
+            return None;
+        }
+        let mut hit = None;
+        for (title, new) in [(tr("Nouvelles"), true), (tr("Déjà vues"), false)] {
+            let which = |n: &Note| (n.fresh || !n.seen) == new;
+            let many = self.notes.iter().filter(|n| which(n)).count();
+            if many > 0 {
+                let rows = |ui: &mut egui::Ui| {
+                    ui.add_space(4.0);
+                    let out = self.rows(ui, address, which);
+                    ui.add_space(4.0);
+                    out
+                };
+                hit = form::group(ui, &format!("{title} ({many})"), rows).or(hit);
+            }
+        }
+        ui.add_space(12.0);
+        if Btn::quiet(tr("Vider l'historique")).show(ui) {
+            self.notes.clear();
+            return None;
+        }
+        match hit? {
+            (i, Hit::Row) => self.notes[i].way(address).cloned(),
+            (i, Hit::Cross) => {
+                self.notes.remove(i);
+                None
+            }
+        }
+    }
+
+    /// Ces lignes-là, et ce qu'on y a cliqué.
+    fn rows(
+        &self,
+        ui: &mut egui::Ui,
+        address: Option<&str>,
+        which: impl Fn(&Note) -> bool,
+    ) -> Option<(usize, Hit)> {
+        let mut hit = None;
+        for (i, n) in self.notes.iter().enumerate().filter(|(_, n)| which(n)) {
+            hit = n.row(ui, address).map(|h| (i, h)).or(hit);
+        }
+        hit
     }
 }
 
+/// Une liste vide.
+fn nothing(ui: &mut egui::Ui) {
+    let p = pal();
+    ui.vertical_centered(|ui| {
+        ui.add_space(22.0);
+        ui.label(icons::text_sized(icons::BELL, "", 34.0, Some(p.dim)));
+        ui.add_space(6.0);
+        ui.label(theme::bold(tr("Rien de neuf"), 15.0).color(p.strong));
+        let hint = tr("Ce que tu manques t'attend ici.");
+        ui.label(egui::RichText::new(hint).size(13.5).color(p.dim));
+        ui.add_space(24.0);
+    });
+}
+
 impl Note {
-    /// Une ligne de la liste. Vrai si on clique dessus et qu'elle mène quelque part.
-    fn row(&self, ui: &mut egui::Ui, address: Option<&str>) -> bool {
+    /// Une ligne de la liste, avec sa croix. Rend ce qu'on y a cliqué.
+    fn row(&self, ui: &mut egui::Ui, address: Option<&str>) -> Option<Hit> {
         let p = pal();
         let leads = self.way(address).is_some();
         let wide = ui.available_width();
         let ink = if self.fresh { p.strong } else { p.text };
         let font = egui::FontId::proportional(14.5);
-        let text = emoji::layout(ui, &self.text, font, ink, wide - 82.0);
+        let text = emoji::layout(ui, &self.text, font, ink, wide - 98.0);
         let mut when = fmt_time(self.at);
         if let Some((at, name)) = &self.place
             && !at.starts_with("appel:")
@@ -430,10 +548,27 @@ impl Note {
             egui::Sense::hover()
         };
         let (rect, r) = ui.allocate_exact_size(egui::vec2(wide, tall + 36.0), sense);
+        // Posée par-dessus la ligne, la croix garde ses clics pour elle.
+        let spot = egui::pos2(rect.right() - 22.0, rect.center().y);
+        let reach = egui::Rect::from_center_size(spot, egui::Vec2::splat(REACH));
+        let x = ui.interact(reach, r.id.with("croix"), egui::Sense::click());
+        x.widget_info(|| {
+            egui::WidgetInfo::labeled(
+                egui::WidgetType::Button,
+                true,
+                tr("Enlever la notification"),
+            )
+        });
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, leads, &self.text));
+        let hit = match (x.clicked(), r.clicked()) {
+            (true, _) => Some(Hit::Cross),
+            (_, true) => Some(Hit::Row),
+            _ => None,
+        };
         if !ui.is_rect_visible(rect) {
-            return r.clicked();
+            return hit;
         }
-        if leads && r.hovered() {
+        if leads && (r.hovered() || x.hovered()) {
             ui.painter().rect_filled(rect, 12, p.hover);
         }
         let icon = rect.left_top() + egui::vec2(26.0, 27.0);
@@ -449,13 +584,19 @@ impl Note {
         text.paint(ui, at);
         let under = egui::pos2(at.x, at.y + tall + 11.0);
         let small = egui::FontId::proportional(12.5);
-        emoji::paint_line(ui, under, &when, small, p.dim, wide - 82.0);
+        emoji::paint_line(ui, under, &when, small, p.dim, wide - 98.0);
         if self.fresh {
-            let dot = egui::pos2(rect.right() - 14.0, rect.center().y);
-            ui.painter().circle_filled(dot, 4.0, p.accent);
+            let dot = icon + egui::vec2(12.5, -12.5);
+            ui.painter().circle_filled(dot, 4.5, p.accent);
         }
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, leads, &self.text));
-        r.clicked()
+        if x.hovered() {
+            let bed = theme::mix(p.hover, p.strong, 0.10);
+            ui.painter().circle_filled(spot, 14.0, bed);
+        }
+        let ink = if x.hovered() { p.strong } else { p.dim };
+        icons::paint(ui.painter(), icons::CLOSE, spot, 16.0, ink);
+        x.on_hover_text(tr("Enlever la notification"));
+        hit
     }
 }
 
@@ -487,8 +628,8 @@ mod tests {
         b.add(note(Sound::Private, 4, "Zoé : coucou", "b"));
         assert_eq!(b.notes.len(), 4);
         // Vue entre-temps, elle recommence à compter.
-        b.show(true);
-        b.show(false);
+        b.show(true, true);
+        b.show(false, true);
         b.add(note(Sound::Private, 4, "Ana : toujours là ?", "a"));
         assert_eq!((b.notes[0].times, b.unseen()), (1, 1));
         for i in 0..200 {
@@ -501,13 +642,147 @@ mod tests {
     fn opening_the_list_turns_the_bell_off() {
         let mut b = Bell::default();
         b.add(note(Sound::Poke, 1, "Ana t'a poké", "a"));
-        b.show(true);
+        b.show(true, true);
         assert!(b.unseen() == 0 && b.notes[0].fresh);
         // Arrivée sous mes yeux : marquée, mais la cloche reste éteinte.
         b.add(note(Sound::Poke, 2, "Bob t'a poké", "a"));
+        b.show(true, true);
         assert!(b.unseen() == 0 && b.notes[0].fresh);
-        b.show(false);
+        // Arrivée pendant que je suis sur une autre fenêtre : la cloche sonne.
+        b.add(note(Sound::Poke, 3, "Léa t'a poké", "a"));
+        b.show(true, false);
+        assert!(b.unseen() == 1 && b.notes[1].fresh);
+        b.show(true, true);
+        assert!(b.unseen() == 0 && b.notes[0].fresh);
+        b.show(false, true);
         assert!(b.notes.iter().all(|n| n.seen && !n.fresh));
+    }
+
+    #[test]
+    fn what_is_put_away_stays_in_the_history() {
+        let mut b = Bell::default();
+        b.add(note(Sound::Private, 4, "Ana : salut", "a"));
+        b.add(note(Sound::Private, 5, "Bob : yo", "a"));
+        b.put_away(|i| i == 0);
+        assert!(b.notes[0].away && !b.notes[1].away && b.unseen() == 1);
+        // Un message déjà lu reste dans l'historique quand le suivant arrive.
+        b.show(true, true);
+        b.show(false, true);
+        b.add(note(Sound::Private, 4, "Ana : ça va ?", "a"));
+        b.add(note(Sound::Private, 5, "Bob : tu viens ?", "a"));
+        let listed = b.notes.iter().filter(|n| !n.away).count();
+        assert_eq!((b.notes.len(), listed, b.unseen()), (4, 2, 2));
+    }
+
+    #[test]
+    fn the_oldest_seen_leave_first() {
+        let mut b = Bell::default();
+        b.add(note(Sound::Mention, 1, "pas vue", "a"));
+        for i in 0..MOST as u64 {
+            let mut n = note(Sound::Mention, 100 + i, "vue", "a");
+            n.seen = true;
+            b.add(n);
+        }
+        assert_eq!(b.notes.len(), MOST);
+        assert_eq!(b.notes[MOST - 1].text, "pas vue");
+        assert_eq!(b.notes[MOST - 2].key, Some((Sound::Mention, 101)));
+    }
+
+    /// La liste ouverte sous une souris : où elle mène, et la place qu'elle prend.
+    fn popup(ctx: &egui::Context, b: &mut Bell, clicks: &[egui::Pos2]) -> (Option<Go>, egui::Rect) {
+        let (mut went, mut rect) = (None, egui::Rect::NOTHING);
+        let mut frames = vec![vec![]; if clicks.is_empty() { 1 } else { 3 }];
+        for &pos in clicks {
+            frames.push(vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                frames.push(vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+        }
+        for events in frames {
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 700.0));
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                // Comme dans l'application : posée à droite de la cloche, elle grandit
+                // vers le haut.
+                let bell =
+                    egui::Rect::from_min_size(egui::pos2(0.0, 560.0), egui::vec2(66.0, 46.0));
+                let shown = egui::Popup::new(
+                    egui::Id::new("essai"),
+                    ctx.clone(),
+                    bell,
+                    egui::LayerId::background(),
+                )
+                .kind(egui::PopupKind::Menu)
+                .align(egui::RectAlign::RIGHT_END)
+                .open(true)
+                .show(|ui| {
+                    ui.set_width(WIDE);
+                    went = b.list(ui, Some("a"), 460.0).or(went.take());
+                })
+                .unwrap();
+                rect = shown.response.rect;
+            });
+        }
+        (went, rect)
+    }
+
+    fn screen() -> egui::Context {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        ctx
+    }
+
+    fn three() -> Bell {
+        let mut b = Bell::default();
+        for i in 1..=3 {
+            let mut n = note(Sound::Private, i, "Ana : une partie ?", "a");
+            n.go = Some(Go::Talk(ChatTab::Dm(4), i));
+            b.add(n);
+        }
+        b
+    }
+
+    #[test]
+    fn the_list_is_as_tall_as_its_notes() {
+        let ctx = screen();
+        // Une fenêtre surgissante n'offre que sa taille d'avant : après une seule ligne,
+        // la liste doit quand même montrer les trois, dès la première image.
+        let mut one = three();
+        one.notes.truncate(1);
+        popup(&ctx, &mut one, &[]);
+        let one = popup(&ctx, &mut one, &[]).1;
+        let all = popup(&ctx, &mut three(), &[]).1;
+        assert!(all.height() > one.height() + 90.0, "{one:?} {all:?}");
+    }
+
+    #[test]
+    fn the_cross_only_closes() {
+        let mut b = three();
+        // La première ligne commence sous le titre.
+        let ctx = screen();
+        popup(&ctx, &mut three(), &[]);
+        let list = popup(&ctx, &mut three(), &[]).1;
+        let row = list.left_top() + egui::vec2(200.0, 75.0);
+        let cross = egui::pos2(list.right() - 28.0, row.y);
+        let (went, _) = popup(&screen(), &mut b, &[cross]);
+        assert!(went.is_none() && b.notes[0].away && !b.notes[1].away);
+        // Une ligne de moins : la liste est descendue d'autant.
+        let ctx = screen();
+        popup(&ctx, &mut b, &[]);
+        let list = popup(&ctx, &mut b, &[]).1;
+        let row = list.left_top() + egui::vec2(200.0, 75.0);
+        let (went, _) = popup(&screen(), &mut b, &[row]);
+        assert_eq!(went, Some(Go::Talk(ChatTab::Dm(4), 2)));
+        assert!(!b.notes[1].away);
     }
 
     #[test]
@@ -544,8 +819,8 @@ mod tests {
         b.add_gains(&[(10, "en vocal".into()), (50, "un défi".into())], true);
         assert_eq!((b.notes.len(), b.unseen()), (1, 1));
         assert!(b.notes[0].text.contains("70"));
-        b.show(true);
-        b.show(false);
+        b.show(true, true);
+        b.show(false, true);
         b.add_gains(&[(10, "en vocal".into())], true);
         assert_eq!((b.notes.len(), b.unseen()), (2, 0));
     }

@@ -811,12 +811,14 @@ enum Dialog {
     },
 }
 
-/// Ce que montre la fenêtre : accueil et amis, serveur rejoint, ou hébergement.
+/// Ce que montre la fenêtre : accueil et amis, serveur rejoint, hébergement,
+/// ou historique des notifications.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Home,
     Server,
     Host,
+    Notes,
 }
 
 struct Toast {
@@ -3091,6 +3093,10 @@ impl eframe::App for App {
                     // Même colonne que l'accueil : on y garde son micro en vocal.
                     self.ui_friends(ctx);
                     self.ui_host(ctx);
+                }
+                Page::Notes => {
+                    self.ui_friends(ctx);
+                    self.ui_notes(ctx);
                 }
             }
             // Les partages regardés restent là, quelle que soit la page.

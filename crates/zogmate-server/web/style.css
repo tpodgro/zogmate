@@ -193,7 +193,22 @@ html.calm #btn-bell.news > .ic, html.calm #btn-bell::before { animation: none; t
 .bell-row > .ic { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--raised); color: var(--dim); }
 .bell-row .grow { min-width: 0; overflow-wrap: anywhere; } .bell-row .grow > span { display: block; }
 .bell-row.fresh { color: var(--strong); } .menu .bell-row.fresh > .ic { color: var(--accent-text); } .menu .bell-row.error > .ic { color: var(--red); }
-.bell-row.fresh::after { content: ""; flex: none; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.bell-row > .ic { position: relative; } .bell-row.fresh > .ic::after { content: ""; position: absolute; right: 0; top: 0; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+/* La croix est posée sur la ligne, pas dedans : ses clics n'ouvrent rien. */
+.bell-line { position: relative; } .bell-line .bell-row { width: 100%; padding-right: 46px; text-align: left; }
+.bell-line .bell-x { position: absolute; right: 7px; top: 50%; width: 32px; height: 32px; min-height: 0; margin-top: -16px; padding: 0; display: grid; place-items: center; border-radius: 50%; background: none; color: var(--dim); }
+.bell-line .bell-x:hover { background: var(--strongest); color: var(--strong); }
+.menu .bell-more { width: auto; margin: 4px auto 0; color: var(--dim); } .menu .bell-more:hover { color: var(--strong); }
+/* L'historique, sur toute la page. */
+.modal:has(.bell-page) { padding: 0; background: var(--chat); }
+.modal .card.bell-page { width: 100%; max-width: none; height: 100%; max-height: none; padding: 0; gap: 0; overflow: hidden; background: var(--chat); border-radius: 0; box-shadow: none; }
+.bell-page > header { flex: none; display: flex; align-items: flex-start; gap: 8px; width: 100%; max-width: 800px; margin: 0 auto; padding: 32px 40px 8px; } .bell-page h2 { font-size: 28px; line-height: 34px; } .bell-page header p { margin: 4px 0 0; }
+.bell-all { flex: 1; min-height: 0; overflow-y: auto; padding: 4px max(40px, calc((100% - 720px) / 2)) 32px; display: flex; flex-direction: column; gap: 10px; } .bell-all > * { flex: none; }
+.bell-all h3 { margin: 14px 0 0; font-size: 14px; font-weight: 700; color: var(--strong); } .bell-group { background: var(--panel); border-radius: 16px; padding: 4px; } .bell-wipe { align-self: flex-start; }
+.bell-page .bell-row { display: flex; align-items: flex-start; gap: 11px; min-height: 0; padding: 10px 46px 10px 11px; border-radius: 12px; background: none; font-weight: 400; color: var(--text); line-height: 1.35; } .bell-page button.bell-row:hover { background: var(--hover); }
+.bell-page .bell-row.fresh { color: var(--strong); } .bell-page .bell-row.fresh > .ic { color: var(--accent-text); } .bell-page .bell-row.error > .ic { color: var(--red); }
+html.phone .bell-page > header { padding: 20px 16px 6px; } html.phone .bell-all { padding-inline: 12px; } html.phone .modal .card.bell-page { max-width: none; height: 100%; max-height: none; padding: 0; border-radius: 0; margin: 0; }
+html.phone .bell-line .bell-row { padding-right: 46px; } html.phone .bell-line .bell-x { padding: 0; }
 .bell-none { display: grid; justify-items: center; gap: 6px; padding: 22px 11px 28px; color: var(--strong); } .bell-none .ic { color: var(--dim); }
 
 #side { background: var(--panel); display: flex; flex-direction: column; min-height: 0; }

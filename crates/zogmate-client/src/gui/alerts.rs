@@ -44,6 +44,8 @@ pub(super) enum Go {
     File(PathBuf),
     /// Le dossier des clips.
     Clips,
+    /// L'historique des notifications.
+    Notes,
 }
 
 impl Go {
@@ -59,7 +61,8 @@ impl Go {
             | Go::Settings(_)
             | Go::Backup
             | Go::File(_)
-            | Go::Clips => false,
+            | Go::Clips
+            | Go::Notes => false,
         }
     }
 }
@@ -284,6 +287,12 @@ impl App {
                 }
             }
             Go::Clips => self.open_clips(),
+            Go::Notes => {
+                self.page = Page::Notes;
+                self.devices = None;
+                self.desk = None;
+                self.room = None;
+            }
         }
     }
 
