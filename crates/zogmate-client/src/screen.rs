@@ -745,7 +745,8 @@ mod platform {
             }
             // Un changement de définition oblige à rouvrir : une fois suffit.
             for _ in 0..2 {
-                if self.copy.is_none() {
+                let fresh = self.copy.is_none();
+                if fresh {
                     if self.refused.is_some_and(|at| at.elapsed() < AGAIN) {
                         return None;
                     }
@@ -769,6 +770,11 @@ mod platform {
                     Err(e) => {
                         tracing::debug!("copie de l'écran à rouvrir : {e:#}");
                         self.copy = None;
+                        // Rouvrir coûte beaucoup de mémoire : pas à chaque image.
+                        if fresh {
+                            self.refused = Some(Instant::now());
+                            return None;
+                        }
                     }
                 }
             }
@@ -2279,8 +2285,15 @@ pub fn decode(frame: &ScreenFrame, pane: Option<CameraPane>) -> Result<Decoded> 
 }
 
 impl ScreenView {
-    pub fn apply(&mut self, d: Decoded) {
-        if self.width != d.width || self.height != d.height {
+    pub fn apply(&mut self, mut d: Decoded) {
+        // Une image entière prend la place de l'ancienne, sans copie.
+        let size = (d.width, d.height);
+        let entire = matches!(&d.rects[..], [(0, 0, w, h, data)]
+            if (*w, *h) == size && data.len() == w * h * 4);
+        if entire {
+            (self.width, self.height) = size;
+            self.rgba = std::mem::take(&mut d.rects[0].4);
+        } else if self.width != d.width || self.height != d.height {
             self.width = d.width;
             self.height = d.height;
             self.rgba = vec![0; d.width * d.height * 4];
@@ -2294,6 +2307,9 @@ impl ScreenView {
         }
         if whole || d.rects.iter().any(|r| r.1 + r.3 > edge) {
             self.camera_version += 1;
+        }
+        if entire {
+            return;
         }
         for (x, y, w, h, data) in d.rects {
             for row in 0..h {

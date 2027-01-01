@@ -411,7 +411,7 @@ impl App {
                 egui::ColorImage::from_rgba_premultiplied([view.width, view.height], &view.rgba);
             match &mut self.extras.preview {
                 Some((tex, ver)) => {
-                    tex.set(img, egui::TextureOptions::LINEAR);
+                    super::stage::repaint(tex, img);
                     *ver = view.version;
                 }
                 None => {

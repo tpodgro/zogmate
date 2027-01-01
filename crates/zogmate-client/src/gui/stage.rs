@@ -363,6 +363,18 @@ fn glow(painter: &egui::Painter, rect: egui::Rect) {
     painter.add(mesh);
 }
 
+/// Change l'image d'une vidéo. À la même taille, elle prend la place de l'ancienne : en
+/// donner une neuve à chaque fois fait réserver bien plus au pilote graphique, qui met
+/// des minutes à le rendre.
+pub(super) fn repaint(texture: &mut egui::TextureHandle, image: egui::ColorImage) {
+    let options = egui::TextureOptions::LINEAR;
+    if texture.size() == image.size {
+        texture.set_partial([0, 0], image, options);
+    } else {
+        texture.set(image, options);
+    }
+}
+
 impl App {
     // -----------------------------------------------------------------------
     // Choix de ce qu'on partage
@@ -901,7 +913,7 @@ impl App {
         let img = egui::ColorImage::from_rgba_premultiplied(size, &pixels);
         match self.textures.get_mut(&id) {
             Some((tex, ver)) => {
-                tex.set(img, egui::TextureOptions::LINEAR);
+                repaint(tex, img);
                 *ver = version;
             }
             None => {

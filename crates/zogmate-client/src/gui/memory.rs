@@ -14,15 +14,29 @@ const STEP: u64 = 200;
 /// Le temps qu'un changement finisse de charger ses images.
 const SETTLED: Duration = Duration::from_secs(12);
 
-/// Ce qui demande des images en plus, puis les laisse : être sur un serveur, dans les
-/// réglages, réduit près de l'horloge.
-type Place = [bool; 3];
+/// Pareil après la fin d'un stream : il ne reste qu'à le fermer.
+const ENDED: Duration = Duration::from_secs(2);
+
+/// Ce que Zogmate peut occuper au plus, en octets. Un stream en demande quelques
+/// centaines de Mo : on n'y arrive que si un pilote graphique garde trop d'images.
+#[cfg(windows)]
+const MOST: usize = 1200 << 20;
+
+/// Ce qui demande des images en plus, puis les laisse.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Place {
+    /// Être sur un serveur, dans les réglages, réduit près de l'horloge.
+    page: [bool; 3],
+    /// Partages regardés, et le mien.
+    streams: usize,
+}
 
 #[derive(Default)]
 pub struct Memory {
     /// Où on en est, et depuis quand la mémoire attend d'être rendue.
     place: Option<Place>,
     since: Option<Instant>,
+    wait: Duration,
     /// Le dernier relevé, en Mo.
     last: Arc<AtomicU64>,
     asked: Option<Instant>,
@@ -33,7 +47,11 @@ impl App {
     /// À appeler à chaque image.
     pub(super) fn memory_tick(&mut self, ctx: &egui::Context) {
         let hidden = ctx.input(|i| i.viewport().minimized == Some(true));
-        let place = [self.view.is_some(), self.settings_open, hidden];
+        let view = self.view.as_ref();
+        let place = Place {
+            page: [self.view.is_some(), self.settings_open, hidden],
+            streams: view.map_or(0, |v| v.watching.len() + usize::from(v.sharing)),
+        };
         let m = &mut self.memory;
         m.give_back(ctx, place);
         if m.asked.is_some_and(|t| t.elapsed() < EVERY) {
@@ -62,12 +80,14 @@ impl Memory {
     /// tant qu'il ne manque pas de place : on la lui rend. Une page qui resservirait
     /// revient d'elle-même.
     fn give_back(&mut self, ctx: &egui::Context, place: Place) {
-        if self.place != Some(place) {
-            self.place = Some(place);
-            self.since = Some(Instant::now());
+        let before = self.place.replace(place);
+        if before.is_some_and(|b| place.streams < b.streams) {
+            (self.since, self.wait) = (Some(Instant::now()), ENDED);
+        } else if before.is_none_or(|b| place.page != b.page) {
+            (self.since, self.wait) = (Some(Instant::now()), SETTLED);
         }
         let Some(since) = self.since else { return };
-        let left = SETTLED.saturating_sub(since.elapsed());
+        let left = self.wait.saturating_sub(since.elapsed());
         if left.is_zero() {
             self.since = None;
             std::thread::spawn(trim);
@@ -79,12 +99,49 @@ impl Memory {
 
 #[cfg(windows)]
 fn trim() {
+    use windows_sys::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
     use windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+    use windows_sys::Win32::System::SystemServices::{
+        HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION,
+    };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-    // SAFETY : ne touche qu'à notre programme, et ne perd rien.
-    unsafe { K32EmptyWorkingSet(GetCurrentProcess()) };
+    let all = HEAP_OPTIMIZE_RESOURCES_INFORMATION {
+        Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION,
+        Flags: 0,
+    };
+    // SAFETY : ne touche qu'à notre programme, et ne perd rien. Sans tas précis,
+    // Windows rend ce que tous gardaient en réserve.
+    unsafe {
+        HeapSetInformation(
+            std::ptr::null_mut(),
+            HeapOptimizeResources,
+            (&raw const all).cast(),
+            std::mem::size_of_val(&all),
+        );
+        K32EmptyWorkingSet(GetCurrentProcess());
+    }
 }
+
+/// Interdit à Zogmate d'occuper plus de [`MOST`]. Au-delà, rien n'échoue : Windows
+/// reprend d'abord ce qui n'a pas servi depuis longtemps.
+#[cfg(windows)]
+pub fn limit() {
+    use windows_sys::Win32::System::Memory::{
+        QUOTA_LIMITS_HARDWS_MAX_ENABLE, QUOTA_LIMITS_HARDWS_MIN_DISABLE, SetProcessWorkingSetSizeEx,
+    };
+    use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+    let flags = QUOTA_LIMITS_HARDWS_MIN_DISABLE | QUOTA_LIMITS_HARDWS_MAX_ENABLE;
+    // SAFETY : ne touche qu'à notre programme.
+    if unsafe { SetProcessWorkingSetSizeEx(GetCurrentProcess(), 1 << 20, MOST, flags) } == 0 {
+        let e = std::io::Error::last_os_error();
+        tracing::warn!("mémoire sans limite, Windows refuse : {e}");
+    }
+}
+
+#[cfg(not(windows))]
+pub fn limit() {}
 
 #[cfg(not(windows))]
 fn trim() {}
@@ -122,6 +179,7 @@ mod tests {
     fn memory_is_given_back_once_after_each_change() {
         let ctx = egui::Context::default();
         let mut m = Memory::default();
+        let at = |page: [bool; 3], streams: usize| Place { page, streams };
         let mut wait = |place: Place, late: bool| {
             if late {
                 m.since = Instant::now().checked_sub(SETTLED);
@@ -129,10 +187,38 @@ mod tests {
             m.give_back(&ctx, place);
             m.since.is_some()
         };
-        assert!(wait([false; 3], false));
-        assert!(!wait([false; 3], true));
-        assert!(!wait([false; 3], false));
-        assert!(wait([true, false, false], false));
+        let on = [true, false, false];
+        assert!(wait(at([false; 3], 0), false));
+        assert!(!wait(at([false; 3], 0), true));
+        assert!(!wait(at([false; 3], 0), false));
+        assert!(wait(at(on, 0), false));
+        assert!(!wait(at(on, 0), true));
+        // Un stream commence : rien à rendre. Il s'arrête : tout de suite.
+        assert!(!wait(at(on, 2), false));
+        assert!(wait(at(on, 1), false));
+        assert_eq!(m.wait, ENDED);
+    }
+
+    /// Windows tient la limite, et rien de ce qui dépasse n'est perdu.
+    #[cfg(windows)]
+    #[test]
+    fn the_limit_holds() {
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+
+        limit();
+        let kept: Vec<u64> = (0..(MOST as u64 + (200 << 20)) / 8).collect();
+        // SAFETY : la structure est à sa taille.
+        let used = unsafe {
+            let mut out: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+            out.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            K32GetProcessMemoryInfo(GetCurrentProcess(), &mut out, out.cb);
+            out.WorkingSetSize
+        };
+        assert!(used <= MOST, "{} Mo", used >> 20);
+        assert!(kept.iter().enumerate().all(|(i, v)| i as u64 == *v));
     }
 
     /// Rendre la mémoire ne perd rien de ce qu'elle contient.

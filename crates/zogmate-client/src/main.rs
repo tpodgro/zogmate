@@ -1000,6 +1000,7 @@ impl App {
         });
         let settings = Settings::load();
         saver::choose(settings.saver, settings.saver_game);
+        memory::limit();
         let waker = ctx.clone();
         saver::watch(move || waker.request_repaint());
         i18n::set(&settings.language);
