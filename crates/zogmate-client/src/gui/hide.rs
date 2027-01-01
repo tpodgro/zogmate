@@ -31,6 +31,8 @@ pub struct Hull {
     high: f32,
     wide: f32,
     tall: f32,
+    /// Son bord du bas, de la hauteur la plus large au pied : milieu, demi-largeur, hauteur.
+    foot: Vec<[f32; 3]>,
 }
 
 fn lerp(a: f32, b: f32, k: f32) -> f32 {
@@ -164,11 +166,19 @@ impl Hull {
                             ray(mid + half * 0.998 * column(i), y, way).unwrap_or(0.0)
                         })
                     };
+                    let (mut front, mut rear): ([f32; COLUMNS + 1], [f32; COLUMNS + 1]) =
+                        (at(1.0), at(-1.0));
+                    // Sur les côtés, le devant rejoint le dos : aucun joint ne s'ouvre entre
+                    // un motif et sa suite.
+                    for i in [0, COLUMNS] {
+                        let seam = (front[i] + rear[i]) / 2.0;
+                        (front[i], rear[i]) = (seam, seam);
+                    }
                     Row {
                         mid,
                         half,
-                        front: at(1.0),
-                        rear: at(-1.0),
+                        front,
+                        rear,
                     }
                 }
                 _ => rows.last().cloned().unwrap_or(Row {
@@ -180,6 +190,14 @@ impl Hull {
             };
             rows.push(row);
         }
+        // Tout en bas, le pied s'arrondit et un rayon passe à côté : il n'y a plus de peau.
+        let bare = rows.iter().take_while(|r| r.half <= 0.01).count();
+        let widest = (bare..rows.len() / 2).max_by(|&a, &b| rows[a].half.total_cmp(&rows[b].half));
+        let height = |j: usize| lerp(low, high, j as f32 / ROWS as f32);
+        let foot = (bare..=widest.unwrap_or(bare)).rev();
+        let foot = foot
+            .map(|j| [rows[j].mid, rows[j].half, height(j)])
+            .collect();
         let level = ((level - low) / (high - low)).clamp(0.0, 1.0) * ROWS as f32;
         let (from, k) = (level.floor() as usize, level.fract());
         let next = &rows[(from + 1).min(ROWS)];
@@ -215,6 +233,7 @@ impl Hull {
             high,
             wide: body[0],
             tall: body[1],
+            foot,
         }
     }
 }
@@ -224,13 +243,36 @@ impl Hull {
 pub struct Line {
     pub points: Vec<Pos2>,
     pub open: bool,
+    /// Ce qu'elle a d'effacé, de 0 à 1 : vue par la tranche, au bord de la flamme, il n'en
+    /// resterait qu'un filet.
+    pub faded: f32,
+}
+
+/// Ce que s'efface une forme dont on ne voit que cette largeur.
+fn faded(shown: f32) -> f32 {
+    1.0 - ((shown - 0.012) / 0.05).clamp(0.0, 1.0)
 }
 
 impl Line {
     pub fn whole(points: Vec<Pos2>) -> Self {
         Self {
             points,
-            open: false,
+            ..Default::default()
+        }
+    }
+
+    /// `from`, ses points avant de tourner. Large à l'origine, et vue par la tranche : elle
+    /// s'efface.
+    pub fn thinned(&mut self, from: &[Pos2]) {
+        let wide = |all: &[Pos2]| {
+            let (a, b) = all
+                .iter()
+                .fold((f32::MAX, f32::MIN), |(a, b), p| (a.min(p.x), b.max(p.x)));
+            (b - a).max(0.0)
+        };
+        let own = wide(from);
+        if own > 14.0 {
+            self.faded = 1.0 - ((wide(&self.points) / own - 0.05) / 0.11).clamp(0.0, 1.0);
         }
     }
 }
@@ -322,6 +364,51 @@ impl<'a> Hide<'a> {
         }
     }
 
+    /// Le pied est plus rond que le dessin : ce qui en dépasse vers le bas va au plus près
+    /// sur son bord, au lieu de se pincer vers le milieu.
+    fn footed(&self, p: Pos2, rear: bool) -> Pos2 {
+        let way = if rear { -1.0 } else { 1.0 };
+        let foot = &self.hull.foot;
+        let (Some(first), Some(last)) = (foot.first(), foot.last()) else {
+            return p;
+        };
+        let at = pos2(
+            (p.x - CX) / BODY / self.across,
+            (self.middle - p.y) / BODY / self.up,
+        );
+        if at.y >= first[2] {
+            return p;
+        }
+        let side = if at.x < first[0] * way { -1.0 } else { 1.0 };
+        let edge = |r: &[f32; 3]| pos2(r[0] * way + side * r[1], r[2]);
+        let inside = foot.windows(2).any(|r| {
+            let (a, b) = (edge(&r[0]), edge(&r[1]));
+            (b.y..=a.y).contains(&at.y) && {
+                let x = lerp(b.x, a.x, (at.y - b.y) / (a.y - b.y));
+                (x - at.x) * side >= 0.0
+            }
+        });
+        if inside {
+            return p;
+        }
+        // Le dessous est plat, puis le bord remonte.
+        let mut best = pos2(last[0] * way, last[2]);
+        let mut far = f32::MAX;
+        let ends = std::iter::once((best, edge(last)));
+        for (a, b) in ends.chain(foot.windows(2).map(|r| (edge(&r[0]), edge(&r[1])))) {
+            let along = b - a;
+            let k = (at - a).dot(along) / along.length_sq().max(1e-9);
+            let on = a + along * k.clamp(0.0, 1.0);
+            if on.distance_sq(at) < far {
+                (best, far) = (on, on.distance_sq(at));
+            }
+        }
+        pos2(
+            CX + best.x * self.across * BODY,
+            self.middle - best.y * self.up * BODY,
+        )
+    }
+
     /// Ses bords à la hauteur `y` du dessin.
     pub fn sides(&self, y: f32) -> [f32; 2] {
         let at = self.spot(pos2(CX, y), false, &self.hull.rows);
@@ -353,6 +440,7 @@ impl<'a> Hide<'a> {
         let thin = ink.width / 2.0 / BODY / self.across;
         let mut shown = 0.0f32;
         let put = |p: Pos2| {
+            let p = self.footed(p, rear);
             let at = self.spot(p, rear, rows);
             let on = at.slide * c + at.sink * s > 1e-3;
             let edge = |i: usize| lerp(self.edges[at.row][i], self.edges[at.row + 1][i], at.k);
@@ -383,7 +471,11 @@ impl<'a> Hide<'a> {
             // Pas de filet au bord.
             let points = all.into_iter().map(|p| p.0).collect();
             return (shown > 0.012)
-                .then(|| Line::whole(points))
+                .then(|| Line {
+                    points,
+                    faded: faded(shown),
+                    ..Default::default()
+                })
                 .into_iter()
                 .collect();
         }
@@ -392,26 +484,46 @@ impl<'a> Hide<'a> {
             .map(|run| Line {
                 points: run.iter().map(|p| p.0).collect(),
                 open: true,
+                faded: faded(run.iter().map(|p| p.2).fold(0.0, f32::max)),
             })
             .collect()
     }
 
-    /// Un petit éclat garde sa forme : il suit la peau par son milieu, à peine tassé sur les
+    /// La hauteur du dessin où la flamme touche le sol.
+    pub fn foot(&self) -> f32 {
+        let low = self.hull.foot.last();
+        low.map_or(f32::MAX, |f| self.middle - f[2] * self.up * BODY)
+    }
+
+    /// Un petit motif garde sa forme : il suit la peau par `middle`, à peine tassé sur les
     /// côtés.
-    pub fn pin(&self, points: &[Pos2], rear: bool) -> Option<Line> {
-        let sum = points
-            .iter()
-            .fold(Pos2::ZERO.to_vec2(), |a, p| a + p.to_vec2());
-        let middle = (sum / points.len().max(1) as f32).to_pos2();
+    pub fn pin(&self, points: &[Pos2], middle: Pos2, rear: bool) -> Option<Line> {
         let way = if rear { -1.0 } else { 1.0 };
         let (s, c) = (self.sin * way, self.cos * way);
-        let at = self.spot(middle, rear, &self.hull.rows);
+        let own = self.footed(middle, rear);
+        let at = self.spot(own, rear, &self.hull.rows);
         let face = (at.slide * c + at.sink * s) / at.slide.hypot(at.sink).max(1e-6);
         let x = CX + (at.x * c + at.z * s) * self.across * BODY;
-        let put = |p: &Pos2| {
+        let low = self.foot();
+        let held = |p: Pos2| {
             let [left, right] = self.sides(p.y);
-            let x = x + (p.x - middle.x) * (face * 1.25).min(1.0);
-            pos2(x.clamp(left.min(right), left.max(right)), p.y)
+            pos2(p.x.clamp(left.min(right), left.max(right)), p.y)
+        };
+        let heart = held(pos2(x, own.y.min(low)));
+        let put = |p: &Pos2| {
+            let y = (p.y + own.y - middle.y).min(low);
+            let p = pos2(x + (p.x - middle.x) * (face * 1.25).min(1.0), y);
+            if held(p) == p {
+                return p;
+            }
+            // Passé le bord, il se resserre vers son milieu au lieu de s'étaler le long.
+            let (mut on, mut off) = (0.0, 1.0);
+            for _ in 0..7 {
+                let k = (on + off) / 2.0;
+                let q = heart.lerp(p, k);
+                if held(q) == q { on = k } else { off = k }
+            }
+            held(heart.lerp(p, on))
         };
         (face > 0.12).then(|| Line::whole(points.iter().map(put).collect()))
     }
@@ -450,6 +562,7 @@ pub fn halves(points: &[(Pos2, f32)], line: bool, rear: bool) -> Vec<Line> {
     let mut out = vec![Line {
         points: Vec::new(),
         open: line,
+        faded: 0.0,
     }];
     let last = points.len() - 1;
     for (i, p) in points.iter().enumerate() {
@@ -464,6 +577,7 @@ pub fn halves(points: &[(Pos2, f32)], line: bool, rear: bool) -> Vec<Line> {
                 out.push(Line {
                     points: Vec::new(),
                     open: true,
+                    faded: 0.0,
                 });
             }
             let at = cut(before, p);

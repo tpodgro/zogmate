@@ -13,7 +13,7 @@ Un accessoire est une liste de couches, dans l'ordre où on les peint :
 forme. Les points sont un départ puis des courbes de Bézier : x, y, puis
 six nombres par courbe ; aucun point, ceux de la couche d'avant. La couleur « F » est celle de la flamme. La vie, facultative,
 fait bouger la couche : voir `vit`. Un dernier nombre, facultatif aussi, dit comment elle tourne
-avec une flamme en volume : voir `TENUES`.
+avec une flamme en volume : voir `TENUES`. Un point, enfin, tient un petit motif : voir `motifs`.
 
 Drapeaux : m, la couche a sa jumelle en miroir ; v, un verre (le Cyclope n'en
 porte qu'un, au milieu) ; b, derrière la flamme ; f, invisible de dos ; u, sous
@@ -728,7 +728,7 @@ TETE = [
         fill("#2b3f86", oval(204, 46, 16, 8)), fill("#5f7bd6", oval(202, 44, 10, 4)),
         # Derrière : l'ouverture, sa patte et son bouton.
         fill("#1c2a5c", lisse("M 162 190 C 160 150 178 134 200 134 C 222 134 240 150 238 190 Z"), "q"), *couture("M 153 188 C 150 142 174 124 200 124 C 226 124 250 142 247 188", "#8ba3f0", 11, "q"), line("#2b3f86", 13, "M 156 180 C 180 186 220 186 244 180", "q"), line("#5f7bd6", 8, "M 156 178 C 180 184 220 184 244 178", "q"), fill(GOLD, oval(214, 182, 4.4), "q"),
-        line("#2b3f86", 6, lisse("M 74 183 C 84 192 140 194 200 194 C 260 194 316 192 326 183"), "q"),
+        line("#2b3f86", 6, lisse("M 74 183 C 84 192 140 194 200 194 C 260 194 316 192 326 183"), ""),
         fill(CREAM, oval(210, 116, 30), "f"), line("#2b3f86", 3, oval(210, 116, 30), "fo"),
         *vit((210, 138), fill(ORANGE, "M 210 139 C 191 139 189 121 199 109 C 202 116 205 116 206 109 C 206 102 211 96 217 92 C 216 104 231 109 231 123 C 231 132 222 139 210 139 Z", "f"), tourne=5, gonfle=0.09, vite=4),
         # La visière naît sur l'ourlet, en pointe, et pivote autour de ce point : le raccord ne bouge pas.
@@ -1484,8 +1484,8 @@ PARURE = [
         *vit((318, 330), fill("#8c1524", "M 314 322 C 334 318 352 326 366 342 C 350 342 340 346 332 352 C 342 360 346 370 346 382 C 330 370 318 352 312 336 Z", "s"), fill("#e0384a", "M 318 326 C 334 324 346 330 356 338 C 342 338 334 342 326 348 C 332 354 336 360 338 368 C 328 358 320 346 316 334 Z", "s"), tourne=10, vite=3),
         *vit((200, 336), fill("#8c1524", "M 68 318 C 120 344 280 344 332 318 C 318 352 254 404 200 420 C 146 404 82 352 68 318 Z", "sf"), fill("#e0384a", "M 78 326 C 126 350 274 350 322 326 C 304 354 248 396 200 410 C 152 396 96 354 78 326 Z", "sf"),
             *[fill(WHITE, oval(x, y, 3.6), "sf") for x, y in ((112, 346), (142, 354), (258, 354), (288, 346), (158, 374), (242, 374), (200, 398))], *flower(200, 372, 14, WHITE, "#e0384a", 0, "sf"), line(WHITE, 3, "M 98 336 C 150 354 250 354 302 336", "sf"), tourne=1.8, gonfle=0.018, vite=2.4),
-        line("#8c1524", 14, "M 72 320 C 122 345 278 345 328 320", "sq"), line("#e0384a", 7, "M 73 319 C 122 344 278 344 327 319", "sq"),
-        line("#8c1524", 5, "M 70 319 C 122 344 278 344 330 319", "s"),
+        line("#8c1524", 14, "M 67 320 C 122 345 278 345 333 320", "sq"), line("#e0384a", 7, "M 67 319 C 122 344 278 344 333 319", "sq"),
+        line("#8c1524", 5, "M 67 319 C 122 344 278 344 333 319", "sf"),
     ]),
     ("Guirlande lumineuse", [
         line("#1f5a34", 5, "M 60 302 C 84 352 132 338 158 352 C 196 374 232 346 262 350 C 300 352 326 330 340 300", "s"), line("#1f5a34", 5, "M 62 332 C 96 384 150 372 200 390 C 252 374 306 384 338 330", "s"),
@@ -3227,6 +3227,9 @@ SOLIDES = {
         "Cornes": [p for s in (-1, 1) for p in vit((s * 92, 180), tube("#d23a4c", *[(s * ((1 - k) ** 2 * 80 + 2 * k * (1 - k) * 172 + k * k * 134), (1 - k) ** 2 * 186 + 2 * k * (1 - k) * 158 + k * k * 50, -30 + 22 * k, 31 * min(1, k / 0.14) ** 0.5 * (1 - 0.9 * k)) for k in (0, 0.008, 0.03, 0.07, 0.11, *[i / 14 for i in range(2, 15)])], gloss=0.7),
             *[tube("#8f1f2c", *[(x + math.cos(a * math.tau / 14) * q, y + math.cos(a * math.tau / 14) * q * s * -0.25, z + math.sin(a * math.tau / 14) * q, 2.6) for a in range(15)], flags="o") for x, y, z, q in ((s * 135, 128, -18, 17), (s * 142, 100, -13, 11.6))], tourne=3, vite=1.7)]
             + [p for s in (-1, 1) for p in vit((s * 134, 50), *[tour_de(c, (s * 134, 60, -8), (0, -1, 0), (0, 0), (4, 11 * k), (14 * k, 12 * k), (30 * k, 5 * k), (42 * k, 0.6), flags="l") for c, k in (("#ff7a34", 1), ("#ffd34f", 0.6))], gonfle=0.12, tourne=4, vite=8, phase=s)],
+        # Sa visière, en volume : plate, elle se coupait de profil.
+        "Casquette": vit((0, 190), *plongee([boule("#1c2a5c", 0, 187, 84, 109, 4, 82, gloss=0.2), boule("#4a68c8", 0, 180, 84, 112, 7, 84, gloss=0.35),
+            tube("#a9bcf6", *[(103 * math.sin(math.radians(a)), 177, 84 + 75 * math.cos(math.radians(a)), 1.6) for a in range(-80, 81, 10)])]), dy=1.5, vite=2),
         "Auréole": vit((0, 44), *plongee([anneau("#ffd34f", 0, 44, 0, 84, 8.5, gloss=1, couche=True)]), dy=5, vite=1.6),
         "Casque": [tube("#565c70", *[(math.sin(math.radians(a)) * 146, 214 - math.cos(math.radians(a)) * 128, 0, 10) for a in range(-90, 91, 9)], gloss=0.7)]
             + [p for s in (-1, 1) for p in (tour_de("#2b2e38", (s * 126, 243, 0), (s, 0, 0), (0, 0), (0, 40), (12, 44), (18, 40), gloss=0.3), tour_de("#565c70", (s * 144, 243, 0), (s, 0, 0), (0, 40), (13, 38), (17, 33), gloss=0.7),
@@ -3250,7 +3253,7 @@ SOLIDES = {
 }
 # Le dessin à plat de ces objets s'efface devant eux.
 TOUT = lambda flags, d: True
-REMPLACES = {**{("bouche", nom): TOUT for nom in SOLIDES["bouche"]}, ("parure", "Jetpack"): lambda f, d: "k" in f, ("parure", "Sac à dos"): lambda f, d: "k" in f, ("tete", "Licorne"): lambda f, d: "f" in f, ("tete", "Auréole"): lambda f, d: "e" not in f, ("tete", "Planète"): lambda f, d: "c" not in f and max(d[0::2]) - min(d[0::2]) > 24,
+REMPLACES = {**{("bouche", nom): TOUT for nom in SOLIDES["bouche"]}, ("parure", "Jetpack"): lambda f, d: "k" in f, ("parure", "Sac à dos"): lambda f, d: "k" in f, ("tete", "Licorne"): lambda f, d: "f" in f, ("tete", "Auréole"): lambda f, d: "e" not in f, ("tete", "Casquette"): lambda f, d: "f" in f and min(d[1::2]) > 150, ("tete", "Planète"): lambda f, d: "c" not in f and max(d[0::2]) - min(d[0::2]) > 24,
              ("tete", "Casque"): lambda f, d: "r" not in f, **{("tete", nom): TOUT for nom in ("Cornes", "Sorcière", "Canard", "Antennes")}}
 
 
@@ -3271,12 +3274,13 @@ CRAVATES = ["Cravate", "Cravate rouge", "Cravate noire", "Cravate à rayures", "
 TENUES = {
     "lunettes": {nom: [(None, PEAU)] for nom in ("Pirate", "Loup", "Bandeau ninja", "Masque de nuit")},
     "tete": {
-        "Gibus": [((230, 40, 330, 170), PENDU(0.42, 0.25))],
+        "Gibus": [((230, 40, 345, 170), PENDU(0.42, 0.25))],
         "Noël": [((285, 100, 390, 230), PENDU(0.75, 0.1, 0.9))],
         "Fez": [((210, 30, 330, 190), PENDU(0.4, 0.2, 0.8))],
         "Mortier": [((262, 60, 370, 240), PENDU(0.72, 0.2, 0.8))],
         "Nœud": [(None, PENDU(0.45, 0.55, 0.7))],
         "Barrettes": [(None, PEAU)],
+        "Nid": [("f", PENDU(0, 0.22, 0.1))],
     },
     "parure": {
         "Écharpe": [((255, 330, 320, 420), PENDU(0.58, 0.66))], "Boa": [((240, 325, 320, 440), PENDU(0.56, 0.7, 0.9))],
@@ -3292,6 +3296,7 @@ TENUES = {
         "Cape": [("k", [2]), ((50, 240, 350, 380), PEAU)],
         "Jetpack": [("k", None), ((70, 320, 330, 380), PEAU)], "Sac à dos": [("k", None), (None, PEAU)],
     },
+    "barbe": {nom: [((155, 320, 245, 440), PENDU(0, 0.7, 0.75))] for nom in ("Bouc", "Mouche", "Bouc pointu")},
 }
 
 
@@ -3319,6 +3324,65 @@ def milieu(nom, layers):
 # Ce que `flamme.glsl` fait lui-même : une pierre taillée, de la glace, de la nacre, de l'or.
 # Il tire les reflets d'une pierre de ses `TEINTES` ; incolore, elle lance des feux.
 ECLATS = {**{nom: 1 for nom in PIERRES}, "Givrée": 2, "Nacre": 3, "Dorée": 4}
+
+
+# Un petit motif tourne d'un bloc : au plus large, au plus haut.
+MOTIF = (90, 120)
+
+
+def cadre(d, width):
+    """Le rectangle qu'occupe une couche."""
+    p = lisse(d, 10)
+    xs, ys = p[0::6], p[1::6]
+    return min(xs) - width / 2, min(ys) - width / 2, max(xs) + width / 2, max(ys) + width / 2
+
+
+def motifs(slot, nom, layers):
+    """Les petits motifs, une fleur ou un sapin : des couches qui se touchent, et le point par
+    lequel la peau les tient. Ils tournent sans s'étirer sur les côtés. Rend le point de chaque
+    couche, ou rien."""
+    groupes, d = [], None
+    for i, (flags, _, _, width, own, *reste) in enumerate(layers):
+        d = own or d
+        x, y, z, w = cadre(d, width)
+        axe = reste[1] if len(reste) > 1 else None
+        if "3" in flags or "x" in flags or axe not in (None, PEAU) or z - x > MOTIF[0] or w - y > MOTIF[1]:
+            continue
+        if slot == "tete" and axe != PEAU or slot == "parure" and "s" in flags:
+            continue
+        if slot == "lunettes":
+            # Une branche ou une sangle file le long de la tête ; un rayon, une aile, non.
+            loin, pres = max(abs(x - 199), abs(z - 199)), min(abs(x - 199), abs(z - 199))
+            aile = nom in ("Séraphin", "Dragon") and pres > 95
+            petit = "l" in flags and "v" not in flags and max(z - x, w - y) <= 46 and z - x < 2 * (w - y) and (loin + pres) / 2 > 105
+            if axe or not (aile or petit):
+                continue
+        groupes.append(((x, y, z, w), [i], "m" in flags, "e" in flags))
+
+    def force(a, b):
+        """De combien deux motifs se recouvrent. Zéro : ils restent séparés."""
+        (p, _, m, e), (q, _, n, f) = a, b
+        u = min(p[0], q[0]), min(p[1], q[1]), max(p[2], q[2]), max(p[3], q[3])
+        wide, high = min(p[2], q[2]) - max(p[0], q[0]), min(p[3], q[3]) - max(p[1], q[1])
+        if m != n or e or f or min(wide, high) <= 0 or u[2] - u[0] > MOTIF[0] or u[3] - u[1] > MOTIF[1]:
+            return 0
+        return wide * high / min((r[2] - r[0]) * (r[3] - r[1]) for r in (p, q))
+
+    while True:
+        fort, a, b = max(((force(a, b), i, j) for i, a in enumerate(groupes) for j, b in enumerate(groupes[:i])), default=(0, 0, 0))
+        if not fort:
+            break
+        (p, ps, m, _), (q, qs, _, _) = groupes.pop(a), groupes.pop(b)
+        groupes.append(((min(p[0], q[0]), min(p[1], q[1]), max(p[2], q[2]), max(p[3], q[3])), ps + qs, m, False))
+    out = [None] * len(layers)
+    for (x, y, z, w), its, *_ in groupes:
+        # Une longue rayure ou un circuit suivent la peau.
+        pleins, libre = sum(layers[i][3] == 0 for i in its), set(layers[its[0]][0]) & set("ecrd")
+        seul = 60 if slot == "parure" else 56 if libre or not pleins or not layers[its[0]][0].count("m") else 30
+        if slot == "lunettes" or max(z - x, w - y) < seul or pleins > 1:
+            for i in its:
+                out[i] = [round((x + z) / 2), round((y + w) / 2)]
+    return out
 
 
 def tidy(slot, items):
@@ -3353,6 +3417,10 @@ def tidy(slot, items):
             # Un cerne et son aplat suivent le même chemin : il ne s'écrit qu'une fois.
             meme, avant = slot in ("tatouage", "maquillage") and d == avant, d
             done.append([flags, color, alpha, width, [] if meme else d, *([num(v) for v in one] for one in vie), *([None] if axe and not vie else []), *([axe] if axe else [])])
+        if slot in ("matiere", "lunettes", "parure", "tete"):
+            for one, motif in zip(done, motifs(slot, name, done)):
+                if motif:
+                    one += [None, []][len(one) - 5:] + [motif]
         out.append([name, done])
     return out
 
