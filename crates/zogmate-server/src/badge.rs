@@ -13,10 +13,10 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use zogmate_proto::Role;
-use zogmate_proto::alias::{Found, PEOPLE, Standing};
+use zogmate_proto::alias::{Chosen, Found, PEOPLE, Standing};
 use zogmate_registre::signed::Request;
 
 const URL: &str = "https://api.zogmate.com/sparks/alias";
@@ -73,6 +73,17 @@ struct Memory {
     name: Option<String>,
     /// Dernier passage de chacun.
     seen: BTreeMap<String, u64>,
+    /// Alias choisi dans les réglages du serveur.
+    choice: Option<Choice>,
+}
+
+/// Un choix fait dans l'application. Il prime sur la configuration, tant qu'elle
+/// n'a pas changé depuis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Choice {
+    name: Option<String>,
+    /// L'alias qui était alors dans la configuration.
+    file: Option<String>,
 }
 
 impl Memory {
@@ -93,6 +104,14 @@ impl Memory {
         }
     }
 
+    /// L'alias voulu, quand la configuration demande `file`.
+    fn wanted(&self, file: &Option<String>) -> Option<String> {
+        match &self.choice {
+            Some(c) if c.file == *file => c.name.clone(),
+            _ => file.clone(),
+        }
+    }
+
     fn look(&mut self, people: impl Iterator<Item = String>, now: u64) {
         self.seen.extend(people.map(|who| (who, now)));
         self.seen.retain(|_, at| now.saturating_sub(*at) < KEEP);
@@ -106,66 +125,106 @@ impl Memory {
     }
 }
 
-/// Un alias demandé, et où il en est. Rien tant que le registre n'a pas répondu.
-#[derive(Clone)]
-pub struct Badge {
-    pub name: String,
-    pub standing: Arc<Mutex<Option<Standing>>>,
+/// L'alias tel que la configuration le demande.
+pub fn asked(cfg: &Config) -> Option<String> {
+    let name = cfg.alias.as_deref().map(str::trim);
+    name.filter(|a| !a.is_empty()).map(str::to_lowercase)
 }
 
-/// Demande l'alias de la configuration, puis le garde tant que le runtime vit. Sans
-/// alias, rend celui d'avant.
-pub fn start(cfg: &Config, running: &Running, data_dir: &Path) -> Option<Badge> {
-    let wanted = cfg.alias.as_deref().map(str::trim);
-    let wanted = wanted.filter(|a| !a.is_empty()).map(str::to_lowercase);
+/// Demande l'alias au registre, le garde tant que le runtime vit, et suit ce que
+/// les administrateurs choisissent. Renvoie celui qui est demandé au départ.
+/// `remember` : retenir leur choix ici. L'application, elle, l'écrit dans la
+/// configuration du serveur qu'elle héberge.
+pub fn start(cfg: &Config, running: &Running, data_dir: &Path, remember: bool) -> Option<String> {
+    url()?;
     let path = data_dir.join(FILE);
-    let memory = Memory::load(&path);
-    if url().is_none() || (wanted.is_none() && memory.name.is_none()) {
-        return None;
+    let mut memory = Memory::load(&path);
+    if !remember {
+        memory.choice = None;
     }
-    if wanted.is_some() && !cfg.announce {
-        tracing::warn!("alias ignoré : il a besoin de « announce = true »");
-        return None;
+    let file = asked(cfg);
+    let wanted = memory.wanted(&file);
+    if !cfg.announce {
+        if wanted.is_some() {
+            tracing::warn!("alias ignoré : il a besoin de « announce = true »");
+            return None;
+        }
+        memory.name.as_ref()?;
     }
-    let standing = Arc::new(Mutex::new(None));
+    running.server.show_alias(Chosen {
+        name: wanted.clone(),
+        standing: None,
+        able: cfg.announce,
+    });
     tokio::spawn(keep(
         running.server.clone(),
         data_dir.to_path_buf(),
         path,
         memory,
-        wanted.clone(),
-        standing.clone(),
+        remember.then_some(file),
     ));
-    wanted.map(|name| Badge { name, standing })
+    wanted
 }
 
+/// `file` : ce que demande la configuration, s'il faut retenir les choix.
 async fn keep(
     server: Arc<Server>,
     data_dir: PathBuf,
     path: PathBuf,
     mut memory: Memory,
-    wanted: Option<String>,
-    standing: Arc<Mutex<Option<Standing>>>,
+    file: Option<Option<String>>,
 ) {
+    let mut wanted = server.alias().name;
     let mut last = None;
     // Administrateurs qui savent déjà où en est l'alias.
     let mut told = HashSet::new();
     let mut tick = tokio::time::interval(LOOK);
-    for turn in 0u32.. {
-        tick.tick().await;
+    let mut turn = 0u32;
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            () = server.alias_soon() => {
+                wanted = server.alias().name;
+                last = None;
+                told.clear();
+                turn = 0;
+                if let Some(file) = &file {
+                    memory.choice = Some(Choice {
+                        name: wanted.clone(),
+                        file: file.clone(),
+                    });
+                    memory.save(&path);
+                }
+            }
+        }
         let now = zogmate_registre::now();
         // L'alias vient de s'ouvrir : on le dit une fois, à ceux qui sont là.
         let mut opened = false;
         if wanted.is_some() {
             memory.look(server.people().into_iter(), now);
+        } else if memory.name.is_none() {
+            continue;
         }
-        if turn.is_multiple_of(NEWS) {
+        let news = turn.is_multiple_of(NEWS);
+        turn = turn.wrapping_add(1);
+        if news {
             memory.name = wanted.clone().or(memory.name);
             memory.save(&path);
-            match tell(&data_dir, wanted.clone(), memory.quiet(now)).await {
+            let answer = tell(&data_dir, wanted.clone(), memory.quiet(now)).await;
+            // Un autre alias a été choisi entre-temps : la réponse ne vaut plus.
+            if server.alias().name != wanted {
+                continue;
+            }
+            match answer {
                 Ok(Standing::Free) if wanted.is_none() => {
-                    let _ = std::fs::remove_file(&path);
-                    return;
+                    memory.name = None;
+                    memory.seen.clear();
+                    if memory.choice.is_some() {
+                        memory.save(&path);
+                    } else {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                    continue;
                 }
                 Ok(new) => {
                     if last != Some(new) {
@@ -176,9 +235,11 @@ async fn keep(
                         if let Some(text) = wanted.as_deref().and_then(|n| notice(n, new)) {
                             tracing::info!("{text}");
                         }
-                    }
-                    if let Ok(mut s) = standing.lock() {
-                        *s = last;
+                        server.show_alias(Chosen {
+                            name: wanted.clone(),
+                            standing: last,
+                            able: server.alias().able,
+                        });
                     }
                 }
                 Err(e) => tracing::debug!("alias : {e:#}"),
@@ -265,5 +326,20 @@ mod tests {
         assert_eq!(m.quiet(3000), Some(1000));
         m.look(who(&["a"]).into_iter(), 2000 + KEEP);
         assert_eq!(m.quiet(2000 + KEEP), None);
+    }
+
+    #[test]
+    fn the_last_choice_wins() {
+        let some = |n: &str| Some(n.to_string());
+        let mut m = Memory::default();
+        assert_eq!(m.wanted(&some("fichier")), some("fichier"));
+        m.choice = Some(Choice {
+            name: None,
+            file: some("fichier"),
+        });
+        // Rendu dans l'application, il ne revient pas au redémarrage.
+        assert_eq!(m.wanted(&some("fichier")), None);
+        // La configuration a changé depuis : c'est elle qui compte.
+        assert_eq!(m.wanted(&some("autre")), some("autre"));
     }
 }

@@ -75,6 +75,16 @@ pub enum Standing {
     Free,
 }
 
+/// L'alias d'un serveur, pour ceux qui le règlent.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chosen {
+    pub name: Option<String>,
+    /// Rien tant que le registre n'a pas répondu.
+    pub standing: Option<Standing>,
+    /// Le serveur peut en avoir un : il se publie dans l'annuaire.
+    pub able: bool,
+}
+
 /// Le serveur que désigne un alias : l'empreinte de son certificat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Found {

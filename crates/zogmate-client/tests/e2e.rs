@@ -2017,6 +2017,53 @@ fn settings_of(admin: &Client) -> zogmate_proto::ServerSettings {
 }
 
 #[test]
+fn an_administrator_chooses_the_alias() {
+    use zogmate_proto::alias::{Chosen, Standing};
+    let srv = server("alias-choisi", |_| {});
+    let admin = join(&srv, "Alice");
+    become_admin(&srv, &admin);
+    let member = join(&srv, "Bob");
+    let set = |who: &Client, name: &str| who.s.msg(ClientMsg::SetAlias(Some(name.into())));
+    let refused = |who: &Client| {
+        wait(&who.s, "refus", |ev| match ev {
+            Event::Server(ServerMsg::Error { message }) => Some(message),
+            _ => None,
+        })
+    };
+    let shown = |who: &Client| {
+        wait(&who.s, "alias", |ev| match ev {
+            Event::Server(ServerMsg::Alias(a)) => Some(a),
+            _ => None,
+        })
+    };
+    // Un serveur qui ne se publie pas ne peut pas en avoir.
+    set(&admin, "zogma");
+    assert!(refused(&admin).contains("pas publié"));
+    srv.server.show_alias(Chosen {
+        able: true,
+        ..Chosen::default()
+    });
+    assert!(shown(&admin).able);
+    set(&member, "zogma");
+    assert!(refused(&member).contains("ton rôle"));
+    set(&admin, "zogma.club");
+    assert!(refused(&admin).contains("3 à 24"));
+    set(&admin, " Zogma ");
+    let now = shown(&admin);
+    assert_eq!((now.name.as_deref(), now.standing), (Some("zogma"), None));
+    srv.server.show_alias(Chosen {
+        standing: Some(Standing::Taken),
+        ..now
+    });
+    assert_eq!(shown(&admin).standing, Some(Standing::Taken));
+    // Il arrive avec les réglages du serveur.
+    admin.s.msg(ClientMsg::GetSettings);
+    assert_eq!(shown(&admin).standing, Some(Standing::Taken));
+    admin.s.msg(ClientMsg::SetAlias(None));
+    assert_eq!(shown(&admin).name, None);
+}
+
+#[test]
 fn power_and_protection_between_roles() {
     let srv = server("forces", |_| {});
     let admin = join(&srv, "Alice");

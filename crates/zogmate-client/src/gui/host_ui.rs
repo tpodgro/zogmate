@@ -395,15 +395,7 @@ impl App {
                     changed |= ui.add(edit).lost_focus();
                 });
                 let mut alias = cfg.alias.clone().unwrap_or_default();
-                let hint = match alias.trim() {
-                    "" => tr("Un nom court à taper pour entrer, comme « zogma »"),
-                    a if zogmate_proto::alias::clean(a).is_none() => {
-                        tr("3 à 24 lettres sans accent, chiffres ou tirets")
-                    }
-                    _ => tr(
-                        "Il s'ouvre après une semaine en ligne, avec au moins 3 personnes passées",
-                    ),
-                };
+                let hint = alias_rule(&alias);
                 form::row(ui, tr("Alias"), hint, 280.0, |ui| {
                     let most = zogmate_proto::alias::MAX;
                     let edit = form::text(&mut alias, tr("Aucun"), 260.0).char_limit(most);
@@ -763,11 +755,11 @@ fn other_ways(
         format!(":{}", run.port)
     };
     form::group(ui, "", |ui| {
-        if let Some(badge) = &run.badge {
-            let standing = badge.standing.lock().ok().and_then(|s| *s);
-            if way(ui, tr("Alias"), &badge.name, &alias_hint(standing)) {
-                copied = Some(tr("Alias copié."));
-            }
+        let alias = run.server.alias();
+        if let Some(name) = &alias.name
+            && way(ui, tr("Alias"), name, &alias_hint(alias.standing))
+        {
+            copied = Some(tr("Alias copié."));
         }
         if let Some((name, status)) = &run.name {
             let hint = match status.lock().map(|s| s.clone()).unwrap_or_default() {
@@ -808,8 +800,19 @@ fn other_ways(
     copied
 }
 
+/// Ce qu'il faut savoir d'un alias pendant qu'on l'écrit.
+pub(super) fn alias_rule(typed: &str) -> &'static str {
+    match typed.trim() {
+        "" => tr("Un nom court à taper pour entrer, comme « zogma »"),
+        a if zogmate_proto::alias::clean(a).is_none() => {
+            tr("3 à 24 lettres sans accent, chiffres ou tirets")
+        }
+        _ => tr("Il s'ouvre après une semaine en ligne, avec au moins 3 personnes passées"),
+    }
+}
+
 /// Où en est l'alias du serveur.
-fn alias_hint(standing: Option<zogmate_proto::alias::Standing>) -> String {
+pub(super) fn alias_hint(standing: Option<zogmate_proto::alias::Standing>) -> String {
     use zogmate_proto::alias::{HOURS, Standing};
     match standing {
         None => tr("Demande en cours…").into(),

@@ -576,14 +576,13 @@ Sur un serveur en ligne de commande, le nom s'affiche au démarrage ; `announce
 ### Alias court
 
 Ton serveur peut avoir un nom court, sans code : tes amis tapent `zogma` et entrent.
-Sur ton PC, choisis-le dans **Mon serveur**, « Alias ». Sur un VPS, mets d'abord le
-serveur à jour (une version plus récente que la 0.44.0), ajoute cette ligne tout en haut
-de `/var/lib/zogmate/zogmate-server.toml`, garde `announce = true`, puis lance
-`sudo systemctl restart zogmate` :
+Connecté comme administrateur, ouvre le menu du serveur, puis **Réglages du serveur**,
+« Identité », « Alias ». Tu y vois aussi où il en est. Cela marche pour un VPS comme pour
+un PC, et depuis le navigateur. Le serveur et l'application doivent être plus récents que
+la 0.44.0, et le serveur garder `announce = true` (c'est le cas au départ).
 
-```toml
-alias = "zogma"
-```
+Tu peux aussi l'écrire dans `zogmate-server.toml`, tout en haut : `alias = "zogma"`. Le
+dernier des deux que tu changes l'emporte.
 
 - **Réservé aussitôt, ouvert après une semaine** : le serveur doit être resté en ligne
   au moins 151 heures sur les 168 dernières, et avoir vu passer au moins trois personnes

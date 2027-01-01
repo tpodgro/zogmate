@@ -424,6 +424,7 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
         // `touch` a déjà noté l'activité.
         ClientMsg::Active => Ok(()),
         ClientMsg::GetSettings => server.get_settings(id),
+        ClientMsg::SetAlias(name) => server.set_alias(id, name),
         ClientMsg::UpdateSettings(s) => server.update_settings(id, s),
         ClientMsg::Ring { .. } => Err("appel inattendu".to_string()),
         ClientMsg::Allow { identity } => server.allow(id, &identity),

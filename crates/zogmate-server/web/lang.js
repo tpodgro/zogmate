@@ -2775,6 +2775,19 @@ const EN = new Map([
   ["Fournaise", "Furnace"],
   ["Volcan", "Volcano"],
   ["Étoile", "Star"],
+  ["Un nom court à taper pour entrer, comme « zogma »", "A short name to type to join, like \"zogma\""],
+  ["3 à 24 lettres sans accent, chiffres ou tirets", "3 to 24 unaccented letters, digits or hyphens"],
+  ["Il s'ouvre après une semaine en ligne, avec au moins 3 personnes passées", "It opens after a week online, with at least 3 visitors"],
+  ["Demande en cours…", "Requesting…"],
+  ["Il suffit de le taper pour entrer", "Just type it to join"],
+  ["Réservé. Il s'ouvre après {} h en ligne sur une semaine ({} h pour l'instant)", "Reserved. It opens after {} h online within a week ({} h so far)"],
+  ["Réservé. Il s'ouvre dès que 3 personnes sont passées dans la semaine", "Reserved. It opens once 3 people have visited within the week"],
+  ["Ton serveur est trop calme : alias suspendu dans {} j", "Your server is too quiet: alias suspended in {} d"],
+  ["Suspendu, et libéré dans {} j. Il revient dès que 3 personnes passent dans la semaine", "Suspended, and released in {} d. It comes back once 3 people visit within the week"],
+  ["Déjà pris par un autre serveur : choisis-en un autre", "Already taken by another server: choose another one"],
+  ["Ce nom n'est pas accepté : choisis-en un autre", "This name is not accepted: choose another one"],
+  ["Trop d'alias demandés depuis ta connexion", "Too many aliases requested from your connection"],
+  ["Alias", "Alias"],
 ]);
 // Messages du serveur dont une partie change.
 const EN_DYN = [
@@ -2841,6 +2854,8 @@ const EN_DYN = [
   ["l'image de la bannière est introuvable", "the banner image was not found"],
   ["le lien de la bannière doit commencer par https://", "the banner link must start with https://"],
   ["« {} » commence maintenant.", "\"{}\" is starting now."],
+  ["un alias a 3 à 24 lettres sans accent, chiffres ou tirets", "an alias is 3 to 24 unaccented letters, digits or hyphens"],
+  ["ce serveur ne peut pas avoir d'alias : il n'est pas publié", "this server can't have an alias: it isn't published"],
   ["L'alias « {} » mène maintenant à ce serveur.", "The alias \"{}\" now leads to this server."],
   ["Ce serveur est trop calme : son alias « {} » sera suspendu dans {} j.", "This server is too quiet: its alias \"{}\" will be suspended in {} d."],
   ["L'alias « {} » est suspendu, et libéré dans {} j. Il revient dès que trois personnes passent dans la même semaine.", "The alias \"{}\" is suspended, and released in {} d. It comes back as soon as three people visit in the same week."],

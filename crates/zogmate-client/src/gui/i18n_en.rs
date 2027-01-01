@@ -1688,6 +1688,8 @@ pub static EN: &[(&str, &str)] = &[
     ("Il s'ouvre après une semaine en ligne, avec au moins 3 personnes passées", "It opens after a week online, with at least 3 visitors"),
     ("Alias", "Alias"),
     ("Alias copié.", "Alias copied."),
+    ("un alias a 3 à 24 lettres sans accent, chiffres ou tirets", "an alias is 3 to 24 unaccented letters, digits or hyphens"),
+    ("ce serveur ne peut pas avoir d'alias : il n'est pas publié", "this server can't have an alias: it isn't published"),
     ("Demande en cours…", "Requesting…"),
     ("Il suffit de le taper pour entrer", "Just type it to join"),
     ("Réservé. Il s'ouvre après {} h en ligne sur une semaine ({} h pour l'instant)", "Reserved. It opens after {} h online within a week ({} h so far)"),

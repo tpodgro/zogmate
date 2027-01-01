@@ -116,13 +116,15 @@ pub fn window(
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(p.chat))
         .show(ctx, |ui| {
-            if footer.is_some_and(|f| f.0) {
-                egui::TopBottomPanel::bottom("enregistrer")
-                    .exact_height(FOOT)
-                    .show_separator_line(false)
-                    .frame(egui::Frame::new().fill(p.panel))
-                    .show_inside(ui, |ui| foot = save_bar(ui, footer));
+            // « Enregistrer » apparaît dès la première lettre. Montré avant la page, il
+            // changerait l'identifiant des champs, et celui qu'on écrit se fermerait.
+            let saving = footer.is_some_and(|f| f.0);
+            let mut room = ui.available_rect_before_wrap();
+            if saving {
+                room.max.y -= FOOT;
             }
+            let outer = ui;
+            let ui = &mut outer.new_child(egui::UiBuilder::new().max_rect(room));
             // La croix reste en haut à droite pendant que la page défile : le
             // contenu lui laisse la place à côté, ou dessous s'il est étroit.
             let whole = ui.available_rect_before_wrap();
@@ -153,6 +155,13 @@ pub fn window(
             let tip = tr("Fermer (Échap)");
             if icons::button_with(&mut x, icons::CLOSE, tip, CROSS, None, false).clicked() {
                 open = false;
+            }
+            if saving {
+                egui::TopBottomPanel::bottom("enregistrer")
+                    .exact_height(FOOT)
+                    .show_separator_line(false)
+                    .frame(egui::Frame::new().fill(p.panel))
+                    .show_inside(outer, |ui| foot = save_bar(ui, footer));
             }
         });
     // Échap ferme la page, sauf s'il sert déjà à autre chose.
