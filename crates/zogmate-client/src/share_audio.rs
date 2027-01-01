@@ -267,6 +267,9 @@ mod platform {
     use std::collections::VecDeque;
     use wasapi::{AudioCaptureClient, AudioClient, Direction, Handle, SampleType, StreamMode};
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Com::{
+        COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize,
+    };
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
@@ -274,6 +277,43 @@ mod platform {
     use windows_sys::Win32::System::Threading::{
         GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        DispatchMessageW, MSG, PM_REMOVE, PeekMessageW,
+    };
+
+    /// COM en mode « appartement » sur le thread de la capture. En mode
+    /// « multithread », Windows termine l'ouverture sur un thread qu'il prête à
+    /// tout le programme : si un pilote ou une extension l'a laissé dans l'autre
+    /// mode, elle échoue à chaque essai (RPC_E_CHANGED_MODE, 0x80010106).
+    struct Com(bool);
+
+    impl Com {
+        fn start() -> Self {
+            // SAFETY : sur le thread de la capture, fermé dans `drop` s'il a pris.
+            Self(unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) } >= 0)
+        }
+    }
+
+    impl Drop for Com {
+        fn drop(&mut self) {
+            if self.0 {
+                // SAFETY : fait pendant à `start`, sur le même thread.
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
+    /// Un thread en mode « appartement » doit traiter ses messages : sans cela,
+    /// ceux que Windows envoie à tout le monde attendraient la fin du partage.
+    fn pump() {
+        // SAFETY : `msg` est rempli par PeekMessageW avant d'être lu.
+        unsafe {
+            let mut msg: MSG = std::mem::zeroed();
+            while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                DispatchMessageW(&msg);
+            }
+        }
+    }
 
     /// Écoute de ce que jouent des programmes (« process loopback » de
     /// WASAPI, Windows 10 version 2004 et suivantes).
@@ -282,6 +322,8 @@ mod platform {
         capture: AudioCaptureClient,
         event: Handle,
         queue: VecDeque<u8>,
+        // En dernier : COM se ferme après tout ce qui s'en sert.
+        _com: Com,
     }
 
     const CHANNELS: usize = 2;
@@ -329,8 +371,7 @@ mod platform {
             let fail = |e: wasapi::WasapiError| {
                 anyhow!("capture du son impossible sur cette version de Windows ({e})")
             };
-            // COM pour ce thread ; sans effet s'il est déjà prêt.
-            let _ = wasapi::initialize_mta();
+            let com = Com::start();
             let (pid, include) = match target {
                 Target::Process(pid) => (pid, true),
                 // Tout sauf nous : exclut Zogmate et ses processus.
@@ -361,12 +402,14 @@ mod platform {
                 capture,
                 event,
                 queue: VecDeque::new(),
+                _com: com,
             })
         }
 
         pub fn read(&mut self, out: &mut Vec<f32>) -> Result<()> {
             // Pas d'événement = aucun programme ne joue de son : c'est normal.
             let _ = self.event.wait_for_event(20);
+            pump();
             let gone = |e: wasapi::WasapiError| anyhow!("la capture du son s'est arrêtée ({e})");
             while self
                 .capture
@@ -441,6 +484,37 @@ mod tests {
         assert!(climb(7, parent, born).is_empty());
         // Une boucle s'arrête.
         assert_eq!(climb(1, |p| Some(3 - p), |_| 0), [2]);
+    }
+
+    /// Un pilote ou une extension peut laisser les threads prêtés par Windows
+    /// dans l'autre mode de COM : le son du partage doit s'ouvrir quand même.
+    #[cfg(windows)]
+    #[test]
+    fn opens_whatever_others_did_to_the_shared_threads() {
+        use windows_sys::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        use windows_sys::Win32::System::Threading::{QueueUserWorkItem, WT_EXECUTELONGFUNCTION};
+
+        unsafe extern "system" fn spoil(_: *mut core::ffi::c_void) -> u32 {
+            // SAFETY : laissé ouvert exprès.
+            unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+            std::thread::sleep(Duration::from_millis(100));
+            0
+        }
+        for _ in 0..64 {
+            // SAFETY : `spoil` ne lit pas son argument.
+            unsafe { QueueUserWorkItem(Some(spoil), std::ptr::null(), WT_EXECUTELONGFUNCTION) };
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+        let heard = std::thread::spawn(|| {
+            let mut sound = platform::Loopback::open(Target::Desktop)?;
+            sound.read(&mut Vec::new())
+        });
+        // Une machine sans service audio échoue autrement : ce n'est pas le sujet.
+        if let Err(e) = heard.join().expect("thread de capture") {
+            let e = format!("{e:#}");
+            assert!(!e.contains("80010106"), "{e}");
+            eprintln!("pas de son sur cette machine : {e}");
+        }
     }
 
     #[test]
