@@ -686,12 +686,27 @@ function showOffer(title, answer, id) {
     el('div', { className: 'fin' }, el('button', { className: 'discret', onclick: () => close() }, 'Fermer'),
       button('Copier', 'principal', async () => { await navigator.clipboard.writeText(text); say('Copié.'); }))));
 }
+// Plus ou moins de monde en même temps sur un serveur déjà créé.
+async function changePlaces(o) {
+  const field = el('input', { type: 'number', min: 1, max: 1000, value: o.places, required: true });
+  const places = await dialog((close) => el('form', { className: 'pile', onsubmit: (e) => { e.preventDefault(); close(Number(field.value)); } },
+    el('h2', {}, `Places de « ${o.name} »`),
+    el('label', {}, 'Personnes connectées en même temps', field),
+    o.state !== 'inactive' && el('p', { className: 'aide' }, 'Le serveur redémarre pour en tenir compte : le groupe est coupé quelques secondes.'),
+    el('div', { className: 'fin' }, el('button', { type: 'button', className: 'discret', onclick: () => close() }, 'Annuler'),
+      el('button', { className: 'principal' }, 'Enregistrer'))));
+  if (!places || places === o.places) return;
+  await vouched('/api/offerts', { places: { id: o.id, places } });
+  say('Places enregistrées.');
+  await open();
+}
 function offerRow(o) {
   const [state, look] = RUNNING[o.state] || [o.state, 'mal'];
   const act = async (order, done) => { await vouched('/api/offerts', order); say(done); await open(); };
   return el('li', {}, el('div', {}, el('strong', {}, o.name), el('div', { className: 'aide' },
     `${o.id}, port ${o.port}, ${count(o.places, 'place', 'places')}. Disque : ${number(o.disk_max_mb)} Mo au plus. Mémoire : ${number(o.memory_mb)} Mo. Envoyé depuis son démarrage : ${number(o.sent_mb)} Mo.`)),
   el('span', { className: `etat ${look}` }, state),
+  el('div', { className: 'rang actions' }, button('Places', 'petit', () => changePlaces(o)),
   button('Adresse', 'petit', () => showDns(o)),
   button('Relancer', 'petit', async () => {
     const { text } = await vouched('/api/offerts', { restart: o.id });
@@ -703,7 +718,7 @@ function offerRow(o) {
   }),
   button('Supprimer', 'petit', async () => {
     if (await sure(`Supprimer « ${o.name} » ?`, 'Il disparaît pour tout le groupe. Ses données restent 30 jours sur le VPS, puis s’effacent.', 'Supprimer')) await act({ delete: o.id }, 'Serveur supprimé.');
-  }));
+  })));
 }
 // Les demandes venues de l'application, et combien on en accepte.
 function requestsCard(desk, fill) {

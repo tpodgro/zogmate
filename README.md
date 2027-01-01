@@ -931,7 +931,7 @@ sudo zogmate-offrir liste
 
 Chaque groupe a son serveur, avec son port, ses plafonds et un compte système à lui : il
 ne voit ni les autres, ni le reste de la machine. La commande affiche le nom et la clé à
-lui envoyer. `couper`, `relancer`, `exporter`, `supprimer` et `recuperer` font le reste ; un serveur
+lui envoyer. `places` change le nombre de places, et `couper`, `relancer`, `exporter`, `supprimer` et `recuperer` font le reste ; un serveur
 supprimé reste récupérable 30 jours. Le panel `zogmate-admin` fait la même chose depuis sa
 page « Serveurs offerts », quand il est installé sur la même machine que le serveur.
 
