@@ -1,0 +1,68 @@
+<main id="top">
+
+<section class="tete">
+  <div class="wrap">
+    <h1 data-en="An address your friends remember">Une adresse que tes potes retiennent</h1>
+    <p class="lead" data-en="Instead of <code>voice.example.com:9988</code>, your friends type <code>example.com</code>, or just <code>example</code>. There are two ways to get there, and you can use both.">Au lieu de <code>vocal.exemple.fr:9988</code>, tes potes tapent <code>exemple.fr</code>, ou même juste <code>exemple</code>. Il y a deux façons d'y arriver, et tu peux utiliser les deux.</p>
+  </div>
+</section>
+
+<section id="domaine" class="section alt">
+  <div class="wrap">
+    <h2 data-en="With your domain name">Avec ton nom de domaine</h2>
+    <p class="sub" data-en="It works as soon as your DNS is up to date. Where you manage your domain, open the “DNS zone” and add a record of type <b>SRV</b>:">Ça marche dès que ton DNS est à jour. Là où tu gères ton domaine, ouvre la « zone DNS » et ajoute un enregistrement de type <b>SRV</b> :</p>
+    <table>
+      <thead><tr><td></td><th scope="col" data-en="Enter">À mettre</th><th scope="col" data-en="What it is">Ce que c'est</th></tr></thead>
+      <tbody>
+        <tr><th scope="row" data-en="Name, source or subdomain">Nom, source ou sous-domaine</th><td>_zogmate._udp</td><td data-en="What Zogmate looks for on your domain">Ce que Zogmate cherche sur ton domaine</td></tr>
+        <tr><th scope="row" data-en="Priority and weight">Priorité et poids</th><td data-en="0 and 0">0 et 0</td><td data-en="Only useful with several servers">Utiles seulement avec plusieurs serveurs</td></tr>
+        <tr><th scope="row">Port</th><td>9987</td><td data-en="Your server's port, if you changed it">Celui de ton serveur, si tu l'as changé</td></tr>
+        <tr><th scope="row" data-en="Target">Cible</th><td data-en="voice.example.com">vocal.exemple.fr</td><td data-en="The name that leads to your machine, never an IP address">Le nom qui mène à ta machine, jamais une adresse IP</td></tr>
+        <tr><th scope="row">TTL</th><td data-en="Leave as is">Laisse tel quel</td><td data-en="How long the answer is kept in memory">Combien de temps la réponse est gardée en mémoire</td></tr>
+      </tbody>
+    </table>
+    <p class="source" data-en="Your friends need a version of the app newer than 0.44.0. Older ones keep using the full address.">Tes potes doivent avoir une version de l'application plus récente que la 0.44.0. Les autres gardent l'adresse complète.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap narrow">
+    <h2 data-en="If the form looks different">Si le formulaire est différent</h2>
+    <ul class="liste">
+      <li data-en="<b>The protocol has its own field</b>, as at Infomaniak: put only <code>_zogmate</code> as the source and choose <b>UDP</b>, not TCP. The name shown must end up as <code>_zogmate._udp.example.com</code>."><b>Le protocole a son propre champ</b>, comme chez Infomaniak : mets seulement <code>_zogmate</code> en source et choisis <b>UDP</b>, pas TCP. Le nom affiché doit donner <code>_zogmate._udp.exemple.fr</code>.</li>
+      <li data-en="<b>You don't have a name for your machine yet</b>: first add a record of type <b>A</b>, for example <code>voice</code>, with your server's IP address."><b>Ta machine n'a pas encore de nom</b> : ajoute d'abord un enregistrement de type <b>A</b>, par exemple <code>vocal</code>, avec l'adresse IP de ton serveur.</li>
+      <li data-en="<b>The domain appears twice in the target</b>: end it with a dot, <code>voice.example.com.</code>"><b>Le domaine apparaît deux fois dans la cible</b> : termine-la par un point, <code>vocal.exemple.fr.</code></li>
+      <li data-en="<b>You use Cloudflare</b>: set the target's A record to “DNS only”. Its proxy does not let voice through."><b>Tu passes par Cloudflare</b> : mets l'enregistrement A de la cible en « DNS only ». Son proxy ne laisse pas passer la voix.</li>
+    </ul>
+  </div>
+</section>
+
+<section id="verifier" class="section alt">
+  <div class="wrap narrow">
+    <h2 data-en="Check that it works">Vérifier que ça marche</h2>
+    <p class="sub" data-en="In a terminal, on Windows or Linux:">Dans un terminal, sous Windows ou Linux :</p>
+    <div class="terminal">
+<pre><code id="commandes" data-en="nslookup -type=SRV _zogmate._udp.example.com">nslookup -type=SRV _zogmate._udp.exemple.fr</code></pre>
+      <button class="btn neutre" data-copie="commandes" type="button" data-en="Copy the command">Copier la commande</button>
+      <span class="fait" role="status"></span>
+    </div>
+    <p class="sub" data-en="You should see your port and your target. If not, check the name, then wait: a change often takes a few minutes, sometimes a few hours. Then type <code>example.com</code> in “Invite or address”.">Tu dois voir ton port et ta cible. Sinon, vérifie le nom, puis patiente : un changement prend souvent quelques minutes, parfois quelques heures. Tape ensuite <code>exemple.fr</code> dans « Invitation ou adresse ».</p>
+    <p class="sub" data-en="Your website on <code>example.com</code> is not affected, and the old address still works.">Ton site web sur <code>exemple.fr</code> n'est pas touché, et l'ancienne adresse marche toujours.</p>
+  </div>
+</section>
+
+<section id="court" class="section">
+  <div class="wrap narrow">
+    <h2 data-en="With a short name, no domain needed">Avec un nom court, sans domaine</h2>
+    <p class="sub" data-en="Zogmate can also keep a name for your server, such as <code>example</code>. It is free, and goes to servers people really use.">Zogmate peut aussi garder un nom pour ton serveur, comme <code>exemple</code>. C'est gratuit, et réservé aux serveurs qui vivent vraiment.</p>
+    <ol class="liste">
+      <li data-en="<b>Choose it.</b> On your PC: “My server”, then “Alias”. On a Linux server: update it first, then add <code>alias = &quot;example&quot;</code> at the very top of <code>/var/lib/zogmate/zogmate-server.toml</code>, keep <code>announce = true</code>, and run <code>sudo systemctl restart zogmate</code>."><b>Choisis-le.</b> Sur ton PC : « Mon serveur », puis « Alias ». Sur un serveur Linux : mets-le d'abord à jour, puis ajoute <code>alias = "exemple"</code> tout en haut de <code>/var/lib/zogmate/zogmate-server.toml</code>, garde <code>announce = true</code>, et lance <code>sudo systemctl restart zogmate</code>.</li>
+      <li data-en="<b>It is reserved at once</b>, if nobody has it. 3 to 24 characters: letters without accents, digits or hyphens."><b>Il est réservé aussitôt</b>, s'il est libre. De 3 à 24 caractères : lettres sans accent, chiffres ou tirets.</li>
+      <li data-en="<b>It opens after about a week</b>: the server must stay online nearly all week, and at least three different people must come, you included."><b>Il s'ouvre au bout d'une semaine environ</b> : le serveur doit rester en ligne presque toute la semaine, et au moins trois personnes différentes doivent passer, toi compris.</li>
+      <li data-en="<b>Keep it alive.</b> With fewer than three people a week, you get a warning after 7 days, the name is suspended after 14, and freed after 30."><b>Fais-le vivre.</b> À moins de trois personnes par semaine, tu es prévenu au bout de 7 jours, le nom est suspendu à 14 jours, puis libéré à 30.</li>
+    </ol>
+    <p class="source" data-en="Your server and your friends' app must both be newer than 0.44.0.">Ton serveur et l'application de tes potes doivent être plus récents que la 0.44.0.</p>
+  </div>
+</section>
+
+</main>

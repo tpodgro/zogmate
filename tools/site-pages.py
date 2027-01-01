@@ -10,6 +10,8 @@ langue, donc ce script écrit :
     docs/en/index.html                      l'accueil en anglais
     docs/alternative-teamspeak/index.html   la page de tools/site/, en français
     docs/en/teamspeak-alternative/          la même en anglais
+    docs/alias/index.html                   le guide des alias, en français
+    docs/en/alias/                          le même en anglais
     docs/mentions-legales/index.html        les mentions légales, en français
     docs/en/legal-notice/                   les mêmes en anglais
     docs/sitemap.xml                        le plan du site
@@ -46,6 +48,18 @@ PAGES = {
             "en/teamspeak-alternative/",
             "Free TeamSpeak alternative, no licence, no account: Zogmate",
             "TeamSpeak is ending its free community licences. Zogmate is a free voice server you host yourself, with no licence and no set number of slots.",
+        ),
+    },
+    "alias": {
+        "fr": (
+            "alias/",
+            "Rejoindre ton serveur avec un nom court ou ton domaine : Zogmate",
+            "Donne à ton serveur vocal Zogmate une adresse facile à retenir : ton nom de domaine, avec un enregistrement DNS SRV, ou un nom court gratuit.",
+        ),
+        "en": (
+            "en/alias/",
+            "Join your server with a short name or your domain: Zogmate",
+            "Give your Zogmate voice server an address people remember: your domain name, with a DNS SRV record, or a free short name.",
         ),
     },
     "mentions": {
@@ -157,6 +171,7 @@ def fabrique(source, page, langue):
     source = re.sub(r'(?<!<use )href="#([\w-]+)"', ancre, source)
     if langue == "en":
         source = re.sub(r"""href=(["'])alternative-teamspeak/""", r"href=\1en/teamspeak-alternative/", source)
+        source = re.sub(r"""href=(["'])alias/""", r"href=\1en/alias/", source)
         source = source.replace('href="mentions-legales/', 'href="en/legal-notice/')
     autre = "fr" if langue == "en" else "en"
     lien = PAGES[page][autre][0] or "./"
@@ -177,7 +192,7 @@ def main():
     accueil = (DOCS / "index.html").read_text(encoding="utf-8")
     assert ENTETE.search(accueil)
     fabrique(accueil, "accueil", "en")
-    for nom, fichier in (("teamspeak", "alternative-teamspeak"), ("mentions", "mentions-legales")):
+    for nom, fichier in (("teamspeak", "alternative-teamspeak"), ("alias", "alias"), ("mentions", "mentions-legales")):
         corps = (RACINE / f"tools/site/{fichier}.html").read_text(encoding="utf-8")
         page = accueil[: accueil.index('<main id="top">')] + corps + accueil[accueil.index("<footer>") :]
         page = re.sub(r'<script type="application/ld\+json">.*?</script>\n', "", page, flags=re.S)
