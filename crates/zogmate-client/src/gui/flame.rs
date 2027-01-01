@@ -1424,17 +1424,37 @@ impl Turning<'_> {
             closed: piece.closed,
         };
         let side = piece.side;
+        // Le pied de la flamme est plus haut en volume qu'à plat : une barbe remonte avec lui.
+        let raised: Vec<Pos2>;
+        let points = if piece.hold == Hold::Beard {
+            let rise = (BASE - self.hide.foot()).max(0.0);
+            let up = |p: &Pos2| pos2(p.x, p.y - rise * cl((p.y - 300.0) / 40.0));
+            raised = points.iter().map(up).collect();
+            &raised
+        } else {
+            points
+        };
         let each = |put: &dyn Fn(Pos2) -> Pos2| -> Vec<Line> {
             vec![Line::whole(points.iter().map(|p| put(*p)).collect())]
         };
         let still = || vec![Line::whole(points.to_vec())];
+        // Un petit motif du visage se penche avec lui, sans se déformer.
+        let pinned = |middle: Pos2| {
+            let down = vec2(0.0, self.lean(middle).y - middle.y);
+            let points: Vec<Pos2> = points.iter().map(|p| *p + down).collect();
+            let rear = side == Side::Rear;
+            self.hide
+                .pin(&points, middle + down, rear)
+                .into_iter()
+                .collect()
+        };
         match (piece.hold, piece.axis) {
             (Hold::Still, _) => still(),
             (Hold::Hand, _) => vec![Line::whole(handed(points, sin, cos))],
             (Hold::OtherHand, _) => vec![Line::whole(other_handed(points, sin, cos))],
-            (Hold::Hide, _) if piece.star => {
+            (Hold::Hide, _) if let Some(middle) = piece.motif => {
                 let both = [false, true].into_iter();
-                both.filter_map(|rear| self.hide.pin(points, rear))
+                both.filter_map(|rear| self.hide.pin(points, middle, rear))
                     .collect()
             }
             (Hold::Hide, _) => {
@@ -1470,6 +1490,9 @@ impl Turning<'_> {
                     if hat { self.nod(p) } else { p }
                 })
             }
+            (Hold::Ball, _) | (_, Some(Axis::Skin)) if let Some(middle) = piece.motif => {
+                pinned(middle)
+            }
             (_, Some(Axis::Skin)) => self.hide.lay(points, side == Side::Rear, ink, false),
             (Hold::Ball, _) => {
                 let points: Vec<Pos2> = points.iter().map(|p| self.lean(*p)).collect();
@@ -1478,11 +1501,11 @@ impl Turning<'_> {
             (Hold::Glass, _) => {
                 let points: Vec<Pos2> = points.iter().map(|p| self.lean(*p)).collect();
                 // Une monture : presque plate devant, puis ses branches filent le long de la
-                // tête.
+                // tête. Un verre reste plat, même large.
                 let deep = |x: f32, _: Pos2| {
                     let far = x.abs();
-                    if far < 0.84 {
-                        0.05 + 0.93 * self.wide * (1.0 - (0.78 * x).powi(2)).sqrt()
+                    if far < 0.84 || piece.lens {
+                        0.05 + 0.93 * self.wide * (1.0 - (0.78 * x).powi(2)).max(0.0).sqrt()
                     } else {
                         lerp(
                             0.05 + 0.93 * self.wide * 0.755,
@@ -1491,10 +1514,25 @@ impl Turning<'_> {
                         )
                     }
                 };
-                self.spun(&points, &deep, ink, &|_| 0.0)
+                let Some(middle) = piece.motif.map(|p| self.lean(p)) else {
+                    return self.spun(&points, &deep, ink, &|_| 0.0);
+                };
+                // Un éclat ou une aile, à côté de la monture : d'un bloc.
+                let x = (middle.x - CX) / BODY;
+                let z = deep(x, middle);
+                if self.rear != (z * yaw_cos < x * yaw_sin) {
+                    return Vec::new();
+                }
+                let round = 0.8 * yaw_sin * cl((x.abs() - 0.7) / 0.27);
+                let (to, thin) = (x * yaw_cos + z * yaw_sin, yaw_cos.hypot(round));
+                let put = |p: &Pos2| pos2(CX + to * BODY + (p.x - middle.x) * thin, p.y);
+                vec![Line::whole(points.iter().map(put).collect())]
             }
             (Hold::Beard, _) => {
                 let soft = |k: f32| k * k * (3.0 - 2.0 * k);
+                // Une mèche étroite est ronde : de profil, elle garde de l'épaisseur.
+                let [from, to] = piece.span;
+                let slim = 1.0 - cl((to - from - 60.0) / 90.0);
                 let deep = |x: f32, p: Pos2| {
                     let down = cl((p.y - self.middle - 20.0) / 60.0);
                     let hang = cl((p.y - 345.0) / 50.0);
@@ -1503,9 +1541,7 @@ impl Turning<'_> {
                     let under = lerp(round, 0.55 * self.wide + round * 0.42, hang);
                     lerp(self.hide.depth(p) + 0.015, under, soft(down))
                 };
-                // Une mèche étroite est ronde : de profil, elle garde de l'épaisseur.
-                let [from, to] = piece.span;
-                let round = 0.7 * (1.0 - cl((to - from - 60.0) / 90.0));
+                let round = 0.7 * slim;
                 let thick = yaw_cos.hypot(round * yaw_sin).copysign(yaw_cos) - yaw_cos;
                 let own = (from + to) / 2.0;
                 let more = |p: Pos2| (p.x - own) * thick * cl((p.y - 330.0) / 20.0);
@@ -1513,18 +1549,30 @@ impl Turning<'_> {
             }
             // Une aile part en arrière, une cape tombe autour du corps : de profil, on les voit
             // encore.
-            (_, Some(Axis::Wing { back, slope, seen })) => each(&|p| {
-                let x = (p.x - 200.0) / R;
-                let far = match seen {
-                    Seen::Behind => 0.45 + x.abs() * 0.91,
-                    _ => x.abs(),
-                };
-                let own = match seen {
-                    Seen::Front if x != 0.0 => x - 0.42 * x.signum() * (1.2 * sin.abs()).min(1.0),
-                    _ => x,
-                };
-                pos2(200.0 + (own * cos - (back + slope * far) * sin) * R, p.y)
-            }),
+            (_, Some(Axis::Wing { back, slope, seen })) => {
+                let mut out = each(&|p| {
+                    let x = (p.x - 200.0) / R;
+                    let far = match seen {
+                        Seen::Behind => 0.45 + x.abs() * 0.91,
+                        _ => x.abs(),
+                    };
+                    let own = match seen {
+                        Seen::Front if x != 0.0 => {
+                            x - 0.42 * x.signum() * (1.2 * sin.abs()).min(1.0)
+                        }
+                        // Une queue est ronde : elle garde de l'épaisseur.
+                        Seen::Everywhere if x != 0.0 => {
+                            let thin = cos - slope * x.signum() * sin;
+                            let wide = thin.abs().max(0.24).copysign(thin);
+                            return pos2(200.0 + (x * wide - back * sin) * R, p.y);
+                        }
+                        _ => x,
+                    };
+                    pos2(200.0 + (own * cos - (back + slope * far) * sin) * R, p.y)
+                });
+                out.iter_mut().for_each(|l| l.thinned(points));
+                out
+            }
             (_, Some(Axis::Cape)) => each(&|p| {
                 let x = (p.x - 200.0) / R;
                 let far = 0.3 + (1.05 - x * x * 0.55).max(0.02).sqrt();
@@ -1542,8 +1590,8 @@ impl Turning<'_> {
             {
                 still()
             }
-            (Hold::Suit, _) => self.around(points, side, 0.5, 0.0),
-            (Hold::Neck, _) => self.around(points, side, 0.8, 0.0),
+            (Hold::Suit, _) => self.around(points, side, ink, 0.5, 0.0),
+            (Hold::Neck, _) => self.around(points, side, ink, 0.74, 0.0),
             (Hold::Rigid, _) => {
                 // Un chapeau est rond : de profil, il est à peine plus étroit. Ce qui penche
                 // d'un côté passe de l'autre, sans se retourner d'un coup.
@@ -1556,7 +1604,7 @@ impl Turning<'_> {
                         })
                     }
                     _ if self.still => still(),
-                    _ => self.around(points, side, 0.42, 0.12),
+                    _ => self.around(points, side, ink, 0.42, 0.12),
                 };
                 let all = out.iter_mut().flat_map(|l| &mut l.points);
                 all.for_each(|p| *p = self.nod(*p));
@@ -1600,25 +1648,35 @@ impl Turning<'_> {
     }
 
     /// Posé tout autour, à la profondeur `deep`. Un point passé de l'autre côté s'arrête au
-    /// bord par où il est sorti. Il faut en voir au moins `least`.
-    fn around(&self, points: &[Pos2], side: Side, deep: f32, least: f32) -> Vec<Line> {
+    /// bord par où il est sorti, et un trait se coupe. Il faut en voir au moins `least`.
+    fn around(&self, points: &[Pos2], side: Side, ink: Ink, deep: f32, least: f32) -> Vec<Line> {
         let turn = self.facing + if side == Side::Rear { PI } else { 0.0 };
         let turn = turn - TAU * (turn / TAU).round();
         let (sin, cos) = turn.sin_cos();
+        let line = ink.width > 0.0;
         let mut seen = false;
-        let put = |p: &Pos2| {
+        let put = |p: Pos2| {
             let x = (p.x - 200.0) / R;
-            let z = (deep - x * x).max(0.05).sqrt();
+            let z = (deep - x * x).max(0.0).sqrt();
             let near = z * cos - x * sin;
             seen |= near > least;
-            let to = match near < 0.0 {
+            let to = match near < 0.0 && !line {
                 true => x.hypot(z).copysign(turn + x.atan2(z)),
                 false => x * cos + z * sin,
             };
-            pos2(200.0 + to * R, p.y)
+            (pos2(200.0 + to * R, p.y), near)
         };
-        let out = Line::whole(points.iter().map(put).collect());
-        seen.then_some(out).into_iter().collect()
+        let all = dense(points, line, ink.closed).into_iter().map(put);
+        let all: Vec<_> = all.collect();
+        if !seen {
+            return Vec::new();
+        }
+        if line {
+            return halves(&all, true, false);
+        }
+        let mut out = Line::whole(all.into_iter().map(|p| p.0).collect());
+        out.thinned(points);
+        vec![out]
     }
 }
 
@@ -1886,7 +1944,9 @@ impl Flame<'_> {
             let color = color.gamma_multiply(p.alpha * open);
             let grown = |q: &Pos2| pos2(200.0, 270.0).lerp(*q, open);
             let points: Vec<Pos2> = p.points.iter().map(grown).collect();
-            for Line { points, open: torn } in place(&p, &points) {
+            for line in place(&p, &points) {
+                let (points, torn) = (line.points, line.open);
+                let color = color.gamma_multiply(1.0 - line.faded);
                 if let (Some(frame), [a, b, c, d]) = (p.image, &points[..]) {
                     art.image(frame, [*a, *b, *c, *d], color, 400.0 * u);
                     continue;
@@ -2035,7 +2095,8 @@ impl Flame<'_> {
             let color = color.gamma_multiply(open);
             let points: Vec<Pos2> = part.points.iter().map(grown).collect();
             let mut whole = Vec::new();
-            for Line { points, .. } in place(&points, part.width) {
+            for Line { points, faded, .. } in place(&points, part.width) {
+                let color = color.gamma_multiply(1.0 - faded);
                 if part.width > 0.0 {
                     stroke(mesh, &points, part.width * u * open, color, feather);
                 } else {
@@ -3326,6 +3387,57 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Un petit motif tourne d'un bloc : jamais étiré, et jamais sous le pied de la flamme.
+    #[test]
+    fn a_small_motif_is_never_stretched() {
+        use zogmate_proto::skin::{MATTER, PLACES, count};
+        let size = |all: &[Pos2]| egui::Rect::from_points(all).size();
+        let mut seen = 0;
+        for item in 1..=count(MATTER) {
+            let mut skin = [0; PLACES];
+            skin[MATTER] = item;
+            let form = Form::new("abc", 4).dressed(&skin);
+            for step in 0..16 {
+                let (back, spin) = turned_by(step as f32 / 16.0 * TAU);
+                let flame = Flame {
+                    form: &form,
+                    now: Now::default(),
+                    mood: Mood::Calm,
+                    color: Color32::RED,
+                    gaze: Gaze::default(),
+                    back,
+                    spin,
+                    light: None,
+                };
+                let (hull, bones) = (hull(&form), grow(&form, flame.now).1);
+                let turn = flame.turning(&hull, &bones, false);
+                let wearer = skin::Wearer {
+                    skin: form.skin,
+                    one: false,
+                    wide: form.wide,
+                    phase: form.phase,
+                    mood: Mood::Calm,
+                    back,
+                    spin,
+                    solid: true,
+                };
+                let all = skin::pieces(wearer, When::Under, flame.now, flame.gaze);
+                for p in all.iter().filter(|p| p.motif.is_some()) {
+                    for l in turn.of(p, &p.points) {
+                        let (own, now) = (size(&p.points), size(&l.points));
+                        // Le bord le resserre en biais : à quelques points près.
+                        let whole = now.x <= own.x + 4.0 && now.y <= own.y + 4.0;
+                        assert!(whole, "{item} {step} : {own:?} {now:?}");
+                        let low = turn.hide.foot() + 0.5;
+                        assert!(l.points.iter().all(|q| q.y <= low), "{item} {step}");
+                        seen += 1;
+                    }
+                }
+            }
+        }
+        assert!(seen > 0);
     }
 
     /// De dos, le corps cache un nœud papillon et le visage d'une barbe : on n'en peint

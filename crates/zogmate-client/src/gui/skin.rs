@@ -316,6 +316,8 @@ struct Layer {
     points: Vec<Pos2>,
     life: Option<Life>,
     axis: Option<Axis>,
+    /// Le milieu du petit motif dont elle fait partie.
+    motif: Option<Pos2>,
 }
 
 /// Comment une couche tourne avec une flamme en volume : voir `TENUES` dans
@@ -430,8 +432,8 @@ struct Item {
     layers: Vec<Layer>,
 }
 
-/// Drapeaux, couleur, opacité, épaisseur, points, sa vie si elle bouge, et comment elle
-/// tourne.
+/// Drapeaux, couleur, opacité, épaisseur, points, sa vie si elle bouge, comment elle
+/// tourne, et ce qui tient un petit motif.
 #[derive(Deserialize)]
 struct RawLayer(
     String,
@@ -440,6 +442,7 @@ struct RawLayer(
     f32,
     Vec<f32>,
     #[serde(default)] Option<Life>,
+    #[serde(default)] Vec<f32>,
     #[serde(default)] Vec<f32>,
 );
 type RawLayers = Vec<RawLayer>;
@@ -513,7 +516,7 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
     let ready = |items: Vec<RawItem>| {
         let item = |(name, layers): RawItem| {
             let mut ready: Vec<Layer> = Vec::with_capacity(layers.len());
-            for RawLayer(flags, color, alpha, width, d, life, axis) in layers {
+            for RawLayer(flags, color, alpha, width, d, life, axis, motif) in layers {
                 // Sans points à elle, une couche suit le chemin de la précédente.
                 let points = match ready.last() {
                     Some(before) if d.is_empty() => before.points.clone(),
@@ -527,6 +530,7 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
                     points,
                     life,
                     axis: Axis::new(&axis),
+                    motif: motif.first_chunk().map(|&[x, y]| pos2(x, y)),
                 });
             }
             Item {
@@ -837,8 +841,10 @@ pub struct Piece {
     pub axis: Option<Axis>,
     /// Le reflet d'une couche en double.
     pub twin: bool,
-    /// Un petit éclat : il garde sa forme.
-    pub star: bool,
+    /// Un petit motif garde sa forme, et tourne par ce point.
+    pub motif: Option<Pos2>,
+    /// Un verre : plat, même large.
+    pub lens: bool,
     /// Le milieu du chapeau : voir `midline`.
     pub midline: &'static [f32],
     /// Où va une mèche de barbe, de gauche à droite.
@@ -1276,15 +1282,6 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 }
                 (own, _) => own,
             };
-            let small = |of: &dyn Fn(&Pos2) -> f32| {
-                let all = l.points.iter().map(of);
-                all.clone().fold(f32::MIN, f32::max) - all.fold(f32::MAX, f32::min) < 44.0
-            };
-            let star = slot == slots::MATTER
-                && l.width == 0.0
-                && ['e', 'c', 'r', 'd'].into_iter().any(|f| l.has(f))
-                && small(&|p| p.x)
-                && small(&|p| p.y);
             let mut add = |points: Vec<Pos2>, span: [f32; 2], twin: bool| {
                 out.push(Piece {
                     color,
@@ -1292,6 +1289,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     width: l.width,
                     glow: l.has('l'),
                     cut: l.has('x'),
+                    lens: l.has('v'),
                     hair: suit || slot == slots::BEARD && l.has('w'),
                     closed: l.width == 0.0 || l.has('o'),
                     inked: matches!(slot, slots::MATTER | slots::TATTOO | slots::MAKEUP),
@@ -1299,7 +1297,10 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     side,
                     axis,
                     twin,
-                    star,
+                    motif: l.motif.map(|at| {
+                        let x = if twin { 400.0 - at.x } else { at.x };
+                        put(pos2(x, at.y))
+                    }),
                     midline: match slot {
                         slots::HEAD => {
                             pick(&WARDROBE.midlines, w.skin.get(place)).map_or(&[], Vec::as_slice)
