@@ -376,16 +376,16 @@ fn first_name(first: First) -> &'static str {
     }
 }
 
-/// L'annonce d'un gain, en bas de la fenêtre, avec une croix : un clic l'enlève.
+/// L'annonce d'un gain, en bas de la fenêtre, avec la place d'une croix pour la fermer.
 /// Une ligne à zéro est un objet, ou des étoiles.
 /// `age` : depuis combien de secondes ils sont là. La pièce tourne une fois sur
-/// elle-même pendant que le compte monte. Rend la place qu'elle prend.
+/// elle-même pendant que le compte monte. Rend la place qu'elle prend, et celle de la croix.
 pub fn ui_gains(
     ui: &mut egui::Ui,
     coin: &egui::TextureHandle,
     gains: &[(u32, String)],
     age: f32,
-) -> egui::Rect {
+) -> (egui::Rect, egui::Rect) {
     let p = pal();
     let frame = egui::Frame::new()
         .fill(theme::floating())
@@ -423,14 +423,11 @@ pub fn ui_gains(
             });
             ui.add_space(6.0);
             let size = egui::Vec2::splat(12.0);
-            let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-            let (at, ink) = (at.shrink(1.5), egui::Stroke::new(1.5_f32, p.dim));
-            let line = |from, to| ui.painter().line_segment([from, to], ink);
-            line(at.left_top(), at.right_bottom());
-            line(at.right_top(), at.left_bottom());
-        });
+            ui.allocate_exact_size(size, egui::Sense::hover()).0
+        })
+        .inner
     });
-    shown.response.rect
+    (shown.response.rect, shown.inner)
 }
 
 /// Une pièce et un nombre, posés à cet endroit.
