@@ -44,6 +44,11 @@ const SEATS: usize = games::MAX_POKER;
 /// À la place du nombre de places payées : les gagnants, quel que soit leur nombre, se
 /// partagent tout à parts égales.
 pub const EVEN: u8 = 0;
+/// Est-ce le numéro d'une partie, tel qu'un serveur les tire au hasard ?
+pub fn named(table: &str) -> bool {
+    table.len() == 64 && table.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 /// Places autour d'une telle table : celles du plus grand jeu.
 const CROWD: usize = zogmate_proto::wolves::MAX_VILLAGE;
 
@@ -380,7 +385,7 @@ impl Pots {
             games::MAX_STAKE
         };
         let known = (1..=most).contains(&amount) && usize::from(places) <= games::PRIZES.len();
-        if !known || table.len() != 64 || !table.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !known || !named(table) {
             return Err(Refusal::BadRequest);
         }
         if self.done.contains_key(table) {

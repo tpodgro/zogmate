@@ -884,8 +884,11 @@ button.my-tag { align-self: flex-start; gap: 6px; }
 .profile-top .presence { width: 14px; height: 14px; right: 4px; bottom: 4px; box-shadow: 0 0 0 4px var(--float); }
 .profile .role { font-size: 13px; font-weight: 700; padding: 3px 10px; border-radius: 11px; background: color-mix(in srgb, currentColor 16%, transparent); margin-bottom: 4px; }
 .profile-name { font-size: 20px; line-height: 1.2; font-weight: 700; }
-.seniority { display: flex; align-items: center; gap: 10px; min-width: 0; } .seniority .grow { min-width: 0; } .medal { --medal: var(--strongest); display: inline-grid; flex: none; } .medal.locked { color: var(--dim); }
-.seniority-box { display: flex; flex-direction: column; gap: 10px; } .medals { display: flex; flex-wrap: wrap; gap: 6px; }
+.seniority { display: flex; align-items: center; gap: 10px; min-width: 0; } .seniority .grow { min-width: 0; } /* Une case de 36 px ; `--bloc` saute aux badges grisés, sombres puis clairs. */
+.medal { --bloc: 0; display: block; flex: none; width: 36px; height: 36px; background: url(badges.webp) calc(var(--x) * -36px) calc((var(--y) + var(--bloc)) * -36px) / 648px auto; } .medal.locked { --bloc: 3; } [data-theme="clair"] .medal.locked { --bloc: 6; }
+.seniority-box { display: flex; flex-direction: column; gap: 10px; } .medals { position: relative; display: flex; flex-wrap: wrap; gap: 6px; }
+.medal-open { display: block; flex: none; width: 36px; height: 36px; min-height: 0; padding: 0; background: none; border-radius: 10px; } .medal-open:hover { background: none; }
+.medal-tip { position: absolute; z-index: 5; width: max-content; max-width: 100%; padding: 7px 11px; border-radius: 10px; background: var(--strongest); box-shadow: 0 6px 20px #0006; pointer-events: none; }
 .profile-about, .info-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .profile .bot-command { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-height: 0; padding: 7px 11px; border-radius: 11px; background: var(--panel); text-align: left; font-weight: 400; }
 .profile .bot-command:hover { background: var(--strongest); } .bot-command .small { white-space: normal; }

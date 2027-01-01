@@ -1,13 +1,76 @@
 [
-  { "nom": "Étincelle", "mois": 0, "clair": "#d9a273", "sombre": "#8a5a35", "carres": 2 },
-  { "nom": "Bougie", "mois": 1, "clair": "#ffd27a", "sombre": "#c98a1e", "carres": 2 },
-  { "nom": "Torche", "mois": 3, "clair": "#ffab5c", "sombre": "#d9621a", "carres": 2 },
-  { "nom": "Lanterne", "mois": 6, "clair": "#ff8163", "sombre": "#c23a22", "carres": 2 },
-  { "nom": "Feu de camp", "mois": 12, "clair": "#ff6f91", "sombre": "#b8204c", "carres": 3 },
-  { "nom": "Brasier", "mois": 24, "clair": "#e07bea", "sombre": "#8d25a8", "carres": 3 },
-  { "nom": "Fournaise", "mois": 36, "clair": "#a78bff", "sombre": "#5530c4", "carres": 3 },
-  { "nom": "Volcan", "mois": 60, "clair": "#6fa8ff", "sombre": "#1c55c0", "carres": 4 },
-  { "nom": "Comète", "mois": 120, "clair": "#62dff0", "sombre": "#0c7f96", "carres": 4 },
-  { "nom": "Étoile", "mois": 180, "clair": "#6be8b0", "sombre": "#148458", "carres": 4 },
-  { "nom": "Soleil", "mois": 240, "clair": "#ffe45c", "sombre": "#d99a00", "carres": 4 }
+  { "id": "anciennete", "nom": "Ancienneté", "badges": [
+    {"n":1,"nom":"Étincelle","but":"Membre depuis une semaine","mois":0},
+    {"n":2,"nom":"Bougie","but":"Membre depuis 1 mois","mois":1},
+    {"n":3,"nom":"Torche","but":"Membre depuis 3 mois","mois":3},
+    {"n":4,"nom":"Lanterne","but":"Membre depuis 6 mois","mois":6},
+    {"n":5,"nom":"Feu de camp","but":"Membre depuis 1 an","mois":12},
+    {"n":6,"nom":"Brasier","but":"Membre depuis 2 ans","mois":24},
+    {"n":7,"nom":"Fournaise","but":"Membre depuis 3 ans","mois":36},
+    {"n":8,"nom":"Volcan","but":"Membre depuis 5 ans","mois":60},
+    {"n":9,"nom":"Comète","but":"Membre depuis 10 ans","mois":120},
+    {"n":10,"nom":"Étoile","but":"Membre depuis 15 ans","mois":180},
+    {"n":11,"nom":"Soleil","but":"Membre depuis 20 ans","mois":240}
+  ] },
+  { "id": "arrivee", "nom": "Arrivée", "badges": [
+    {"n":12,"nom":"Bienvenue","but":"Rejoindre un premier serveur"},
+    {"n":13,"nom":"À ton image","but":"Personnaliser sa flamme"},
+    {"n":14,"nom":"Premier ami","but":"Ajouter un ami"},
+    {"n":15,"nom":"Allô","but":"Passer un premier appel direct"},
+    {"n":16,"nom":"Compte à l'abri","but":"Sauvegarder son compte"},
+    {"n":17,"nom":"Chez toi","but":"Réunir trois personnes sur son serveur"},
+    {"n":18,"nom":"Bien installé","but":"Avoir les six badges Arrivée"}
+  ] },
+  { "id": "vocal", "nom": "Vocal", "badges": [
+    {"n":19,"nom":"Murmure","but":"10 jours de vocal"},
+    {"n":20,"nom":"Causerie","but":"30 jours de vocal"},
+    {"n":21,"nom":"Grande voix","but":"100 jours de vocal"},
+    {"n":22,"nom":"Toute l'année","but":"365 jours de vocal"},
+    {"n":23,"nom":"Grande tablée","but":"Un vocal à cinq ou plus"}
+  ] },
+  { "id": "quetes", "nom": "Quêtes", "badges": [
+    {"n":24,"nom":"Apprenti","but":"10 défis du jour"},
+    {"n":25,"nom":"Aventurier","but":"50 défis du jour"},
+    {"n":26,"nom":"Héros","but":"200 défis du jour"},
+    {"n":27,"nom":"Légende","but":"500 défis du jour"},
+    {"n":28,"nom":"Semaine parfaite","but":"Les quatre défis d'une même semaine"},
+    {"n":29,"nom":"Fin de saison","but":"Le dernier palier d'une saison"}
+  ] },
+  { "id": "joueur", "nom": "Joueur", "badges": [
+    {"n":30,"nom":"Première partie","but":"Jouer à un jeu"},
+    {"n":31,"nom":"Première victoire","but":"Gagner une partie"},
+    {"n":32,"nom":"Pilier de comptoir","but":"Jouer 25 jours différents"},
+    {"n":33,"nom":"Gribouilleur","but":"Gagner 10 parties de Gribouille"},
+    {"n":34,"nom":"As du bluff","but":"Gagner 10 parties de poker"},
+    {"n":35,"nom":"Fin limier","but":"Gagner 10 parties de Qui a soufflé ?"},
+    {"n":36,"nom":"Chef de meute","but":"Gagner 10 parties de Loup-garou"},
+    {"n":37,"nom":"Touche-à-tout","but":"Gagner aux quatre jeux"}
+  ] },
+  { "id": "contributeur", "nom": "Contributeur", "badges": [
+    {"n":38,"nom":"Bonne idée","but":"Une idée retenue"},
+    {"n":39,"nom":"Chasseur de bugs","but":"Un problème signalé et retenu"},
+    {"n":40,"nom":"Coup de main","but":"5 feedbacks retenus"},
+    {"n":41,"nom":"Bâtisseur","but":"10 feedbacks réalisés dans l'app"},
+    {"n":42,"nom":"Pilier","but":"25 feedbacks réalisés dans l'app"}
+  ] },
+  { "id": "scene", "nom": "Partage et clips", "badges": [
+    {"n":43,"nom":"En direct","but":"Montrer son écran à quelqu'un"},
+    {"n":44,"nom":"Clap !","but":"Un premier clip"},
+    {"n":45,"nom":"Tête d'affiche","but":"25 jours avec un partage regardé"}
+  ] },
+  { "id": "bande", "nom": "Bande", "badges": [
+    {"n":46,"nom":"Main tendue","but":"Un ami parrainé"},
+    {"n":47,"nom":"Rassembleur","but":"5 amis parrainés"},
+    {"n":48,"nom":"Grande famille","but":"15 amis parrainés"},
+    {"n":49,"nom":"Bonne surprise","but":"Offrir un objet à quelqu'un"},
+    {"n":50,"nom":"Cœur sur la main","but":"Offrir 10 objets"}
+  ] },
+  { "id": "garde-robe", "nom": "Garde-robe", "badges": [
+    {"n":51,"nom":"Coquet","but":"Posséder 10 objets"},
+    {"n":52,"nom":"Collectionneur","but":"Posséder 50 objets"},
+    {"n":53,"nom":"Pièce unique","but":"Posséder un objet mythique"}
+  ] },
+  { "id": "special", "nom": "Spécial", "badges": [
+    {"n":54,"nom":"Flamme Alpha","but":"Compte créé avant l'arrivée de ce badge"}
+  ] }
 ]

@@ -6,6 +6,7 @@ use zogmate_registre::creators::{Door, Origin};
 use zogmate_registre::feedback::pack;
 use zogmate_registre::http::{Answer, Service};
 use zogmate_registre::ledger::{Gain, Ledger, Refusal, Reward, State};
+use zogmate_registre::medals::{Game, WINS};
 use zogmate_registre::moves::What;
 use zogmate_registre::pots::Fate;
 use zogmate_registre::rules::{
@@ -2936,4 +2937,134 @@ fn returns_stop_at_three_a_month_and_skip_gifts() {
 fn gift_at(l: &mut Ledger, to: &str, item: (u8, u8), now: u64) {
     let to = to.to_string();
     l.act("a", Action::Gift { to, item }, now).unwrap();
+}
+
+/// Les badges suivent ce que le registre compte, et rien ne se perd au redémarrage.
+#[test]
+fn badges_follow_what_is_counted() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    assert!(open(&mut l, "ana", MONDAY).badges);
+    open(&mut l, "bob", MONDAY);
+    assert!(l.unlocked("ana").badges.is_empty());
+    for first in [First::Server, First::Flame, First::Friend, First::Call] {
+        l.act("ana", Action::First(first), MONDAY).unwrap();
+    }
+    assert_eq!(l.unlocked("ana").badges, [12, 13, 14, 15]);
+    for first in [First::Backup, First::Host] {
+        l.act("ana", Action::First(first), MONDAY).unwrap();
+    }
+    // Les six premiers donnent le septième.
+    assert_eq!(l.unlocked("ana").badges, [12, 13, 14, 15, 16, 17, 18]);
+
+    // Dix jours de vocal, à cinq.
+    for day in 0..10 {
+        let from = MONDAY + day * DAY;
+        for minute in 0..12 {
+            let beat = beat(1, false, false, 5);
+            l.act("bob", beat, from + minute * 60).unwrap();
+        }
+    }
+    assert_eq!(l.unlocked("bob").badges, [19, 23]);
+
+    // Un feedback envoyé ne suffit pas : il faut qu'il soit retenu.
+    let idea = Action::Feedback {
+        topic: Topic::Idea,
+        text: "Une idée qui tient debout".into(),
+        version: "1".into(),
+        name: String::new(),
+        picture: None,
+    };
+    l.act("bob", idea, MONDAY).unwrap();
+    assert!(!l.unlocked("bob").badges.contains(&38));
+    l.judge(1, Status::Accepted, MONDAY).unwrap();
+    assert!(l.unlocked("bob").badges.contains(&38));
+
+    let before = [l.unlocked("ana"), l.unlocked("bob")];
+    drop(l);
+    let l = dir.ledger();
+    assert_eq!([l.unlocked("ana"), l.unlocked("bob")], before);
+}
+
+/// Une partie ne compte qu'une fois, et le registre n'en garde pas plus qu'il n'en faut.
+#[test]
+fn wins_count_once_per_game() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "ana", MONDAY);
+    let won = |game, n: usize| Action::Won {
+        game,
+        table: format!("{n:064x}"),
+    };
+    for _ in 0..WINS + 5 {
+        l.act("ana", won(Game::Poker, 1), MONDAY).unwrap();
+    }
+    assert!(l.unlocked("ana").badges.is_empty());
+    for n in 0..WINS {
+        l.act("ana", won(Game::Poker, n), MONDAY).unwrap();
+    }
+    assert_eq!(l.unlocked("ana").badges, [34]);
+    let size = std::fs::metadata(dir.journal()).unwrap().len();
+    l.act("ana", won(Game::Poker, 99), MONDAY).unwrap();
+    assert_eq!(std::fs::metadata(dir.journal()).unwrap().len(), size);
+    // Une victoire à chacun des quatre jeux.
+    for game in [Game::Draw, Game::Refuge, Game::Wolves] {
+        l.act("ana", won(game, 1), MONDAY).unwrap();
+    }
+    assert_eq!(l.unlocked("ana").badges, [34, 37]);
+    let odd = Action::Won {
+        game: Game::Draw,
+        table: "chez moi".into(),
+    };
+    assert_eq!(l.act("ana", odd, MONDAY), Err(Refusal::BadRequest));
+}
+
+/// Je choisis six badges au plus, et la preuve les donne dans mon ordre.
+#[test]
+fn everyone_chooses_the_badges_they_show() {
+    let dir = Dir::new();
+    let mut l = dir.ledger();
+    open(&mut l, "ana", MONDAY);
+    for wrong in [vec![1; 2], vec![0], vec![55], (1..=7).collect()] {
+        let refused = l.act("ana", Action::Show(wrong), MONDAY);
+        assert_eq!(refused, Err(Refusal::BadRequest));
+    }
+    l.act("ana", Action::Show(vec![54, 12, 3]), MONDAY).unwrap();
+    drop(l);
+    let mut l = dir.ledger();
+    assert_eq!(l.unlocked("ana").shown, [54, 12, 3]);
+    l.act("ana", Action::Show(vec![]), MONDAY).unwrap();
+    assert!(l.unlocked("ana").shown.is_empty());
+    // Mon compte effacé, le journal n'en garde rien.
+    l.act("ana", Action::Show(vec![54]), MONDAY).unwrap();
+    l.act("ana", Action::Erase, MONDAY).unwrap();
+    // Windows ne laisse pas lire un journal ouvert.
+    drop(l);
+    assert!(
+        !std::fs::read_to_string(dir.journal())
+            .unwrap()
+            .contains("ana")
+    );
+}
+
+/// La preuve la plus longue possible passe encore par les serveurs.
+#[test]
+fn the_longest_proof_still_fits() {
+    let items = (Catalogue::builtin().prices().into_iter()).map(|(i, _)| i);
+    let owned = zogmate_registre::signed::Unlocked {
+        identity: "f".repeat(64),
+        all: false,
+        items: items.collect(),
+        since: Some(20_811),
+        alpha: true,
+        badges: (12..54).collect(),
+        shown: (48..54).collect(),
+        wishes: vec![],
+    };
+    let body = serde_json::to_string(&owned).unwrap();
+    assert!(
+        body.len() <= zogmate_proto::sparks::MAX_PROOF,
+        "{}",
+        body.len()
+    );
 }

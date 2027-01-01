@@ -133,7 +133,7 @@ function layersOf(slot, n) {
   const id = slot + n;
   // Sans points à elle, une couche suit le chemin de la précédente.
   let points;
-  if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1].at(-1).map(([flags, color, alpha, width, d, life, axe]) => ({ flags, color, alpha, width, life, axe, points: points = d.length ? polyline(d) : points })));
+  if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1].at(-1).map(([flags, color, alpha, width, d, life, axe, motif]) => ({ flags, color, alpha, width, life, axe: axe?.length ? axe : null, motif, points: points = d.length ? polyline(d) : points })));
   return CUT.get(id);
 }
 
@@ -146,7 +146,6 @@ function hangOf(skin, sag = 0) {
   return Math.max(0, LOWEST.get(id) + sag * 150 - FLAME_BASE) / 400;
 }
 
-const spanOf = (points) => Math.max(...[0, 1].map((k) => Math.max(...points.map((p) => p[k])) - Math.min(...points.map((p) => p[k]))));
 // Une couche vit autour d'un point : elle se balance, gonfle, tourne ou glisse (voir
 // `vit` dans `gen-accessoires.py`).
 function alive({ life, points }, t, phase, level) {
@@ -284,7 +283,7 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
         return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
       };
       const side = far ? 3 : has('b') && !suit ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = skinned ? 1 : far && !has('b') ? clamp(-3 * Math.cos(facing)) : Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
-      const add = (points, twin) => out.push({ twin, color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), cut: has('x') || ['matiere', 'tatouage', 'maquillage'].includes(slot), axe: solid && axe, star: slot === 'matiere' && !l.width && (has('e') || has('c') || has('r') || has('d')) && spanOf(l.points) < 44, span: solid && hold === 'beard' && [Math.min(...points.map((p) => p[0])), Math.max(...points.map((p) => p[0]))], centre: slot === 'tete' && solid && axisOf(item), hair: suit || (slot === 'barbe' && has('w')), closed: !l.width || has('o'), side, turn: hold, points: points.map(put).map(slot === 'outil' ? across : (p) => p) });
+      const add = (points, twin) => out.push({ twin, color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), cut: has('x') || ['matiere', 'tatouage', 'maquillage'].includes(slot), axe: solid && axe, motif: l.motif && put(twin ? [400 - l.motif[0], l.motif[1]] : l.motif), lens: has('v'), span: solid && hold === 'beard' && [Math.min(...points.map((p) => p[0])), Math.max(...points.map((p) => p[0]))], centre: slot === 'tete' && solid && axisOf(item), hair: suit || (slot === 'barbe' && has('w')), closed: !l.width || has('o'), side, turn: hold, points: points.map(put).map(slot === 'outil' ? across : (p) => p) });
       let points = alive(l, t, form.phase, level);
       if (has('e')) points = flashed(points, spark);
       add(points);
@@ -517,7 +516,7 @@ function paintParts(g, parts, { color, light, now, form, mood }, open, turned = 
     }
     // Un outil a déjà son relief : le lieu le teinte à moitié.
     if (p.image) { paintImage(g, { ...p, points }, blend(ink, '#ffffff', 0.5), open); continue; }
-    g.globalAlpha = open * p.alpha; g.beginPath();
+    g.globalAlpha = open * p.alpha * (1 - (points.faded || 0)); g.beginPath();
     points.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b)));
     if (p.closed && !points.open) g.closePath();
     if (p.width) { g.strokeStyle = ink; g.lineWidth = p.width; g.stroke(); } else { g.fillStyle = ink; g.fill(); if (p.seam) { g.strokeStyle = ink; g.lineWidth = seam; g.stroke(); } }

@@ -182,6 +182,11 @@ impl Board {
         self.all.values().filter(move |s| s.id == id)
     }
 
+    /// Ceux qui sont retenus, traités compris.
+    pub fn kept<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Sheet> {
+        self.of(id).filter(|s| s.status >= Status::Accepted)
+    }
+
     /// Ce feedback est déjà là, avec sa capture s'il en a une.
     pub fn has(&self, id: &str, text: &str, picture: bool) -> bool {
         self.of(id)
