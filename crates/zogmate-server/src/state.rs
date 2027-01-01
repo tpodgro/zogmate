@@ -326,6 +326,8 @@ const V51: u32 = 51;
 const V52: u32 = 52;
 /// Protocole de l'alias du serveur.
 const V53: u32 = 53;
+/// Protocole de l'alias dans les invitations.
+const V54: u32 = 54;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -942,8 +944,15 @@ impl Server {
 
     /// Retient l'alias et le montre à ceux qui règlent le serveur.
     pub fn show_alias(&self, new: Chosen) {
-        *self.alias.lock().unwrap_or_else(|e| e.into_inner()) = new.clone();
         let st = self.lock();
+        let old = std::mem::replace(
+            &mut *self.alias.lock().unwrap_or_else(|e| e.into_inner()),
+            new.clone(),
+        );
+        let open = new.clone().open();
+        if old.open() != open {
+            Self::broadcast_since(&st, V54, &ServerMsg::OpenAlias(open));
+        }
         let bosses = st.clients.values().filter(|c| c.may(rights::SERVER));
         for c in bosses.filter(|c| c.protocol >= V53) {
             Self::send_to(c, &ServerMsg::Alias(new.clone()));
@@ -2114,6 +2123,9 @@ impl Server {
         if protocol >= V26 {
             // Même à zéro, il dit que ce serveur connaît ce réglage.
             out.push(ServerMsg::IdleKick(st.store.idle_kick()));
+        }
+        if protocol >= V54 {
+            out.push(ServerMsg::OpenAlias(self.alias().open()));
         }
         if protocol >= V38 {
             out.push(ServerMsg::PokeLimit(st.store.poke_limit()));

@@ -164,12 +164,10 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> WEBCAM: drag it anywhere on your screen share, blur or change the background, frame it, add a filter.
-> SHARING: choose resolution and frames per second separately, and the sound no longer cuts out.
+> BADGES: 54 badges to earn, six at most on your profile card, and the whole collection in Settings.
+> WARDROBE: materials, beards, wings and hats no longer tear when your flame turns.
 > JOIN BY NAME: a server can have a short alias or its own domain name.
-> NOTIFICATIONS: a cross on each line, and a history page.
-> MEMORY: given back as soon as a share stops.
-> SPARKS: undo a purchase right next to the item.
+> WEBCAM: drag it anywhere on your screen share, blur or change the background.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -238,12 +236,10 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> WEBCAM : glisse-la où tu veux sur ton partage, floute ou change l'arrière-plan, cadre-la, ajoute un filtre.
-> PARTAGE : la résolution et les images par seconde se choisissent séparément, et le son ne se coupe plus.
+> BADGES : 54 badges à gagner, six au plus sur la carte de ton profil, et toute la collection dans les Réglages.
+> GARDE-ROBE : matières, barbes, ailes et chapeaux ne se déchirent plus quand ta flamme tourne.
 > REJOINDRE PAR NOM : un serveur peut avoir un alias court ou son nom de domaine.
-> NOTIFICATIONS : une croix sur chaque ligne, et une page d'historique.
-> MÉMOIRE : rendue dès qu'un partage s'arrête.
-> SPARKS : annule un achat juste à côté de l'objet.
+> WEBCAM : glisse-la où tu veux sur ton partage, floute ou change l'arrière-plan.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**

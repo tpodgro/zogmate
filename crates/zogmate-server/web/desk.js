@@ -1241,7 +1241,7 @@ const PREF_PAGES = {
     line.append(face, el('div', 'strong clip', me.nickname)); g.append(line);
     deskRow(g, tr('Pseudo'), `#${tagOf(me.identity || '')}`, deskButton(tr('Changer…'), 'edit', () => { d.close(); renameDialog(); }));
     const since = sinceOf(me.identity);
-    if (since != null) box.append(el('h3', '', tr('Ancienneté')), seniorityBox(since, isAlpha(me.identity)));
+    if (since != null) box.append(el('h3', '', tr('Badges')), badgesBox(me.identity, since));
     lookPage(box, me.nickname);
     deskText(box, tr('À propos de moi'), '', next.about, 190, 3, '', (v) => { next.about = v; });
     if (S.twitch) {

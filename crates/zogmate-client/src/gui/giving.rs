@@ -259,6 +259,8 @@ mod tests {
             items,
             since: None,
             alpha: false,
+            badges: vec![],
+            shown: vec![],
             wishes: vec![],
         }
     }

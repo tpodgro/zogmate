@@ -413,6 +413,8 @@ pub struct Settings {
     pub sparks_medal_seen: usize,
     /// Le badge des premiers m'a été annoncé.
     pub sparks_alpha_seen: bool,
+    /// Badges donnés par le registre qui m'ont été annoncés.
+    pub sparks_badges_seen: Vec<u8>,
     /// Dernier jour où une envie m'a été annoncée dans la vitrine.
     pub sparks_shop_seen: u64,
     /// Gains uniques déjà reçus, que je ne veux plus voir dans la liste.
@@ -600,6 +602,7 @@ impl Default for Settings {
             sparks_season_seen: (0, 0),
             sparks_medal_seen: 0,
             sparks_alpha_seen: false,
+            sparks_badges_seen: Vec::new(),
             sparks_shop_seen: 0,
             sparks_feedback_seen: 0,
             sparks_hidden: Vec::new(),
@@ -984,6 +987,7 @@ impl Settings {
                 (s.sparks_gift_seen, s.sparks_present_seen),
                 (s.sparks_feedback_seen, s.sparks_shop_seen),
                 (s.sparks_season_seen, s.sparks_medal_seen),
+                s.sparks_badges_seen.len(),
             )
         };
         let theirs = marks(self);
@@ -997,6 +1001,9 @@ impl Settings {
             self.sparks_shop_seen = self.sparks_shop_seen.max(mine.sparks_shop_seen);
             self.sparks_season_seen = self.sparks_season_seen.max(mine.sparks_season_seen);
             self.sparks_medal_seen = self.sparks_medal_seen.max(mine.sparks_medal_seen);
+            let known = self.sparks_badges_seen.clone();
+            let mine_too = mine.sparks_badges_seen.iter();
+            (self.sparks_badges_seen).extend(mine_too.filter(|n| !known.contains(n)));
             if self.sparks_receipt.is_none() {
                 self.sparks_receipt = mine.sparks_receipt.clone();
             }

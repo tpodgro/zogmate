@@ -19,6 +19,8 @@ use std::time::Duration;
 
 /// Un DNS qui ne répond pas ne doit pas empêcher d'essayer le port habituel.
 const PATIENCE: Duration = Duration::from_secs(3);
+/// Domaines essayés au-dessus d'une adresse.
+const MOST_PARENTS: usize = 4;
 
 /// Adresse et port que désigne `host`, un nom de domaine tapé sans port.
 /// `None` : ce n'est pas un alias.
@@ -48,6 +50,54 @@ pub async fn find(host: &str) -> Option<(String, u16)> {
         RData::SRV(srv) => Some(srv),
         _ => None,
     }))
+}
+
+/// Le nom de domaine qui suffit pour rejoindre `address` : « zogma.club » pour
+/// « zm.zogma.club:9988 ». On essaie les domaines au-dessus, du plus court au plus
+/// long ; il doit mener à la même machine, au même port.
+pub async fn shorter(address: &str) -> Option<String> {
+    let (host, port) = match address.trim().rsplit_once(':') {
+        Some((host, port)) => (host, Some(port.parse::<u16>().ok()?)),
+        None => (address.trim(), None),
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let domain = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'.' || b == b'_';
+    if !host.contains('.') || !host.bytes().all(domain) || host.parse::<IpAddr>().is_ok() {
+        return None;
+    }
+    let (at, to) = match port {
+        Some(port) => (host.clone(), port),
+        None => find(&host)
+            .await
+            .unwrap_or((host.clone(), zogmate_proto::DEFAULT_PORT)),
+    };
+    let starts = std::iter::once(0).chain(host.match_indices('.').map(|(i, _)| i + 1));
+    let mut names: Vec<&str> = starts.map(|i| &host[i..]).collect();
+    // Le dernier morceau (« club ») n'est le domaine de personne.
+    names.pop();
+    // Sans port, l'adresse est déjà son propre nom court.
+    names.retain(|n| port.is_some() || *n != host);
+    for name in names.into_iter().rev().take(MOST_PARENTS) {
+        if let Some((target, port)) = find(name).await
+            && port == to
+            && (target == at || same_machine(&target, &at).await)
+        {
+            return Some(name.to_string());
+        }
+    }
+    None
+}
+
+async fn same_machine(a: &str, b: &str) -> bool {
+    let (a, b) = tokio::join!(
+        tokio::net::lookup_host((a, 0)),
+        tokio::net::lookup_host((b, 0))
+    );
+    let (Ok(a), Ok(b)) = (a, b) else {
+        return false;
+    };
+    let b: Vec<SocketAddr> = b.collect();
+    a.into_iter().any(|a| b.contains(&a))
 }
 
 /// Le plus prioritaire (le plus petit numéro), puis le plus lourd.

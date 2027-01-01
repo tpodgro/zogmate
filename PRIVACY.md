@@ -122,7 +122,8 @@ demandes :
   (compté jusqu'à cinq), tes défis du jour réussis (poker quelqu'un, réagir à un
   message, etc., sans dire qui ni quoi), tes premières fois (rejoindre un serveur,
   ajouter un ami, etc.), tes
-  parrainages, tes codes, tes achats, le moment où tu portes pour la première fois un objet
+  parrainages, les parties que tu gagnes (à quel jeu, et le numéro de la partie, tiré au
+  hasard), dix au plus par jeu, les badges que tu choisis de montrer, tes codes, tes achats, le moment où tu portes pour la première fois un objet
   acheté depuis moins de quatorze jours (il ne se rembourse alors plus que dans l'heure qui
   suit l'achat), et les Sparks
   et les objets que tu offres (à qui, et combien ou lesquels).
@@ -135,7 +136,9 @@ demandes :
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres. Elle dit aussi
   quel jour ton compte Sparks a été ouvert, sans l'heure : c'est ta date de création,
   affichée sur ton profil avec ton badge d'ancienneté. Elle dit de même si ton compte fait
-  partie des tout premiers, qui ont le badge Flamme Alpha. Elle contient aussi ta liste
+  partie des tout premiers, qui ont le badge Flamme Alpha. Elle donne tous les badges que tu
+  as gagnés et ceux que tu montres : ta carte n'en affiche que six, mais un serveur peut lire
+  toute la liste. Elle contient aussi ta liste
   d'envies, si tu en fais une : les membres de ces serveurs la voient sur ton profil. Le
   registre la garde tant que tu n'en retires pas les objets.
   Si tu donnes le **code d'un créateur** en arrivant, le registre retient que ton compte est

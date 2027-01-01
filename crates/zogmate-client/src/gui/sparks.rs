@@ -16,11 +16,13 @@ use std::time::{Duration, Instant};
 use zogmate_client::follow::Follow;
 use zogmate_client::net;
 use zogmate_client::sounds::Sound;
+use zogmate_proto::games::Kind;
 use zogmate_proto::sparks::{Proof, earned};
 use zogmate_proto::{ClientId, ClientMsg, pokes, skin as slots, voices};
 use zogmate_registre::creators::Origin;
 use zogmate_registre::http::Answer;
 use zogmate_registre::ledger::{Daily, Gain, Present, Received, State};
+use zogmate_registre::medals::Game;
 use zogmate_registre::rules::{self, First, Item, Quest, Tier};
 use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
 
@@ -143,6 +145,10 @@ pub struct Sparks {
     last: Option<State>,
     /// Défis annoncés au registre, et pour quel jour.
     quests: HashSet<(Quest, u64)>,
+    /// Mes victoires, et si le registre les a déjà.
+    wins: Vec<(Game, String, bool)>,
+    /// Les badges que je viens de choisir, tant que le registre n'a pas répondu.
+    pub(super) showing: Option<Vec<u8>>,
     /// J'ai cliqué pour effacer mon compte, il reste à confirmer.
     erasing: bool,
     /// Une demande faite d'un clic attend sa réponse.
@@ -644,7 +650,7 @@ fn paint_coin_turned(
     (ui.painter()).image(coin.id(), rect, whole, egui::Color32::WHITE);
 }
 
-fn picture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
+pub(super) fn picture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
     let img = image::load_from_memory(bytes)
         .map(|i| i.to_rgba8())
         .unwrap_or_else(|_| image::RgbaImage::new(1, 1));
@@ -984,6 +990,7 @@ impl App {
             }
         }
         self.quests_tick();
+        self.wins_tick();
         self.returns_tick();
         self.wager_tick();
         if due(self.sparks.beat, BEAT)
@@ -1121,6 +1128,42 @@ impl App {
         }
     }
 
+    /// Annonce une partie gagnée, pour les badges. Sans réponse, elle se redit.
+    fn wins_tick(&mut self) {
+        if let Some((game, table)) = self.won_game()
+            && !self.sparks.wins.iter().any(|w| w.1 == table)
+        {
+            self.sparks.wins.push((game, table, false));
+        }
+        if !self.sparks.state.as_ref().is_some_and(|s| s.badges) {
+            return;
+        }
+        let mut new = vec![];
+        for (game, table, told) in &mut self.sparks.wins {
+            if !std::mem::replace(told, true) {
+                new.push((*game, table.clone()));
+            }
+        }
+        for (game, table) in new {
+            self.ask_sparks(Action::Won { game, table });
+        }
+    }
+
+    /// La partie que je viens de gagner.
+    fn won_game(&self) -> Option<(Game, String)> {
+        if self.trial.is_some() || !self.game_won() {
+            return None;
+        }
+        let table = self.play.table.as_deref()?;
+        let game = match table.setup.kind() {
+            Kind::Draw => Game::Draw,
+            Kind::Poker => Game::Poker,
+            Kind::Refuge => Game::Refuge,
+            Kind::Wolves => Game::Wolves,
+        };
+        Some((game, table.id.clone()))
+    }
+
     fn quest_done(&self, quest: Quest, day: u64) -> bool {
         if self
             .settings
@@ -1189,6 +1232,9 @@ impl App {
         if clicked || opening {
             self.sparks.busy = false;
         }
+        if matches!(&action, Action::Show(list) if self.sparks.showing.as_ref() == Some(list)) {
+            self.sparks.showing = None;
+        }
         let mut answer = match reply {
             Ok(answer) => answer,
             Err(code) if action == Action::Erase && code == "not_opened" => {
@@ -1215,6 +1261,12 @@ impl App {
                 } else if let (Action::Quest(quest), true) = (&action, again(&code)) {
                     self.sparks.state = None;
                     self.sparks.quests.retain(|(q, _)| q != quest);
+                } else if let (Action::Won { table, .. }, true) = (&action, again(&code)) {
+                    self.sparks.state = None;
+                    let lost = self.sparks.wins.iter_mut().filter(|w| w.1 == *table);
+                    lost.for_each(|w| w.2 = false);
+                } else if matches!(action, Action::Show(_)) {
+                    self.toast_to(refusal(&code), true, Go::Sparks);
                 } else if let Action::Worn(items) = &action {
                     // À redire quand le registre répondra.
                     self.sparks.returns.told(items, false);
@@ -1333,6 +1385,7 @@ impl App {
         let presents = self.new_presents(&answer.state.presents, &owned);
         self.new_medal(owned.since);
         self.new_alpha(owned.alpha);
+        self.new_badges(&owned.badges);
         self.sparks.owned = Some(owned);
         let moves = std::mem::take(&mut answer.state.moves);
         let before = self.sparks.state.as_ref().map(|s| s.balance);
@@ -1399,6 +1452,7 @@ impl App {
         self.settings.sparks_season_seen = (0, 0);
         self.settings.sparks_medal_seen = 0;
         self.settings.sparks_alpha_seen = false;
+        self.settings.sparks_badges_seen.clear();
         self.settings.sparks_shop_seen = 0;
         self.settings.sparks_deeds.clear();
         self.settings.save();
@@ -2521,6 +2575,8 @@ mod tests {
             items: vec![(1, 2), (1, 3), (3, 1)],
             since: None,
             alpha: false,
+            badges: vec![],
+            shown: vec![],
             wishes: vec![],
         };
         assert_eq!(unseen(&all, 0, now, &owned), [(3, 1), (1, 3)]);

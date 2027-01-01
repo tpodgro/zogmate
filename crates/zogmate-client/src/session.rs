@@ -75,6 +75,8 @@ pub enum Event {
         fingerprint: String,
         first_time: bool,
     },
+    /// Un nom de domaine, plus court que l'adresse tapée, mène aussi au serveur.
+    Shorter(String),
     Server(ServerMsg),
     /// Le micro ou la sortie manque : on reste connecté, et il est repris dès
     /// qu'il revient.
@@ -446,6 +448,14 @@ async fn run(
         first_time,
     });
     ctx.emit(Event::Server(welcome));
+    {
+        let (ctx, server) = (ctx.clone(), params.server.clone());
+        tokio::spawn(async move {
+            if let Some(name) = zogmate_server::alias::shorter(&server).await {
+                ctx.emit(Event::Shorter(name));
+            }
+        });
+    }
 
     controls.whisper.reset();
     let teller = ctx.clone();
