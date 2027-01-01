@@ -164,9 +164,12 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> SPARKS: your balance comes alive when you earn some: the number climbs and the coin spins.
-> CAMPFIRE: the 3D fire fills its whole pit, with embers and livelier flames.
-> COSMETICS: white wings are white on both sides, and paired accessories match left and right.
+> WEBCAM: drag it anywhere on your screen share, blur or change the background, frame it, add a filter.
+> SHARING: choose resolution and frames per second separately, and the sound no longer cuts out.
+> JOIN BY NAME: a server can have a short alias or its own domain name.
+> NOTIFICATIONS: a cross on each line, and a history page.
+> MEMORY: given back as soon as a share stops.
+> SPARKS: undo a purchase right next to the item.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -235,9 +238,12 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> SPARKS : ton solde s'anime quand tu en gagnes, le nombre grimpe et la pièce tourne.
-> FEU DE CAMP : le feu 3D remplit tout son foyer, avec des braises et des flammes plus vivantes.
-> COSMÉTIQUES : les ailes blanches sont blanches des deux côtés, et les accessoires par paire sont assortis.
+> WEBCAM : glisse-la où tu veux sur ton partage, floute ou change l'arrière-plan, cadre-la, ajoute un filtre.
+> PARTAGE : la résolution et les images par seconde se choisissent séparément, et le son ne se coupe plus.
+> REJOINDRE PAR NOM : un serveur peut avoir un alias court ou son nom de domaine.
+> NOTIFICATIONS : une croix sur chaque ligne, et une page d'historique.
+> MÉMOIRE : rendue dès qu'un partage s'arrête.
+> SPARKS : annule un achat juste à côté de l'objet.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**
