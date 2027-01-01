@@ -3,6 +3,7 @@
 pub mod alias;
 pub mod api;
 pub mod backup;
+pub mod badge;
 mod bots;
 pub mod census;
 pub mod chimes;

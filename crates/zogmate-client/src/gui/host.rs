@@ -18,6 +18,8 @@ pub struct HostRun {
     pub reach: Mutex<Option<Reach>>,
     /// Nom à partager à la place de l'adresse IP, et état de sa publication.
     pub name: Option<(String, Arc<Mutex<zogmate_server::names::Published>>)>,
+    /// Alias court demandé au registre.
+    pub badge: Option<zogmate_server::badge::Badge>,
 }
 
 #[derive(Clone)]
@@ -355,6 +357,7 @@ impl Hosting {
                     web_port: running.web_port,
                     reach: Mutex::new(None),
                     name: zogmate_server::host::announce(&cfg, &running),
+                    badge: zogmate_server::badge::start(&cfg, &running, &data_dir),
                 });
                 zogmate_server::census::start(&cfg, zogmate_server::census::Place::Pc);
                 set(&state, HostState::Running(run.clone()));

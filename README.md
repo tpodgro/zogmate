@@ -573,6 +573,33 @@ Ce que cela protège, et ce que cela ne protège pas :
 Sur un serveur en ligne de commande, le nom s'affiche au démarrage ; `announce
 = false` dans la configuration désactive l'annonce.
 
+### Alias court
+
+Ton serveur peut avoir un nom court, sans code : tes amis tapent `zogma` et entrent.
+Choisis-le dans **Mon serveur**, « Alias », ou dans `zogmate-server.toml` :
+
+```toml
+alias = "zogma"
+```
+
+- **Réservé aussitôt, ouvert après une semaine** : le serveur doit être resté en ligne
+  au moins 151 heures sur les 168 dernières, et avoir vu passer au moins trois personnes
+  différentes en une semaine, toi compris. Une réservation qui n'aboutit pas en deux
+  semaines peut être prise par un autre serveur.
+- **Un serveur actif le garde**, sur un VPS comme sur un PC. Sans trois personnes
+  différentes par semaine, ses administrateurs sont prévenus dans l'application au bout
+  de 7 jours, l'alias est suspendu à 14 jours, puis libéré à 30 jours. Suspendu, il
+  revient dès que le serveur est de nouveau actif. Un serveur éteint ne peut prévenir
+  personne, mais les mêmes délais courent.
+- **Un alias par serveur**, de 3 à 24 lettres sans accent, chiffres ou tirets. Certains
+  noms sont refusés.
+- **Si l'alias passe à un autre serveur**, l'application prévient ceux qui étaient déjà
+  entrés avec lui, et ne les fait pas entrer sans leur accord. La version web ne le
+  vérifie pas.
+
+C'est le registre de Zogmate qui attribue les alias. S'il est en panne, le nom complet
+`TonServeur#K7QF2M9XTB` marche toujours.
+
 ### Alias : un nom de domaine, sans port
 
 Si tu as un nom de domaine, tes amis peuvent entrer avec lui seul : `exemple.fr` au

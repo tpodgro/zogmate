@@ -6269,6 +6269,7 @@ dependencies = [
  "ureq",
  "winresource",
  "zogmate-proto",
+ "zogmate-registre",
 ]
 
 [[package]]

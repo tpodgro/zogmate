@@ -389,7 +389,12 @@ fn change(order: &Admin) -> Option<String> {
             None => format!("#{} : choisit de nouveau sa limite d'envoi", who(id)),
         },
         Admin::Judge { n, status } => format!("Feedback n° {n} {}", status_name(*status)),
+        Admin::BlockAlias { name, on } => match on {
+            true => format!("Alias {name} retiré et bloqué"),
+            false => format!("Alias {name} de nouveau autorisé"),
+        },
         Admin::List
+        | Admin::Aliases
         | Admin::Overview
         | Admin::Prices
         | Admin::Creators

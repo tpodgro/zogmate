@@ -119,6 +119,7 @@ pub const MAX_CHAT: usize = 8000;
 /// Longueur d'une recherche dans les messages, en caractères.
 pub const MAX_SEARCH: usize = 100;
 
+pub mod alias;
 pub mod bots;
 pub mod card;
 pub mod format;

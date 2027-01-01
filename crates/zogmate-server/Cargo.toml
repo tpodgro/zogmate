@@ -16,6 +16,8 @@ path = "src/main.rs"
 
 [dependencies]
 zogmate-proto.workspace = true
+# Signe les demandes d'alias.
+zogmate-registre = { path = "../zogmate-registre" }
 anyhow.workspace = true
 bytes.workspace = true
 clap.workspace = true

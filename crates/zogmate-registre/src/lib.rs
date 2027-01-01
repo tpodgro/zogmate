@@ -13,12 +13,14 @@
 //! * `signed` : demandes signées par l'application, reçus signés par le registre.
 //! * `follow` : prévient l'application dès que son compte change.
 //! * `census` : combien de serveurs sont allumés, en mémoire seulement.
+//! * `aliases` : les noms courts des serveurs, et quand ils se libèrent.
 //! * `http` : le service, à placer derrière un serveur web qui fournit le HTTPS.
 //!
 //! Limite connue : l'application est libre, une version modifiée peut donc
 //! prétendre qu'on parle. Le registre mesure le temps avec sa propre horloge et
 //! plafonne les gains : tricher ne rapporte pas plus qu'un usage normal.
 
+pub mod aliases;
 pub mod cash;
 pub mod census;
 pub mod clicks;

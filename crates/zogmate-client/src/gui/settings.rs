@@ -38,7 +38,7 @@ fn is_zero(n: &u32) -> bool {
 /// change quand le serveur est renommé.
 pub fn same_server(a: &str, b: &str) -> bool {
     use zogmate_server::names::parse_code;
-    a == b || parse_code(a).is_some_and(|code| parse_code(b) == Some(code))
+    a.eq_ignore_ascii_case(b) || parse_code(a).is_some_and(|code| parse_code(b) == Some(code))
 }
 
 /// Un dossier de serveurs dans la barre de gauche.

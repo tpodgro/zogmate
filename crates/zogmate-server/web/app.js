@@ -7631,8 +7631,13 @@ $('password-show').onclick = () => { askServerPassword(); $('password').focus();
 function findAddress(pasted) {
   const link = pasted.match(/https?:\/\/\S+[?&]s=([^&\s]+)/);
   if (link) { try { return decodeURIComponent(link[1]); } catch { /* lien abîmé : on cherche ailleurs */ } }
+  // Un alias court est donné en lien.
+  const alias = pasted.match(/zogmate:\/\/([a-z0-9-]{3,24})\/?(?=[\s«»"'“”()<>,;.!]|$)/i);
+  if (alias) return alias[1];
   const words = pasted.split(/\s+/).map((w) => w.replace(/^[«»"'“”()<>,;.!]+|[«»"'“”()<>,;.!]+$/g, '').replace(/^zogmate:\/\//, '').replace(/\/$/, ''));
-  return words.find((w) => /^[^#]+#[a-z0-9]{10}$/i.test(w)) || words.find((w) => /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(w)) || pasted.trim();
+  return words.find((w) => /^[^#]+#[a-z0-9]{10}$/i.test(w)) || words.find((w) => /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(w))
+    // Un nom de domaine, le dernier : le nom du serveur, cité avant, peut en avoir l'air.
+    || words.findLast((w) => /^([a-z0-9-]+\.)+[a-z][a-z0-9-]*(:\d+)?$/i.test(w)) || pasted.trim();
 }
 // Au collage, avant que le champ ne perde les retours à la ligne.
 $('server').addEventListener('paste', (e) => {

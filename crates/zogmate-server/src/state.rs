@@ -1031,6 +1031,13 @@ impl Server {
         }
     }
 
+    /// Identités des personnes connectées, sans les bots.
+    pub fn people(&self) -> Vec<String> {
+        let st = self.lock();
+        let people = st.clients.values().filter(|c| !c.bot);
+        people.map(|c| c.info.identity.clone()).collect()
+    }
+
     /// Personnes connectées et nom de leur canal (pour l'écran d'hébergement).
     pub fn snapshot(&self) -> Vec<(ClientInfo, String)> {
         let st = self.lock();
