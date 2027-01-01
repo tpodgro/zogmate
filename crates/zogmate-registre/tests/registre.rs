@@ -3038,6 +3038,8 @@ fn everyone_chooses_the_badges_they_show() {
     // Mon compte effacé, le journal n'en garde rien.
     l.act("ana", Action::Show(vec![54]), MONDAY).unwrap();
     l.act("ana", Action::Erase, MONDAY).unwrap();
+    // Windows ne laisse pas lire un journal ouvert.
+    drop(l);
     assert!(
         !std::fs::read_to_string(dir.journal())
             .unwrap()
