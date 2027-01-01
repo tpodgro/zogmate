@@ -106,6 +106,7 @@ fn main() -> Result<()> {
                 registre,
                 registre_key,
                 services,
+                offers: zogmate_admin::offers::socket(),
             })?);
             tokio::runtime::Runtime::new()?.block_on(async {
                 let listener = tokio::net::TcpListener::bind(adresse).await?;

@@ -124,7 +124,7 @@ jobs:
         run: |
           V="${TAG#v}"
           mkdir -p "zogmate-admin-$V"
-          cp target/x86_64-unknown-linux-musl/release/zogmate-admin deploy/install-admin.sh LICENSE "zogmate-admin-$V/"
+          cp target/x86_64-unknown-linux-musl/release/zogmate-admin deploy/install-admin.sh deploy/offrir.sh LICENSE "zogmate-admin-$V/"
           tar czf dist/zogmate-admin-linux-x86_64.tar.gz "zogmate-admin-$V"
       - uses: actions/upload-artifact@v4
         with:

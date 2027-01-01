@@ -931,7 +931,8 @@ sudo ./deploy/offrir.sh liste
 Chaque groupe a son serveur, avec son port, ses plafonds et un compte système à lui : il
 ne voit ni les autres, ni le reste de la machine. La commande affiche le nom et la clé à
 lui envoyer. `couper`, `relancer`, `exporter` et `supprimer` font le reste ; un serveur
-supprimé reste récupérable 30 jours.
+supprimé reste récupérable 30 jours. Le panel `zogmate-admin` fait la même chose depuis sa
+page « Serveurs offerts », quand il est installé sur la même machine que le serveur.
 
 Le serveur garde 2 000 messages par canal (`history_size`). Un message supprimé
 l'est pour de bon, avec son fichier.

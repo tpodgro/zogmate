@@ -64,6 +64,7 @@ fn site(registre_key: &str) -> Site {
         registre,
         registre_key: registre_key.into(),
         services: vec![("Registre".into(), registre.port())],
+        offers: dir.join("offrir.sock"),
     });
     let panel = Arc::new(panel.unwrap());
     let (at, listener) = listen();
@@ -133,6 +134,7 @@ fn nothing_works_from_outside() {
         "securite",
         "historique",
         "services",
+        "offerts",
         "confirmer",
         "courrier",
         "courrier/lire",
@@ -262,6 +264,59 @@ fn a_panel_without_a_mailbox_says_so() {
     let empty = r#"{"folder":"inbox","uid":1,"text":" "}"#;
     let (status, answer) = s.send("POST /api/courrier/repondre", &signed, empty);
     assert!(status == 400 && answer.contains("bad_reply"), "{answer}");
+}
+
+/// Un faux `zogmate-offrir` : il note ce qu'il reçoit et refuse « pris ».
+#[cfg(unix)]
+#[test]
+fn offered_servers_go_through_their_tool() {
+    use std::io::BufRead;
+    let s = site("bonne");
+    let signed = s.enter();
+    let ask = |headers: &str, body: &str| s.send("POST /api/offerts", headers, body);
+    let (status, answer) = ask(&signed, r#""list""#);
+    assert!(status == 502 && answer.contains("no_offers"), "{answer}");
+
+    let socket = std::os::unix::net::UnixListener::bind(s.dir.join("offrir.sock")).unwrap();
+    let tool = std::thread::spawn(move || {
+        let mut got = vec![];
+        for _ in 0..3 {
+            let (mut stream, _) = socket.accept().unwrap();
+            let lines = std::io::BufReader::new(&stream).lines();
+            let lines: Vec<String> = lines
+                .map(Result::unwrap)
+                .take_while(|l| !l.is_empty())
+                .collect();
+            let answer = match lines[0].as_str() {
+                "etat" => "potes\tLes potes\t10110\tactive\t8\t12\t3\t1024\t40\nFIN 0\n",
+                _ if lines[1] == "pris" => "« pris » existe déjà.\nFIN 1\n",
+                _ => "    Clé administrateur : abcdef\nFIN 0\n",
+            };
+            stream.write_all(answer.as_bytes()).unwrap();
+            got.push(lines);
+        }
+        got
+    });
+    let (_, list) = ask(&signed, r#""list""#);
+    assert!(list.contains(r#""name":"Les potes""#), "{list}");
+    let create = |id: &str| {
+        format!(
+            r#"{{"create":{{"id":"{id}","name":"Les potes","places":8,"file_mb":25,"disk_mb":1024,"rate_mbps":50}}}}"#
+        )
+    };
+    let (_, made) = ask(&signed, &create("potes"));
+    assert!(made.contains("abcdef"), "{made}");
+    let (status, taken) = ask(&signed, &create("pris"));
+    assert!(status == 422 && taken.contains("existe déjà"), "{taken}");
+    let got = tool.join().unwrap();
+    assert_eq!(got[1][..3], ["creer", "potes", "Les potes"]);
+    // Un nom sur deux lignes ne part même pas vers l'outil.
+    assert_eq!(ask(&signed, r#"{"stop":"potes\nautre"}"#).0, 422);
+    assert_eq!(ask(&signed, r#"{"export":"potes"}"#).0, 400);
+
+    let (_, seen) = s.send("POST /api/historique", &signed, "");
+    assert!(seen.contains("Serveur offert potes créé") && seen.contains(r#""kind":"servers""#));
+    assert!(!seen.contains("abcdef") && !seen.contains("pris"), "{seen}");
 }
 
 #[test]

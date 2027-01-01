@@ -10,6 +10,8 @@
 # fournit le HTTPS.
 #
 # Le script est relançable : il met à jour le programme sans changer l'accès.
+# Il installe aussi zogmate-offrir, par lequel le panel prête des serveurs vocaux
+# (offrir.sh), si le serveur vocal est sur cette machine.
 # --nouvel-acces remplace la clé et le téléphone, si l'un des deux est perdu.
 # --courrier relie la boîte mail, ou change son mot de passe. Une mise à jour la
 # garde. Autre boîte que contact@zogmate.com chez Infomaniak : variables
@@ -133,6 +135,11 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 UNIT
+
+# Un outil à part, avec ses propres droits : le panel garde les siens, réduits.
+if [ -f "$HERE/offrir.sh" ] && [ -x /usr/local/bin/zogmate-server ]; then
+    sh "$HERE/offrir.sh" panel || echo "Serveurs offerts : indisponibles dans le panel." >&2
+fi
 
 systemctl daemon-reload
 systemctl enable zogmate-admin >/dev/null 2>&1
