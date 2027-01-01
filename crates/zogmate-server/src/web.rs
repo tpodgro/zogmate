@@ -94,8 +94,6 @@ const WARDROBE_JS: &str = concat!(
     include_str!("../../../assets/accessoires.json"),
     ";\nconst BADGES = ",
     include_str!("../../../assets/badges.json"),
-    ";\nconst ALPHA = ",
-    include_str!("../../../assets/badge-alpha.json"),
     ";\nconst SPARKS_KEY = `",
     include_str!("../../../assets/sparks-cle-publique.txt"),
     "`.trim();"
@@ -136,6 +134,8 @@ const CHECK_JS: &str = include_str!("../web/check.js");
 const TOUR_JS: &str = include_str!("../web/tour.js");
 /// À poser sur un autre site : affiche les canaux et les connectés.
 const WIDGET_JS: &str = include_str!("../web/widget.js");
+/// Les badges du profil, les mêmes que dans l'application.
+const BADGES: &[u8] = include_bytes!("../../../assets/badges.webp");
 const ICON_PNG: &[u8] = include_bytes!("../web/icon.png");
 /// Rubik, d'un seul fichier pour toutes les graisses ; les lettres rares à part.
 const FONT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable.woff2");
@@ -197,6 +197,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "style.css" => ("text/css; charset=utf-8", FRESH, STYLE_CSS.as_bytes()),
         "passage.js" => (JS, FRESH, PASSAGE_JS.as_bytes()),
         "icon.png" | "favicon.ico" => ("image/png", DAY, ICON_PNG),
+        "badges.webp" => ("image/webp", DAY, BADGES),
         "rubik.woff2" => ("font/woff2", MONTH, FONT),
         "atelier.woff2" => ("font/woff2", MONTH, FONT_DRAW),
         "salle.woff2" => ("font/woff2", MONTH, FONT_POKER),

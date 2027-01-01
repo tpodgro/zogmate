@@ -410,6 +410,9 @@ pub fn price(level: u8) -> Option<u32> {
         .copied()
 }
 
+/// Le niveau le plus haut.
+const MYTHIC: u8 = 5;
+
 /// Remise d'un pack, en centièmes.
 pub const PACK_DISCOUNT: u32 = 30;
 
@@ -512,6 +515,11 @@ impl Catalogue {
 
     pub fn price(&self, item: Item) -> Option<u32> {
         self.0.get(&item).and_then(|l| price(*l))
+    }
+
+    /// Du niveau le plus cher.
+    pub fn mythic(&self, item: Item) -> bool {
+        self.0.get(&item) == Some(&MYTHIC)
     }
 
     pub fn prices(&self) -> Vec<(Item, u32)> {

@@ -382,10 +382,12 @@ complémentaires* puis *Exécuter quand même*.
   connectent et sur quel serveur tu les as vus pour la dernière fois. Avec son **code ami**, du type
   `TOMAZKI#EUW99K7QF2`, tu ajoutes quelqu'un que tu n'as jamais croisé sur un
   serveur, puis tu l'appelles.
-- **Ancienneté** : le profil dit depuis quand tu es là (« Membre depuis 2 ans ») et
-  montre ton badge, d'une semaine à vingt ans. La date vient de ton compte Sparks,
-  signée par le registre. Les comptes ouverts avant le 31 décembre 2026 à 13 h 54,
-  heure de Paris, ont en plus le badge **Flamme Alpha**.
+- **Badges** : 54 badges à gagner, pour ton ancienneté, tes premiers pas, le vocal, les
+  quêtes, les jeux, tes feedbacks retenus, tes partages, tes parrainages et ta garde-robe.
+  Ta carte montre ceux que tu as gagnés, six au plus : au-delà, tu choisis lesquels dans ton
+  profil. Le survol d'un badge, ou un appui au téléphone, dit à quoi il correspond. Ils
+  viennent de ton compte Sparks, signés par le registre. Les comptes ouverts avant le
+  31 décembre 2026 à 13 h 54, heure de Paris, ont le badge **Flamme Alpha**.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui tremble).
   Le petit mot peut être **lu à voix haute** chez lui, avec la voix que tu choisis.
   Sa flamme réagit avec l'**animation** que tu choisis (sursaut, salto, crêpe, fusée,

@@ -5702,6 +5702,8 @@ fn receipts_are_relayed() {
         items: vec![(2, 3)],
         since: Some(20_811),
         alpha: true,
+        badges: vec![],
+        shown: vec![],
         wishes: vec![],
     };
     let checked = |c: &Client| {

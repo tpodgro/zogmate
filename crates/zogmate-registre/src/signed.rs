@@ -7,6 +7,7 @@
 
 use crate::cash::Nets;
 use crate::creators::Origin;
+use crate::medals::Game;
 use crate::rules::{First, Item, Quest, Topic};
 use crate::{hex, unhex};
 use anyhow::{Context, Result, anyhow, ensure};
@@ -55,6 +56,14 @@ pub enum Action {
     First(First),
     /// Un défi du jour est réussi.
     Quest(Quest),
+    /// J'ai gagné une partie de ce jeu, désignée par son numéro. Seuls les badges en
+    /// tiennent compte.
+    Won {
+        game: Game,
+        table: String,
+    },
+    /// Les badges que je montre sur ma carte. Vide : l'application choisit.
+    Show(Vec<u8>),
     /// Code de parrainage reçu d'un ami.
     Sponsor(String),
     /// Code reçu en arrivant : celui d'un ami, ou celui d'un créateur.
@@ -324,6 +333,12 @@ pub struct Unlocked {
     /// premiers.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub alpha: bool,
+    /// Numéros de mes badges, sans ceux que l'ancienneté donne (voir `medals`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub badges: Vec<u8>,
+    /// Ceux que j'ai choisi de montrer sur ma carte. Vide : je n'ai rien choisi.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<u8>,
     /// Ma liste d'envies : on la voit pour savoir quoi m'offrir.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wishes: Vec<Item>,

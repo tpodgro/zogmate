@@ -50,7 +50,7 @@ const fn inside(
 pub const SPOTS: &[Spot] = &[
     at(PROFILE, "Ma flamme", "couleur pseudo avatar apparence tenue objet objets chapeau lunettes barbe yeux tatouage maquillage tenues favoris possédés color outfit outfits item items hat glasses beard tattoo makeup favorites owned"),
     at(PROFILE, "À propos de moi", "texte présentation bio description"),
-    at(PROFILE, "Ancienneté", "badges membre depuis date création compte seniority member since"),
+    at(PROFILE, "Badges", "ancienneté récompenses succès membre depuis date création compte seniority badges achievements member since"),
     at(PROFILE, "Ma chaîne Twitch", "stream direct live"),
     at(DEVELOPER, "Mode Développeur", "bot bots api application identifiant développer developer"),
     at(SPARKS, "Historique de tes Sparks", "transactions mouvements reçus envoyés dépensés achats history received sent spent"),

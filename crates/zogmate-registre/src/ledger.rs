@@ -11,6 +11,7 @@
 use crate::cash::{Nets, Tables};
 use crate::creators::{self, Creator, Door, Invited, Origin, Row, Tracked};
 use crate::feedback::{self, Board, Feedbacks, Mine, Sheet as FeedbackSheet};
+use crate::medals::{self, Game, Tally};
 use crate::moves::{self, Move, What};
 use crate::pots::{self, Pots, Stake};
 use crate::rules::{
@@ -299,6 +300,16 @@ pub(crate) enum Event {
         weekly: Option<Weekly>,
         stars: u32,
     },
+    /// Partie gagnée, et badges choisis pour la carte (voir `medals`).
+    Won {
+        id: String,
+        game: Game,
+        table: String,
+    },
+    Shown {
+        id: String,
+        badges: Vec<u8>,
+    },
     /// Récompense d'un palier de la saison : un objet, ou des Sparks.
     Rewarded {
         id: String,
@@ -337,6 +348,8 @@ impl Event {
             | Event::FeedbackSent { id, .. }
             | Event::FeedbackJudged { id, .. }
             | Event::Starred { id, .. }
+            | Event::Won { id, .. }
+            | Event::Shown { id, .. }
             | Event::Rewarded { id, .. } => [id, ""],
             Event::CreatorMade { by, .. } => [by, ""],
             Event::CodeMade { .. }
@@ -495,6 +508,8 @@ impl Event {
             | Event::Conceded { ref id, .. }
             | Event::FeedbackJudged { ref id, .. }
             | Event::Starred { ref id, .. }
+            | Event::Won { ref id, .. }
+            | Event::Shown { ref id, .. }
             | Event::Rewarded { ref id, .. }
             | Event::TierCleared { ref id } => (id != gone).then_some(self),
             Event::CodeUsed { .. }
@@ -596,6 +611,9 @@ struct Account {
     /// Derniers mouvements du solde, dans le même ordre.
     moves: Vec<Move>,
     pass: Pass,
+    /// Ce que comptent les badges, et ceux que j'ai choisi de montrer.
+    tally: Tally,
+    shown: Vec<u8>,
     /// Achats récents, du plus ancien au plus récent, et combien j'en ai rendu dans
     /// le dernier mois où je l'ai fait.
     purchases: Vec<Purchase>,
@@ -1143,6 +1161,9 @@ pub struct State {
     /// Ce registre accepte une capture avec un feedback.
     #[serde(default)]
     pub pictures: bool,
+    /// Ce registre compte mes victoires et retient les badges que je montre.
+    #[serde(default)]
+    pub badges: bool,
     /// Rien avant la première saison, ou si ce registre ne les connaît pas.
     #[serde(default)]
     pub season: Option<Season>,
@@ -1346,6 +1367,14 @@ impl Ledger {
                         if *gain == Gain::Voice {
                             account.voice_total = account.voice_total.saturating_add(1);
                         }
+                        let tally = &mut account.tally;
+                        match gain {
+                            Gain::Share => tally.shares += 1,
+                            Gain::Game => tally.games += 1,
+                            Gain::Crowd => tally.crowd = true,
+                            Gain::Quest(_) => tally.quests += 1,
+                            _ => {}
+                        }
                         account.days.retain(|d, _| d + 7 > day);
                         let today = account.days.entry(day).or_default();
                         match gain {
@@ -1522,6 +1551,7 @@ impl Ledger {
                         items: items.clone(),
                     };
                     account.shift(at, -i64::from(*price), what);
+                    account.tally.given += items.len() as u32;
                 }
                 if let Some(account) = self.accounts.get_mut(to) {
                     for item in items {
@@ -1666,10 +1696,14 @@ impl Ledger {
                 weekly,
                 stars,
             } => {
-                let pass = self.accounts.entry(id.clone()).or_default().pass(*season);
+                let account = self.accounts.entry(id.clone()).or_default();
+                let pass = account.pass(*season);
                 pass.stars += stars;
                 if let Some(quest) = weekly {
-                    pass.weekly.insert((rules::week_of(day), *quest));
+                    let week = rules::week_of(day);
+                    pass.weekly.insert((week, *quest));
+                    let done = pass.weekly.iter().filter(|(w, _)| *w == week).count();
+                    account.tally.week |= done >= rules::WEEKLIES;
                 }
             }
             Event::Rewarded {
@@ -1681,9 +1715,18 @@ impl Ledger {
             } => {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.pass(*season).tiers.insert(*tier, (*item, *amount));
+                account.tally.season |= usize::from(*tier) == rules::TIERS;
                 account.items.extend(item);
                 account.shift(at, i64::from(*amount), What::Season);
                 self.totals.entry(day).or_default().earned += u64::from(*amount);
+            }
+            Event::Won { id, game, table } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                let wins = account.tally.wins.entry(*game).or_default();
+                wins.insert(table.clone());
+            }
+            Event::Shown { id, badges } => {
+                self.accounts.entry(id.clone()).or_default().shown = badges.clone();
             }
         }
     }
@@ -1718,8 +1761,30 @@ impl Ledger {
             items: account.map_or(vec![], |a| a.items.iter().copied().collect()),
             since: account.map(|a| a.opened / DAY),
             alpha: account.is_some_and(|a| a.opened <= rules::ALPHA_UNTIL),
+            badges: account.map_or(vec![], |a| self.badges(id, a)),
+            shown: account.map_or(vec![], |a| a.shown.clone()),
             wishes: account.map_or(vec![], Account::wishes),
         }
+    }
+
+    /// Les badges gagnés, sans ceux que l'ancienneté donne.
+    fn badges(&self, id: &str, account: &Account) -> Vec<u8> {
+        let all = account.tier == Some(Tier::Admin);
+        let kept = || self.board.kept(id);
+        let about = |topic| kept().filter(|s| s.topic == topic).count();
+        medals::earned(&medals::Facts {
+            tally: &account.tally,
+            firsts: &account.firsts,
+            voice_days: account.voice_total,
+            sponsored: account.sponsored.values().sum(),
+            ideas: about(Topic::Idea),
+            bugs: about(Topic::Bug),
+            kept: kept().count(),
+            done: kept().filter(|s| s.status == Status::Done).count(),
+            // Tout est débloqué : tout est à lui.
+            items: if all { usize::MAX } else { account.items.len() },
+            mythic: all || account.items.iter().any(|i| self.catalogue.mythic(*i)),
+        })
     }
 
     /// Exécute une demande déjà vérifiée. `now` est l'heure du registre.
@@ -1773,6 +1838,8 @@ impl Ledger {
             }
             Action::First(first) => self.first(id, first),
             Action::Quest(quest) => self.quest(id, quest, now),
+            Action::Won { game, table } => self.won(id, game, table)?,
+            Action::Show(badges) => self.show(id, badges)?,
             Action::Sponsor(code) => self.sponsor(id, &code, now)?,
             Action::Invite { code, from } => self.invite(id, &code, from, now)?,
             Action::Buy(item) => self.buy(id, item, now)?,
@@ -1904,6 +1971,7 @@ impl Ledger {
             stake: table.and_then(|t| self.pots.view(id, &t).or_else(|| self.tables.view(id, &t))),
             feedbacks: Some(self.board.mine(id)),
             pictures: true,
+            badges: true,
             season: self.season(id, now),
             shop: Some(self.shop(now)),
             returns: Some(Returns {
@@ -2150,6 +2218,29 @@ impl Ledger {
             gain: Gain::First(first),
             amount: first.amount(),
         }]
+    }
+
+    /// Une victoire de plus, tant qu'un badge en a besoin.
+    fn won(&self, id: &str, game: Game, table: String) -> Result<Vec<Event>, Refusal> {
+        if !pots::named(&table) {
+            return Err(Refusal::BadRequest);
+        }
+        if !self.accounts[id].tally.counts(game, &table) {
+            return Ok(vec![]);
+        }
+        let id = id.to_string();
+        Ok(vec![Event::Won { id, game, table }])
+    }
+
+    fn show(&self, id: &str, badges: Vec<u8>) -> Result<Vec<Event>, Refusal> {
+        if !medals::choosable(&badges) {
+            return Err(Refusal::BadRequest);
+        }
+        if self.accounts[id].shown == badges {
+            return Ok(vec![]);
+        }
+        let id = id.to_string();
+        Ok(vec![Event::Shown { id, badges }])
     }
 
     /// Un défi d'un autre jour ne rapporte rien : l'application n'a pas encore vu

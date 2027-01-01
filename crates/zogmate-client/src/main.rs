@@ -14,6 +14,8 @@ mod alive;
 mod aside;
 #[path = "gui/audience.rs"]
 mod audience;
+#[path = "gui/badges.rs"]
+mod badges;
 #[path = "gui/ban.rs"]
 mod ban;
 #[path = "gui/bell.rs"]

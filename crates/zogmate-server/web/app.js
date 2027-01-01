@@ -6181,8 +6181,9 @@ function monthsLater(day, months) {
   const d = new Date(day * DAY_MS), y = d.getUTCFullYear(), m = d.getUTCMonth() + months;
   return Math.min(Date.UTC(y, m, d.getUTCDate()), Date.UTC(y, m + 1, 0)) / DAY_MS;
 }
+const AGES = BADGES[0].badges, ALL_BADGES = BADGES.flatMap((f) => f.badges), ALPHA = 54;
 const badgeDay = (since, b) => (b.mois ? monthsLater(since, b.mois) : since + 7);
-const badgesEarned = (since, now) => BADGES.filter((b) => badgeDay(since, b) <= now).length;
+const agesEarned = (since, now) => (since == null ? 0 : AGES.filter((b) => badgeDay(since, b) <= now).length);
 const writtenDay = (day) => new Date(day * DAY_MS).toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 function memberSince(since, now) {
   const a = new Date(since * DAY_MS), b = new Date(now * DAY_MS), days = now - since;
@@ -6194,41 +6195,74 @@ function memberSince(since, now) {
   const years = Math.floor(months / 12);
   return years === 1 ? tr('Membre depuis 1 an') : tr`Membre depuis ${years} ans`;
 }
-const badgeWait = (n) => (!n ? tr('Une semaine') : n === 1 ? tr('1 mois') : n < 12 ? tr`${n} mois` : n === 12 ? tr('1 an') : tr`${n / 12} ans`);
-// Rien à la place du badge : il n'est pas encore débloqué.
-function medal(badge, size) {
-  const s = el('span', 'medal' + (badge ? '' : ' locked')), n = badge ? badge.carres : 2, dark = badge ? badge.sombre : 'var(--medal)', light = badge ? badge.clair : 'var(--panel)';
-  const side = 50 * Math.SQRT1_2;
-  const points = Array.from({ length: n }, (_, i) => `<rect x="${-side}" y="${-side}" width="${2 * side}" height="${2 * side}" transform="rotate(${90 * i / n})" fill="${dark}"/>`).join('');
-  s.innerHTML = `<svg viewBox="-50 -50 100 100" width="${size}" height="${size}" aria-hidden="true">${points}<circle r="34" fill="${light}"/><circle r="29" fill="${dark}"/><path transform="translate(-21.5 21.5) scale(.0448)" fill="${badge ? '#fff' : 'currentColor'}" d="${ICONS.fire}"/></svg>`;
+// Les badges : mêmes règles que `badges.rs` de l'application. Tous ceux de quelqu'un,
+// le plus parlant d'abord : le dernier de chaque famille, puis l'avant-dernier...
+const BADGE_ORDER = ['special', 'anciennete', 'contributeur', 'joueur', 'quetes', 'vocal', 'bande', 'garde-robe', 'scene', 'arrivee'], BADGES_SHOWN = 6;
+const today = () => Math.floor(Date.now() / DAY_MS);
+function badgesOf(identity) {
+  const proof = S.proofs.get(identity);
+  if (!proof) return [];
+  const aged = agesEarned(sinceOf(identity), today()), given = Array.isArray(proof.badges) ? proof.badges : [];
+  const has = (b) => (b.mois != null ? b.n <= aged : b.n === ALPHA ? proof.alpha === true : given.includes(b.n));
+  const rows = BADGE_ORDER.map((id) => BADGES.find((f) => f.id === id).badges.filter(has).map((b) => b.n).reverse());
+  const out = [];
+  for (let rank = 0; rows.some((r) => rank < r.length); rank++) for (const r of rows) if (rank < r.length) out.push(r[rank]);
+  return out;
+}
+// Ceux de sa carte : tous s'ils tiennent, sinon ceux que la personne a choisis.
+function badgesShown(identity) {
+  const all = badgesOf(identity), chosen = S.proofs.get(identity)?.shown;
+  if (all.length <= BADGES_SHOWN) return all;
+  const mine = Array.isArray(chosen) ? chosen.filter((n) => all.includes(n)) : [];
+  return (mine.length ? mine : all).slice(0, BADGES_SHOWN);
+}
+// Un badge de l'image `badges.webp`, trois blocs de dix-huit par ligne : gagnés, puis
+// grisés sur fond sombre et sur fond clair (`.locked`, dans la feuille de style).
+function medal(n, got) {
+  const s = el('span', 'medal' + (got ? '' : ' locked'));
+  s.style.setProperty('--x', (n - 1) % 18); s.style.setProperty('--y', Math.floor((n - 1) / 18));
   return s;
 }
-function seniorityLine(since) {
-  const now = Math.floor(Date.now() / DAY_MS), badge = BADGES[badgesEarned(since, now) - 1], on = writtenDay(since);
-  const line = el('div', 'seniority'), text = el('div', 'grow');
-  text.append(el('div', 'strong clip', memberSince(since, now)), el('div', 'muted small clip', badge ? `${tr(badge.nom)} · ${on}` : on));
-  line.append(medal(badge, 36), text);
-  return line;
-}
-// Le badge des tout premiers comptes : le registre dit qui l'a.
-const isAlpha = (identity) => S.proofs.get(identity)?.alpha === true;
-function alphaLine() {
-  const line = el('div', 'seniority'), text = el('div', 'grow');
-  text.append(el('div', 'strong clip', tr(ALPHA.nom)), el('div', 'muted small clip', tr('Là depuis le tout début')));
-  line.append(medal(ALPHA, 36), text);
-  return line;
-}
-// Mes badges, et le prochain.
-function seniorityBox(since, alpha) {
-  const box = el('div', 'seniority-box'), row = el('div', 'medals'), got = badgesEarned(since, Math.floor(Date.now() / DAY_MS)), next = BADGES[got];
-  BADGES.forEach((b, i) => {
-    const m = medal(i < got ? b : null, 32);
-    m.title = `${tr(b.nom)} · ${badgeWait(b.mois)}`; m.setAttribute('role', 'img'); m.setAttribute('aria-label', m.title);
+// Des badges côte à côte. Un survol, un appui ou le clavier dit à quoi chacun correspond.
+function medalRow(badges, got) {
+  const row = el('div', 'medals'), tip = el('div', 'medal-tip');
+  let held = null;
+  const hide = () => { held = null; tip.remove(); };
+  const say = (b, m) => {
+    tip.replaceChildren(el('div', 'strong', tr(b.nom)), el('div', 'muted small', tr(b.but)));
+    if (!got(b)) tip.append(el('div', 'muted small', tr('Pas encore débloqué')));
+    row.append(tip);
+    // Au-dessus du badge, sans dépasser la rangée.
+    const left = m.offsetLeft + m.offsetWidth / 2 - tip.offsetWidth / 2;
+    tip.style.left = `${Math.max(0, Math.min(left, row.clientWidth - tip.offsetWidth))}px`;
+    tip.style.top = `${m.offsetTop - tip.offsetHeight - 6}px`;
+  };
+  for (const b of badges) {
+    const m = el('button', 'medal-open'); m.type = 'button';
+    m.setAttribute('aria-label', `${tr(b.nom)}. ${tr(b.but)}${got(b) ? '' : `. ${tr('Pas encore débloqué')}`}`);
+    m.append(medal(b.n, got(b)));
+    m.onpointerenter = (e) => { if (e.pointerType === 'mouse') say(b, m); };
+    m.onpointerleave = (e) => { if (e.pointerType === 'mouse' && held !== m) hide(); };
+    m.onclick = () => { if (held === m) hide(); else { say(b, m); held = m; } };
+    m.onfocus = () => { if (m.matches(':focus-visible')) say(b, m); };
+    m.onblur = hide;
     row.append(m);
-  });
-  box.append(seniorityLine(since));
-  if (alpha) box.append(alphaLine());
-  box.append(row, el('div', 'muted small', next ? tr`Prochain badge : ${tr(next.nom)}, le ${writtenDay(badgeDay(since, next))}` : tr('Tu as tous les badges.')));
+  }
+  return row;
+}
+function seniorityLine(since) {
+  const got = agesEarned(since, today()), badge = AGES[got - 1], on = writtenDay(since);
+  const line = el('div', 'seniority'), text = el('div', 'grow');
+  text.append(el('div', 'strong clip', memberSince(since, today())), el('div', 'muted small clip', badge ? `${tr(badge.nom)} · ${on}` : on));
+  line.append(medal(badge ? badge.n : 1, !!badge), text);
+  return line;
+}
+// Tous les badges, par famille, et le prochain de l'ancienneté.
+function badgesBox(identity, since) {
+  const box = el('div', 'seniority-box'), mine = badgesOf(identity), got = (b) => mine.includes(b.n), next = AGES[agesEarned(since, today())];
+  box.append(seniorityLine(since), el('div', 'muted small', mine.length > BADGES_SHOWN ? tr("Les badges de ta carte se choisissent dans l'application.") : tr('Ta carte montre les badges que tu as gagnés, six au plus.')));
+  for (const family of BADGES) box.append(el('div', 'muted small', tr(family.nom)), medalRow(family.badges, got));
+  if (next) box.append(el('div', 'muted small', tr`Prochain badge : ${tr(next.nom)}, le ${writtenDay(badgeDay(since, next))}`));
   return box;
 }
 // Ce que sait faire un bot. Une ligne « !commande Pseudo : ce qu'elle fait »
@@ -6282,9 +6316,8 @@ function profileView(identity, fallback) {
   const bot = S.botIds.has(identity);
   if (bot) botAbout(body, about || '');
   else if (about) { const p = el('div', 'profile-about'); linkify(p, about); body.append(p); }
-  const since = bot ? null : sinceOf(identity);
-  if (since != null) body.append(seniorityLine(since));
-  if (!bot && isAlpha(identity)) body.append(alphaLine());
+  const badges = bot ? [] : badgesShown(identity).map((n) => ALL_BADGES.find((b) => b.n === n));
+  if (badges.length) body.append(medalRow(badges, () => true));
   const channel = twitchOf(identity);
   if (channel && u && onTwitch(u)) {
     const b = el('button', 'twitch-watch with-icon'); b.append(icon('live', 16), tr('Regarder son stream Twitch'));
