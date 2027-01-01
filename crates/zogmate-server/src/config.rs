@@ -1,3 +1,4 @@
+use crate::limits::HostLimits;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
@@ -62,6 +63,9 @@ pub struct Config {
     pub permissions: MemberPermissions,
     /// Ce que le serveur montre à d'autres programmes.
     pub api: ApiConfig,
+    /// Plafonds de l'hébergeur (voir [`HostLimits`]).
+    #[serde(skip_serializing_if = "HostLimits::is_none")]
+    pub limits: HostLimits,
     /// Canaux permanents. Le premier est le canal par défaut.
     pub channels: Vec<ChannelConfig>,
 }
@@ -160,6 +164,7 @@ impl Default for Config {
             data_dir: "zogmate-data".into(),
             permissions: MemberPermissions::default(),
             api: ApiConfig::default(),
+            limits: HostLimits::default(),
             channels: vec![
                 ChannelConfig::new("Accueil", None),
                 ChannelConfig::new("Discussion", None),
@@ -191,6 +196,8 @@ const HEADER: &str = "\
 #   backups = 7                     sauvegardes quotidiennes gardées, 0 = aucune
 #
 #   [api] public = true             montre canaux et connectés à tous, pour un site web
+#
+#   [limits]                        plafonds qu'aucun administrateur ne dépasse
 #
 # Un canal peut avoir : topic, parent (nom d'un canal déclaré avant),
 # password, max_clients, open_listen (écoute ouverte), text_only (canal textuel).

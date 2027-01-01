@@ -147,7 +147,7 @@ impl Gateways {
         Origin::relayed(remote, claimed, trusted)
     }
 
-    async fn trusts(&self, remote: IpAddr, local: Option<IpAddr>) -> bool {
+    pub(crate) async fn trusts(&self, remote: IpAddr, local: Option<IpAddr>) -> bool {
         // Même machine : la passerelle joint le serveur par son adresse
         // publique, qui est alors aussi l'adresse de départ.
         remote.is_loopback()
