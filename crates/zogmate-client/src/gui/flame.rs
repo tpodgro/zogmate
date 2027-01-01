@@ -2746,6 +2746,24 @@ pub fn embers(
     }
 }
 
+/// Les braises en couronne, au bord d'un bouton rond : elles s'allument du bas vers le
+/// haut, des deux côtés à la fois, avec la force de la voix.
+pub fn ember_ring(painter: &egui::Painter, center: Pos2, radius: f32, level: f32, off: Color32) {
+    const COUNT: usize = 18;
+    let away = radius * 0.82;
+    for i in 0..COUNT {
+        let turn = (i as f32 + 0.5) / COUNT as f32 * std::f32::consts::TAU;
+        // 0 tout en bas, 1 tout en haut.
+        let height = (1.0 - turn.cos()) / 2.0;
+        let k = cl((level - height) * 6.0 + 0.5);
+        let low = Color32::from_rgb(0xff, 0x50, 0x2b);
+        let high = Color32::from_rgb(0xff, 0xd0, 0x8a);
+        let color = mix(off, mix(low, high, height), k);
+        let at = center + vec2(turn.sin(), turn.cos()) * away;
+        painter.circle_filled(at, radius * (0.045 + 0.035 * k), color);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4252,6 +4252,15 @@ impl App {
             (icons::MIC, tr("Couper le micro"))
         };
         let mut tip = self.with_shortcut(tip, keys::Act::Mute);
+        let talking = self.controls.transmitting.load(Ordering::Relaxed);
+        if !muted {
+            tip += "\n";
+            tip += if talking {
+                tr("On t'entend")
+            } else {
+                tr("Ta voix ne part pas en ce moment")
+            };
+        }
         // L'alerte est passée : le micro le rappelle à qui le survole.
         for name in v.carriers.iter().filter_map(|id| v.clients.get(id)) {
             tip += "\n";
@@ -4264,6 +4273,11 @@ impl App {
         }
         let painted = motion::painted(ui);
         let mic = round_button(ui, icon, &tip, muted.then_some(p.red), size);
+        // Mes braises, autour du micro : la preuve que ma voix part.
+        if talking && !muted {
+            let level = lobby::level(&self.controls, v.me, true);
+            flame::ember_ring(ui.painter(), mic.rect.center(), size / 2.0, level, p.hover);
+        }
         let nudge = motion::shake(motion::since(ui.ctx(), call, motion::AMPLE), 4.0);
         painted.shift(ui, egui::vec2(nudge, 0.0));
         if mic.clicked() {
@@ -4329,8 +4343,10 @@ impl App {
                 }));
             }
             grab.dnd_set_drag_payload(DragUser(v.me));
-            let side = purse.as_ref().map_or(40.0, |s| s.width(ui).max(40.0));
-            let width = (ui.available_width() - side - 8.0).max(40.0);
+            // Mon solde, seul à droite, à mi-hauteur de ma flamme.
+            let gap = ui.spacing().item_spacing.x;
+            let side = purse.as_ref().map_or(0.0, |s| s.width(ui) + gap);
+            let width = (ui.available_width() - side).max(40.0);
             ui.allocate_ui(egui::vec2(width, 40.0), |ui| {
                 ui.vertical(|ui| {
                     ui.set_width(width);
@@ -4368,29 +4384,9 @@ impl App {
                     }
                 });
             });
-            let embers = |ui: &mut egui::Ui| {
-                // Mes braises : la preuve que ma voix part.
-                let size = egui::vec2(40.0, 18.0);
-                let (place, r) = ui.allocate_exact_size(size, egui::Sense::hover());
-                let t = ui.input(|i| i.time) as f32;
-                flame::embers(ui.painter(), place, (10, 4), t, level, p.raised);
-                r.on_hover_text(if me_talking {
-                    tr("On t'entend")
-                } else {
-                    tr("Ta voix ne part pas en ce moment")
-                });
-            };
-            let Some(purse) = &purse else {
-                embers(ui);
-                return;
-            };
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                if purse.ui(ui) {
-                    actions.push(Action::OpenSparks);
-                }
-                embers(ui);
-            });
+            if purse.is_some_and(|s| s.ui(ui)) {
+                actions.push(Action::OpenSparks);
+            }
         });
         ui.add_space(6.0);
         // Micro coupé, mais le stream l'entend : cela doit se voir sans chercher.
