@@ -36,6 +36,14 @@ pub(super) struct Knock {
     read: bool,
     /// Avec un mot de passe.
     given: bool,
+    at: Instant,
+}
+
+impl Knock {
+    /// Ce canal est celui que je quitte : le serveur m'en a peut-être déjà sorti.
+    pub(super) fn leaves(&self, channel: ChannelId) -> bool {
+        !self.read && self.channel != channel && self.at.elapsed() < super::history::PATIENCE
+    }
 }
 
 /// Outils affichés d'un message : son bouton, et la barre qu'il déplie.
@@ -826,6 +834,7 @@ impl App {
             channel,
             read,
             given: password.is_some(),
+            at: Instant::now(),
         });
         if let Some(p) = password {
             self.channel_passwords.insert(channel, p.clone());
@@ -2213,5 +2222,24 @@ mod tests {
         assert_eq!(out, ["regarde", "<7>", "et dis-moi"]);
         // Sans lien, le texte garde sa mise en forme.
         assert!(matches!(parts("  a\n b")[..], [Part::Text("  a\n b")]));
+    }
+
+    /// Revenu tout seul, l'accueil s'affiche avant mon canal : on n'y demande rien.
+    #[test]
+    fn nothing_is_asked_of_the_channel_i_leave() {
+        let knock = |read, at| Knock {
+            channel: 2,
+            read,
+            given: false,
+            at,
+        };
+        let now = Instant::now();
+        assert!(knock(false, now).leaves(1));
+        assert!(!knock(false, now).leaves(2));
+        // Lire un autre canal ne me fait pas quitter le mien.
+        assert!(!knock(true, now).leaves(1));
+        // Refusé, je suis resté : ses vieux messages reviennent.
+        std::thread::sleep(super::super::history::PATIENCE);
+        assert!(!knock(false, now).leaves(1));
     }
 }
