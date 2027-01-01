@@ -665,9 +665,21 @@ function folderTabs() {
 // --- Serveurs offerts
 
 const RUNNING = { active: ['En marche', 'bon'], inactive: ['Coupé', ''], activating: ['Redémarre', 'mal'], failed: ['En panne', 'mal'] };
+// Le panel est sur admin.zogmate.com : ses serveurs offerts sont sous zogmate.com.
+const DOMAIN = location.hostname.split('.').slice(1).join('.') || 'zogmate.com';
+const copier = (text) => button('Copier', 'petit', async () => { await navigator.clipboard.writeText(text); say('Copié.'); });
+// L'enregistrement DNS qui mène à un serveur, champ par champ.
+function showDns(o) {
+  const fields = [['Type', 'SRV'], ['Nom', `_zogmate._udp.${o.id}`], ['Priorité', '0'], ['Poids', '0'], ['Port', String(o.port)], ['Cible', `${DOMAIN}.`]];
+  return dialog((close) => el('div', { className: 'pile' }, el('h2', {}, `${o.id}.${DOMAIN}`),
+    el('p', {}, `Ajoute cet enregistrement dans la zone DNS de ${DOMAIN}. L'adresse marche ensuite en quelques minutes, sans port à taper.`),
+    el('ul', { className: 'lignes serre' }, fields.map(([name, value]) => el('li', {}, el('span', {}, `${name} : `, el('strong', {}, value)), value.length > 4 && copier(value)))),
+    el('p', { className: 'aide' }, `Chez Infomaniak, le protocole UDP a son propre champ. Le nom affiché à la fin doit être _zogmate._udp.${o.id}.${DOMAIN}. Si le serveur est supprimé, retire la ligne.`),
+    el('div', { className: 'fin' }, el('button', { className: 'principal', onclick: () => close() }, 'Fermer'))));
+}
 // Ce que l'outil répond : le nom et la clé du serveur, à transmettre au groupe.
-function showOffer(title, answer) {
-  const text = answer.split('groupe :\n').pop().split('\n').map((l) => l.trim().replace(/ +: /, ' : ')).join('\n');
+function showOffer(title, answer, id) {
+  const text = answer.split('groupe :\n').pop().split('\n').map((l) => l.trim().replace(/ +: /, ' : ')).join('\n') + `\nAdresse courte : ${id}.${DOMAIN}`;
   return dialog((close) => el('div', { className: 'pile' }, el('h2', {}, title), el('p', { className: 'code petit propos' }, text),
     text.includes('Clé') && el('p', {}, "La clé fait de la première personne qui s'en sert l'administrateur du serveur. Ne l'envoie qu'à elle."),
     el('div', { className: 'fin' }, el('button', { className: 'discret', onclick: () => close() }, 'Fermer'),
@@ -677,11 +689,12 @@ function offerRow(o) {
   const [state, look] = RUNNING[o.state] || [o.state, 'mal'];
   const act = async (order, done) => { await vouched('/api/offerts', order); say(done); await open(); };
   return el('li', {}, el('div', {}, el('strong', {}, o.name), el('div', { className: 'aide' },
-    `${o.id}, port ${o.port}, ${count(o.places, 'place', 'places')}. Disque : ${number(o.disk_mb)} sur ${number(o.disk_max_mb)} Mo. Mémoire : ${number(o.memory_mb)} Mo. Envoyé depuis son démarrage : ${number(o.sent_mb)} Mo.`)),
+    `${o.id}, port ${o.port}, ${count(o.places, 'place', 'places')}. Disque : ${number(o.disk_max_mb)} Mo au plus. Mémoire : ${number(o.memory_mb)} Mo. Envoyé depuis son démarrage : ${number(o.sent_mb)} Mo.`)),
   el('span', { className: `etat ${look}` }, state),
+  button('Adresse', 'petit', () => showDns(o)),
   button('Relancer', 'petit', async () => {
     const { text } = await vouched('/api/offerts', { restart: o.id });
-    await showOffer(`« ${o.name} » est relancé`, text);
+    await showOffer(`« ${o.name} » est relancé`, text, o.id);
     await open();
   }),
   o.state !== 'inactive' && button('Couper', 'petit', async () => {
@@ -703,12 +716,14 @@ async function pageOffers() {
   const make = form({ className: 'carte' }, async () => {
     const [n, f, d, r] = [places, file, disk, rate].map((i) => Number(i.value));
     const { text } = await vouched('/api/offerts', { create: { id: id.value, name: name.value, places: n, file_mb: f, disk_mb: d, rate_mbps: r } });
-    await showOffer(`« ${name.value} » est prêt`, text);
+    await showOffer(`« ${name.value} » est prêt`, text, id.value);
+    const made = (await post('/api/offerts', 'list')).find((o) => o.id === id.value);
+    if (made) await showDns(made);
     await open();
   }, el('h2', {}, 'Prêter un serveur'),
   el('div', { className: 'grille' }, el('label', {}, 'Nom du serveur', name), el('label', {}, 'Identifiant', id), el('label', {}, 'Places', places),
     el('label', {}, 'Fichier, en Mo', file), el('label', {}, 'Disque, en Mo', disk), el('label', {}, 'Débit, en Mbit/s', rate)),
-  el('p', { className: 'aide' }, "Son administrateur règle tout le reste, mais ne dépasse jamais ces plafonds. L'identifiant ne sert qu'ici et sur le VPS."),
+  el('p', { className: 'aide' }, "Son administrateur règle tout le reste, mais ne dépasse jamais ces plafonds. L'identifiant devient son adresse : les-potes donne les-potes." + DOMAIN + '.'),
   el('div', {}, el('button', { className: 'principal' }, 'Créer le serveur')));
   return [head('Serveurs offerts', 'Chaque groupe a son serveur sur ton VPS, isolé des autres et du reste de la machine.'), make,
     card('Serveurs en place', all.length ? el('ul', { className: 'lignes' }, all.map(offerRow)) : el('p', { className: 'aide' }, 'Aucun serveur offert pour le moment.'))];

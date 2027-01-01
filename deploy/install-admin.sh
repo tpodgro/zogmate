@@ -136,9 +136,9 @@ UMask=0077
 WantedBy=multi-user.target
 UNIT
 
-# Un outil à part, avec ses propres droits : le panel garde les siens, réduits.
+# Un outil à part, avec son propre compte : le panel garde ses droits réduits.
 if [ -f "$HERE/offrir.sh" ] && [ -x /usr/local/bin/zogmate-server ]; then
-    sh "$HERE/offrir.sh" panel || echo "Serveurs offerts : indisponibles dans le panel." >&2
+    sh "$HERE/offrir.sh" installer || echo "Serveurs offerts : indisponibles dans le panel." >&2
 fi
 
 systemctl daemon-reload

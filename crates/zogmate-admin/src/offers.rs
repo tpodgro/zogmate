@@ -1,8 +1,8 @@
 //! Les serveurs prêtés à d'autres groupes sur ce VPS.
 //!
 //! Le panel n'a aucun droit sur la machine. Il écrit son ordre dans un socket que
-//! lui seul ouvre ; derrière, systemd lance `zogmate-offrir`, qui ne connaît que ces
-//! ordres-là et vérifie tout de son côté (deploy/offrir.sh).
+//! lui seul ouvre ; derrière, systemd lance `zogmate-offrir` sous un compte à part,
+//! sans root, qui ne connaît que ces ordres-là et vérifie tout (deploy/offrir.sh).
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -40,7 +40,6 @@ pub struct Offer {
     pub state: String,
     pub places: u32,
     pub memory_mb: u64,
-    pub disk_mb: u64,
     pub disk_max_mb: u64,
     pub sent_mb: u64,
 }
@@ -116,7 +115,6 @@ fn offer(line: &str) -> Option<Offer> {
         state: f.next()?.into(),
         places: f.next()?.parse().ok()?,
         memory_mb: f.next()?.parse().ok()?,
-        disk_mb: f.next()?.parse().ok()?,
         disk_max_mb: f.next()?.parse().ok()?,
         sent_mb: f.next()?.parse().ok()?,
     })
@@ -175,7 +173,7 @@ pub async fn ask(_: PathBuf, order: &Order) -> Result<String, Trouble> {
     Err(Trouble::Missing)
 }
 
-/// Où `zogmate-offrir panel` ouvre son socket.
+/// Où `zogmate-offrir` ouvre son socket.
 pub fn socket() -> PathBuf {
     Path::new("/run/zogmate-offrir.sock").into()
 }
@@ -208,7 +206,7 @@ mod tests {
         assert!(matches!(outcome("FIN 0"), Ok(t) if t.is_empty()));
         assert!(matches!(outcome("non\nFIN 1\n"), Err(Trouble::Refused(t)) if t == "non"));
         assert!(matches!(outcome("« Nom » tourne"), Err(Trouble::Down(_))));
-        let seen = offers("deux\tDeux « 2 »\t10111\tactive\t8\t12\t3\t1024\t40\nautre chose");
+        let seen = offers("deux\tDeux « 2 »\t10111\tactive\t8\t12\t1024\t40\nautre chose");
         assert_eq!(seen.len(), 1);
         assert_eq!((seen[0].port, seen[0].sent_mb), (10111, 40));
     }

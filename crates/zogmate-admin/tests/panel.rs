@@ -288,7 +288,7 @@ fn offered_servers_go_through_their_tool() {
                 .take_while(|l| !l.is_empty())
                 .collect();
             let answer = match lines[0].as_str() {
-                "etat" => "potes\tLes potes\t10110\tactive\t8\t12\t3\t1024\t40\nFIN 0\n",
+                "etat" => "potes\tLes potes\t10110\tactive\t8\t12\t1024\t40\nFIN 0\n",
                 _ if lines[1] == "pris" => "« pris » existe déjà.\nFIN 1\n",
                 _ => "    Clé administrateur : abcdef\nFIN 0\n",
             };
