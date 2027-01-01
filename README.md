@@ -649,6 +649,8 @@ Si le formulaire est différent :
   laisse pas passer la voix.
 
 Ton site web sur `exemple.fr` n'est pas touché, et l'ancienne adresse marche toujours.
+« Inviter des amis » donne ce nom court (ou l'alias, s'il est ouvert), même à ceux qui
+sont entrés avec l'adresse complète.
 La version web comprend aussi l'alias. Les amis restés sur une version plus ancienne de
 l'application gardent l'adresse complète. Si l'alias mène un jour à un autre serveur,
 l'application le signale à ceux qui connaissaient le premier, et ne les fait pas entrer
