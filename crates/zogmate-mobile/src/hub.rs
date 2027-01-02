@@ -282,6 +282,7 @@ fn told(event: &Event) -> Option<Value> {
             "on": "disconnected", "reason": reason, "lost": lost,
             "changed": reason.contains(net::IDENTITY_CHANGED),
         }),
+        Event::Shorter(name) => json!({ "on": "shorter", "name": name }),
         _ => return None,
     })
 }

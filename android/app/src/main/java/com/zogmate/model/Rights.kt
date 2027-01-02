@@ -223,6 +223,7 @@ fun Server.noWhisper(p: Person): String = when {
     noWhispers == null || p.channel == myChannel -> ""
     isQuiet(p.channel) -> tr("{} est dans un canal « Ne pas déranger »", p.nickname)
     p.channel in noWhispers -> tr("{} est dans un canal sans chuchotements", p.nickname)
+    p.sharing && p.id in shareNoWhispers.orEmpty() -> tr("{} partage son écran et n'accepte pas les chuchotements", p.nickname)
     else -> ""
 }
 

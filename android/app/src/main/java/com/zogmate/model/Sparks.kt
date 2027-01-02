@@ -21,7 +21,10 @@ data class Proof(val identity: String = "", val body: String = "", val signature
 
 /** Le contenu d'un reçu vérifié. `since` : jour d'ouverture du compte, depuis 1970. */
 @Serializable
-data class Owned(val identity: String = "", val all: Boolean = false, val items: List<List<Int>> = emptyList(), val since: Long? = null) {
+data class Owned(val identity: String = "", val all: Boolean = false, val items: List<List<Int>> = emptyList(), val since: Long? = null,
+    /** Le badge des premiers, les numéros des autres sans ceux de l'ancienneté, et ceux choisis pour la carte. */
+    val alpha: Boolean = false, val badges: List<Int> = emptyList(), val shown: List<Int> = emptyList(),
+) {
     private val set by lazy { items.mapTo(HashSet()) { it[0] * 256 + it[1] } }
     fun has(family: Int, n: Int) = all || family * 256 + n in set
 }
@@ -58,7 +61,15 @@ data class Reward(val stars: Int, val item: List<Int>? = null, val amount: Int =
 data class Season(val n: Int, val ends: Long, val stars: Int, val weekly: List<JsonArray> = emptyList(), val rewards: List<Reward> = emptyList())
 
 @Serializable
-data class Stake(val table: String, val fate: String, val pot: Int, val mine: Int = 0)
+data class Stake(val table: String, val fate: String, val pot: Int, val mine: Int = 0, val won: Int = 0)
+
+/** Un achat qui peut encore se rendre, au prix payé, jusqu'à `until` (secondes). */
+@Serializable
+data class Returnable(val items: List<List<Int>>, val price: Int, val worn: Boolean = false, val until: Long)
+
+/** `left` : combien j'en ai encore ce mois-ci. Les achats, du plus ancien au plus récent. */
+@Serializable
+data class Returns(val left: Int, val purchases: List<Returnable> = emptyList())
 
 @Serializable
 data class Opinion(val n: Int, val at: Long, val excerpt: String, val status: String, val gains: List<List<Long>> = emptyList())
@@ -97,6 +108,10 @@ data class Wallet(
     val feedbacks: List<Opinion>? = null,
     /** Le registre accepte une capture avec un feedback. */
     val pictures: Boolean = false,
+    /** Le registre compte mes victoires et retient les badges que je montre. */
+    val badges: Boolean = false,
+    /** Mes achats à rendre. Rien : ce registre ne les reprend pas. */
+    val returns: Returns? = null,
     val season: Season? = null,
     /** Le registre connaît les codes créateur : « invite » marche. */
     val invites: Boolean = false,

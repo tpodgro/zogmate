@@ -29,7 +29,7 @@ import java.time.format.FormatStyle
 
 const val CHEER_EVERY = 2000L
 const val CHEER_SHOWN = 3000L
-const val THROW_EVERY = 3000L
+const val THROW_EVERY = 15_000L
 const val TOSS_LASTS = 2600L
 
 private fun now() = SystemClock.elapsedRealtime()
@@ -41,6 +41,10 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
     private var asked: Long? = null
     private var recessOld: Recess? = null
     private var ticked = 0L
+
+    /** Dits juste avant la table, pour elle. */
+    private var bet = Bet()
+    private var places = 0
     var cheered = -CHEER_EVERY
         private set
     var thrown = -THROW_EVERY
@@ -92,6 +96,9 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
         store.sendRaw("Cheer", JsonPrimitive(emoji))
     }
 
+    /** Combien de temps avant de pouvoir lancer encore. */
+    fun cooling() = (THROW_EVERY - (now() - thrown)).coerceAtLeast(0)
+
     fun throwAt(seat: Int, item: String) {
         if (now() - thrown < THROW_EVERY) return
         thrown = now()
@@ -142,6 +149,12 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
         when (kind) {
             "Games" -> play { it.copy(briefs = v.jsonArray.map { b -> json.decodeFromJsonElement(Brief.serializer(), b) }) }
             "Table" -> table(readTable(v), null)
+            "Winners" -> places = v.jsonPrimitive.int
+            "Wager" -> {
+                bet = json.decodeFromJsonElement(Bet.serializer(), v)
+                // Il parle de la table que j'ai sous les yeux, avant de la renvoyer.
+                play.table?.let { store.purse.winners(it.id, bet) }
+            }
             "Poker" -> table(readTable(v.jsonArray[0]), json.decodeFromJsonElement(Felt.serializer(), v.jsonArray[1]))
             "Inked" -> {
                 if (v.jsonObject["fresh"]?.jsonPrimitive?.booleanOrNull == true) sheet.clear()
@@ -160,6 +173,7 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
             "Thrown" -> {
                 val seats = play.table?.seats ?: return true
                 val from = seats.getOrNull(v.jsonObject["from"]!!.jsonPrimitive.int) ?: return true
+                if (store.now.account.blocked[from.identity]?.tosses == true) return true
                 val to = seats.getOrNull(v.jsonObject["to"]!!.jsonPrimitive.int) ?: return true
                 val toss = Toss(from.identity, to.identity, v.jsonObject["item"]!!.jsonPrimitive.content, now())
                 play { it.copy(tosses = (it.tosses + toss).takeLast(16)) }
@@ -211,11 +225,14 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
         }
     }
 
-    private fun table(table: Table?, felt: Felt?) {
+    private fun table(bare: Table?, felt: Felt?) {
         val old = play
+        val table = bare?.copy(bet = if (bare.kind == Kind.Poker) Bet() else bet, places = places)
         val here = store.now.server?.myChannel
         val far = table != null && table.channel != here
         if (table == null) {
+            bet = Bet()
+            places = 0
             recessOld = null
             asked = null
             night.forget()
@@ -248,7 +265,11 @@ class Dealer(private val store: Store, private val set: ((State) -> State) -> Un
             p = p.copy(shown = seated || wanted)
             if (!seated && !far && !old.far) {
                 beep("gamenew")
-                news = "gamenew" to if (table.stage == Stage.Waiting) tr("{} propose une partie : {}", table.hostName, title) else tr("Partie en cours : {}", title)
+                news = "gamenew" to when {
+                    table.stage == Stage.Waiting && table.stake > 0 && !p.cash -> tr("{} propose une partie : {}, mise de {} Sparks", table.hostName, title, amount(table.stake))
+                    table.stage == Stage.Waiting -> tr("{} propose une partie : {}", table.hostName, title)
+                    else -> tr("Partie en cours : {}", title)
+                }
             }
         }
         if (seated && (before?.me == null || (before.stage == Stage.Waiting && table.stage != Stage.Waiting))) p = p.copy(shown = true)

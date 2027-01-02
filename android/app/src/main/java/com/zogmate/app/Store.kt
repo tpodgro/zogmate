@@ -242,6 +242,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         when (e["on"].text()) {
             "connected" -> server { it.copy(fingerprint = e["fingerprint"].text() ?: "") }
             "server" -> e["msg"]?.let(::received)
+            "shorter" -> server { it.copy(shorter = e["name"].text()) }
             "screen_ended" -> e["sharer"].long()?.let(::unlook)
             "share_stopped" -> shareStopped(e["error"].text(), e["lost"].flag())
             "voices" -> ownVoices.value = Voices(
@@ -517,7 +518,9 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
                 leave("")
                 set { it.copy(ask = Ask.ServerKey(s.address, wrong = password != null)) }
             } else {
-                leave(said.ifEmpty { tr("Connexion impossible.") })
+                // Un mot sans point ni code : un alias que le registre ne connaît pas.
+                val unknown = (reason.startsWith("résolution de") || reason.startsWith("aucune adresse")) && s.address.none { it in ".#:" }
+                leave(if (unknown) tr("Aucun serveur n'a cet alias. Vérifie-le, ou demande le nom entier, comme MonServeur#K7QF2M9XTB.") else said.ifEmpty { tr("Connexion impossible.") })
             }
             return
         }
@@ -586,6 +589,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         if (first) welcomed(before.me != 0L)
         else after(before, server)
         keep(msg, before)
+        // Ce serveur sait le refuser : il commence par dire oui pour moi.
+        if (before.shareNoWhispers == null && server.shareNoWhispers != null && !a.shareWhispers) shareWhispers(false)
         if (now.inCall) company()
         effects.forEach(::act)
     }
@@ -948,6 +953,12 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         onAir()
     }
 
+    /** Peut-on me chuchoter pendant que je montre mon écran ? */
+    fun shareWhispers(on: Boolean) {
+        patch { put("share_whispers", on) }
+        if (now.online && now.server?.shareNoWhispers != null) sendRaw("ShareWhispers", kotlinx.serialization.json.JsonPrimitive(on))
+    }
+
     /** La finesse et la fluidité de ce que je montre, tout de suite si je montre déjà. */
     fun quality(sharp: Int = Local.prefs.value.sharp, pace: Int = Local.prefs.value.pace) {
         val p = Local.prefs.value
@@ -1019,7 +1030,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     fun block(p: Person, blocked: Blocked) {
         val all = now.account.blocked
-        val none = !blocked.pokes && !blocked.whispers
+        val none = !blocked.pokes && !blocked.whispers && !blocked.tosses
         patch { keep("blocked", if (none) all - p.identity else all + (p.identity to blocked.copy(name = p.nickname))) }
         tunePerson(p)
     }
@@ -1029,7 +1040,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val b = a.blocked[p.identity]
         tell("person") {
             put("client", p.id); put("volume", a.userVolumes[p.identity] ?: 1f)
-            put("pokes_blocked", b?.pokes == true); put("whispers_blocked", b?.whispers == true)
+            put("pokes_blocked", b?.pokes == true); put("whispers_blocked", b?.whispers == true); put("tosses_blocked", b?.tosses == true)
         }
     }
 

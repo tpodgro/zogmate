@@ -194,16 +194,18 @@ fun Podium(state: State, p: Play, t: Table) {
             }
         }
         if (order.isEmpty()) return@BoxWithConstraints
+        val gains = p.gains()
+        val tied = t.kind == Kind.Draw && gains.size > 1
         Column(
             Modifier.fillMaxWidth().background(Shade.verticalGradient(listOf(Color(0xe6241019), Color(0x00241019)))).padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 34.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Txt(
-                if (order[0] == t.me) tr("Tu gagnes la partie !") else tr("{} gagne la partie !", t.name(order[0])), Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
+                if (tied) { if (t.me in gains) tr("Égalité ! Tu partages le pot.") else tr("Égalité ! {} joueurs se partagent le pot.", gains.size) }
+                else if (order[0] == t.me) tr("Tu gagnes la partie !") else tr("{} gagne la partie !", t.name(order[0])), Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite },
                 titleOf(t.kind, Type.title), Color.White, align = TextAlign.Center,
             )
-            val pot = t.stake * p.entries
-            if (pot > 0) Txt(tr("Pot : {} Sparks", amount(pot)), style = Type.label, color = Color(GOLD))
+            potText(LocalStore.current.purse, p, t)?.let { Txt(it, style = Type.label, color = Color(GOLD)) }
         }
         val wide = min((steps[2][0] - steps[1][0]) * view.wide / 2 - 6, 190.0)
         order.take(3).forEachIndexed { n, i ->
@@ -214,6 +216,8 @@ fun Podium(state: State, p: Play, t: Table) {
             ) {
                 Txt(t.name(i), style = Type.small, color = Color.White, lines = 1)
                 if (t.kind == Kind.Draw) Txt(tr("{} points", t.seats[i].score), style = Type.tinyBold, color = Color(GOLD), lines = 1)
+                // Un seul gagnant : le pot, sous le titre, dit déjà tout.
+                else gains[i]?.takeIf { gains.size > 1 }?.let { Txt(tr("{} Sparks", amount(it)), style = Type.tinyBold, color = Color(GOLD), lines = 1) }
             }
         }
         Column(
@@ -221,7 +225,7 @@ fun Podium(state: State, p: Play, t: Table) {
             Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally,
         ) {
             if (order.size > 3) Txt(
-                order.drop(3).withIndex().joinToString("   ") { (n, i) -> "${n + 4}. ${t.name(i)}" + if (t.kind == Kind.Draw) " (${t.seats[i].score})" else "" },
+                order.drop(3).withIndex().joinToString("   ") { (n, i) -> "${n + 4}. ${t.name(i)}" + if (t.kind == Kind.Draw) " (${t.seats[i].score})" else gains[i]?.takeIf { gains.size > 1 }?.let { " (${tr("{} Sparks", amount(it))})" }.orEmpty() },
                 style = Type.small, color = Color.White, align = TextAlign.Center, lines = 3,
             )
             if (p.hosting(state.me.identity)) Button(tr("Rejouer"), { games.act("Again") }, Modifier.widthIn(max = 360.dp).fillMaxWidth(), Icon.Refresh, true)

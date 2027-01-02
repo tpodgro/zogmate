@@ -13,7 +13,7 @@ interface Listener {
 
 /** La porte vers `crates/zogmate-mobile`. Tout le reste passe par [Core]. */
 object Native {
-    external fun start(home: String, listener: Listener): String
+    external fun start(home: String, listener: Listener, context: android.content.Context): String
     external fun call(name: String, args: String): String
     external fun capture(ticket: Long, samples: ShortArray, count: Int)
     external fun play(ticket: Long, out: ShortArray, count: Int)

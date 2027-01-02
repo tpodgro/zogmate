@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,13 +32,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -45,7 +42,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.zogmate.app.Go
 import com.zogmate.model.Creator
@@ -67,6 +68,8 @@ import com.zogmate.flame.SLOTS
 import com.zogmate.game.amount
 import com.zogmate.model.DAY
 import com.zogmate.model.Goods
+import com.zogmate.model.Owned
+import com.zogmate.model.Returnable
 import com.zogmate.model.Reward
 import com.zogmate.model.Rules
 import com.zogmate.model.Season
@@ -173,6 +176,7 @@ fun ColumnScope.SparksPage(state: State) {
         }
         w.play?.let { p -> Item(tr("Limite de jeu"), sub = playHint(p.limit, p.left, p.next), icon = Icon.Cards, onClick = { open("play_limit") }) }
         Item(tr("J'ai un code cadeau"), sub = w.tier?.let { tr("Ton avantage : {}", tierName(it)) } ?: "", icon = Icon.Key, onClick = { open("redeem") })
+        if (w.returns != null) Item(tr("Rembourser un achat"), sub = tr("Dans les 14 jours s'il n'a jamais été porté, dans l'heure s'il l'a été"), icon = Icon.Undo, onClick = { open("returns") })
     }
     w?.creator?.forEach { CreatorCode(it) }
     if (w != null) Sponsor(state, w) { open("sponsor") }
@@ -200,6 +204,7 @@ fun ColumnScope.SparksPage(state: State) {
         }
         "redeem" -> CodeSheet(state, tr("Code cadeau"), "", "redeem", shut, store.purse::redeem)
         "sponsor" -> CodeSheet(state, tr("Code d'invitation"), tr("Celui d'un ami ou d'un créateur"), if (w?.invites == true) "invite" else "sponsor", shut, store.purse::sponsor)
+        "returns" -> ReturnsSheet(state, shut)
         "erase" -> Confirm(tr("Effacer ton compte Sparks ?"), tr("Ton solde et tes objets seront perdus pour de bon."), tr("Tout effacer"), shut) { store.purse.erase() }
     }
 }
@@ -546,63 +551,134 @@ fun ColumnScope.FeedbackPage(state: State) {
     }
 }
 
-// --- Ancienneté ------------------------------------------------------------------------------------------
+// --- Les badges ------------------------------------------------------------------------------------------
 
-private fun hex(c: String) = Color(0xff000000 or c.removePrefix("#").toLong(16))
+private var medals: ImageBitmap? = null
 
-/** Un badge : des carrés tournés, un anneau et une petite flamme. Gris : pas encore gagné. */
+/** Une case de `badges.webp`, et combien par ligne. Trois blocs : gagnés, puis grisés sur fond sombre et sur fond clair. */
+private const val MEDAL = 72
+private const val MEDALS = 18
+
 @Composable
-fun MedalView(m: Medal?, size: Dp, modifier: Modifier = Modifier) {
-    val gray = pal.raised
-    val off = pal.off
-    Box(modifier.size(size), Alignment.Center) {
-        val dark = m?.let { hex(it.dark) } ?: gray
-        val light = m?.let { hex(it.light) } ?: off
-        Canvas(Modifier.size(size)) {
-            val c = Offset(this.size.width / 2, this.size.height / 2)
-            val r = this.size.width / 2
-            val side = r * 1.42f
-            val n = (m?.squares ?: 2).coerceAtLeast(1)
-            for (i in 0 until n) rotate(90f / n * i, c) {
-                drawRoundRect(light, Offset(c.x - side / 2, c.y - side / 2), Size(side, side), CornerRadius(r * 0.12f))
-                drawRoundRect(dark, Offset(c.x - side / 2 + r * 0.06f, c.y - side / 2 + r * 0.06f), Size(side - r * 0.12f, side - r * 0.12f), CornerRadius(r * 0.1f))
-            }
-            drawCircle(light, r * 0.68f, c)
-            drawCircle(dark, r * 0.58f, c)
-        }
-        Glyph(Icon.Fire, size = size * 0.46f, tint = light)
+fun MedalView(m: Medal, got: Boolean, size: Dp, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val sheet = remember { medals ?: context.assets.open("badges.webp").use { BitmapFactory.decodeStream(it).asImageBitmap() }.also { medals = it } }
+    val at = m.n - 1 + (if (got) 0 else if (pal.light) 2 else 1) * 54
+    Canvas(modifier.size(size)) {
+        drawImage(
+            sheet, IntOffset(at % MEDALS * MEDAL, at / MEDALS * MEDAL), IntSize(MEDAL, MEDAL), dstSize = IntSize(this.size.width.toInt(), this.size.height.toInt()),
+            filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+        )
     }
 }
 
-/** Le badge le plus ancien de quelqu'un, et depuis quand il est là. */
+/** Ce que dit un badge touché. */
 @Composable
-fun SeniorityLine(day: Long, modifier: Modifier = Modifier) {
-    val m = Medals.all.getOrNull(Medals.earned(day) - 1)
-    Row(modifier.semantics(true) {}, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        MedalView(m, 40.dp)
-        Column {
-            Txt(Medals.member(day), style = Type.label, color = pal.strong)
-            Dim(listOfNotNull(m?.let { td(it.name) }, Medals.written(day)).joinToString(" · "))
-        }
-    }
+private fun MedalTold(m: Medal, got: Boolean) = Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp).semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }) {
+    Txt(td(m.name), style = Type.label, color = pal.strong)
+    Dim(if (got) td(m.goal) else "${td(m.goal)}. ${tr("Pas encore débloqué")}")
 }
 
-/** Mon ancienneté : mes badges, et le prochain. */
+/** Les badges d'une carte, et depuis quand la personne est là. Un toucher dit à quoi un badge correspond. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Seniority(state: State) {
-    val day = state.sparks.owned?.since ?: return
-    val got = Medals.earned(day)
-    Section(tr("Ancienneté")) {
-        SeniorityLine(day, Modifier.padding(10.dp))
-        FlowRow(Modifier.padding(horizontal = 8.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
-            Medals.all.forEachIndexed { i, m ->
-                val said = "${td(m.name)} · ${m.wait()}"
-                val has = if (i < got) tr("Gagné") else tr("Pas encore gagné")
-                MedalView(m.takeIf { i < got }, 40.dp, Modifier.semantics(true) { contentDescription = said; stateDescription = has })
+fun CardMedals(owned: Owned, modifier: Modifier = Modifier) {
+    val all = Medals.card(owned).mapNotNull(Medals::find)
+    var told by remember(owned.identity) { mutableStateOf<Medal?>(null) }
+    Column(modifier) {
+        owned.since?.let { Dim(Medals.member(it)) }
+        FlowRow(Modifier.padding(top = 4.dp)) {
+            for (m in all) Box(Modifier.size(48.dp).clip(Round).clickable(role = Role.Button, onClickLabel = tr("Lire")) { told = m.takeIf { it != told } }.semantics { contentDescription = td(m.name) }, Alignment.Center) {
+                MedalView(m, true, 42.dp)
             }
         }
-        val next = Medals.all.getOrNull(got)
-        Dim(if (next == null) tr("Tu as tous les badges.") else tr("Prochain badge : {}, le {}", td(next.name), Medals.written(Medals.reached(next, day))), Modifier.padding(10.dp))
+        told?.let { MedalTold(it, true) }
+    }
+}
+
+/** Mes badges : tous, par famille, et ceux de ma carte. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MedalsPage(state: State) {
+    val store = LocalStore.current
+    val owned = state.sparks.owned ?: return
+    val day = owned.since ?: return
+    val got = Medals.of(owned)
+    val card = Medals.card(owned)
+    // Ce registre retient mon choix, et il y a de quoi choisir.
+    val choice = got.size > Medals.SHOWN && state.sparks.wallet?.badges == true
+    var told by remember { mutableStateOf<Medal?>(null) }
+    Section(tr("Ta carte")) {
+        CardMedals(owned, Modifier.padding(10.dp))
+        Dim(
+            if (choice) tr("Sur ta carte : {} sur {}. Touche un badge gagné pour l'y mettre ou l'enlever.", card.size, Medals.SHOWN)
+            else tr("Ta carte montre les badges que tu as gagnés, six au plus."), Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
+    }
+    for (family in Medals.families) Section(td(family.name)) {
+        FlowRow(Modifier.padding(horizontal = 6.dp)) {
+            for (m in family.medals) {
+                val mine = m.n in got
+                val on = choice && m.n in card
+                val says = if (on) tr("Sur ta carte") else if (mine) tr("Gagné") else tr("Pas encore débloqué")
+                Box(
+                    Modifier.size(56.dp).clip(Round).clickable(role = Role.Button, onClickLabel = tr("Lire")) { told = m.takeIf { it != told } }
+                        .semantics { contentDescription = td(m.name); stateDescription = says }, Alignment.Center,
+                ) {
+                    MedalView(m, mine, 46.dp)
+                    if (on) Box(Modifier.align(Alignment.BottomEnd).size(20.dp).clip(Pill).background(pal.panel).padding(2.dp).clip(Pill).background(pal.on), Alignment.Center) { Glyph(Icon.Check, size = 12.dp, tint = pal.onInk) }
+                }
+            }
+        }
+        told?.takeIf { it in family.medals }?.let { m ->
+            MedalTold(m, m.n in got)
+            if (choice && m.n in got) Button(if (m.n in card) tr("Enlever de ma carte") else tr("Mettre sur ma carte"), {
+                when {
+                    m.n !in card && card.size >= Medals.SHOWN -> store.toast(tr("Ta carte a déjà six badges : enlèves-en un d'abord."), error = true)
+                    // Une liste vide voudrait dire que je n'ai rien choisi.
+                    card == listOf(m.n) -> store.toast(tr("Garde au moins un badge sur ta carte."), error = true)
+                    else -> store.purse.showMedals(if (m.n in card) card - m.n else card + m.n)
+                }
+            }, Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+        }
+    }
+    Medals.next(day)?.let { Dim(tr("Prochain badge : {}, le {}", td(it.name), Medals.written(Medals.reached(it, day))), Modifier.padding(12.dp)) }
+}
+
+// --- Rendre un achat ---------------------------------------------------------------------------------------
+
+/** Jusqu'à quand un achat se rend. */
+private fun until(r: Returnable): String {
+    val at = java.util.Date(r.until * 1000)
+    if (r.worn) return tr("Déjà porté : jusqu'à {}", java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(at))
+    return tr("Jamais porté : jusqu'au {}", java.text.SimpleDateFormat("d MMMM", if (com.zogmate.model.Lang.english) java.util.Locale.UK else java.util.Locale.FRANCE).format(at))
+}
+
+@Composable
+private fun ReturnsSheet(state: State, close: () -> Unit) {
+    val store = LocalStore.current
+    val all = state.sparks.wallet?.returns ?: return
+    var sure by remember { mutableStateOf<List<Int>?>(null) }
+    val open = all.purchases.filter { it.until > seconds() }.reversed()
+    Sheet(close) {
+        SheetTitle(tr("Rembourser un achat"), tr("Tu récupères le prix payé, et l'objet s'en va. Un pack se rend en entier. Un cadeau ne se rembourse pas."))
+        Dim(
+            when (all.left) {
+                0 -> tr("Tu as fait tes remboursements du mois.")
+                1 -> tr("Encore un remboursement ce mois-ci.")
+                else -> tr("Encore {} remboursements ce mois-ci.", all.left)
+            }, Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+        )
+        if (state.veiled) return@Sheet Dim(veil(), Modifier.padding(8.dp))
+        if (open.isEmpty()) Dim(tr("Aucun achat à rembourser pour l'instant."), Modifier.padding(8.dp))
+        for (r in open) {
+            val first = r.items.first()
+            Item(r.items.joinToString(", ") { itemName(it) }, sub = "${tr("{} Sparks", amount(r.price.toLong()))} · ${until(r)}", icon = Icon.Undo, enabled = all.left > 0 && !state.sparks.busy, onClick = { store.purse.hush(); sure = first })
+            if (sure == first) Actions {
+                Button(tr("Annuler"), { sure = null })
+                Button(tr("Rembourser"), { store.purse.giveBack(first); sure = null }, main = true, enabled = all.left > 0 && !state.sparks.busy)
+            }
+        }
+        SaidLine(state, "return")
     }
 }

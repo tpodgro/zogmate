@@ -25,3 +25,7 @@ toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 jni = { version = "0.21", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Le résolveur DNS du client demande au téléphone ses serveurs DNS.
+ndk-context = "0.1"

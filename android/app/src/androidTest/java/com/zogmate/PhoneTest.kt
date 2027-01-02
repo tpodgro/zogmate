@@ -161,6 +161,9 @@ class PhoneTest {
         device.waitForIdle(3000)
         picture("11-toi-tournee")
         touch("Serveurs")
+        // Un nom de domaine : le cœur demande ses serveurs DNS au téléphone, et l'app reste debout.
+        onMain { store.connect("serveur.invalid") }
+        until("un domaine inconnu se dit", 60) { store.now.phase == Phase.Off && store.now.ended.isNotEmpty() }
         val server = InstrumentationRegistry.getArguments().getString("serveur") ?: return
 
         onMain { store.connect(server) }

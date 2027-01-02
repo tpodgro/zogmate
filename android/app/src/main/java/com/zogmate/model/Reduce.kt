@@ -226,6 +226,8 @@ class Reducer(private var s: Server, private val on: Watching) {
             "ChannelSilences" -> s = s.copy(silences = v.list<ChannelSilence>().associateBy { it.channel })
             "HiddenChannels" -> s = s.copy(hidden = v.ids())
             "NoWhispers" -> s = s.copy(noWhispers = v.ids())
+            "ShareNoWhispers" -> s = s.copy(shareNoWhispers = v.ids())
+            "OpenAlias" -> s = s.copy(alias = v.text())
             "OpenChannels" -> s = s.copy(openChannels = o["ids"].ids())
             "Listening" -> {
                 val id = o["client"].long() ?: return

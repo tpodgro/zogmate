@@ -41,7 +41,7 @@ class App : Application() {
         phone.watch(store)
         store.scope.launch {
             try {
-                withContext(Dispatchers.IO) { Core.start(filesDir.path, ears) }
+                withContext(Dispatchers.IO) { Core.start(filesDir.path, ears, this@App) }
                 store.started()
                 if (com.zogmate.app.Report.crashed(this@App)) store.toast(
                     com.zogmate.model.tr("Zogmate s'est arrêté d'un coup la dernière fois."), action = com.zogmate.model.tr("Voir le rapport") to { com.zogmate.ui.Reporting.on = true }, long = true,

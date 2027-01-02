@@ -149,15 +149,40 @@ data class Ballot(
 @Serializable
 data class Recess(val paused: Paused? = null, val ballot: Ballot? = null)
 
+/** La mise d'un jeu hors poker, et ses gagnants une fois la partie finie. Liste vide : personne n'a gagné, chacun retrouve sa mise. */
+@Serializable
+data class Bet(val stake: Long = 0, val winners: List<String>? = null)
+
+/** Ce que reçoit chaque place payée d'un tournoi, en pour cent du pot. Mêmes parts que `PRIZES`, dans `games.rs`. */
+val PRIZES = listOf(listOf(100), listOf(65, 35), listOf(50, 30, 20), listOf(40, 30, 20, 10))
+
+/** La plus grande mise des jeux hors poker. */
+const val MAX_WAGER = 100L
+
+/** Le pot entre les places payées : toujours moins que de joueurs. Ce qui ne se divise pas va au premier. */
+fun prizes(pot: Long, places: Int, players: Int): List<Long> {
+    val won = PRIZES[places.coerceAtMost(minOf(players - 1, PRIZES.size)).coerceAtLeast(1) - 1].map { pot * it / 100 }
+    return listOf(won[0] + pot - won.sum()) + won.drop(1)
+}
+
+/** La cagnotte en parts égales. Ce qui ne se divise pas va aux premiers, un Spark chacun. */
+fun even(pot: Long, winners: Int) = List(winners) { pot / winners + if (it < pot % winners) 1 else 0 }
+
 /** Une table, vue par moi. Les réglages restent tels que le serveur les donne. */
 data class Table(
     val id: String, val channel: Long, val kind: Kind, val setup: JsonObject, val custom: Int, val host: String, val seats: List<Seat>,
     val me: Int?, val stage: Stage, val left: Long, val total: Long, val draw: DrawView? = null, val poker: PokerView? = null,
     val over: List<Int> = emptyList(), val night: NightView? = null, val village: WolvesView? = null,
+    /** La mise d'un jeu hors poker, et les places payées d'un tournoi : le serveur les dit juste avant la table. Zéro : il n'en dit rien. */
+    val bet: Bet = Bet(), val places: Int = 0,
 ) {
     fun number(name: String) = setup[name]?.jsonPrimitive?.intOrNull ?: 0
     fun flag(name: String) = setup[name]?.jsonPrimitive?.booleanOrNull == true
-    val stake get() = if (kind == Kind.Poker) number("stake").toLong() else 0
+    val stake get() = if (kind == Kind.Poker) number("stake").toLong() else bet.stake
+    val paid get() = seats.count { it.paid }
+
+    /** La partie est finie, et ses gagnants sont connus. */
+    val finished get() = stage == Stage.Over || night?.phase == NightPhase.Over || village?.phase == WolfPhase.Over
 
     /** La partie se joue : ni attente, ni résultats. */
     val runs get() = stage == Stage.Draw || stage == Stage.Poker || (night != null && night.phase != NightPhase.Over) || (village != null && village.phase != WolfPhase.Over)
@@ -226,10 +251,32 @@ data class Play(
 ) {
     val cash get() = (felt?.house?.cash ?: 0) > 0
     val paused get() = recess?.paused != null
-    fun coming(i: Int) = felt?.coming?.getOrNull(i) ?: 0
+    fun coming(i: Int): Long = felt?.coming?.getOrNull(i) ?: 0
 
     /** Mises déposées pour ce tournoi, recaves comprises. */
     val entries get() = table?.seats.orEmpty().withIndex().sumOf { (i, s) -> if (s.paid) maxOf(1, felt?.entries?.getOrNull(i) ?: 1) else 0 }
+    val pot get() = (table?.stake ?: 0) * entries
+
+    /** Ce que gagne chaque place payée de ce tournoi, de la première à la dernière. Vide s'il est gratuit. */
+    val prizes get() = if (pot == 0L) emptyList() else prizes(pot, table!!.places, table.paid)
+
+    /** Ce que gagne chacun, par place à la table. */
+    fun gains(): Map<Int, Long> {
+        val t = table ?: return emptyMap()
+        if (t.kind == Kind.Poker) return t.over.zip(prizes).toMap()
+        val winners = t.bet.winners.orEmpty()
+        return winners.map { id -> t.seats.indexOfFirst { it.identity == id } }.zip(even(pot, winners.size)).filter { it.first >= 0 }.toMap()
+    }
+
+    /** Cette place a perdu au poker : plus de jetons, ou une partie finie sans la gagner. Comme `Table::lost`. */
+    fun lost(seat: Int): Boolean {
+        val t = table?.takeIf { it.kind == Kind.Poker } ?: return false
+        if (t.stage == Stage.Over) return t.over.firstOrNull() != seat
+        return t.poker?.hands?.getOrNull(seat)?.status == Status.Out && coming(seat) == 0L && (cash || felt?.entries?.getOrNull(seat) != 0)
+    }
+
+    /** Sur qui je peux lancer quelque chose. */
+    fun targets() = table?.targets().orEmpty().filter { !lost(it) }
     fun hosting(me: String) = table != null && !far && table.host == me
     fun mayPause(me: String) = recess != null && table?.runs == true && (table.me != null || hosting(me))
     fun game(channel: Long) = briefs?.find { it.channel == channel }
@@ -242,15 +289,15 @@ fun Table.mayCheer(): Boolean {
     return v.phase == NightPhase.Over || ((v.phase == NightPhase.Meeting || v.phase == NightPhase.Verdict) && me !in v.gone)
 }
 
-/** Sur qui je peux lancer quelque chose. */
-fun Table.targets(): List<Int> {
+/** Ceux qui sont encore là, sauf moi. */
+private fun Table.targets(): List<Int> {
     val gone = night?.takeIf { it.phase != NightPhase.Over }?.gone ?: village?.takeIf { it.phase != WolfPhase.Over }?.dead.orEmpty()
     return seats.indices.filter { it != me && seats[it].here && it !in gone }
 }
 
 fun Play.mayThrow(s: Server): Boolean {
     val t = table ?: return false
-    return s.protocol >= 45 && t.me != null && t.mayCheer() && t.targets().isNotEmpty()
+    return s.protocol >= 45 && t.me != null && t.mayCheer() && !lost(t.me) && targets().isNotEmpty()
 }
 
 /** Un nombre avec ses séparateurs. */

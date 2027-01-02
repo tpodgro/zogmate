@@ -278,7 +278,7 @@ fun JoinSheet(close: () -> Unit) {
     Sheet(close) {
         SheetTitle(tr("Rejoindre un serveur"), tr("Colle le lien ou l'adresse qu'on t'a donnés."))
         Field(
-            text, { text = it }, hint = "MonServeur#K7QF2M9XTB", icon = Icon.Link, done = ::go,
+            text, { text = it }, hint = tr("zogma ou MonServeur#K7QF2M9XTB"), icon = Icon.Link, done = ::go,
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
             trailing = {
                 if (text.isEmpty()) RoundButton(Icon.Paste, tr("Coller"), { text = clipboard.getText()?.text?.trim().orEmpty() })

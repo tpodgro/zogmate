@@ -510,7 +510,7 @@ private fun End(state: State, p: Play, t: Table, v: WolvesView) = Page {
         else -> tr("Personne ne gagne") to tr("Il ne reste plus personne au village.")
     }
     Heading(title, if (v.ending == "Village" || v.ending == "Lovers") Gold else Bad, true)
-    Below(why)
+    Below(why + potText(LocalStore.current.purse, p, t)?.let { " $it" }.orEmpty())
     Crowd(t.seats.indices.sortedByDescending { it in v.winners }, Modifier.weight(1f)) { i, high ->
         val won = i in v.winners
         val role = v.known[i]

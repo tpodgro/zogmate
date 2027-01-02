@@ -81,7 +81,6 @@ import com.zogmate.game.Table
 import com.zogmate.game.amount
 import com.zogmate.game.left
 import com.zogmate.game.mayThrow
-import com.zogmate.game.targets
 import com.zogmate.model.Lang
 import com.zogmate.model.Right
 import com.zogmate.model.may
@@ -589,7 +588,7 @@ fun Parlor(state: State, p: Play, t: Table, v: PokerView) {
         val said = listOf(listOf(Kind.Poker.title), me?.let { v.hands[it].cards }.orEmpty().map(::cardName), v.board.map(::cardName), listOf("${tr("Pot")} ${amount(v.pot)}")).filter { it.isNotEmpty() }.joinToString(". ") { it.joinToString(", ") }
         Canvas(
             Modifier.fillMaxSize().semantics { contentDescription = said }.pointerInput(throws, t.seats.size) {
-                if (throws) detectTapGestures { o -> aim = t.targets().find { i -> spots.all[i]?.let { hypot(it.x - o.x, it.y - o.y) < it.r } == true } }
+                if (throws) detectTapGestures { o -> aim = p.targets().find { i -> spots.all[i]?.let { hypot(it.x - o.x, it.y - o.y) < it.r } == true } }
             },
         ) { inDp { c, w, h -> painter.paint(this, c, w, h, state, p, t, v, hall, look, tiers, tall, clock.value, calm, levels.value, ground, light, stands, cards, chips, foot, spots) } }
         if (me != null) Moves(state, p, t, v, me, maxWidth < 780.dp)
@@ -801,14 +800,17 @@ fun PokerRules(p: Play, t: Table, close: () -> Unit) = Sheet(close) {
     if (p.cash) {
         val cash = house!!.cash
         facts(tr("Cashgame"), listOf(row(tr("Blindes, fixes"), "$cash / ${cash * 2}"), row(tr("Pour s'asseoir"), tr("{} à {} Sparks", amount(cash * 40), amount(cash * 400))), row(tr("Valeur d'un jeton"), tr("1 Spark")), time))
-        Dim(tr("Chacun arrive, se recave et repart quand il veut, avec ses jetons."), Modifier.padding(horizontal = 12.dp))
+        Dim(tr("Chacun arrive, se recave et repart quand il veut, avec ses jetons. Arriver en cours de partie coûte une grosse blinde."), Modifier.padding(horizontal = 12.dp))
         val nets = p.felt.nets.mapNotNull { n -> t.seats.find { it.identity == n[0].jsonPrimitive.contentOrNull }?.let { it.name to (n[1].jsonPrimitive.longOrNull ?: 0) } }.sortedByDescending { it.second }
         if (nets.isNotEmpty()) facts(tr("Depuis son arrivée"), nets.map { (name, n) -> row(name, (if (n > 0) "+" else "−") + amount(abs(n))) })
     } else {
         val rebuy = house?.rebuy ?: 0
-        val won = if (t.stake > 0) listOf(row(tr("Pour le vainqueur"), tr("{} Sparks", amount(t.stake * p.entries))), row(tr("Mise de chacun"), tr("{} Sparks", amount(t.stake)))) else listOf(row(tr("Mise"), tr("Gratuit")))
+        val won = if (t.stake > 0) p.prizes.mapIndexed { i, n -> row(if (i == 0) tr("Pour le vainqueur") else tr("Pour la place {}", i + 1), tr("{} Sparks", amount(n))) } +
+            row(tr("Mise de chacun"), tr("{} Sparks", amount(t.stake))) else listOf(row(tr("Mise"), tr("Gratuit")))
         facts(tr("Ce qu'on gagne"), won + listOf(row(tr("Jetons de départ"), amount(1500)), row(tr("Recave"), if (rebuy > 0) tr("Jusqu'au niveau {}", rebuy) else tr("Non")), time))
-        Dim(tr("Le dernier en jeu emporte tout."), Modifier.padding(horizontal = 12.dp))
+        Dim(
+            if (t.stake > 0 && t.places > 1) tr("Les derniers en jeu se partagent le pot : {}. Il y a toujours moins de gagnants que de joueurs.", splitText(t.places))
+            else tr("Le dernier en jeu emporte tout."), Modifier.padding(horizontal = 12.dp))
         val level = if (t.stage == Stage.Poker) min(p.felt?.level ?: 0, BLINDS.lastIndex) else -1
         facts(tr("Blindes"), listOf(row(tr("Elles montent toutes les"), tr("{} min", t.number("level")))) + BLINDS.mapIndexed { i, (a, b) -> row(tr("Niveau {}", i + 1), "${amount(a.toLong())} / ${amount(b.toLong())}", i == level) })
     }

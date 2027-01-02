@@ -22,6 +22,9 @@ import com.zogmate.app.played
 import com.zogmate.app.playedEnough
 import com.zogmate.app.veil
 import com.zogmate.app.veiled
+import com.zogmate.game.Kind
+import com.zogmate.game.MAX_WAGER
+import com.zogmate.game.PRIZES
 import com.zogmate.game.Play
 import com.zogmate.game.Table
 import com.zogmate.game.amount
@@ -51,6 +54,7 @@ fun StakeRoom(state: State, p: Play, t: Table) {
         if (t.me == null) {
             val full = t.seats.size >= t.kind.most
             Button(if (full) tr("La table est pleine") else tr("Rejoindre la partie"), { games.act("Join") }, Modifier.fillMaxWidth(), main = true, enabled = !full)
+            if (t.kind != Kind.Poker && !full) Dim(tr("Chacun mise {} Sparks. Assieds-toi d'abord : rien n'est misé tant que tu ne l'as pas confirmé.", amount(t.stake)))
         } else if (p.cash) {
             if (paid) Button(tr("Ajouter des jetons"), { more = true }, Modifier.fillMaxWidth()) else Cave(state, p, t)
         } else StakeButton(state, t)
@@ -63,9 +67,10 @@ private fun StakeButton(state: State, t: Table) {
     val store = LocalStore.current
     val balance = state.balance?.takeIf { Shop.live }?.toLong()
     val limited = state.playedEnough(t.stake)
+    val owed = store.purse.claiming
     Button(
-        tr("Miser {} Sparks", amount(t.stake)), { store.purse.stake(t.id, t.stake) }, Modifier.fillMaxWidth(), main = true,
-        enabled = balance != null && balance >= t.stake && !limited && !state.sparks.busy && !store.purse.waging,
+        tr("Miser {} Sparks", amount(t.stake)), { store.purse.stake(t) }, Modifier.fillMaxWidth(), main = true,
+        enabled = balance != null && balance >= t.stake && !limited && !state.sparks.busy && !owed && !store.purse.waging,
     )
     Row(Modifier.padding(horizontal = 6.dp), Arrangement.spacedBy(8.dp)) {
         Coin(20.dp)
@@ -75,11 +80,14 @@ private fun StakeButton(state: State, t: Table) {
                 state.veiled -> veil()
                 balance < t.stake -> tr("Tu as {} Sparks, il t'en manque {}.", amount(balance), amount(t.stake - balance))
                 limited -> played()
+                owed -> tr("Le pot de la partie d'avant est en route. Tu pourras miser dès qu'il est versé.")
+                t.kind != Kind.Poker -> tr("Tu as {} Sparks.", amount(balance)) + " " + splitRule(t.kind)
+                t.places > 1 -> tr("Tu as {} Sparks. Le pot se partage ({}), et chacun retrouve sa mise si la partie n'a pas lieu.", amount(balance), splitText(t.places))
                 else -> tr("Tu as {} Sparks. Le dernier en jeu emporte tout, et chacun retrouve sa mise si la partie n'a pas lieu.", amount(balance))
             },
         )
     }
-    SaidLine(state, "stake")
+    SaidLine(state, "stake", "stake_shared", "wager")
 }
 
 /** De quoi prendre des jetons contre des Sparks. */
@@ -160,10 +168,13 @@ fun StakeSetup(state: State, p: Play, t: Table) {
     val locked = t.seats.any { it.paid }
     fun house(rebuy: Int, cash: Long) = games.act("House", buildJsonObject { put("rebuy", rebuy); put("cash", cash) })
     fun stake(n: Long) = games.setup("stake" to JsonPrimitive(n))
-    if (locked) Dim(tr("Changer le mode, la mise ou les blindes rend ses Sparks à chacun : il faudra miser à nouveau."))
+    if (locked) Dim(tr("Changer le mode, la mise, les places payées ou les blindes rend ses Sparks à chacun : il faudra miser à nouveau."))
     if (house != null) {
         Pills(
-            tr("Table"), if (p.cash) tr("Chacun arrive et repart quand il veut, avec ses jetons.") else tr("Tout le monde commence ensemble, le dernier en jeu gagne."),
+            tr("Table"), if (p.cash) tr("Chacun arrive et repart quand il veut, avec ses jetons.") else when {
+                t.places > 1 && t.stake > 0 -> tr("Mêmes jetons pour tous, les derniers en jeu se partagent le pot.")
+                else -> tr("Tout le monde commence ensemble, le dernier en jeu gagne.")
+            },
             listOf(false to tr("Tournoi"), true to tr("Cashgame")), p.cash,
         ) { cash -> if (cash != p.cash) house(house.rebuy, if (cash) 5 else 0) }
         if (p.cash) {
@@ -175,11 +186,61 @@ fun StakeSetup(state: State, p: Play, t: Table) {
             return
         }
     }
+    // Ce serveur sait partager le pot.
+    val shares = (state.server?.protocol ?: 0) >= 50
     Pills(
-        tr("Mise"), tr("En Sparks, par joueur. Le gagnant emporte tout."),
+        tr("Mise"),
+        when {
+            !shares -> tr("En Sparks, par joueur. Le gagnant emporte tout.")
+            t.stake == 0L -> tr("En Sparks, par joueur. Avec une mise, tu choisis combien de places sont payées.")
+            else -> tr("En Sparks, par joueur.")
+        },
         listOf(0L, 10L, 50L, 200L, 1000L).map { it to if (it == 0L) tr("Gratuit") else "$it" }, t.stake,
         { Other(t.stake, STAKE_MOST, ::stake) },
     ) { stake(it) }
+    if (!shares || t.stake == 0L) return
+    val places = t.places.coerceAtLeast(1)
+    Pills(
+        tr("Places payées"),
+        if (places > 1) tr("Le pot se partage : {}. Il y a toujours moins de gagnants que de joueurs.", splitText(places)) else tr("Le gagnant emporte tout."),
+        PRIZES.indices.map { it + 1 to winnersLabel(it + 1) }, places,
+    ) { if (it != places) games.act("Winners", it) }
+}
+
+/** Un jeu hors poker : gratuit, ou avec une petite mise. */
+@Composable
+fun WagerSetup(t: Table) {
+    val games = LocalStore.current.games
+    fun bet(n: Long) { if (n != t.stake) games.act("Wager", JsonPrimitive(n)) }
+    Pills(
+        tr("Mise de chacun"), if (t.stake > 0) splitRule(t.kind) else tr("En Sparks, par joueur."),
+        listOf(0L, 10L, 25L, 50L, 100L).map { it to if (it == 0L) tr("Gratuit") else "$it" }, t.stake,
+        { Other(t.stake, MAX_WAGER, ::bet) }, ::bet,
+    )
+    if (t.seats.any { it.paid }) Dim(tr("Changer la mise rend ses Sparks à chacun : il faudra miser à nouveau."))
+}
+
+/** Combien de places sont payées, en quelques mots. */
+fun winnersLabel(n: Int) = if (n > 1) tr("Les {} premiers", n) else tr("Le 1er")
+
+/** Le partage du pot : « 50 / 30 / 20 % ». */
+fun splitText(places: Int) = PRIZES[places.coerceIn(1, PRIZES.size) - 1].joinToString(" / ") + " %"
+
+/** Qui gagne les mises d'un jeu hors poker. */
+private fun splitRule(kind: Kind) =
+    if (kind == Kind.Draw) tr("Le gagnant emporte tout, et une égalité se partage. Partir en cours de partie fait perdre sa mise. Elle est rendue si la partie est annulée.")
+    else tr("Le camp gagnant se partage tout, éliminés compris. Partir en cours de partie fait perdre sa mise. Elle est rendue si la partie est annulée.")
+
+/** Ce que devient le pot, à la fin. Rien : la partie était gratuite. */
+fun potText(purse: com.zogmate.app.Purse, p: Play, t: Table): String? {
+    if (p.pot == 0L) return null
+    if (t.kind != Kind.Poker && t.bet.winners?.isEmpty() == true) return tr("Chacun retrouve sa mise.")
+    val won = t.me?.let { p.gains()[it] }?.takeIf { purse.waits(t.id) }
+    return when {
+        won == null -> tr("Pot : {} Sparks", amount(p.pot))
+        won < p.pot -> tr("Ta part de {} Sparks arrive…", amount(won))
+        else -> tr("Le pot de {} Sparks arrive…", amount(p.pot))
+    }
 }
 
 /** Le montant de son choix, dans une petite fenêtre. */

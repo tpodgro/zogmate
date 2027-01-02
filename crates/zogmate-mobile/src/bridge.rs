@@ -75,7 +75,7 @@ impl Phone for App {
     }
 }
 
-fn start(env: &mut JNIEnv, home: &JString, listener: &JObject) -> Result<()> {
+fn start(env: &mut JNIEnv, home: &JString, listener: &JObject, context: &JObject) -> Result<()> {
     if HUB.get().is_some() {
         return Ok(());
     }
@@ -85,7 +85,19 @@ fn start(env: &mut JNIEnv, home: &JString, listener: &JObject) -> Result<()> {
     // SAFETY: rien d'autre ne tourne encore dans le cœur.
     unsafe { std::env::set_var("ZOGMATE_HOME", &home) };
     #[cfg(target_os = "android")]
-    logcat::start();
+    {
+        logcat::start();
+        let context = env.new_global_ref(context)?;
+        // SAFETY: la machine Java vit autant que l'application, et le contexte n'est
+        // jamais rendu. Sans eux, chercher l'alias d'un nom de domaine arrête tout.
+        unsafe {
+            let vm = env.get_java_vm()?.get_java_vm_pointer();
+            ndk_context::initialize_android_context(vm.cast(), context.as_obj().as_raw().cast());
+        }
+        std::mem::forget(context);
+    }
+    #[cfg(not(target_os = "android"))]
+    let _ = context;
     let app = App {
         vm: Arc::new(env.get_java_vm()?),
         listener: env.new_global_ref(listener)?,
@@ -118,8 +130,9 @@ pub extern "system" fn Java_com_zogmate_core_Native_start<'l>(
     _: JClass<'l>,
     home: JString<'l>,
     listener: JObject<'l>,
+    context: JObject<'l>,
 ) -> jstring {
-    let done = start(&mut env, &home, &listener).map(|_| Value::Null);
+    let done = start(&mut env, &home, &listener, &context).map(|_| Value::Null);
     answer(&mut env, done)
 }
 

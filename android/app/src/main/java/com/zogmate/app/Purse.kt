@@ -1,7 +1,9 @@
 package com.zogmate.app
 
 import android.os.SystemClock
+import com.zogmate.game.Bet
 import com.zogmate.game.Hand
+import com.zogmate.game.Kind
 import com.zogmate.game.NightPhase
 import com.zogmate.game.Play
 import com.zogmate.game.Stage
@@ -62,15 +64,96 @@ private const val LOST = 200_000L
 
 /** Ce qui se demande d'un geste : la réponse se lit à l'écran. */
 private val CLICKED = setOf(
-    "buy", "pack", "redeem", "sponsor", "invite", "send", "gift", "gift_pack", "send_limit", "play_limit", "stake", "bring", "feedback", "erase",
+    "buy", "pack", "redeem", "sponsor", "invite", "send", "gift", "gift_pack", "send_limit", "play_limit", "stake", "stake_shared", "wager", "bring", "feedback", "erase", "return",
 )
 
-/** Ma mise dans une partie, tant que le registre ne l'a pas réglée. */
-private class Wager(val table: String) {
+/** La table disparue, on laisse au serveur le temps de dire où je suis, avant de la croire fermée. */
+private const val VANISHED = 3_000L
+
+/** Et s'il a perdu ma connexion : il ne garde plus ma place après ce temps. */
+private const val FORSAKEN = 200_000L
+
+/** Au poker, sans savoir comment la partie a fini, je me tais jusque-là : le registre a alors payé qui réclamait, ou tout rendu. */
+private const val SILENCE = 1_000_000L
+
+/** Déposer sa mise : le premier au poker, le deuxième si plusieurs places sont payées, le dernier dans les autres jeux. */
+private val STAKING = setOf("stake", "stake_shared", "wager")
+
+/** Le registre n'a pas pu compter cette demande : elle est à refaire. */
+private fun again(code: String) = code == "network" || code == "too_many" || code == "unavailable"
+
+private fun about(kind: String, table: String) = action(kind) { put("table", table) }
+private fun playing(table: String, players: Int) = action("playing") { put("table", table); put("players", players) }
+private fun ranking(table: String, order: List<String>) = action("ranking") { put("table", table); put("order", JsonArray(order.map(::JsonPrimitive))) }
+
+/** Ma mise dans une partie, tant que le registre ne l'a pas réglée. Mêmes règles que `Wager`, dans `gui/games.rs`. */
+private class Wager(val table: String, /** Hors poker, les gagnants se partagent tout, et chacun dit qui ils sont. */ val even: Boolean, /** Le canal de la partie. */ var channel: Long) {
+    constructor(t: Table) : this(t.id, t.kind != Kind.Poker, t.channel)
+
     var pot = 0
     var said: Pair<JsonElement, Long>? = null
     var started = false
-    var won = false
+
+    /** La partie est finie : ce que je réclame, ou qui a gagné, même si la table a changé depuis. */
+    var won: JsonElement? = null
+
+    /** Depuis quand je ne vois plus la table, et si c'est ma connexion qui l'a perdue. */
+    var gone: Long? = null
+    var lost = false
+
+    fun seen() {
+        gone = null
+        lost = false
+    }
+
+    private fun away() = clock() - (gone ?: clock().also { gone = it })
+
+    /** Les gagnants que dit le serveur, retenus dès qu'ils sont connus. */
+    fun hearWinners(bet: Bet) {
+        if (even && started && won == null) bet.winners?.let { won = ranking(table, it) }
+    }
+
+    /** Un tournoi vient de finir : ce que je dirai, retenu même si la table change aussitôt. */
+    fun hearOrder(t: Table, prizes: Int) {
+        if (even || won != null || table != t.id || t.stage != Stage.Over || t.me == null) return
+        won = when {
+            t.me !in t.over.take(prizes) -> about("concede", table)
+            t.places > 1 -> ranking(table, t.over.take(t.places).mapNotNull { t.seats.getOrNull(it)?.identity })
+            else -> about("claim", table)
+        }
+    }
+
+    /** Ce que je dis d'une partie hors poker. Rien : on attend. */
+    fun evenNews(t: Table?, here: Long): Pair<JsonElement, Long>? {
+        val quit = about("concede", table) to BEAT
+        if (t != null) {
+            seen()
+            if (t.me == null) return quit
+            val running = t.stage != Stage.Waiting && !t.finished
+            started = started || running
+            if (t.finished) {
+                hearWinners(t.bet)
+                return won?.let { it to CLAIM }
+            }
+            return playing(table, if (running) t.paid else 0) to BEAT
+        }
+        if (!started) return about("unstake", table) to BEAT
+        val away = away()
+        // La partie continue sans moi, ou les autres diront comment elle a fini.
+        if (lost) return quit.takeIf { away >= FORSAKEN }
+        if (away < VANISHED) return null
+        if (here != channel) return quit
+        // Fermée avant la fin : personne n'a gagné.
+        return ranking(table, emptyList()).also { won = it } to CLAIM
+    }
+
+    /** Un tournoi que je ne vois plus. Concéder parce qu'il a disparu donnerait le pot au dernier qui le fait : si tous réclament, chacun retrouve sa mise. */
+    fun vanished(here: Long): Pair<JsonElement, Long>? {
+        val away = away()
+        if (!lost && here == channel) return if (away < VANISHED) null else about("claim", table).also { won = it } to CLAIM
+        // Dans un autre canal, ma place m'attend un moment.
+        return (about("concede", table) to BEAT).takeIf { away >= if (lost) SILENCE else FORSAKEN }
+    }
 }
 
 /** Mes Sparks sur une table de cashgame, tant que le registre ne les a pas rendus. */
@@ -105,6 +188,13 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     private var checked: Pair<String, Long>? = null
     private var wager: Wager? = null
     private var settled: String? = null
+
+    /** Mes victoires, pour les badges : la table, et si le registre la connaît. */
+    private val wins = LinkedHashMap<String, Pair<String, Boolean>>()
+
+    /** Portés pour la première fois, et le registre ne le sait pas encore. */
+    private val worn = LinkedHashSet<List<Int>>()
+    private var telling = false
     private var cash: Session? = null
 
     /** La table qui attend de commencer, où ma mise est posée. */
@@ -112,6 +202,15 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     private var cashed: String? = null
 
     val waging get() = wager != null
+
+    /** Un pot à la fois : celui d'avant doit être versé. */
+    val claiming get() = wager?.won != null
+    fun waits(table: String) = wager?.table == table
+
+    /** Le serveur vient de dire qui a gagné cette partie. */
+    fun winners(table: String, bet: Bet) {
+        wager?.takeIf { it.table == table }?.hearWinners(bet)
+    }
 
     /** Mes Sparks d'avant un changement de blindes reviennent d'abord. */
     fun owed(table: String) = cash?.let { it.table != table } == true
@@ -171,8 +270,23 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         put("topic", topic); put("text", clean(text)); put("version", now.me.version)
         if (picture != null) put("picture", android.util.Base64.encodeToString(picture, android.util.Base64.NO_WRAP))
     })
+    /** Rend l'achat où se trouve cet objet. */
+    fun giveBack(item: List<Int>) = click(action("return", pair(item[0], item[1])))
+
+    /** Les badges de ma carte. L'écran les montre tout de suite. */
+    fun showMedals(list: List<Int>) {
+        sparks { it.copy(owned = it.owned?.copy(shown = list)) }
+        ask(action("show", JsonArray(list.map(::JsonPrimitive))))
+    }
     fun erase() = click(JsonPrimitive("erase"))
-    fun stake(table: String, amount: Long) = click(action("stake") { put("table", table); put("amount", amount) })
+    fun stake(t: Table) = click(staking(t))
+
+    /** Déposer ma mise, pour le partage que la table annonce. */
+    private fun staking(t: Table) = when {
+        t.kind != Kind.Poker -> action("wager") { put("table", t.id); put("amount", t.stake) }
+        t.places > 1 -> action("stake_shared") { put("table", t.id); put("amount", t.stake); put("places", t.places) }
+        else -> action("stake") { put("table", t.id); put("amount", t.stake) }
+    }
     fun bring(table: String, amount: Long, before: Long) = click(action("bring") { put("table", table); put("amount", amount); put("before", before) })
 
     private fun pair(a: Int, b: Int) = JsonArray(listOf(JsonPrimitive(a), JsonPrimitive(b)))
@@ -190,6 +304,9 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         asked.clear()
         did.clear()
         quests.clear()
+        wins.clear()
+        worn.clear()
+        telling = false
         fresh = false
         follow(false)
         sparks { Sparks() }
@@ -254,6 +371,8 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
             }
         }
         challenges()
+        victories()
+        firstWorn()
         wagers()
         if (due(beaten, BEAT)) voiceBeat()?.let {
             beaten = clock()
@@ -274,7 +393,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         if (account.sparksOff) return
         opened = clock()
         ask("open")
-        wager?.takeIf { it.won }?.said = null
+        wager?.takeIf { it.won != null }?.said = null
         cash?.takeIf { it.said?.second == true }?.said = null
     }
 
@@ -288,6 +407,33 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
             quests += quest to day
             ask(action("quest", JsonPrimitive(quest)))
         }
+    }
+
+    /** Une partie gagnée compte pour les badges. Sans réponse, elle se redit. */
+    private fun victories() {
+        now.play.table?.takeIf { now.play.wonByMe() && it.id !in wins }?.let { wins[it.id] = it.kind.name.lowercase() to false }
+        if (wallet?.badges != true) return
+        for ((table, win) in wins.entries.toList()) if (!win.second) {
+            wins[table] = win.first to true
+            ask(action("won") { put("game", win.first); put("table", table) })
+        }
+    }
+
+    /** Un achat porté ne se rend plus que dans l'heure : le registre doit savoir que je m'en sers. */
+    private fun firstWorn() {
+        val a = account
+        for (bought in wallet?.returns?.purchases.orEmpty()) if (!bought.worn) for (item in bought.items) {
+            val (family, n) = item
+            val used = when (family) {
+                Shop.voiceFamily -> Shop.speakers.find { it.id == a.soundSpeaker }?.number == n
+                Shop.pokeFamily -> a.pokeStyle == n
+                else -> a.skin.withIndex().any { (place, v) -> v == n && com.zogmate.flame.familyAt(place) == family }
+            }
+            if (used) worn += item
+        }
+        if (telling || worn.isEmpty()) return
+        telling = true
+        ask(action("worn", JsonArray(worn.map { pair(it[0], it[1]) })))
     }
 
     private fun questDone(quest: String, day: Long): Boolean {
@@ -372,6 +518,24 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         fun tell(text: String) = sparks { it.copy(said = Said(text, false, kind)) }
         val args = (action as? JsonObject)?.get(kind)
         when (kind) {
+            "worn" -> {
+                telling = false
+                worn -= (args as JsonArray).map { i -> (i as JsonArray).map { it.count() } }.toSet()
+            }
+            "return" -> {
+                val item = (args as JsonArray).map { it.count() }
+                wallet?.returns?.purchases?.find { item in it.items }?.let { bought ->
+                    worn -= bought.items.toSet()
+                    // La tenue perd ses objets toute seule. La voix et l'animation reviennent aux premières.
+                    store.patch {
+                        for ((family, n) in bought.items) {
+                            if (family == Shop.voiceFamily && Shop.speakers.find { it.id == account.soundSpeaker }?.number == n) put("sound_speaker", "")
+                            if (family == Shop.pokeFamily && account.pokeStyle == n) put("poke_style", 0)
+                        }
+                    }
+                    tell(tr("Remboursé : {} Sparks te reviennent.", amount(bought.price.toLong())))
+                }
+            }
             "invite" -> creator?.let { tell(tr("Code {} enregistré ! Un objet est à toi, et {} Sparks arrivent après {} jours de vocal.", it.name, Rules.WELCOMED, Rules.CREATOR_DAYS)) }
             "redeem" -> if (owned.all) tell(tr("Tous les objets sont à toi, ceux à venir aussi."))
             "send" -> tell(tr("{} Sparks envoyés à {}.", (args as JsonObject)["amount"].text(), name(args["to"].text() ?: "")))
@@ -382,7 +546,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
             }
         }
         val presents = presents(new.presents, owned)
-        medal(owned.since)
+        medal(owned)
         sparks { it.copy(owned = owned, wallet = new) }
         fresh = true
         if (account.sparksErased || account.sparksReceipt != receipt) {
@@ -399,22 +563,35 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         if (code == "not_opened" && kind !in CLICKED) sparks { it.copy(wallet = null) }
         when {
             // À refaire quand le registre répondra.
-            kind == "first" -> if (code == "network") {
+            kind == "first" -> if (again(code)) {
                 sparks { it.copy(wallet = null) }
                 asked -= args.text() ?: ""
             }
-            kind == "quest" && code == "network" -> {
+            kind == "quest" && again(code) -> {
                 sparks { it.copy(wallet = null) }
                 quests.removeAll { it.first == args.text() }
             }
-            code == "network" && kind in setOf("send", "gift", "gift_pack") -> {
-                // Le don est peut-être parti : le solde le dira.
+            kind == "won" -> if (again(code)) {
+                sparks { it.copy(wallet = null) }
+                (args as? JsonObject)?.get("table").text()?.let { id -> wins[id]?.let { wins[id] = it.first to false } }
+            }
+            kind == "worn" -> {
+                // À redire quand le registre répondra.
+                telling = false
+                sparks { it.copy(wallet = null) }
+            }
+            kind == "show" -> {
+                store.toast(refusal(code), error = true)
+                store.scope.launch { account.sparksReceipt?.let { check(now.me.identity, it) }?.let { o -> sparks { it.copy(owned = o) } } }
+            }
+            code == "network" && kind in setOf("send", "gift", "gift_pack", "return") -> {
+                // Le don, ou l'achat rendu, est peut-être parti : le solde le dira.
                 say(tr("Pas de réponse. Vérifie ton solde avant de recommencer."))
                 ask("open")
             }
             shown -> {
                 // Assis à la table, je ne vois pas la page des Sparks.
-                if (kind == "stake" && wager?.table == (args as? JsonObject)?.get("table").text()) store.toast(refusal(code), error = true)
+                if (kind in STAKING && wager?.table == (args as? JsonObject)?.get("table").text()) store.toast(refusal(code), error = true)
                 say(refusal(code))
             }
             kind == "rebuy" -> store.toast(refusal(code), error = true)
@@ -426,7 +603,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         refuse(true)
         store.patch {
             put("sparks_erased", true); put("sparks_gift_seen", 0); put("sparks_present_seen", 0); put("sparks_feedback_seen", 0)
-            put("sparks_season_seen", pair(0, 0)); put("sparks_medal_seen", 0)
+            put("sparks_season_seen", pair(0, 0)); put("sparks_medal_seen", 0); put("sparks_badges_seen", JsonArray(emptyList()))
         }
         store.toast(tr("Ton compte Sparks est effacé."))
     }
@@ -504,14 +681,24 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         if (store.shell.visible) store.toast(text, long = true)
     }
 
-    private fun medal(day: Long?) {
-        val since = day ?: return
+    private fun medal(owned: Owned) {
+        val fresh = (owned.badges + if (owned.alpha) listOf(54) else emptyList()).filter { it !in account.badgesSeen }
+        if (fresh.isNotEmpty()) {
+            store.patch { put("sparks_badges_seen", JsonArray((account.badgesSeen + fresh).map(::JsonPrimitive))) }
+            // Un nouvel appareil retient ceux d'avant sans rien dire.
+            val one = fresh.singleOrNull()?.let(Medals::find)
+            if (account.sparksReceipt != null) {
+                if (one != null) store.toast(tr("Nouveau badge : {}. {}.", com.zogmate.model.td(one.name), com.zogmate.model.td(one.goal)), long = true)
+                else if (fresh.size > 1) store.toast(tr("{} nouveaux badges sur ton profil.", fresh.size), long = true)
+            }
+        }
+        val since = owned.since ?: return
         val got = Medals.earned(since)
         val seen = account.medalSeen
         if (got == seen) return
         val known = account.sparksReceipt != null
         store.patch { put("sparks_medal_seen", got) }
-        val badge = Medals.all.getOrNull(got - 1) ?: return
+        val badge = Medals.find(got) ?: return
         if (got > seen && known) store.toast(tr("Nouveau badge : {}. {}.", com.zogmate.model.td(badge.name), Medals.member(since)), long = true)
     }
 
@@ -533,22 +720,35 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         }
         // Le gérant a changé la mise : la mienne me revient.
         val before = paidAt
-        if (before != null && t?.me != null && t.id != before && t.stage == Stage.Waiting && !t.seats[t.me].paid && !p.hosting(now.me.identity)) store.toast(tr("Poker : la mise a changé, tes Sparks te sont rendus."))
+        if (before != null && t?.me != null && t.id != before && t.stage == Stage.Waiting && !t.seats[t.me].paid && !p.hosting(now.me.identity)) store.toast(tr("{} : les réglages ont changé, tes Sparks te sont rendus.", t.kind.title))
         paidAt = t?.takeIf { it.stage == Stage.Waiting && it.me != null && it.seats[it.me].paid }?.id
         // Assis à un tournoi en cours, qui attend ma mise. Ou Zogmate a redémarré en pleine partie : elle y est toujours.
-        if (wager == null && t?.me != null && t.stake > 0 && t.stage != Stage.Over && (entering(p, t, t.me) || (t.seats[t.me].paid && settled != t.id))) {
-            wager = Wager(t.id)
+        if (wager == null && t?.me != null && t.stake > 0 && !t.finished && (entering(p, t, t.me) || (t.seats[t.me].paid && settled != t.id))) {
+            wager = Wager(t)
             settled = null
         }
         cashgame(p)
         val w = wager ?: return
         val table = t?.takeIf { it.id == w.table }
+        if (!w.even && table != null) {
+            w.hearOrder(table, p.prizes.size)
+            w.seen()
+            w.channel = table.channel
+        }
+        if (table == null && !now.online) {
+            w.lost = true
+            w.gone = null
+        }
+        val here = now.server?.myChannel ?: 0
+        val claim = w.won
         val (what, every) = when {
-            w.won -> about("claim", w.table) to CLAIM
+            claim != null -> claim to CLAIM
             // Connexion perdue : je peux revenir. Le registre patiente un moment.
             table == null && !now.online -> return
+            w.even -> w.evenNews(table, here) ?: return
             table?.me != null -> progress(w, p, table, table.me)
-            // J'ai quitté la table, ou elle a fermé.
+            table == null && w.started -> w.vanished(here) ?: return
+            // J'ai quitté la table.
             else -> about(if (w.started) "concede" else "unstake", w.table) to BEAT
         }
         val said = w.said
@@ -558,21 +758,18 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         }
     }
 
-    private fun about(kind: String, table: String) = action(kind) { put("table", table) }
-    private fun playing(table: String, players: Int) = action("playing") { put("table", table); put("players", players) }
-
     /** J'arrive en cours de partie : ma place attend ma mise. */
     private fun entering(p: Play, t: Table, me: Int) = p.felt?.rebuy == "Asked" && !t.seats[me].paid
 
     private fun progress(w: Wager, p: Play, t: Table, me: Int): Pair<JsonElement, Long> {
-        val players = t.seats.count { it.paid }
+        val players = t.paid
         return when (t.stage) {
             Stage.Waiting -> playing(t.id, 0) to BEAT
             Stage.Poker -> {
                 w.started = true
                 val hand: Hand? = t.poker?.hands?.getOrNull(me)
                 when {
-                    entering(p, t, me) -> action("stake") { put("table", t.id); put("amount", t.stake) } to RETRY
+                    entering(p, t, me) -> staking(t) to RETRY
                     // Trop tard : si ma mise est partie, elle me revient.
                     !t.seats[me].paid -> about("concede", t.id) to BEAT
                     hand?.status != Status.Out -> playing(t.id, players) to BEAT
@@ -580,13 +777,11 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
                     p.felt?.rebuy == "Asked" -> action("rebuy") { put("table", t.id); put("entry", (p.felt.entries.getOrNull(me) ?: 1) + 1) } to RETRY
                     // Tant que je peux revenir, je n'ai pas perdu.
                     p.felt?.rebuy == "Open" || p.coming(me) > 0 -> playing(t.id, players) to BEAT
-                    else -> about("concede", t.id) to BEAT
+                    // Encore trop de joueurs devant moi : ma place n'est pas payée. Sinon, le classement dira ce que j'ai gagné.
+                    t.poker.hands.withIndex().count { (i, h) -> h.status != Status.Out || p.coming(i) > 0 } >= p.prizes.size -> about("concede", t.id) to BEAT
+                    else -> playing(t.id, players) to BEAT
                 }
             }
-            Stage.Over -> if (t.over.firstOrNull() == me) {
-                w.won = true
-                about("claim", t.id) to CLAIM
-            } else about("concede", t.id) to BEAT
             else -> about("concede", t.id) to BEAT
         }
     }
@@ -627,18 +822,21 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
                 if (stake != null && stake.pot > 0) store.toast(tr("Tu quittes la table avec {} Sparks.", amount(stake.pot.toLong())))
             }
         }
-        if (ticket != null && kind in setOf("stake", "rebuy", "bring")) {
-            if (kind == "stake" && wager?.table != table) wager = Wager(table)
+        if (ticket != null && (kind in STAKING || kind == "rebuy" || kind == "bring")) {
+            // La table a pu changer entre-temps : la mise se reprend.
+            if (kind in STAKING && wager?.table != table) wager = now.play.table?.takeIf { it.id == table }?.let(::Wager) ?: Wager(table, kind == "wager", 0)
             if (now.play.table?.id == table) store.games.act("Ticket", ticket)
         }
-        val w = wager?.takeIf { it.table == table && kind in setOf("stake", "unstake", "playing", "rebuy", "concede", "claim") } ?: return
+        val w = wager?.takeIf { it.table == table && (kind in STAKING || kind in setOf("unstake", "playing", "rebuy", "concede", "claim", "ranking")) } ?: return
         // Reprise, ou rendue avant le début.
         if (stake == null) return settle()
         w.pot = stake.pot
         when (stake.fate) {
             "won" -> {
                 settle()
-                store.gains(listOf(stake.pot to tr("tu remportes la partie")))
+                // Un registre d'avant le partage ne dit pas ce que j'ai gagné : tout.
+                val shared = stake.won in 1 until stake.pot
+                store.gains(listOf(if (shared) stake.won to tr("ta part du pot") else stake.pot to tr("tu remportes la partie")))
             }
             "lost" -> settle()
             "refunded" -> {
@@ -693,6 +891,8 @@ fun refusal(code: String) = when (code) {
     "already_invited" -> tr("Tu as déjà donné un code créateur.")
     "already_sponsored" -> tr("Tu as déjà un parrain.")
     "too_late_for_sponsor" -> tr("Le code d'un parrain se donne dans la semaine qui suit ton arrivée.")
+    "not_returnable" -> tr("Cet achat ne se rembourse plus.")
+    "returned_enough" -> tr("Tu as fait tes remboursements du mois.")
     "they_own_it" -> tr("Cette personne l'a déjà.")
     "no_account" -> tr("Cette personne n'a pas activé ses Sparks.")
     "too_soon" -> tr("Tu pourras envoyer des Sparks une semaine après ton arrivée.")

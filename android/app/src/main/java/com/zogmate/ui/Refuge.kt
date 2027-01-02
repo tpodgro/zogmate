@@ -717,7 +717,7 @@ private fun Dawn(state: State, p: Play, t: Table, v: NightView) = Page {
             "Chased" -> tr("Plus aucun Souffleur dans le refuge.")
             "Outnumbered" -> tr("Il ne reste plus assez de flammes pour leur résister.")
             else -> tr("Personne n'a tenu les volets : la tempête a éteint le grand feu.")
-        },
+        } + potText(LocalStore.current.purse, p, t)?.let { " $it" }.orEmpty(),
     )
     // Les gagnants d'abord.
     val (blowers, flames) = t.seats.indices.partition { v.blows(it) }

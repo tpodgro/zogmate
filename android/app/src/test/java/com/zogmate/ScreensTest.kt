@@ -39,6 +39,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -1005,6 +1006,130 @@ class ScreensTest {
         rule.onNodeWithText("Ta flamme").performScrollTo().assertExists()
     }
 
+    /** Une mise hors poker : je la choisis, je la pose, et les gagnants que dit le serveur partent au registre. */
+    @Test
+    fun sideBets() {
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
+        rule.runOnIdle { store.party() }
+        settle()
+        registry("\"open\"", wallet(500))
+        says("""{"Games":[]}""")
+        says("""{"Wager":{"stake":0,"winners":null}}""")
+        says(table("Refuge", night, "\"Waiting\"", 5))
+        images()
+        rule.onNodeWithText("25").performScrollTo().performClick()
+        settle()
+        assertTrue(engine.sent("Game").any { it.toString() == "{\"Wager\":25}" })
+        says("""{"Wager":{"stake":25,"winners":null}}""")
+        says(table("Refuge", night, "\"Waiting\"", 5))
+        settle()
+        rule.onNodeWithText("Essayer seul, avec des robots").assertDoesNotExist()
+        rule.onNodeWithText("Miser 25 Sparks").performScrollTo()
+        settle()
+        picture("150-mise-refuge")
+        rule.onNodeWithText("Miser 25 Sparks").performClick()
+        settle()
+        assertEquals(1, asked("\"wager\":{\"table\":\"refuge\",\"amount\":25}"))
+        val paid = { stage: String -> table("Refuge", night, stage, 5).replace("\"paid\":false", "\"paid\":true") }
+        says(paid(hour("Meeting", "\"caller\":1")))
+        settle()
+        assertTrue(asked("\"playing\":{\"table\":\"refuge\",\"players\":5}") >= 1)
+        // La fin : les gagnants arrivent juste avant la table, et la part se dit.
+        says("""{"Wager":{"stake":25,"winners":["${FakeEngine.ME}","${id(1)}","${id(2)}"]}}""")
+        says(paid(hour("Over", "\"ending\":\"Chased\",\"blowers\":[3,4]")))
+        images()
+        picture("151-fin-refuge")
+        assertTrue(asked("\"ranking\":{\"table\":\"refuge\",\"order\":[\"${FakeEngine.ME}\",\"${id(1)}\",\"${id(2)}\"]}") >= 1)
+        assertTrue(asked("\"won\":") == 0) // ce registre ne compte pas encore les victoires
+        rule.onNodeWithText("Ta part de 42 Sparks arrive…", substring = true).assertExists()
+    }
+
+    /** Un tournoi qui paie deux places : la mise le dit, le podium montre les parts, et le classement part au registre. */
+    @Test
+    fun sharedPot() {
+        show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
+        rule.runOnIdle { store.party() }
+        settle()
+        registry("\"open\"", wallet(5000))
+        says("""{"Games":[]}""")
+        fun felt(t: String) = """{"Poker":[${t.removePrefix("{\"Table\":").dropLast(1)},{"house":{"rebuy":0,"cash":0},"level":1,"entries":[1,1,1,1],"rebuy":"No","last_call":false,"may_show":false,"coming":[0,0,0,0],"leaving":false,"brought":0,"hand":0,"nets":[]}]}"""
+        val rules = """{"stake":50,"seconds":30,"level":4}"""
+        says("""{"Winners":1}""")
+        says(felt(table("Poker", rules, "\"Waiting\"", 4)))
+        images()
+        rule.onNodeWithText("Les 2 premiers").performScrollTo().performClick()
+        settle()
+        assertTrue(engine.sent("Game").any { it.toString() == "{\"Winners\":2}" })
+        says("""{"Winners":2}""")
+        says(felt(table("Poker", rules, "\"Waiting\"", 4)))
+        settle()
+        rule.onNodeWithText("Places payées").performScrollTo()
+        settle()
+        picture("152-places-payees")
+        // En dessous de l'annonce du haut.
+        rule.onNodeWithText("Joueurs (4 sur", substring = true).performScrollTo()
+        rule.onNodeWithText("Miser 50 Sparks").performClick()
+        settle()
+        assertEquals(1, asked("\"stake_shared\":{\"table\":\"poker\",\"amount\":50,\"places\":2}"))
+        fun hand(chips: Int, status: String) = """{"chips":$chips,"bet":0,"status":"$status","cards":[],"last":null,"won":0,"rank":null,"away":false}"""
+        fun playing(mine: String) = """{"Poker":{"number":9,"button":1,"blinds":[10,20],"raise_in":95000,"board":[],"pot":0,"hands":[$mine,${hand(3000, "Playing")},${hand(3000, "Playing")},${hand(0, "Out")}],"turn":1,"call":0,"raise":[0,0],"over":false,"best":[]}}"""
+        val paid = { stage: String -> felt(table("Poker", rules, stage, 4).replace("\"paid\":false", "\"paid\":true")) }
+        says(paid(playing(hand(1500, "Playing"))))
+        settle()
+        says(paid("""{"Over":[1,0,2,3]}"""))
+        images()
+        picture("153-podium-partage")
+        // 200 Sparks : 130 au premier, 70 au deuxième.
+        rule.onNodeWithText("130 Sparks").assertExists()
+        rule.onNodeWithText("70 Sparks").assertExists()
+        assertTrue(asked("\"ranking\":{\"table\":\"poker\",\"order\":[\"${id(1)}\",\"${FakeEngine.ME}\"]}") >= 1)
+        assertEquals(0, asked("\"claim\""))
+    }
+
+    /** Mes badges, ma carte, et un achat à rendre. */
+    @Test
+    fun medals() {
+        fun owned(badges: List<Int>, shown: List<Int> = emptyList(), since: Long? = null) = com.zogmate.model.Owned(alpha = true, badges = badges, shown = shown, since = since)
+        val many = listOf(12, 13, 14, 19, 24, 30, 38, 51)
+        assertEquals(listOf(54, 12), com.zogmate.app.Medals.card(owned(listOf(12))))
+        assertEquals(listOf(54, 38, 30, 24, 19, 51), com.zogmate.app.Medals.card(owned(many)))
+        assertEquals(listOf(14, 12), com.zogmate.app.Medals.card(owned(many, listOf(14, 12, 53))))
+        show()
+        rule.runOnIdle { store.party() }
+        settle()
+        val until = System.currentTimeMillis() / 1000 + 5 * 86400
+        val state = wallet(1240, ""","badges":true,"returns":{"left":2,"purchases":[{"items":[[3,5]],"price":120,"worn":false,"until":$until}]}""")
+        fun told(more: String) = rule.runOnIdle {
+            store.handle(com.zogmate.core.json.parseToJsonElement(
+                """{"on":"sparks","action":"open","answer":{"state":$state,"receipt":{"body":"moi","signature":"s"},"ticket":null},"owned":{"identity":"${FakeEngine.ME}","all":false,"items":[[3,5]],"since":20300$more}}""",
+            ) as kotlinx.serialization.json.JsonObject)
+        }
+        told(""","alpha":true,"badges":${many}""")
+        settle()
+        tap("Toi")
+        rule.onNodeWithText("Badges").performScrollTo().performClick()
+        settle()
+        picture("154-badges")
+        rule.onNodeWithContentDescription("Bienvenue").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("Mettre sur ma carte").assertExists()
+        rule.runOnIdle { store.purse.showMedals(listOf(54, 12)) }
+        settle()
+        assertEquals(1, asked("\"show\":[54,12]"))
+        rule.onNodeWithContentDescription("Revenir").performClick()
+        settle()
+        rule.onNodeWithText("Sparks").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("Rembourser un achat").performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("120 Sparks", substring = true).performClick()
+        settle()
+        picture("155-rembourser")
+        rule.onNodeWithText("Rembourser").performClick()
+        settle()
+        assertEquals(1, asked("\"return\":[3,5]"))
+    }
+
     @Test
     fun stakes() {
         show(account = ACCOUNT.dropLast(1) + ""","calm":true}""")
@@ -1026,7 +1151,7 @@ class ScreensTest {
         says(felt(other.replace("\"id\":\"poker\"", "\"id\":\"poker2\"").replace("\"stake\":50", "\"stake\":100"), 0))
         settle()
         org.junit.Assert.assertTrue(asked("\"unstake\":{\"table\":\"poker\"}") >= 1)
-        org.junit.Assert.assertTrue(store.now.toasts.any { "la mise a changé" in it.text })
+        org.junit.Assert.assertTrue(store.now.toasts.any { "les réglages ont changé" in it.text })
         says(felt(table("Poker", """{"stake":0,"seconds":30,"level":4}""", "\"Waiting\"", 3), 2))
         registry("\"open\"", wallet(5000))
         images()

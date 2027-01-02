@@ -95,7 +95,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 
-private enum class Page { Look, Sparks, Feedback, Voice, Alerts, App, Devices, Report, About }
+private enum class Page { Look, Sparks, Feedback, Voice, Alerts, App, Devices, Report, About, Medals }
 
 @Composable
 fun myColor(a: Account) = flameColor(a.nickname, a.look.takeIf { a.lookSet })
@@ -121,6 +121,7 @@ fun MePage(state: State) {
         null -> Menu(state) { page = it }
         Page.Look -> WardrobePage(state, "couleur") { page = null }
         Page.Sparks -> SubPage("Sparks", { page = null }) { SparksPage(state) }
+        Page.Medals -> SubPage(tr("Badges"), { page = null }) { MedalsPage(state) }
         Page.Feedback -> SubPage(tr("Donner ton avis"), { page = null }) { FeedbackPage(state) }
         Page.Voice -> SubPage(tr("Voix"), { page = null }) { VoiceSettings(state) }
         Page.Alerts -> SubPage(tr("Sons et notifications"), { page = null }) { AlertSettings(state) }
@@ -164,8 +165,10 @@ private fun Menu(state: State, go: (Page) -> Unit) {
             Item(tr("Ta chaîne Twitch"), sub = a.twitch?.takeIf { it.isNotEmpty() }?.let { "twitch.tv/$it" } ?: tr("Les autres verront quand tu es en direct"), icon = Icon.Live, onClick = { twitching = true })
             Item(tr("Ta flamme"), sub = tr("Couleur, silhouette, visage et tenue"), icon = Icon.Palette, onClick = { go(Page.Look) })
             Item("Sparks", sub = tr("Ta saison, tes défis et ce qui en rapporte"), icon = Icon.Diamond, onClick = { go(Page.Sparks) })
+            state.sparks.owned?.takeIf { it.since != null }?.let { o ->
+                Item(tr("Badges"), sub = tr("{} gagnés sur {}", com.zogmate.app.Medals.of(o).size, com.zogmate.app.Medals.families.sumOf { it.medals.size }), icon = Icon.Star, onClick = { go(Page.Medals) })
+            }
         }
-        Seniority(state)
         Section(tr("Réglages")) {
             Item(tr("Voix"), sub = tr("Micro, bruit de fond, volume"), icon = Icon.Mic, onClick = { go(Page.Voice) })
             Item(tr("Sons et notifications"), icon = Icon.Volume, onClick = { go(Page.Alerts) })
@@ -351,7 +354,7 @@ private fun AlertSettings(state: State) {
     }
     if (a.blocked.isNotEmpty()) Section(tr("Personnes bloquées")) {
         for ((identity, who) in a.blocked.entries.sortedBy { it.value.name.lowercase() }) {
-            val what = listOfNotNull(tr("Pokes").takeIf { who.pokes }, tr("Chuchotements").takeIf { who.whispers }).joinToString(", ")
+            val what = listOfNotNull(tr("Pokes").takeIf { who.pokes }, tr("Chuchotements").takeIf { who.whispers }, tr("Objets des jeux").takeIf { who.tosses }).joinToString(", ")
             Item(who.name.ifEmpty { "#" + identity.take(5) }, sub = what, icon = Icon.Block, after = { Button(tr("Débloquer"), { store.unblock(identity) }) })
         }
     }

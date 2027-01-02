@@ -18,7 +18,7 @@ import kotlinx.serialization.json.JsonElement
 data class Folder(val id: Int, val name: String = "", val open: Boolean = false)
 
 @Serializable
-data class Blocked(val name: String = "", val pokes: Boolean = false, val whispers: Boolean = false)
+data class Blocked(val name: String = "", val pokes: Boolean = false, val whispers: Boolean = false, val tosses: Boolean = false)
 
 /**
  * Ce que mes appareils partagent, avec les noms et les valeurs de départ de l'application
@@ -110,6 +110,9 @@ data class Account(
     /** Le numéro d'une saison, et le dernier palier annoncé. */
     @SerialName("sparks_season_seen") val seasonSeen: List<Int> = listOf(0, 0),
     @SerialName("sparks_medal_seen") val medalSeen: Int = 0,
+    @SerialName("sparks_badges_seen") val badgesSeen: List<Int> = emptyList(),
+    /** On peut me chuchoter pendant que je montre mon écran. */
+    @SerialName("share_whispers") val shareWhispers: Boolean = true,
     @SerialName("sparks_hidden") val sparksHidden: List<String> = emptyList(),
     @SerialName("backed_up") val backedUp: Boolean = false,
     /** Quand le rappel de sauvegarde s'est montré, en secondes. */

@@ -287,7 +287,7 @@ private fun ServerMenu(state: State, s: Server, setup: () -> Unit, close: () -> 
     }
     Sheet(close) {
         SheetTitle(s.name)
-        Item(tr("Inviter un ami"), sub = tr("Envoie le lien de ce serveur"), icon = Icon.PersonAdd, onClick = { hands.share(invitation(state.address)); close() })
+        Item(tr("Inviter un ami"), sub = tr("Envoie le lien de ce serveur"), icon = Icon.PersonAdd, onClick = { hands.share(invitation(s.alias ?: s.shorter ?: state.address)); close() })
         if (s.mayCreate) Item(tr("Créer un canal"), icon = Icon.Add, onClick = { page = "new" })
         if (s.adminable) Item(tr("Réglages du serveur"), icon = Icon.Settings, onClick = { close(); setup() })
         if (s.may(Right.NICKNAME)) Item(tr("Changer de pseudo"), icon = Icon.Edit, onClick = { page = "name" })
@@ -413,7 +413,7 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
                 }
             }
         }
-        (if (mine) state.sparks.owned else s.proofs[p.identity]?.owned)?.since?.let { SeniorityLine(it, Modifier.padding(start = 8.dp, top = 10.dp)) }
+        (if (mine) state.sparks.owned else s.proofs[p.identity]?.owned)?.let { CardMedals(it, Modifier.padding(start = 8.dp, top = 10.dp)) }
         s.profiles[p.identity]?.about?.takeIf { it.isNotBlank() }?.let { Txt(it, Modifier.padding(horizontal = 8.dp, vertical = 12.dp), Type.body) }
         s.twitchOf(p).takeIf { it.isNotEmpty() }?.let { channel ->
             Item(if (s.onTwitch(p)) tr("Regarder son stream Twitch") else tr("Chaîne Twitch"), sub = "twitch.tv/$channel", icon = Icon.Live, onClick = { hands.link("https://www.twitch.tv/$channel") })
@@ -457,6 +457,7 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
         val b = a.blocked[p.identity] ?: Blocked()
         Toggle(tr("Bloquer ses pokes"), b.pokes, icon = Icon.Block) { store.block(p, b.copy(pokes = it)) }
         Toggle(tr("Bloquer ses chuchotements"), b.whispers, icon = Icon.Block) { store.block(p, b.copy(whispers = it)) }
+        Toggle(tr("Ignorer ses objets"), b.tosses, tr("Pendant les jeux, tu ne verras ni n'entendras plus ce que cette personne lance"), Icon.Block) { store.block(p, b.copy(tosses = it)) }
         val here = s.channels[p.channel]
         val tended = s.fine && here != null && !s.isBot(p) && p.role != Role.Admin && s.manages(here)
         val barred = tended && p.channel != s.home && !s.isBoss(p.channel, p.identity)

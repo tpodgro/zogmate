@@ -61,6 +61,11 @@ data class Server(
     val silences: Map<Long, ChannelSilence> = emptyMap(),
     val hidden: Set<Long> = emptySet(),
     val noWhispers: Set<Long>? = null,
+    /** Ceux qui partagent leur écran et refusent qu'on leur chuchote. Rien : ce serveur ne le dit pas. */
+    val shareNoWhispers: Set<Long>? = null,
+    /** L'alias du serveur, ou le nom de domaine qui suffit pour le rejoindre. */
+    val alias: String? = null,
+    val shorter: String? = null,
     val openChannels: Set<Long> = emptySet(),
     val listening: Map<Long, Long> = emptyMap(),
     val extras: Map<Long, ChannelExtra> = emptyMap(),

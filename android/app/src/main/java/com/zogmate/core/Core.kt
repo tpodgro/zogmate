@@ -34,9 +34,9 @@ interface Engine {
 }
 
 object Core : Engine {
-    fun start(home: String, listener: Listener) {
+    fun start(home: String, listener: Listener, context: android.content.Context) {
         System.loadLibrary("zogmate_mobile")
-        open(Native.start(home, listener))
+        open(Native.start(home, listener, context))
     }
 
     override fun call(name: String, args: JsonElement): JsonElement =

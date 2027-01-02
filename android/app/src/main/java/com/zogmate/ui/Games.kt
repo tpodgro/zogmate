@@ -48,6 +48,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -76,6 +77,7 @@ import com.zogmate.model.Right
 import com.zogmate.model.Server
 import com.zogmate.model.may
 import com.zogmate.model.mayIn
+import com.zogmate.model.Shop
 import com.zogmate.model.tr
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
@@ -325,13 +327,16 @@ private fun GameMenu(state: State, p: Play, t: Table, close: () -> Unit) {
     val host = p.hosting(me)
     var page by remember { mutableStateOf("") }
     val prefs by Local.prefs.collectAsState()
+    // Éliminé à une place payée, on garde sa part en partant.
+    val safe = t.places > 1 && t.me != null && t.poker?.hands?.getOrNull(t.me)?.status == com.zogmate.game.Status.Out
+    val losing = t.runs && t.stake > 0 && !safe
     when (page) {
         "leave" -> return Confirm(
             if (p.cash) tr("Quitter la table ?") else tr("Quitter la partie ?"),
-            if (p.cash) tr("Tu repars avec tes jetons, ce coup-ci est abandonné.") else if (t.stage == Stage.Poker && t.stake > 0) tr("Ta mise sera perdue.") else tr("Les autres continuent sans toi."),
+            if (p.cash) tr("Tu repars avec tes jetons, ce coup-ci est abandonné.") else if (losing) tr("Ta mise sera perdue.") else tr("Les autres continuent sans toi."),
             tr("Quitter"), close,
         ) { games.act("Leave"); close() }
-        "close" -> return Confirm(tr("Fermer la partie ?"), tr("Elle s'arrête pour tout le monde."), tr("Fermer"), close) { games.act("Close"); close() }
+        "close" -> return Confirm(tr("Fermer la partie ?"), if (t.runs && t.kind != Kind.Poker && t.stake > 0) tr("Elle s'arrête pour tout le monde, et chacun retrouvera sa mise.") else tr("Elle s'arrête pour tout le monde."), tr("Fermer"), close) { games.act("Close"); close() }
         "rules" -> return PokerRules(p, t, close)
         "hands" -> return HandsSheet(p, close)
         "test" -> return Drill(p, t, close)
@@ -380,8 +385,11 @@ fun ReactSheet(state: State, p: Play, t: Table, target: Int? = null, close: () -
         }
         if (p.mayThrow(s) && s.may(Right.REACT)) {
             Txt(if (target != null) tr("Lancer un objet sur {}", t.name(target)) else tr("Lancer un objet"), Modifier.padding(start = 6.dp, top = 14.dp, bottom = 8.dp), Type.label, pal.strong)
-            val all = t.targets()
+            val all = p.targets()
+            val wait by produceState(games.cooling()) { while (value > 0) { kotlinx.coroutines.delay(250); value = games.cooling() } }
+            if (wait > 0) Dim(tr("Prochain objet dans {} s", (wait + 999) / 1000), Modifier.padding(start = 6.dp, bottom = 6.dp))
             grid(Dealer.THROWS.keys, item) {
+                if (wait > 0) return@grid
                 val to = target ?: all.singleOrNull()
                 if (to != null) { games.throwAt(to, it); close() } else item = it
             }
@@ -523,7 +531,9 @@ private fun WaitingRoom(state: State, p: Play, t: Table) {
                     if (kind.least > 2) tr("Il faut être au moins {}. Tout le canal voit ta partie et peut la rejoindre.", kind.least)
                     else tr("Il faut être au moins deux. Tout le canal voit ta partie et peut la rejoindre."),
                 ) else if (stake > 0 && here.any { !it.paid }) Dim(tr("On commence quand chacun a déposé sa mise."))
-                if (kind.robots && s.protocol >= 42) Robots(t)
+                // Les robots ne misent pas.
+                if (kind.robots && s.protocol >= 42 && stake == 0L) Robots(t)
+                if (kind != Kind.Poker && s.protocol >= 52 && Shop.live) Card { WagerSetup(t) }
                 Setup(state, p, t)
             } else Tags(p, t)
             if (kind == Kind.Refuge) RefugeRules()
@@ -594,7 +604,7 @@ private fun Tags(p: Play, t: Table) {
         Kind.Poker -> listOf(if (p.room > 0) roomName(p.room) else "") + if (p.cash) listOf(tr("Cashgame"), tr("Blindes {} / {}", p.felt!!.house.cash, p.felt.house.cash * 2), tr("{} s pour jouer", t.number("seconds")))
         else listOf(
             if ((p.felt?.house?.rebuy ?: 0) > 0) tr("Recave jusqu'au niveau {}", p.felt!!.house.rebuy) else "",
-            if (t.stake > 0) tr("Mise : {} Sparks", amount(t.stake)) else tr("Gratuit"), tr("{} s pour jouer", t.number("seconds")), tr("Blindes toutes les {} min", t.number("level")),
+            if (t.stake > 0) tr("Mise : {} Sparks", amount(t.stake)) else tr("Gratuit"), if (t.stake > 0 && t.places > 1) winnersLabel(t.places) else "", tr("{} s pour jouer", t.number("seconds")), tr("Blindes toutes les {} min", t.number("level")),
         )
         Kind.Refuge -> listOf(
             nightPlaceName(t.nightPlace), voiceName(t.setup["voices"]?.jsonPrimitive?.contentOrNull), tr("Souffleurs : {}", blowersFor(t.number("blowers"), maxOf(4, t.seats.size))),
@@ -606,7 +616,7 @@ private fun Tags(p: Play, t: Table) {
         )
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        for (x in all) if (x.isNotEmpty()) Box(Modifier.clip(Pill).background(pal.raised).padding(horizontal = 12.dp, vertical = 5.dp)) { Txt(x, style = Type.tinyBold, color = pal.strong) }
+        for (x in (if (t.stake > 0 && t.kind != Kind.Poker) listOf(tr("Mise : {} Sparks", amount(t.stake))) else emptyList()) + all) if (x.isNotEmpty()) Box(Modifier.clip(Pill).background(pal.raised).padding(horizontal = 12.dp, vertical = 5.dp)) { Txt(x, style = Type.tinyBold, color = pal.strong) }
     }
 }
 

@@ -326,6 +326,10 @@ fun ShareSheet(state: State, close: () -> Unit) {
         if (state.showing != Show.Front && state.showing != Show.Back) Item(tr("Ma caméra"), sub = tr("Tu choisis l'avant ou l'arrière quand tu veux"), icon = Icon.Camera, onClick = { close(); hands.show(Show.Front) })
         if (state.showing != Show.Screen) Item(tr("Mon écran"), sub = tr("Tout ce qui s'y affiche, notifications comprises. Le son du téléphone reste chez toi."), icon = Icon.Screen, onClick = { close(); hands.show(Show.Screen) })
         ShareQuality()
+        if (s.shareNoWhispers != null) {
+            val store = LocalStore.current
+            Toggle(tr("Accepter les chuchotements"), state.account.shareWhispers, tr("On peut te chuchoter pendant que tu partages ton écran"), Icon.Whisper, change = store::shareWhispers)
+        }
         if (!state.inCall) ShareRules(state, s)
     }
 }
