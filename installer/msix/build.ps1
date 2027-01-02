@@ -36,10 +36,6 @@ $work = Join-Path $root "target/msix"
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Force "$work/Assets" | Out-Null
 
-Copy-Item (Join-Path $root "$Bin/zogmate.exe") $work
-# Pour les PC dont le pilote n'a pas OpenGL (voir installer/angle.sh).
-Copy-Item (Join-Path $root "$Bin/av_libglesv2.dll"), (Join-Path $root "$Bin/LICENCE-ANGLE.txt") $work
-Copy-Item (Join-Path $root "LICENSE") $work
 Copy-Item (Join-Path $PSScriptRoot "Assets/*.png") "$work/Assets"
 
 # Le Store exige une version à quatre nombres dont le dernier vaut 0.
@@ -57,6 +53,14 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "makepri new a échoué" }
     Remove-Item priconfig.xml
 } finally { Pop-Location }
+
+# Après l'index seulement : si zogmate.ico y est, Windows le cherche par là pour
+# le raccourci du bureau, et montre une page blanche.
+Copy-Item (Join-Path $root "$Bin/zogmate.exe") $work
+# Pour les PC dont le pilote n'a pas OpenGL (voir installer/angle.sh).
+Copy-Item (Join-Path $root "$Bin/av_libglesv2.dll"), (Join-Path $root "$Bin/LICENCE-ANGLE.txt") $work
+Copy-Item (Join-Path $root "LICENSE") $work
+Copy-Item (Join-Path $root "assets/zogmate.ico") $work
 
 $outPath = Join-Path $root $Out
 New-Item -ItemType Directory -Force (Split-Path $outPath) | Out-Null

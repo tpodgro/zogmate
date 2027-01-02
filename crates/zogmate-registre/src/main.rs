@@ -6,6 +6,7 @@
 //!   zogmate-registre code liste
 //!   zogmate-registre code annuler 1a2b3c4d
 //!   zogmate-registre alias liste
+//!   zogmate-registre alias ouvrir zogma
 //!   zogmate-registre alias retirer zogma
 
 use anyhow::{Context, Result, bail};
@@ -57,6 +58,10 @@ enum Ordre {
 #[derive(Subcommand)]
 enum Alias {
     Liste,
+    /// Ouvre tout de suite un alias réservé, sans la semaine d'attente.
+    Ouvrir {
+        nom: String,
+    },
     /// Retire un alias à son serveur. Plus personne ne peut le prendre.
     Retirer {
         nom: String,
@@ -150,6 +155,7 @@ fn alias(dossier: &Path, adresse: SocketAddr, ordre: Alias) -> Result<()> {
     let key = admin_key(dossier)?;
     let order = match ordre {
         Alias::Liste => Admin::Aliases,
+        Alias::Ouvrir { nom } => Admin::OpenAlias(nom),
         Alias::Retirer { nom } => Admin::BlockAlias {
             name: nom,
             on: true,

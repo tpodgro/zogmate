@@ -37,6 +37,16 @@ static LEVEL: AtomicU8 = AtomicU8::new(0);
 static WANT_SOLID: AtomicBool = AtomicBool::new(false);
 static WANT_MOTION: AtomicBool = AtomicBool::new(false);
 
+/// Pour le rapport et le journal.
+pub fn state() -> &'static str {
+    match LEVEL.load(Relaxed) {
+        0 => "non",
+        FLAT => "flammes à plat",
+        SLOW => "flammes à plat, 30 images par seconde",
+        _ => "décor immobile",
+    }
+}
+
 /// Les flammes en volume demandent trop à cette carte graphique.
 pub fn flat() -> bool {
     LEVEL.load(Relaxed) >= FLAT && !WANT_SOLID.load(Relaxed)

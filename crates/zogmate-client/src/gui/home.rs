@@ -46,6 +46,8 @@ impl Presence {
 #[derive(Clone, Copy)]
 enum Ask {
     Join(usize),
+    /// Sa carte : le regarder si je suis déjà quelque part, le rejoindre sinon.
+    Open(usize),
     Edit(usize),
     Favorite(usize),
     Forget(usize),
@@ -184,7 +186,12 @@ impl App {
                 });
             });
         match ask {
-            Some(Ask::Join(i)) => {
+            Some(Ask::Open(i)) if self.stays() => {
+                let b = self.settings.servers[i].clone();
+                let name = title_of(&b).to_string();
+                self.look_at(ctx, b.address, b.password.unwrap_or_default(), name);
+            }
+            Some(Ask::Join(i) | Ask::Open(i)) => {
                 let b = self.settings.servers[i].clone();
                 if current.as_ref() == Some(&b.address) {
                     self.page = Page::Server;
@@ -402,7 +409,7 @@ impl App {
             }
         }
         if r.clicked() && !self.connecting {
-            *ask = Some(Ask::Join(i));
+            *ask = Some(Ask::Open(i));
         }
         r.context_menu(|ui| self.card_menu(ui, i, ask));
     }

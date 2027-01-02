@@ -85,7 +85,9 @@ pub(super) enum Checked {
 impl Check {
     pub fn start(address: &str, ctx: &egui::Context) -> Self {
         let answer = Arc::new(Mutex::new(None));
-        let (server, out, ctx) = (address.to_string(), answer.clone(), ctx.clone());
+        // Un favori enregistré avec « http:// » devant désigne bien ce serveur.
+        let server = zogmate_proto::address_in_link(address).unwrap_or_else(|| address.into());
+        let (out, ctx) = (answer.clone(), ctx.clone());
         std::thread::spawn(move || {
             let result = tokio::runtime::Builder::new_current_thread()
                 .enable_all()

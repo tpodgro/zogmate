@@ -745,10 +745,31 @@ function requestsCard(desk, fill) {
   el('p', { className: 'aide' }, desk.places ? `${count(desk.left, 'place restante', 'places restantes')}. L'application propose un serveur offert tant qu'il en reste.` : "À 0, l'offre est fermée : l'application ne la montre pas."),
   waiting.length ? el('ul', { className: 'lignes' }, waiting.map(row)) : el('p', { className: 'aide' }, 'Aucune demande en attente.'));
 }
+// Où en est un alias, comme le registre le dit : un mot, ou un mot et ses détails.
+function aliasState(standing) {
+  const [key, more] = typeof standing === 'string' ? [standing, {}] : Object.entries(standing)[0];
+  if (key === 'active') return ['Ouvert', 'bon'];
+  if (key === 'waiting') return ['En attente', ''];
+  return key === 'quiet' ? [`Trop calme, suspendu dans ${more.days} j`, 'mal'] : [`Suspendu, libéré dans ${more.days} j`, 'mal'];
+}
+function aliasCard(all) {
+  const row = (a) => {
+    const [state, look] = aliasState(a.standing);
+    return el('li', {}, el('div', {}, el('strong', {}, a.name), el('div', { className: 'aide' }, `Serveur ${a.server.slice(0, 12)}`)),
+      el('span', { className: `etat ${look}` }, state),
+      state === 'En attente' && button('Ouvrir maintenant', 'petit', async () => {
+        await ask({ open_alias: a.name });
+        say(`L'alias « ${a.name} » est ouvert.`);
+        await open();
+      }));
+  };
+  return card('Alias des serveurs', all.length ? el('ul', { className: 'lignes' }, all.map(row)) : el('p', { className: 'aide' }, 'Aucun alias demandé pour le moment.'),
+    el('p', { className: 'aide' }, "Un alias s'ouvre après une semaine, sauf si tu l'ouvres ici ou si tu l'as choisi toi-même dans l'application avec ton compte Admin."));
+}
 async function pageOffers() {
   const all = await post('/api/offerts', 'list');
-  let desk, trouble;
-  try { desk = await ask('offers'); } catch (e) {
+  let desk, trouble, aliases = [];
+  try { desk = await ask('offers'); aliases = await ask('aliases'); } catch (e) {
     if (e.code === 'signed_out') throw e;
     trouble = el('p', { className: 'carte erreur' }, e.message);
   }
@@ -793,7 +814,7 @@ async function pageOffers() {
   el('p', { className: 'aide' }, "Son administrateur règle tout le reste, mais ne dépasse jamais ces plafonds. L'identifiant devient son adresse : les-potes donne les-potes." + DOMAIN + '.'),
   el('div', {}, el('button', { className: 'principal' }, 'Créer le serveur')));
   return [head('Serveurs offerts', 'Chaque groupe a son serveur sur ton VPS, isolé des autres et du reste de la machine.'), desk ? requestsCard(desk, fill) : trouble, make,
-    card('Serveurs en place', all.length ? el('ul', { className: 'lignes' }, all.map(offerRow)) : el('p', { className: 'aide' }, 'Aucun serveur offert pour le moment.'))];
+    card('Serveurs en place', all.length ? el('ul', { className: 'lignes' }, all.map(offerRow)) : el('p', { className: 'aide' }, 'Aucun serveur offert pour le moment.')), desk && aliasCard(aliases)];
 }
 
 // --- Historique

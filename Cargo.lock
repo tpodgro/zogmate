@@ -6117,7 +6117,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zogmate-admin"
-version = "0.48.1"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -6143,7 +6143,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-client"
-version = "0.48.1"
+version = "0.49.0"
 dependencies = [
  "aec3",
  "anyhow",
@@ -6189,6 +6189,7 @@ dependencies = [
  "windows",
  "windows-collections",
  "windows-core",
+ "windows-future",
  "windows-sys 0.59.0",
  "winresource",
  "x11rb",
@@ -6199,7 +6200,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-proto"
-version = "0.48.1"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -6213,7 +6214,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-registre"
-version = "0.48.1"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -6236,7 +6237,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-server"
-version = "0.48.1"
+version = "0.49.0"
 dependencies = [
  "anyhow",
  "bytes",

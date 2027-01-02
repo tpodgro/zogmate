@@ -237,10 +237,20 @@ pub async fn resolve(server: &str) -> Result<(String, SocketAddr)> {
         Some((host, port)) => format!("{host}:{port}"),
         None => key.clone(),
     };
-    let addr = tokio::net::lookup_host(&target)
-        .await
+    let look = async |target: &str| {
+        let mut found = tokio::net::lookup_host(target).await?;
+        std::io::Result::Ok(found.next())
+    };
+    let mut found = look(&target).await;
+    if found.is_err()
+        && let Some((host, port)) = typed.rsplit_once(':')
+        && let Ok(port) = port.parse::<u16>()
+        && let Some(host) = zogmate_server::alias::at_port(host, port).await
+    {
+        found = look(&format!("{host}:{port}")).await;
+    }
+    let addr = found
         .with_context(|| format!("résolution de {target}"))?
-        .next()
         .ok_or_else(|| anyhow!("aucune adresse pour {target}"))?;
     Ok((key, addr))
 }

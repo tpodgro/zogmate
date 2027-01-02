@@ -30,6 +30,9 @@ impl From<&str> for Problem {
 /// Ce qu'on a pu coller avec l'adresse : une invitation entière, un lien
 /// « zogmate:// », des espaces. Il n'en reste que l'adresse.
 pub fn find_address(pasted: &str) -> String {
+    if let Some(address) = zogmate_proto::address_in_link(pasted) {
+        return address;
+    }
     let edges = |c: char| c.is_whitespace() || "«»\"'“”()<>,;.!".contains(c);
     if let Some(name) = pasted
         .split_whitespace()
@@ -122,7 +125,11 @@ pub fn connection(raw: &str, server: &str) -> Problem {
         // Déjà rédigé pour être lu, et le bouton de confiance s'y accroche.
         return i18n::td(raw).into();
     } else if raw.starts_with("résolution de") || raw.starts_with("aucune adresse") {
-        if bare_name(server) {
+        if raw.contains("invalid port value") {
+            tr(
+                "Cette adresse est mal écrite. Tape seulement le nom du serveur, comme exemple.fr, ou exemple.fr:9988 s'il a un port.",
+            )
+        } else if bare_name(server) {
             tr(
                 "Aucun serveur n'a cet alias. Vérifie-le, ou demande le nom entier, comme MonServeur#K7QF2M9XTB.",
             )
@@ -149,6 +156,12 @@ pub fn connection(raw: &str, server: &str) -> Problem {
         )
     } else if raw.starts_with("version incompatible") {
         tr("Ta version de Zogmate et celle du serveur ne vont pas ensemble. Mets les deux à jour.")
+    } else if raw == zogmate_client::glance::TOO_OLD {
+        // Rien à en dire de plus.
+        return tr(
+            "Ce serveur n'est pas encore à jour : on ne peut pas voir ses canaux sans y entrer.",
+        )
+        .into();
     } else if raw.contains("mot de passe incorrect") {
         tr("Ce serveur demande un mot de passe, et celui-ci n'est pas le bon.")
     } else {
@@ -216,6 +229,8 @@ mod tests {
         let old = "Colle ceci : vocal.exemple.fr\nPour l'installer : https://zogmate.com/";
         assert_eq!(find_address(old), "vocal.exemple.fr");
         assert_eq!(find_address("monpc:9988"), "monpc:9988");
+        // Un lien de site à la place de l'adresse.
+        assert_eq!(find_address("http://vocal.exemple.fr/"), "vocal.exemple.fr");
     }
 
     #[test]
@@ -225,6 +240,8 @@ mod tests {
         assert!(p.text.contains("MonServeur#K7QF2M9XTB"));
         assert_eq!(p.detail.as_deref(), Some(raw));
         assert!(!connection(raw, "vocal.exemple.fr").text.contains('#'));
+        let port = "résolution de a.fr:port: invalid port value";
+        assert!(connection(port, "a.fr:port").text.contains("mal écrite"));
         assert!(broken_code("MonServeur#K7Q"));
         assert!(!broken_code("MonServeur#K7QF2M9XTB"));
         assert!(!broken_code("192.168.1.4"));

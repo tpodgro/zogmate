@@ -6,10 +6,15 @@ use eframe::egui;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
+use zogmate_client::traffic;
 
 const EVERY: Duration = Duration::from_secs(60);
 /// Une ligne dans le journal à chaque fois que la mémoire a changé d'autant, en Mo.
 const STEP: u64 = 200;
+
+/// Débit, en Mbit/s, à partir duquel on dit d'où il vient, et celui où il est retombé.
+const BUSY: f64 = 5.0;
+const QUIET: f64 = 2.0;
 
 /// Le temps qu'un changement finisse de charger ses images.
 const SETTLED: Duration = Duration::from_secs(12);
@@ -41,6 +46,8 @@ pub struct Memory {
     last: Arc<AtomicU64>,
     asked: Option<Instant>,
     noted: u64,
+    /// Le gros débit du moment est déjà dans le journal.
+    busy: bool,
 }
 
 impl App {
@@ -54,21 +61,53 @@ impl App {
         };
         let m = &mut self.memory;
         m.give_back(ctx, place);
-        if m.asked.is_some_and(|t| t.elapsed() < EVERY) {
-            return;
-        }
-        m.asked = Some(Instant::now());
+        // Le dernier relevé, noté dès qu'il arrive.
         let now = m.last.load(Relaxed);
-        // Le relevé suivant se fait à côté : il ne retient pas l'image.
-        let last = m.last.clone();
-        std::thread::spawn(move || last.store(measure(), Relaxed));
         if now.abs_diff(m.noted) >= STEP {
             m.noted = now;
             let shares = self.view.as_ref().map_or(0, |v| v.watching.len());
             tracing::info!(
-                "mémoire : {now} Mo (partages regardés {shares}, partie en cours {}, réduite {})",
+                "mémoire : {now} Mo (je partage {}, partages regardés {shares}, partie en cours {}, réduite {})",
+                self.view.as_ref().is_some_and(|v| v.sharing),
                 self.play.at_table(),
                 hidden,
+            );
+        }
+        if m.asked.is_some_and(|t| t.elapsed() < EVERY) {
+            return;
+        }
+        m.asked = Some(Instant::now());
+        // Il se fait à côté : il ne retient pas l'image.
+        let last = m.last.clone();
+        std::thread::spawn(move || last.store(measure(), Relaxed));
+        self.note_traffic();
+    }
+
+    /// Ce que les serveurs hébergés ici envoient pour les partages, en Mbit/s.
+    /// `None` : aucun ne tourne.
+    pub(super) fn relaying(&self) -> Option<f64> {
+        let running = self.hostings.iter().filter_map(|h| h.running());
+        let rates: Vec<f64> = running.map(|r| r.server.relaying() * 8e-6).collect();
+        (!rates.is_empty()).then(|| rates.iter().sum())
+    }
+
+    /// Écrit dans le journal quand le débit devient gros, et d'où il vient.
+    fn note_traffic(&mut self) {
+        let rates = traffic::rates(EVERY.as_secs());
+        let [down, up] = rates.total();
+        let hosted = self.relaying().unwrap_or(0.0);
+        let total = down + up + hosted;
+        let m = &mut self.memory;
+        if total < QUIET {
+            m.busy = false;
+        } else if total >= BUSY && !m.busy {
+            m.busy = true;
+            tracing::info!(
+                "réseau : {} Mbit/s reçus, {} envoyés ({}), {} pour le serveur hébergé",
+                traffic::number(down),
+                traffic::number(up),
+                rates.detail(),
+                traffic::number(hosted),
             );
         }
     }

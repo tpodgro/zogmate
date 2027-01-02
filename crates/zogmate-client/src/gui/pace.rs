@@ -51,6 +51,9 @@ struct Cost {
     since: Option<(Instant, Duration)>,
     pictures: u32,
     heavy: Option<Instant>,
+    /// Le moment le plus lourd : images par seconde, et millisecondes de processeur
+    /// pour chacune.
+    worst: Option<(f64, f64)>,
 }
 
 impl Cost {
@@ -63,6 +66,10 @@ impl Cost {
             return;
         }
         let one = spent.saturating_sub(since.1).as_secs_f64() / f64::from(self.pictures);
+        let rate = f64::from(self.pictures) / (now - since.0).as_secs_f64();
+        if self.worst.is_none_or(|(r, ms)| rate * one * 1e3 > r * ms) {
+            self.worst = Some((rate, one * 1e3));
+        }
         if one > SHARE * REST.as_secs_f64() {
             self.heavy = Some(now);
         }
@@ -72,6 +79,12 @@ impl Cost {
     fn heavy(&self, now: Instant) -> bool {
         self.heavy.is_some_and(|at| now - at < HEAVY)
     }
+}
+
+/// Ce que dessiner la fenêtre a demandé de plus lourd depuis le lancement, pour le
+/// rapport.
+pub fn worst() -> Option<(f64, f64)> {
+    COST.get().worst
 }
 
 /// Ce que ce fil d'exécution a pris au processeur depuis qu'il existe.

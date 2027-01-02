@@ -59,6 +59,11 @@ utilisateur, sans droits d'administrateur, et crée les raccourcis. Si une
 ancienne version se trouve dans « Program Files », Windows demande une dernière
 fois ton accord pour la retirer.
 
+Il faut Windows 10 ou 11, en 64 bits. Sur un vieux PC, Zogmate s'allège de
+lui-même quand l'ordinateur ne suit pas : flammes à plat, puis moins d'images par
+seconde, puis décor immobile. Si le pilote de la carte graphique n'a pas OpenGL,
+il s'affiche par DirectX.
+
 L'installeur n'est pas signé (un certificat coûte plusieurs centaines d'euros,
 pour un logiciel gratuit) : Windows SmartScreen peut afficher
 « Windows a protégé votre ordinateur ». Clique sur *Informations
@@ -398,6 +403,9 @@ complémentaires* puis *Exécuter quand même*.
   vers quelqu'un qui partage son écran.
 - **Bloquer** : un clic droit sur quelqu'un bloque ses pokes, ses chuchotements, ou
   les deux. La liste est dans les réglages.
+- **Regarder un autre serveur sans quitter le sien** : un clic sur son icône montre
+  ses canaux et qui s'y trouve. Ta voix reste où elle est tant que tu n'entres pas
+  dans un de ses canaux. Le serveur regardé doit être à jour.
 - **Serveurs favoris** dans une barre latérale (un serveur rejoint y reste, jusqu'à
   ce que tu le retires), à ranger en **dossiers** : glisse un
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.
@@ -599,7 +607,10 @@ dernier des deux que tu changes l'emporte.
 - **Réservé aussitôt, ouvert après une semaine** : le serveur doit être resté en ligne
   au moins 151 heures sur les 168 dernières, et avoir vu passer au moins trois personnes
   différentes en une semaine, toi compris. Une réservation qui n'aboutit pas en deux
-  semaines peut être prise par un autre serveur.
+  semaines peut être prise par un autre serveur. L'administrateur de Zogmate n'attend
+  pas : l'alias qu'il choisit avec son compte Admin s'ouvre tout de suite, et il peut
+  ouvrir celui d'un autre depuis le panel, « Serveurs offerts », ou avec
+  `zogmate-registre alias ouvrir zogma`.
 - **Un serveur actif le garde**, sur un VPS comme sur un PC. Sans trois personnes
   différentes par semaine, ses administrateurs sont prévenus dans l'application au bout
   de 7 jours, l'alias est suspendu à 14 jours, puis libéré à 30 jours. Suspendu, il
@@ -770,7 +781,10 @@ utiliser se choisit dans Réglages, « Voix et micro ».
 
 Sans nom de domaine, le serveur utilise un certificat auto-signé : le
 navigateur affiche un avertissement à la première visite (*Paramètres avancés*
-puis *Continuer*). Pour le supprimer, donne un vrai certificat au serveur :
+puis *Continuer*). Un serveur installé sur le VPS du projet envoie ensuite ses
+visiteurs sur `app.zogmate.com`, sauf un navigateur qui y est déjà venu ;
+`https://adresse:9987/?direct` l'évite. Les autres serveurs ne le font pas.
+Pour supprimer l'avertissement, donne un vrai certificat au serveur :
 
 ```toml
 web_cert = "/etc/letsencrypt/live/mon-serveur.fr/fullchain.pem"
@@ -1157,9 +1171,10 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   heure), sans que l'ami la revoie. Qui a ton code peut encombrer ta boîte et retarder les
   demandes des autres, sans pouvoir les lire.
 - Recherche de GIF : elle demande une clé GIPHY, fournie dans les versions
-  publiées quand le secret `GIPHY_API_KEY` du dépôt est renseigné, ou saisie
-  par chacun dans Réglages, « Tchat et contacts ». Une clé gratuite est limitée
-  à 100 recherches par heure.
+  publiées quand le secret `GIPHY_API_KEY` du dépôt est renseigné. Pour
+  l'avoir en compilant soi-même, définir `ZOGMATE_GIPHY_KEY` avant la
+  compilation ; sans clé, la recherche n'est pas proposée. Une clé gratuite est
+  limitée à 100 recherches par heure, pour tout le monde à la fois.
 - Voix du poke : c'est la synthèse vocale du système de celui qui écoute
   (Windows, macOS, `spd-say` ou `espeak` sous Linux, le navigateur pour le
   client web). L'expéditeur choisit un genre de voix, pas une voix précise :

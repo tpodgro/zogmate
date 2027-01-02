@@ -107,7 +107,6 @@ struct Asked {
     file: Option<PathBuf>,
     add: bool,
     remove: Option<PathBuf>,
-    settings: bool,
 }
 
 /// Range des images de proportions `ratios` en rangées pleines : nombre
@@ -320,16 +319,9 @@ impl Gifs {
         }
         let Some(key) = key else {
             ui.add_space(6.0);
-            ui.add(
-                egui::Label::new(tr(
-                    "La recherche de GIF passe par GIPHY et demande une clé. Crée-en une \
-                     gratuitement sur developers.giphy.com, puis colle-la dans Réglages, « \
-                     Tchat et pokes ».",
-                ))
-                .wrap(),
-            );
-            asked.settings = icons::item(ui, icons::SETTINGS, tr("Ouvrir les réglages")).clicked();
-            let free = tr("Ta collection « Mes GIF » fonctionne sans clé.");
+            let none = tr("La recherche de GIF n'est pas disponible dans cette version.");
+            ui.add(egui::Label::new(none).wrap());
+            let free = tr("Ta collection « Mes GIF » fonctionne quand même.");
             ui.label(RichText::new(free).color(p.dim).small());
             return asked;
         };
@@ -498,7 +490,7 @@ impl App {
         let mut chosen = Chosen::default();
         let mut asked = Asked::default();
         let ready = self.extras.gifs.receive();
-        let key = giphy::key(&self.settings.giphy_key);
+        let key = giphy::key();
         let state = &mut self.extras.gifs;
         state.shown &= gifs;
         let recent = &self.settings.recent_emojis;
@@ -512,7 +504,7 @@ impl App {
         let face = egui::Vec2::splat(30.0);
         let open = emoji::panel_button(ui, icons::MOOD, tip, face, |ui| {
             if state.shown {
-                asked = state.page(ui, key.as_deref(), size);
+                asked = state.page(ui, key, size);
             } else {
                 chosen.emoji = emoji::panel(ui, &mut state.picker, recent, size);
             }
@@ -537,11 +529,6 @@ impl App {
             None => {}
         }
         if chosen.gif.is_some() {
-            egui::Popup::close_all(&ctx);
-        }
-        if asked.settings {
-            self.settings_open = true;
-            self.settings_tab = super::prefs::CHAT;
             egui::Popup::close_all(&ctx);
         }
         if asked.add
