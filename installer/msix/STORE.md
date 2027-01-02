@@ -166,6 +166,7 @@ nouvelle note, réponds comme ci-dessus.
 
 > BADGES: 54 badges to earn, six at most on your profile card, and the whole collection in Settings.
 > WARDROBE: materials, beards, wings and hats no longer tear when your flame turns.
+> AFTER AN UPDATE: you are back in your channel with no error and no noise.
 > STURDIER SERVERS: your server holds up better against floods of connections.
 > JOIN BY NAME: a server can have a short alias or its own domain name.
 > Sparks are earned in the app: they can't be bought or turned into money.
@@ -238,6 +239,7 @@ voice server, team chat
 
 > BADGES : 54 badges à gagner, six au plus sur la carte de ton profil, et toute la collection dans les Réglages.
 > GARDE-ROBE : matières, barbes, ailes et chapeaux ne se déchirent plus quand ta flamme tourne.
+> APRÈS UNE MISE À JOUR : tu reviens dans ton canal sans erreur ni bruit.
 > SERVEURS PLUS SOLIDES : ton serveur résiste mieux aux connexions en masse.
 > REJOINDRE PAR NOM : un serveur peut avoir un alias court ou son nom de domaine.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.

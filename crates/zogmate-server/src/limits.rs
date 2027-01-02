@@ -42,6 +42,18 @@ impl HostLimits {
         clients || files
     }
 
+    /// Ce qu'on enregistre : un réglage au plafond devient « sans limite », pour
+    /// suivre le plafond si l'hébergeur le relève.
+    pub fn kept(&self, mut s: ServerSettings) -> ServerSettings {
+        if self.max_clients > 0 && s.max_clients == self.max_clients {
+            s.max_clients = 0;
+        }
+        if self.max_file_mb > 0 && s.max_file_mb == self.max_file_mb {
+            s.max_file_mb = 0;
+        }
+        s
+    }
+
     pub fn storage(&self) -> Option<u64> {
         (self.max_storage_mb > 0).then(|| self.max_storage_mb.saturating_mul(1024 * 1024))
     }
@@ -159,6 +171,16 @@ mod tests {
             let mut s = settings(clients, files);
             assert_eq!(limits.bound(&mut s), over);
             assert_eq!((s.max_clients, s.max_file_mb), want);
+        }
+        // Au plafond, le réglage suit un plafond relevé. En dessous, il reste.
+        let raised = HostLimits {
+            max_clients: 40,
+            ..limits
+        };
+        for (clients, want) in [(20, 40), (8, 8)] {
+            let mut s = limits.kept(settings(clients, 25));
+            raised.bound(&mut s);
+            assert_eq!((s.max_clients, s.max_file_mb), (want, 25));
         }
         let mut free = settings(0, 0);
         assert!(!HostLimits::default().bound(&mut free));
