@@ -334,10 +334,15 @@ function skinOn(form, middle, wide, tall) {
   };
   return { lay, pin, ground, depth, face, rows, kx };
 }
+// La profondeur d'une barbe : elle suit la joue, puis pend devant. `x` : `a`, en rayons de flamme.
+const beardDepth = (skin, middle, wide) => (x, b, a) => {
+  const down = clamp((b - middle - 20) / 60), hang = clamp((b - 345) / 50), round = 0.95 * wide * Math.sqrt(Math.max(0, 1 - (x / wide / 1.02) ** 2));
+  return mixed(skin.depth(a, b) + 0.015, mixed(round, 0.55 * wide + round * 0.42, hang), down * down * (3 - 2 * down));
+};
 // Où va une forme quand la tête tourne : rien si elle est passée de l'autre côté, deux
 // fois si un motif est peint devant et derrière. `how` : 'peau', une matière ; 'ball', posé
 // sur le visage ; 'verre', des lunettes, un peu devant lui ; 'beard', une barbe : elle suit la
-// joue, puis pend devant ;
+// joue, puis pend devant ; 'lips', une bouche au milieu de cette barbe ;
 // 'rigid', un chapeau ; 'neck', au cou ; 'suit', un costume, sous la tête ; 'back', dans le dos ; 'tool', dans sa main ; 'other', dans l'autre ;
 // rien, au sol. `side` : 1, devant seulement ; -1, dans le dos seulement ; 2, devant,
 // mais dessiné vu de dos ; 3, sous le menton : la flamme le cache, pas le tour.
@@ -369,10 +374,7 @@ function turnHead(gaze, form, now, back, spin = 0, rear = false) {
   // Une monture : presque plate devant, puis ses branches filent le long de la tête. Un
   // verre (`flat`) reste plat, même large.
   const glass = (x, flat) => { const far = Math.abs(x); return far < 0.84 || flat ? 0.05 + 0.93 * wide * Math.sqrt(Math.max(0, 1 - (0.78 * x) ** 2)) : mixed(0.05 + 0.93 * wide * 0.755, 0, clamp((far - 0.84) / 0.13)); };
-  const beard = (x, b, a) => {
-    const down = clamp((b - middle - 20) / 60), hang = clamp((b - 345) / 50), round = 0.95 * wide * Math.sqrt(Math.max(0, 1 - (x / wide / 1.02) ** 2));
-    return mixed(skin.depth(a, b) + 0.015, mixed(round, 0.55 * wide + round * 0.42, hang), down * down * (3 - 2 * down));
-  };
+  const beard = beardDepth(skin, middle, wide);
   // Le pied de la flamme est plus haut en volume qu'à plat : une barbe remonte avec lui.
   const rise = Math.max(0, FLAME_BASE - skin.ground), raised = ([a, b, ...more]) => [a, b - rise * clamp((b - 300) / 40), ...more];
   return (points, how = 'ball', side = 1, part = {}) => {
@@ -404,6 +406,7 @@ function turnHead(gaze, form, now, back, spin = 0, rear = false) {
       return [leans(points).map(([a, b]) => [FLAME_X + (x * C + z * S) * FLAME_BODY + (a - a0) * thin, b])];
     }
     if (how === 'verre') return spun(leans(points), (x) => glass(x, part.lens), part, C, S);
+    if (how === 'lips') return spun(leans(points), beard, part, C, S);
     if (how === 'beard') {
       // Une mèche étroite est ronde : de profil, elle garde de l'épaisseur.
       const { span: [from, to] } = part, own = (from + to) / 2, round = 0.7 * (1 - clamp((to - from - 60) / 90)), thick = Math.sqrt(C * C + (round * S) ** 2) * (C < 0 ? -1 : 1) - C;
@@ -450,8 +453,8 @@ function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back, spi
     g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
     parts('under');
     g.lineCap = g.lineJoin = 'round';
-    for (const { tint, width, points } of back && !spin ? [] : flameFace(form, mood, gaze, now, true)) for (const at of on(points, 'ball', 1, { width })) {
-      const [ink, alpha] = tintOf(tint);
+    for (const { tint, width, points, hold } of back && !spin ? [] : flameFace(form, mood, gaze, now, true)) for (const at of on(points, hold || 'ball', 1, { width })) {
+      const [ink, alpha] = tint === 'skin' ? [skinInk(points, color, form, light, now), 1] : tintOf(tint);
       g.globalAlpha = open * alpha * (1 - (at.faded || 0)); g.beginPath(); at.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b)));
       if (width) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(); continue; }
       g.closePath(); g.fillStyle = ink; g.fill();

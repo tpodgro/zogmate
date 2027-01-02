@@ -160,14 +160,20 @@ const splitShape = (choice) => [choice & 15, choice >> 4], joinShape = (shape, f
 const TINTS = { ink: ['#141518', 1], white: ['#fff', 1], tongue: ['#ff6f61', 1], blush: ['#ff4a5e', 0.38], red: ['#e2264d', 1], gold: ['#ffd34f', 1], green: ['#a8e05f', 1], plaster: ['#ffe3cf', 1], pad: ['#f3b99b', 1] };
 // Une teinte du visage : par son nom, ou une couleur et son opacité.
 const tintOf = (tint) => TINTS[tint] || tint;
+// Ce que l'ouverture d'une barbe montre : la peau de la flamme, éclairée comme elle.
+function skinInk(points, color, form, light, now) {
+  const own = flameInk(color, form.skin.matiere)({ points });
+  return light ? pieceLit(own, light, partMiddle(points), now.pose.sag * 150) : own;
+}
 
 // Le visage d'un instant : des formes pleines, ou des traits si `width` compte.
 function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, pose = POSES.calm, gum } = {}, solid = false) {
   const look = FACES[form.face - 1], eyes = form.skin.yeux ? EYES()[form.skin.yeux - 1].slice(1) : look.eyes, worn = form.skin.bouche ? MOUTHS[form.skin.bouche - 1] : null;
   // Des yeux choisis remplacent celui du Cyclope ; une bouche choisie, ses détails.
   const on = clamp(t), extra = worn ? worn[2] : look.extra, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, one = oneEyed(form);
-  const mx = x * aim * 16, my0 = -aim * 18 + pose.sag * 150, parts = [], span = (n, f) => Array.from({ length: n }, (_, i) => f(i));
-  const add = (tint, width, points) => parts.push({ tint, width, points: points.map(([a, b]) => [a + mx, b + my0]) });
+  let hold; // Au milieu d'une barbe, la bouche la suit au lieu de la peau.
+  const mx = x * aim * 16, my0 = -aim * 18 + pose.sag * 150, parts = [], bearded = mouthInBeard(form.skin), span = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const add = (tint, width, points) => parts.push({ tint, width, hold, points: points.map(([a, b]) => [a + mx, b + my0]) });
   const high = 246 - 14 * shout, arc = (c, w, from, by) => span(11, (i) => { const k = i / 10; return [c - w + 2 * w * k, from + 4 * by * k * (1 - k)]; });
   (one ? (eyeHidden(form.skin) && mood !== 'away' ? [] : [[56, 0, 0, 0, 26]]) : [eyes[0], eyes[1] ?? eyes[0]]).forEach((e, i) => {
     const s = i ? 1 : -1, c = one ? 200 : 200 + s * 62;
@@ -194,6 +200,9 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   // La bouche.
   let [w, smile, skew, open] = worn ? worn[1] : look.mouth, my = one ? 320 : 313;
   const rest = open;
+  if (bearded) hold = 'lips';
+  // Les poils s'ouvrent autour d'elle : on la voit sur une barbe de toutes les couleurs.
+  const parting = (up, down, wide) => bearded && add('skin', 0, span(36, (i) => { const a = i / 36 * TAU, k = Math.cos(a), s = Math.sin(a); return [200 + k * (wide + 15), (s < 0 ? up(k) : down(k)) + s * 14]; }));
   // Un petit sourire reste un sourire, pas un V.
   smile *= Math.min(1, w / 32);
   if (mood === 'mute') {
@@ -207,7 +216,7 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
     for (const x of [-28, 28]) for (const y of [-6, 6]) add('ink', 0, plaster(x, y - x * 0.1, 2.7, 2.7, 2.7));
     return parts;
   }
-  if (mood === 'deaf') { add('ink', 10, span(17, (i) => [168 + 4 * i, my + 5 + 6 * Math.sin(i / 16 * TAU * 1.5 + t * 3)])); return parts; }
+  if (mood === 'deaf') { const flat = () => my + 5; parting(flat, flat, 32); add('ink', 10, span(17, (i) => [168 + 4 * i, my + 5 + 6 * Math.sin(i / 16 * TAU * 1.5 + t * 3)])); return parts; }
   // Une voix ne fait pas que s'ouvrir : elle s'arrondit et s'étire aussi.
   const beat = 0.5 + 0.5 * Math.sin(t * 13 + form.phase), vowel = 0.5 + 0.5 * Math.sin(t * 5.3 + form.phase * 2);
   if (mood === 'away') { const breath = 0.5 + 0.5 * Math.sin(t * 1.6); [w, smile, skew, open] = [8 + 3 * breath, 0, 0, 0.28 + 0.16 * breath]; }
@@ -242,6 +251,7 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   }));
   // Où tenir un objet en volume, si elle en a un.
   parts.mouth = [200 + mx, my + my0, tall < 5];
+  parting(top, low, w);
   extras(true);
   // À plat, sa bulle de chewing-gum : en volume, `solidParts` la peint.
   const chewed = !solid && worn?.[3] && mood !== 'away' && gumOf(worn[3]);
@@ -361,7 +371,7 @@ function flameSvg(key, shape, color, mood = 'calm', skin = '') {
     const outline = flamePath(form, now), under = skinParts(form, 'under', mood, {}, now), facets = under.filter((p) => p.cut), edge = `taille-${++cuts}`, ink = flameInk(color, matiere);
     const gem = facets.length ? `<clipPath id="${edge}"><path class="body" d="${outline}"/></clipPath><g clip-path="url(#${edge})">${partsSvg(facets, ink)}</g>` : '';
     svg = '<svg viewBox="20 4 360 360" aria-hidden="true">' + (matiere ? `<linearGradient id="${fade}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${MATTER_STOPS[0]}" y2="${FLAME_BASE}">${stops.join('')}</linearGradient>` : '')
-      + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : color}" d="${outline}"/>` + gem + partsSvg(under.filter((p) => !p.cut), ink) + faceSvg(flameFace(form, mood, {}, now)) + parts('over') + snoresSvg(now) + '</svg>';
+      + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : color}" d="${outline}"/>` + gem + partsSvg(under.filter((p) => !p.cut), ink) + faceSvg(flameFace(form, mood, {}, now).map((p) => (p.tint === 'skin' ? { ...p, tint: [ink(p), 1] } : p))) + parts('over') + snoresSvg(now) + '</svg>';
     if (STILLS.size > 600) STILLS.clear();
     STILLS.set(id, svg);
   }
@@ -729,7 +739,7 @@ function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, spin = 
     g.save(); g.translate(200, 270); g.scale(open * thin, open); g.translate(-200, -270);
     g.lineCap = g.lineJoin = 'round';
     for (const part of flameFace(form, mood, gaze, now)) {
-      const { tint, width } = part, [ink, alpha] = tintOf(tint), path = new Path2D(facePath(part));
+      const { tint, width } = part, [ink, alpha] = tint === 'skin' ? [skinInk(part.points, color, form, light, now), 1] : tintOf(tint), path = new Path2D(facePath(part));
       g.globalAlpha = open * alpha;
       if (width) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(path); } else { g.fillStyle = ink; g.fill(path); }
     }

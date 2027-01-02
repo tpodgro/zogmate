@@ -31,7 +31,7 @@ private fun along(d: DoubleArray, i: Int, s: Double): V {
 }
 
 /** Un hasard régulier, le même partout. */
-private fun loose(seed: Int, by: Double) = seed * by % 1
+internal fun loose(seed: Int, by: Double) = seed * by % 1
 
 private class Grain(val age: Double, val seed: Int, val size: Double, val aim: Double, val stretch: Double, val at: (Double) -> V)
 
@@ -73,11 +73,12 @@ private fun grains(jet: Jet, t: Double, voice: Double, put: (V) -> V, show: (Int
     fun one(ink: JetInk, g: Grain) {
         // Une encre s'éteint en rapetissant.
         val r = g.size * ink.part * clamp((ink.until - g.age) * 6)
-        if (r < 0.3) return
+        if (r < 0.7) return
         val p = g.at(min(1.0, ink.part))
         val c = cos(g.aim)
         val s = sin(g.aim)
-        val count = if (star) 8 else 18
+        // Une petite goutte se contente de moins de points.
+        val count = if (star) 8 else if (r < 7) 10 else 18
         show(ink.color, ink.alpha * (if (fade) 1 - g.age * g.age else 1.0), List(count) { i ->
             val e = i.toDouble() / count * TAU
             if (star) {

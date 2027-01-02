@@ -169,12 +169,14 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> WARDROBE: Fire breath, Rainbow waterfall and Bubblegum come alive and follow your voice. The lips of Gothic, Gloss and Kiss follow the mouth when you talk.
+> 66 NEW COSMETICS: six per family, all animated. Carousel, Aquarium, Northern lights, Peacock tail, Lava beard, Kitsune…
+> LEGENDARY AND MYTHIC ITEMS: they all move all the time now, with real fire, lightning and gleams.
+> MOUTHS: Fire breath, Rainbow waterfall and Bubblegum follow your voice, and the mouth stays visible on every beard.
+> SERVER SETTINGS: if you administer a server, change its settings without entering it. You stay in your voice channel.
 > ALL: one category shows every cosmetic in a row, with its filters.
 > RECOVERY CODE: if you lose your PC and your phone, it gives you back your account, friends and preferences. Create it in Settings, "My devices". Whoever has this code has your account: never give it to anyone.
 > OLD PCS: Zogmate gets lighter by itself when the computer can't keep up, and uses DirectX when the graphics card has no OpenGL.
 > WEBCAM: you see yourself before sharing, and you can flip the picture horizontally.
-> SERVER MENU: it is also there when you look at a server without being in it. Right-click a server you administer to open its settings.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -243,12 +245,14 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> GARDE-ROBE : Souffle de feu, Cascade arc-en-ciel et Chewing-gum prennent vie et suivent ta voix. Les lèvres de Gothique, Gloss et Bisou suivent la bouche quand tu parles.
+> 66 NOUVEAUX COSMÉTIQUES : six par famille, tous animés. Carrousel, Aquarium, Aurore boréale, Queue de paon, Barbe de lave, Kitsune…
+> LÉGENDAIRES ET MYTHIQUES : tous bougent maintenant sans cesse, avec du vrai feu, des éclairs et des reflets.
+> BOUCHES : Souffle de feu, Cascade arc-en-ciel et Chewing-gum suivent ta voix, et la bouche reste visible sur toutes les barbes.
+> RÉGLAGES D'UN SERVEUR : si tu en administres un, règle-le sans y entrer. Tu restes dans ton vocal.
 > TOUT : une catégorie montre tous les cosmétiques à la suite, avec ses filtres.
 > CODE DE SECOURS : si tu perds ton PC et ton téléphone, il te rend ton compte, tes amis et tes préférences. Crée-le dans Réglages, « Mes appareils ». Qui a ce code a ton compte : ne le donne à personne.
 > VIEUX PC : Zogmate s'allège tout seul quand l'ordinateur ne suit pas, et passe par DirectX quand la carte graphique n'a pas OpenGL.
 > WEBCAM : tu te vois avant de partager, et tu peux inverser l'image horizontalement.
-> MENU D'UN SERVEUR : il est aussi là quand tu regardes un serveur sans y être. Clic droit sur un serveur que tu administres pour ouvrir ses réglages.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**

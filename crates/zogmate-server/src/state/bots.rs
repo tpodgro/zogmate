@@ -95,7 +95,7 @@ impl Server {
     }
 
     fn check_admin(st: &Inner, actor: ClientId) -> Res {
-        match st.clients.get(&actor) {
+        match st.actor(actor) {
             // Un bot administrateur n'en crée pas d'autres : retirer son jeton
             // doit suffire à l'arrêter.
             Some(a) if a.info.role == Role::Admin && !a.bot => Ok(()),
@@ -160,7 +160,7 @@ impl Server {
                 reads_all,
             });
             Self::broadcast_since(&st, V36, &Self::bot_identities_msg(&st));
-            if let Some(a) = st.clients.get(&actor) {
+            if let Some(a) = st.actor(actor) {
                 Self::send_to(a, &ServerMsg::BotToken { identity, token });
             }
         }
@@ -175,7 +175,7 @@ impl Server {
         let (token, token_hash) = new_token();
         st.store.save_bot(SavedBot { token_hash, ..old });
         Self::drop_bot_locked(&mut st, identity, "le jeton de ce bot a changé");
-        if let Some(a) = st.clients.get(&actor) {
+        if let Some(a) = st.actor(actor) {
             let identity = identity.to_string();
             Self::send_to(a, &ServerMsg::BotToken { identity, token });
         }

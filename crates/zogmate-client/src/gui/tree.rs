@@ -541,30 +541,15 @@ impl<'a> Tree<'a> {
             };
             emoji::tip(r, topic)
         };
-        // Deux appuis sur la même ligne y font entrer, dès le second, sans
-        // attendre le relâchement ni exiger que la souris n'ait pas bougé.
-        let key = egui::Id::new("canal-appuye");
-        let now = std::time::Instant::now();
-        type Press = (ChannelId, std::time::Instant);
-        // Un appui très bref commence et finit dans la même image.
-        if !on_button
-            && (r.is_pointer_button_down_on() || r.clicked())
-            && ui.input(|i| i.pointer.primary_pressed())
-        {
-            let last = ui.data(|d| d.get_temp::<Press>(key));
-            if last.is_some_and(|(c, at)| c == ch.id && now - at < chat::DOUBLE_CLICK) {
-                ui.data_mut(|d| d.remove::<Press>(key));
-                actions.push(Action::Join(ch.id));
-            } else {
-                ui.data_mut(|d| d.insert_temp(key, (ch.id, now)));
-            }
+        if !on_button && pressed_twice(ui, &r, PRESSED, ch.id) {
+            actions.push(Action::Join(ch.id));
         }
         // Un simple clic l'ouvre, même si la souris a glissé de quelques
         // points (un administrateur peut alors avoir commencé à le déplacer).
         let let_go = r.clicked() || (r.drag_stopped() && r.contains_pointer());
         if let_go
             && ui
-                .data(|d| d.get_temp::<Press>(key))
+                .data(|d| d.get_temp::<Press>(egui::Id::new(PRESSED)))
                 .is_some_and(|p| p.0 == ch.id)
         {
             actions.push(Action::Read(ch.id));
@@ -1121,6 +1106,38 @@ impl<'a> Tree<'a> {
             }
         }
     }
+}
+
+/// Le dernier canal sur lequel on a appuyé, et quand.
+type Press = (ChannelId, std::time::Instant);
+/// Où il se retient, pour les canaux du serveur où je suis.
+const PRESSED: &str = "canal-appuye";
+
+/// Deux appuis sur la même ligne y font entrer, dès le second, sans attendre le
+/// relâchement ni exiger que la souris n'ait pas bougé.
+pub(super) fn pressed_twice(
+    ui: &egui::Ui,
+    r: &egui::Response,
+    key: &'static str,
+    channel: ChannelId,
+) -> bool {
+    // Un appui très bref commence et finit dans la même image.
+    let pressed =
+        (r.is_pointer_button_down_on() || r.clicked()) && ui.input(|i| i.pointer.primary_pressed());
+    if !pressed {
+        return false;
+    }
+    let (key, now) = (egui::Id::new(key), std::time::Instant::now());
+    let last = ui.data(|d| d.get_temp::<Press>(key));
+    let twice = last.is_some_and(|(c, at)| c == channel && now - at < chat::DOUBLE_CLICK);
+    ui.data_mut(|d| {
+        if twice {
+            d.remove::<Press>(key);
+        } else {
+            d.insert_temp(key, (channel, now));
+        }
+    });
+    twice
 }
 
 /// L'arrivée de quelqu'un dans un canal.

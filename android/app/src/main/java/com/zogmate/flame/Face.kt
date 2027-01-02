@@ -5,6 +5,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -41,7 +42,7 @@ internal class Tie(
     val from: Double = 0.0, val to: Double = 0.0, val midline: DoubleArray? = null,
 )
 
-internal enum class Hold { Still, Hide, Ball, Glass, Rigid, Beard, Back, Suit, Neck, Hand, OtherHand }
+internal enum class Hold { Still, Hide, Ball, Glass, Rigid, Beard, Lips, Back, Suit, Neck, Hand, OtherHand }
 
 /** Un œil : rayon (0 : il rit, fermé), part cachée par la paupière puis par la joue, pente, pupille. */
 internal class Eye(val r: Double, val lid: Double, val cheek: Double, val tilt: Double, val pupil: Double)
@@ -107,7 +108,7 @@ private fun twinkle(has: (Char) -> Boolean, x: Double, t: Double) =
     if (has('c')) 1 - clamp(t) * 0.35 * (1 + sin(t * 3.1 + x)) else 1.0
 
 /** Une couche vit autour d'un point : elle se balance, gonfle, tourne ou glisse. */
-private fun Layer.alive(t: Double, phase: Double, level: Double): List<P> {
+private fun Layer.alive(t: Double, phase: Double, level: Double, points: List<P> = this.points): List<P> {
     val v = life
     if (v == null || t <= 0) return points
     val on = clamp(t)
@@ -116,8 +117,29 @@ private fun Layer.alive(t: Double, phase: Double, level: Double): List<P> {
     val size = 1 + v[5] * wave
     val c = cos(angle) * size
     val s = sin(angle) * size
-    return points.map { P(v[0] + (it.x - v[0]) * c - (it.y - v[1]) * s + v[7] * wave, v[1] + (it.x - v[0]) * s + (it.y - v[1]) * c + v[8] * wave) }
+    // Une aile se referme et se rouvre, un poisson se retourne.
+    val thin = if (v.size < 20) 1.0 else 1 - on * v[17] * (0.5 - 0.5 * sin(t * v[18] + phase + v[19]))
+    val made = points.map { val x = (it.x - v[0]) * thin; P(v[0] + x * c - (it.y - v[1]) * s + v[7] * wave, v[1] + x * s + (it.y - v[1]) * c + v[8] * wave) }
+    if (v.size < 17) return made
+    // Une houle la parcourt : ce qui est loin de son ancre bouge plus.
+    val power = on * (1 + 0.6 * level)
+    return points.mapIndexed { i, p ->
+        val far = if (v[16] > 0) hypot(p.x - v[14], p.y - v[15]) / v[16] else if (v[16] < 0) abs(p.y - v[15]) / -v[16] else 1.0
+        val k = power * clamp(far) * sin(v[11] * p.x + v[12] * p.y - v[13] * t + phase)
+        P(made[i].x + v[9] * k, made[i].y + v[10] * k)
+    }
 }
+
+/** Ce que l'ouverture d'une barbe montre : la peau de la flamme. */
+private const val SKIN = -1
+private val LIPS = Tie(Hold.Lips, 1)
+
+/** Sa barbe couvre-t-elle sa bouche ? */
+internal fun Form.mouthInBeard() = closet != null && wears("barbe") in closet.bearded
+
+/** Le même trait, à la couleur de la flamme s'il en montre la peau. */
+internal fun Stroke.onSkin(form: Form, flame: Int) =
+    if (color != SKIN) this else Stroke(form.colorAt(flame, points.sumOf { it.y } / points.size), alpha, width, points, tie = tie)
 
 /** Le visage d'un instant. `gaze` : où il regarde, de -1 à 1. */
 fun flameFace(
@@ -146,11 +168,13 @@ fun flameFace(
     val one = form.oneEyed()
     val my0 = pose.sag * 150
     val parts = mutableListOf<Stroke>()
+    val bearded = form.mouthInBeard()
+    var tie: Tie? = null // Au milieu d'une barbe, la bouche la suit au lieu de la peau.
     fun add(color: Int, width: Double, points: List<P>, alpha: Double = 1.0) {
-        if (points.isNotEmpty()) parts.add(Stroke(color, alpha, width, points.map { P(it.x, it.y + my0) }))
+        if (points.isNotEmpty()) parts.add(Stroke(color, alpha, width, points.map { P(it.x, it.y + my0) }, tie = tie))
     }
     fun layers(slot: String, n: Int, keep: ((Char) -> Boolean) -> Boolean, put: (has: (Char) -> Boolean, pts: List<P>, l: Layer) -> Pair<List<P>, Double>) {
-        for (l in closet?.layers(slot, n).orEmpty()) {
+        for (l in closet?.layers(slot, n).orEmpty().vivid(t, 0.0, 0.0)) {
             val has = { f: Char -> f in l.flags }
             if (!keep(has)) continue
             val (pts, alpha) = put(has, l.alive(t, 0.0, 0.0), l)
@@ -245,6 +269,15 @@ fun flameFace(
     var skew = m[2]
     var open = m[3]
     var my = if (one) 320.0 else 313.0
+    if (bearded) tie = LIPS
+    // Les poils s'ouvrent autour d'elle : on la voit sur une barbe de toutes les couleurs.
+    fun parting(up: (Double) -> Double, down: (Double) -> Double, wide: Double) {
+        if (bearded) add(SKIN, 0.0, List(36) {
+            val k = cos(it / 36.0 * TAU)
+            val s = sin(it / 36.0 * TAU)
+            P(200 + k * (wide + 15), (if (s < 0) up(k) else down(k)) + s * 14)
+        })
+    }
     if (mood == Mood.Mute) {
         // Un pansement posé un peu de travers.
         fun plaster(ox: Double, oy: Double, w: Double, h: Double, r: Double) = List(24) { i ->
@@ -261,6 +294,7 @@ fun flameFace(
         return parts
     }
     if (mood == Mood.Deaf) {
+        parting({ my + 5 }, { my + 5 }, 32.0)
         add(INK, 10.0, List(17) { P(168.0 + 4 * it, my + 5 + 6 * sin(it / 16.0 * TAU * 1.5 + t * 3)) })
         return parts
     }
@@ -325,6 +359,7 @@ fun flameFace(
     }
     fun poly(vararg v: Double) = v.toList().chunked(2).map { (a, b) -> P(a, b) }
     mouthAt?.invoke(P(200.0, my + my0), tall < 5)
+    parting(::top, ::low, w)
     extras(true)
     if (tall < 5) {
         when (extra) {
@@ -580,7 +615,7 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
             else -> {
                 dy = pose.sag * 150 - (if (slot == "lunettes" || slot == "maquillage") 2 * level + 14 * shout else 4 * level + 12 * shout)
                 if (slot == "lunettes" && form.oneEyed() && layers.any { 'v' in it.flags }) {
-                    layers = layers.filter { 'v' in it.flags }.map { Layer(it.flags.replace("m", ""), it.color, it.alpha, it.width, it.points, it.life, it.axe, it.motif) }
+                    layers = layers.filter { 'v' in it.flags }.map { Layer(it.flags.replace("m", ""), it.color, it.alpha, it.width, it.points, it.life, it.axe, it.motif, it.vif) }
                     dx += 62
                     size = 1.14
                     about = P(138.0, 246.0)
@@ -615,7 +650,7 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
             }
         }
         val hair = if (slot == "barbe" && form.beard != null) layers.find { 'w' in it.flags } else null
-        for (l in layers) {
+        for (l in layers.vivid(t, form.phase, level)) {
             val has = { f: Char -> f in l.flags }
             // En volume, un vrai objet remplace ce dessin, ou `flamme.glsl` le fait lui-même.
             if (solid && has('3')) continue
@@ -713,6 +748,8 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
                 val si = sin(spark) * spark
                 points = points.map { P(cx + (it.x - cx) * co - (it.y - cy) * si, cy + (it.x - cx) * si + (it.y - cy) * co) }
             }
+            // Un petit motif qui se déplace emmène le point qui le tient.
+            val heart = l.motif?.let { l.alive(t, form.phase, level, listOf(it))[0] }
             fun add(pts: List<P>, twin: Boolean = false) {
                 val placed = pts.map { handed(put(it)) }.let { l -> if (flipped) l.map { P(400 - it.x, it.y) } else l }
                 val ink = when {
@@ -721,7 +758,7 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
                     else -> rgb(l.color)
                 }
                 val tie = if (!solid) null else Tie(
-                    held3, side, axe, twin, l.motif?.let { handed(put(if (twin) P(400 - it.x, it.y) else it)) }, has('v'), pts.minOf { it.x }, pts.maxOf { it.x }, if (slot == "tete") closet.midline(n) else null,
+                    held3, side, axe, twin, heart?.let { handed(put(if (twin) P(400 - it.x, it.y) else it)) }, has('v'), pts.minOf { it.x }, pts.maxOf { it.x }, if (slot == "tete") closet.midline(n) else null,
                 )
                 val inked = has('x') || slot == "matiere" || slot == "tatouage" || slot == "maquillage"
                 out.add(Stroke(ink, alpha * seen, l.width, placed, closed = l.width == 0.0 || has('o'), cut = inked, tie = tie))

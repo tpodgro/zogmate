@@ -6,11 +6,13 @@ use super::carved;
 use super::flame::{BASE, BITE, Extra, Eye, Gaze, LAUGH, Lock, Mood, Now, ROUND, Tint, eye};
 use super::jets;
 use super::theme::mix;
+use super::vivid::{self, Vivid};
 use eframe::egui::{Color32, Pos2, Vec2, pos2, vec2};
 use serde::Deserialize;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::f32::consts::PI;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use zogmate_proto::skin::{self as slots, SLOTS};
 
 /// Une tenue : un numéro par famille, zéro sans choix. Un objet que cette version
@@ -311,19 +313,22 @@ pub fn with_locks(locks: &mut Vec<Lock>, dips: &mut Vec<[f32; 2]>, skin: Skin) {
 
 // --- Accessoires ---------------------------------------------------------------------
 
+#[derive(Clone)]
 struct Layer {
     /// Voir `tools/gen-accessoires.py`.
-    flags: String,
+    flags: Arc<str>,
     /// Rien : la couleur de la flamme.
     color: Option<Color32>,
     alpha: f32,
     /// Épaisseur du trait ; zéro remplit la forme.
     width: f32,
     points: Vec<Pos2>,
-    life: Option<Life>,
+    life: Option<Moves>,
     axis: Option<Axis>,
     /// Le milieu du petit motif dont elle fait partie.
     motif: Option<Pos2>,
+    /// Ses formes se calculent à chaque image : voir [`Layer::now`].
+    vivid: Option<Arc<Vivid>>,
 }
 
 /// Comment une couche tourne avec une flamme en volume : voir `TENUES` dans
@@ -392,20 +397,73 @@ impl Axis {
 /// trajet (voir `vit` dans `gen-accessoires.py`).
 pub type Life = [f32; 9];
 
+/// La vie d'une couche, puis la houle qui la parcourt (son ampleur, son pas, sa vitesse, son
+/// ancre et où elle est entière) et de combien elle se referme, à quelle vitesse et quand : voir
+/// `onde` et `bat` dans `gen-accessoires.py`. Des zéros là où il n'y a rien.
+type Moves = [f32; 20];
+
 impl Layer {
     /// Ses points à cet instant.
     fn alive(&self, t: f32, phase: f32, level: f32) -> Vec<Pos2> {
-        let Some([px, py, swing, speed, late, swell, spin, dx, dy]) = self.life else {
-            return self.points.clone();
+        self.moved(&self.points, t, phase, level)
+    }
+
+    /// Où sa vie emmène ces points.
+    fn moved(&self, points: &[Pos2], t: f32, phase: f32, level: f32) -> Vec<Pos2> {
+        let Some(life) = self.life.filter(|_| t > 0.0) else {
+            return points.to_vec();
         };
+        let [px, py, swing, speed, late, swell, spin, dx, dy, ..] = life;
+        let [ax, ay, kx, ky, quick, ox, oy, reach, flap, often, after] =
+            std::array::from_fn(|i| life[9 + i]);
+        let on = t.clamp(0.0, 1.0);
         let about = pos2(px, py);
-        let wave = t.clamp(0.0, 1.0) * (t * speed + phase + late).sin();
+        let wave = on * (t * speed + phase + late).sin();
         let angle = swing * wave * (1.0 + level) + spin * t;
         let (sin, cos) = angle.sin_cos();
         let (sin, cos) = (sin * (1.0 + swell * wave), cos * (1.0 + swell * wave));
         let by = vec2(dx, dy) * wave;
-        let put = |p: &Pos2| about + rotated(*p - about, (sin, cos)) + by;
-        self.points.iter().map(put).collect()
+        // Une aile se referme et se rouvre, un poisson se retourne.
+        let beat = 0.5 - 0.5 * (t * often + phase + after).sin();
+        let thin = vec2(1.0 - on * flap * beat, 1.0);
+        // Une houle la parcourt : ce qui est loin de son ancre bouge plus.
+        let power = on * (1.0 + 0.6 * level);
+        let flow = |p: Pos2| {
+            let far = if reach > 0.0 {
+                p.distance(pos2(ox, oy)) / reach
+            } else if reach < 0.0 {
+                (p.y - oy).abs() / -reach
+            } else {
+                1.0
+            };
+            let swell = (kx * p.x + ky * p.y - quick * t + phase).sin();
+            vec2(ax, ay) * power * far.min(1.0) * swell
+        };
+        let put = |p: &Pos2| about + rotated((*p - about) * thin, (sin, cos)) + by + flow(*p);
+        points.iter().map(put).collect()
+    }
+
+    /// Ses couches à cet instant : elle-même, ou ce qu'une couche vive donne à peindre.
+    fn now(&self, t: f32, phase: f32, level: f32) -> Vec<Cow<'_, Self>> {
+        let Some(vivid) = &self.vivid else {
+            return vec![Cow::Borrowed(self)];
+        };
+        let time = if t > 0.0 { t + phase } else { 0.0 };
+        let all = vivid.shapes(&self.points, self.has('o'), time, level);
+        let layer = |(color, alpha, width, points): vivid::Shape| {
+            Cow::Owned(Self {
+                flags: self.flags.clone(),
+                color: Some(color),
+                alpha: alpha * self.alpha,
+                width,
+                points,
+                life: self.life,
+                axis: self.axis,
+                motif: self.motif,
+                vivid: None,
+            })
+        };
+        all.into_iter().map(layer).collect()
     }
 
     /// Un éclat dort, puis jaillit : sa force, de 0 à 1.
@@ -439,7 +497,7 @@ struct Item {
 }
 
 /// Drapeaux, couleur, opacité, épaisseur, points, sa vie si elle bouge, comment elle
-/// tourne, et ce qui tient un petit motif.
+/// tourne, ce qui tient un petit motif, et ce qui la calcule à chaque image.
 #[derive(Deserialize)]
 struct RawLayer(
     String,
@@ -447,9 +505,10 @@ struct RawLayer(
     f32,
     f32,
     Vec<f32>,
-    #[serde(default)] Option<Life>,
+    #[serde(default)] Option<Vec<f32>>,
     #[serde(default)] Vec<f32>,
     #[serde(default)] Vec<f32>,
+    #[serde(default)] Option<vivid::Raw>,
 );
 type RawLayers = Vec<RawLayer>;
 type RawItem = (String, RawLayers);
@@ -474,6 +533,8 @@ struct Drawings {
     /// Les lunettes qui cachent les deux yeux, ou le gauche.
     cache: Vec<u8>,
     cache_gauche: Vec<u8>,
+    /// Les barbes qui couvrent la bouche.
+    cache_bouche: Vec<u8>,
     images: Vec<Sheet>,
     repos: [f32; 2],
     teintes: Vec<Tints>,
@@ -504,6 +565,7 @@ struct Wardrobe {
     gestures: Vec<Gesture>,
     hiding: Vec<u8>,
     hiding_left: Vec<u8>,
+    bearded: Vec<u8>,
     sheets: Vec<Sheet>,
     first: [f32; 2],
     tints: Vec<[(Color32, f32); 3]>,
@@ -524,21 +586,24 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
     let ready = |items: Vec<RawItem>| {
         let item = |(name, layers): RawItem| {
             let mut ready: Vec<Layer> = Vec::with_capacity(layers.len());
-            for RawLayer(flags, color, alpha, width, d, life, axis, motif) in layers {
+            for RawLayer(flags, color, alpha, width, d, life, axis, motif, vivid) in layers {
                 // Sans points à elle, une couche suit le chemin de la précédente.
                 let points = match ready.last() {
                     Some(before) if d.is_empty() => before.points.clone(),
                     _ => polyline(&d),
                 };
                 ready.push(Layer {
-                    flags,
+                    flags: flags.into(),
                     color: Color32::from_hex(&color).ok(),
                     alpha,
                     width,
                     points,
-                    life,
+                    life: life.filter(|l| !l.is_empty()).map(|own| {
+                        std::array::from_fn(|i| own.get(i).copied().unwrap_or_default())
+                    }),
                     axis: Axis::new(&axis),
                     motif: motif.first_chunk().map(|&[x, y]| pos2(x, y)),
+                    vivid: vivid.and_then(Vivid::new).map(Arc::new),
                 });
             }
             Item {
@@ -590,6 +655,7 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
         gestures: d.gestes,
         hiding: d.cache,
         hiding_left: d.cache_gauche,
+        bearded: d.cache_bouche,
         sheets: d.images,
         first: d.repos,
         tints: d.teintes.into_iter().map(tints).collect(),
@@ -623,6 +689,12 @@ fn polyline(d: &[f32]) -> Vec<Pos2> {
         out.pop();
     }
     out
+}
+
+/// Les couches d'un œil ou d'une bouche, à cet instant.
+fn drawn(slot: usize, item: u8, t: f32) -> impl Iterator<Item = Cow<'static, Layer>> {
+    let layers = wardrobe(slot, item).into_iter().flat_map(|i| &i.layers);
+    layers.flat_map(move |l| l.now(t, 0.0, 0.0))
 }
 
 /// Une couche qui scintille.
@@ -664,7 +736,8 @@ pub fn layered_eye(
     let big = 1.0 + 0.05 * level + 0.1 * shout;
     let shut = if blink { 0.12 } else { 1.0 };
     let on = t.clamp(0.0, 1.0);
-    for l in wardrobe(slots::EYES, item).iter().flat_map(|i| &i.layers) {
+    for l in drawn(slots::EYES, item, t) {
+        let l = l.as_ref();
         // La pupille grandit avec la voix ; une larme coule, d'un côté puis de l'autre.
         let grown = if l.has('g') {
             1.0 + 0.18 * level - 0.3 * shout
@@ -708,7 +781,8 @@ pub fn mouth_layers(
     lip: &dyn Fn(bool, Pos2) -> Pos2,
     (t, solid): (f32, bool),
 ) {
-    for l in wardrobe(slots::MOUTH, item).iter().flat_map(|i| &i.layers) {
+    for l in drawn(slots::MOUTH, item, t) {
+        let l = l.as_ref();
         // En volume, un vrai objet remplace son dessin.
         let gone = solid && l.has('3') || l.has(if open { 'r' } else { 'g' });
         if gone || l.has('t') || l.has('u') != under {
@@ -748,7 +822,8 @@ pub fn teeth_layers(
     end: &dyn Fn(f32) -> f32,
     t: f32,
 ) {
-    for l in wardrobe(slots::MOUTH, item).iter().flat_map(|i| &i.layers) {
+    for l in drawn(slots::MOUTH, item, t) {
+        let l = l.as_ref();
         if !l.has('t') {
             continue;
         }
@@ -806,6 +881,8 @@ pub enum Hold {
     Rigid,
     /// Une barbe : elle suit la joue, puis pend devant.
     Beard,
+    /// Une bouche au milieu de cette barbe.
+    Lips,
     /// Accroché dans le dos : il ne suit pas le regard, et reste du côté du dos.
     Back,
     /// Au cou : il fait le tour du corps, sans suivre le regard.
@@ -914,6 +991,11 @@ pub fn eyes_hidden(skin: Skin) -> [bool; 2] {
     [both || WARDROBE.hiding_left.contains(&glasses), both]
 }
 
+/// Sa barbe couvre-t-elle sa bouche ? Elle s'ouvre alors autour d'elle.
+pub fn mouth_in_beard(skin: Skin) -> bool {
+    WARDROBE.bearded.contains(&skin.get(slots::BEARD))
+}
+
 /// Le Cyclope garde son œil sous un verre clair ; un verre opaque le cache.
 pub fn eye_hidden(skin: Skin) -> bool {
     let Some(glasses) = wardrobe(slots::GLASSES, skin.get(slots::GLASSES)) else {
@@ -931,7 +1013,8 @@ pub fn hang(skin: Skin, sag: f32) -> f32 {
     let layers = worn
         .filter_map(|place| wardrobe(slots::family(place), skin.get(place)))
         .flat_map(|item| &item.layers);
-    let low = layers.flat_map(|l| l.points.iter().map(|p| p.y + l.width / 2.0));
+    let drawn = layers.filter(|l| l.vivid.is_none());
+    let low = drawn.flat_map(|l| l.points.iter().map(|p| p.y + l.width / 2.0));
     (low.fold(0.0, f32::max) + sag * 150.0 - BASE).max(0.0) / 400.0
 }
 
@@ -1129,7 +1212,8 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 let base = item.layers.iter().find(|l| l.has('w'))?.color?;
                 Some((base, Color32::from_rgb(r, g, b)))
             });
-        for l in &item.layers {
+        for l in item.layers.iter().flat_map(|l| l.now(t, w.phase, level)) {
+            let l = l.as_ref();
             // En volume, un vrai objet remplace ce dessin, ou `flamme.glsl` le fait lui-même.
             if w.solid && l.has('3') {
                 continue;
@@ -1303,6 +1387,8 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                 }
                 (own, _) => own,
             };
+            // Un petit motif qui se déplace emmène le point qui le tient.
+            let heart = l.motif.map(|at| l.moved(&[at], t, w.phase, level)[0]);
             let mut add = |points: Vec<Pos2>, span: [f32; 2], twin: bool| {
                 out.push(Piece {
                     color,
@@ -1318,7 +1404,7 @@ pub fn pieces(w: Wearer, when: When, now: Now, eyes: Gaze) -> Vec<Piece> {
                     side,
                     axis,
                     twin,
-                    motif: l.motif.map(|at| {
+                    motif: heart.map(|at| {
                         let x = if twin { 400.0 - at.x } else { at.x };
                         put(pos2(x, at.y))
                     }),
@@ -1609,10 +1695,61 @@ mod tests {
         assert_eq!((known.get(slots::TATTOO), known.get(slots::MAKEUP)), (1, 1));
     }
 
-    /// Un tatouage et un maquillage sont sur la peau : sous le visage, jamais animés.
+    /// Tout ce qui est légendaire ou mythique bouge sans cesse, et rien n'y devient fou. Les
+    /// outils ont leurs images.
     #[test]
-    fn tattoos_and_makeup_lie_still_under_the_face() {
-        for place in [slots::TATTOO, slots::TATTOO_BACK, slots::MAKEUP] {
+    fn what_is_legendary_never_stands_still() {
+        for place in (0..slots::PLACES).filter(|p| slots::family(*p) != slots::TOOL) {
+            let slot = slots::family(place);
+            for item in (1..=slots::count(slot)).filter(|i| slots::level(slot, *i) >= Some(4)) {
+                let layers = match slot {
+                    slots::EYES | slots::MOUTH => continue,
+                    _ => wardrobe(slot, item).unwrap(),
+                };
+                let mut skin = [0; slots::PLACES];
+                skin[place] = item;
+                let at = |t: f32| {
+                    let w = Wearer {
+                        skin: Skin::new(&skin),
+                        one: false,
+                        wide: 1.0,
+                        phase: 1.0,
+                        mood: Mood::Calm,
+                        back: place == slots::TATTOO_BACK,
+                        spin: 0.0,
+                        solid: false,
+                    };
+                    let now = Now {
+                        t,
+                        ..Default::default()
+                    };
+                    let all = [When::Behind, When::Under, When::Over];
+                    let all = all.map(|when| pieces(w, when, now, Gaze::default()));
+                    let all = all.into_iter().flatten().map(|p| (p.points, p.alpha));
+                    all.collect::<Vec<_>>()
+                };
+                let name = &layers.name;
+                for t in [0.7, 2.0, 61.3, 20_000.0] {
+                    let now = at(t);
+                    assert!(now != at(t + 0.1), "{name}");
+                    let good = |p: &Pos2| p.is_finite() && p.distance(pos2(200.0, 240.0)) < 420.0;
+                    assert!(now.iter().all(|(all, _)| all.iter().all(good)), "{name}");
+                }
+            }
+        }
+    }
+
+    /// Un tatouage et un maquillage sont sur la peau : sous le visage, du bon côté. Parmi les
+    /// premiers, seuls les légendaires et les mythiques bougent ; les derniers arrivés bougent tous.
+    #[test]
+    fn tattoos_and_makeup_lie_under_the_face() {
+        // Combien sont immobiles, dans chaque famille.
+        let places = [
+            (slots::TATTOO, 31),
+            (slots::TATTOO_BACK, 31),
+            (slots::MAKEUP, 32),
+        ];
+        for (place, quiet) in places {
             let slot = slots::family(place);
             let rear = place == slots::TATTOO_BACK;
             for item in 1..=slots::count(slot) {
@@ -1642,7 +1779,8 @@ mod tests {
                 // D'un seul côté : le visage ou le dos.
                 let still = at(2.0, When::Under, rear);
                 assert!(!still.is_empty(), "{name}");
-                assert!(still == at(7.3, When::Under, rear), "{name}");
+                let moves = item > quiet || slots::level(slot, item) >= Some(4);
+                assert!((still != at(7.3, When::Under, rear)) == moves, "{name}");
                 assert!(at(2.0, When::Under, !rear).is_empty(), "{name}");
             }
         }

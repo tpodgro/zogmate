@@ -296,6 +296,130 @@ fn a_glance_shows_the_channels_without_entering() {
     assert!(look("secret").unwrap().clients.is_empty());
 }
 
+/// Un administrateur règle son serveur sans y être : personne ne le voit, et il
+/// ne fait rien d'autre que régler.
+#[test]
+fn a_desk_changes_the_server_without_entering() {
+    let srv = server("bureau", |_| {});
+    let manage = |nick: &str| {
+        Session::manage(session::ManageParams {
+            server: srv.addr.clone(),
+            nickname: nick.into(),
+            password: None,
+            home: srv.dir.join(format!("home-{nick}")),
+            controls: Controls::new(TransmitMode::Vad, -45, 1.0),
+            notify: Arc::new(|| {}),
+        })
+    };
+    let bye = |s: &Session| {
+        wait(s, "la fermeture", |ev| match ev {
+            Event::Disconnected { reason, .. } => Some(reason),
+            _ => None,
+        })
+    };
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    let bob = join(&srv, "Bob");
+    // Sans rôle, rien à régler.
+    let reason = bye(&manage("Bob"));
+    assert!(reason.contains("plus administrateur"), "{reason}");
+
+    let alice_identity = alice.identity.clone();
+    drop(alice);
+    wait(&bob.s, "le départ d'Alice", |ev| {
+        matches!(ev, Event::Server(ServerMsg::ClientLeft { .. })).then_some(())
+    });
+    let desk = manage("Alice");
+    wait(&desk, "l'accueil du bureau", |ev| match ev {
+        Event::Server(ServerMsg::Described { .. }) => Some(()),
+        Event::Disconnected { reason, .. } => panic!("refusé : {reason}"),
+        _ => None,
+    });
+    assert_eq!(srv.server.snapshot().len(), 1, "Alice n'est pas entrée");
+    assert_eq!(srv.server.visible_count(), 1);
+
+    // Une image déposée, puis enregistrée avec le nouveau nom.
+    let source = srv.dir.join("logo.png");
+    let red = image::Rgba([255, 80, 43, 255]);
+    image::RgbaImage::from_pixel(32, 32, red)
+        .save(&source)
+        .unwrap();
+    desk.send(Command::Upload {
+        kind: Deposit::Icon,
+        path: source,
+    });
+    let file = wait(&desk, "image déposée", |ev| match ev {
+        Event::Deposited { file, .. } => Some(file),
+        Event::TransferFailed { error, .. } => panic!("échec : {error}"),
+        _ => None,
+    });
+    desk.msg(ClientMsg::GetSettings);
+    let mut settings = wait(&desk, "les réglages", |ev| match ev {
+        Event::Server(ServerMsg::Settings(s)) => Some(s),
+        _ => None,
+    });
+    settings.name = "Renommé".into();
+    settings.icon = Some(file.id.clone());
+    desk.msg(ClientMsg::UpdateSettings(settings));
+    // Bob l'apprend, sans avoir vu arriver personne.
+    let icon = wait(&bob.s, "le nouveau nom", |ev| match ev {
+        Event::Server(ServerMsg::ServerInfo { name, icon, .. }) if name == "Renommé" => Some(icon),
+        Event::Server(ServerMsg::ClientJoined(c)) => panic!("{} est arrivé", c.nickname),
+        _ => None,
+    });
+    assert_eq!(icon.map(|f| f.id), Some(file.id));
+    // Celui qui règle apprend aussi ce qui change, comme s'il y était.
+    wait(&desk, "l'annonce", |ev| {
+        matches!(ev, Event::Server(ServerMsg::ServerInfo { .. })).then_some(())
+    });
+
+    // Un canal se règle aussi d'ici.
+    desk.msg(ClientMsg::SetChannelAbout {
+        channel: bob.channel,
+        about: "Bienvenue".into(),
+    });
+    wait(&bob.s, "la description", |ev| match ev {
+        Event::Server(ServerMsg::ChannelAbout { about, .. }) => {
+            (about == "Bienvenue").then_some(())
+        }
+        _ => None,
+    });
+
+    // Parler, entrer ou expulser demande d'y être.
+    for order in [
+        ClientMsg::Chat {
+            target: ChatTarget::Server,
+            text: "coucou".into(),
+            file: None,
+        },
+        ClientMsg::JoinChannel {
+            channel: bob.channel,
+            password: None,
+        },
+        ClientMsg::Kick {
+            client: bob.me,
+            reason: String::new(),
+        },
+    ] {
+        desk.msg(order);
+        let message = wait(&desk, "le refus", |ev| match ev {
+            Event::Server(ServerMsg::Error { message }) => Some(message),
+            _ => None,
+        });
+        assert!(message.contains("entre sur le serveur"), "{message}");
+    }
+    assert_eq!(srv.server.snapshot().len(), 1);
+
+    // Son rôle retiré, le bureau se ferme de lui-même.
+    srv.server.set_owner(&bob.identity, "Bob");
+    bob.s.msg(ClientMsg::AssignIdentity {
+        identity: alice_identity,
+        role: 0,
+    });
+    let reason = bye(&desk);
+    assert!(reason.contains("plus administrateur"), "{reason}");
+}
+
 #[test]
 fn voice_chat_and_history() {
     let srv = server("voice", |_| {});

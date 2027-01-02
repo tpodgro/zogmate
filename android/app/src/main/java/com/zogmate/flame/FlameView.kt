@@ -135,7 +135,7 @@ fun DrawScope.drawBody(
     if (relief != null) clipPath(body) { relief() }
     dress(Depth.Under)
     if (!back) {
-        if (fade > 0.02f) scale(fade, fade, Offset(200f, 270f)) { flameFace(form, mood, now, gaze, blink).forEach { paint(it) } }
+        if (fade > 0.02f) scale(fade, fade, Offset(200f, 270f)) { flameFace(form, mood, now, gaze, blink).forEach { paint(it.onSkin(form, color)) } }
     }
     dress(Depth.Over)
     if (fade >= 1f) snores(now).forEach { paint(it) }
@@ -203,7 +203,7 @@ internal fun hanging(form: Form): Float {
     val closet = form.closet ?: return 0f
     val low = listOf("barbe" to "barbe", "parure" to "parure", "parure" to "parure2").maxOf { (slot, place) ->
         val n = form.wears(place)
-        if (n == 0) 0.0 else closet.layers(slot, n).maxOfOrNull { l -> (l.points.maxOfOrNull { it.y } ?: 0.0) + l.width / 2 } ?: 0.0
+        if (n == 0) 0.0 else closet.layers(slot, n).filter { it.vif == null }.maxOfOrNull { l -> (l.points.maxOfOrNull { it.y } ?: 0.0) + l.width / 2 } ?: 0.0
     }
     return (low - BASE).coerceAtLeast(0.0).toFloat()
 }

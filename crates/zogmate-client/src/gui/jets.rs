@@ -12,6 +12,12 @@ type P3 = [f32; 3];
 #[derive(Deserialize)]
 pub struct Raw(String, Vec<Vec<serde_json::Value>>, Vec<f32>);
 
+impl Raw {
+    pub fn new(kind: String, inks: Vec<Vec<serde_json::Value>>, d: Vec<f32>) -> Self {
+        Self(kind, inks, d)
+    }
+}
+
 /// Une encre des grains : sa part de leur taille, l'âge où elle s'éteint, son opacité.
 pub struct Ink {
     color: Color32,
@@ -81,7 +87,7 @@ fn along(d: &[f32], s: f32) -> P3 {
 }
 
 /// Un hasard régulier, le même partout.
-fn loose(seed: f32, by: f32) -> f32 {
+pub fn loose(seed: f32, by: f32) -> f32 {
     (seed * by).fract()
 }
 
@@ -166,12 +172,19 @@ fn grains(
     let mut one = |ink: &Ink, g: &Grain| {
         // Une encre s'éteint en rapetissant.
         let r = g.size * ink.part * ((ink.until - g.age) * 6.0).clamp(0.0, 1.0);
-        if r < 0.3 {
+        if r < 0.7 {
             return;
         }
         let p = put(at(g.along, ink.part.min(1.0), g.luck));
         let (sin, cos) = g.aim.sin_cos();
-        let count = if star { 8 } else { 18 };
+        // Une petite goutte se contente de moins de points.
+        let count = if star {
+            8
+        } else if r < 7.0 {
+            10
+        } else {
+            18
+        };
         let corner = |i: usize| {
             let e = i as f32 / count as f32 * TAU;
             if star {

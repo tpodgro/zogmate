@@ -263,11 +263,15 @@ pub fn pieces(parts: &[Part], at: Place, t: f32, rear: bool, out: &mut Vec<(f32,
         let drop = if has('j') && !closed { 12.0 } else { 0.0 };
         // Vu un peu d'en haut : un anneau couché montre son rond.
         let dip = if has('p') { 0.3 } else { 0.0 };
-        let [px, py, swing, speed, late, swell, _, dx, dy] = part.life;
+        let [px, py, swing, speed, late, swell, round, dx, dy] = part.life;
+        // Un tour complet, sans fin, autour de la verticale de son milieu : un globe, une lune.
+        let (sr, cr) = (round * t).sin_cos();
         let wave = t.clamp(0.0, 1.0) * (t * speed + late).sin();
         let (si, co) = (swing * wave).sin_cos();
         let size = 1.0 + swell * wave;
-        let put = |[x, y, z]: P3| {
+        let put = |[u, y, w]: P3| {
+            let x = px + (u - px) * cr + w * sr;
+            let z = w * cr - (u - px) * sr;
             let (a, b) = ((x - px) * size, (y - py) * size);
             let p = spin([
                 at.by[0] + (px + a * co - b * si + dx * wave) * at.wide,
@@ -335,8 +339,9 @@ pub fn pieces(parts: &[Part], at: Place, t: f32, rear: bool, out: &mut Vec<(f32,
                 }
             }
             Shape::Facets(faces) => {
-                for (points, [x, y, z]) in faces {
-                    let n = spin([x * co - y * si, x * si + y * co, *z]);
+                for (points, [u, y, w]) in faces {
+                    let (x, z) = (u * cr + w * sr, w * cr - u * sr);
+                    let n = spin([x * co - y * si, x * si + y * co, z]);
                     if n[2] - n[1] * dip <= 0.0 {
                         continue;
                     }

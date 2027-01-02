@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 55;
+pub const PROTOCOL_VERSION: u32 = 56;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -51,7 +51,8 @@ pub const PROTOCOL_VERSION: u32 = 55;
 /// la 52 les parties avec mise des jeux hors poker ;
 /// la 53 l'alias du serveur, choisi dans ses réglages ;
 /// la 54 l'alias du serveur dans les invitations de chacun ;
-/// la 55 le coup d'œil aux canaux d'un serveur sans y entrer.
+/// la 55 le coup d'œil aux canaux d'un serveur sans y entrer ;
+/// la 56 les réglages d'un serveur ouverts sans y entrer.
 /// Le serveur n'envoie à un client que ce qu'il comprend, et un client
 /// refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
@@ -1535,6 +1536,15 @@ pub enum ClientMsg {
     /// À la place de `Hello` : regarder les canaux et qui s'y trouve, sans
     /// entrer. Se renvoie sur le même flux pour une réponse à jour.
     Glance {
+        password: Option<String>,
+    },
+    // ---- Protocole 56 ----
+    /// À la place de `Hello` : régler le serveur sans y entrer, si mon rôle le
+    /// permet. Personne ne me voit, et seules les commandes de réglage passent.
+    /// La réponse est celle de `Hello`, sans l'historique ni les tenues.
+    Manage {
+        protocol: u32,
+        nickname: String,
         password: Option<String>,
     },
 }

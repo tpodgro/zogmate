@@ -243,7 +243,7 @@ impl Server {
     /// chacun ne doit pas voir.
     pub(super) fn announce(st: &Inner, protocol: u32, msg: &ServerMsg) {
         let hidden = st.any_hidden();
-        for c in st.clients.values() {
+        for c in st.everyone() {
             if hidden || !c.veil.borrow().is_empty() {
                 Self::announce_to(st, c, protocol, msg);
             } else if c.protocol >= protocol {
@@ -314,14 +314,14 @@ impl Server {
     /// Un canal vient de naître : ceux qui ne doivent pas le voir n'en
     /// apprennent ni l'arrivée, ni le départ.
     pub(super) fn cover_new_locked(st: &Inner, channel: ChannelId) {
-        for c in st.clients.values().filter(|c| !st.shows(c, channel)) {
+        for c in st.everyone().filter(|c| !st.shows(c, channel)) {
             c.veil.borrow_mut().channels.insert(channel);
         }
     }
 
     /// L'accueil préparé pour `id`, sans ce qui lui est caché.
     pub(super) fn veil_welcome(st: &Inner, id: ClientId, out: Vec<ServerMsg>) -> Vec<ServerMsg> {
-        let Some(c) = st.clients.get(&id) else {
+        let Some(c) = st.actor(id) else {
             return out;
         };
         let veil = st.veil_of(c);
@@ -470,7 +470,7 @@ impl Server {
         if !st.any_hidden() {
             return Ok(());
         }
-        let Some(me) = st.clients.get(&id) else {
+        let Some(me) = st.actor(id) else {
             return Ok(());
         };
         let ch = |c: &mut ChannelId| {

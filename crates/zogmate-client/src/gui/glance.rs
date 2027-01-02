@@ -6,7 +6,7 @@ use super::i18n::tr;
 use super::look::{self, Face};
 use super::theme::{self, pal};
 use super::tree::{ROW, bold};
-use super::{Action, App, Page, emoji, icons, motion, plain, server_ui};
+use super::{Action, App, Page, emoji, icons, motion, plain, server_ui, tree};
 use eframe::egui::{self, FontId, RichText};
 use std::sync::{Arc, Mutex};
 use zogmate_client::{glance, net};
@@ -65,16 +65,6 @@ impl Looking {
             state,
             _stop: stop,
         }
-    }
-}
-
-/// L'entrée de menu des réglages d'un serveur. `moves` : il faut y entrer, et
-/// donc quitter le mien.
-pub(super) fn settings_label(moves: bool) -> &'static str {
-    if moves {
-        tr("Entrer et ouvrir les réglages du serveur")
-    } else {
-        tr("Réglages du serveur")
     }
 }
 
@@ -152,12 +142,10 @@ impl App {
         }
     }
 
-    /// Ouvre les réglages de ce serveur, en y entrant s'il le faut.
-    pub(super) fn settings_of(&mut self, ctx: &egui::Context, address: String, password: String) {
-        self.settings_open = false;
-        self.room = None;
-        let there = |app: &Self| app.view.as_ref().is_some_and(|v| v.address == address);
-        if there(self) {
+    /// Ouvre les réglages de ce serveur, sans y entrer si je n'y suis pas.
+    pub(super) fn settings_of(&mut self, address: String, password: String, name: String) {
+        self.close_desks();
+        if self.view.as_ref().is_some_and(|v| v.address == address) {
             return self.open_own_desk();
         }
         if let Some(h) = self.hosted_at(&address)
@@ -166,6 +154,17 @@ impl App {
             // Arrêté : sa page, pour le démarrer.
             return self.show_hosting(h);
         }
+        self.manage(address, password, name);
+    }
+
+    /// Entre sur ce serveur, puis ouvre ses réglages : il ne sait pas encore les
+    /// montrer autrement.
+    pub(super) fn enter_for_settings(
+        &mut self,
+        ctx: &egui::Context,
+        address: String,
+        password: String,
+    ) {
         self.disconnect();
         self.page = Page::Home;
         self.form_server = address.clone();
@@ -173,7 +172,7 @@ impl App {
         self.open_settings_after_join = true;
         self.connect(ctx);
         // Il attendait la fin d'un appel : on y est déjà.
-        if there(self) {
+        if self.view.as_ref().is_some_and(|v| v.address == address) {
             self.open_settings_after_join = false;
             self.open_own_desk();
         }
@@ -207,7 +206,7 @@ impl App {
             }
         }
         let admin = mine || self.settings.admin_of.contains(address);
-        let asked = admin && icons::item(ui, icons::SETTINGS, settings_label(true)).clicked();
+        let asked = admin && icons::item(ui, icons::SETTINGS, tr("Réglages du serveur")).clicked();
         if asked {
             ui.close();
         }
@@ -333,7 +332,7 @@ impl App {
                             "Double-clique sur un canal pour y entrer. C'est seulement là que tu quitteras {}.",
                             mine
                         );
-                        ui.add(egui::Label::new(RichText::new(text).size(15.0)).wrap());
+                        emoji::paragraph(ui, &text, 15.0, p.text);
                     }
                     form::ending(ui, |ui| {
                         enter |= Btn::main(tr("Rejoindre")).show(ui);
@@ -346,8 +345,10 @@ impl App {
             self.apply_ctx(ctx, a);
         }
         if desk {
-            if let Some(l) = self.looking.take() {
-                self.settings_of(ctx, l.address, l.password);
+            // On le regarde encore en refermant ses réglages.
+            if let Some(l) = &self.looking {
+                let (address, password) = (l.address.clone(), l.password.clone());
+                self.settings_of(address, password, name);
             }
         } else if enter || ask.is_some() {
             self.enter_looked(ctx, ask);
@@ -447,7 +448,9 @@ fn channel(ui: &mut egui::Ui, g: &Glance, ch: &ChannelInfo, indent: f32, ask: &m
         tr("Double-clique pour y entrer et quitter ton serveur actuel")
     });
     let r = emoji::tip(r, hint);
-    if !shut && (r.double_clicked() || button.is_some_and(|b| b.clicked())) {
+    let on_button = button.as_ref().is_some_and(|b| b.contains_pointer());
+    let twice = !on_button && tree::pressed_twice(ui, &r, "coup-d-oeil-appuye", ch.id);
+    if !shut && (twice || button.is_some_and(|b| b.clicked())) {
         *ask = Some(ch.id);
     }
 }

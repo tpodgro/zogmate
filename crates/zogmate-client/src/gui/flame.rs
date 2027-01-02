@@ -1532,19 +1532,15 @@ impl Turning<'_> {
                 let put = |p: &Pos2| pos2(CX + to * BODY + (p.x - middle.x) * thin, p.y);
                 vec![Line::whole(points.iter().map(put).collect())]
             }
+            (Hold::Lips, _) => {
+                let points: Vec<Pos2> = points.iter().map(|p| self.lean(*p)).collect();
+                self.spun(&points, &|_, p| self.beard(p), ink, &|_| 0.0)
+            }
             (Hold::Beard, _) => {
-                let soft = |k: f32| k * k * (3.0 - 2.0 * k);
                 // Une mèche étroite est ronde : de profil, elle garde de l'épaisseur.
                 let [from, to] = piece.span;
                 let slim = 1.0 - cl((to - from - 60.0) / 90.0);
-                let deep = |x: f32, p: Pos2| {
-                    let down = cl((p.y - self.middle - 20.0) / 60.0);
-                    let hang = cl((p.y - 345.0) / 50.0);
-                    let round = (1.0 - (x / self.wide / 1.02).powi(2)).max(0.0).sqrt();
-                    let round = 0.95 * self.wide * round;
-                    let under = lerp(round, 0.55 * self.wide + round * 0.42, hang);
-                    lerp(self.hide.depth(p) + 0.015, under, soft(down))
-                };
+                let deep = |_: f32, p: Pos2| self.beard(p);
                 let round = 0.7 * slim;
                 let thick = yaw_cos.hypot(round * yaw_sin).copysign(yaw_cos) - yaw_cos;
                 let own = (from + to) / 2.0;
@@ -1615,6 +1611,18 @@ impl Turning<'_> {
                 out
             }
         }
+    }
+
+    /// La profondeur d'une barbe : elle suit la joue, puis pend devant.
+    fn beard(&self, p: Pos2) -> f32 {
+        let down = cl((p.y - self.middle - 20.0) / 60.0);
+        let hang = cl((p.y - 345.0) / 50.0);
+        let x = (p.x - CX) / BODY;
+        let round = (1.0 - (x / self.wide / 1.02).powi(2)).max(0.0).sqrt();
+        let round = 0.95 * self.wide * round;
+        let under = lerp(round, 0.55 * self.wide + round * 0.42, hang);
+        let soft = down * down * (3.0 - 2.0 * down);
+        lerp(self.hide.depth(p) + 0.015, under, soft)
     }
 
     /// Un chapeau penche avec la tête.
@@ -1780,10 +1788,10 @@ impl Flame<'_> {
         if !(self.back && self.spin == 0.0) && open > 0.02 {
             self.face(
                 &mut art.mesh,
-                &|points, width| {
+                &|points, part| {
                     let face = Piece {
-                        width,
-                        hold: Hold::Ball,
+                        width: part.width,
+                        hold: if part.lips { Hold::Lips } else { Hold::Ball },
                         side: Side::Front,
                         ..Default::default()
                     };
@@ -1893,7 +1901,12 @@ impl Flame<'_> {
                 };
                 let deep = 1.0 - ((p.y - turn.middle) / R).powi(2);
                 let y = p.y + deep.max(0.05).sqrt() * turn.pitch.sin() * R;
-                at.by = [p.x - CX, y, turn.hide.face(pos2(p.x, y)) * BODY];
+                let on = pos2(p.x, y);
+                let near = match skin::mouth_in_beard(form.skin) {
+                    true => turn.beard(on),
+                    false => turn.hide.face(on),
+                };
+                at.by = [p.x - CX, y, near * BODY];
                 (at.wide, at.closed) = (1.0, Some(closed));
             } else if slot == slots::HEAD {
                 // Il suit la tête, frémit avec la voix et saute quand on crie.
@@ -2094,7 +2107,7 @@ impl Flame<'_> {
         self.dress(art, When::Under, &flat, Some(&body), u, feather);
         let open = cl((self.now.life - 0.5) * 2.6);
         if !self.back && open > 0.02 {
-            let face = |points: &[Pos2], _: f32| -> Vec<Line> {
+            let face = |points: &[Pos2], _: &Part| -> Vec<Line> {
                 vec![Line::whole(points.iter().map(|p| place(*p)).collect())]
             };
             self.face(&mut art.mesh, &face, u, feather, open, false);
@@ -2117,7 +2130,7 @@ impl Flame<'_> {
     fn face(
         &self,
         mesh: &mut Mesh,
-        place: &impl Fn(&[Pos2], f32) -> Vec<Line>,
+        place: &impl Fn(&[Pos2], &Part) -> Vec<Line>,
         u: f32,
         feather: f32,
         open: f32,
@@ -2129,6 +2142,12 @@ impl Flame<'_> {
         for part in features(self.form, self.mood, self.now, self.gaze, shine).0 {
             let color = match part.tint {
                 Tint::Own(color) => color,
+                Tint::Skin => {
+                    let middle = egui::Rect::from_points(&part.points).center();
+                    let own = skin::body_color(self.color, self.form.skin, middle.y);
+                    let low = self.now.pose.sag * 150.0;
+                    (self.light.as_ref()).map_or(own, |l| l.on_piece(own, middle, low))
+                }
                 Tint::Ink => INK,
                 Tint::White => Color32::WHITE,
                 Tint::Tongue => tongue,
@@ -2142,7 +2161,7 @@ impl Flame<'_> {
             let color = color.gamma_multiply(open);
             let points: Vec<Pos2> = part.points.iter().map(grown).collect();
             let mut whole = Vec::new();
-            for Line { points, faded, .. } in place(&points, part.width) {
+            for Line { points, faded, .. } in place(&points, &part) {
                 let color = color.gamma_multiply(1.0 - faded);
                 if part.width > 0.0 {
                     stroke(mesh, &points, part.width * u * open, color, feather);
@@ -2181,6 +2200,8 @@ const EYE: usize = 28;
 pub enum Tint {
     /// Sa propre couleur.
     Own(Color32),
+    /// La peau de la flamme : ce que montre l'ouverture d'une barbe.
+    Skin,
     Ink,
     White,
     Tongue,
@@ -2197,6 +2218,8 @@ struct Part {
     tint: Tint,
     points: Vec<Pos2>,
     width: f32,
+    /// Au milieu d'une barbe : il la suit au lieu de la peau.
+    lips: bool,
 }
 
 const SNORE: Color32 = Color32::from_rgb(0xcf, 0xd8, 0xff);
@@ -2242,6 +2265,8 @@ fn features(
     let level = if talking { cl(now.level) } else { 0.0 };
     // Le corps affaissé emporte le visage avec lui.
     let moved = vec2(x * aim * 16.0, -aim * 18.0 + now.pose.sag * 150.0);
+    let bearded = skin::mouth_in_beard(form.skin);
+    let lips = std::cell::Cell::new(false);
     let mut parts = Vec::new();
     let mut add = |tint, width, points: Vec<Pos2>| {
         let points = points.into_iter().map(|p| p + moved).collect();
@@ -2249,6 +2274,7 @@ fn features(
             tint,
             points,
             width,
+            lips: lips.get(),
         });
     };
     let one = form.one_eyed();
@@ -2370,6 +2396,16 @@ fn features(
     let my = if one { 320.0 } else { 313.0 };
     // Un petit sourire reste un sourire, pas un V.
     let smile = smile * (w / 32.0).min(1.0);
+    lips.set(bearded);
+    // Les poils s'ouvrent autour d'elle : on la voit sur une barbe de toutes les couleurs.
+    let parting = |up: &dyn Fn(f32) -> f32, down: &dyn Fn(f32) -> f32, w: f32| -> Vec<Pos2> {
+        let at = |i: i32| {
+            let (s, k) = (i as f32 / 36.0 * TAU).sin_cos();
+            let y = if s < 0.0 { up(k) } else { down(k) };
+            pos2(200.0 + k * (w + 15.0), y + s * 14.0)
+        };
+        (0..36).map(at).collect()
+    };
     match mood {
         Mood::Mute => {
             // Un pansement posé un peu de travers.
@@ -2391,6 +2427,10 @@ fn features(
                     my + 5.0 + 6.0 * (k * TAU * 1.5 + t * 3.0).sin(),
                 )
             };
+            if bearded {
+                let flat = |_: f32| my + 5.0;
+                add(Tint::Skin, 0.0, parting(&flat, &flat, 32.0));
+            }
             add(Tint::Ink, 10.0, (0..=16).map(at).collect());
             return (parts, None);
         }
@@ -2452,6 +2492,9 @@ fn features(
         };
         pos2(200.0 + k * (w + 11.0) + p.x - k * from, y)
     };
+    if bearded {
+        add(Tint::Skin, 0.0, parting(&top, &low, w));
+    }
     skin::mouth_layers(shown, &mut add, true, at, opened, &lip, (t, solid));
     let finish = |mut parts: Vec<Part>| {
         let mut add = |tint, width, points: Vec<Pos2>| {
@@ -2460,6 +2503,7 @@ fn features(
                 tint,
                 points,
                 width,
+                lips: bearded,
             });
         };
         skin::mouth_layers(shown, &mut add, false, at, opened, &lip, (t, solid));
@@ -3272,6 +3316,56 @@ mod tests {
                     let framed = lips.iter().any(|l| holds(&l.points, *p));
                     assert!(framed, "{name} {face} {step} : {p:?}");
                 }
+            }
+        }
+    }
+
+    /// Une barbe s'ouvre autour de la bouche, et la bouche y reste quand la tête tourne.
+    #[test]
+    fn a_mouth_stays_in_its_beard() {
+        use zogmate_proto::skin::{self as slots, BEARD, MOUTH, PLACES, count};
+        let named = |name| (1..=count(BEARD)).find(|n| slots::name(BEARD, *n) == Some(name));
+        let dressed = |beard: u8, mouth: u8| {
+            let mut worn = [0; PLACES];
+            (worn[BEARD], worn[MOUTH]) = (beard, mouth);
+            Form::new("abc", 3).dressed(&worn)
+        };
+        // Une moustache ou un bouc laissent la bouche libre.
+        for name in ["Moustache", "Bouc", "Collier", "Barbe de 3 jours"] {
+            let form = dressed(named(name).unwrap(), 0);
+            assert!(!skin::mouth_in_beard(form.skin), "{name}");
+        }
+        for name in ["Barbe étoilée", "Barbe bouclée", "Barbe longue"] {
+            for (mouth, step) in (1..=count(MOUTH)).flat_map(|m| (-6..=6).map(move |i| (m, i))) {
+                let form = dressed(named(name).unwrap(), mouth);
+                let flame = Flame {
+                    form: &form,
+                    now: Now::default(),
+                    mood: Mood::Calm,
+                    color: Color32::RED,
+                    gaze: Gaze::default(),
+                    back: false,
+                    spin: step as f32 * 0.2,
+                    light: None,
+                };
+                let (hull, bones) = (hull(&form), grow(&form, flame.now).1);
+                let turn = flame.turning(&hull, &bones, false);
+                let parts = features(&form, flame.mood, flame.now, flame.gaze, true).0;
+                let all: Vec<_> = parts.iter().filter(|p| p.lips).collect();
+                assert_eq!(all[0].tint, Tint::Skin, "{name} {mouth}");
+                // Son milieu est posé sur la barbe, devant la joue, jusqu'au profil.
+                let middle = egui::Rect::from_points(&all[0].points).center();
+                let near = turn.beard(middle);
+                assert!(near > turn.hide.face(middle), "{name} {mouth}");
+                let piece = Piece {
+                    hold: Hold::Lips,
+                    ..Default::default()
+                };
+                let seen = turn.of(&piece, &all[0].points);
+                let seen: Vec<_> = seen.iter().flat_map(|l| l.points.clone()).collect();
+                let to = CX + near * BODY * flame.spin.sin();
+                let wide = egui::Rect::from_points(&seen);
+                assert!(wide.expand(20.0).x_range().contains(to), "{name} {step}");
             }
         }
     }

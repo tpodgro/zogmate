@@ -1062,9 +1062,7 @@ look.shape.ratio().unwrap_or(16.0 / 9.0),
         // partage attend dans sa bulle et reprend sa place au retour.
         let place = self.stage_place();
         let away = self.page != super::Page::Server
-            || self.settings_open
-            || self.desk.is_some()
-            || self.room.is_some()
+            || self.desk_shown()
             || place == Place::Scene && !self.scene_visible();
         self.stage.docked = !away && place != Place::Float;
         if self.stage.docked && !self.stage.minimized {
@@ -1721,9 +1719,7 @@ look.shape.ratio().unwrap_or(16.0 / 9.0),
         if r.clicked() || open {
             // La rouvrir ramène là où elle se regarde.
             self.stage.restore();
-            self.settings_open = false;
-            self.desk = None;
-            self.room = None;
+            self.close_desks();
             self.page = super::Page::Server;
             if self.stage_place() == Place::Scene {
                 self.chat.centered = false;

@@ -835,7 +835,10 @@ impl App {
     /// Redémarrer maintenant interromprait quelque chose, ou tomberait mal pour
     /// une mise à jour que personne n'a demandée.
     fn update_would_disturb(&self) -> bool {
-        let editing = self.desk.is_some() || self.room.is_some() || self.calibrate.is_some();
+        let editing = self.desk.is_some()
+            || self.room.is_some()
+            || self.managing.is_some()
+            || self.calibrate.is_some();
         self.update_would_interrupt()
             || editing
             || !matches!(self.dialog, super::Dialog::None)

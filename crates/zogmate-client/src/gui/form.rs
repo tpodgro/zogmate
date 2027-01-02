@@ -346,9 +346,15 @@ pub fn subject(ui: &mut egui::Ui, title: &str, hint: &str, centered: bool) {
             .font(theme::title_font(28.0))
             .color(p.strong);
         ui.add(egui::Label::new(title).wrap());
-        if !hint.is_empty() {
+        if hint.is_empty() {
+            return;
+        }
+        if centered {
             let hint = RichText::new(hint).color(p.dim).size(15.0);
             ui.add(egui::Label::new(hint).wrap());
+        } else {
+            // Un nom de serveur ou de canal peut avoir des émojis.
+            emoji::paragraph(ui, hint, 15.0, p.dim);
         }
     };
     if centered {
