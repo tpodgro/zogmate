@@ -7,6 +7,7 @@
 
 use crate::opus::Encoder;
 use crate::saver;
+use crate::traffic::{self, Use};
 use anyhow::Result;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
@@ -214,14 +215,14 @@ pub fn run(
                 }
                 let n = encoder.encode(&pcm, &mut packet)?;
                 let flags = VOICE_FLAG_SHARE | if send { 0 } else { VOICE_FLAG_END };
-                let _ = conn.send_datagram(
-                    VoiceUp {
-                        seq: seq.fetch_add(1, Ordering::Relaxed),
-                        flags,
-                        opus: &packet[..n],
-                    }
-                    .encode(),
-                );
+                let dgram = VoiceUp {
+                    seq: seq.fetch_add(1, Ordering::Relaxed),
+                    flags,
+                    opus: &packet[..n],
+                }
+                .encode();
+                traffic::sent(Use::Sound, dgram.len());
+                let _ = conn.send_datagram(dgram);
                 if !send {
                     encoder.reset();
                 }

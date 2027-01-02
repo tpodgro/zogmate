@@ -182,7 +182,7 @@ impl Line {
             Some("Feedback") => Kind::Feedback,
             Some("Email") => Kind::Mail,
             Some("Limites") => Kind::Limits,
-            Some("Serveur" | "Serveurs") => Kind::Servers,
+            Some("Serveur" | "Serveurs" | "Alias") => Kind::Servers,
             _ => Kind::Access,
         }
     }
@@ -400,6 +400,7 @@ fn change(order: &Admin) -> Option<String> {
         }
         Admin::RefuseOffer(n) => format!("Serveur offert refusé, demande n° {n}"),
         Admin::EndOffer(server) => format!("Serveur offert {server} : place libérée"),
+        Admin::OpenAlias(name) => format!("Alias {name} ouvert sans attendre"),
         Admin::BlockAlias { name, on } => match on {
             true => format!("Alias {name} retiré et bloqué"),
             false => format!("Alias {name} de nouveau autorisé"),

@@ -197,6 +197,7 @@ impl App {
         }
         if !self.settings_open {
             self.settings_query.clear();
+            self.profile.infos = false;
             return;
         }
         if self.devices.is_none() {
@@ -231,6 +232,9 @@ impl App {
         if let Some(to) = picked.and_then(|entry| entry.to) {
             if tab == OVERLAY {
                 self.overlay_ui.obs = to.1 == finder::OBS;
+            }
+            if tab == PROFILE {
+                self.profile.infos = to.1 == finder::INFOS;
             }
             finder::aim(ctx, to);
         }
@@ -313,6 +317,7 @@ impl App {
             let group = match spot.scope {
                 finder::ADVANCED => tr("Réglages avancés"),
                 finder::OBS => "OBS",
+                finder::INFOS => tr("Mes infos"),
                 _ => "",
             };
             if let Some(to) = self.way_to(spot) {
@@ -1007,24 +1012,6 @@ impl App {
                 tr("Sinon, un clic les affiche"),
             );
         });
-        form::group(ui, tr("GIF"), |ui| {
-            let state = match (
-                zogmate_client::giphy::key(&s.giphy_key),
-                s.giphy_key.trim().is_empty(),
-            ) {
-                (Some(_), true) => tr("Zogmate en fournit une : laisse vide"),
-                (Some(_), false) => tr("Ta clé est utilisée"),
-                (None, true) => {
-                    tr("Aucune clé : colle la tienne, gratuite sur developers.giphy.com")
-                }
-                (None, false) => tr("Cette clé n'est pas valide"),
-            };
-            changed.any |= form::row(ui, tr("Clé GIPHY"), state, 260.0, |ui| {
-                let edit = form::text(&mut s.giphy_key, "", 240.0);
-                ui.add(edit.char_limit(64).password(true)).changed()
-            });
-        });
-        form::note(ui, tr("La recherche de GIF passe par GIPHY."));
     }
 
     fn saver_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {

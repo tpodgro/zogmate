@@ -15,7 +15,8 @@ pub struct Page {
     pub label: &'static str,
     /// Phrase sous le titre de la page.
     pub hint: &'static str,
-    /// Deux colonnes : la page prend plus de largeur que les autres.
+    /// Prend plus de largeur que les autres, et garde son titre en vue : elle le pose
+    /// avec [`tabbed`], et fait défiler le reste avec [`below`].
     pub wide: bool,
 }
 
@@ -130,25 +131,35 @@ pub fn window(
             let whole = ui.available_rect_before_wrap();
             let slim = whole.width() < 520.0;
             let gap = if slim { 8.0 } else { 20.0 };
-            if slim {
+            let wide = page.is_some_and(|p| p.wide);
+            if slim && !wide {
                 ui.add_space(CROSS + gap);
             }
-            let most = if page.is_some_and(|p| p.wide) {
-                WIDE
-            } else {
-                700.0
-            };
+            let most = if wide { WIDE } else { 700.0 };
             let width = if slim {
                 most
             } else {
                 (whole.width() - 2.0 * (CROSS + gap + 4.0)).min(most)
             };
-            sheet(ui, (id, *tab), width, |ui| {
-                if let Some(page) = page {
-                    heading(ui, page.label, page.hint);
-                }
-                content(ui, Some(*tab));
-            });
+            if wide {
+                let width = width.min(whole.width() - 32.0);
+                let size = egui::vec2(width, whole.height());
+                let room = egui::Rect::from_min_size(
+                    egui::pos2(whole.center().x - width / 2.0, whole.top()),
+                    size,
+                );
+                let builder = egui::UiBuilder::new().id_salt((id, *tab)).max_rect(room);
+                let mut ui = ui.new_child(builder);
+                ui.spacing_mut().item_spacing.y = 8.0;
+                content(&mut ui, Some(*tab));
+            } else {
+                sheet(ui, (id, *tab), width, |ui| {
+                    if let Some(page) = page {
+                        heading(ui, page.label, page.hint);
+                    }
+                    content(ui, Some(*tab));
+                });
+            }
             let at = whole.right_top() + egui::vec2(-CROSS - gap, gap);
             let corner = egui::Rect::from_min_size(at, egui::Vec2::splat(CROSS));
             let mut x = ui.new_child(egui::UiBuilder::new().max_rect(corner));
@@ -197,6 +208,76 @@ pub fn sheet<R>(
                     ui.set_width(width);
                     ui.spacing_mut().item_spacing.y = 8.0;
                     ui.add_space(26.0);
+                    let out = content(ui);
+                    ui.add_space(32.0);
+                    out
+                })
+                .inner
+            })
+            .inner
+        })
+        .inner
+}
+
+/// Le titre d'une page `wide` et ses onglets, à côté s'il y a la place. Une fenêtre
+/// basse garde ses pixels pour la page. Renvoie si l'onglet a changé.
+pub fn tabbed<T: PartialEq + Clone>(
+    ui: &mut egui::Ui,
+    (title, hint): (&str, &str),
+    tab: &mut T,
+    tabs: &[(T, &str)],
+) -> bool {
+    let (panel, left) = (ui.clip_rect(), ui.cursor().left());
+    let low = panel.height() < 600.0;
+    ui.add_space(if low { 12.0 } else { 26.0 });
+    // La croix de la fenêtre est dans le coin : rien ne passe dessous.
+    let gap = if panel.width() < 520.0 { 8.0 } else { 20.0 };
+    let right = ui.max_rect().right().min(panel.right() - CROSS - 2.0 * gap);
+    let font = theme::title_font(28.0);
+    let text = (ui.painter()).layout_no_wrap(title.to_string(), font, pal().strong);
+    let labels: Vec<&str> = tabs.iter().map(|t| t.1).collect();
+    let beside = text.size().x + 16.0 + segments_room(ui, &labels) <= right - left;
+    let mut changed = false;
+    let row = egui::vec2(right - left, if beside { 44.0 } else { 36.0 });
+    let line = egui::Layout::left_to_right(egui::Align::Center);
+    ui.allocate_ui_with_layout(row, line, |ui| {
+        ui.set_min_size(row);
+        ui.label(text);
+        if beside {
+            let end = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(end, |ui| changed = segments(ui, tab, tabs));
+        }
+    });
+    if !low && !hint.is_empty() {
+        ui.add_space(-4.0);
+        ui.add(egui::Label::new(RichText::new(hint).color(pal().dim).size(15.0)).wrap());
+    }
+    if !beside {
+        changed = segments(ui, tab, tabs);
+    }
+    ui.add_space(if low { 2.0 } else { 10.0 });
+    changed
+}
+
+/// Ce qui défile sous le reste d'une page `wide`. La molette marche sur toute la
+/// largeur, et la barre est au bord, comme sur les autres pages.
+pub fn below<R>(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash,
+    content: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
+    let (column, panel) = (ui.available_rect_before_wrap(), ui.clip_rect());
+    let room = egui::Rect::from_min_max(egui::pos2(panel.left(), column.top()), panel.max);
+    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt("dessous").max_rect(room));
+    egui::ScrollArea::vertical()
+        .id_salt(id)
+        .auto_shrink([false, false])
+        .show(&mut ui, |ui| {
+            ui.horizontal_top(|ui| {
+                ui.add_space(column.left() - panel.left());
+                ui.vertical(|ui| {
+                    ui.set_width(column.width());
+                    ui.spacing_mut().item_spacing.y = 8.0;
                     let out = content(ui);
                     ui.add_space(32.0);
                     out

@@ -413,7 +413,7 @@ impl App {
         }
     }
 
-    fn save_server(&self, desk: &ServerEdit) {
+    fn save_server(&mut self, desk: &ServerEdit) {
         let (new, old) = (&desk.now, &desk.was);
         if new.settings != old.settings {
             let mut wanted = new.settings.clone();
@@ -423,7 +423,16 @@ impl App {
         if new.alias != old.alias
             && let Some(alias) = &new.alias
         {
-            self.send(ClientMsg::SetAlias(zogmate_proto::alias::clean(alias)));
+            let alias = zogmate_proto::alias::clean(alias);
+            let named = alias.is_some();
+            self.send(ClientMsg::SetAlias(alias));
+            // L'administrateur de Zogmate n'attend pas la semaine habituelle.
+            if named && self.sparks_admin() {
+                let server = self.view.as_ref().map(|v| v.fingerprint.clone());
+                if let Some(server) = server {
+                    self.ask_sparks(zogmate_registre::signed::Action::TrustServer(server));
+                }
+            }
         }
         if new.banner != old.banner {
             self.send(ClientMsg::SetServerBanner {

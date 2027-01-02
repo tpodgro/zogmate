@@ -122,7 +122,7 @@ impl App {
                 tr("Flamme Alpha"),
                 tr("Là depuis le tout début")
             );
-            self.toast_to(text, false, Go::Settings(super::prefs::PROFILE));
+            self.toast_to(text, false, Go::Badges);
         }
     }
 
@@ -144,7 +144,7 @@ impl App {
         if let Some(badge) = badge.filter(|_| got > seen && known) {
             let name = tr(&badge.nom);
             let text = tf!("Nouveau badge : {}. {}.", name, member(since, now));
-            self.toast_to(text, false, Go::Settings(super::prefs::PROFILE));
+            self.toast_to(text, false, Go::Badges);
         }
     }
 }

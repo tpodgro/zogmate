@@ -2825,7 +2825,11 @@ function renderLive() {
 }
 // Le lien à donner : avec l'alias du serveur, s'il en a un d'ouvert.
 function serverLink() {
-  if (!GATEWAY) return location.origin;
+  if (!GATEWAY) {
+    // Par la passerelle quand elle joint ce serveur : aucun avertissement.
+    const way = document.querySelector('meta[name="zogmate-detour"]');
+    return way ? way.content : location.origin;
+  }
   const url = new URL(location.href);
   if (S.openAlias) url.searchParams.set('s', S.openAlias);
   return url.href;

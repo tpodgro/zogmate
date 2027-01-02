@@ -5,8 +5,8 @@ use super::i18n::tr;
 use super::look::Face;
 use super::theme::{self, pal};
 use super::{
-    Action, App, ChatTab, ImgState, ServerView, badges, emoji, icons, look, motion, paint_avatar,
-    player, tinted,
+    Action, App, ChatTab, ImgState, ServerView, badges, emoji, form, icons, look, motion,
+    paint_avatar, player, tinted,
 };
 use eframe::egui::{self, RichText};
 use std::time::{Duration, Instant};
@@ -18,6 +18,16 @@ const CARD_WIDTH: f32 = 288.0;
 /// les sépare.
 const TWO_COLUMNS: f32 = 620.0;
 const GUTTER: f32 = 32.0;
+/// Largeur la plus grande de « Mes infos » : des lignes plus longues se lisent mal.
+const INFOS_WIDTH: f32 = 700.0;
+/// Hauteur à partir de laquelle les Sparks aussi restent en vue sur une colonne.
+const ROOMY: f32 = 440.0;
+/// Ce qui entoure ma flamme dans son cadre : mon pseudo, les boutons, les marges.
+const PREVIEW_REST: f32 = 172.0;
+/// La place gardée dessous : les Sparks avec leurs boutons, l'envie et le cadeau.
+const UNDER_PREVIEW: f32 = 206.0;
+/// Plus basse, ma flamme passe à côté de ses boutons.
+const SMALLEST_FLAME: f32 = 130.0;
 /// On redemande la présence de la personne affichée à ce rythme.
 const REFRESH: Duration = Duration::from_secs(10);
 
@@ -34,6 +44,8 @@ pub struct Card {
 pub struct ProfileUi {
     card: Option<Card>,
     asked: Option<Instant>,
+    /// L'onglet « Mes infos » est ouvert, au lieu de « Ma flamme ».
+    pub(super) infos: bool,
     /// Texte en cours de modification dans les réglages.
     draft: Option<String>,
     /// Le dernier objet cliqué dans l'atelier, ou le dernier pack, à moi ou non :
@@ -475,50 +487,80 @@ impl App {
     // Réglages : mon profil
     // -----------------------------------------------------------------------
 
+    /// Deux onglets. Dans « Ma flamme », elle reste en vue avec ses boutons : seuls
+    /// les objets défilent.
     pub(super) fn ui_profile_settings(&mut self, ui: &mut egui::Ui) {
-        let width = ui.available_width();
+        let title = (
+            tr("Mon profil"),
+            tr("Ta flamme et ton texte, vus d'un clic sur ton nom"),
+        );
+        let tabs = [(false, tr("Ma flamme")), (true, tr("Mes infos"))];
+        form::tabbed(ui, title, &mut self.profile.infos, &tabs);
+        if self.profile.infos {
+            form::below(ui, "mes-infos", |ui| {
+                ui.vertical(|ui| {
+                    ui.set_max_width(ui.available_width().min(INFOS_WIDTH));
+                    super::finder::within(ui, super::finder::INFOS, |ui| {
+                        self.ui_about(ui);
+                        ui.add_space(10.0);
+                        self.ui_badges(ui);
+                    });
+                });
+            });
+            return;
+        }
+        let (top, width) = (ui.cursor().min, ui.available_width());
+        let room = ui.clip_rect().bottom() - top.y - 12.0;
         if width < TWO_COLUMNS {
-            self.ui_flame_preview(ui);
-            ui.add_space(8.0);
-            self.ui_look_settings(ui, None);
-            ui.add_space(10.0);
-            self.ui_about(ui);
-            self.ui_badges(ui);
+            self.ui_flame_preview(ui, None);
+            // Dans une fenêtre basse, il ne resterait plus de place aux objets.
+            let roomy = room >= ROOMY;
+            if roomy {
+                self.ui_buy(ui);
+            }
+            form::below(ui, "ma-flamme", |ui| {
+                if !roomy {
+                    self.ui_buy(ui);
+                }
+                self.ui_wish(ui);
+                self.ui_give(ui);
+                ui.add_space(8.0);
+                self.ui_look_settings(ui, None);
+            });
             return;
         }
         let side = (width * 0.36).clamp(290.0, 388.0);
-        let (top, view) = (ui.cursor().min, ui.clip_rect().top());
-        // Ma flamme reste en vue pendant que les objets défilent, sans dépasser
-        // le bas de la page. Les hauteurs sont celles de l'image d'avant.
-        let id = egui::Id::new("profil-colonnes");
-        let last: egui::Vec2 = ui.data(|d| d.get_temp(id)).unwrap_or_default();
-        let slide = (view + 20.0 - top.y).min(last.y - last.x).max(0.0);
-        let mut column = |ui: &mut egui::Ui, x: f32, y: f32, width: f32, right: bool| {
-            let room = egui::vec2(width, f32::INFINITY);
-            let area = egui::Rect::from_min_size(top + egui::vec2(x, y), room);
+        form::below(ui, "ma-flamme", |ui| {
+            let start = side + GUTTER;
             let layout = egui::Layout::top_down(egui::Align::Min);
-            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
-            ui.set_width(width);
-            if right {
-                self.ui_look_settings(&mut ui, Some(GUTTER));
-            } else {
-                self.ui_flame_preview(&mut ui);
-                ui.add_space(10.0);
-                self.ui_about(&mut ui);
-                self.ui_badges(&mut ui);
-            }
-            ui.min_rect().height()
-        };
-        let left = column(ui, 0.0, slide, side, false);
-        let start = side + GUTTER;
-        let right = column(ui, start, 0.0, width - start, true);
-        let tall = egui::vec2(left, right);
-        if (tall - last).length() > 0.5 {
-            ui.data_mut(|d| d.insert_temp(id, tall));
-            ui.ctx().request_repaint();
-        }
-        let whole = egui::vec2(width, left.max(right));
-        ui.advance_cursor_after_rect(egui::Rect::from_min_size(top, whole));
+            let area = egui::Rect::from_min_size(top, egui::vec2(side, room));
+            let left = egui::UiBuilder::new().id_salt("gauche").max_rect(area);
+            // Posée à la même place quel que soit le défilement, mais dans ce qui
+            // défile : la molette y marche aussi.
+            self.ui_flame_column(&mut ui.new_child(left.layout(layout)), room);
+            let at = ui.cursor().min + egui::vec2(start, 0.0);
+            let area = egui::Rect::from_min_size(at, egui::vec2(width - start, f32::INFINITY));
+            let right = egui::UiBuilder::new().id_salt("droite").max_rect(area);
+            let mut right = ui.new_child(right.layout(layout));
+            right.set_width(width - start);
+            self.ui_look_settings(&mut right, Some(GUTTER));
+            ui.advance_cursor_after_rect(right.min_rect());
+        });
+    }
+
+    /// Ma flamme et ses boutons, puis les Sparks : tout tient dans `room`.
+    fn ui_flame_column(&mut self, ui: &mut egui::Ui, room: f32) {
+        let tall = room - PREVIEW_REST - UNDER_PREVIEW;
+        self.ui_flame_preview(ui, Some(tall).filter(|t| *t >= SMALLEST_FLAME));
+        // Un long message peut dépasser : il défile, sans pousser la flamme.
+        egui::ScrollArea::vertical()
+            .id_salt("sous-la-flamme")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                self.ui_buy(ui);
+                self.ui_wish(ui);
+                self.ui_give(ui);
+            });
     }
 
     /// Mon texte, puis ma chaîne.

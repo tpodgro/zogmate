@@ -235,6 +235,9 @@ fn parse_target(text: &str) -> Result<Target, String> {
     if text.is_empty() || text.len() > 200 {
         return Err("indique le nom ou l'adresse du serveur".into());
     }
+    // Un lien de site à la place de l'adresse.
+    let inside = zogmate_proto::address_in_link(text);
+    let text = inside.as_deref().unwrap_or(text);
     if let Some(code) = names::parse_code(text) {
         return Ok(Target::Named(code));
     }
@@ -242,10 +245,7 @@ fn parse_target(text: &str) -> Result<Target, String> {
         return Err("nom de serveur incomplet (il manque une partie du code)".into());
     }
     // Liens d'invitation collés tels quels.
-    let text = text
-        .trim_start_matches("zogmate://")
-        .trim_start_matches("https://")
-        .trim_end_matches('/');
+    let text = text.trim_start_matches("zogmate://").trim_end_matches('/');
     if let Ok(addr) = text.parse::<SocketAddr>() {
         return Ok(Target::Host(addr.ip().to_string(), Some(addr.port())));
     }
@@ -274,7 +274,7 @@ fn parse_target(text: &str) -> Result<Target, String> {
 
 /// Une passerelle publique ne doit pas servir à atteindre la machine qui
 /// l'héberge ni son réseau privé.
-fn is_public(ip: IpAddr) -> bool {
+pub(crate) fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let o = v4.octets();
@@ -853,10 +853,17 @@ impl Gateway {
             }
             Target::Host(host, port) => {
                 let port = port.unwrap_or(DEFAULT_PORT);
-                tokio::net::lookup_host((host.as_str(), port))
-                    .await
-                    .map_err(|_| "adresse de serveur introuvable".to_string())?
-                    .collect()
+                let look = async |host: &str| {
+                    let found = tokio::net::lookup_host((host, port)).await?;
+                    std::io::Result::Ok(found.collect::<Vec<_>>())
+                };
+                let mut found = look(host).await;
+                if found.is_err()
+                    && let Some(host) = alias::at_port(host, port).await
+                {
+                    found = look(&host).await;
+                }
+                found.map_err(|_| "adresse de serveur introuvable".to_string())?
             }
         };
         let allowed: Vec<SocketAddr> = found
@@ -1232,6 +1239,10 @@ mod tests {
         assert_eq!(
             parse_target("https://Vocal.Exemple.org:9987/"),
             Ok(Target::Host("vocal.exemple.org".into(), Some(9987)))
+        );
+        assert_eq!(
+            parse_target("http://exemple.org/"),
+            Ok(Target::Host("exemple.org".into(), None))
         );
         assert_eq!(
             parse_target("zogmate://exemple.org"),
