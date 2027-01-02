@@ -197,6 +197,7 @@ impl App {
         }
         if !self.settings_open {
             self.settings_query.clear();
+            self.profile.infos = false;
             return;
         }
         if self.devices.is_none() {
@@ -231,6 +232,9 @@ impl App {
         if let Some(to) = picked.and_then(|entry| entry.to) {
             if tab == OVERLAY {
                 self.overlay_ui.obs = to.1 == finder::OBS;
+            }
+            if tab == PROFILE {
+                self.profile.infos = to.1 == finder::INFOS;
             }
             finder::aim(ctx, to);
         }
@@ -313,6 +317,7 @@ impl App {
             let group = match spot.scope {
                 finder::ADVANCED => tr("Réglages avancés"),
                 finder::OBS => "OBS",
+                finder::INFOS => tr("Mes infos"),
                 _ => "",
             };
             if let Some(to) = self.way_to(spot) {
