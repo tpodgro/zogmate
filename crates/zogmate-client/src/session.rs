@@ -808,7 +808,11 @@ async fn at_desk(
         tokio::select! {
             msg = hears.recv() => match msg {
                 Some(m) => ctx.emit(Event::Server(m)),
-                None => return Ok((close_reason(&c.conn), !dismissed(&c.conn))),
+                None => {
+                    // La fin du flux peut arriver juste avant la raison du départ.
+                    let _ = tokio::time::timeout(Duration::from_secs(1), c.conn.closed()).await;
+                    return Ok((close_reason(&c.conn), !dismissed(&c.conn)));
+                }
             },
             cmd = cmd_rx.recv() => match cmd {
                 None | Some(Command::Disconnect) => {

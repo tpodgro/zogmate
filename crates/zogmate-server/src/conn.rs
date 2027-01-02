@@ -275,10 +275,11 @@ async fn desk(
         reason = dismissed => Some(reason),
     };
     drop(open);
+    // Le code d'une expulsion : revenir aussitôt ne changerait rien. Avant
+    // d'arrêter l'écriture, qui finirait le flux sans dire pourquoi.
+    conn.close(2u32.into(), bye.unwrap_or_default().as_bytes());
     writer.abort();
     streams.abort();
-    // Le code d'une expulsion : revenir aussitôt ne changerait rien.
-    conn.close(2u32.into(), bye.unwrap_or_default().as_bytes());
     Ok(())
 }
 
