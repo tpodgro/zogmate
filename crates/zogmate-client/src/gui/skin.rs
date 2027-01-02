@@ -1609,10 +1609,17 @@ mod tests {
         assert_eq!((known.get(slots::TATTOO), known.get(slots::MAKEUP)), (1, 1));
     }
 
-    /// Un tatouage et un maquillage sont sur la peau : sous le visage, jamais animés.
+    /// Un tatouage et un maquillage sont sur la peau : sous le visage, du bon côté.
+    /// Les premiers ne bougent pas ; les derniers arrivés sont animés.
     #[test]
-    fn tattoos_and_makeup_lie_still_under_the_face() {
-        for place in [slots::TATTOO, slots::TATTOO_BACK, slots::MAKEUP] {
+    fn tattoos_and_makeup_lie_under_the_face() {
+        // Combien sont immobiles, dans chaque famille.
+        let places = [
+            (slots::TATTOO, 31),
+            (slots::TATTOO_BACK, 31),
+            (slots::MAKEUP, 32),
+        ];
+        for (place, quiet) in places {
             let slot = slots::family(place);
             let rear = place == slots::TATTOO_BACK;
             for item in 1..=slots::count(slot) {
@@ -1640,9 +1647,10 @@ mod tests {
                 assert!(at(0.0, When::Over, false).is_empty(), "{name}");
                 assert!(at(0.0, When::Behind, false).is_empty(), "{name}");
                 // D'un seul côté : le visage ou le dos.
-                let still = at(2.0, When::Under, rear);
-                assert!(!still.is_empty(), "{name}");
-                assert!(still == at(7.3, When::Under, rear), "{name}");
+                let seen = at(2.0, When::Under, rear);
+                assert!(!seen.is_empty(), "{name}");
+                let still = seen == at(7.3, When::Under, rear);
+                assert_eq!(still, item <= quiet, "{name}");
                 assert!(at(2.0, When::Under, !rear).is_empty(), "{name}");
             }
         }
