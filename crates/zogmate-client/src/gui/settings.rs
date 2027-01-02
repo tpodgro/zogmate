@@ -797,9 +797,10 @@ impl Settings {
         self.saver.with(self.saver_game, saver::full())
     }
 
-    /// Presque rien ne bouge : je l'ai demandé, ou pour ménager le processeur.
+    /// Presque rien ne bouge : je l'ai demandé, pour ménager le processeur, ou
+    /// parce qu'il ne suit pas.
     pub fn still(&self) -> bool {
-        self.calm || self.saving().cpu
+        self.calm || self.saving().cpu || super::weak::still()
     }
 
     /// Les flammes en volume, sauf s'il faut ménager l'ordinateur, ou s'il ne suit pas.

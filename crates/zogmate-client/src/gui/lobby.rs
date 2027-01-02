@@ -2534,11 +2534,17 @@ impl App {
                 let hint = super::weak::hint(s.solid_flames);
                 if form::toggle(ui, &mut s.solid_flames, tr("Flammes en 3D"), hint) {
                     if s.solid_flames {
-                        super::weak::insist();
+                        super::weak::insist_on_solid();
                     }
                     saved = true;
                 }
-                saved |= form::toggle(ui, &mut s.calm, tr("Réduire les animations"), "");
+                let hint = super::weak::calm_hint(s.calm);
+                if form::toggle(ui, &mut s.calm, tr("Réduire les animations"), hint) {
+                    if !s.calm {
+                        super::weak::insist_on_motion();
+                    }
+                    saved = true;
+                }
                 ui.add_space(10.0);
             });
         if hid {

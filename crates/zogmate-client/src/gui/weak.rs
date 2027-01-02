@@ -1,6 +1,6 @@
 //! Un PC qui n'arrive pas à suivre. Zogmate mesure ce que ses images lui coûtent, et
-//! s'allège de lui-même : d'abord les flammes à plat, puis moins d'images par seconde.
-//! Un PC qui suit ne perd rien.
+//! s'allège de lui-même : d'abord les flammes à plat, puis moins d'images par seconde,
+//! puis un décor immobile. Un PC qui suit ne perd rien.
 //!
 //! Le choix tient jusqu'à la fermeture : une fois allégé, tout redevient facile, et
 //! revenir en arrière ferait changer le décor sans cesse.
@@ -9,7 +9,7 @@ use super::i18n::tr;
 use eframe::egui;
 use eframe::glow::{self, HasContext as _};
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use zogmate_client::front;
 
@@ -17,6 +17,8 @@ use zogmate_client::front;
 const CARD: f32 = 0.014;
 /// Au-delà, le processeur non plus, avec la voix et le reste à faire.
 const CORE: f32 = 0.012;
+/// À 30 images par seconde, une image peut coûter jusque-là.
+const HALF: f32 = 0.022;
 
 /// Mesures de la carte, deux par seconde, avant de juger : environ quatre secondes.
 const PAINTS: usize = 8;
@@ -25,23 +27,49 @@ const FRAMES: usize = 180;
 
 const LOOK: Duration = Duration::from_secs(1);
 
-static FLAT: AtomicBool = AtomicBool::new(false);
-static SLOW: AtomicBool = AtomicBool::new(false);
-static WANTED: AtomicBool = AtomicBool::new(false);
+/// Où en est l'allègement : chaque pas garde les précédents.
+const FLAT: u8 = 1;
+const SLOW: u8 = 2;
+const STILL: u8 = 3;
+static LEVEL: AtomicU8 = AtomicU8::new(0);
+
+/// Ce que l'utilisateur a demandé malgré tout.
+static WANT_SOLID: AtomicBool = AtomicBool::new(false);
+static WANT_MOTION: AtomicBool = AtomicBool::new(false);
 
 /// Les flammes en volume demandent trop à cette carte graphique.
 pub fn flat() -> bool {
-    FLAT.load(Relaxed) && !WANTED.load(Relaxed)
+    LEVEL.load(Relaxed) >= FLAT && !WANT_SOLID.load(Relaxed)
 }
 
 /// Ce PC ne tient pas 60 images par seconde : 30 bien régulières valent mieux.
 pub fn slow() -> bool {
-    SLOW.load(Relaxed)
+    LEVEL.load(Relaxed) >= SLOW
+}
+
+/// Ni même 30 : le décor ne bouge plus, et laisse le processeur à la voix.
+pub fn still() -> bool {
+    LEVEL.load(Relaxed) >= STILL && !WANT_MOTION.load(Relaxed)
 }
 
 /// L'utilisateur vient de demander les flammes en volume : il les a.
-pub fn insist() {
-    WANTED.store(true, Relaxed);
+pub fn insist_on_solid() {
+    WANT_SOLID.store(true, Relaxed);
+}
+
+/// Pareil pour les animations.
+pub fn insist_on_motion() {
+    WANT_MOTION.store(true, Relaxed);
+}
+
+/// Ce que dit le réglage « Réduire les animations », activé ou non.
+pub fn calm_hint(on: bool) -> &'static str {
+    match !on && still() {
+        true => {
+            tr("Réduites pour l'instant : ce PC ne suivait pas. Active puis coupe pour les garder")
+        }
+        false => "",
+    }
 }
 
 /// Ce que dit le réglage des flammes en volume, activé ou non.
@@ -92,13 +120,18 @@ impl Watch {
         self.gaming
     }
 
-    fn note(&mut self, paint: Option<f32>, core: Option<f32>) -> Option<Verdict> {
+    fn note(
+        &mut self,
+        paint: Option<f32>,
+        core: Option<f32>,
+        [card, processor]: [f32; 2],
+    ) -> Option<Verdict> {
         self.paints.extend(paint);
         self.frames.extend(core);
-        if self.paints.len() >= PAINTS && middle(&mut self.paints) > CARD {
+        if self.paints.len() >= PAINTS && middle(&mut self.paints) > card {
             return Some(Verdict::Card);
         }
-        if self.frames.len() >= FRAMES && middle(&mut self.frames) > CORE {
+        if self.frames.len() >= FRAMES && middle(&mut self.frames) > processor {
             return Some(Verdict::Core);
         }
         None
@@ -111,27 +144,48 @@ thread_local! {
 
 /// À appeler à chaque image, avec ce qu'a coûté la précédente.
 pub fn tick(ctx: &egui::Context, info: &eframe::IntegrationInfo) {
-    if slow() {
+    let level = LEVEL.load(Relaxed);
+    if level >= STILL {
         return;
     }
+    let most = if level >= SLOW {
+        [HALF; 2]
+    } else {
+        [CARD, CORE]
+    };
     let verdict = WATCH.with_borrow_mut(|w| {
         // Un jeu, ou une autre fenêtre, prend sa part : la mesure ne dirait rien de ce PC.
         if w.gaming() || !ctx.input(|i| i.focused) {
             w.forget();
             return None;
         }
-        let verdict = w.note(info.paint_time, info.cpu_usage);
+        let verdict = w.note(info.paint_time, info.cpu_usage, most);
         if verdict.is_some() {
             w.forget();
         }
         verdict
     });
     let Some(verdict) = verdict else { return };
-    if verdict == Verdict::Card && !FLAT.swap(true, Relaxed) && !WANTED.load(Relaxed) {
-        tracing::info!("carte graphique trop lente : flammes à plat");
-    } else {
-        SLOW.store(true, Relaxed);
-        tracing::info!("PC trop lent ({verdict:?}) : 30 images par seconde");
+    let next = lighter(level, verdict, WANT_SOLID.load(Relaxed));
+    LEVEL.store(next, Relaxed);
+    let what = [
+        "",
+        "flammes à plat",
+        "30 images par seconde",
+        "décor immobile",
+    ];
+    tracing::info!(
+        "ce PC ne suit pas ({verdict:?}) : {}",
+        what[usize::from(next)]
+    );
+}
+
+/// Le pas suivant. Les flammes à plat ne soulagent que la carte graphique.
+fn lighter(level: u8, verdict: Verdict, solid: bool) -> u8 {
+    match (level, verdict) {
+        (0, Verdict::Card) if !solid => FLAT,
+        (0 | FLAT, _) => SLOW,
+        _ => STILL,
     }
 }
 
@@ -157,9 +211,8 @@ pub fn look(cc: &eframe::CreationContext<'_>) {
         [glow::RENDERER, glow::VERSION].map(|what| unsafe { gl.get_parameter_string(what) });
     tracing::info!("affichage : {renderer}, OpenGL {version}");
     if drawn_by_hand(&renderer) {
-        tracing::info!("sans carte graphique : flammes à plat, 30 images par seconde");
-        FLAT.store(true, Relaxed);
-        SLOW.store(true, Relaxed);
+        tracing::info!("sans carte graphique : décor immobile");
+        LEVEL.store(STILL, Relaxed);
     }
 }
 
@@ -169,7 +222,7 @@ mod tests {
 
     fn run(w: &mut Watch, paint: f32, core: f32) -> Option<Verdict> {
         // Cinq secondes à 60 images par seconde.
-        (0..300).find_map(|n| w.note((n % 30 == 0).then_some(paint), Some(core)))
+        (0..300).find_map(|n| w.note((n % 30 == 0).then_some(paint), Some(core), [CARD, CORE]))
     }
 
     #[test]
@@ -192,8 +245,18 @@ mod tests {
         let mut w = Watch::default();
         for n in 0..1000 {
             let cost = if n % 4 == 0 { 0.2 } else { 0.005 };
-            assert_eq!(w.note(Some(cost), Some(cost)), None);
+            assert_eq!(w.note(Some(cost), Some(cost), [CARD, CORE]), None);
         }
+    }
+
+    #[test]
+    fn it_gets_lighter_step_by_step() {
+        assert_eq!(lighter(0, Verdict::Card, false), FLAT);
+        assert_eq!(lighter(FLAT, Verdict::Card, false), SLOW);
+        assert_eq!(lighter(SLOW, Verdict::Core, false), STILL);
+        // Il tient à ses flammes, ou ce n'est pas la carte qui fatigue.
+        assert_eq!(lighter(0, Verdict::Card, true), SLOW);
+        assert_eq!(lighter(0, Verdict::Core, false), SLOW);
     }
 
     #[test]
