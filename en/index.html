@@ -11,18 +11,21 @@
 <meta property="og:title" content="Zogmate: free voice chat for friends, no account, no limits">
 <meta property="og:description" content="Free voice chat to play and talk with friends. Create your server in one click, send an invite, and your friends join, even from their browser. No account, no ads, no seat limit.">
 <meta property="og:url" content="https://zogmate.com/en/">
+<meta property="og:locale" content="en_US">
+<meta property="og:image:alt" content="Zogmate: your server, your crew, your voices.">
 <link rel="canonical" href="https://zogmate.com/en/">
 <link rel="alternate" hreflang="fr" href="https://zogmate.com/">
 <link rel="alternate" hreflang="en" href="https://zogmate.com/en/">
 <link rel="alternate" hreflang="x-default" href="https://zogmate.com/en/">
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://zogmate.com/#zogmate","name":"Zogmate","url":"https://zogmate.com/","logo":"https://zogmate.com/img/icone-180.png","email":"contact@zogmate.com","sameAs":["https://github.com/tpodgro/zogmate","https://apps.microsoft.com/detail/9PPCV5705M6T"]},{"@type":"WebSite","name":"Zogmate","url":"https://zogmate.com/","inLanguage":["fr","en"],"publisher":{"@id":"https://zogmate.com/#zogmate"}},{"@type":"SoftwareApplication","name":"Zogmate","description":"Free voice chat to play and talk with friends. Create your server in one click, send an invite, and your friends join, even from their browser. No account, no ads, no seat limit.","url":"https://zogmate.com/en/","image":"https://zogmate.com/img/partage.jpg","screenshot":"https://zogmate.com/img/en/lobby.webp","applicationCategory":"CommunicationApplication","operatingSystem":"Windows 10, Windows 11","inLanguage":["fr","en"],"isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"downloadUrl":"https://apps.microsoft.com/detail/9PPCV5705M6T","license":"https://github.com/tpodgro/zogmate/blob/main/LICENSE","datePublished":"2026-12-21","featureList":["Voice server hosted on your PC or a Linux VPS","No account and no seat limit","Opus voice at 48 kHz, without background noise or echo","Screen sharing with sound, up to 60 frames per second","Join with an invite, from the app or a browser","Direct calls with end-to-end encryption"],"publisher":{"@id":"https://zogmate.com/#zogmate"}}]}</script>
 <!-- /textes -->
 <meta name="theme-color" content="#141518">
 <meta property="og:image" content="https://zogmate.com/img/partage.jpg">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="Zogmate">
 <meta name="twitter:card" content="summary_large_image">
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"Zogmate","applicationCategory":"CommunicationApplication","operatingSystem":"Windows 10, Windows 11","offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"url":"https://zogmate.com/","downloadUrl":"https://apps.microsoft.com/detail/9PPCV5705M6T"}</script>
 <link rel="icon" href="img/icone.svg" type="image/svg+xml">
 <link rel="alternate icon" href="favicon.ico">
 <link rel="apple-touch-icon" href="img/icone-180.png">
@@ -42,7 +45,7 @@
       <a href="en/#compare">Compare</a>
       <div class="menu">
         <button type="button" aria-expanded="false" aria-controls="m-serveur">Your server</button>
-        <div class="volet" id="m-serveur"><div><p>Host</p><a href="en/#start">On your PC</a><a href="en/#linux">On a Linux server</a><a href="en/alias/">Your own short address</a></div><div><p>Invite</p><a href="en/#bande">Win your friends over</a><a href="https://app.zogmate.com/" class="webapp">Join a server</a></div><i class="fl" data-de="Léna" aria-hidden="true"></i></div>
+        <div class="volet" id="m-serveur"><div><p>Host</p><a href="en/#start">On your PC</a><a href="en/#linux">On a Linux server</a><a href="en/host-voice-server/">Hosting guide</a><a href="en/alias/">Your own short address</a></div><div><p>Invite</p><a href="en/#bande">Win your friends over</a><a href="https://app.zogmate.com/" class="webapp">Join a server</a></div><i class="fl" data-de="Léna" aria-hidden="true"></i></div>
       </div>
       <div class="menu">
         <button type="button" aria-expanded="false" aria-controls="m-aide">Help</button>
@@ -77,7 +80,7 @@
         <a class="btn gros webapp" href="https://app.zogmate.com/">Use in your browser</a>
         <button class="btn neutre gros" id="send" type="button">Send this page to my PC</button>
       </div>
-      <p class="note sans-windows">Here, Zogmate opens in your browser: paste the invite your friend sent you. To create your own server, you need a Windows PC.</p>
+      <p class="note sans-windows">Here, Zogmate opens in your browser: paste the invite your friend sent you. To create your own server, you need a Windows PC or a Linux server.</p>
     </div>
   </div>
   <div class="scene" id="une">
@@ -192,9 +195,10 @@
         <div class="vue"><img class="extrait" src="img/en/partage-extrait.webp?v=36a9da03" width="1000" height="928" alt="A shared screen in the Zogmate lobby, above the crew&#x27;s flames." loading="lazy"></div>
       </article>
       <article>
-        <div><h3>Your PC keeps its power for the game</h3>
-        <p>That is all the memory your server uses with six people, voice and a shared screen.</p></div>
-        <div class="vue poids"><b>13 MB</b></div>
+        <div><h3>Your RAM stays with your game</h3>
+        <p>That is the memory the app uses on voice with four people. On the same PC, TeamSpeak 6 used 295 MB and Discord 604 MB.</p>
+        <p class="source">Measured on Windows 11 on 31 December 2026 and 1 January 2027, window open, without screen sharing. Sharing your screen takes much more. <a href='en/discord-alternative/#memoire'>All the figures</a></p></div>
+        <div class="vue poids"><b>45 MB</b></div>
       </article>
       <article>
         <div><h3>Nobody asks who you are</h3>
@@ -205,7 +209,7 @@
     <details class="more" id="reste">
       <summary>Everything else Zogmate can do</summary>
       <div class="cards plainer">
-        <article><h3>A lobby around the fire</h3><p>Each voice channel is a place in 3D, ten to choose from, where everyone is a flame with its own face that talks with their voice. You see at a glance who is there and who is talking.</p></article>
+        <article><h3>A lobby around the fire</h3><p>Each voice channel is a place in 3D, eleven to choose from, where everyone is a flame with its own face that talks with their voice. You see at a glance who is there and who is talking.</p></article>
         <article><h3>Who is talking, in OBS</h3><p>Do you stream? Paste a link into a Browser source, and your viewers see who is in your channel and who is talking.</p></article>
         <article><h3>Private messages, your way</h3><p>By default they vanish when you close Zogmate. If you both agree, keep them for 1 day, 7 days, 30 days or a year: they stay encrypted on your devices, never on the server.</p></article>
         <article><h3>Whisper</h3><p>Hold a key to talk to one person only, even in another channel or in a private one. Give a key to each of your friends.</p></article>
@@ -219,7 +223,7 @@
         <article><h3>One identity, all your devices</h3><p>A one-time pairing code carries your identity to another device: same tag, roles, friends, favourites and preferences, kept in sync. Still no password to remember.</p></article>
         <article><h3>Private channels</h3><p>Only the people and roles you choose can see the channel. To everyone else, those inside look offline.</p></article>
         <article><h3>Bots of your own</h3><p>Turn on Developer mode and add a bot to your server: a small program that reads the chat, writes, reacts or moves people, with the rights you give it. <a href='https://github.com/tpodgro/zogmate/blob/main/bots/README.md' rel='noopener'>Write your first bot</a></p></article>
-        <article><h3>Spoken announcements</h3><p>Recorded voices tell you who comes in, who leaves and who is calling, even in game. Only what matters is on at first, and you choose the rest.</p></article>
+        <article><h3>Spoken announcements</h3><p>A voice of your choice tells you who comes in, who leaves and who is calling, even in game. Only what matters is on at first, and you choose the rest.</p></article>
         <article><h3>Your server on your site</h3><p>A small widget shows your channels and who is connected, never the private channels. It is off until you turn it on.</p></article>
       </div>
     </details>
@@ -242,6 +246,7 @@
       </tbody>
     </table>
     <p class="licence">Is your community losing its free TeamSpeak licence? TeamSpeak is <a href='https://community.teamspeak.com/t/teamspeak-in-2027-what-s-coming-next/66056' rel='noopener'>retiring its non-profit licences</a>, by the end of 2027 at the latest. Zogmate does not need one. <a href='en/teamspeak-alternative/'>How to switch</a></p>
+    <p class="source">More detail: <a href='en/discord-alternative/'>Zogmate or Discord</a>, <a href='en/teamspeak-alternative/'>Zogmate or TeamSpeak</a>.</p>
     <p class="source">Discord keeps the edge for mobile apps, choice of bots and very large communities, and TeamSpeak 6, still in beta, also runs on macOS and Linux. On Zogmate, the number of people and the quality of a shared screen depend on your PC and your connection. Figures as of December 2026: <a href='https://support.discord.com/hc/en-us/articles/33694251638295-Discord-Account-Caps-Server-Caps-and-More' rel='noopener'>Discord</a>, TeamSpeak (<a href='https://github.com/teamspeak/teamspeak6-server' rel='noopener'>server</a>, <a href='https://community.teamspeak.com/t/allow-using-the-client-without-myteamspeak/62629' rel='noopener'>account</a>, <a href='https://www.goteamspeak.com/teamspeak-6' rel='noopener'>screen sharing</a>).</p>
   </div>
 </section>
@@ -276,7 +281,7 @@ sudo ./deploy/install.sh</code></pre>
       </div>
       <ul>
         <li><b>It starts with the machine</b><span>The script installs a systemd service with no privileges, opens the port in ufw or firewalld, then shows the address and your administrator key.</span></li>
-        <li><b>A small VPS will do</b><span>A single program, no dependency, and 13 MB of RAM with six people. You pay your host, never Zogmate.</span></li>
+        <li><b>A small VPS will do</b><span>A single program, no dependency, and about 22 MB of RAM with six people and a shared screen. You pay your host, never Zogmate.</span></li>
         <li><b>Your home address stays out of it</b><span>Your guests connect to the VPS, not to your home.</span></li>
       </ul>
     </div>
@@ -296,7 +301,7 @@ sudo ./deploy/install.sh</code></pre>
     <details><summary>Do I have to configure my router?</summary><p>Usually not: the app opens the port by itself with UPnP or NAT-PMP and retries automatically. If your router has both disabled, enable UPnP or forward port 9987 (UDP, and TCP for browsers). If your provider shares one IP address between several customers (4G/5G, some fibre plans), hosting at home is not possible: use a VPS.</p></details>
     <details><summary>Does the server name hide my IP address?</summary><p>It keeps your address out of your messages and screenshots, and nobody can find it without the code. The address is stored encrypted in a public decentralised directory (the Mainline DHT), not on a central server. However, someone who has the code and connects can technically see the address of the machine hosting the server, as with any self-hosted service. To hide it even from your guests, host on a VPS.</p></details>
     <details><summary>How do direct calls work?</summary><p>Each app runs a small private lounge that only accepts your friends. Add someone with their friend code, even if you never met on a server, then double-click them: their app rings at once if they are online. The conversation goes straight from one machine to the other, encrypted with TLS 1.3. Your online friends can therefore see your IP address, even without a call. Direct calls can be turned off in the settings. If a router blocks a call, meet on a server instead.</p></details>
-    <details><summary>Why does my browser show a security warning on the web version?</summary><p>A self-hosted server uses a certificate it created itself, which browsers cannot verify. The connection is still encrypted. Accept the warning once, or install your own certificate on a VPS with a domain name.</p></details>
+    <details><summary>Why does my browser show a security warning on the web version?</summary><p>It happens when you open the address of a server directly, not through app.zogmate.com. A self-hosted server uses a certificate it created itself, which browsers cannot verify. The connection is still encrypted. Accept the warning once, or install your own certificate on a VPS with a domain name.</p></details>
     <details><summary>Which platforms and languages are supported?</summary><p>Ready-to-use downloads exist for Windows (Microsoft Store or installer) and Linux (server). The app also builds from source on Linux and macOS, with fewer features tested there. The web version has been tried with Chrome. The app, its installer and the web version are in English and French, following the language of your system or browser.</p></details>
     <details><summary>How does it compare to TeamSpeak or Discord?</summary><p>Like TeamSpeak, you run the server yourself and it is very light, but with no seat limit (the free TeamSpeak 6 licence allows 32, as of December 2026), and anyone can read its source code. Like Discord, you get a modern chat with images, GIFs, video and screen sharing, but without an account and without your conversations living on someone else's servers. Zogmate is younger and has fewer features than both: no mobile apps yet, and far fewer bots.</p></details>
     <details><summary>How do I update?</summary><p>From the Microsoft Store, there is nothing to do: the Store updates Zogmate. With the installer, the application tells you when a new version is out: one click installs it and restarts Zogmate. During a call, a share or a game, it waits until you are done. Your settings, friends and servers are kept.</p></details>
@@ -343,7 +348,7 @@ sudo ./deploy/install.sh</code></pre>
     <p class="sub">Zogmate is written in Rust. Its code is public, under the PolyForm Strict licence: you can read it, but not sell or modify it.</p>
     <details><summary>The figures</summary>
       <div class="figures">
-        <div><b>13 <span>MB</span></b><span>of RAM for a server with 6 people talking and sharing a screen</span></div>
+        <div><b>22 <span>MB</span></b><span>of RAM for a Linux server with 6 people, voice and a shared screen (version 0.48.1)</span></div>
         <div><b>48 kHz</b><span>Opus voice with noise suppression</span></div>
         <div><b>0</b><span>account, ad, tracker or seat limit</span></div>
         <div><b>TLS 1.3</b><span>encryption for voice, chat, files and screen</span></div>
@@ -363,12 +368,12 @@ sudo ./deploy/install.sh</code></pre>
 <section id="technique" class="section">
   <div class="wrap">
     <h2>Under the hood</h2>
-    <p class="sub">Nearly 150,000 lines of Rust, for the app and the server alike. Here is what happens to a word you say, then what was written for Zogmate and what comes from elsewhere.</p>
+    <p class="sub">More than 150,000 lines of Rust, for the app and the server alike. Here is what happens to a word you say, then what was written for Zogmate and what comes from elsewhere.</p>
     <ol class="trajet">
       <li><b>Your mic</b><span>Echo, background noise and keystrokes are removed.</span></li>
       <li><b>Opus</b><span>Your voice is compressed in 20-millisecond slices.</span></li>
       <li><b>QUIC</b><span>Each slice leaves encrypted, without waiting for the ones that get lost.</span></li>
-      <li><b>The server</b><span>It relays packets without decoding them, hence its 13 MB of memory.</span></li>
+      <li><b>The server</b><span>It relays packets without decoding them, so it needs little memory.</span></li>
       <li><b>Your friends</b><span>A buffer puts everything back in order and adapts to the connection.</span></li>
     </ol>
     <div class="capot">
@@ -421,7 +426,7 @@ sudo ./deploy/install.sh</code></pre>
       <p class="licences">PolyForm Strict licence, free for noncommercial use.</p>
       <nav aria-label="Pied de page / Footer">
         <div><p>Product</p><a href="https://apps.microsoft.com/detail/9PPCV5705M6T" rel="noopener">Microsoft Store</a><a href="https://github.com/tpodgro/zogmate/releases/latest/download/Zogmate-Setup.exe">Windows installer</a><a href="https://app.zogmate.com/" class="webapp">Web version</a><a href="en/#linux">Linux server</a></div>
-        <div><p>Discover</p><a href="en/#features">The app</a><a href="en/#lobby">Places</a><a href="en/#flamme">Your flame</a><a href="en/#jeux">Games</a><a href="en/#compare">Compare</a><a href="en/teamspeak-alternative/">TeamSpeak alternative</a><a href="en/#faq">Questions</a></div>
+        <div><p>Discover</p><a href="en/#features">The app</a><a href="en/#lobby">Places</a><a href="en/#flamme">Your flame</a><a href="en/#jeux">Games</a><a href="en/#compare">Compare</a><a href="en/discord-alternative/">Discord alternative</a><a href="en/teamspeak-alternative/">TeamSpeak alternative</a><a href="en/host-voice-server/">Host a voice server</a><a href="en/#faq">Questions</a></div>
         <div><p>Project</p><a href="https://github.com/tpodgro/zogmate" rel="noopener">GitHub</a><a href="https://github.com/tpodgro/zogmate/releases" rel="noopener">Releases</a><a href="https://github.com/tpodgro/zogmate/issues" rel="noopener">Report a bug</a><a href="https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md" rel="noopener">Privacy</a><a href="mailto:contact@zogmate.com">Contact</a><a href="en/legal-notice/">Legal notice</a></div>
       </nav>
     </div>
