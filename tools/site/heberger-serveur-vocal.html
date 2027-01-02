@@ -1,0 +1,69 @@
+<main id="top">
+
+<section class="tete">
+  <div class="wrap">
+    <h1 data-en="Host your own voice server for free">Héberger ton serveur vocal gratuitement</h1>
+    <p class="lead" data-en="With Zogmate, a voice server runs on your Windows PC in one click, or on a Linux VPS with four commands. There is no licence to buy and no set number of slots.">Avec Zogmate, un serveur vocal tourne sur ton PC Windows en un clic, ou sur un VPS Linux en quatre commandes. Il n'y a ni licence à acheter, ni nombre de places fixé.</p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="wrap">
+    <h2 data-en="On your PC or on a VPS?">Sur ton PC ou sur un VPS ?</h2>
+    <table>
+      <thead><tr><td></td><th scope="col" data-en="Your Windows PC">Ton PC Windows</th><th scope="col" data-en="A Linux VPS">Un VPS Linux</th></tr></thead>
+      <tbody>
+        <tr><th scope="row" data-en="Price">Prix</th><td data-en="Free">Gratuit</td><td data-en="The price of the VPS, nothing for Zogmate">Le prix du VPS, rien pour Zogmate</td></tr>
+        <tr><th scope="row" data-en="Online">En ligne</th><td data-en="While Zogmate is running on your PC">Tant que Zogmate tourne sur ton PC</td><td data-en="Day and night">Jour et nuit</td></tr>
+        <tr><th scope="row" data-en="Setting up">Mise en place</th><td data-en="One click in the app">Un clic dans l'application</td><td data-en="Four commands">Quatre commandes</td></tr>
+        <tr><th scope="row" data-en="IP address your guests can see">Adresse IP que tes invités peuvent voir</th><td data-en="Your home connection's">Celle de ta connexion</td><td data-en="The VPS's">Celle du VPS</td></tr>
+        <tr><th scope="row" data-en="Good for">Idéal pour</th><td data-en="An evening with friends">Une soirée entre amis</td><td data-en="A group that drops in at any hour">Une bande qui passe à toute heure</td></tr>
+      </tbody>
+    </table>
+    <p class="source" data-en="During the alpha, Zogmate also lends servers that stay on day and night. While places last, you can ask for one in the app, on the “Your server” page.">Pendant l'alpha, Zogmate prête aussi des serveurs allumés jour et nuit. Tant qu'il reste des places, la demande se fait dans l'application, page « Ton serveur ».</p>
+  </div>
+</section>
+
+<section id="pc" class="section alt">
+  <div class="wrap narrow">
+    <h2 data-en="On your Windows PC">Sur ton PC Windows</h2>
+    <ol class="liste">
+      <li data-en="Install Zogmate from the <a href='https://apps.microsoft.com/detail/9PPCV5705M6T' rel='noopener'>Microsoft Store</a>, then open “Your server” and create it.">Installe Zogmate depuis le <a href="https://apps.microsoft.com/detail/9PPCV5705M6T" rel="noopener">Microsoft Store</a>, puis ouvre « Ton serveur » et crée-le.</li>
+      <li data-en="The app asks your router to open the port, with UPnP or NAT-PMP. If the router refuses, forward port 9987 to your PC yourself, in UDP and in TCP.">L'application demande à ta box d'ouvrir le port, avec UPnP ou NAT-PMP. Si la box refuse, redirige toi-même le port 9987 vers ton PC, en UDP et en TCP.</li>
+      <li data-en="Send the invite, such as <code>YourServer#K7QF2M9XTB</code>. Your friends paste it in the app or open it in their browser.">Envoie l'invitation, du type <code>TonServeur#K7QF2M9XTB</code>. Tes potes la collent dans l'application ou l'ouvrent dans leur navigateur.</li>
+    </ol>
+    <p class="sub" data-en="If your provider shares one IP address between several customers, as often happens on 4G, 5G and some fibre plans, nobody can reach your PC from outside. Ask for your own address, or use a VPS.">Si ton opérateur partage une adresse IP entre plusieurs abonnés, comme souvent en 4G, en 5G et sur certaines offres fibre, personne ne peut joindre ton PC de l'extérieur. Demande une adresse à toi, ou prends un VPS.</p>
+  </div>
+</section>
+
+<section id="vps" class="section">
+  <div class="wrap narrow">
+    <h2 data-en="On a Linux VPS">Sur un VPS Linux</h2>
+    <p class="sub" data-en="You need an x86_64 machine with systemd. Paste these commands in its terminal:">Il te faut une machine x86_64 avec systemd. Colle ces commandes dans son terminal :</p>
+    <div class="terminal">
+<pre><code id="commandes">curl -LO https://github.com/tpodgro/zogmate/releases/latest/download/zogmate-server-linux-x86_64.tar.gz
+tar xzf zogmate-server-linux-x86_64.tar.gz
+cd zogmate-server-*/
+sudo ./deploy/install.sh</code></pre>
+      <button class="btn neutre" data-copie="commandes" type="button" data-en="Copy the commands">Copier les commandes</button>
+      <span class="fait" role="status"></span>
+    </div>
+    <p class="sub" data-en="The script creates a service that starts with the machine, opens the port in ufw or firewalld, then shows the address and your administrator key. Also allow port 9987, in UDP and in TCP, in your host's own firewall.">Le script crée un service qui démarre avec la machine, ouvre le port dans ufw ou firewalld, puis affiche l'adresse et ta clé d'administrateur. Autorise aussi le port 9987, en UDP et en TCP, dans le pare-feu de ton hébergeur.</p>
+    <p class="source" data-en="You can also use <a href='https://github.com/tpodgro/zogmate#avec-docker' rel='noopener'>Docker</a>, and give the server <a href='alias/'>an address with your domain name</a>.">Tu peux aussi passer par <a href="https://github.com/tpodgro/zogmate#avec-docker" rel="noopener">Docker</a>, et donner au serveur <a href="alias/">une adresse avec ton nom de domaine</a>.</p>
+  </div>
+</section>
+
+<section id="besoins" class="section alt">
+  <div class="wrap narrow">
+    <h2 data-en="What the server needs">Ce qu'il faut comme machine</h2>
+    <ul class="liste">
+      <li data-en="<b>Memory:</b> about 22 MB at most with six people, two of them in a browser, voice and a shared 1080p screen. We measured it on Linux with version 0.48.1, on 2 January 2027."><b>Mémoire :</b> environ 22 Mo au plus avec six personnes, dont deux dans un navigateur, la voix et un écran partagé en 1080p. Nous l'avons mesuré sous Linux avec la version 0.48.1, le 2 janvier 2027.</li>
+      <li data-en="<b>Connection, for voice:</b> 64 kbit/s by default for each person talking, sent to each listener."><b>Connexion, pour la voix :</b> 64 kbit/s par défaut pour chaque personne qui parle, envoyés à chaque personne qui écoute.</li>
+      <li data-en="<b>Connection, for a shared screen:</b> up to about 9 Mbit/s for each viewer, in 1080p at 60 frames per second. With three viewers, the server sends close to 30 Mbit/s: at home, your upload speed is what sets the limit."><b>Connexion, pour un écran partagé :</b> jusqu'à 9 Mbit/s environ par spectateur, en 1080p à 60 images par seconde. Avec trois spectateurs, le serveur envoie près de 30 Mbit/s : chez toi, c'est ton débit montant qui fixe la limite.</li>
+      <li data-en="<b>Disk:</b> a file sent in the chat can weigh 100 MB by default. You can change that limit."><b>Disque :</b> un fichier envoyé dans le tchat peut peser 100 Mo par défaut. Tu peux changer cette limite.</li>
+    </ul>
+    <p class="sub" data-en="The server sets no limit on the number of people. We have not measured it yet with more than a hundred people at once.">Le serveur ne fixe aucune limite de personnes. Nous ne l'avons pas encore mesuré avec plus de cent personnes à la fois.</p>
+  </div>
+</section>
+
+</main>
