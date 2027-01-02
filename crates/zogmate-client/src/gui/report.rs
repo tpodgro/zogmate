@@ -239,6 +239,7 @@ impl App {
         line("Langue", format!("{:?}", i18n::lang()));
         line("Micro", device(&s.input_device));
         line("Sortie", device(&s.output_device));
+        line("Son", c.output_report());
         line(
             "Voix",
             format!(

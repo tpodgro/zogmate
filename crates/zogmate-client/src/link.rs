@@ -134,6 +134,11 @@ impl Link {
         self.broken.load(Ordering::Relaxed) || silent > patience.as_millis() as u64
     }
 
+    /// Temps depuis le dernier bloc de la carte son.
+    pub(crate) fn idle(&self) -> Duration {
+        Duration::from_millis(now().saturating_sub(self.beat.load(Ordering::Relaxed)))
+    }
+
     fn worked(&self) -> bool {
         self.worked.load(Ordering::Relaxed)
     }
@@ -205,6 +210,12 @@ pub fn tend<K: Send + 'static>(
                     continue;
                 }
                 discard(stream);
+                // Une erreur du flux est déjà dans le journal, pas un arrêt sans un mot.
+                if link.worked() && !link.broken.load(Ordering::Relaxed) {
+                    let thread = std::thread::current();
+                    let name = thread.name().unwrap_or("?");
+                    tracing::warn!("{name} : l'appareil audio ne répond plus");
+                }
                 if !link.worked() {
                     tracing::warn!("appareil audio ouvert, mais il ne donne rien");
                 }
