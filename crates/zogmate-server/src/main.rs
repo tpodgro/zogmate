@@ -73,12 +73,17 @@ async fn run(args: Args) -> Result<()> {
         let last = backup::list(&data_dir).pop();
         let day = Some(day).filter(|d| !d.is_empty()).or(last);
         let day = day.unwrap_or_default();
-        backup::restore(&data_dir, &day)?;
+        let identity = backup::restore(&data_dir, &day)?;
         println!(
             "Sauvegarde du {day} remise en place dans {}.",
             data_dir.display()
         );
         println!("Ce qu'elle remplace est dans backups/avant-restauration.");
+        if !identity {
+            println!(
+                "La clé de cette sauvegarde manque (backups/cles) : le serveur garde son identité actuelle."
+            );
+        }
         println!("Relance le serveur sans --restore.");
         return Ok(());
     }

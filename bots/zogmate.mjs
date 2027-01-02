@@ -50,7 +50,11 @@ export class Bot extends EventEmitter {
       ws.send(JSON.stringify({ token: this.token }));
     });
     ws.on('ping', beat);
-    ws.on('message', (data) => this.#receive(JSON.parse(data)));
+    ws.on('message', (data) => {
+      let event;
+      try { event = JSON.parse(data); } catch { console.error('Message illisible du serveur, ignoré.'); return; }
+      this.#receive(event);
+    });
     ws.on('error', (e) => console.error('Connexion :', e.message));
     ws.on('close', () => {
       clearTimeout(alive);

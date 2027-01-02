@@ -348,8 +348,6 @@ struct Glow {
     kit: Option<Kit>,
     /// Le dessin montré, s'il y en a un.
     shown: Option<usize>,
-    /// Les icônes de la fenêtre avant de l'allumer, à lui rendre.
-    before: Option<[isize; 2]>,
 }
 
 impl Glow {
@@ -381,21 +379,10 @@ impl Glow {
         if main.is_null() {
             return;
         }
-        let icons = match lit {
-            Some(l) => {
-                self.before.get_or_insert_with(|| window_icons(main));
-                Some([l.big as isize; 2])
-            }
-            None => self.before.take(),
-        };
-        for (kind, icon) in [ICON_BIG, ICON_SMALL]
-            .into_iter()
-            .zip(icons.unwrap_or_default())
-        {
-            if icons.is_some() {
-                // SAFETY : l'icône reste en vie ; la fenêtre la prend quand elle peut.
-                unsafe { PostMessageW(main, WM_SETICON, kind as WPARAM, icon) };
-            }
+        let icons = lit.map_or_else(own_icons, |l| [l.big as isize; 2]);
+        for (kind, icon) in [ICON_BIG, ICON_SMALL].into_iter().zip(icons) {
+            // SAFETY : l'icône reste en vie ; la fenêtre la prend quand elle peut.
+            unsafe { PostMessageW(main, WM_SETICON, kind as WPARAM, icon) };
         }
         if let Some(taskbar) = &kit.taskbar {
             use windows::Win32::Foundation::HWND;
@@ -408,17 +395,20 @@ impl Glow {
     }
 }
 
-/// La grande et la petite icône de la fenêtre.
-fn window_icons(main: HWND) -> [isize; 2] {
-    [ICON_BIG, ICON_SMALL].map(|kind| {
-        let mut icon = 0;
-        // SAFETY : la réponse s'écrit dans `icon`. Une fenêtre occupée n'est pas
-        // attendue longtemps.
-        unsafe {
-            let flags = SMTO_ABORTIFHUNG;
-            SendMessageTimeoutW(main, WM_GETICON, kind as WPARAM, 0, flags, 500, &mut icon);
-        }
-        icon as isize
+/// La grande et la petite icône de la fenêtre au repos, les mêmes qu'à
+/// l'ouverture. On ne les demande pas à la fenêtre : occupée, elle ne répond pas
+/// à temps, et on lui rendrait une icône vide.
+fn own_icons() -> [isize; 2] {
+    static OWN: OnceLock<[isize; 2]> = OnceLock::new();
+    *OWN.get_or_init(|| {
+        let image = image::load_from_memory(include_bytes!("../../../../../assets/icon.png"));
+        let image = image.map(|i| i.into_rgba8()).unwrap_or_default();
+        [SM_CXICON, SM_CXSMICON].map(|metric| {
+            // SAFETY : une simple mesure.
+            let size = unsafe { GetSystemMetrics(metric) }.max(1) as u32;
+            let filter = image::imageops::FilterType::Lanczos3;
+            to_icon(image::imageops::resize(&image, size, size, filter)) as isize
+        })
     })
 }
 
@@ -453,7 +443,12 @@ impl Kit {
 fn icon(sheet: &image::RgbaImage, column: u32, row: u32, size: i32) -> HICON {
     let (side, size) = (sheet.height() / 2, size.max(1) as u32);
     let one = image::imageops::crop_imm(sheet, column * side, row * side, side, side).to_image();
-    let mut one = image::imageops::thumbnail(&one, size, size);
+    to_icon(image::imageops::thumbnail(&one, size, size))
+}
+
+/// Une image carrée, déjà à la bonne taille.
+fn to_icon(mut one: image::RgbaImage) -> HICON {
+    let size = one.width();
     // Windows range le bleu avant le rouge.
     one.pixels_mut().for_each(|p| p.0.swap(0, 2));
     // Le masque, une ligne par mot de 16 bits, ne sert qu'aux icônes sans transparence.
@@ -589,7 +584,8 @@ mod tests {
     }
 
     /// Une fenêtre réduite change d'icône quand je parle, encore quand je crie,
-    /// et retrouve la sienne quand je me tais.
+    /// et retrouve la sienne quand je me tais, même si elle était occupée quand
+    /// j'ai commencé à parler.
     #[test]
     fn a_minimized_window_lights_up_with_my_voice() {
         let (_, shared) = begun();
@@ -614,14 +610,16 @@ mod tests {
             )
         };
         assert!(!main.is_null());
-        let calm = calm_icon() as isize;
+        let calm = own_icons()[0];
+        assert_ne!(calm, 0);
         // SAFETY : la même fenêtre.
         unsafe {
             SendMessageW(main, WM_SETICON, ICON_BIG as WPARAM, calm);
             ShowWindow(main, SW_SHOWMINNOACTIVE);
         }
         MAIN.store(main as isize, Ordering::Relaxed);
-        let now = || window_icons(main)[0];
+        // SAFETY : la même fenêtre, sur ce fil.
+        let now = || unsafe { SendMessageW(main, WM_GETICON, ICON_BIG as WPARAM, 0) };
         // Les messages de la fenêtre passent pendant qu'on attend.
         let until = |done: &dyn Fn(isize) -> bool| {
             let start = std::time::Instant::now();
@@ -642,6 +640,7 @@ mod tests {
         c.input_level_db.store(-60, Ordering::Relaxed);
         c.transmitting.store(true, Ordering::Relaxed);
         listen();
+        std::thread::sleep(Duration::from_millis(1500));
         let low = until(&|icon| icon != calm && icon != 0);
         c.input_level_db.store(-10, Ordering::Relaxed);
         until(&|icon| icon != low && icon != calm);

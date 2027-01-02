@@ -7,7 +7,7 @@ default-members = ["crates/zogmate-proto", "crates/zogmate-server", "crates/zogm
 exclude = ["vendor"]
 
 [workspace.package]
-version = "0.48.0"
+version = "0.48.1"
 edition = "2024"
 # PolyForm Strict n'a pas d'identifiant SPDX : on donne le fichier.
 license-file = "LICENSE"
@@ -46,6 +46,9 @@ eframe = { path = "vendor/eframe" }
 # Copie corrigée : l'originale envoie ses demandes par rafales, qui figent une
 # connexion lente pendant une demi-seconde.
 mainline = { path = "vendor/mainline" }
+# Copie corrigée : avec l'originale, un casque qui disparaît un instant peut couper
+# le son jusqu'au redémarrage de Zogmate.
+cpal = { path = "vendor/cpal" }
 
 # Le cœur de l'app Android : petit avant tout, mais la voix se calcule à temps même
 # sur un vieux téléphone.

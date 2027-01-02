@@ -30,31 +30,11 @@ pub fn load_or_generate(dir: &Path) -> Result<(CertificateDer<'static>, PrivateK
     let cert = ck.cert.der().to_vec();
     let key = ck.signing_key.serialize_der();
     std::fs::write(&cert_path, &cert)?;
-    write_private(&key_path, &key)?;
+    crate::store::write_private(&key_path, &key)?;
     Ok((
         CertificateDer::from(cert),
         PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
     ))
-}
-
-#[cfg(unix)]
-fn write_private(path: &Path, data: &[u8]) -> Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
-    f.write_all(data)?;
-    Ok(())
-}
-
-#[cfg(not(unix))]
-fn write_private(path: &Path, data: &[u8]) -> Result<()> {
-    std::fs::write(path, data)?;
-    Ok(())
 }
 
 /// Accepte n'importe quel certificat client : il ne sert pas à *autoriser*

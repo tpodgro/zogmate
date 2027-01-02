@@ -1,7 +1,8 @@
 # Image du serveur Zogmate (quelques Mo, binaire statique).
 #   docker build -t zogmate-server .
 #   docker run -d --name zogmate -p 9987:9987/udp -p 9987:9987/tcp -v zogmate-data:/data zogmate-server
-FROM rust:1-alpine AS build
+# Version et empreinte fixées : la même image donne le même serveur. À changer ensemble.
+FROM rust:1.100.1-alpine@sha256:1906bb6dd3d6de828a5b0707f06fb35c1f1de4e79c3bceb0193df54e7caa6d32 AS build
 RUN apk add --no-cache musl-dev
 WORKDIR /src
 COPY . .

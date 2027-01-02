@@ -167,6 +167,8 @@ nouvelle note, réponds comme ci-dessus.
 > HOSTED BY ZOGMATE: during the alpha, ask for a free server from the "Your server" page, while places last.
 > BADGES: 54 badges to earn, six at most on your profile card, and the whole collection in Settings.
 > WARDROBE: materials, beards, wings and hats no longer tear when your flame turns.
+> SAME ACCOUNT ON TWO PCS: your kept private messages stay, and both PCs get new ones.
+> SOUND: a headset that briefly disappears from Windows can no longer block sound until you restart.
 > AFTER AN UPDATE: you are back in your channel with no error and no noise.
 > STURDIER SERVERS: your server holds up better against floods of connections.
 > JOIN BY NAME: a server can have a short alias or its own domain name.
@@ -241,6 +243,8 @@ voice server, team chat
 > HÉBERGÉ PAR ZOGMATE : pendant l'alpha, demande un serveur gratuit depuis la page « Ton serveur », tant qu'il reste des places.
 > BADGES : 54 badges à gagner, six au plus sur la carte de ton profil, et toute la collection dans les Réglages.
 > GARDE-ROBE : matières, barbes, ailes et chapeaux ne se déchirent plus quand ta flamme tourne.
+> MÊME COMPTE SUR DEUX PC : tes messages privés gardés restent, et les deux PC reçoivent les nouveaux.
+> SON : un casque qui disparaît un instant pour Windows ne peut plus bloquer le son jusqu'au redémarrage.
 > APRÈS UNE MISE À JOUR : tu reviens dans ton canal sans erreur ni bruit.
 > SERVEURS PLUS SOLIDES : ton serveur résiste mieux aux connexions en masse.
 > REJOINDRE PAR NOM : un serveur peut avoir un alias court ou son nom de domaine.

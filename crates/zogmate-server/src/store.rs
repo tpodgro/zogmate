@@ -218,6 +218,10 @@ pub const GLOBAL: &str = "";
 /// ou d'un canal temporaire n'est pas archivé, son fichier reste lisible un mois.
 const ORPHAN_AFTER: Duration = Duration::from_secs(30 * 24 * 3600);
 
+/// Lignes inutiles tolérées dans le fichier de l'historique, en plus d'une par
+/// message archivé, avant de le réécrire.
+const SPARE_LINES: usize = 5_000;
+
 /// Une ligne de l'historique. Le même message peut revenir plus loin avec de
 /// nouvelles réactions : la dernière ligne l'emporte.
 #[derive(Serialize, Deserialize)]
@@ -253,6 +257,8 @@ pub struct Store {
     history: HashMap<String, VecDeque<ChatMessage>>,
     history_size: usize,
     history_file: Option<std::fs::File>,
+    /// Lignes du fichier de l'historique, dont celles qui ne servent plus.
+    history_lines: usize,
     /// Réactions par message (historique et messages récents).
     reactions: HashMap<u64, Vec<Reaction>>,
     /// Messages de l'historique modifiés par leur auteur.
@@ -314,6 +320,7 @@ impl Store {
             history,
             history_size,
             history_file: None,
+            history_lines: 0,
             reactions,
             edited,
         };
@@ -323,6 +330,7 @@ impl Store {
             .create(true)
             .open(&hist_path)
             .ok();
+        store.history_lines = store.archived();
         store.save();
         Ok(store)
     }
@@ -652,7 +660,18 @@ impl Store {
         {
             line.push('\n');
             let _ = f.write_all(line.as_bytes());
+            self.history_lines += 1;
         }
+        // Messages sortis de l'historique et réactions remplacées restent dans le
+        // fichier : on le réécrit sans eux, sans attendre le prochain démarrage.
+        if self.history_lines > 2 * self.archived() + SPARE_LINES {
+            self.rewrite_history();
+        }
+    }
+
+    /// Messages archivés.
+    fn archived(&self) -> usize {
+        self.history.values().map(VecDeque::len).sum()
     }
 
     pub fn settings(&self) -> Option<zogmate_proto::ServerSettings> {
@@ -1108,9 +1127,13 @@ impl Store {
     fn rewrite_history(&mut self) {
         let path = self.dir.join("history.jsonl");
         self.history_file = None;
-        if write_atomic(&path, self.history_text(|_| true).as_bytes()).is_ok() {
-            self.history_file = std::fs::OpenOptions::new().append(true).open(&path).ok();
+        // Même si la réécriture échoue, l'ancien fichier est entier : on continue
+        // à y écrire, et on n'y revient qu'après d'autres messages.
+        if let Err(e) = write_atomic(&path, self.history_text(|_| true).as_bytes()) {
+            tracing::error!("impossible de réécrire {} : {e}", path.display());
         }
+        self.history_lines = self.archived();
+        self.history_file = std::fs::OpenOptions::new().append(true).open(&path).ok();
     }
 
     /// Messages archivés d'avant `before` (tous si `None`), du plus ancien au plus
@@ -1308,15 +1331,23 @@ pub fn read_file_info(files_dir: &Path, id: &str) -> Option<FileInfo> {
     serde_json::from_str(&std::fs::read_to_string(meta).ok()?).ok()
 }
 
+/// Écrit un fichier que seul ce compte de l'ordinateur peut lire, dès sa création.
+/// Sous Windows, ce sont les droits du dossier qui comptent.
+pub fn write_private(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    // Le fichier existait peut-être déjà, ouvert à tous.
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    file.write_all(data)
+}
+
 pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
     let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, data)?;
-    // Lisible par le seul compte du service.
-    #[cfg(unix)]
-    std::fs::set_permissions(
-        &tmp,
-        <std::fs::Permissions as std::os::unix::fs::PermissionsExt>::from_mode(0o600),
-    )?;
+    write_private(&tmp, data)?;
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
@@ -1325,6 +1356,37 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> Result<()> {
 mod tests {
     use super::*;
     use zogmate_proto::rights::{NO_LIMIT, NO_PASSWORD};
+
+    /// Le fichier de l'historique ne grossit pas sans fin, et rien de ce qui est
+    /// gardé ne s'y perd.
+    #[test]
+    fn the_history_file_stays_short() {
+        let dir = std::env::temp_dir().join(format!("zogmate-histoire-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut store = Store::open(&dir, 10).unwrap();
+        let most = SPARE_LINES + 2 * 10 + 1;
+        for id in 1..=(2 * most as u64) {
+            let msg = ChatMessage {
+                id,
+                time: 0,
+                from: 0,
+                from_name: "Alice".into(),
+                from_identity: String::new(),
+                target: zogmate_proto::ChatTarget::Server,
+                text: format!("message {id}"),
+                file: None,
+            };
+            store.push_history("Accueil", &msg);
+        }
+        let text = std::fs::read_to_string(dir.join("history.jsonl")).unwrap();
+        assert!(text.lines().count() <= most);
+        let before = store.history_text(|_| true);
+        drop(store);
+        let again = Store::open(&dir, 10).unwrap();
+        assert_eq!(again.history_text(|_| true), before);
+        assert_eq!(before.lines().count(), 10);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// Le droit d'ignorer les mots de passe est retiré une fois aux modérateurs.
     /// Rendu ensuite par un administrateur, il reste.
