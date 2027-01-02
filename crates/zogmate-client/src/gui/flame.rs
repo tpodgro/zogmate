@@ -2390,7 +2390,22 @@ fn features(
     let wide_open = tall >= if extra == Extra::Grin { 40.0 } else { 5.0 };
     let (at, opened) = (pos2(200.0, my), (tall, wide_open));
     let held = Some((at + moved, tall < 5.0));
-    skin::mouth_layers(shown, &mut add, true, at, opened, (t, solid));
+    let bulge = |k: f32| (1.0 - k * k).max(0.0).sqrt();
+    let part = 0.42 - 0.27 * smile.max(0.0);
+    let top = |k: f32| middle(k) - tall * part * bulge(k);
+    let low = |k: f32| middle(k) + tall * (1.0 - part) * bulge(k);
+    // Des lèvres épousent les bords de la bouche ouverte ; au-delà du coin, on le suit d'un bloc.
+    let lip = |upper: bool, p: Pos2| {
+        let from = own_mouth[0] + 8.0;
+        let k = (p.x / from).clamp(-1.0, 1.0);
+        let y = if upper {
+            top(k) + p.y * 0.8
+        } else {
+            low(k) - 3.0 * bulge(k) + p.y * 0.75
+        };
+        pos2(200.0 + k * (w + 11.0) + p.x - k * from, y)
+    };
+    skin::mouth_layers(shown, &mut add, true, at, opened, &lip, (t, solid));
     let finish = |mut parts: Vec<Part>| {
         let mut add = |tint, width, points: Vec<Pos2>| {
             let points = points.into_iter().map(|p| p + moved).collect();
@@ -2400,7 +2415,7 @@ fn features(
                 width,
             });
         };
-        skin::mouth_layers(shown, &mut add, false, at, opened, (t, solid));
+        skin::mouth_layers(shown, &mut add, false, at, opened, &lip, (t, solid));
         (parts, held)
     };
     if tall < 5.0 {
@@ -2462,10 +2477,6 @@ fn features(
         }
         return finish(parts);
     }
-    let bulge = |k: f32| (1.0 - k * k).max(0.0).sqrt();
-    let part = 0.42 - 0.27 * smile.max(0.0);
-    let top = |k: f32| middle(k) - tall * part * bulge(k);
-    let low = |k: f32| middle(k) + tall * (1.0 - part) * bulge(k);
     let mut lips = line(&top, w + 5.0, false);
     lips.extend(line(&low, w + 5.0, true).into_iter().skip(1).take(15));
     if extra == Extra::Lips {
@@ -3146,6 +3157,52 @@ mod tests {
                     let inside =
                         (75.0..=325.0).contains(&p.x) && (165.0..=366.0 + low).contains(&p.y);
                     assert!(inside, "{face} {mood:?} {step} : {p:?}");
+                }
+            }
+        }
+    }
+
+    /// Des lèvres bordent toute la bouche qui parle, du murmure au cri.
+    #[test]
+    fn lips_follow_the_mouth_they_frame() {
+        use zogmate_proto::skin::{self as slots, PLACES, count};
+        let holds = |shape: &[Pos2], p: Pos2| {
+            let after = shape.iter().cycle().skip(1);
+            let crossed = shape.iter().zip(after).filter(|(a, b)| {
+                (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+            });
+            crossed.count() % 2 == 1
+        };
+        for name in ["Gloss", "Gothique", "Bisou"] {
+            let item =
+                (1..=count(slots::MOUTH)).find(|n| skin::item_name(slots::MOUTH, *n) == name);
+            let mut worn = [0; PLACES];
+            worn[slots::MOUTH] = item.unwrap();
+            for (face, step) in [1, 8]
+                .into_iter()
+                .flat_map(|f| (0..60).map(move |i| (f, i)))
+            {
+                let form = Form::new("abc", zogmate_proto::join_shape(3, face)).dressed(&worn);
+                let part = step as f32 / 59.0;
+                let now = Now {
+                    t: step as f32 * 0.17,
+                    level: part,
+                    shout: (part * 2.0 - 1.0).max(0.0),
+                    ..Default::default()
+                };
+                let parts = features(&form, Mood::Talking, now, Gaze::default(), false).0;
+                // Le seul tracé plein à 32 points : un œil en a 28.
+                let mouth =
+                    |p: &Part| p.tint == Tint::Ink && p.width == 0.0 && p.points.len() == 32;
+                let at = parts.iter().position(mouth).unwrap();
+                let lips: Vec<_> = parts[..at]
+                    .iter()
+                    .filter(|p| matches!(p.tint, Tint::Own(_)))
+                    .collect();
+                assert_eq!(lips.len(), 2, "{name}");
+                for p in &parts[at].points {
+                    let framed = lips.iter().any(|l| holds(&l.points, *p));
+                    assert!(framed, "{name} {face} {step} : {p:?}");
                 }
             }
         }
