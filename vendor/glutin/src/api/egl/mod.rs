@@ -68,8 +68,11 @@ impl SymLoading for egl::Egl {
                 }
 
                 let egl_proc_address = EGL_GET_PROC_ADDRESS.get_or_init(|| {
-                    let sym: libloading::Symbol<'_, EglGetProcAddress> =
-                        lib.get(b"eglGetProcAddress\0").unwrap();
+                    // Zogmate: see above.
+                    let sym: libloading::Symbol<'_, EglGetProcAddress> = lib
+                        .get(b"eglGetProcAddress\0")
+                        .or_else(|_| lib.get(b"EGL_GetProcAddress\0"))
+                        .unwrap();
                     sym.into_raw()
                 });
 
