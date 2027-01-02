@@ -1,6 +1,7 @@
 //! État partagé du serveur : canaux, clients, rôles, relais voix et écran.
 
 mod bots;
+mod glance;
 mod table;
 
 pub use bots::ELSEWHERE;
@@ -222,6 +223,65 @@ struct Client {
 }
 
 impl Client {
+    /// Quelqu'un qui arrive, avant d'avoir rien fait.
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        info: ClientInfo,
+        bot: bool,
+        key: RoleKey,
+        link: Link,
+        tx: mpsc::Sender<ServerMsg>,
+        protocol: u32,
+        rights: Rights,
+        entry: u8,
+    ) -> Self {
+        let now_i = Instant::now();
+        let origin = link.origin();
+        Self {
+            info,
+            bot,
+            key,
+            link,
+            tx,
+            origin,
+            chat_tokens: CHAT_BURST,
+            cheered: None,
+            threw: None,
+            chat_last: now_i,
+            act_tokens: ACTION_BURST,
+            act_last: now_i,
+            voice_count: 0,
+            voice_window: now_i,
+            share_count: 0,
+            share_window: now_i,
+            uploads: 0,
+            hears_shares: false,
+            h264: false,
+            share: None,
+            share_voices: false,
+            share_no_whispers: false,
+            leave_reason: None,
+            accept_pokes: true,
+            poke_limit: None,
+            pokes: Vec::new(),
+            protocol,
+            reading: HashSet::new(),
+            called_in: HashSet::new(),
+            commands: HashSet::new(),
+            talks: HashSet::new(),
+            unlocked: HashSet::new(),
+            whisper: None,
+            listening: None,
+            watching: None,
+            rights,
+            entry,
+            since: now_i,
+            active: now_i,
+            asleep: false,
+            veil: Default::default(),
+        }
+    }
+
     /// Voit-il les messages de ce canal ?
     fn sees(&self, channel: ChannelId) -> bool {
         self.info.channel == channel || self.reading.contains(&channel)
@@ -641,6 +701,8 @@ pub struct Server {
     /// Alias du serveur (voir [`crate::badge`]).
     alias: Mutex<Chosen>,
     alias_changed: tokio::sync::Notify,
+    /// Ceux qui regardent sans entrer, par foyer (voir `state/glance.rs`).
+    glances: Mutex<HashMap<IpAddr, u32>>,
     inner: Mutex<Inner>,
 }
 
@@ -881,6 +943,7 @@ impl Server {
             web_port: std::sync::atomic::AtomicU16::new(0),
             lounge: std::sync::RwLock::new(None),
             rings: Mutex::new(Vec::new()),
+            glances: Default::default(),
             twitch_changed: Default::default(),
             alias: Default::default(),
             alias_changed: Default::default(),
@@ -2014,53 +2077,8 @@ impl Server {
         if key >= FIRST_CUSTOM_ROLE {
             Self::broadcast_locked(&st, &ServerMsg::RoleKeys(vec![(id, key)]));
         }
-        let now_i = Instant::now();
-        st.clients.insert(
-            id,
-            Client {
-                info,
-                bot,
-                key,
-                link,
-                tx,
-                origin,
-                chat_tokens: CHAT_BURST,
-                cheered: None,
-                threw: None,
-                chat_last: now_i,
-                act_tokens: ACTION_BURST,
-                act_last: now_i,
-                voice_count: 0,
-                voice_window: now_i,
-                share_count: 0,
-                share_window: now_i,
-                uploads: 0,
-                hears_shares: false,
-                h264: false,
-                share: None,
-                share_voices: false,
-                share_no_whispers: false,
-                leave_reason: None,
-                accept_pokes: true,
-                poke_limit: None,
-                pokes: Vec::new(),
-                protocol,
-                reading: HashSet::new(),
-                called_in: HashSet::new(),
-                commands: HashSet::new(),
-                talks: HashSet::new(),
-                unlocked: HashSet::new(),
-                whisper: None,
-                listening: None,
-                watching: None,
-                rights,
-                entry,
-                since: now_i,
-                active: now_i,
-                asleep: false,
-                veil: Default::default(),
-            },
-        );
+        let c = Client::new(info, bot, key, link, tx, protocol, rights, entry);
+        st.clients.insert(id, c);
         // Avant la première annonce : elle ne doit rien dire de ce qui lui est caché.
         if let Some(c) = st.clients.get(&id) {
             c.veil.replace(st.veil_of(c));

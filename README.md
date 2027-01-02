@@ -398,6 +398,9 @@ complémentaires* puis *Exécuter quand même*.
   vers quelqu'un qui partage son écran.
 - **Bloquer** : un clic droit sur quelqu'un bloque ses pokes, ses chuchotements, ou
   les deux. La liste est dans les réglages.
+- **Regarder un autre serveur sans quitter le sien** : un clic sur son icône montre
+  ses canaux et qui s'y trouve. Ta voix reste où elle est tant que tu n'entres pas
+  dans un de ses canaux. Le serveur regardé doit être à jour.
 - **Serveurs favoris** dans une barre latérale (un serveur rejoint y reste, jusqu'à
   ce que tu le retires), à ranger en **dossiers** : glisse un
   serveur sur un autre, puis clic droit pour renommer le dossier ou le défaire.

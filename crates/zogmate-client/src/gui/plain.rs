@@ -149,6 +149,12 @@ pub fn connection(raw: &str, server: &str) -> Problem {
         )
     } else if raw.starts_with("version incompatible") {
         tr("Ta version de Zogmate et celle du serveur ne vont pas ensemble. Mets les deux à jour.")
+    } else if raw == zogmate_client::glance::TOO_OLD {
+        // Rien à en dire de plus.
+        return tr(
+            "Ce serveur n'est pas encore à jour : on ne peut pas voir ses canaux sans y entrer.",
+        )
+        .into();
     } else if raw.contains("mot de passe incorrect") {
         tr("Ce serveur demande un mot de passe, et celui-ci n'est pas le bon.")
     } else {

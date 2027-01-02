@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// Version du protocole. Incrémentée à chaque changement incompatible.
-pub const PROTOCOL_VERSION: u32 = 54;
+pub const PROTOCOL_VERSION: u32 = 55;
 /// Plus ancienne version encore acceptée, celle de Zogmate 0.17. Une version ne
 /// fait qu'ajouter des messages à la fin des énumérations : la 16 les droits
 /// précis des rôles et l'accès réglé canal par canal ; la 17 les icônes des
@@ -50,7 +50,8 @@ pub const PROTOCOL_VERSION: u32 = 54;
 /// la 51 les chuchotements refusés pendant un partage d'écran ;
 /// la 52 les parties avec mise des jeux hors poker ;
 /// la 53 l'alias du serveur, choisi dans ses réglages ;
-/// la 54 l'alias du serveur dans les invitations de chacun.
+/// la 54 l'alias du serveur dans les invitations de chacun ;
+/// la 55 le coup d'œil aux canaux d'un serveur sans y entrer.
 /// Le serveur n'envoie à un client que ce qu'il comprend, et un client
 /// refusé par un serveur plus ancien se reconnecte avec la version d'avant.
 pub const MIN_PROTOCOL_VERSION: u32 = 15;
@@ -680,6 +681,23 @@ pub struct ChannelExtra {
     /// Canal textuel : on y écrit, on n'y entre pas en vocal.
     pub text_only: bool,
     pub banner: Option<Banner>,
+}
+
+/// Ce qu'on voit d'un serveur sans y être (protocole 55) : la même chose qu'en
+/// y entrant, sans les canaux privés où l'on n'est pas invité.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct Glance {
+    pub name: String,
+    pub channels: Vec<ChannelInfo>,
+    /// Sans les bots.
+    pub clients: Vec<ClientInfo>,
+    /// Canaux où l'on écrit sans y entrer.
+    pub text_only: Vec<ChannelId>,
+    /// Canaux visibles où je ne peux pas entrer.
+    pub shut: Vec<ChannelId>,
+    /// Silhouettes et apparences de ceux qui sont là, par identité.
+    pub shapes: Vec<(String, u8)>,
+    pub looks: Vec<Look>,
 }
 
 /// Profil d'une personne sur un serveur (protocole 11).
@@ -1460,6 +1478,12 @@ pub enum ClientMsg {
     // ---- Protocole 53 ----
     /// Choisit l'alias du serveur, ou le rend (droit de régler le serveur).
     SetAlias(Option<String>),
+    // ---- Protocole 55 ----
+    /// À la place de `Hello` : regarder les canaux et qui s'y trouve, sans
+    /// entrer. Se renvoie sur le même flux pour une réponse à jour.
+    Glance {
+        password: Option<String>,
+    },
 }
 
 /// Messages envoyés par le serveur sur le flux de contrôle.
@@ -1868,6 +1892,9 @@ pub enum ServerMsg {
     /// L'alias qui mène au serveur, pour inviter avec. `None` : il n'en a pas,
     /// ou il n'est pas ouvert.
     OpenAlias(Option<String>),
+    // ---- Protocole 55 ----
+    /// Réponse à `ClientMsg::Glance`.
+    Glance(Box<Glance>),
 }
 
 // ---------------------------------------------------------------------------
