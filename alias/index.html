@@ -90,6 +90,7 @@
     <h2>Si le formulaire est différent</h2>
     <ul class="liste">
       <li><b>Le protocole a son propre champ</b>, comme chez Infomaniak : mets seulement <code>_zogmate</code> en source et choisis <b>UDP</b>, pas TCP. Le nom affiché doit donner <code>_zogmate._udp.exemple.fr</code>.</li>
+      <li><b>Pour un sous-domaine</b> comme <code>potes.exemple.fr</code>, ce formulaire d'Infomaniak ne suffit pas. Ouvre « Zone DNS », puis « Vue avancée », et ajoute une ligne, points finaux compris : <code>_zogmate._udp.potes.exemple.fr. 3600 IN SRV 0 0 9988 vocal.exemple.fr.</code></li>
       <li><b>Ta machine n'a pas encore de nom</b> : ajoute d'abord un enregistrement de type <b>A</b>, par exemple <code>vocal</code>, avec l'adresse IP de ton serveur.</li>
       <li><b>Le domaine apparaît deux fois dans la cible</b> : termine-la par un point, <code>vocal.exemple.fr.</code></li>
       <li><b>Tu passes par Cloudflare</b> : mets l'enregistrement A de la cible en « DNS only ». Son proxy ne laisse pas passer la voix.</li>
