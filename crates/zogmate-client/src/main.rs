@@ -3196,7 +3196,6 @@ impl App {
         let mut out = RailOut::default();
         let mut go_page: Option<Page> = None;
         let mut add = false;
-        let mut create = false;
         let mut add_friend = false;
         let mut bell = None;
         egui::SidePanel::left("rail")
@@ -3315,13 +3314,8 @@ impl App {
                                     ink,
                                 );
                             }
-                            let r =
-                                r.on_hover_text(tr("Créer ou ajouter un serveur, ajouter un ami"));
+                            let r = r.on_hover_text(tr("Ajouter un serveur ou un ami"));
                             egui::Popup::menu(&r).show(|ui| {
-                                if icons::item(ui, icons::FIRE, tr("Créer un serveur")).clicked() {
-                                    create = true;
-                                    ui.close();
-                                }
                                 if icons::item(ui, icons::SERVER, tr("Ajouter un serveur"))
                                     .clicked()
                                 {
@@ -3477,9 +3471,6 @@ impl App {
                 .map(|f| f.name.clone())
                 .unwrap_or_default();
             self.dialog = Dialog::RenameFolder { id, name };
-        }
-        if create {
-            self.create_server();
         }
         if add {
             self.dialog = Dialog::EditFavorite {

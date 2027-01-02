@@ -80,9 +80,9 @@ impl App {
         self.host_delete = false;
     }
 
-    /// Créer un serveur, depuis le « + » : le même pas à pas qu'au premier
-    /// lancement, sur un serveur encore jamais allumé.
-    pub(super) fn create_server(&mut self) {
+    /// Créer un autre serveur : le même pas à pas qu'au premier lancement, sur un
+    /// serveur encore jamais allumé.
+    fn create_server(&mut self) {
         match self.hostings.iter().position(Hosting::is_draft) {
             Some(i) => self.host_sel = i,
             None => self.new_hosting(),
@@ -197,6 +197,9 @@ impl App {
                         self.ui_host_tabs(ui, sel, &mut ask);
                     }
                     self.ui_host_state(ui, sel, &state, &mut ask);
+                    if self.ui_offer_card(ui) {
+                        ask = Some(Ask::Offer);
+                    }
                     ui.add_space(20.0);
                     match &state {
                         HostState::Running(run) => self.ui_host_on(ui, sel, run, here, &mut ask),
@@ -644,7 +647,8 @@ impl App {
                 self.host_sel = i;
                 self.host_delete = false;
             }
-            Ask::Add => self.new_hosting(),
+            Ask::Add => self.create_server(),
+            Ask::Offer => self.welcome = Some(super::welcome::Welcome::offer()),
             Ask::Start => self.start_hosting(sel, ctx),
             Ask::Port(port) => {
                 self.move_to_port(sel, port);
@@ -689,6 +693,8 @@ impl App {
 enum Ask {
     Pick(usize),
     Add,
+    /// Demander un serveur hébergé par Zogmate.
+    Offer,
     Start,
     /// Changer de port, puis allumer.
     Port(u16),

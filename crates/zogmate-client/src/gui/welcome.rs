@@ -60,6 +60,8 @@ pub(super) struct Welcome {
     kind: Kind,
     /// Un serveur hébergé par Zogmate, et non sur ce PC.
     hosted: bool,
+    /// Venu pour lui seul : le choix du PC n'est pas proposé.
+    offer: bool,
 }
 
 /// Le serveur de l'invitation répond-il ? Demandé avant de régler le micro,
@@ -137,6 +139,7 @@ impl Welcome {
             later: false,
             kind: Kind::default(),
             hosted: false,
+            offer: false,
         }
     }
 
@@ -152,6 +155,14 @@ impl Welcome {
             way: Way::Host,
             later: true,
             ..Self::new(false)
+        }
+    }
+
+    /// Demander un serveur à Zogmate, depuis la page de celui de ce PC.
+    pub fn offer() -> Self {
+        Self {
+            offer: true,
+            ..Self::host()
         }
     }
 
@@ -585,17 +596,23 @@ impl App {
 
     /// Un nom suffit, le reste est déjà choisi.
     fn ui_create(&mut self, ui: &mut egui::Ui, first: bool, go: &mut Option<Step>) {
-        form::subject(
-            ui,
-            tr("Ton serveur"),
-            tr("Tu pourras tout changer après."),
-            false,
-        );
+        let only = self.welcome.as_ref().is_some_and(|w| w.offer);
+        if only {
+            // L'offre a pu se fermer entre-temps.
+            let Some(line) = self.offer_line(ui.ctx()) else {
+                *go = Some(Step::Way);
+                return;
+            };
+            form::subject(ui, tr("Hébergé par Zogmate"), &line, false);
+        } else {
+            let hint = tr("Tu pourras tout changer après.");
+            form::subject(ui, tr("Ton serveur"), hint, false);
+        }
         let i = self.host_index();
         let address = self.hostings[i].local_address();
         let name = self.hostings[i].cfg.name.clone();
         let mut hosted = self.welcome.as_ref().is_some_and(|w| w.hosted);
-        let offer = self.ui_offer_choice(ui, &mut hosted);
+        let offer = only || self.ui_offer_choice(ui, &mut hosted);
         if let Some(w) = &mut self.welcome {
             w.hosted = hosted;
         }
