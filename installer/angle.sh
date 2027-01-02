@@ -12,7 +12,9 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 curl -sSf --retry 5 -o "$TMP/angle.zip" "https://api.nuget.org/v3-flatcontainer/$N/$V/$N.$V.nupkg"
 echo "$SUM  $TMP/angle.zip" | sha256sum -c -
-unzip -q -o -j "$TMP/angle.zip" runtimes/win-x64/native/av_libglesv2.dll LICENSE -d "$TMP"
+DLL=runtimes/win-x64/native/av_libglesv2.dll
+# Les machines Windows de GitHub ont 7-Zip, pas unzip.
+(cd "$TMP" && if command -v unzip >/dev/null; then unzip -q angle.zip "$DLL" LICENSE; else 7z x -y angle.zip "$DLL" LICENSE >/dev/null; fi)
 mkdir -p "$OUT"
-cp "$TMP/av_libglesv2.dll" "$OUT/"
+cp "$TMP/$DLL" "$OUT/"
 cp "$TMP/LICENSE" "$OUT/LICENCE-ANGLE.txt"
