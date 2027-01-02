@@ -90,6 +90,7 @@
     <h2>If the form looks different</h2>
     <ul class="liste">
       <li><b>The protocol has its own field</b>, as at Infomaniak: put only <code>_zogmate</code> as the source and choose <b>UDP</b>, not TCP. The name shown must end up as <code>_zogmate._udp.example.com</code>.</li>
+      <li><b>For a subdomain</b> such as <code>friends.example.com</code>, that Infomaniak form is not enough. Open “DNS zone”, then the advanced view, and add one line, final dots included: <code>_zogmate._udp.friends.example.com. 3600 IN SRV 0 0 9988 voice.example.com.</code></li>
       <li><b>You don't have a name for your machine yet</b>: first add a record of type <b>A</b>, for example <code>voice</code>, with your server's IP address.</li>
       <li><b>The domain appears twice in the target</b>: end it with a dot, <code>voice.example.com.</code></li>
       <li><b>You use Cloudflare</b>: set the target's A record to “DNS only”. Its proxy does not let voice through.</li>

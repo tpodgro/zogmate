@@ -646,6 +646,9 @@ Si le formulaire est différent :
 
 - **Le protocole a son propre champ** (Infomaniak) : mets seulement `_zogmate` en source
   et choisis **UDP**, pas TCP. Le nom affiché doit donner `_zogmate._udp.exemple.fr`.
+- **Pour un sous-domaine** comme `potes.exemple.fr`, ce formulaire d'Infomaniak ne suffit
+  pas. Ouvre « Zone DNS », « Vue avancée », et ajoute une ligne, points finaux compris :
+  `_zogmate._udp.potes.exemple.fr. 3600 IN SRV 0 0 9988 vocal.exemple.fr.`
 - **Le domaine apparaît deux fois dans la cible** : termine-la par un point,
   `vocal.exemple.fr.`
 - **Cloudflare** : mets l'enregistrement A de la cible en « DNS only ». Son proxy ne
