@@ -248,6 +248,8 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   const done = () => {
     extras(false);
     if (chewed) for (const [points, ink, alpha, width] of gumShapes([200 + chewed[0], my + chewed[1]], [200 + chewed[3], my + chewed[4]], chewed[6], gum, talking, t)) add([ink, alpha], width, points);
+    // En volume, `solidParts` peint le jet.
+    if (worn?.[3] && !solid) for (const p of jets(worn[3], t, level + shout, ([a, b]) => [200 + a, my + b])) add([p.color, p.alpha], 0, p.points);
     return parts;
   };
   if (tall < 5) {

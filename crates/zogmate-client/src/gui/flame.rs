@@ -1844,6 +1844,15 @@ impl Flame<'_> {
         }
     }
 
+    /// La force de sa voix : de 0 à 1, et jusqu'à 2 quand elle crie.
+    fn voice(&self) -> f32 {
+        if self.mood == Mood::Talking {
+            cl(self.now.level) + self.now.shout
+        } else {
+            0.0
+        }
+    }
+
     /// Ses objets en vrai volume, du plus loin au plus proche. `rear` : ceux, ou les parties
     /// de ceux, qui passent derrière elle.
     fn carved(&self, rear: bool) -> Vec<Piece> {
@@ -1858,9 +1867,15 @@ impl Flame<'_> {
         ];
         let mut out = Vec::new();
         for (slot, item) in worn {
-            let Some(parts) = skin::carved(slot, item) else {
-                continue;
+            let parts = skin::carved(slot, item).unwrap_or_default();
+            let jets = if slot == slots::MOUTH {
+                skin::jets(item)
+            } else {
+                &[]
             };
+            if parts.is_empty() && jets.is_empty() {
+                continue;
+            }
             let (hull, bones) = (hull(form), grow(form, now).1);
             let turn = self.turning(&hull, &bones, rear);
             let own = turn.facing + if slot == slots::TRIM { 0.0 } else { turn.look };
@@ -1893,6 +1908,33 @@ impl Flame<'_> {
                 ];
             }
             carved::pieces(parts, at, now.t, rear, &mut out);
+            // Un jet passe d'un bloc devant ou derrière : on n'en coupe pas le feu en deux.
+            let (sin, cos) = at.turn;
+            let front = (at.by[2] + 40.0) * cos - at.by[0] * sin;
+            if jets.is_empty() || (front < 0.0) != rear {
+                continue;
+            }
+            let put = |[x, y, z]: [f32; 3]| {
+                let [x, y, z] = [at.by[0] + x, at.by[1] + y, at.by[2] + z];
+                [CX + x * cos + z * sin, y, z * cos - x * sin]
+            };
+            let mut shapes = Vec::new();
+            for jet in jets {
+                jet.shapes(now.t, self.voice(), &put, &mut shapes);
+            }
+            out.extend(shapes.into_iter().map(|s| {
+                let piece = Piece {
+                    color: Some(s.color),
+                    alpha: s.alpha,
+                    glow: true,
+                    hair: true,
+                    closed: true,
+                    hold: Hold::Still,
+                    points: s.points,
+                    ..Default::default()
+                };
+                (front, piece)
+            }));
         }
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         out.into_iter().map(|p| p.1).collect()
@@ -2432,6 +2474,15 @@ fn features(
                     d.points,
                 );
             }
+        }
+        // En volume, `carved` peint le jet.
+        let mut shapes = Vec::new();
+        for jet in skin::jets(shown).iter().filter(|_| !solid) {
+            let put = |[x, y, z]: [f32; 3]| [at.x + x, at.y + y, z];
+            jet.shapes(t, level + shout, &put, &mut shapes);
+        }
+        for s in shapes {
+            add(Tint::Own(s.color.gamma_multiply(s.alpha)), 0.0, s.points);
         }
         (parts, held)
     };

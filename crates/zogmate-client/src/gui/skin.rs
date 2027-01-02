@@ -4,6 +4,7 @@
 
 use super::carved;
 use super::flame::{BASE, BITE, Extra, Eye, Gaze, LAUGH, Lock, Mood, Now, ROUND, Tint, eye};
+use super::jets;
 use super::theme::mix;
 use eframe::egui::{Color32, Pos2, Vec2, pos2, vec2};
 use serde::Deserialize;
@@ -191,6 +192,11 @@ pub fn gem(skin: Skin) -> u8 {
 /// Les objets en vrai volume de cette famille : rien, s'il n'est que dessiné.
 pub fn carved(slot: usize, item: u8) -> Option<&'static [carved::Part]> {
     WARDROBE.carved.get(&(slot, item)).map(Vec::as_slice)
+}
+
+/// Ce qui jaillit d'une bouche du catalogue : rien, pour la plupart.
+pub fn jets(mouth: u8) -> &'static [jets::Jet] {
+    WARDROBE.jets.get(&mouth).map_or(&[], Vec::as_slice)
 }
 
 /// Le milieu d'un chapeau qui penche, à la hauteur `y`. `row` : son haut, le pas de ses
@@ -474,6 +480,7 @@ struct Drawings {
     eclats: Vec<u8>,
     milieux: Vec<Vec<f32>>,
     solides: HashMap<String, HashMap<u8, Vec<carved::Raw>>>,
+    jets: HashMap<u8, Vec<jets::Raw>>,
 }
 
 /// Comment un outil bouge dans sa main : voir `GESTES` dans `gen-accessoires.py`.
@@ -507,6 +514,7 @@ struct Wardrobe {
     /// Le milieu de chaque chapeau qui penche.
     midlines: Vec<Vec<f32>>,
     carved: HashMap<(usize, u8), Vec<carved::Part>>,
+    jets: HashMap<u8, Vec<jets::Jet>>,
 }
 
 static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
@@ -573,6 +581,9 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
     });
     Wardrobe {
         carved: carved.collect(),
+        jets: (d.jets.into_iter())
+            .map(|(n, all)| (n, all.into_iter().filter_map(jets::Jet::new).collect()))
+            .collect(),
         gems: d.eclats,
         midlines: d.milieux,
         items,
