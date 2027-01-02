@@ -7,17 +7,29 @@ permissions:
 concurrency:
   group: essai-vieux-pc
   cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
 jobs:
-  cherche:
+  essai:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
-      - shell: pwsh
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: essai
+          cache-on-failure: true
+      - run: cargo build --config .github/tests.toml -p zogmate-client --bins
+      - name: ANGLE
+        shell: bash
+        run: installer/angle.sh target/debug
+      - name: Sans carte graphique
+        shell: pwsh
+        run: installer/old-pc.ps1 -Exe target/debug/zogmate.exe -Out essai
+      - name: Image
+        if: always()
+        shell: bash
         run: |
-          foreach ($d in "${env:ProgramFiles(x86)}\Microsoft\Edge\Application","${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application","${env:ProgramFiles(x86)}\Microsoft\EdgeCore","$env:ProgramFiles\Google\Chrome\Application","$env:ProgramFiles\Mozilla Firefox") {
-            "== $d"; Get-ChildItem $d -ErrorAction SilentlyContinue | % Name
-            Get-ChildItem $d -Recurse -Filter *.dll -ErrorAction SilentlyContinue | ? Name -match "egl|gles|vk_swift|vulkan|angle|d3dcomp" | % { "$($_.FullName) $($_.Length)" }
-          }
-          "== System32"; Get-ChildItem C:\Windows\System32 -Filter *.dll | ? Name -match "egl|gles|vulkan|angle|d3d12|glon|opengl" | % { "$($_.Name) $($_.Length)" }
-          Get-ChildItem "$env:ProgramFiles\WindowsApps" -ErrorAction SilentlyContinue | % Name
-          [Environment]::OSVersion.VersionString
+          echo DEBUT-IMAGE; base64 -w 200 essai/petit.jpg; echo FIN-IMAGE

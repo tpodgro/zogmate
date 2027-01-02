@@ -37,6 +37,8 @@ if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Force "$work/Assets" | Out-Null
 
 Copy-Item (Join-Path $root "$Bin/zogmate.exe") $work
+# Pour les PC dont le pilote n'a pas OpenGL (voir installer/angle.sh).
+Copy-Item (Join-Path $root "$Bin/av_libglesv2.dll"), (Join-Path $root "$Bin/LICENCE-ANGLE.txt") $work
 Copy-Item (Join-Path $root "LICENSE") $work
 Copy-Item (Join-Path $PSScriptRoot "Assets/*.png") "$work/Assets"
 

@@ -180,6 +180,9 @@ Section "$(SEC_Client)" SecClient
   Call RemoveOldCopy
   SetOutPath "$INSTDIR"
   File "${BIN}\zogmate.exe"
+  ; Pour les PC dont le pilote n'a pas OpenGL (voir angle.sh).
+  File "${BIN}\av_libglesv2.dll"
+  File "${BIN}\LICENCE-ANGLE.txt"
   ; Servait au lecteur Twitch, jusqu'à la 0.29.
   Delete "$INSTDIR\WebView2Loader.dll"
   File /oname=LISEZMOI.txt "..\README.md"
@@ -407,6 +410,8 @@ Section "Uninstall"
   ${EndIf}
   Delete "$INSTDIR\zogmate.exe"
   Delete "$INSTDIR\WebView2Loader.dll"
+  Delete "$INSTDIR\av_libglesv2.dll"
+  Delete "$INSTDIR\LICENCE-ANGLE.txt"
   Delete "$INSTDIR\zogmate-server.exe"
   Delete "$INSTDIR\zogmate-server.example.toml"
   Delete "$INSTDIR\LISEZMOI.txt"

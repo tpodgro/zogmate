@@ -29,6 +29,9 @@ jobs:
       - run: cargo build --release -p zogmate-client -p zogmate-server --bins
         env:
           ZOGMATE_GIPHY_KEY: ${{ secrets.GIPHY_API_KEY }}
+      - name: Affichage par DirectX (ANGLE)
+        shell: bash
+        run: installer/angle.sh target/release
       - name: Installeur
         shell: bash
         run: |
