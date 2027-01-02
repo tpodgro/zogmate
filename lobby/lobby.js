@@ -910,7 +910,7 @@ function facetsOf(slot, item) {
 // Rend des formes pleines, de la première à la dernière peinte.
 function jets(item, t, voice, put) {
   const out = [], show = (color, alpha, points) => out.push({ color, alpha, points });
-  for (const [kind, inks, d] of WARDROBE.jets[item] || []) (kind === 'nappe' ? sheet : grains)(inks, d, Math.max(0, t), voice, put, show);
+  for (const [kind, inks, d] of WARDROBE.jets[item] || []) (kind === 'nappe' ? pourSheet : grains)(inks, d, Math.max(0, t), voice, put, show);
   return out;
 }
 const along = (d, i, s) => [0, 1, 2].map((k) => (1 - s) ** 2 * d[i + k] + 2 * s * (1 - s) * d[i + 3 + k] + s * s * d[i + 6 + k]);
@@ -942,7 +942,7 @@ function grains(inks, d, t, voice, put, show) {
   };
   if (single) for (const g of all) one(inks[g.seed % inks.length], g); else for (const ink of inks) for (const g of all) one(ink, g);
 }
-function sheet([[rim], ...inks], d, t, voice, put, show) {
+function pourSheet([[rim], ...inks], d, t, voice, put, show) {
   const [top, low, wave, quick, bulge, grow, runs, long, life] = d.slice(9), n = inks.length, ROWS = 12;
   const at = (j, s, more = 0) => {
     const k = 2 * j / n - 1, p = along(d, 0, s), half = (mixed(top, low, s * s) + more) * (1 + grow * voice * (0.4 + 0.6 * s));
