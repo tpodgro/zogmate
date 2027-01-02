@@ -599,7 +599,10 @@ dernier des deux que tu changes l'emporte.
 - **Réservé aussitôt, ouvert après une semaine** : le serveur doit être resté en ligne
   au moins 151 heures sur les 168 dernières, et avoir vu passer au moins trois personnes
   différentes en une semaine, toi compris. Une réservation qui n'aboutit pas en deux
-  semaines peut être prise par un autre serveur.
+  semaines peut être prise par un autre serveur. L'administrateur de Zogmate n'attend
+  pas : l'alias qu'il choisit avec son compte Admin s'ouvre tout de suite, et il peut
+  ouvrir celui d'un autre depuis le panel, « Serveurs offerts », ou avec
+  `zogmate-registre alias ouvrir zogma`.
 - **Un serveur actif le garde**, sur un VPS comme sur un PC. Sans trois personnes
   différentes par semaine, ses administrateurs sont prévenus dans l'application au bout
   de 7 jours, l'alias est suspendu à 14 jours, puis libéré à 30 jours. Suspendu, il
