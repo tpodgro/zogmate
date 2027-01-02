@@ -247,6 +247,16 @@ pub struct Through {
 }
 
 /// Réglages partagés entre l'interface et les threads audio.
+/// Où en est la sortie d'une session.
+#[derive(Default)]
+enum OutputState {
+    #[default]
+    Closed,
+    /// Ouverture demandée à Windows, qui n'a pas encore répondu.
+    Opening(Instant),
+    Open(Arc<Link>),
+}
+
 pub struct Controls {
     pub muted: AtomicBool,
     pub deafened: AtomicBool,
@@ -280,6 +290,9 @@ pub struct Controls {
     blocked: Mutex<HashMap<ClientId, Blocks>>,
     /// Niveau du micro en dBFS (pour l'indicateur des réglages).
     pub input_level_db: AtomicI32,
+    /// Niveau de ce qu'on envoie à la sortie, en dBFS, et où elle en est : pour le rapport.
+    output_level_db: AtomicI32,
+    output: Mutex<OutputState>,
     /// Volume par utilisateur (1.0 par défaut, 0.0 = muet localement).
     pub user_volume: Mutex<HashMap<ClientId, f32>>,
     /// Volume à rendre à ceux que j'ai coupés d'un clic.
@@ -385,6 +398,8 @@ impl Controls {
             whispers_in: Mutex::new(HashMap::new()),
             blocked: Mutex::default(),
             input_level_db: AtomicI32::new(-90),
+            output_level_db: AtomicI32::new(-100),
+            output: Mutex::default(),
             user_volume: Mutex::new(HashMap::new()),
             muted_volume: Mutex::default(),
             share_volume: Mutex::new(HashMap::new()),
@@ -457,8 +472,42 @@ impl Controls {
     /// Coupe le son et le micro, ou rend le son et remet le micro comme il était.
     pub fn toggle_deafened(&self) {
         let now = !self.deafened.load(Ordering::Relaxed);
+        tracing::info!("son {}", if now { "coupé" } else { "rendu" });
         self.play(if now { Sound::Deafen } else { Sound::Undeafen });
         self.set_cut(self.mic_cut(), now);
+    }
+
+    fn set_output(&self, state: OutputState) {
+        if let Ok(mut output) = self.output.lock() {
+            *output = state;
+        }
+    }
+
+    /// Ce qui arrive au son que j'entends, pour un rapport.
+    pub fn output_report(&self) -> String {
+        let state = match self.output.lock().as_deref() {
+            Ok(OutputState::Opening(since)) => {
+                format!("en ouverture depuis {} ms", since.elapsed().as_millis())
+            }
+            Ok(OutputState::Open(link)) => {
+                format!(
+                    "ouverte, dernier bloc il y a {} ms",
+                    link.idle().as_millis()
+                )
+            }
+            _ => "fermée".into(),
+        };
+        format!(
+            "{state}, niveau {} dB, volume {:.0} %, voix {:.0} %, son {}",
+            self.output_level_db.load(Ordering::Relaxed),
+            self.volume() * 100.0,
+            self.voice_volume() * 100.0,
+            if self.deafened.load(Ordering::Relaxed) {
+                "coupé"
+            } else {
+                "actif"
+            }
+        )
     }
 
     /// Le micro est-il coupé pour lui-même, et pas seulement avec le son ?
@@ -1019,6 +1068,7 @@ impl Drop for AudioSession {
         for t in self.threads.drain(..) {
             let _ = t.join();
         }
+        self.controls.set_output(OutputState::Closed);
     }
 }
 
@@ -1305,8 +1355,15 @@ pub fn start(
     if !opts.null_output {
         let (slot, wanted, tried) = (out.clone(), opts.output_device, tried.clone());
         let c = controls.clone();
+        let state = controls.clone();
         let open = move || {
-            let (stream, sink, link) = open_sink(&wanted)?;
+            state.set_output(OutputState::Opening(Instant::now()));
+            let opened = open_sink(&wanted);
+            state.set_output(match &opened {
+                Ok((_, _, link)) => OutputState::Open(link.clone()),
+                Err(_) => OutputState::Closed,
+            });
+            let (stream, sink, link) = opened?;
             swap(&slot, sink);
             Ok((stream, link))
         };
@@ -2202,6 +2259,9 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
             *m = (sides[0] + sides[1]) / 2.0;
         }
         controls.treatment.heard(&mono);
+        controls
+            .output_level_db
+            .store(rms_db(&mono) as i32, Ordering::Relaxed);
 
         if let Sink::Device {
             prod,
@@ -2491,6 +2551,19 @@ mod tests {
     }
 
     /// Couper le son coupe le micro, et le rendre remet le micro comme il était.
+    #[test]
+    fn the_report_says_where_the_sound_stops() {
+        let c = Controls::new(TransmitMode::Vad, -40, 1.0);
+        assert!(c.output_report().starts_with("fermée"));
+        c.set_output(OutputState::Opening(Instant::now()));
+        assert!(c.output_report().starts_with("en ouverture"));
+        c.set_output(OutputState::Open(Arc::default()));
+        assert!(c.output_report().starts_with("ouverte"));
+        assert!(c.output_report().ends_with("son actif"));
+        c.toggle_deafened();
+        assert!(c.output_report().ends_with("son coupé"));
+    }
+
     #[test]
     fn cutting_the_sound_cuts_the_mic() {
         let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
