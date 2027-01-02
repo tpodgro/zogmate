@@ -1209,6 +1209,33 @@ fn send(s: &Service, r: &Request, now: u64) -> (u16, serde_json::Value) {
 }
 
 #[test]
+fn only_an_admin_account_opens_an_alias_at_once() {
+    let dir = Dir::new();
+    let code = dir.ledger().make_code(Tier::Admin, 1, None, "", MONDAY);
+    let code = code.unwrap();
+    let (s, _) = service(&dir);
+    let (boss, eve) = (Person::new(), Person::new());
+    let server = "ab".repeat(32);
+    let trust = || Action::TrustServer(server.clone());
+    for p in [&boss, &eve] {
+        assert_eq!(send(&s, &p.sign(MONDAY, Action::Open), MONDAY).0, 200);
+    }
+    let (status, answer) = send(&s, &boss.sign(MONDAY, trust()), MONDAY);
+    assert_eq!((status, &answer["error"]), (403, &"not_admin".into()));
+    assert_eq!(
+        send(&s, &boss.sign(MONDAY, Action::Redeem(code)), MONDAY).0,
+        200
+    );
+    assert_eq!(send(&s, &eve.sign(MONDAY, trust()), MONDAY).0, 403);
+    // La réponse est celle que l'application attend après chaque demande.
+    let (status, answer) = send(&s, &boss.sign(MONDAY, trust()), MONDAY);
+    assert_eq!(status, 200, "{answer}");
+    serde_json::from_value::<Answer>(answer).unwrap();
+    let bad = boss.sign(MONDAY, Action::TrustServer("ici".into()));
+    assert_eq!(send(&s, &bad, MONDAY).0, 400);
+}
+
+#[test]
 fn signed_requests_and_receipts() {
     let dir = Dir::new();
     let (s, public) = service(&dir);

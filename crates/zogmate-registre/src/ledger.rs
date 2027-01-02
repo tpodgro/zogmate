@@ -1752,6 +1752,12 @@ impl Ledger {
         self.accounts.contains_key(id)
     }
 
+    /// Ce compte a-t-il le palier Admin ?
+    pub fn is_admin(&self, id: &str) -> bool {
+        let account = self.accounts.get(id);
+        account.is_some_and(|a| a.tier == Some(Tier::Admin))
+    }
+
     /// Objets débloqués, à signer.
     pub fn unlocked(&self, id: &str) -> Unlocked {
         let account = self.accounts.get(id);
@@ -1912,7 +1918,8 @@ impl Ledger {
             | Action::CancelServer
             | Action::TookServer
             | Action::KeepRescue { .. }
-            | Action::DropRescue => {
+            | Action::DropRescue
+            | Action::TrustServer(_) => {
                 return Err(Refusal::BadRequest);
             }
             Action::Erase => vec![],

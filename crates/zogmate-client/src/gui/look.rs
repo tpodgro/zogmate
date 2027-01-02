@@ -380,6 +380,8 @@ const REACH: egui::Vec2 = egui::vec2(2.22, 1.75);
 const BELOW: f32 = 1.55;
 /// Rayon le plus grand de ma flamme dans l'atelier.
 const BIG: f32 = 100.0;
+/// Et le sien quand elle est à côté de ses boutons.
+const ASIDE: f32 = 36.0;
 /// Quand j'ai choisi ou essayé quelque chose pour la dernière fois.
 const CHOSEN: &str = "atelier-choix";
 /// Ma flamme en grand est-elle de dos ? Et le tatouage se choisit-il pour le dos ?
@@ -407,6 +409,20 @@ enum Part {
     Pack,
     /// « Au hasard » et « Tout enlever ».
     Whole,
+}
+
+/// Les boutons sous ma flamme.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Press {
+    Cancel,
+    Keep,
+    Random,
+    Strip,
+}
+
+/// Cette tenue sans ses habits. Une coupe est une silhouette, pas un habit.
+fn stripped(skin: &[u8]) -> Vec<u8> {
+    wearing(&[], slots::CUT, item_in(skin, slots::CUT))
 }
 
 /// Une tenue à l'essai : moi seul la vois, jusqu'à « Valider ».
@@ -1267,136 +1283,193 @@ impl App {
         ui.data_mut(|d| d.insert_temp(id, tall));
     }
 
-    /// Ma flamme en grand et entière, mon pseudo, puis les Sparks pour l'habiller.
-    pub(super) fn ui_flame_preview(&mut self, ui: &mut egui::Ui) {
+    /// Ma flamme entière, mon pseudo et de quoi la valider. `tall` : la hauteur
+    /// laissée à la flamme. Sans elle, la flamme est petite, à côté des boutons.
+    pub(super) fn ui_flame_preview(&mut self, ui: &mut egui::Ui, tall: Option<f32>) {
         let nick = self.settings.nickname.clone();
         let look = self.fitted_look();
-        let mut now = self.fitted();
+        let now = self.fitted();
         let fitting = self.profile.fitting.is_some();
         let ready = fitting && self.to_unlock().is_none();
-        let (mut empty, mut whole, mut keep, mut cancel) = (false, false, false, false);
+        // Toujours une ligne : les boutons ne bougent pas quand on essaie.
+        let state = match (fitting, ready) {
+            (false, _) => tr("Ta tenue du moment"),
+            (_, true) => tr("À l'essai : valide pour la porter"),
+            _ => tr("À débloquer avant de valider"),
+        };
+        let mut empty = false;
+        let mut pressed = None;
+        let pad = if tall.is_some() { 14 } else { 10 };
         let frame = egui::Frame::new()
             .fill(pal().panel)
             .corner_radius(20)
-            .inner_margin(egui::Margin::same(14));
+            .inner_margin(egui::Margin::same(pad));
         frame.show(ui, |ui| {
             let width = ui.available_width();
             ui.set_width(width);
+            let high = REACH.y + BELOW;
+            let Some(tall) = tall else {
+                let size = egui::vec2(2.0 * REACH.x, high) * ASIDE;
+                let beside = width - size.x - ui.spacing().item_spacing.x;
+                let wide = beside >= 250.0;
+                ui.horizontal_top(|ui| {
+                    empty = self.ui_flame_turning(ui, size, ASIDE, &nick, &look, &now.outfit);
+                    ui.vertical(|ui| {
+                        ui.set_width(beside);
+                        if wide {
+                            form::note(ui, state);
+                            self.ui_fitting_row(ui, [Press::Cancel, Press::Keep], &mut pressed);
+                            self.ui_fitting_row(ui, [Press::Random, Press::Strip], &mut pressed);
+                        } else {
+                            ui.add_space(12.0);
+                            self.ui_fitting_button(ui, Press::Keep, &mut pressed);
+                            self.ui_fitting_button(ui, Press::Cancel, &mut pressed);
+                        }
+                    });
+                });
+                if !wide {
+                    self.ui_fitting_row(ui, [Press::Random, Press::Strip], &mut pressed);
+                }
+                return;
+            };
             // Un outil peut passer sur les marges, pas sortir du cadre.
-            let radius = ((width + 28.0) / (2.0 * REACH.x)).min(BIG);
-            let size = egui::vec2(width, (REACH.y + BELOW) * radius);
-            let (rect, r) = ui.allocate_exact_size(size, egui::Sense::CLICK);
-            empty = r.clicked();
-            let face = Face {
-                look: Some(&look),
-                key: &self.my_identity,
-                shape: now.outfit.0,
-                skin: &now.outfit.1,
-            };
-            // Elle vit toujours ; elle parle un moment après un choix, ou survolée.
-            let time = ui.input(|i| i.time);
-            let chosen: Option<f64> = ui.data(|d| d.get_temp(egui::Id::new(CHOSEN)));
-            let fresh = chosen.is_some_and(|at| time - at < 3.0);
-            let (mood, level) = if fresh || r.hovered() {
-                (Mood::Talking, 0.6)
-            } else {
-                (Mood::Calm, 0.0)
-            };
-            let at = rect.center_top() + egui::vec2(0.0, REACH.y * radius);
-            // Pour choisir le tatouage du dos, elle se retourne.
-            let back = ui
-                .data(|d| d.get_temp(egui::Id::new(TURNED)))
-                .unwrap_or(false);
-            // Autour d'elle, un clic repose ce qu'on essaie.
-            let body = egui::Rect::from_min_max(
-                at - egui::vec2(1.25, 1.6) * radius,
-                at + egui::vec2(1.25, 1.15) * radius,
-            );
-            let id = egui::Id::new(TURNED).with("tour");
-            let hand = ui.interact(body, id, egui::Sense::click_and_drag());
-            // Où elle en était, et l'image d'alors : elle revient de face quand on
-            // rouvre la page.
-            let pass = ui.ctx().cumulative_pass_nr();
-            let (mut turn, asked, last): (Turn, bool, u64) =
-                ui.data(|d| d.get_temp(id)).unwrap_or_default();
-            let kept = pass.saturating_sub(last) < 3;
-            if !kept {
-                turn = Turn::default();
-            }
-            if back != (asked && kept) {
-                turn.show(back);
-            }
-            turn.held(&hand, radius);
-            let turning = turn.step(pace::dt(ui.ctx(), 0.05), motion::calm());
-            ui.data_mut(|d| d.insert_temp(id, (turn, back, pass)));
-            let (mood, level) = if hand.hovered() {
-                (Mood::Talking, 0.6)
-            } else {
-                (mood, level)
-            };
-            let moment = Now {
-                t: pace::clock(ui.ctx()),
-                level,
-                pose: Pose::of(mood),
-                ..Default::default()
-            };
-            let solid = (self.settings.solid_flames).then_some(&self.lobby);
-            let gaze = Gaze::default();
-            turn.paint(ui, solid, (at, radius), (&nick, face), mood, moment, gaze);
-            let every = if turning { pace::LIVELY } else { pace::REST };
-            pace::animate(ui.ctx(), every);
-            let tip = tr("Clique ou glisse pour la faire tourner");
-            hand.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
-            if !hand.dragged() {
-                hand.on_hover_text(tip);
-            }
+            let radius = ((width + 28.0) / (2.0 * REACH.x)).min(BIG).min(tall / high);
+            let size = egui::vec2(width, high * radius);
+            empty = self.ui_flame_turning(ui, size, radius, &nick, &look, &now.outfit);
             ui.vertical_centered(|ui| emoji::title(ui, &nick, 19.0));
-            // Toujours une ligne : les boutons ne bougent pas quand on essaie.
-            let state = match (fitting, ready) {
-                (false, _) => tr("Ta tenue du moment"),
-                (_, true) => tr("À l'essai : valide pour la porter"),
-                _ => tr("À débloquer avant de valider"),
-            };
             ui.vertical_centered(|ui| form::note(ui, state));
             ui.add_space(2.0);
-            ui.columns(2, |halves| {
-                let back = form::Btn::plain(tr("Annuler")).small().wide();
-                cancel = back.enabled(fitting).show(&mut halves[0]);
-                let valid = form::Btn::main(tr("Valider")).small().wide();
-                keep = valid.enabled(ready).show(&mut halves[1]);
-            });
-            ui.columns(2, |halves| {
-                let random = form::Btn::plain(tr("Au hasard")).small().wide();
-                if random.show(&mut halves[0]) {
-                    now.outfit = surprise(|slot, item| self.owns(slot, item));
-                    whole = true;
-                }
-                // Une coupe est une silhouette, pas un habit.
-                let cut = item_in(&now.outfit.1, slots::CUT);
-                let stripped = wearing(&[], slots::CUT, cut);
-                let bare = now.outfit.1 == stripped;
-                let strip = form::Btn::quiet(tr("Tout enlever")).small().wide();
-                if strip.enabled(!bare).show(&mut halves[1]) {
-                    now.outfit.1 = stripped;
-                    whole = true;
-                }
-            });
+            self.ui_fitting_row(ui, [Press::Cancel, Press::Keep], &mut pressed);
+            self.ui_fitting_row(ui, [Press::Random, Press::Strip], &mut pressed);
         });
-        if whole {
-            self.profile.pointed = None;
-            self.try_on(ui, Part::Whole, now);
-        } else if keep {
-            self.wear_fitting();
-        } else if cancel {
-            self.profile.fitting = None;
-            self.profile.pointed = None;
-            self.sparks.message = None;
-        } else if empty {
-            self.put_down();
+        match pressed {
+            Some(Press::Keep) => self.wear_fitting(),
+            Some(Press::Cancel) => {
+                self.profile.fitting = None;
+                self.profile.pointed = None;
+                self.sparks.message = None;
+            }
+            Some(whole) => {
+                let mut to = now;
+                if whole == Press::Random {
+                    to.outfit = surprise(|slot, item| self.owns(slot, item));
+                } else {
+                    to.outfit.1 = stripped(&to.outfit.1);
+                }
+                self.profile.pointed = None;
+                self.try_on(ui, Part::Whole, to);
+            }
+            None if empty => self.put_down(),
+            None => {}
         }
-        self.ui_buy(ui);
-        self.ui_wish(ui);
-        self.ui_give(ui);
+    }
+
+    /// Deux boutons de l'essai, côte à côte.
+    fn ui_fitting_row(&self, ui: &mut egui::Ui, both: [Press; 2], pressed: &mut Option<Press>) {
+        ui.columns(2, |halves| {
+            for (half, press) in halves.iter_mut().zip(both) {
+                self.ui_fitting_button(half, press, pressed);
+            }
+        });
+    }
+
+    fn ui_fitting_button(&self, ui: &mut egui::Ui, press: Press, pressed: &mut Option<Press>) {
+        let fitting = self.profile.fitting.is_some();
+        let (button, on) = match press {
+            Press::Cancel => (form::Btn::plain(tr("Annuler")), fitting),
+            Press::Keep => (
+                form::Btn::main(tr("Valider")),
+                fitting && self.to_unlock().is_none(),
+            ),
+            Press::Random => (form::Btn::plain(tr("Au hasard")), true),
+            Press::Strip => {
+                let skin = self.fitted().outfit.1;
+                (
+                    form::Btn::quiet(tr("Tout enlever")),
+                    skin != stripped(&skin),
+                )
+            }
+        };
+        if button.small().wide().enabled(on).show(ui) {
+            *pressed = Some(press);
+        }
+    }
+
+    /// Ma flamme, qu'un clic ou un glissé fait tourner. Vrai si on a cliqué à côté.
+    fn ui_flame_turning(
+        &self,
+        ui: &mut egui::Ui,
+        size: egui::Vec2,
+        radius: f32,
+        nick: &str,
+        look: &Look,
+        outfit: &Outfit,
+    ) -> bool {
+        let (rect, r) = ui.allocate_exact_size(size, egui::Sense::CLICK);
+        let face = Face {
+            look: Some(look),
+            key: &self.my_identity,
+            shape: outfit.0,
+            skin: &outfit.1,
+        };
+        // Elle vit toujours ; elle parle un moment après un choix, ou survolée.
+        let time = ui.input(|i| i.time);
+        let chosen: Option<f64> = ui.data(|d| d.get_temp(egui::Id::new(CHOSEN)));
+        let fresh = chosen.is_some_and(|at| time - at < 3.0);
+        let (mood, level) = if fresh || r.hovered() {
+            (Mood::Talking, 0.6)
+        } else {
+            (Mood::Calm, 0.0)
+        };
+        let at = rect.center_top() + egui::vec2(0.0, REACH.y * radius);
+        // Pour choisir le tatouage du dos, elle se retourne.
+        let back = ui
+            .data(|d| d.get_temp(egui::Id::new(TURNED)))
+            .unwrap_or(false);
+        // Autour d'elle, un clic repose ce qu'on essaie.
+        let body = egui::Rect::from_min_max(
+            at - egui::vec2(1.25, 1.6) * radius,
+            at + egui::vec2(1.25, 1.15) * radius,
+        );
+        let id = egui::Id::new(TURNED).with("tour");
+        let hand = ui.interact(body, id, egui::Sense::click_and_drag());
+        // Où elle en était, et l'image d'alors : elle revient de face quand on
+        // rouvre la page.
+        let pass = ui.ctx().cumulative_pass_nr();
+        let (mut turn, asked, last): (Turn, bool, u64) =
+            ui.data(|d| d.get_temp(id)).unwrap_or_default();
+        let kept = pass.saturating_sub(last) < 3;
+        if !kept {
+            turn = Turn::default();
+        }
+        if back != (asked && kept) {
+            turn.show(back);
+        }
+        turn.held(&hand, radius);
+        let turning = turn.step(pace::dt(ui.ctx(), 0.05), motion::calm());
+        ui.data_mut(|d| d.insert_temp(id, (turn, back, pass)));
+        let (mood, level) = if hand.hovered() {
+            (Mood::Talking, 0.6)
+        } else {
+            (mood, level)
+        };
+        let moment = Now {
+            t: pace::clock(ui.ctx()),
+            level,
+            pose: Pose::of(mood),
+            ..Default::default()
+        };
+        let solid = (self.settings.solid_flames).then_some(&self.lobby);
+        let gaze = Gaze::default();
+        turn.paint(ui, solid, (at, radius), (nick, face), mood, moment, gaze);
+        let every = if turning { pace::LIVELY } else { pace::REST };
+        pace::animate(ui.ctx(), every);
+        let tip = tr("Clique ou glisse pour la faire tourner");
+        hand.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+        if !hand.dragged() {
+            hand.on_hover_text(tip);
+        }
+        r.clicked()
     }
 
     /// Mon apparence a changé : elle part une fois le choix posé.
@@ -1538,6 +1611,7 @@ impl App {
     pub(super) fn open_wardrobe(&mut self, slot: usize) {
         self.settings_open = true;
         self.settings_tab = super::prefs::PROFILE;
+        self.profile.infos = false;
         if let Some(page) = page_of(slot) {
             let id = egui::Id::new(WARDROBE_PAGE);
             self.ctx.data_mut(|d| d.insert_temp(id, page));

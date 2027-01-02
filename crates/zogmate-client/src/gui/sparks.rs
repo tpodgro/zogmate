@@ -963,6 +963,12 @@ impl App {
         self.sparks.busy
     }
 
+    /// Mon compte a-t-il le palier Admin ?
+    pub(super) fn sparks_admin(&self) -> bool {
+        let state = self.sparks.state.as_ref();
+        state.is_some_and(|s| s.tier == Some(Tier::Admin))
+    }
+
     /// Demande quelque chose au registre.
     pub(super) fn ask_sparks(&mut self, action: Action) {
         let ctx = &self.ctx;

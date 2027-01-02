@@ -160,6 +160,8 @@ pub enum Admin {
         name: String,
         on: bool,
     },
+    /// Ouvre tout de suite un alias réservé, par son nom.
+    OpenAlias(String),
 }
 
 /// Envoie un ordre au registre qui tourne sur cette machine. Rend le statut et
@@ -310,7 +312,7 @@ impl Service {
 
     /// Traite une demande signée, venue de `from`, à l'heure `now`.
     pub fn ask(&self, data: &[u8], from: IpAddr, now: u64) -> Reply {
-        let checked = match self.vet(data, from, now) {
+        let mut checked = match self.vet(data, from, now) {
             Ok(checked) => checked,
             Err(reply) => return reply,
         };
@@ -320,6 +322,7 @@ impl Service {
             ledger,
             limits,
             offers,
+            aliases,
             rescues,
             ..
         } = &mut *inner;
@@ -334,6 +337,16 @@ impl Service {
         };
         if let Some(done) = rescued {
             return done.map_or_else(unrescued, |()| (200, json!({})));
+        }
+        if let Action::TrustServer(server) = &checked.action {
+            if !ledger.is_admin(&id) {
+                return refuse(403, "not_admin");
+            }
+            if !aliases.trust(server, now) {
+                return refused(Refusal::BadRequest);
+            }
+            // La réponse est l'état du compte, comme pour les autres demandes.
+            checked.action = Action::Open;
         }
         let offered = match &checked.action {
             Action::Offer => Some(Ok(())),
@@ -572,6 +585,10 @@ impl Service {
             Admin::Judge { n, status } => ledger.judge(n, status, now).map(|f| json!(f)),
             Admin::Aliases => Ok(json!(aliases.list(now))),
             Admin::BlockAlias { name, on } => match aliases.block(&name, on) {
+                true => Ok(json!({})),
+                false => Err(Refusal::BadRequest),
+            },
+            Admin::OpenAlias(name) => match aliases.open_now(&name, now) {
                 true => Ok(json!({})),
                 false => Err(Refusal::BadRequest),
             },

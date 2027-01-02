@@ -10,11 +10,13 @@ use super::theme;
 use eframe::egui::{self, Id};
 use zogmate_proto::games::plain;
 
-/// Volets, et côté OBS de l'overlay : ce qu'il faut ouvrir pour voir une ligne.
+/// Volets, côté OBS de l'overlay et onglet du profil : ce qu'il faut ouvrir pour voir une ligne.
 pub const ADVANCED: &str = "voix-plus";
 pub const ALERTS: &str = "alertes";
 pub const VOICES: &str = "voix";
 pub const OBS: &str = "obs";
+/// Le second onglet du profil.
+pub const INFOS: &str = "infos";
 
 /// Un réglage, là où il est écrit. Les textes sont en français, comme partout.
 #[derive(Clone, Copy)]
@@ -49,9 +51,9 @@ const fn inside(
 #[rustfmt::skip]
 pub const SPOTS: &[Spot] = &[
     at(PROFILE, "Ma flamme", "couleur pseudo avatar apparence tenue objet objets chapeau lunettes barbe yeux tatouage maquillage tenues favoris possédés color outfit outfits item items hat glasses beard tattoo makeup favorites owned"),
-    at(PROFILE, "À propos de moi", "texte présentation bio description"),
-    at(PROFILE, "Badges", "ancienneté récompenses succès membre depuis date création compte seniority badges achievements member since"),
-    at(PROFILE, "Ma chaîne Twitch", "stream direct live"),
+    inside(PROFILE, INFOS, "À propos de moi", "texte présentation bio description"),
+    inside(PROFILE, INFOS, "Badges", "ancienneté récompenses succès membre depuis date création compte seniority badges achievements member since"),
+    inside(PROFILE, INFOS, "Ma chaîne Twitch", "stream direct live"),
     at(DEVELOPER, "Mode Développeur", "bot bots api application identifiant développer developer"),
     at(SPARKS, "Historique de tes Sparks", "transactions mouvements reçus envoyés dépensés achats history received sent spent"),
     at(SPARKS, "Rembourser un achat", "annuler remboursement rétractation rendre retour cancel refund return"),
@@ -106,7 +108,6 @@ pub const SPOTS: &[Spot] = &[
     inside(OVERLAY, OBS, "Exemple pour le placer", "obs test"),
     inside(OVERLAY, OBS, "Point d'ancrage", "obs coin position corner"),
     at(CHAT, "Afficher automatiquement les images", "photos télécharger download pictures"),
-    at(CHAT, "Clé GIPHY", "gif api"),
     at(CONTACTS, "Accepter les pokes", "désactiver bloquer refuser block disable"),
     at(CONTACTS, "Pokes par minute, au plus", "limite flood spam limit"),
     at(CONTACTS, "Un poke fait trembler la fenêtre", "secouer wizz shake"),

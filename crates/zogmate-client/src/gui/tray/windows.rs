@@ -8,7 +8,7 @@ use crate::motion;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::cell::RefCell;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use windows::Win32::System::Com::{
@@ -47,6 +47,8 @@ const QUIT: usize = 3;
 
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 static HOST: AtomicIsize = AtomicIsize::new(0);
+/// L'application est quittée : ce fil ne vit plus que le temps de finir.
+static GONE: AtomicBool = AtomicBool::new(false);
 /// La fenêtre de Zogmate, vue du fil de l'icône.
 static MAIN: AtomicIsize = AtomicIsize::new(0);
 /// « L'explorateur a redémarré » : il faut remettre l'icône.
@@ -248,6 +250,7 @@ pub fn tell() {
 /// Sans ça, l'icône d'une application fermée traîne jusqu'au passage de la
 /// souris.
 pub fn remove() {
+    GONE.store(true, Ordering::Relaxed);
     let data = data(HOST.load(Ordering::Relaxed) as HWND);
     // SAFETY : la structure est complète.
     unsafe { Shell_NotifyIconW(NIM_DELETE, &data) };
@@ -279,6 +282,10 @@ unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
         // resterait occupé et la mise à jour échouerait. L'arrêt du PC, sans
         // cette marque, garde le traitement par défaut.
         WM_ENDSESSION if w != 0 && l as u32 & ENDSESSION_CLOSEAPP != 0 => {
+            // L'application est déjà quittée : rien à ranger, on libère le fichier.
+            if GONE.load(Ordering::Relaxed) {
+                std::process::exit(0);
+            }
             shared.ask(Ask::Leave);
             // Windows peut arrêter l'application dès la réponse : on la donne
             // le plus tard possible. Le programme se termine pendant l'attente.

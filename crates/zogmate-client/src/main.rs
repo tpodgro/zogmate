@@ -82,6 +82,8 @@ mod games;
 mod gifs;
 #[path = "gui/giving.rs"]
 mod giving;
+#[path = "gui/glance.rs"]
+mod glance;
 #[path = "gui/hands.rs"]
 mod hands;
 #[path = "gui/hide.rs"]
@@ -309,6 +311,8 @@ fn main() -> eframe::Result {
     twitch::forget_player();
     if update::kind() == update::Kind::Store {
         update::store::reopen_after_update();
+        #[cfg(windows)]
+        zogmate_client::pins::mend_soon();
     }
 
     let mut viewport = egui::ViewportBuilder::default()
@@ -331,6 +335,7 @@ fn main() -> eframe::Result {
         tracing::error!("l'affichage s'est arrêté : {e}");
         report::mark_crash();
     }
+    update_ui::install_on_exit();
     end
 }
 
@@ -394,6 +399,8 @@ struct ServerView {
     /// Adresse saisie pour se connecter (favoris, liens d'invitation).
     address: String,
     web_port: u16,
+    /// Il est sur la machine de la passerelle web du projet.
+    beside_gateway: bool,
     /// Demandes d'ami reçues, en attente de réponse.
     friend_requests: Vec<ClientId>,
     sent_requests: HashSet<ClientId>,
@@ -832,6 +839,8 @@ enum Page {
     Server,
     Host,
     Notes,
+    /// Les canaux d'un autre serveur, sans quitter le mien.
+    Glance,
 }
 
 struct Toast {
@@ -928,6 +937,8 @@ struct App {
     /// La fenêtre est au premier plan.
     focused: bool,
     ctx: egui::Context,
+    /// Carte graphique qui dessine la fenêtre, pour le rapport.
+    card: String,
     page: Page,
     /// Serveurs hébergés dans l'application.
     hostings: Vec<host::Hosting>,
@@ -960,6 +971,10 @@ struct App {
     calls: calls::Calls,
     /// Le serveur que je retrouverai en raccrochant.
     aside: Option<Box<aside::Aside>>,
+    /// Le serveur que je regarde sans y être.
+    looking: Option<glance::Looking>,
+    /// Adresse d'un serveur que je rejoins, et le canal où j'irai.
+    arrive: Option<(String, ChannelId)>,
     /// Dit à la session en cours qu'elle est de côté.
     beside: Arc<AtomicBool>,
     /// Vidéo en cours de lecture dans le tchat.
@@ -1126,6 +1141,7 @@ impl App {
             confirm_leave: false,
             focused: true,
             ctx: ctx.clone(),
+            card: report::card(cc),
             page: Page::Home,
             hostings,
             host_sel: 0,
@@ -1147,6 +1163,8 @@ impl App {
             extras: extras::Extras::default(),
             calls: calls::Calls::default(),
             aside: None,
+            looking: None,
+            arrive: None,
             beside: Default::default(),
             video: None,
             lobby: lobby::Lobby::default(),
@@ -1357,6 +1375,7 @@ impl App {
         self.stage.missed.clear();
         self.keys.attach(None);
         self.resume = None;
+        self.arrive = None;
         self.session = None;
         self.channel_passwords.clear();
         self.knock = None;
@@ -1413,6 +1432,11 @@ impl App {
             Event::Shorter(name) => {
                 if let Some(v) = &mut self.view {
                     v.shorter = Some(name);
+                }
+            }
+            Event::BesideGateway => {
+                if let Some(v) = &mut self.view {
+                    v.beside_gateway = true;
                 }
             }
             Event::Server(msg) => self.handle_server(msg),
@@ -1693,6 +1717,7 @@ impl App {
                 channel_bans: HashMap::new(),
                 address: address.clone(),
                 web_port,
+                beside_gateway: false,
                 friend_requests: Vec::new(),
                 sent_requests: HashSet::new(),
                 roles,
@@ -1843,6 +1868,7 @@ impl App {
                     self.send_look();
                     self.send_proof();
                     self.send_twitch();
+                    self.arrived();
                 }
                 return;
             }
@@ -1907,6 +1933,7 @@ impl App {
             | ServerMsg::Presence { .. }
             | ServerMsg::ChannelAbout { .. }
             | ServerMsg::Described { .. }
+            | ServerMsg::Glance(_)
             | ServerMsg::Retired1
             | ServerMsg::WhisperTo { .. }
             | ServerMsg::WhisperAway { .. } => {}
@@ -3100,6 +3127,7 @@ impl eframe::App for App {
         if self.page == Page::Server && self.view.is_none() {
             self.page = Page::Home;
         }
+        self.glance_tick();
         self.narrow = ctx.screen_rect().width() < THREE_COLUMNS;
         let desk = self.settings_open || self.desk.is_some() || self.room.is_some();
         if self.welcome.is_some() && !desk {
@@ -3128,6 +3156,7 @@ impl eframe::App for App {
                     self.ui_friends(ctx);
                     self.ui_notes(ctx);
                 }
+                Page::Glance => self.ui_glance(ctx),
             }
             // Les partages regardés restent là, quelle que soit la page.
             self.ui_stage(ctx);
@@ -3182,6 +3211,7 @@ impl App {
         let p = pal();
         let current = self.view.as_ref().map(|v| v.address.clone());
         let aside = self.aside.as_ref().map(|a| a.address().to_string());
+        let looking = self.looking.as_ref().map(|l| l.address.clone());
         let page = self.page;
         let requests = self
             .view
@@ -3263,6 +3293,7 @@ impl App {
                                 icons: &self.icons,
                                 current: current.as_deref(),
                                 aside: aside.as_deref(),
+                                looking: looking.as_deref(),
                                 page,
                                 online: &online,
                             };
@@ -3419,6 +3450,10 @@ impl App {
                 }
             } else if current.as_deref() == Some(b.address.as_str()) {
                 self.page = Page::Server;
+            } else if self.stays() && aside.as_deref() != Some(b.address.as_str()) {
+                // Ma voix reste où elle est tant que je n'entre pas là-bas.
+                let name = RailView::label(&b).to_string();
+                self.look_at(ctx, b.address, b.password.unwrap_or_default(), name);
             } else {
                 self.disconnect();
                 self.page = Page::Home;
@@ -3829,7 +3864,7 @@ impl App {
         let can_create = v_admin || v.may(rights::CREATE);
         let address = v.address.clone();
         let name = v.name.clone();
-        let web_port = v.web_port;
+        let (web_port, beside_gateway) = (v.web_port, v.beside_gateway);
         let fav = self.settings.is_favorite(&address);
         let call = self.in_call();
         let mine = self.hosted_running(&address).is_some();
@@ -3889,7 +3924,7 @@ impl App {
                 .clicked()
         {
             ui.ctx()
-                .copy_text(format!("https://{}:{web_port}", host_only(&address)));
+                .copy_text(browser_link(&host_only(&address), web_port, beside_gateway));
             self.toast(tr("Lien navigateur copié."), false);
             ui.close();
         }
@@ -5408,7 +5443,7 @@ impl App {
                         .hint_text(tr("Le serveur des copains"));
                     form::field(ui, tr("Nom affiché"), "", edit);
                     let edit = egui::TextEdit::singleline(address)
-                        .char_limit(80)
+                        .char_limit(400)
                         .hint_text(tr("Les-Copains#K7QF2M9XTB, ou une adresse"));
                     form::field(ui, tr("Invitation ou adresse"), "", edit);
                     let edit = egui::TextEdit::singleline(password)
@@ -5417,11 +5452,7 @@ impl App {
                     form::field(ui, tr("Mot de passe"), "", edit);
                     let valid = !address.trim().is_empty();
                     if buttons(ui, tr("Enregistrer"), valid, &mut keep) || (enter && valid) {
-                        let addr = address
-                            .trim()
-                            .trim_start_matches("zogmate://")
-                            .trim_end_matches('/')
-                            .to_string();
+                        let addr = plain::find_address(address);
                         if let Some(old) = original.as_ref().filter(|o| **o != addr) {
                             self.settings.servers.retain(|b| b.address != *old);
                         }
@@ -6141,6 +6172,15 @@ fn initials(name: &str) -> String {
     }
 }
 
+/// Lien pour entrer depuis un navigateur. Par la passerelle du projet, sans
+/// avertissement de certificat, pour un serveur installé sur sa machine ; les autres
+/// gardent leurs visiteurs.
+fn browser_link(host: &str, port: u16, beside_gateway: bool) -> String {
+    zogmate_server::detour::link(&format!("{host}:{port}"), port)
+        .filter(|_| beside_gateway)
+        .unwrap_or_else(|| format!("https://{host}:{port}"))
+}
+
 /// Adresse sans le port (pour construire le lien navigateur).
 fn host_only(address: &str) -> String {
     if let Some(rest) = address.strip_prefix('[') {
@@ -6314,6 +6354,8 @@ struct RailView<'a> {
     current: Option<&'a str>,
     /// Le serveur mis de côté pendant un appel.
     aside: Option<&'a str>,
+    /// Le serveur que je regarde sans y être.
+    looking: Option<&'a str>,
     page: Page,
     /// Adresses locales des serveurs hébergés en ligne.
     online: &'a [String],
@@ -6382,7 +6424,11 @@ impl RailView<'_> {
         let p = pal();
         let b = &self.servers[i];
         let connected = self.current == Some(b.address.as_str());
-        let active = connected && self.page == Page::Server;
+        let active = match self.page {
+            Page::Server => connected,
+            Page::Glance => self.looking == Some(b.address.as_str()),
+            _ => false,
+        };
         let label = Self::label(b);
         let (rect, r) =
             ui.allocate_exact_size(egui::vec2(66.0, 46.0), egui::Sense::click_and_drag());
@@ -7058,6 +7104,18 @@ fn avatar_color(name: &str) -> Color32 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_browser_link_goes_through_the_gateway_of_its_own_machine() {
+        assert_eq!(
+            browser_link("zm.zogma.club", 9988, true),
+            "https://app.zogmate.com/?s=zm.zogma.club%3A9988"
+        );
+        assert_eq!(
+            browser_link("vocal.exemple.fr", 9988, false),
+            "https://vocal.exemple.fr:9988"
+        );
+    }
+
     /// Plusieurs images à la suite gardent toutes la même taille, même quand le
     /// chat est déjà rempli.
     #[test]
@@ -7151,6 +7209,7 @@ mod tests {
                         icons: &HashMap::new(),
                         current: Some("exemple.fr"),
                         aside: None,
+                        looking: None,
                         page: Page::Server,
                         online: &[],
                     };
@@ -7215,6 +7274,7 @@ mod tests {
                             icons: &HashMap::new(),
                             current: Some("exemple.fr"),
                             aside: None,
+                            looking: None,
                             page: Page::Server,
                             online: &[],
                         };

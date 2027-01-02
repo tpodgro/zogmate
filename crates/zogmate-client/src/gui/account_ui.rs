@@ -613,6 +613,7 @@ impl App {
             }
             let _ = again.spawn();
         }
+        self.updates.nothing_at_exit();
         self.close_now(ctx);
     }
 
