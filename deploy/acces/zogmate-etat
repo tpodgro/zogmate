@@ -1,0 +1,67 @@
+#!/usr/bin/python3 -I
+"""État et journaux de Zogmate, en lecture seule.
+
+  sudo zogmate-etat                         services, versions, comptes, parties en cours
+  sudo zogmate-etat journal SERVICE [N]     les N dernières lignes (100 par défaut)
+
+Les clés et les adresses n'apparaissent jamais : ce que lit un compte limité peut
+finir dans une conversation.
+"""
+import re
+import sys
+
+sys.path.insert(0, "/usr/local/lib/zogmate-maj")
+sys.dont_write_bytecode = True
+import maj
+
+SERVICES = ("zogmate", "zogmate-web", "zogmate-registre", "zogmate-admin", "zogmate-faceit", "zogmate-offrir-reprendre")
+SECRET = re.compile(r"\bcl[ée]s?\b|\bkey\b|token|jeton|secret|passw|mot de passe|authorization|bearer", re.I)
+ADRESSE = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.])|(?<![\w:])(?:[0-9a-f]{0,4}:){2,7}[0-9a-f]{0,4}(?:%\w+)?(?![\w:])", re.I)
+LONG = re.compile(r"[A-Za-z0-9+/_=-]{24,}")
+HEURE = re.compile(r"\d{1,2}:\d\d:\d\d")
+
+
+def masquer(ligne):
+    ligne = re.sub(r"\x1b\[[0-9;]*m", "", ligne)
+    ligne = "".join(c if c.isprintable() else " " for c in ligne)
+    if SECRET.search(ligne):
+        return "(ligne masquée : elle parle d'une clé ou d'un secret)"
+    ligne = ADRESSE.sub(lambda m: m[0] if HEURE.fullmatch(m[0]) else "(adresse)", ligne)
+    return LONG.sub("(masqué)", ligne)
+
+
+def journal(service, nombre):
+    lu = maj.run("journalctl", "-u", service, "-n", str(nombre), "-q", "--no-pager", "-o", "short-iso")
+    for ligne in lu.stdout.splitlines():
+        # La date et le nom du service d'abord : ils ne cachent rien.
+        morceaux = ligne.split(": ", 1)
+        print(morceaux[0].split(" ", 1)[0], masquer(morceaux[-1]))
+
+
+def resume():
+    print("dernière version installée :", maj.version_installee() or "inconnue")
+    for service in SERVICES[:5]:
+        vu = maj.run("systemctl", "show", service, "-p", "ActiveState", "-p", "NRestarts", "-p", "ActiveEnterTimestamp", "-p", "MemoryCurrent")
+        print(f"{service} :", ", ".join(vu.stdout.split("\n")[:-1]))
+    for titre, mesure in (
+        ("tables avec des Sparks en jeu", maj.mises_en_cours),
+        ("registre", maj.comptes),
+        ("humains au vocal", maj.personnes),
+        ("version du vocal", lambda: maj.api_vocal()["version"]),
+    ):
+        try:
+            print(titre, ":", mesure())
+        except Exception as e:
+            print(titre, ": illisible", f"({type(e).__name__})")
+    libre = maj.shutil.disk_usage("/")
+    print(f"disque : {libre.free >> 30} Go libres sur {libre.total >> 30}")
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if not args:
+        resume()
+    elif args[0] == "journal" and len(args) in (2, 3) and args[1] in SERVICES and re.fullmatch(r"[1-9]\d{0,3}", (args[2:] or ["100"])[0], re.ASCII):
+        journal(args[1], int((args[2:] or ["100"])[0]))
+    else:
+        sys.exit(__doc__.strip() + "\n\nServices : " + ", ".join(SERVICES))

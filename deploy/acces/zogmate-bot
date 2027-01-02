@@ -1,0 +1,83 @@
+#!/usr/bin/python3 -I
+"""Met à jour le bot FACEIT, dans /opt/zogmate-bots/faceit.
+
+  tar czf - -C dossier/faceit index.mjs news.mjs | ssh vps sudo zogmate-bot
+
+L'archive arrive par l'entrée standard : root n'ouvre donc aucun fichier choisi par le
+compte qui lance la commande. Elle ne contient que des .mjs et README.md, à sa racine.
+Le jeton (bot.env), la liste du club, les dépendances et le service ne changent pas.
+Si le bot ne tient pas 15 secondes, l'ancienne version revient.
+"""
+import fcntl
+import io
+import os
+import re
+import shutil
+import sys
+import tarfile
+import time
+
+sys.path.insert(0, "/usr/local/lib/zogmate-maj")
+sys.dont_write_bytecode = True
+import maj
+
+BOT = "/opt/zogmate-bots/faceit"
+SERVICE = "zogmate-faceit"
+NOM = re.compile(r"[a-z0-9][a-z0-9.-]{0,60}\.mjs|README\.md", re.ASCII)
+
+
+def lire():
+    contenu = sys.stdin.buffer.read((2 << 20) + 1)
+    if len(contenu) > 2 << 20:
+        sys.exit("Archive de plus de 2 Mo.")
+    fichiers = {}
+    total = 0
+    try:
+        with tarfile.open(fileobj=io.BytesIO(contenu), mode="r:gz") as tar:
+            for membre in tar:
+                nom = membre.name.removeprefix("./")
+                if membre.isdir() and nom in ("", "."):
+                    continue
+                total += membre.size
+                if not membre.isreg() or not NOM.fullmatch(nom) or total > 8 << 20:
+                    sys.exit(f"Refusé dans l'archive : {membre.name!r}")
+                fichiers[nom] = tar.extractfile(membre).read()
+    except (tarfile.TarError, EOFError, OSError):
+        sys.exit("Archive .tar.gz illisible.")
+    if not fichiers:
+        sys.exit("Archive vide.")
+    return fichiers
+
+
+def tient():
+    maj.run("systemctl", "reset-failed", SERVICE)
+    maj.run("systemctl", "restart", SERVICE)
+    time.sleep(15)
+    vu = maj.run("systemctl", "show", SERVICE, "-p", "ActiveState", "-p", "NRestarts").stdout.split()
+    return "ActiveState=active" in vu and "NRestarts=0" in vu
+
+
+def main():
+    if len(sys.argv) > 1 or sys.stdin.isatty():
+        sys.exit(__doc__.strip())
+    if os.geteuid():
+        sys.exit("Lance cette commande avec sudo.")
+    os.umask(0o022)
+    fichiers = lire()
+    verrou = open("/var/lib/zogmate-maj/.verrou-bot", "w")
+    fcntl.flock(verrou, fcntl.LOCK_EX)
+    ancien = f"{BOT}.avant-{time.strftime('%Y%m%d-%H%M%S', time.gmtime())}"
+    shutil.copytree(BOT, ancien, symlinks=True)
+    for nom, contenu in fichiers.items():
+        with open(f"{BOT}/.nouveau", "wb") as f:
+            f.write(contenu)
+        os.replace(f"{BOT}/.nouveau", f"{BOT}/{nom}")
+    if tient():
+        print(f"Bot à jour : {', '.join(sorted(fichiers))}. Ancienne version : {ancien}")
+        return
+    shutil.rmtree(BOT)
+    shutil.copytree(ancien, BOT, symlinks=True)
+    sys.exit("Le bot ne tenait pas : ancienne version remise, " + ("en marche." if tient() else "TOUJOURS ARRÊTÉE."))
+
+
+main()
