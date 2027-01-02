@@ -80,6 +80,8 @@ class Hands(
     val answer: () -> Unit = {},
     /** Fait ceci une fois le téléphone déverrouillé. */
     val unlocked: (() -> Unit) -> Unit = { it() },
+    /** Fait ceci une fois que le téléphone a vérifié qui le tient : empreinte, visage ou code. */
+    val proven: (() -> Unit) -> Unit = { it() },
     val ways: Ways = Ways(),
     val way: (Way) -> Unit = {},
     val share: (String) -> Unit = {},

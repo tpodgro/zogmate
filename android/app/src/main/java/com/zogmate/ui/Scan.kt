@@ -79,6 +79,11 @@ private val DEVICE = Regex("^(?:https://zogmate\\.com/appareil/?#|zogmate://appa
 /** Le code d'un lien d'appareil, ou rien si ce n'en est pas un. */
 fun deviceCode(link: String): String? = DEVICE.find(link.trim())?.groupValues?.get(1)?.let(::codeIn)?.takeIf { it.length == CODE_LENGTH }
 
+private val PC = Regex("^https://zogmate\\.com/appareil/#PC-[0-9A-HJKMNP-TV-Z]{52}$")
+
+/** Le QR code d'un PC qui attend un compte. Le cœur revérifie la clé qu'il porte. */
+fun pcLink(text: String): String? = text.trim().takeIf(PC::matches)
+
 /** Lit un QR code, clair sur sombre ou l'inverse. */
 fun readQr(image: LuminanceSource): String? {
     val hints = mapOf(DecodeHintType.TRY_HARDER to true, DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE))
@@ -111,9 +116,9 @@ fun canScan(): Boolean {
     return remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
 }
 
-/** L'appareil photo en grand, jusqu'à lire le QR code d'un appareil. */
+/** L'appareil photo en grand, jusqu'à lire ce que `read` reconnaît. `typed` : on peut aussi taper un code. */
 @Composable
-fun Scanner(close: () -> Unit, found: (String) -> Unit) {
+fun Scanner(close: () -> Unit, read: (String) -> String? = ::deviceCode, aim: String = tr("Vise le QR code affiché sur ton autre appareil."), typed: Boolean = true, found: (String) -> Unit) {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(context.granted(Manifest.permission.CAMERA)) }
     var refused by remember { mutableStateOf(false) }
@@ -124,15 +129,19 @@ fun Scanner(close: () -> Unit, found: (String) -> Unit) {
     LaunchedEffect(Unit) { if (!allowed) asking.launch(Manifest.permission.CAMERA) }
     Dialog(close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            var wrong by remember { mutableStateOf(false) }
+            var wrong by remember { mutableStateOf("") }
             // Deux images de suite peuvent lire le même code : la première suffit.
             var done by remember { mutableStateOf(false) }
             var broken by remember { mutableStateOf(false) }
             if (allowed) Eye({ broken = true }) { text ->
-                val code = deviceCode(text)
+                val code = read(text)
                 when {
                     done -> {}
-                    code == null -> wrong = true
+                    code == null -> wrong = when {
+                        pcLink(text) != null -> tr("Ce QR code sert à connecter un PC : va dans Toi, Mes appareils, « Connecter un PC ».")
+                        deviceCode(text) != null -> tr("Ce QR code sert à reprendre un compte sur ce téléphone. Sur ton PC, choisis « J'ai déjà Zogmate ».")
+                        else -> tr("Ce QR code ne vient pas de Zogmate.")
+                    }
                     else -> {
                         done = true
                         found(code)
@@ -155,10 +164,10 @@ fun Scanner(close: () -> Unit, found: (String) -> Unit) {
                 ) {
                     Txt(
                         when {
-                            refused -> tr("Zogmate a besoin de l'appareil photo pour scanner. Tu peux aussi taper le code.")
-                            broken -> tr("L'appareil photo ne s'ouvre pas. Tape le code à la place.")
-                            wrong -> tr("Ce QR code ne vient pas de Zogmate.")
-                            else -> tr("Vise le QR code affiché sur ton autre appareil.")
+                            refused -> if (typed) tr("Zogmate a besoin de l'appareil photo pour scanner. Tu peux aussi taper le code.") else tr("Zogmate a besoin de l'appareil photo pour scanner.")
+                            broken -> if (typed) tr("L'appareil photo ne s'ouvre pas. Tape le code à la place.") else tr("L'appareil photo ne s'ouvre pas.")
+                            wrong.isNotEmpty() -> wrong
+                            else -> aim
                         },
                         color = Color.White, align = TextAlign.Center,
                     )

@@ -21,6 +21,7 @@ use zogmate_client::giphy;
 use zogmate_client::mic::{Calibration, TARGET_DB};
 use zogmate_client::net;
 use zogmate_client::saver::Saver;
+use zogmate_client::scan;
 use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session, whisper};
 use zogmate_client::sounds::{Notice, Sound};
@@ -494,6 +495,11 @@ impl Hub {
                 let bundle = self.bundle()?;
                 wait(account::offer(&code, &bundle))?;
                 return Ok(json!(code));
+            }
+            // L'accord a été donné sur ce téléphone, juste avant.
+            "give" => {
+                let (link, bundle) = (field(&args, "link")?, self.bundle()?);
+                wait(scan::give(&link, &bundle, scan::TAKEN_WITHIN))?;
             }
             "withdraw" => wait(account::withdraw(&field(&args, "code")?))?,
             "export" => {

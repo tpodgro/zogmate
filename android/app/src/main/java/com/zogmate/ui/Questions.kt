@@ -84,6 +84,22 @@ fun Questions(state: State) {
                 Button(tr("Ouvrir ce compte"), { close(); store.link(q.code) }, main = true)
             }
         }
+        // Le PC garde le compte pour de bon : on le dit avant, et le téléphone vérifie que c'est bien moi.
+        is Ask.Pc -> Sheet(close) {
+            val name = state.account.nickname + if (state.me.tag.isEmpty()) "" else "#" + state.me.tag
+            SheetTitle(
+                tr("Connecter ce PC à ton compte ?"),
+                tr("Il aura tout le compte « {} » : ton identité, tes amis, tes serveurs, tes rôles et tes Sparks. Tu ne pourras pas le lui reprendre.", name),
+            )
+            Txt(
+                tr("Accepte seulement pour un PC à toi, devant toi. Si quelqu'un t'a envoyé ou montré ce QR code, annule : il prendrait ton compte."),
+                Modifier.padding(horizontal = 6.dp), color = pal.red,
+            )
+            Actions {
+                Button(tr("Annuler"), close)
+                Button(tr("Connecter ce PC"), { close(); hands.proven { store.give(q.link) } }, main = true)
+            }
+        }
         is Ask.Release -> Sheet(close) {
             SheetTitle(tr("Zogmate {} est là", q.version), tr("Télécharge la nouvelle version, puis ouvre-la pour l'installer."))
             Actions {

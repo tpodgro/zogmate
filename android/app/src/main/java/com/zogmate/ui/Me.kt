@@ -494,6 +494,7 @@ private fun Devices(state: State) {
     val scope = rememberCoroutineScope()
     var code by remember { mutableStateOf<String?>(null) }
     var linking by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
     var filing by remember { mutableStateOf<Boolean?>(null) }
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(state.leading) {
@@ -507,6 +508,16 @@ private fun Devices(state: State) {
             store.patch { put("sync_devices", on) }
             if (on) store.sync()
         }
+    }
+    if (canScan()) Section(tr("Mon PC")) {
+        Item(
+            if (state.giving) tr("Connexion du PC…") else tr("Connecter un PC"), sub = if (state.giving) tr("Garde le QR code affiché sur le PC.") else tr("Scanne le QR code que Zogmate affiche sur ton PC"),
+            icon = Icon.Camera, enabled = !state.giving, onClick = { scanning = true },
+        )
+    }
+    if (scanning) Scanner({ scanning = false }, ::pcLink, tr("Sur ton PC, ouvre Zogmate et choisis « J'ai déjà Zogmate ». Puis vise le QR code."), typed = false) { link ->
+        scanning = false
+        store.ask(com.zogmate.app.Ask.Pc(link))
     }
     Section(tr("Ajouter un appareil")) {
         val c = code

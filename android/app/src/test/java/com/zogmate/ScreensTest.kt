@@ -258,6 +258,36 @@ class ScreensTest {
         assertEquals(code, engine.asked.toList().last { it.first == "claim" }.second.jsonObject["code"].text())
     }
 
+    /** Connecter un PC : rien ne part sans mon accord, et l'autre sorte de QR code n'est pas prise pour celle-ci. */
+    @Test
+    fun connectPc() {
+        val link = "https://zogmate.com/appareil/#PC-" + "D93Q5C27G1Q3MJDC251T".repeat(3).take(52)
+        assertEquals(link, com.zogmate.ui.pcLink(link))
+        assertEquals(null, com.zogmate.ui.deviceCode(link))
+        for (no in listOf("https://zogmate.com/appareil/#D93Q5-C27G1-Q3MJD-C251T", link.replace("zogmate.com", "zogmate.com.pirate.fr"), link.dropLast(1), link + "0", "zogmate://appareil/" + link.substringAfter('#'))) assertEquals(null, com.zogmate.ui.pcLink(no))
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.Shadows.shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_CAMERA_ANY, true)
+        show()
+        tap("Toi")
+        rule.onAllNodesWithText("Mes appareils").onLast().performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("Connecter un PC").assertExists()
+        picture("149-appareils")
+        fun given() = engine.asked.toList().filter { it.first == "give" }
+        rule.runOnIdle { store.ask(com.zogmate.app.Ask.Pc(link)) }
+        settle()
+        picture("150-connecter-pc")
+        tap("Annuler")
+        settle()
+        assertEquals(0, given().size)
+        rule.runOnIdle { store.ask(com.zogmate.app.Ask.Pc(link)) }
+        settle()
+        tap("Connecter ce PC")
+        settle()
+        assertEquals(link, given().single().second.jsonObject["link"].text())
+        assertEquals(false, store.now.giving)
+    }
+
     private fun table(kind: String, setup: String, stage: String, seats: Int, left: Long = 48_000, total: Long = 80_000, robots: Int = 0, scores: Boolean = false): String {
         val ids = listOf(FakeEngine.ME) + (1..11).map(::id)
         val names = PEOPLE.map { it.first } + listOf("Nora", "Hugo", "Sacha", "Lou", "Max", "Inès")

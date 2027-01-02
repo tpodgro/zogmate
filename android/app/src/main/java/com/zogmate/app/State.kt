@@ -155,6 +155,8 @@ sealed interface Ask {
     data class Join(val address: String, val name: String) : Ask
     /** Un lien demande d'ouvrir ici le compte d'un autre appareil. */
     data class Link(val code: String) : Ask
+    /** Un PC dont je viens de scanner le QR code demande mon compte. */
+    data class Pc(val link: String) : Ask
     data class Release(val version: String, val url: String) : Ask
 }
 
@@ -166,6 +168,8 @@ data class State(
     /** La page où une nouvelle m'emmène. */
     val leading: Go? = null,
     val failure: String = "",
+    /** Mon compte est en route vers un PC. */
+    val giving: Boolean = false,
     val me: Me = Me(),
     val account: Account = Account(),
     val phase: Phase = Phase.Off,

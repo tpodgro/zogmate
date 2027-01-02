@@ -5840,6 +5840,7 @@ dependencies = [
  "raw-window-handle",
  "rcgen",
  "rfd",
+ "ring",
  "ringbuf",
  "rustls",
  "serde",

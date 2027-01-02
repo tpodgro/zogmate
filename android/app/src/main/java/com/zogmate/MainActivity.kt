@@ -161,7 +161,7 @@ class MainActivity : ComponentActivity() {
                 app.store,
                 Hands(
                     ::join, { askingMic.launch(Manifest.permission.RECORD_AUDIO) },
-                    { who -> voiced { app.store.call(who) } }, ::answer, ::unlocked, ways, app.sound::choose, ::share, ::openFile, ::saveFile,
+                    { who -> voiced { app.store.call(who) } }, ::answer, ::unlocked, ::proven, ways, app.sound::choose, ::share, ::openFile, ::saveFile,
                     { go(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }, if (tight) ::battery else null, ::show, ::sideways, ::alone,
                 ),
                 prefs.theme,
@@ -187,6 +187,11 @@ class MainActivity : ComponentActivity() {
         intent.getStringExtra("chat")?.let { store.openChat(it) }
         val link = intent.data?.toString()
         if (intent.action == Intent.ACTION_VIEW && link != null) lifecycleScope.launch {
+            // Un lien peut venir de n'importe qui : mon compte ne part que vers un QR code scanné ici même.
+            if (link.contains("/appareil") && link.contains("#PC-")) {
+                store.whenReady { store.toast(tr("Pour connecter un PC, va dans Toi, Mes appareils, puis « Connecter un PC ».")) }
+                return@launch
+            }
             com.zogmate.ui.deviceCode(link)?.let { code ->
                 store.whenReady { store.ask(com.zogmate.app.Ask.Link(code)) }
                 return@launch
@@ -227,6 +232,22 @@ class MainActivity : ComponentActivity() {
         guard.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
             override fun onDismissSucceeded() = then()
         })
+    }
+
+    private val proving = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val then = proved
+        proved = null
+        if (r.resultCode == RESULT_OK) then?.invoke()
+    }
+    private var proved: (() -> Unit)? = null
+
+    /** Redemande le verrou du téléphone : un téléphone prêté ouvert ne donne pas mon compte. Sans verrou, rien à demander. */
+    private fun proven(then: () -> Unit) {
+        @Suppress("DEPRECATION") // Le remplaçant demande une bibliothèque de plus, et Android 10.
+        val lock = getSystemService(KeyguardManager::class.java).createConfirmDeviceCredentialIntent(tr("Connecter ce PC"), tr("Confirme que c'est bien toi."))
+        if (lock == null) return then()
+        proved = then
+        proving.launch(lock)
     }
 
     /** Un appel se prend et se tient sans déverrouiller le téléphone ; le reste de l'app, non. */

@@ -29,6 +29,7 @@ quinn.workspace = true
 rustls.workspace = true
 rcgen.workspace = true
 serde.workspace = true
+ring = "0.17"
 sha2.workspace = true
 tokio.workspace = true
 toml.workspace = true

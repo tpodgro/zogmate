@@ -368,6 +368,20 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         if (claim(code)) toast(tr("C'est fait : tes amis et tes serveurs sont là."))
     }
 
+    /** Envoie mon compte au PC dont j'ai scanné le QR code. Seul l'écran qui demande mon accord appelle ceci. */
+    fun give(link: String) {
+        if (now.giving) return
+        set { it.copy(giving = true) }
+        scope.launch {
+            toast(tr("On envoie ton compte au PC. Garde le QR code affiché."))
+            val ok = ask("give") { put("link", link) } != null
+            set { it.copy(giving = false) }
+            if (!ok) return@launch
+            if (!now.account.syncDevices) patch { put("sync_devices", true) }
+            toast(tr("Ton compte est arrivé sur le PC. Confirme là-bas."))
+        }
+    }
+
     suspend fun import(path: String, password: String): Boolean {
         val doc = ask("import") { put("path", path); put("password", password) } ?: return false
         return installed(doc, saved = true)
