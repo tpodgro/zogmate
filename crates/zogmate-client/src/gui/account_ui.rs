@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use zogmate_client::account::{self, Bundle};
-use zogmate_client::{net, update};
+use zogmate_client::{net, scan, update};
 
 /// Durée de validité d'un code d'appairage.
 const OFFER_TIME: Duration = Duration::from_secs(10 * 60);
@@ -102,6 +102,30 @@ impl Drop for Offer {
     }
 }
 
+enum DoorState {
+    Waiting,
+    /// Le compte est arrivé, pas encore montré.
+    Came(Box<Bundle>),
+    Failed(String),
+    /// Repris, ou plus personne n'attend.
+    Over,
+}
+
+/// Le QR code que scanne le téléphone pour m'envoyer mon compte.
+struct Door {
+    qr: Option<egui::TextureHandle>,
+    started: Instant,
+    state: Arc<Mutex<DoorState>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Drop for Door {
+    /// Plus personne n'attend : la clé disparaît, le QR code ne vaut plus rien.
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
 #[derive(Default)]
 struct SyncShared {
     enabled: bool,
@@ -119,6 +143,7 @@ struct SyncShared {
 #[derive(Default)]
 pub struct AccountUi {
     offer: Option<Offer>,
+    door: Option<Door>,
     join_code: String,
     join: Option<mpsc::Receiver<Result<Bundle, String>>>,
     /// Compte récupéré, en attente de confirmation.
@@ -169,6 +194,13 @@ fn now() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+/// Le pseudo que porte un compte reçu.
+fn name_in(settings: &str) -> String {
+    let table = settings.parse::<toml::Table>().unwrap_or_default();
+    let name = table.get("nickname").and_then(|n| n.as_str());
+    name.unwrap_or_default().trim().chars().take(32).collect()
 }
 
 /// Exécute une tâche réseau hors de l'interface.
@@ -273,6 +305,7 @@ impl App {
             self.settings.account_updated = if teach { now().max(stamp + 1) } else { stamp };
             self.settings.save();
             self.account.last_shared = self.settings.shared_toml();
+            self.kept_elsewhere();
             super::theme::apply(ctx, &self.settings.theme);
             self.toast_to(
                 tr("Réglages mis à jour depuis un autre de tes appareils"),
@@ -303,6 +336,13 @@ impl App {
         }
         drop(s);
         self.account.last_shared = shared;
+    }
+
+    /// Mes réglages sont-ils à jour ? Sinon, en dater un de maintenant ferait
+    /// passer les vieux pour plus récents que ceux de mes autres appareils.
+    pub(super) fn in_step(&self) -> bool {
+        let sync = self.account.sync.lock().unwrap();
+        !self.settings.sync_devices || sync.last_ok.is_some() && sync.incoming.is_none()
     }
 
     /// De temps en temps, fenêtre sous les yeux : rappelle de sauvegarder un
@@ -386,6 +426,155 @@ impl App {
         }
     }
 
+    /// Montre un QR code, et attend le compte qu'enverra le téléphone.
+    fn open_door(&mut self) {
+        self.account.message = None;
+        let door = match scan::Door::new() {
+            Ok(d) => d,
+            Err(e) => {
+                self.account.message = Some((format!("{e:#}"), true));
+                return;
+            }
+        };
+        let qr = qr_image(&door.link())
+            .map(|i| (self.ctx).load_texture("connexion", i, egui::TextureOptions::NEAREST));
+        let state = Arc::new(Mutex::new(DoorState::Waiting));
+        let stop = Arc::new(AtomicBool::new(false));
+        {
+            let (state, stop, ctx) = (state.clone(), stop.clone(), self.ctx.clone());
+            std::thread::spawn(move || {
+                let result = match runtime() {
+                    Some(rt) => rt
+                        .block_on(
+                            door.wait(scan::SHOWN + scan::GRACE, || stop.load(Ordering::Relaxed)),
+                        )
+                        .map_err(|e| format!("{e:#}")),
+                    None => Err(tr("démarrage impossible").to_string()),
+                };
+                *state.lock().unwrap() = match result {
+                    Ok(Some(bundle)) => DoorState::Came(Box::new(bundle)),
+                    Ok(None) => DoorState::Over,
+                    Err(e) => DoorState::Failed(e),
+                };
+                ctx.request_repaint();
+            });
+        }
+        self.account.door = Some(Door {
+            qr,
+            started: Instant::now(),
+            state,
+            stop,
+        });
+    }
+
+    /// Le QR code à scanner avec le téléphone, et ce qu'il devient.
+    fn ui_door(&mut self, ui: &mut egui::Ui) {
+        let p = pal();
+        let dim = |text: &str| RichText::new(text).color(p.dim).size(13.0);
+        let Some(door) = &self.account.door else {
+            if Btn::main(tr("Afficher un QR code")).small().show(ui) {
+                self.open_door();
+            }
+            return;
+        };
+        let left = scan::SHOWN.saturating_sub(door.started.elapsed());
+        let mut again = false;
+        let state = door.state.lock().unwrap();
+        match &*state {
+            DoorState::Failed(e) => {
+                let text = tf!("Connexion impossible : {}", super::i18n::te(e));
+                ui.label(RichText::new(text).color(p.red));
+                again = Btn::main(tr("Afficher un nouveau QR code"))
+                    .small()
+                    .show(ui);
+            }
+            DoorState::Waiting if !left.is_zero() => {
+                if let Some(qr) = &door.qr {
+                    show_qr(ui, qr);
+                }
+                ui.label(tr(
+                    "Sur ton téléphone, ouvre Zogmate, Toi, Mes appareils, puis Connecter un PC.",
+                ));
+                ui.label(dim(&tf!(
+                    "Valable encore {} min {} s. Ton téléphone te demandera ton accord.",
+                    left.as_secs() / 60,
+                    format!("{:02}", left.as_secs() % 60)
+                )));
+                ui.ctx().request_repaint_after(Duration::from_secs(1));
+            }
+            _ => {
+                ui.label(dim(tr("Ce QR code a expiré.")));
+                again = Btn::main(tr("Afficher un nouveau QR code"))
+                    .small()
+                    .show(ui);
+            }
+        }
+        drop(state);
+        if again {
+            self.open_door();
+        }
+    }
+
+    /// Ce que le téléphone ou l'autre ordinateur a envoyé entre-temps.
+    fn receive_account(&mut self) {
+        if let Some(door) = &self.account.door {
+            let mut state = door.state.lock().unwrap();
+            if let DoorState::Came(_) = &*state
+                && let DoorState::Came(bundle) = std::mem::replace(&mut *state, DoorState::Over)
+            {
+                drop(state);
+                self.account.door = None;
+                self.account.found = Some(*bundle);
+                self.account.message = None;
+            }
+        }
+        if let Some(rx) = &self.account.join
+            && let Ok(result) = rx.try_recv()
+        {
+            self.account.join = None;
+            match result {
+                Ok(bundle) => {
+                    self.account.door = None;
+                    self.account.found = Some(bundle);
+                    self.account.message = None;
+                }
+                Err(e) => self.account.message = Some((e, true)),
+            }
+        }
+    }
+
+    /// Au premier lancement : reprendre le compte qu'on a déjà ailleurs. Vrai
+    /// pour revenir en arrière.
+    pub(super) fn ui_welcome_account(&mut self, ui: &mut egui::Ui, first: bool) -> bool {
+        if first && self.account.door.is_none() && self.account.found.is_none() {
+            self.open_door();
+        }
+        self.receive_account();
+        let hint = if self.account.found.is_some() {
+            ""
+        } else {
+            tr("Scanne ce QR code avec l'application Zogmate de ton téléphone.")
+        };
+        form::subject(ui, tr("Retrouve ton compte"), hint, false);
+        if let Some((text, error)) = &self.account.message {
+            let ink = if *error { pal().red } else { pal().green };
+            ui.label(RichText::new(super::i18n::td(text)).color(ink));
+        }
+        self.ui_recover(ui);
+        let back = form::ending(ui, |ui| Btn::quiet(tr("Retour")).show(ui));
+        if back {
+            self.forget_recovery();
+        }
+        back
+    }
+
+    fn forget_recovery(&mut self) {
+        self.account.door = None;
+        self.account.join = None;
+        self.account.found = None;
+        self.account.message = None;
+    }
+
     /// Adopte le compte reçu, puis relance l'application.
     fn adopt(&mut self, bundle: Bundle, ctx: &egui::Context) {
         if let Err(e) = bundle.install_identity(&net::config_dir()) {
@@ -402,18 +591,122 @@ impl App {
         self.settings.sparks_deeds.clear();
         self.settings.account_updated = bundle.updated;
         self.settings.sync_devices = true;
+        // Repris dès le premier lancement : ce n'en est plus un, même sans ami ni
+        // serveur. Le micro se règle dans les réglages.
+        let invited = self.welcome.as_ref().is_some_and(|w| w.invited());
+        self.settings.mic_checked |= self.welcome.is_some();
         self.settings.save();
         self.account.adopted = true;
-        // L'identité est lue au démarrage : on relance pour repartir proprement.
+        // L'identité est lue au démarrage : on relance pour repartir proprement,
+        // vers le serveur de l'invitation s'il y en avait une.
         if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).spawn();
+            let mut again = std::process::Command::new(exe);
+            if invited {
+                again.arg(format!("zogmate://{}", self.form_server.trim()));
+            }
+            let _ = again.spawn();
         }
         self.close_now(ctx);
+    }
+
+    /// Le compte à reprendre ici : par le téléphone, par un code, ou celui qui
+    /// vient d'arriver et attend un oui.
+    fn ui_recover(&mut self, ui: &mut egui::Ui) {
+        let p = pal();
+        let dim = |text: &str| RichText::new(text).color(p.dim).size(13.0);
+        let tag = zogmate_proto::tag_of(&self.my_identity);
+        let mut adopt = None;
+        let mut forget = false;
+        if let Some(found) = &self.account.found {
+            let theirs = zogmate_proto::tag_of(&found.identity());
+            if found.identity() == self.my_identity {
+                ui.label(RichText::new(tr("Cet appareil utilise déjà ce compte.")).color(p.green));
+                if Btn::plain(tr("Fermer")).small().show(ui) {
+                    forget = true;
+                }
+            } else {
+                let name = name_in(&found.settings);
+                if !name.is_empty() {
+                    ui.label(bold(format!("{name}#{theirs}"), 18.0));
+                }
+                ui.label(tf!(
+                    "Compte trouvé : #{}. Cet appareil prendra son identité, ses favoris, \
+                     ses amis et ses préférences.",
+                    theirs
+                ));
+                ui.label(dim(tr(
+                    "Vérifie que c'est bien ton compte avant de continuer.",
+                )));
+                // Au premier lancement, il n'y a encore rien à remplacer.
+                if self.welcome.is_none() {
+                    ui.label(dim(&tf!(
+                        "L'identité actuelle de cet appareil (#{}) sera remplacée ; une copie \
+                     est conservée dans le dossier de Zogmate. L'application redémarre ensuite.",
+                        tag
+                    )));
+                }
+                ui.horizontal(|ui| {
+                    if Btn::main(tr("Utiliser ce compte")).small().show(ui) {
+                        adopt = Some(found.clone());
+                    }
+                    if Btn::plain(tr("Annuler")).small().show(ui) {
+                        forget = true;
+                    }
+                });
+            }
+        } else {
+            self.ui_door(ui);
+            ui.add_space(8.0);
+            ui.label(dim(tr(
+                "Ton compte est sur un autre ordinateur ? Saisis le code qu'il affiche.",
+            )));
+            // À la suite dans les réglages, l'un sous l'autre dans une carte étroite.
+            ui.horizontal_wrapped(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.account.join_code)
+                        .hint_text("XXXXX-XXXXX-XXXXX-XXXXX")
+                        .font(egui::TextStyle::Monospace)
+                        .char_limit(64)
+                        .margin(egui::vec2(12.0, 9.0))
+                        .desired_width(250.0),
+                );
+                let ready = account::normalize_code(&self.account.join_code).is_some();
+                if self.account.join.is_some() {
+                    ui.spinner();
+                } else if Btn::plain(tr("Récupérer mon compte"))
+                    .small()
+                    .enabled(ready)
+                    .show(ui)
+                {
+                    let (tx, rx) = mpsc::channel();
+                    let (code, ctx) = (self.account.join_code.clone(), ui.ctx().clone());
+                    std::thread::spawn(move || {
+                        let result = match runtime() {
+                            Some(rt) => rt
+                                .block_on(account::claim(&code))
+                                .map_err(|e| format!("{e:#}")),
+                            None => Err(tr("démarrage impossible").to_string()),
+                        };
+                        let _ = tx.send(result);
+                        ctx.request_repaint();
+                    });
+                    self.account.join = Some(rx);
+                    self.account.message = None;
+                }
+            });
+        }
+        if forget {
+            self.account.found = None;
+        }
+        if let Some(bundle) = adopt {
+            self.adopt(bundle, ui.ctx());
+        }
     }
 
     pub(super) fn ui_account(&mut self, ui: &mut egui::Ui) {
         let p = pal();
         let dim = |text: &str| RichText::new(text).color(p.dim).size(13.0);
+        self.receive_account();
         let tag = zogmate_proto::tag_of(&self.my_identity);
         ui.label(bold(format!("{}#{tag}", self.settings.nickname), 15.0));
         ui.label(dim(tr(
@@ -423,20 +716,6 @@ impl App {
         )));
         if let Some((text, error)) = &self.account.message {
             ui.label(RichText::new(text).color(if *error { p.red } else { p.green }));
-        }
-
-        // Résultat d'une récupération en cours.
-        if let Some(rx) = &self.account.join
-            && let Ok(result) = rx.try_recv()
-        {
-            self.account.join = None;
-            match result {
-                Ok(bundle) => {
-                    self.account.found = Some(bundle);
-                    self.account.message = None;
-                }
-                Err(e) => self.account.message = Some((e, true)),
-            }
         }
 
         // ---- Ajouter un appareil (depuis celui-ci) ----
@@ -535,77 +814,7 @@ impl App {
         ui.add_space(20.0);
         finder::title(ui, tr("Retrouver mon compte sur cet appareil"));
         ui.label(bold(tr("Retrouver mon compte sur cet appareil"), 16.0));
-        let mut adopt = None;
-        let mut forget = false;
-        if let Some(found) = &self.account.found {
-            let theirs = zogmate_proto::tag_of(&found.identity());
-            if found.identity() == self.my_identity {
-                ui.label(RichText::new(tr("Cet appareil utilise déjà ce compte.")).color(p.green));
-                if Btn::plain(tr("Fermer")).small().show(ui) {
-                    forget = true;
-                }
-            } else {
-                ui.label(tf!(
-                    "Compte trouvé : #{}. Cet appareil prendra son identité, ses favoris, \
-                     ses amis et ses préférences.",
-                    theirs
-                ));
-                ui.label(dim(&tf!(
-                    "L'identité actuelle de cet appareil (#{}) sera remplacée ; une copie \
-                     est conservée dans le dossier de Zogmate. L'application redémarre ensuite.",
-                    tag
-                )));
-                ui.horizontal(|ui| {
-                    if Btn::main(tr("Utiliser ce compte")).small().show(ui) {
-                        adopt = Some(found.clone());
-                    }
-                    if Btn::plain(tr("Annuler")).small().show(ui) {
-                        forget = true;
-                    }
-                });
-            }
-        } else {
-            ui.label(dim(tr("Saisis le code affiché sur ton autre appareil.")));
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.account.join_code)
-                        .hint_text("XXXXX-XXXXX-XXXXX-XXXXX")
-                        .font(egui::TextStyle::Monospace)
-                        .char_limit(64)
-                        .margin(egui::vec2(12.0, 9.0))
-                        .desired_width(250.0),
-                );
-                let ready = account::normalize_code(&self.account.join_code).is_some();
-                if self.account.join.is_some() {
-                    ui.spinner();
-                } else if Btn::plain(tr("Récupérer mon compte"))
-                    .small()
-                    .enabled(ready)
-                    .show(ui)
-                {
-                    let (tx, rx) = mpsc::channel();
-                    let (code, ctx) = (self.account.join_code.clone(), ui.ctx().clone());
-                    std::thread::spawn(move || {
-                        let result = match runtime() {
-                            Some(rt) => rt
-                                .block_on(account::claim(&code))
-                                .map_err(|e| format!("{e:#}")),
-                            None => Err(tr("démarrage impossible").to_string()),
-                        };
-                        let _ = tx.send(result);
-                        ctx.request_repaint();
-                    });
-                    self.account.join = Some(rx);
-                    self.account.message = None;
-                }
-            });
-        }
-        if forget {
-            self.account.found = None;
-        }
-        if let Some(bundle) = adopt {
-            self.adopt(bundle, ui.ctx());
-        }
+        self.ui_recover(ui);
 
         // ---- Fichier de compte ----
         ui.add_space(20.0);
@@ -726,6 +935,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_account_shows_its_name() {
+        assert_eq!(name_in("nickname = \" Léa \"\nvolume = 1.0\n"), "Léa");
+        assert_eq!(name_in("volume = 1.0"), "");
+        assert_eq!(name_in("pas du toml"), "");
+    }
 
     #[test]
     fn the_qr_code_has_its_white_edge() {

@@ -22,6 +22,7 @@ pub mod net;
 mod opus;
 mod panel;
 pub mod saver;
+pub mod scan;
 pub mod screen;
 pub mod session;
 pub mod share_audio;

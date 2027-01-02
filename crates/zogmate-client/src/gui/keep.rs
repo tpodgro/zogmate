@@ -30,6 +30,35 @@ const TEND_EVERY: Duration = Duration::from_secs(6 * 3600);
 /// loin de ceux que le serveur distribue, et de ceux de `resume`.
 const ABSENT: ClientId = 0xE000_0000;
 
+/// Mes choix de durée, par conversation (voir [`choice_key`]) : leur date, puis
+/// les jours. Ils suivent mon compte d'un appareil à l'autre.
+pub type Choices = BTreeMap<String, (u64, u16)>;
+/// Au-delà, les plus anciens choix ne voyagent plus : la place est comptée.
+const MAX_CHOICES: usize = 200;
+
+/// Ne nomme ni le serveur ni la personne.
+fn choice_key(tag: &str, identity: &str) -> String {
+    let mut key = zogmate_proto::identity_of(format!("{tag}\n{identity}").as_bytes());
+    key.truncate(20);
+    key
+}
+
+/// Réunit les choix de deux appareils : le plus récent l'emporte. À égalité, le
+/// plus long, qui n'efface rien.
+pub fn merge(mine: &mut Choices, others: &Choices) {
+    for (key, choice) in others {
+        let known = mine.entry(key.clone()).or_default();
+        *known = (*known).max(*choice);
+    }
+    while mine.len() > MAX_CHOICES {
+        let oldest = mine.iter().min_by_key(|(_, choice)| **choice);
+        let Some(key) = oldest.map(|(key, _)| key.clone()) else {
+            return;
+        };
+        mine.remove(&key);
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Saved {
@@ -55,6 +84,8 @@ struct Record {
     /// Durée que j'ai choisie, et la dernière qu'on m'a annoncée, en jours.
     mine: u16,
     theirs: u16,
+    /// Quand j'ai choisi ma durée (0 : jamais, ou avant la 0.48).
+    chosen: u64,
     /// J'ai fermé son onglet : il ne revient pas tout seul.
     closed: bool,
     /// Mes messages supprimés, avec leur date : l'autre les retire aussi, même
@@ -66,6 +97,13 @@ struct Record {
 impl Record {
     fn days(&self) -> u16 {
         agreed_days(self.mine, self.theirs)
+    }
+
+    /// Mon choix et sa date, si j'en ai fait un ici. Sans date, il passe pour
+    /// plus ancien que tous les autres.
+    fn choice(&self) -> Option<(u64, u16)> {
+        let made = self.chosen > 0 || self.mine > 0;
+        made.then_some((self.chosen.max(1), self.mine))
     }
 
     /// Ce message a-t-il dépassé une durée de `days` jours ?
@@ -438,10 +476,12 @@ impl Book {
         self.live.remove(&id);
     }
 
-    /// Ce que je dois dire à cette personne, si on a déjà parlé de garder nos
-    /// messages.
+    /// Ce que je dois dire à cette personne, si j'ai choisi une durée. Sans
+    /// choix, je me tais : annoncer « 0 jour » effacerait chez elle ce qu'elle
+    /// garde d'accord avec un autre de mes appareils.
     fn announce(&self, c: &ClientInfo) -> Option<ClientMsg> {
         let r = self.records.get(&c.identity)?;
+        r.choice()?;
         let skip = r.forget.len().saturating_sub(MAX_FORGET);
         Some(ClientMsg::KeepPrivate {
             client: c.id,
@@ -472,10 +512,40 @@ impl Book {
             return Vec::new();
         };
         let r = self.record(identity, name);
-        r.mine = days;
+        (r.mine, r.chosen) = (days, now);
         let gone = r.expire(&vault, now);
         self.write(identity);
         gone
+    }
+
+    /// Reprend ici un choix plus récent, fait sur un autre de mes appareils. Rend
+    /// les messages à retirer, ou rien si ce choix ne change rien.
+    fn follow(
+        &mut self,
+        identity: &str,
+        name: &str,
+        choices: &Choices,
+        now: u64,
+    ) -> Option<Vec<u64>> {
+        if !self.on() || identity.is_empty() {
+            return None;
+        }
+        let choice = *choices.get(&choice_key(&self.tag, identity))?;
+        let known = self.records.get(identity).and_then(Record::choice);
+        if known.is_some_and(|known| known >= choice) {
+            return None;
+        }
+        let gone = self.choose(identity, name, choice.1, now);
+        self.record(identity, name).chosen = choice.0;
+        self.write(identity);
+        Some(gone)
+    }
+
+    /// Les choix faits ici, pour mes autres appareils.
+    fn choices(&self) -> Choices {
+        let made = self.records.values();
+        made.filter_map(|r| Some((choice_key(&r.tag, &r.identity), r.choice()?)))
+            .collect()
     }
 
     /// Supprime un de mes messages gardés. Rend l'identité de l'autre personne,
@@ -630,6 +700,10 @@ impl App {
         let on = protocol >= 24 && !call && v.address != trial::ADDRESS;
         let tag = if on { v.tag.clone() } else { String::new() };
         self.keep = Book::open(tag, folder());
+        for id in self.follow_choices().0 {
+            self.drop_message(id);
+        }
+        let Some(v) = &mut self.view else { return };
         for (n, identity) in self.keep.opened().into_iter().enumerate() {
             let there = v.dms.iter().find(|(_, dm)| dm.identity == identity);
             let id = there.map(|(id, _)| *id).or_else(|| {
@@ -692,7 +766,58 @@ impl App {
         Some(path)
     }
 
+    /// Reprend les choix faits sur mes autres appareils, pour tous ceux que je
+    /// connais ici. Rend les messages à retirer, et les personnes concernées.
+    fn follow_choices(&mut self) -> (Vec<u64>, HashSet<String>) {
+        let mut people: BTreeMap<String, String> = BTreeMap::new();
+        let known = self.keep.records.values();
+        people.extend(known.map(|r| (r.identity.clone(), r.name.clone())));
+        if let Some(v) = &self.view {
+            people.extend(
+                v.dms
+                    .values()
+                    .map(|dm| (dm.identity.clone(), dm.name.clone())),
+            );
+            let here = v.clients.values();
+            people.extend(here.map(|c| (c.identity.clone(), c.nickname.clone())));
+        }
+        people.remove(&self.my_identity);
+        let (mut gone, mut changed) = (Vec::new(), HashSet::new());
+        for (identity, name) in people {
+            let choices = &self.settings.kept;
+            if let Some(ids) = self.keep.follow(&identity, &name, choices, now()) {
+                gone.extend(ids);
+                changed.insert(identity);
+            }
+        }
+        (gone, changed)
+    }
+
+    /// Mes réglages arrivent d'un autre appareil : mes choix ont pu y changer.
+    pub(super) fn kept_elsewhere(&mut self) {
+        let (gone, changed) = self.follow_choices();
+        for id in gone {
+            self.drop_message(id);
+        }
+        let Some(v) = &self.view else { return };
+        let here = v.clients.values();
+        let people: Vec<ClientInfo> = here
+            .filter(|c| changed.contains(&c.identity))
+            .cloned()
+            .collect();
+        for c in people {
+            self.announce_kept(&c);
+        }
+    }
+
     pub(super) fn announce_kept(&mut self, c: &ClientInfo) {
+        if c.identity != self.my_identity {
+            let choices = &self.settings.kept;
+            let gone = self.keep.follow(&c.identity, &c.nickname, choices, now());
+            for id in gone.unwrap_or_default() {
+                self.drop_message(id);
+            }
+        }
         let me = self.view.as_ref().map(|v| v.me);
         if self.keep.on()
             && me != Some(c.id)
@@ -750,6 +875,8 @@ impl App {
         for id in self.keep.choose(&identity, &name, days, now()) {
             self.drop_message(id);
         }
+        merge(&mut self.settings.kept, &self.keep.choices());
+        self.settings.save();
         let known = self.view.as_ref().and_then(|v| v.clients.get(&id)).cloned();
         if let Some(c) = known {
             self.announce_kept(&c);
@@ -849,6 +976,14 @@ impl App {
         }
         for id in gone {
             self.drop_message(id);
+        }
+        // Les choix d'avant la 0.48 n'étaient que sur ce PC.
+        if self.in_step() {
+            let before = self.settings.kept.clone();
+            merge(&mut self.settings.kept, &self.keep.choices());
+            if self.settings.kept != before {
+                self.settings.save();
+            }
         }
         // L'application peut rester ouverte des semaines.
         if self.keep.tended.is_none_or(|t| t.elapsed() > TEND_EVERY) {
@@ -1133,6 +1268,52 @@ mod tests {
         assert_eq!(b.heard(&bob(), 7, &[2, 3], NOW).1, [2]);
         assert_eq!(ids(&b), [3]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Deux PC, un seul compte : celui où je n'ai rien choisi se tait, puis suit
+    /// le choix de l'autre, sans jamais effacer ce que Bob garde.
+    #[test]
+    fn a_second_device_never_undoes_the_choice() {
+        let (one, two) = (folder("pc-un"), folder("pc-deux"));
+        let mut first = Book::open("srv".into(), one.clone());
+        first.choose("bob", "Bob", 30, NOW);
+        first.heard(&bob(), 30, &[], NOW);
+        first.save(7, "bob", false, &message(1, NOW), Marks::default());
+
+        let mut second = Book::open("srv".into(), two.clone());
+        second.heard(&bob(), 30, &[], NOW);
+        assert!(second.announce(&bob()).is_none(), "rien choisi ici");
+        let days = |b: &Book| match b.announce(&bob()) {
+            Some(ClientMsg::KeepPrivate { days, .. }) => Some(days),
+            _ => None,
+        };
+
+        // Le choix arrive par les réglages du compte.
+        let mut shared = first.choices();
+        let follow = |b: &mut Book, c: &Choices| b.follow("bob", "Bob", c, NOW + 9);
+        assert_eq!(follow(&mut second, &shared), Some(vec![]));
+        assert_eq!(days(&second), Some(30));
+        assert_eq!(follow(&mut second, &shared), None, "déjà suivi");
+        second.save(7, "bob", false, &message(2, NOW), Marks::default());
+        assert_eq!(ids(&second), [2]);
+
+        // « Non », choisi exprès sur l'un, vaut pour l'autre.
+        second.choose("bob", "Bob", 0, NOW + 5);
+        merge(&mut shared, &second.choices());
+        merge(&mut shared, &first.choices());
+        assert_eq!(follow(&mut first, &shared), Some(vec![1]));
+        assert_eq!(days(&first), Some(0));
+
+        // Choix d'avant, sans date : le plus long, et un vrai choix passe devant.
+        let key = || "k".to_string();
+        let mut old = Choices::from([(key(), (1, 7))]);
+        merge(&mut old, &Choices::from([(key(), (1, 30))]));
+        assert_eq!(old[&key()], (1, 30));
+        merge(&mut old, &Choices::from([(key(), (NOW, 1))]));
+        assert_eq!(old[&key()], (NOW, 1));
+        for dir in [one, two] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     /// Conversations et images d'une ancienne version, en clair : tout entre

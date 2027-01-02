@@ -307,6 +307,7 @@ complémentaires* puis *Exécuter quand même*.
   choisissez tous les deux, pour 1 jour, 7 jours, 30 jours ou 1 an. Les messages
   restent sur vos appareils, jamais sur le serveur, et y sont chiffrés. Leurs
   images sont gardées aussi longtemps, en plus petit après 30 jours.
+  Ton choix suit ton compte sur tes autres appareils synchronisés.
 - **Messages éphémères** : choisis une durée (de quelques secondes à 30 jours), et
   le serveur efface le message et son fichier à l'heure dite.
 - **Contenu sensible** : texte chiffré, image et vidéo floutées, jusqu'à ce qu'on
@@ -708,6 +709,14 @@ l'avoir sur un deuxième appareil, ouvre Réglages, « Mes appareils » :
   pas envoyé au site ;
 - sur un autre ordinateur, ou sans appareil photo, tape le code. Zogmate redémarre
   avec ton identité.
+
+Si ton compte est sur ton téléphone et pas sur ton PC, fais l'inverse. Au premier
+lancement sur le PC, choisis « J'ai déjà Zogmate » (ou, plus tard, Réglages, « Mes
+appareils ») : un **QR code** s'affiche. Sur le téléphone, ouvre Toi, « Mes
+appareils », « Connecter un PC », scanne-le et donne ton accord. Ce QR code ne
+contient que la clé publique du PC, valable cinq minutes : le photographier ne
+donne pas accès au compte. Mais qui te ferait scanner le sien recevrait ton
+compte, alors n'accepte que pour un ordinateur à toi, devant toi.
 
 Le compte voyage chiffré par l'annuaire décentralisé : seul celui qui a le
 code peut le lire, et il est retiré dès qu'il a servi. Sans accès à

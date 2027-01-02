@@ -1,6 +1,7 @@
 <!DOCTYPE html>
-<!-- Page ouverte par le QR code de Réglages, « Mes appareils ». Le code
-     d'appairage est après le « # » de l'adresse : il ne quitte pas le téléphone. -->
+<!-- Page ouverte par les QR codes de Zogmate. Ce qu'ils portent est après le « # »
+     de l'adresse : il ne quitte pas le téléphone. Celui d'un PC à connecter
+     (« #PC-… ») ne se scanne que dans l'application : on explique où. -->
 <html lang="fr">
 <head>
 <meta charset="utf-8">
@@ -47,6 +48,9 @@ const T = fr ? {
   autre: "L'application mobile de Zogmate est prévue pour Android. Sur un autre ordinateur, ouvre Réglages, Mes appareils, puis tape ce code :",
   rien: "Il n'y a pas de code dans cette adresse. Sur ton ordinateur, ouvre Zogmate, Réglages, Mes appareils, crée un code, puis scanne le QR code.",
   note: "Ce code donne accès à ton compte : ne le montre à personne. Il expire dix minutes après sa création.",
+  pcTitre: 'Connecter ton PC à Zogmate',
+  pc: "Ce QR code se scanne depuis l'application Zogmate, pas avec l'appareil photo. Ouvre Zogmate sur ton téléphone, va dans Toi, Mes appareils, puis touche « Connecter un PC ».",
+  pcNote: "Si quelqu'un t'a envoyé ce QR code, ne le scanne pas : il sert à donner ton compte à un ordinateur.",
 } : {
   titre: 'Link this phone to your Zogmate account',
   android: 'Open the app to get your nickname, your friends and your servers.',
@@ -55,23 +59,28 @@ const T = fr ? {
   autre: 'The Zogmate mobile app is made for Android. On another computer, open Settings, My devices, then type this code:',
   rien: 'There is no code in this address. On your computer, open Zogmate, Settings, My devices, create a code, then scan the QR code.',
   note: 'This code gives access to your account: do not show it to anyone. It expires ten minutes after it was created.',
+  pcTitre: 'Connect your PC to Zogmate',
+  pc: 'This QR code is scanned from the Zogmate app, not with the camera. Open Zogmate on your phone, go to You, My devices, then tap “Connect a PC”.',
+  pcNote: 'If someone sent you this QR code, do not scan it: it is used to give your account to a computer.',
 };
 const $ = (id) => document.getElementById(id);
 document.documentElement.lang = fr ? 'fr' : 'en';
-document.title = $('titre').textContent = T.titre;
 
 function show() {
   const raw = location.hash.slice(1).toUpperCase().replace(/-/g, '');
   const code = /^[0-9A-HJKMNP-TV-Z]{20}$/.test(raw) ? raw.match(/.{5}/g).join('-') : '';
+  const pc = /^#PC-[0-9A-Z]{52}$/i.test(location.hash);
   const android = /Android/i.test(navigator.userAgent);
-  $('texte').textContent = !code ? T.rien : android ? T.android : T.autre;
+  document.title = $('titre').textContent = pc ? T.pcTitre : T.titre;
+  $('texte').textContent = pc ? T.pc : !code ? T.rien : android ? T.android : T.autre;
   $('ouvrir').hidden = $('ou').hidden = !code || !android;
-  $('code').hidden = $('note').hidden = !code;
+  $('code').hidden = !code;
+  $('note').hidden = !code && !pc;
   $('ouvrir').textContent = T.ouvrir;
   $('ouvrir').href = 'zogmate://appareil/' + code;
   $('ou').textContent = T.ou;
   $('code').textContent = code;
-  $('note').textContent = T.note;
+  $('note').textContent = pc ? T.pcNote : T.note;
 }
 addEventListener('hashchange', show);
 show();
