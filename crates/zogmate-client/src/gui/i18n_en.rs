@@ -4,6 +4,8 @@
 
 #[rustfmt::skip]
 pub static EN: &[(&str, &str)] = &[
+    ("Entrer et ouvrir les réglages du serveur", "Join and open server settings"),
+    ("Tu n'es plus administrateur de ce serveur.", "You are no longer an administrator of this server."),
     ("Coup d'œil", "Quick look"),
     ("Tu regardes ce serveur sans y être. Ta voix reste sur {} ({}).", "You are looking at this server without being in it. Your voice stays on {} ({})."),
     ("On regarde ses canaux…", "Getting its channels…"),
