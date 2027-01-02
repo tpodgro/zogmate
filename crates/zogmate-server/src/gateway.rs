@@ -577,6 +577,29 @@ fn site_file(root: &Path, request_path: &str) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Adresse d'une page demandée sans sa barre finale (`/en`). Une seule barre au
+/// début : deux mèneraient à un autre site.
+fn with_slash(path: &str, query: &str) -> String {
+    let mark = if query.is_empty() { "" } else { "?" };
+    format!("/{}/{mark}{query}", path.trim_matches('/'))
+}
+
+/// Le navigateur accepte-t-il une réponse compressée en gzip ?
+fn takes_gzip(accepted: &str) -> bool {
+    accepted.split(',').any(|one| {
+        let (name, options) = one.split_once(';').unwrap_or((one, ""));
+        let weight = options.trim().strip_prefix("q=").unwrap_or("1");
+        name.trim().eq_ignore_ascii_case("gzip") && weight.parse().is_ok_and(|q: f32| q > 0.0)
+    })
+}
+
+/// Le même fichier, compressé d'avance par `install-web.sh`.
+fn packed(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".gz");
+    name.into()
+}
+
 /// Voir [`Gateway::visitor`]. `None` : l'adresse n'est pas connue.
 fn visitor_address(head: &Head, remote: IpAddr, proxies: &[IpAddr]) -> Option<IpAddr> {
     let remote = remote.to_canonical();
@@ -752,8 +775,30 @@ impl Gateway {
             .await;
         };
         let file = site_file(root, &head.path);
+        if let Some(folder) = &file
+            && !head.path.ends_with('/')
+            && folder.join("index.html").is_file()
+        {
+            let to = with_slash(&head.path, &head.query);
+            let extra = format!("Location: {to}\r\nCache-Control: max-age=3600\r\n");
+            let plain = "text/plain; charset=utf-8";
+            return respond(stream, "308 Permanent Redirect", plain, &extra, b"").await;
+        }
+        let gzip = takes_gzip(head.header("accept-encoding").unwrap_or_default());
+        let mut encoding = "";
         let data = match &file {
-            Some(path) => tokio::fs::read(path).await.ok(),
+            Some(path) => match tokio::fs::read(packed(path)).await {
+                Ok(data) if gzip => {
+                    encoding = "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n";
+                    Some(data)
+                }
+                small => {
+                    if small.is_ok() {
+                        encoding = "Vary: Accept-Encoding\r\n";
+                    }
+                    tokio::fs::read(path).await.ok()
+                }
+            },
             None => None,
         };
         match (file, data) {
@@ -764,7 +809,7 @@ impl Gateway {
                 } else {
                     "Cache-Control: max-age=3600\r\n"
                 };
-                let extra = format!("{cache}{}", self.always_https());
+                let extra = format!("{cache}{encoding}{}", self.always_https());
                 respond(stream, "200 OK", mime, &extra, &data).await
             }
             _ => {
@@ -1437,5 +1482,23 @@ mod tests {
         assert_eq!(site_file(root, "/.well-known/.env"), None);
         assert_eq!(site_file(root, "/img/.well-known/a"), None);
         assert_eq!(site_file(root, "/a\\..\\b"), None);
+    }
+
+    #[test]
+    fn a_page_without_its_slash_stays_on_the_site() {
+        assert_eq!(with_slash("/en", ""), "/en/");
+        assert_eq!(with_slash("/en/alias", "code=ABC"), "/en/alias/?code=ABC");
+        assert_eq!(with_slash("//exemple.org", ""), "/exemple.org/");
+    }
+
+    #[test]
+    fn gzip_only_when_accepted() {
+        for yes in ["gzip", "br, GZIP;q=0.5", "deflate , gzip"] {
+            assert!(takes_gzip(yes), "{yes}");
+        }
+        for no in ["", "br", "gzip;q=0", "x-gzip-other"] {
+            assert!(!takes_gzip(no), "{no}");
+        }
+        assert_eq!(packed(Path::new("/s/a.js")), Path::new("/s/a.js.gz"));
     }
 }

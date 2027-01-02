@@ -169,6 +169,7 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
+> RECOVERY CODE: if you lose your PC and your phone, it gives you back your account, friends and preferences. Create it in Settings, "My devices". Whoever has this code has your account: never give it to anyone.
 > LOOK AT ANOTHER SERVER: one click shows its channels and who is there, without leaving your conversation. That server needs this version too.
 > MY PROFILE: the preview of your flame stays in view while you choose your items.
 > LOGO: the desktop shortcut finally has the logo, and it no longer disappears from the taskbar after an update.
@@ -243,6 +244,7 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
+> CODE DE SECOURS : si tu perds ton PC et ton téléphone, il te rend ton compte, tes amis et tes préférences. Crée-le dans Réglages, « Mes appareils ». Qui a ce code a ton compte : ne le donne à personne.
 > REGARDER UN AUTRE SERVEUR : un clic montre ses canaux et qui s'y trouve, sans quitter ta conversation. Ce serveur doit aussi avoir cette version.
 > MON PROFIL : l'aperçu de ta flamme reste en vue pendant que tu choisis tes objets.
 > LOGO : le raccourci du bureau a enfin le logo, et il ne disparaît plus de la barre des tâches après une mise à jour.

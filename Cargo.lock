@@ -1607,6 +1607,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "g2gen"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2c5c1b042097b9fc05991db35ac14ce81de96911ac373fbfc800a3d87dcac148"
+dependencies = [
+ "g2poly",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "g2p"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a2fb2916a5196656eaeda350632a13fb562ff01f0c2aecdcee1fe45eceede0e"
+dependencies = [
+ "g2gen",
+ "g2poly",
+]
+
+[[package]]
+name = "g2poly"
+version = "1.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a961754eeacdb04c44ab933048356f612bdcd729c9a35c942208b796ee518b1c"
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1809,6 +1837,9 @@ name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
+dependencies = [
+ "foldhash 0.2.0",
+]
 
 [[package]]
 name = "hashify"
@@ -2423,6 +2454,9 @@ name = "lru"
 version = "0.18.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ef9ac18847474e638e3702b76c65d4eb93428471a74778ef0f1be711717f89b5"
+dependencies = [
+ "hashbrown 0.17.2",
+]
 
 [[package]]
 name = "lru-slab"
@@ -3767,6 +3801,16 @@ dependencies = [
  "crossbeam-utils",
  "portable-atomic",
  "portable-atomic-util",
+]
+
+[[package]]
+name = "rqrr"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92838a153f548690f55cb1c70fa666bc50bf6d3fa14708794f77ccee7c2fca01"
+dependencies = [
+ "g2p",
+ "lru",
 ]
 
 [[package]]
@@ -6119,7 +6163,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zogmate-admin"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -6145,7 +6189,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-client"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "aec3",
  "anyhow",
@@ -6173,6 +6217,7 @@ dependencies = [
  "rfd",
  "ring",
  "ringbuf",
+ "rqrr",
  "rustls",
  "serde",
  "serde_json",
@@ -6202,7 +6247,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-proto"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -6216,7 +6261,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-registre"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -6239,7 +6284,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-server"
-version = "0.49.0"
+version = "0.50.0"
 dependencies = [
  "anyhow",
  "bytes",

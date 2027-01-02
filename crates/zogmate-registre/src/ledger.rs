@@ -1917,6 +1917,8 @@ impl Ledger {
             | Action::AskServer(_)
             | Action::CancelServer
             | Action::TookServer
+            | Action::KeepRescue { .. }
+            | Action::DropRescue
             | Action::TrustServer(_) => {
                 return Err(Refusal::BadRequest);
             }
