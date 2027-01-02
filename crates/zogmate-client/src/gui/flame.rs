@@ -6,6 +6,7 @@
 //! et ses mèches en débordent quand elle parle fort.
 
 use super::carved;
+use super::gum::{self, Gum};
 use super::hide::{Hide, Hull, Ink, Line, dense, halves};
 use super::skin::{self, Axis, Drawn, Eyes, Hold, Piece, Seen, Side, Skin, When};
 use super::theme::{INK, mix};
@@ -427,6 +428,8 @@ pub struct Now {
     pub shock: f32,
     /// Il crie, de 0 à 1 : la flamme grandit et tremble, la bouche s'ouvre.
     pub shout: f32,
+    /// Sa bulle de chewing-gum, s'il en a une.
+    pub gum: Gum,
 }
 
 impl Default for Now {
@@ -439,6 +442,7 @@ impl Default for Now {
             lean: 0.0,
             shock: 0.0,
             shout: 0.0,
+            gum: Gum::default(),
         }
     }
 }
@@ -1840,6 +1844,15 @@ impl Flame<'_> {
         }
     }
 
+    /// La force de sa voix : de 0 à 1, et jusqu'à 2 quand elle crie.
+    fn voice(&self) -> f32 {
+        if self.mood == Mood::Talking {
+            cl(self.now.level) + self.now.shout
+        } else {
+            0.0
+        }
+    }
+
     /// Ses objets en vrai volume, du plus loin au plus proche. `rear` : ceux, ou les parties
     /// de ceux, qui passent derrière elle.
     fn carved(&self, rear: bool) -> Vec<Piece> {
@@ -1854,9 +1867,15 @@ impl Flame<'_> {
         ];
         let mut out = Vec::new();
         for (slot, item) in worn {
-            let Some(parts) = skin::carved(slot, item) else {
-                continue;
+            let parts = skin::carved(slot, item).unwrap_or_default();
+            let jets = if slot == slots::MOUTH {
+                skin::jets(item)
+            } else {
+                &[]
             };
+            if parts.is_empty() && jets.is_empty() {
+                continue;
+            }
             let (hull, bones) = (hull(form), grow(form, now).1);
             let turn = self.turning(&hull, &bones, rear);
             let own = turn.facing + if slot == slots::TRIM { 0.0 } else { turn.look };
@@ -1865,6 +1884,7 @@ impl Flame<'_> {
                 turn: own.sin_cos(),
                 wide: bones.wide,
                 closed: None,
+                gum: (now.gum, self.mood == Mood::Talking),
             };
             if slot == slots::MOUTH {
                 let held = features(form, self.mood, now, self.gaze, true).1;
@@ -1888,6 +1908,33 @@ impl Flame<'_> {
                 ];
             }
             carved::pieces(parts, at, now.t, rear, &mut out);
+            // Un jet passe d'un bloc devant ou derrière : on n'en coupe pas le feu en deux.
+            let (sin, cos) = at.turn;
+            let front = (at.by[2] + 40.0) * cos - at.by[0] * sin;
+            if jets.is_empty() || (front < 0.0) != rear {
+                continue;
+            }
+            let put = |[x, y, z]: [f32; 3]| {
+                let [x, y, z] = [at.by[0] + x, at.by[1] + y, at.by[2] + z];
+                [CX + x * cos + z * sin, y, z * cos - x * sin]
+            };
+            let mut shapes = Vec::new();
+            for jet in jets {
+                jet.shapes(now.t, self.voice(), &put, &mut shapes);
+            }
+            out.extend(shapes.into_iter().map(|s| {
+                let piece = Piece {
+                    color: Some(s.color),
+                    alpha: s.alpha,
+                    glow: true,
+                    hair: true,
+                    closed: true,
+                    hold: Hold::Still,
+                    points: s.points,
+                    ..Default::default()
+                };
+                (front, piece)
+            }));
         }
         out.sort_by(|a, b| a.0.total_cmp(&b.0));
         out.into_iter().map(|p| p.1).collect()
@@ -2390,7 +2437,22 @@ fn features(
     let wide_open = tall >= if extra == Extra::Grin { 40.0 } else { 5.0 };
     let (at, opened) = (pos2(200.0, my), (tall, wide_open));
     let held = Some((at + moved, tall < 5.0));
-    skin::mouth_layers(shown, &mut add, true, at, opened, (t, solid));
+    let bulge = |k: f32| (1.0 - k * k).max(0.0).sqrt();
+    let part = 0.42 - 0.27 * smile.max(0.0);
+    let top = |k: f32| middle(k) - tall * part * bulge(k);
+    let low = |k: f32| middle(k) + tall * (1.0 - part) * bulge(k);
+    // Des lèvres épousent les bords de la bouche ouverte ; au-delà du coin, on le suit d'un bloc.
+    let lip = |upper: bool, p: Pos2| {
+        let from = own_mouth[0] + 8.0;
+        let k = (p.x / from).clamp(-1.0, 1.0);
+        let y = if upper {
+            top(k) + p.y * 0.8
+        } else {
+            low(k) - 3.0 * bulge(k) + p.y * 0.75
+        };
+        pos2(200.0 + k * (w + 11.0) + p.x - k * from, y)
+    };
+    skin::mouth_layers(shown, &mut add, true, at, opened, &lip, (t, solid));
     let finish = |mut parts: Vec<Part>| {
         let mut add = |tint, width, points: Vec<Pos2>| {
             let points = points.into_iter().map(|p| p + moved).collect();
@@ -2400,7 +2462,28 @@ fn features(
                 width,
             });
         };
-        skin::mouth_layers(shown, &mut add, false, at, opened, (t, solid));
+        skin::mouth_layers(shown, &mut add, false, at, opened, &lip, (t, solid));
+        // À plat, sa bulle de chewing-gum : en volume, `carved` la peint.
+        let worn = skin::carved(zogmate_proto::skin::MOUTH, shown).filter(|_| !solid);
+        let blown = worn.into_iter().flatten().find_map(carved::Part::gum);
+        if let Some((lip, middle, r)) = blown {
+            for d in gum::shapes(at + lip, at + middle, r, now.gum, talking, t) {
+                add(
+                    Tint::Own(d.color.gamma_multiply(d.alpha)),
+                    d.width,
+                    d.points,
+                );
+            }
+        }
+        // En volume, `carved` peint le jet.
+        let mut shapes = Vec::new();
+        for jet in skin::jets(shown).iter().filter(|_| !solid) {
+            let put = |[x, y, z]: [f32; 3]| [at.x + x, at.y + y, z];
+            jet.shapes(t, level + shout, &put, &mut shapes);
+        }
+        for s in shapes {
+            add(Tint::Own(s.color.gamma_multiply(s.alpha)), 0.0, s.points);
+        }
         (parts, held)
     };
     if tall < 5.0 {
@@ -2462,10 +2545,6 @@ fn features(
         }
         return finish(parts);
     }
-    let bulge = |k: f32| (1.0 - k * k).max(0.0).sqrt();
-    let part = 0.42 - 0.27 * smile.max(0.0);
-    let top = |k: f32| middle(k) - tall * part * bulge(k);
-    let low = |k: f32| middle(k) + tall * (1.0 - part) * bulge(k);
     let mut lips = line(&top, w + 5.0, false);
     lips.extend(line(&low, w + 5.0, true).into_iter().skip(1).take(15));
     if extra == Extra::Lips {
@@ -3146,6 +3225,52 @@ mod tests {
                     let inside =
                         (75.0..=325.0).contains(&p.x) && (165.0..=366.0 + low).contains(&p.y);
                     assert!(inside, "{face} {mood:?} {step} : {p:?}");
+                }
+            }
+        }
+    }
+
+    /// Des lèvres bordent toute la bouche qui parle, du murmure au cri.
+    #[test]
+    fn lips_follow_the_mouth_they_frame() {
+        use zogmate_proto::skin::{self as slots, PLACES, count};
+        let holds = |shape: &[Pos2], p: Pos2| {
+            let after = shape.iter().cycle().skip(1);
+            let crossed = shape.iter().zip(after).filter(|(a, b)| {
+                (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) / (b.y - a.y) * (b.x - a.x)
+            });
+            crossed.count() % 2 == 1
+        };
+        for name in ["Gloss", "Gothique", "Bisou"] {
+            let item =
+                (1..=count(slots::MOUTH)).find(|n| skin::item_name(slots::MOUTH, *n) == name);
+            let mut worn = [0; PLACES];
+            worn[slots::MOUTH] = item.unwrap();
+            for (face, step) in [1, 8]
+                .into_iter()
+                .flat_map(|f| (0..60).map(move |i| (f, i)))
+            {
+                let form = Form::new("abc", zogmate_proto::join_shape(3, face)).dressed(&worn);
+                let part = step as f32 / 59.0;
+                let now = Now {
+                    t: step as f32 * 0.17,
+                    level: part,
+                    shout: (part * 2.0 - 1.0).max(0.0),
+                    ..Default::default()
+                };
+                let parts = features(&form, Mood::Talking, now, Gaze::default(), false).0;
+                // Le seul tracé plein à 32 points : un œil en a 28.
+                let mouth =
+                    |p: &Part| p.tint == Tint::Ink && p.width == 0.0 && p.points.len() == 32;
+                let at = parts.iter().position(mouth).unwrap();
+                let lips: Vec<_> = parts[..at]
+                    .iter()
+                    .filter(|p| matches!(p.tint, Tint::Own(_)))
+                    .collect();
+                assert_eq!(lips.len(), 2, "{name}");
+                for p in &parts[at].points {
+                    let framed = lips.iter().any(|l| holds(&l.points, *p));
+                    assert!(framed, "{name} {face} {step} : {p:?}");
                 }
             }
         }

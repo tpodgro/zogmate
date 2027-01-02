@@ -122,7 +122,7 @@ function regarder(p, dx, dy, dt, calme) {
 }
 // Ce que `volumes`, `paintBehind` et `paintOver` attendent d'une flamme. `hx`, `hy` : vers le feu.
 function pose(p, x, y, size, t, { parle = false, spin = 0, vie = 1, hx = 0, hy = 1, calme = false } = {}) {
-  const f = { x, y, size, form: p.formes[p.porte], mood: parle ? 'talking' : 'calm', color: p.color, now: { t, level: p.voix, pose: POSES.calm, life: vie, lean: 0, shock: 0, shout: 0 }, light: { sky: [1.05, 0.98, 0.95], day: 0.62, fx: hx, fy: hy, behind: false, warm: 0.42, own: 0.24 + 0.25 * p.voix }, gaze: { x: p.gx, y: p.gy, aim: 0, blink: p.clin < 0 && !calme }, back: false, spin, shown: 1 };
+  const f = { x, y, size, form: p.formes[p.porte], mood: parle ? 'talking' : 'calm', color: p.color, now: { t, level: p.voix, pose: POSES.calm, life: vie, lean: 0, shock: 0, shout: 0, gum: calme ? undefined : gumAt(p, parle) }, light: { sky: [1.05, 0.98, 0.95], day: 0.62, fx: hx, fy: hy, behind: false, warm: 0.42, own: 0.24 + 0.25 * p.voix }, gaze: { x: p.gx, y: p.gy, aim: 0, blink: p.clin < 0 && !calme }, back: false, spin, shown: 1 };
   f.volume = flameVolume(x, y, size, f);
   return f;
 }

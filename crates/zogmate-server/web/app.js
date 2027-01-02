@@ -6429,7 +6429,7 @@ function portraitFlame(identity, name, gaze, turn) {
     canvas.width = Math.round(W * dots); canvas.height = Math.round(H * dots);
     g.scale(dots, dots);
     const unit = H / PORTRAIT.high, x = W / 2, y = PORTRAIT.foot * unit, size = PORTRAIT.size * unit;
-    const f = { form, now: { t: calm ? 0 : stamp / 1000, life: 1, level: talks && !calm ? Math.max(0.12, S.levels.get(u.id) || 0) : 0, pose: POSES[mood] }, mood, color, gaze: eyes, ...startleTurn({ spin: turn.at }) };
+    const f = { form, now: { t: calm ? 0 : stamp / 1000, life: 1, level: talks && !calm ? Math.max(0.12, S.levels.get(u.id) || 0) : 0, pose: POSES[mood], gum: calm ? undefined : gumAt('portrait-' + key, talks) }, mood, color, gaze: eyes, ...startleTurn({ spin: turn.at }) };
     paintLone(g, x, y, size, f, dots);
   };
   requestAnimationFrame(draw);

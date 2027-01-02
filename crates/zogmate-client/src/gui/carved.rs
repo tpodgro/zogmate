@@ -3,9 +3,10 @@
 //! `skin.js` du client web ; `SOLIDES`, dans `tools/gen-accessoires.py`, les décrit.
 
 use super::flame::CX;
+use super::gum::{self, Gum};
 use super::skin::{Hold, Life, Piece, Side};
 use super::theme::mix;
-use eframe::egui::{Color32, Pos2, pos2};
+use eframe::egui::{Color32, Pos2, Vec2, pos2, vec2};
 use serde::Deserialize;
 use std::f32::consts::{PI, TAU};
 
@@ -27,6 +28,8 @@ enum Shape {
     Facets(Vec<(Vec<P3>, P3)>),
     /// Une bulle : son centre et son rayon.
     Bubble(P3, f32),
+    /// Une bulle de chewing-gum : où elle tient aux lèvres, son milieu et son rayon.
+    Gum(P3, P3, f32),
     /// Un trait posé sur une boule : son épaisseur, le centre de la boule, ses points.
     Line(f32, P3, Vec<P3>),
 }
@@ -187,6 +190,7 @@ impl Part {
     pub fn new(Raw(kind, flags, color, gloss, d, life): Raw) -> Option<Self> {
         let shape = match (kind.as_str(), &d[..]) {
             ("bulle", &[x, y, z, r]) => Shape::Bubble([x, y, z], r),
+            ("gomme", &[a, b, c, x, y, z, r]) => Shape::Gum([a, b, c], [x, y, z], r),
             ("trait", [width, x, y, z, line @ ..]) => {
                 Shape::Line(*width, [*x, *y, *z], line.as_chunks::<3>().0.to_vec())
             }
@@ -218,6 +222,14 @@ impl Part {
             life: life.unwrap_or_default(),
         })
     }
+
+    /// Sa bulle de chewing-gum à plat, si c'en est une : ses lèvres, son milieu, son rayon.
+    pub fn gum(&self) -> Option<(Vec2, Vec2, f32)> {
+        match self.shape {
+            Shape::Gum([a, b, _], [x, y, _], r) => Some((vec2(a, b), vec2(x, y), r)),
+            _ => None,
+        }
+    }
 }
 
 /// Où est un objet, et comment il est tourné.
@@ -231,6 +243,8 @@ pub struct Place {
     pub wide: f32,
     /// Tenu par la bouche, et si elle est fermée. Rien : un chapeau ou une parure.
     pub closed: Option<bool>,
+    /// Son chewing-gum, et s'il parle.
+    pub gum: (Gum, bool),
 }
 
 /// Les facettes visibles d'un objet, avec leur profondeur. `rear` : ce qui passe derrière
@@ -283,6 +297,15 @@ pub fn pieces(parts: &[Part], at: Place, t: f32, rear: bool, out: &mut Vec<(f32,
             }
         };
         match &part.shape {
+            Shape::Gum(lip, middle, r) => {
+                let ((lip, _), (middle, z)) = (put(*lip), put(*middle));
+                let (gum, talking) = at.gum;
+                let all = gum::shapes(lip, middle, *r, gum, talking, t);
+                for (i, d) in all.into_iter().enumerate() {
+                    let z = z + i as f32 * 0.01;
+                    push(d.points, z, d.color, d.alpha, d.width, false);
+                }
+            }
             // Une bulle se voit toujours de face : un voile, un liseré, un reflet.
             Shape::Bubble(center, r) => {
                 let (p, z) = put(*center);

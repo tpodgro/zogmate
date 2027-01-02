@@ -169,6 +169,8 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
+> WARDROBE: Fire breath, Rainbow waterfall and Bubblegum come alive and follow your voice. The lips of Gothic, Gloss and Kiss follow the mouth when you talk.
+> ALL: one category shows every cosmetic in a row, with its filters.
 > RECOVERY CODE: if you lose your PC and your phone, it gives you back your account, friends and preferences. Create it in Settings, "My devices". Whoever has this code has your account: never give it to anyone.
 > OLD PCS: Zogmate gets lighter by itself when the computer can't keep up, and uses DirectX when the graphics card has no OpenGL.
 > WEBCAM: you see yourself before sharing, and you can flip the picture horizontally.
@@ -241,6 +243,8 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
+> GARDE-ROBE : Souffle de feu, Cascade arc-en-ciel et Chewing-gum prennent vie et suivent ta voix. Les lèvres de Gothique, Gloss et Bisou suivent la bouche quand tu parles.
+> TOUT : une catégorie montre tous les cosmétiques à la suite, avec ses filtres.
 > CODE DE SECOURS : si tu perds ton PC et ton téléphone, il te rend ton compte, tes amis et tes préférences. Crée-le dans Réglages, « Mes appareils ». Qui a ce code a ton compte : ne le donne à personne.
 > VIEUX PC : Zogmate s'allège tout seul quand l'ordinateur ne suit pas, et passe par DirectX quand la carte graphique n'a pas OpenGL.
 > WEBCAM : tu te vois avant de partager, et tu peux inverser l'image horizontalement.
