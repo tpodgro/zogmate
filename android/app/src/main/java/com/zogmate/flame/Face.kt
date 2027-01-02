@@ -5,6 +5,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -107,7 +108,7 @@ private fun twinkle(has: (Char) -> Boolean, x: Double, t: Double) =
     if (has('c')) 1 - clamp(t) * 0.35 * (1 + sin(t * 3.1 + x)) else 1.0
 
 /** Une couche vit autour d'un point : elle se balance, gonfle, tourne ou glisse. */
-private fun Layer.alive(t: Double, phase: Double, level: Double): List<P> {
+private fun Layer.alive(t: Double, phase: Double, level: Double, points: List<P> = this.points): List<P> {
     val v = life
     if (v == null || t <= 0) return points
     val on = clamp(t)
@@ -116,7 +117,17 @@ private fun Layer.alive(t: Double, phase: Double, level: Double): List<P> {
     val size = 1 + v[5] * wave
     val c = cos(angle) * size
     val s = sin(angle) * size
-    return points.map { P(v[0] + (it.x - v[0]) * c - (it.y - v[1]) * s + v[7] * wave, v[1] + (it.x - v[0]) * s + (it.y - v[1]) * c + v[8] * wave) }
+    // Une aile se referme et se rouvre, un poisson se retourne.
+    val thin = if (v.size < 20) 1.0 else 1 - on * v[17] * (0.5 - 0.5 * sin(t * v[18] + phase + v[19]))
+    val made = points.map { val x = (it.x - v[0]) * thin; P(v[0] + x * c - (it.y - v[1]) * s + v[7] * wave, v[1] + x * s + (it.y - v[1]) * c + v[8] * wave) }
+    if (v.size < 17) return made
+    // Une houle la parcourt : ce qui est loin de son ancre bouge plus.
+    val power = on * (1 + 0.6 * level)
+    return points.mapIndexed { i, p ->
+        val far = if (v[16] > 0) hypot(p.x - v[14], p.y - v[15]) / v[16] else if (v[16] < 0) abs(p.y - v[15]) / -v[16] else 1.0
+        val k = power * clamp(far) * sin(v[11] * p.x + v[12] * p.y - v[13] * t + phase)
+        P(made[i].x + v[9] * k, made[i].y + v[10] * k)
+    }
 }
 
 /** Le visage d'un instant. `gaze` : où il regarde, de -1 à 1. */
@@ -150,7 +161,7 @@ fun flameFace(
         if (points.isNotEmpty()) parts.add(Stroke(color, alpha, width, points.map { P(it.x, it.y + my0) }))
     }
     fun layers(slot: String, n: Int, keep: ((Char) -> Boolean) -> Boolean, put: (has: (Char) -> Boolean, pts: List<P>, l: Layer) -> Pair<List<P>, Double>) {
-        for (l in closet?.layers(slot, n).orEmpty()) {
+        for (l in closet?.layers(slot, n).orEmpty().vivid(t, 0.0, 0.0)) {
             val has = { f: Char -> f in l.flags }
             if (!keep(has)) continue
             val (pts, alpha) = put(has, l.alive(t, 0.0, 0.0), l)
@@ -580,7 +591,7 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
             else -> {
                 dy = pose.sag * 150 - (if (slot == "lunettes" || slot == "maquillage") 2 * level + 14 * shout else 4 * level + 12 * shout)
                 if (slot == "lunettes" && form.oneEyed() && layers.any { 'v' in it.flags }) {
-                    layers = layers.filter { 'v' in it.flags }.map { Layer(it.flags.replace("m", ""), it.color, it.alpha, it.width, it.points, it.life, it.axe, it.motif) }
+                    layers = layers.filter { 'v' in it.flags }.map { Layer(it.flags.replace("m", ""), it.color, it.alpha, it.width, it.points, it.life, it.axe, it.motif, it.vif) }
                     dx += 62
                     size = 1.14
                     about = P(138.0, 246.0)
@@ -615,7 +626,7 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
             }
         }
         val hair = if (slot == "barbe" && form.beard != null) layers.find { 'w' in it.flags } else null
-        for (l in layers) {
+        for (l in layers.vivid(t, form.phase, level)) {
             val has = { f: Char -> f in l.flags }
             // En volume, un vrai objet remplace ce dessin, ou `flamme.glsl` le fait lui-même.
             if (solid && has('3')) continue
@@ -713,6 +724,8 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
                 val si = sin(spark) * spark
                 points = points.map { P(cx + (it.x - cx) * co - (it.y - cy) * si, cy + (it.x - cx) * si + (it.y - cy) * co) }
             }
+            // Un petit motif qui se déplace emmène le point qui le tient.
+            val heart = l.motif?.let { l.alive(t, form.phase, level, listOf(it))[0] }
             fun add(pts: List<P>, twin: Boolean = false) {
                 val placed = pts.map { handed(put(it)) }.let { l -> if (flipped) l.map { P(400 - it.x, it.y) } else l }
                 val ink = when {
@@ -721,7 +734,7 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
                     else -> rgb(l.color)
                 }
                 val tie = if (!solid) null else Tie(
-                    held3, side, axe, twin, l.motif?.let { handed(put(if (twin) P(400 - it.x, it.y) else it)) }, has('v'), pts.minOf { it.x }, pts.maxOf { it.x }, if (slot == "tete") closet.midline(n) else null,
+                    held3, side, axe, twin, heart?.let { handed(put(if (twin) P(400 - it.x, it.y) else it)) }, has('v'), pts.minOf { it.x }, pts.maxOf { it.x }, if (slot == "tete") closet.midline(n) else null,
                 )
                 val inked = has('x') || slot == "matiere" || slot == "tatouage" || slot == "maquillage"
                 out.add(Stroke(ink, alpha * seen, l.width, placed, closed = l.width == 0.0 || has('o'), cut = inked, tie = tie))

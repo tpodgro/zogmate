@@ -133,7 +133,7 @@ function layersOf(slot, n) {
   const id = slot + n;
   // Sans points à elle, une couche suit le chemin de la précédente.
   let points;
-  if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1].at(-1).map(([flags, color, alpha, width, d, life, axe, motif]) => ({ flags, color, alpha, width, life, axe: axe?.length ? axe : null, motif, points: points = d.length ? polyline(d) : points })));
+  if (!CUT.has(id)) CUT.set(id, WARDROBE[slot][n - 1].at(-1).map(([flags, color, alpha, width, d, life, axe, motif, vif]) => ({ flags, color, alpha, width, life, axe: axe?.length ? axe : null, motif: motif?.length ? motif : null, vif, points: points = d.length ? polyline(d) : points })));
   return CUT.get(id);
 }
 
@@ -152,13 +152,102 @@ function alive({ life, points }, t, phase, level) {
   if (!life || t <= 0) return points;
   const [px, py, swing, speed, late, swell, spin, dx, dy] = life, on = clamp(t), wave = on * Math.sin(t * speed + phase + late);
   const angle = swing * wave * (1 + level) + spin * t, size = 1 + swell * wave, c = Math.cos(angle) * size, s = Math.sin(angle) * size;
-  return points.map(([a, b]) => [px + (a - px) * c - (b - py) * s + dx * wave, py + (a - px) * s + (b - py) * c + dy * wave]);
+  // Une aile se referme et se rouvre, un poisson se retourne.
+  const [flap, often, after] = life.length > 17 ? life.slice(17) : [0, 0, 0], thin = 1 - on * flap * (0.5 - 0.5 * Math.sin(t * often + phase + after));
+  const made = points.map(([a, b]) => { const q = (a - px) * thin; return [px + q * c - (b - py) * s + dx * wave, py + q * s + (b - py) * c + dy * wave]; });
+  if (life.length < 17) return made;
+  // Une houle la parcourt : ce qui est loin de son ancre bouge plus.
+  const [ax, ay, kx, ky, quick, ox, oy, reach] = life.slice(9), power = on * (1 + 0.6 * level);
+  return points.map(([x, y], i) => {
+    const far = reach > 0 ? Math.hypot(x - ox, y - oy) / reach : reach < 0 ? Math.abs(y - oy) / -reach : 1, k = power * clamp(far) * Math.sin(kx * x + ky * y - quick * t + phase);
+    return [made[i][0] + ax * k, made[i][1] + ay * k];
+  });
 }
 // Un éclat dort, puis jaillit : sa force, de 0 à 1.
 const flash = ([[x, y]], t) => clamp(t) * Math.max(0, Math.sin(t * 0.9 + x * 0.11 + y * 0.07)) ** 16;
 function flashed(points, k) {
   const n = points.length, cx = points.reduce((v, p) => v + p[0], 0) / n, cy = points.reduce((v, p) => v + p[1], 0) / n, c = Math.cos(k) * k, s = Math.sin(k) * k;
   return points.map(([a, b]) => [cx + (a - cx) * c - (b - cy) * s, cy + (a - cx) * s + (b - cy) * c]);
+}
+
+// --- Les couches vives ------------------------------------------------------------------
+// Du feu, un éclair, un reflet qui passe : une couche dont les formes se calculent à chaque
+// image, autour de son dessin. `vif`, dans `gen-accessoires.py`, les décrit ; mêmes règles que
+// `vivid.rs` de l'application. Rend des couches simples, à peindre à sa place.
+function vivid(l, t, phase, level) {
+  if (!l.vif) return [l];
+  const [kind, inks, d, inside] = l.vif, time = t > 0 ? t + phase : 0, out = [];
+  const show = (color, alpha, points, width = 0) => { if (points.length > 2 || width) out.push({ ...l, color, alpha: alpha * l.alpha, width, points, vif: null }); };
+  if (kind === 'grains') grains(inks, d, time, level, (p) => p, inside ? (color, alpha, points) => show(color, alpha, clipped(points, l.points)) : show);
+  else ({ filet: runner, reflet: gleam, eclair: bolt })[kind](inks, d, time, l, show);
+  return out;
+}
+const vividLayers = (layers, t, phase, level) => (layers.some((l) => l.vif) ? layers.flatMap((l) => vivid(l, t, phase, level)) : layers);
+// La part d'une forme d'un côté d'une droite : là où `side` est positif.
+function halved(points, side) {
+  const out = [];
+  points.forEach((p, i) => {
+    const q = points[(i + 1) % points.length], a = side(p), b = side(q);
+    if (a >= 0) out.push(p);
+    if (a >= 0 !== b >= 0) { const k = a / (a - b); out.push([mixed(p[0], q[0], k), mixed(p[1], q[1], k)]); }
+  });
+  return out;
+}
+// Une forme, coupée au bord d'une autre, sans creux.
+function clipped(points, edge) {
+  const turn = Math.sign(edge.reduce((v, [x, y], i) => { const [p, q] = edge[(i + 1) % edge.length]; return v + x * q - p * y; }, 0));
+  edge.forEach(([x, y], i) => {
+    const [p, q] = edge[(i + 1) % edge.length], side = ([a, b]) => turn * ((p - x) * (b - y) - (q - y) * (a - x));
+    if (points.some((one) => side(one) < 0)) points = halved(points, side);
+  });
+  return points;
+}
+// Une lueur qui court le long du dessin : sa durée, sa longueur (en part du chemin), sa
+// largeur, son retard, puis la part du temps où elle court.
+function runner(inks, [life, long, wide, late, busy], t, { points, flags }, show) {
+  const loop = flags.includes('o'), path = loop ? [...points, points[0]] : points, far = [0];
+  for (let i = 1; i < path.length; i++) far.push(far[i - 1] + Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]));
+  const whole = far[far.length - 1], turn = (t / life + late) % 1 / busy, ROWS = 12;
+  if (turn >= 1) return;
+  const at = (s) => {
+    const d = (loop ? (s + 1) % 1 : clamp(s)) * whole;
+    let i = 1;
+    while (i < far.length - 1 && far[i] < d) i++;
+    const k = (d - far[i - 1]) / (far[i] - far[i - 1] || 1);
+    return [mixed(path[i - 1][0], path[i][0], k), mixed(path[i - 1][1], path[i][1], k)];
+  };
+  // Sur une boucle, elle ne s'arrête jamais ; sinon, elle entre par un bout et sort par l'autre.
+  const head = loop && busy >= 1 ? turn : turn * (1 + long), line = Array.from({ length: ROWS + 1 }, (_, i) => at(head - long * (1 - i / ROWS)));
+  const soft = loop && busy < 1 ? Math.sin(turn * Math.PI) : 1;
+  for (const [color, part, alpha] of inks) {
+    const left = [], right = [];
+    line.forEach((p, i) => {
+      const a = line[Math.max(0, i - 1)], b = line[Math.min(ROWS, i + 1)], n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, k = i / ROWS, r = wide / 2 * part * Math.min(1, k * 1.25) * Math.sqrt(Math.max(0, 1 - Math.max(0, k * 6 - 5) ** 2));
+      left.push([p[0] - (b[1] - a[1]) / n * r, p[1] + (b[0] - a[0]) / n * r]); right.unshift([p[0] + (b[1] - a[1]) / n * r, p[1] - (b[0] - a[0]) / n * r]);
+    });
+    show(color, alpha * soft, [...left, ...right]);
+  }
+}
+// Un reflet qui traverse le dessin : sa durée, la part du temps où il passe, son angle, son retard.
+// Chaque encre est une bande : couleur, opacité, décalage et largeur.
+function gleam(inks, [life, busy, angle, late], t, { points }, show) {
+  const turn = (t / life + late) % 1 / busy;
+  if (turn >= 1) return;
+  const c = Math.cos(angle), s = Math.sin(angle), along = ([x, y]) => x * c + y * s, all = points.map(along), low = Math.min(...all), high = Math.max(...all), room = Math.max(...inks.map(([, , by, wide]) => Math.abs(by) + wide)), soft = turn * turn * (3 - 2 * turn), middle = mixed(low - room, high + room, soft);
+  for (const [color, alpha, by, wide] of inks) show(color, alpha, halved(halved(points, (p) => along(p) - middle - by + wide / 2), (p) => middle + by + wide / 2 - along(p)));
+}
+// Un éclair, du premier au dernier point du dessin : sa durée, la part du temps où on le voit, ses
+// écarts, son nombre de coudes, son retard. Il change de chemin plusieurs fois par seconde.
+function bolt(inks, [life, busy, jag, bends, late], t, { points }, show) {
+  const turn = (t / life + late) % 1 / busy;
+  if (turn >= 1) return;
+  const beat = Math.floor((t / life + late) * 97) % 991 + Math.floor(t * 14) % 997, [a, b] = [points[0], points[points.length - 1]], n = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+  const line = Array.from({ length: bends + 1 }, (_, i) => {
+    const k = i / bends, off = i % bends ? (loose(beat * 7 + i * 13 + 1, 0.618034) * 2 - 1) * jag : 0;
+    return [mixed(a[0], b[0], k) - (b[1] - a[1]) / n * off, mixed(a[1], b[1], k) + (b[0] - a[0]) / n * off];
+  });
+  const power = (1 - turn * turn) * (0.7 + 0.3 * loose(beat + 3, 0.754878));
+  for (const [color, alpha, wide] of inks) show(color, alpha * power, line, wide);
 }
 
 // Un poil teint : plus sombre ou plus clair que la couleur choisie, comme il l'était
@@ -173,7 +262,7 @@ function hairInk(color, base, chosen) {
 }
 // Ce qu'un œil ou une bouche dessinés à part ajoutent au visage. `put` place les points.
 function faceLayers(slot, n, t, add, keep, put) {
-  for (const l of layersOf(slot, n)) {
+  for (const l of vividLayers(layersOf(slot, n), t, 0, 0)) {
     const has = (f) => l.flags.includes(f);
     if (!keep(has)) continue;
     const { points, alpha } = put(has, alive(l, t, 0, 0), l.points, l.life);
@@ -242,8 +331,8 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
       a -= about[0]; b -= about[1];
       return across([about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy]);
     }));
-    for (const l of layers) {
-      const has = (f) => l.flags.includes(f), { axe } = l, kind = axe ? axe[0] : -1;
+    for (const drawn of layers) {
+      const has = (f) => drawn.flags.includes(f), { axe } = drawn, kind = axe ? axe[0] : -1;
       // En volume, un vrai volume remplace ce dessin, ou `flamme.glsl` le fait lui-même.
       if (solid && has('3')) continue;
       // Un tatouage est sur le visage ou dans le dos, jamais des deux côtés à la fois.
@@ -257,37 +346,43 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
       const broad = has('k') ? 1 + (wide - 1) * 0.4 : fixed || slot === 'tete' || slot === 'matiere' || slot === 'tatouage' ? wide : 1; // Des ailes ne grandissent qu'un peu.
       // Une aile bat, une étoile flotte et scintille : voir `gen-accessoires.py`.
       const flap = has('a') ? 1 + on * (0.13 * Math.sin(t * 2.6 + form.phase) + 0.06 * level * Math.sin(t * 9)) : 1, hover = has('d') ? on * 6 * Math.sin(t * 1.7 + form.phase) : 0;
-      // Une bulle monte et s'efface ; un disque tourne à plat, vu de biais.
-      const [first] = l.points, climb = has('r') ? (t * 0.32 + first[0] * 0.137 + first[1] * 0.071) % 1 : 0, rise = on * climb * 64, whirl = t * 1.3;
-      const alpha = l.alpha * (has('c') ? 1 - on * 0.35 * (1 + Math.sin(t * 3.1 + first[0])) : 1) * (has('r') ? mixed(1, Math.sin(climb * Math.PI), on) : 1) * (has('n') ? 1 - 0.75 * shout : 1);
-      const middle = slot === 'outil' ? about[0] : 200, squash = 1 - 1.375 * pose.sag, spark = has('e') ? flash(l.points, t) : 1, drop = has('j') ? 16 * shout : 0;
-      if (spark < 0.02 ) continue;
-      // Le Cyclope ne maquille qu'un œil, au milieu ; ses joues et son front, comme les autres.
-      const lone = slot === 'maquillage' && one && has('v');
-      const put = ([p, q]) => {
-        if (lone) return [200 + (p - 138) * 1.14 + dx, 246 + (q - 246) * 1.14 + dy];
-        let a = middle + (p - middle) * (slot === 'barbe' ? sides[p < 200 ? 0 : 1] / 143 : broad * flap), b = q + hover - rise;
-        // Des yeux dessinés sur des lunettes regardent, clignent et dorment.
-        if (has('y')) b = 248 + (b - 248) * (blink ? 0.12 : 1 - 0.92 * clamp((pose.sag - 0.04) / 0.09));
-        if (has('p')) { a += x * 8; b += y * 6; }
-        if (fixed) return [a, b + drop];
-        // Une barbe pend du menton : le bas se balance, et ne quitte pas le sol.
-        // Son milieu suit le visage ; ses bords restent sur ceux du corps.
-        if (slot === 'barbe') { const near = beardLoose((p - 200) / 143, q); return [a + dx * near + on * Math.max(0, b - 300) * 0.05 * wave(1.7) * (1 + level), b + (pose.sag * 150 + (dy - pose.sag * 150) * near) * clamp((380 - b) / 60), near]; }
-        if (slot === 'matiere') return [a, FLAME_BASE - (FLAME_BASE - b) * squash];
-        // Un tatouage est dans la peau : il s'affaisse avec le corps, et son milieu suit le visage.
-        if (slot === 'tatouage') { const near = beardLoose((p - 200) / 143, q); return [a + dx * near, FLAME_BASE - (FLAME_BASE - b) * squash + (dy - pose.sag * 150) * near]; }
-        if (has('h')) return [a + held[0], b + held[1]];
-        a -= about[0]; b -= about[1];
-        if (has('t')) [a, b] = [a * Math.cos(whirl) - b * Math.sin(whirl), (a * Math.sin(whirl) + b * Math.cos(whirl)) * 0.5];
-        return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
-      };
-      const side = far ? 3 : has('b') && !suit ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = skinned ? 1 : far && !has('b') ? clamp(-3 * Math.cos(facing)) : Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
-      const add = (points, twin) => out.push({ twin, color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), cut: has('x') || ['matiere', 'tatouage', 'maquillage'].includes(slot), axe: solid && axe, motif: l.motif && put(twin ? [400 - l.motif[0], l.motif[1]] : l.motif), lens: has('v'), span: solid && hold === 'beard' && [Math.min(...points.map((p) => p[0])), Math.max(...points.map((p) => p[0]))], centre: slot === 'tete' && solid && axisOf(item), hair: suit || (slot === 'barbe' && has('w')), closed: !l.width || has('o'), side, turn: hold, points: points.map(put).map(slot === 'outil' ? across : (p) => p) });
-      let points = alive(l, t, form.phase, level);
-      if (has('e')) points = flashed(points, spark);
-      add(points);
-      if (has('m') && !lone) add(points.map(([a, b]) => [400 - a, b]), true);
+      // Une couche vive ne se calcule que là où elle se peint.
+      const eyes = has('y'), peers = has('p'), still = has('h'), spun = has('t'), cosW = Math.cos(t * 1.3), sinW = Math.sin(t * 1.3);
+      for (const l of vivid(drawn, t, form.phase, level)) {
+        // Une bulle monte et s'efface ; un disque tourne à plat, vu de biais.
+        const [first] = l.points, climb = has('r') ? (t * 0.32 + first[0] * 0.137 + first[1] * 0.071) % 1 : 0, rise = on * climb * 64;
+        const alpha = l.alpha * (has('c') ? 1 - on * 0.35 * (1 + Math.sin(t * 3.1 + first[0])) : 1) * (has('r') ? mixed(1, Math.sin(climb * Math.PI), on) : 1) * (has('n') ? 1 - 0.75 * shout : 1);
+        const middle = slot === 'outil' ? about[0] : 200, squash = 1 - 1.375 * pose.sag, spark = has('e') ? flash(l.points, t) : 1, drop = has('j') ? 16 * shout : 0;
+        if (spark < 0.02) continue;
+        // Le Cyclope ne maquille qu'un œil, au milieu ; ses joues et son front, comme les autres.
+        const lone = slot === 'maquillage' && one && has('v');
+        const put = ([p, q]) => {
+          if (lone) return [200 + (p - 138) * 1.14 + dx, 246 + (q - 246) * 1.14 + dy];
+          let a = middle + (p - middle) * (slot === 'barbe' ? sides[p < 200 ? 0 : 1] / 143 : broad * flap), b = q + hover - rise;
+          // Des yeux dessinés sur des lunettes regardent, clignent et dorment.
+          if (eyes) b = 248 + (b - 248) * (blink ? 0.12 : 1 - 0.92 * clamp((pose.sag - 0.04) / 0.09));
+          if (peers) { a += x * 8; b += y * 6; }
+          if (fixed) return [a, b + drop];
+          // Une barbe pend du menton : le bas se balance, et ne quitte pas le sol.
+          // Son milieu suit le visage ; ses bords restent sur ceux du corps.
+          if (slot === 'barbe') { const near = beardLoose((p - 200) / 143, q); return [a + dx * near + on * Math.max(0, b - 300) * 0.05 * wave(1.7) * (1 + level), b + (pose.sag * 150 + (dy - pose.sag * 150) * near) * clamp((380 - b) / 60), near]; }
+          if (slot === 'matiere') return [a, FLAME_BASE - (FLAME_BASE - b) * squash];
+          // Un tatouage est dans la peau : il s'affaisse avec le corps, et son milieu suit le visage.
+          if (slot === 'tatouage') { const near = beardLoose((p - 200) / 143, q); return [a + dx * near, FLAME_BASE - (FLAME_BASE - b) * squash + (dy - pose.sag * 150) * near]; }
+          if (still) return [a + held[0], b + held[1]];
+          a -= about[0]; b -= about[1];
+          if (spun) [a, b] = [a * cosW - b * sinW, (a * sinW + b * cosW) * 0.5];
+          return [about[0] + a * c - b * s + dx, about[1] + a * s + b * c + dy];
+        };
+        const side = far ? 3 : has('b') && !suit ? (has('q') ? 2 : 0) : has('f') ? 1 : has('q') ? -1 : 0, seen = skinned ? 1 : far && !has('b') ? clamp(-3 * Math.cos(facing)) : Math.abs(side) === 1 && !has('k') ? clamp((1 + side * Math.cos(facing)) * 3) : 1; // Il s'efface en passant de l'autre côté.
+        // Un petit motif qui se déplace emmène le point qui le tient.
+        const [heart] = l.motif ? alive({ life: l.life, points: [l.motif] }, t, form.phase, level) : [];
+        const add = (points, twin) => out.push({ twin, fire: !!drawn.vif, color: hair && has('w') ? hairInk(l.color, hair.color, skin.poil) : l.color, alpha: alpha * seen, width: l.width, glow: has('l'), cut: has('x') || ['matiere', 'tatouage', 'maquillage'].includes(slot), axe: solid && axe, motif: heart && put(twin ? [400 - heart[0], heart[1]] : heart), lens: has('v'), span: solid && hold === 'beard' && [Math.min(...points.map((p) => p[0])), Math.max(...points.map((p) => p[0]))], centre: slot === 'tete' && solid && axisOf(item), hair: suit || (slot === 'barbe' && has('w')), closed: !l.width || has('o'), side, turn: hold, points: points.map(put).map(slot === 'outil' ? across : (p) => p) });
+        let points = alive(l, t, form.phase, level);
+        if (has('e')) points = flashed(points, spark);
+        add(points);
+        if (has('m') && !lone) add(points.map(([a, b]) => [400 - a, b]), true);
+      }
     }
   }
   if (solid && when !== 'under') out.push(...solidParts(form, when, mood, { x, y, aim, blink }, { t, level: voice, shout: cry, shock, lean, pose, gum }, facing));
@@ -428,7 +523,9 @@ function jets(item, t, voice, put) {
   for (const [kind, inks, d] of WARDROBE.jets[item] || []) (kind === 'nappe' ? pourSheet : grains)(inks, d, Math.max(0, t), voice, put, show);
   return out;
 }
-const along = (d, i, s) => [0, 1, 2].map((k) => (1 - s) ** 2 * d[i + k] + 2 * s * (1 - s) * d[i + 3 + k] + s * s * d[i + 6 + k]);
+const along = (d, i, s) => { const a = (1 - s) * (1 - s), b = 2 * s * (1 - s), c = s * s; return [a * d[i] + b * d[i + 3] + c * d[i + 6], a * d[i + 1] + b * d[i + 4] + c * d[i + 7], a * d[i + 2] + b * d[i + 5] + c * d[i + 8]]; };
+// Le tour d'une goutte : une petite se contente de moins de points.
+const DROPS = [10, 18].map((n) => Array.from({ length: n }, (_, i) => [Math.cos(i / n * 2 * Math.PI), Math.sin(i / n * 2 * Math.PI)]));
 const loose = (seed, by) => seed * by % 1; // Un hasard régulier, le même partout.
 function grains(inks, d, t, voice, put, show) {
   const [n, life] = d, [r0, r1, peak, r2, near, far, rise, point, rush, reach, grow, puff, puffs, swirl, shape, single, fade] = d.slice(11);
@@ -446,14 +543,11 @@ function grains(inks, d, t, voice, put, show) {
   const one = ([color, part, until, alpha], { age, spot, size, aim, stretch }) => {
     // Une encre s'éteint en rapetissant.
     const r = size * part * clamp((until - age) * 6);
-    if (r < 0.3) return;
-    const p = spot(Math.min(1, part)), c = Math.cos(aim), s = Math.sin(aim), count = shape ? 8 : 18;
-    show(color, alpha * (fade ? 1 - age * age : 1), Array.from({ length: count }, (_, i) => {
-      const e = i / count * TAU;
-      if (shape) { const q = i % 2 ? r * 0.26 : r; return [p[0] + Math.cos(e + c * 0.3) * q, p[1] + Math.sin(e + c * 0.3) * q]; }
-      const ahead = Math.max(0, Math.cos(e)), x = Math.cos(e) * r * (1 + stretch * ahead * ahead), y = Math.sin(e) * r * (1 - 0.5 * Math.min(1, stretch) * ahead);
-      return [p[0] + x * c - y * s, p[1] + x * s + y * c];
-    }));
+    if (r < 0.7) return;
+    const p = spot(Math.min(1, part)), c = Math.cos(aim), s = Math.sin(aim), slim = 1 - 0.5 * Math.min(1, stretch);
+    const corner = shape ? (_, i) => { const e = i / 8 * TAU + c * 0.3, q = i % 2 ? r * 0.26 : r; return [p[0] + Math.cos(e) * q, p[1] + Math.sin(e) * q]; }
+      : ([cos, sin]) => { const ahead = Math.max(0, cos), x = cos * r * (1 + stretch * ahead * ahead), y = sin * r * (1 - (1 - slim) * ahead); return [p[0] + x * c - y * s, p[1] + x * s + y * c]; };
+    show(color, alpha * (fade ? 1 - age * age : 1), shape ? Array.from({ length: 8 }, corner) : DROPS[r < 7 ? 0 : 1].map(corner));
   };
   if (single) for (const g of all) one(inks[g.seed % inks.length], g); else for (const ink of inks) for (const g of all) one(ink, g);
 }
@@ -503,8 +597,10 @@ function solidParts(form, when, mood, gaze, now, facing) {
     for (const { kind, flags, color, gloss, d, life, faces } of facetsOf(slot, item)) {
       if ((flags.includes('r') && !closed) || (flags.includes('g') && closed)) continue;
       const drop = flags.includes('j') && !closed ? 12 : 0, glow = flags.includes('l'), dip = flags.includes('p') ? 0.3 : 0, big = slot === 'bouche' ? 1 : wide;
-      const [px, py, swing, speed, late, swell, , dx, dy] = life || [0, 0, 0, 0, 0, 0, 0, 0, 0], wave = clamp(t) * Math.sin(t * speed + late), co = Math.cos(swing * wave), si = Math.sin(swing * wave), size = 1 + swell * wave;
-      const put = ([x, y, z]) => { const a = (x - px) * size, b = (y - py) * size, p = spin([ox + (px + a * co - b * si + dx * wave) * (slot === 'bouche' ? 1 : big), oy + py + a * si + b * co + dy * wave + drop, oz + z * (slot === 'bouche' ? size : big)]); return [FLAME_X + p[0], p[1] + p[2] * dip, p[2]]; };
+      const [px, py, swing, speed, late, swell, round, dx, dy] = life || [0, 0, 0, 0, 0, 0, 0, 0, 0], wave = clamp(t) * Math.sin(t * speed + late), co = Math.cos(swing * wave), si = Math.sin(swing * wave), size = 1 + swell * wave;
+      // Un tour complet, sans fin, autour de la verticale de son milieu : un globe, une lune.
+      const cr = Math.cos(round * t), sr = Math.sin(round * t);
+      const put = ([u, y, w]) => { const x = px + (u - px) * cr + w * sr, z = w * cr - (u - px) * sr, a = (x - px) * size, b = (y - py) * size, p = spin([ox + (px + a * co - b * si + dx * wave) * (slot === 'bouche' ? 1 : big), oy + py + a * si + b * co + dy * wave + drop, oz + z * (slot === 'bouche' ? size : big)]); return [FLAME_X + p[0], p[1] + p[2] * dip, p[2]]; };
       const push = (points, z, ink, alpha, more) => { if (z < 0 === (when === 'behind')) all.push([z, { color: ink, alpha, width: 0, glow, hair: true, closed: true, side: 0, turn: '', points, ...more }]); };
       if (kind === 'bulle') {
         // Une bulle se voit toujours de face : un voile, un liseré, un reflet.
@@ -527,7 +623,7 @@ function solidParts(form, when, mood, gaze, now, facing) {
         continue;
       }
       for (const { points, normal } of faces) {
-        const a = [normal[0] * co - normal[1] * si, normal[0] * si + normal[1] * co, normal[2]], n = spin(a);
+        const nx = normal[0] * cr + normal[2] * sr, a = [nx * co - normal[1] * si, nx * si + normal[1] * co, normal[2] * cr - normal[0] * sr], n = spin(a);
         if (n[2] - n[1] * dip <= 0) continue;
         const on = points.map(put), z = on.reduce((v, p) => v + p[2], 0) / on.length;
         if (z < 0 !== (when === 'behind')) continue;
@@ -647,7 +743,18 @@ function turnCard(back, spin) {
 function paintParts(g, parts, { color, light, now, form, mood }, open, turned = null) {
   const own = flameInk(color, form.skin.matiere), seam = 1 / Math.max(0.05, Math.hypot(g.getTransform().a, g.getTransform().b));
   g.lineCap = g.lineJoin = 'round';
+  // Des formes pleines et opaques d'une même encre, qui se suivent, se peignent d'un seul coup : un
+  // feu en a des centaines. Un reflet se parcourt à l'envers, sinon il trouerait ce qu'il recouvre.
+  let held = null;
+  const pour = () => { if (held) { g.globalAlpha = open; g.fillStyle = held; g.fill(); held = null; } };
   for (const p of parts) for (const points of turned ? turned(p.points, p.turn, p.side, p) : [p.points]) {
+    if (p.fire && !p.width && p.alpha === 1 && !points.faded && !points.open && p.color !== 'F' && (!light || p.glow)) {
+      if (held !== p.color) { pour(); held = p.color; g.beginPath(); }
+      const n = points.length - 1;
+      for (let i = 0; i <= n; i++) { const [a, b] = points[p.twin ? n - i : i]; if (i) g.lineTo(a, b); else g.moveTo(a, b); }
+      g.closePath(); continue;
+    }
+    pour();
     let ink = p.color === 'F' ? own(p) : p.color;
     if (light && !p.glow) {
       const lit = pieceLit(ink, light, partMiddle(points), now.pose.sag * 150);
@@ -661,4 +768,5 @@ function paintParts(g, parts, { color, light, now, form, mood }, open, turned = 
     if (p.closed && !points.open) g.closePath();
     if (p.width) { g.strokeStyle = ink; g.lineWidth = p.width; g.stroke(); } else { g.fillStyle = ink; g.fill(); if (p.seam) { g.strokeStyle = ink; g.lineWidth = seam; g.stroke(); } }
   }
+  pour();
 }

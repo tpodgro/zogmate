@@ -238,6 +238,8 @@ mod vault;
 mod viewer;
 #[path = "gui/village.rs"]
 mod village;
+#[path = "gui/vivid.rs"]
+mod vivid;
 #[path = "gui/weak.rs"]
 mod weak;
 #[path = "gui/webcam.rs"]
