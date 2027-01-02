@@ -91,7 +91,6 @@ private suspend fun fetch(store: Store, cache: File, url: String, name: String):
 @Composable
 fun GifPage(pick: (File) -> Unit) {
     val store = LocalStore.current
-    val hands = LocalHands.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val home = context.filesDir

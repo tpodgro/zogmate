@@ -488,7 +488,7 @@ class ScreensTest {
         // Une nouvelle peut mener à la sauvegarde du compte.
         rule.runOnIdle { store.go(com.zogmate.app.Go.Backup) }
         settle()
-        rule.onNodeWithText("8 caractères au moins").assertExists()
+        rule.onNodeWithText("Créer mon code de secours").assertExists()
         picture("23-sauvegarde")
         rule.runOnIdle { org.junit.Assert.assertNull(store.now.leading) }
     }
@@ -1492,7 +1492,7 @@ class ScreensTest {
         tap("GIF")
         settle()
         picture("125-gif-sans-cle")
-        rule.onNodeWithText("Créer une clé").assertExists()
+        rule.onNodeWithText("La recherche de GIF n'est pas disponible dans cette version.").assertExists()
         rule.runOnIdle { store.openChat("d2") }
     }
 
@@ -1693,7 +1693,7 @@ class ScreensTest {
         tap("Toi")
         rule.onNodeWithText("Application").performScrollTo().performClick()
         settle()
-        rule.onNodeWithText("Clé GIPHY").performScrollTo().performClick()
+        rule.onNodeWithText("Laisser Zogmate tourner écran éteint").performScrollTo().performClick()
         settle()
         picture("140-application")
     }
