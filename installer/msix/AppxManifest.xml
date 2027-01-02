@@ -44,9 +44,11 @@
           </uap:Protocol>
         </uap:Extension>
         <!-- Raccourci sur le bureau, posé et retiré par Windows avec
-             l'application. Windows 10 ignore cette extension. -->
+             l'application. Windows 10 ignore cette extension. L'icône est un
+             fichier à part : avec celle de zogmate.exe, Windows montre une page
+             blanche. -->
         <desktop7:Extension Category="windows.shortcut">
-          <desktop7:Shortcut File="$(Desktop)\Zogmate.lnk" Icon="zogmate.exe" />
+          <desktop7:Shortcut File="$(Desktop)\Zogmate.lnk" Icon="zogmate.ico" />
         </desktop7:Extension>
       </Extensions>
     </Application>

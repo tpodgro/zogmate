@@ -307,6 +307,8 @@ fn main() -> eframe::Result {
     twitch::forget_player();
     if update::kind() == update::Kind::Store {
         update::store::reopen_after_update();
+        #[cfg(windows)]
+        zogmate_client::pins::mend_soon();
     }
 
     let mut viewport = egui::ViewportBuilder::default()
