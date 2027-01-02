@@ -33,7 +33,11 @@ class Stroke internal constructor(
  * menton. Mêmes règles que `turnHead`, dans `scene.js`.
  */
 internal class Tie(
-    val hold: Hold, val side: Int = 0, val axe: DoubleArray? = null, val twin: Boolean = false, val star: Boolean = false,
+    val hold: Hold, val side: Int = 0, val axe: DoubleArray? = null, val twin: Boolean = false,
+    /** Le point par lequel la peau tient un petit motif : il tourne d'un bloc. */
+    val motif: P? = null,
+    /** Un verre de lunettes : il reste plat. */
+    val lens: Boolean = false,
     val from: Double = 0.0, val to: Double = 0.0, val midline: DoubleArray? = null,
 )
 
@@ -559,7 +563,7 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
             else -> {
                 dy = pose.sag * 150 - (if (slot == "lunettes" || slot == "maquillage") 2 * level + 14 * shout else 4 * level + 12 * shout)
                 if (slot == "lunettes" && form.oneEyed() && layers.any { 'v' in it.flags }) {
-                    layers = layers.filter { 'v' in it.flags }.map { Layer(it.flags.replace("m", ""), it.color, it.alpha, it.width, it.points, it.life, it.axe) }
+                    layers = layers.filter { 'v' in it.flags }.map { Layer(it.flags.replace("m", ""), it.color, it.alpha, it.width, it.points, it.life, it.axe, it.motif) }
                     dx += 62
                     size = 1.14
                     about = P(138.0, 246.0)
@@ -652,9 +656,6 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
                 abs(side) == 1 && !has('k') -> clamp((1 + side * cos(facing)) * 3)
                 else -> 1.0
             }
-            val star = slot == "matiere" && l.width == 0.0 && "ecrd".any(has) && l.points.let { p ->
-                p.maxOf { it.x } - p.minOf { it.x } < 44 && p.maxOf { it.y } - p.minOf { it.y } < 44
-            }
             val middle = if (slot == "outil") about.x else 200.0
             val squash = 1 - 1.375 * pose.sag
             val drop = if (has('j')) 16 * shout else 0.0
@@ -703,7 +704,7 @@ fun skinParts(form: Form, depth: Depth, mood: Mood, now: Now, color: Int, gaze: 
                     else -> rgb(l.color)
                 }
                 val tie = if (!solid) null else Tie(
-                    held3, side, axe, twin, star, pts.minOf { it.x }, pts.maxOf { it.x }, if (slot == "tete") closet.midline(n) else null,
+                    held3, side, axe, twin, l.motif?.let { handed(put(if (twin) P(400 - it.x, it.y) else it)) }, has('v'), pts.minOf { it.x }, pts.maxOf { it.x }, if (slot == "tete") closet.midline(n) else null,
                 )
                 val inked = has('x') || slot == "matiere" || slot == "tatouage" || slot == "maquillage"
                 out.add(Stroke(ink, alpha * seen, l.width, placed, closed = l.width == 0.0 || has('o'), cut = inked, tie = tie))

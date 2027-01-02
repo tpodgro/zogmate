@@ -105,7 +105,7 @@ fun LobbyScene(state: State, voices: Voices, s: Server, modifier: Modifier, whol
     val light: Light = remember(minute, state.account.lobbyLight) { lightAt(lobbyHour(state.account.lobbyLight)) }
     var plan by remember(place) { mutableStateOf<Plan?>(null) }
     var wide by remember { mutableIntStateOf(0) }
-    var lives by remember { mutableStateOf(lobby.lives()) }
+    var lives by remember { mutableStateOf(lobby.lives() to lobby.crowd) }
     var frame by remember { mutableLongStateOf(0) }
     var clock by remember { mutableStateOf(0.0) }
     val levels = LocalLevels.current
@@ -121,7 +121,7 @@ fun LobbyScene(state: State, voices: Voices, s: Server, modifier: Modifier, whol
         if (wide == 0) return@LaunchedEffect
         // Les arrivées se suivent : une seule composition pour toutes.
         if (lobby.ground != null) delay(120)
-        val made = withContext(Dispatchers.Default) { runCatching { decor(context).bake(place, light, lives, wide) }.getOrNull() } ?: return@LaunchedEffect
+        val made = withContext(Dispatchers.Default) { runCatching { decor(context).bake(place, light, lives.first, lives.second, wide) }.getOrNull() } ?: return@LaunchedEffect
         lobby.show(made, fade = !calm)
         frame++
     }
@@ -131,7 +131,7 @@ fun LobbyScene(state: State, voices: Voices, s: Server, modifier: Modifier, whol
         fun step(dt: Double) {
             val (st, v, sv) = latest
             lobby.step(sv, v, levels.value, st.account.userVolumes, { id, name -> flameColor(name, sv.looks[id]) }, p, dt, calm)
-            val new = lobby.lives()
+            val new = lobby.lives() to lobby.crowd
             if (new != lives) lives = new
             if (!calm) clock += dt
         }

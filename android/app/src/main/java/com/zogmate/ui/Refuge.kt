@@ -362,7 +362,7 @@ private class NightPaint(private val brush: Brush) {
         val fire = see(chart.fire)
         val size = 0.7 + 0.5 * part
         brush.paint.glow(g, fire.x.toFloat(), fire.y.toFloat(), 5.4 * unit * size, 4.2 * unit * size, 0xff502b, 0.35 + 0.2 * part)
-        brush.paint.fire(g, fire.x.toFloat(), (fire.y + 0.15 * unit).toFloat(), unit * 1.15, 0.28 + 0.5 * part, time)
+        brush.paint.fire(g, fire.x.toFloat(), (fire.y + 0.15 * unit).toFloat(), unit * 1.15, 0.28 + 0.5 * part, time, null)
         if (me != null) marks(g, ::see, unit, v, chart, ghost, time)
         for ((seat, at) in night.ashes) if (seat in t.seats.indices) ashes(g, see(at), unit, brush.color(state.server, t, seat), time)
         if (me != null && !ghost) dark(g, w, h, ::see, unit, night, chart)

@@ -367,7 +367,7 @@ private class Parlor3(val brush: Brush) {
         if (ground != null) {
             brush.put(c, ground, view.left, view.top, view.wide, view.high)
             val f = view.at(look.fire)
-            brush.paint.fire(c, f.x.toFloat(), f.y.toFloat(), view.unit(look.fire), 0.62, time)
+            brush.paint.fire(c, f.x.toFloat(), f.y.toFloat(), view.unit(look.fire), 0.62, time, null)
             warmed()
             // Après le feu : son éclat ne connaît pas les gradins, et y dessinerait ce qu'ils cachent.
             if (stands != null && tiers != null) {

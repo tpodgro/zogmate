@@ -54,7 +54,7 @@ object Closet {
 private fun Int.solid() = Color(0xff000000 or toLong())
 
 /** `points` : où elle est une fois tournée ; `seam` : un pixel, pour les joints. */
-internal fun DrawScope.paint(part: Stroke, points: List<P> = part.points, closed: Boolean = part.closed, seam: Float = 1f) {
+internal fun DrawScope.paint(part: Stroke, points: List<P> = part.points, closed: Boolean = part.closed, seam: Float = 1f, fade: Double = 1.0) {
     val tool = part.tool
     if (tool != null) {
         val sheet = Closet.sheet ?: return
@@ -85,7 +85,7 @@ internal fun DrawScope.paint(part: Stroke, points: List<P> = part.points, closed
         if (i == 0) path.moveTo(p.x.toFloat(), p.y.toFloat()) else path.lineTo(p.x.toFloat(), p.y.toFloat())
     }
     if (closed) path.close()
-    val ink = part.color.solid().copy(alpha = part.alpha.toFloat().coerceIn(0f, 1f))
+    val ink = part.color.solid().copy(alpha = (part.alpha * fade).toFloat().coerceIn(0f, 1f))
     if (part.width > 0) {
         drawPath(path, ink, style = Line(part.width.toFloat(), cap = StrokeCap.Round, join = StrokeJoin.Round))
     } else {

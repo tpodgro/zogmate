@@ -20,6 +20,8 @@ class Layer(
     val life: DoubleArray?,
     /** Comment elle tourne avec une flamme en volume : voir `TENUES` dans le générateur. */
     val axe: DoubleArray? = null,
+    /** Le point qui tient un petit motif : voir `motifs` dans le générateur. */
+    val motif: P? = null,
 )
 
 /** Une pièce d'un objet en volume : voir `SOLIDES` dans le générateur. */
@@ -78,8 +80,9 @@ class Wardrobe(text: String) {
                     alpha = l[2].jsonPrimitive.double,
                     width = l[3].jsonPrimitive.double,
                     points = l[4].numbers().let { if (it.isNotEmpty()) path = polyline(it); path },
-                    life = (l.getOrNull(5) as? JsonArray)?.numbers(),
-                    axe = (l.getOrNull(6) as? JsonArray)?.numbers()?.let { it.copyOf(max(6, it.size)) },
+                    life = (l.getOrNull(5) as? JsonArray)?.numbers()?.takeIf { it.isNotEmpty() },
+                    axe = (l.getOrNull(6) as? JsonArray)?.numbers()?.takeIf { it.isNotEmpty() }?.let { it.copyOf(max(6, it.size)) },
+                    motif = (l.getOrNull(7) as? JsonArray)?.numbers()?.let { P(it[0], it[1]) },
                 )
             }
         }

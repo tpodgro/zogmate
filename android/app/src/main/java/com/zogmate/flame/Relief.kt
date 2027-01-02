@@ -179,7 +179,7 @@ internal fun DrawScope.drawShot(shot: Shot, seam: Float) {
     fun dress(depth: Depth, on: Turner) {
         for (p in skinParts(form, depth, shot.mood, now, shot.color, gaze, false, shot.back, shot.spin, true)) {
             for (placed in on.place(p.points, p.tie ?: continue, p.width, p.closed)) {
-                if (placed.points.isNotEmpty()) paint(p, placed.points, p.closed && !placed.open, seam)
+                if (placed.points.isNotEmpty()) paint(p, placed.points, p.closed && !placed.open, seam, 1 - placed.faded)
             }
         }
     }
@@ -205,7 +205,7 @@ internal fun DrawScope.drawShot(shot: Shot, seam: Float) {
     if (!shot.back || shot.spin != 0.0) for (p in flameFace(form, shot.mood, now, gaze, false, true)) {
         for (placed in on.place(p.points, FACE, p.width, p.closed)) {
             val at = placed.points
-            paint(p, at, p.closed && !placed.open)
+            paint(p, at, p.closed && !placed.open, fade = 1 - placed.faded)
             if (p.color != INK || p.width > 0 || p.points.size != 28) continue
             // Un œil est une bille : la lumière s'y reflète.
             val left = at.minOf { it.x }

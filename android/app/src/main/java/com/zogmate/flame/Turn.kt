@@ -72,7 +72,10 @@ private const val COLS = 16
 
 /** Une hauteur de la peau : où elle commence et finit, et sa profondeur devant puis derrière. */
 internal class Row(val mid: Double, val half: Double, val front: DoubleArray, val rear: DoubleArray)
-internal class Hull(val rows: List<Row>, val soft: List<Row>, val low: Double, val high: Double, val wide: Double, val tall: Double)
+/** `foot` : son bord du bas, de la hauteur la plus large au pied : milieu, demi-largeur, hauteur. */
+internal class Hull(
+    val rows: List<Row>, val soft: List<Row>, val low: Double, val high: Double, val wide: Double, val tall: Double, val foot: List<V>,
+)
 
 /** La peau d'une flamme au repos : la même surface que `flamme.glsl`. */
 internal fun hullOf(form: Form): Hull {
@@ -155,7 +158,21 @@ internal fun hullOf(form: Form): Hull {
         val mid = (west + east) / 2
         val half = max(0.01, (east - west) / 2)
         fun at(way: Int) = DoubleArray(COLS + 1) { ray(mid + half * 0.998 * angle(it), y, way) ?: 0.0 }
-        rows += Row(mid, half, at(1), at(-1))
+        val front = at(1)
+        val rear = at(-1)
+        // Sur les côtés, le devant rejoint le dos : aucun joint ne s'ouvre entre un motif et sa suite.
+        for (i in intArrayOf(0, COLS)) {
+            front[i] = (front[i] + rear[i]) / 2
+            rear[i] = front[i]
+        }
+        rows += Row(mid, half, front, rear)
+    }
+    // Tout en bas, le pied s'arrondit et un rayon passe à côté : il n'y a plus de peau.
+    val bare = rows.indexOfFirst { it.half > 0.01 }
+    val foot = if (bare < 0) emptyList() else {
+        var widest = bare
+        for (j in bare..ROWS / 2) if (rows[j].half >= rows[widest].half) widest = j
+        (widest downTo bare).map { V(rows[it].mid, rows[it].half, mixed(low, high, it / ROWS.toDouble())) }
     }
     // Un dessin du visage garde sa forme sur les côtés et sous la bouche : la même peau, aux
     // pentes adoucies. Seuls ses bords s'en écartent, et la vue les arrête à ceux de la flamme.
@@ -183,11 +200,21 @@ internal fun hullOf(form: Form): Hull {
         }
         Row(r.mid, r.half, eased(r.front, 1), eased(r.rear, -1))
     }
-    return Hull(rows, soft, low, high, bx, by)
+    return Hull(rows, soft, low, high, bx, by, foot)
 }
 
-/** Une forme placée. `open` : un trait coupé, qu'on ne referme pas. */
-internal class Placed(val points: List<P>, val open: Boolean = false)
+/** Une forme placée. `open` : un trait coupé, qu'on ne referme pas ; `faded` : ce qu'elle a d'effacé. */
+internal class Placed(val points: List<P>, val open: Boolean = false, val faded: Double = 0.0)
+
+/** Ce que s'efface une forme vue par la tranche, au bord de la flamme : il n'en resterait qu'un filet. */
+private fun fading(shown: Double) = 1 - clamp((shown - 0.012) / 0.05)
+
+/** `from`, ses points avant de tourner. Large à l'origine, et vue par la tranche : elle s'efface. */
+private fun thinned(points: List<P>, from: List<P>): Double {
+    fun across(all: List<P>) = all.maxOf { it.x } - all.minOf { it.x }
+    val own = across(from)
+    return if (own > 14) 1 - clamp((across(points) / own - 0.05) / 0.11) else 0.0
+}
 
 /** Des points serrés : une longue ligne droite doit pouvoir suivre une surface ronde. */
 private fun dense(points: List<P>, closed: Boolean): List<P> {
@@ -276,6 +303,42 @@ internal class Skin(form: Form, private val middle: Double, wide: Double, tall: 
     fun depth(a: Double, b: Double) = probe(a, b, 1, hull.rows).z * kx
     fun face(a: Double, b: Double) = probe(a, b, 1, hull.soft).z * kx
 
+    /**
+     * Le pied est plus rond que le dessin : ce qui en dépasse vers le bas va au plus près sur
+     * son bord, au lieu de se pincer vers le milieu.
+     */
+    private fun footed(p: P, from: Int): P {
+        val foot = hull.foot
+        val x = (p.x - FLAME_X) / BODY / kx
+        val y = (middle - p.y) / BODY / ky
+        if (foot.isEmpty() || y >= foot[0].z) return p
+        val side = if (x < foot[0].x * from) -1 else 1
+        fun edge(f: V) = P(f.x * from + side * f.y, f.z)
+        for (i in 1 until foot.size) {
+            val a = edge(foot[i - 1])
+            val b = edge(foot[i])
+            if (y >= b.y && y <= a.y && (mixed(b.x, a.x, (y - b.y) / (a.y - b.y)) - x) * side >= 0) return p
+        }
+        // Le dessous est plat, puis le bord remonte.
+        val last = foot.last()
+        var best = P(last.x * from, last.z)
+        var far = Double.MAX_VALUE
+        fun near(a: P, b: P) {
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val k = clamp(((x - a.x) * dx + (y - a.y) * dy) / max(1e-9, dx * dx + dy * dy))
+            val on = P(a.x + dx * k, a.y + dy * k)
+            val d = (on.x - x) * (on.x - x) + (on.y - y) * (on.y - y)
+            if (d < far) { best = on; far = d }
+        }
+        near(best, edge(last))
+        for (i in 1 until foot.size) near(edge(foot[i - 1]), edge(foot[i]))
+        return P(FLAME_X + best.x * kx * BODY, middle - best.y * ky * BODY)
+    }
+
+    /** La hauteur du dessin où la flamme touche le sol. */
+    val ground = hull.foot.lastOrNull()?.let { middle - it.z * ky * BODY } ?: Double.MAX_VALUE
+
     /** Un trait s'arrête au bord ; un aplat le longe. */
     fun lay(points: List<P>, turn: Double, from: Int, width: Double, closed: Boolean, real: Boolean = false): List<Placed> {
         val c = cos(turn)
@@ -284,7 +347,8 @@ internal class Skin(form: Form, private val middle: Double, wide: Double, tall: 
         val thin = width / 2 / BODY / kx
         val rows = if (real) hull.rows else hull.soft
         class Put(val at: P, val on: Boolean, val inner: Double)
-        val put = dense(if (width > 0 && closed) points + points.first() else points, width == 0.0).map { q ->
+        val put = dense(if (width > 0 && closed) points + points.first() else points, width == 0.0).map { at ->
+            val q = footed(at, from)
             val p = probe(q.x, q.y, from, rows)
             val on = p.slide * c + p.sink * s > 1e-3
             val west = mixed(sides[p.j].x, sides[p.j + 1].x, p.k)
@@ -296,31 +360,46 @@ internal class Skin(form: Form, private val middle: Double, wide: Double, tall: 
             Put(P(FLAME_X + x * kx * BODY, q.y), on, if (on) min(x - left, right - x) else 0.0)
         }
         // Pas de filet au bord.
-        if (width == 0.0) return if (put.maxOf { it.inner } > 0.012) listOf(Placed(put.map { it.at })) else emptyList()
+        if (width == 0.0) return put.maxOf { it.inner }.let { shown ->
+            if (shown > 0.012) listOf(Placed(put.map { it.at }, faded = fading(shown))) else emptyList()
+        }
         val runs = mutableListOf<MutableList<Put>>()
         put.forEachIndexed { i, p ->
             if (!p.on) return@forEachIndexed
             if (i == 0 || !put[i - 1].on) runs += mutableListOf<Put>()
             runs.last() += p
         }
-        return runs.filter { r -> r.size > 1 && r.any { it.inner > 0.02 } }.map { r -> Placed(r.map { it.at }, true) }
+        return runs.filter { r -> r.size > 1 && r.any { it.inner > 0.02 } }.map { r -> Placed(r.map { it.at }, true, fading(r.maxOf { it.inner })) }
     }
 
-    /** Un petit éclat garde sa forme : il suit la peau par son milieu, à peine tassé sur les côtés. */
-    fun pin(points: List<P>, turn: Double, from: Int): List<Placed> {
+    /** Un petit motif garde sa forme : il suit la peau par `heart`, à peine tassé sur les côtés. */
+    fun pin(points: List<P>, heart: P, turn: Double, from: Int): List<Placed> {
         val c = cos(turn)
         val s = sin(turn)
-        val ca = points.sumOf { it.x } / points.size
-        val cb = points.sumOf { it.y } / points.size
-        val p = probe(ca, cb, from, hull.rows)
+        val own = footed(heart, from)
+        val p = probe(own.x, own.y, from, hull.rows)
         val sides = edges(c * from, s * from)
-        val face = (p.slide * c + p.sink * s) / hypot(p.slide, p.sink)
+        val face = (p.slide * c + p.sink * s) / max(1e-6, hypot(p.slide, p.sink))
         // Au bout d'une mèche, la peau n'a plus de pente à mesurer.
         if (!(face > 0.12)) return emptyList()
-        return listOf(Placed(points.map { q ->
-            val r = probe(ca, q.y, from, hull.rows)
-            val x = p.x * c + p.z * s + (q.x - ca) * min(1.0, face * 1.25) / kx / BODY
-            P(FLAME_X + clamp(x, mixed(sides[r.j].x, sides[r.j + 1].x, r.k), mixed(sides[r.j].y, sides[r.j + 1].y, r.k)) * kx * BODY, q.y)
+        fun held(q: P): P {
+            val r = probe(FLAME_X, q.y, from, hull.rows)
+            fun at(v: Double) = FLAME_X + v * kx * BODY
+            return P(clamp(q.x, at(mixed(sides[r.j].x, sides[r.j + 1].x, r.k)), at(mixed(sides[r.j].y, sides[r.j + 1].y, r.k))), q.y)
+        }
+        val x = FLAME_X + (p.x * c + p.z * s) * kx * BODY
+        val core = held(P(x, min(ground, own.y)))
+        return listOf(Placed(points.map { o ->
+            val q = P(x + (o.x - heart.x) * min(1.0, face * 1.25), min(ground, o.y + own.y - heart.y))
+            fun part(k: Double) = P(mixed(core.x, q.x, k), mixed(core.y, q.y, k))
+            fun inside(r: P) = held(r).x == r.x
+            if (inside(q)) q else {
+                // Passé le bord, il se resserre vers son milieu au lieu de s'étaler le long.
+                var on = 0.0
+                var off = 1.0
+                repeat(7) { val k = (on + off) / 2; if (inside(part(k))) on = k else off = k }
+                held(part(on))
+            }
         }))
     }
 }
@@ -364,21 +443,26 @@ internal class Turner(form: Form, now: Now, gaze: P, back: Boolean, private val 
     private val c = cos(yaw)
     private val s = sin(yaw)
 
-    /** Tourné de `turn`, à la profondeur `deep`. Passé de l'autre côté, un point s'arrête au bord par où il est sorti. */
-    private fun around(points: List<P>, turn: Double, deep: (Double) -> Double, least: Double = 0.0): List<List<P>> {
+    /**
+     * Tourné de `turn`, à la profondeur `deep`. Passé de l'autre côté, un point s'arrête au bord
+     * par où il est sorti, et un trait se coupe. Il faut en voir au moins `least`.
+     */
+    private fun around(points: List<P>, turn: Double, width: Double, closed: Boolean, deep: (Double) -> Double, least: Double = 0.0): List<Placed> {
         var seen = false
         val q = turn - TAU * round(turn / TAU)
         val co = cos(q)
         val si = sin(q)
-        val out = points.map { p ->
+        val out = dense(if (width > 0 && closed) points + points.first() else points, width == 0.0).map { p ->
             val x = (p.x - 200) / R
-            val z = sqrt(max(0.05, deep(x)))
+            val z = sqrt(max(0.0, deep(x)))
             val near = z * co - x * si
             if (near > least) seen = true
-            val at = if (near < 0) hypot(x, z) * sign(q + kotlin.math.atan2(x, z)) else x * co + z * si
-            P(200 + at * R, p.y)
+            val at = if (near < 0 && width == 0.0) hypot(x, z) * sign(q + kotlin.math.atan2(x, z)) else x * co + z * si
+            V(200 + at * R, p.y, near)
         }
-        return if (seen) listOf(out) else emptyList()
+        if (!seen) return emptyList()
+        if (width > 0) return halves(out, true, false).map { r -> Placed(r.map { P(it.x, it.y) }, true) }
+        return out.map { P(it.x, it.y) }.let { listOf(Placed(it, faded = thinned(it, points))) }
     }
 
     private fun nod(p: P): P {
@@ -404,10 +488,10 @@ internal class Turner(form: Form, now: Now, gaze: P, back: Boolean, private val 
         return halves(all, width > 0, rear).map { r -> Placed(r.map { P(it.x, it.y) }, width > 0) }
     }
 
-    /** Une monture : presque plate devant, puis ses branches filent le long de la tête. */
-    private fun glass(x: Double): Double {
+    /** Une monture : presque plate devant, puis ses branches filent le long de la tête. Un verre (`flat`) reste plat, même large. */
+    private fun glass(x: Double, flat: Boolean): Double {
         val far = abs(x)
-        return if (far < 0.84) 0.05 + 0.93 * wide * sqrt(1 - (0.78 * x) * (0.78 * x)) else mixed(0.05 + 0.93 * wide * 0.755, 0.0, clamp((far - 0.84) / 0.13))
+        return if (far < 0.84 || flat) 0.05 + 0.93 * wide * sqrt(max(0.0, 1 - (0.78 * x) * (0.78 * x))) else mixed(0.05 + 0.93 * wide * 0.755, 0.0, clamp((far - 0.84) / 0.13))
     }
 
     private fun beard(x: Double, p: P): Double {
@@ -417,9 +501,13 @@ internal class Turner(form: Form, now: Now, gaze: P, back: Boolean, private val 
         return mixed(skin.depth(p.x, p.y) + 0.015, mixed(round, 0.55 * wide + round * 0.42, hang), down * down * (3 - 2 * down))
     }
 
-    fun place(points: List<P>, tie: Tie, width: Double, closed: Boolean): List<Placed> {
+    /** Le pied de la flamme est plus haut en volume qu'à plat : une barbe remonte avec lui. */
+    private val rise = max(0.0, BASE - skin.ground)
+
+    fun place(shape: List<P>, tie: Tie, width: Double, closed: Boolean): List<Placed> {
         fun one(p: List<P>) = listOf(Placed(p))
-        fun all(p: List<List<P>>) = p.map { Placed(it) }
+        val motif = tie.motif
+        val points = if (tie.hold == Hold.Beard) shape.map { P(it.x, it.y - rise * clamp((it.y - 300) / 40)) } else shape
         val side = tie.side
         val axe = tie.axe
         val kind = axe?.get(0)?.toInt() ?: -1
@@ -428,7 +516,7 @@ internal class Turner(form: Form, now: Now, gaze: P, back: Boolean, private val 
             Hold.Still -> return one(points)
             Hold.Hand -> return one(handTurn(points, cos, sin))
             Hold.OtherHand -> return one(mirrored(handTurn(mirrored(points), cos, -sin)))
-            Hold.Hide -> return if (tie.star) skin.pin(points, yaw, 1) + skin.pin(points, yaw + PI, -1)
+            Hold.Hide -> return if (motif != null) skin.pin(points, motif, yaw, 1) + skin.pin(points, motif, yaw + PI, -1)
             else skin.lay(points, yaw, 1, width, closed, true) + skin.lay(points, yaw + PI, -1, width, closed, true)
             else -> {}
         }
@@ -440,13 +528,28 @@ internal class Turner(form: Form, now: Now, gaze: P, back: Boolean, private val 
             if (axe[4] == 0.0 && rear != z < 0) return emptyList()
             val x = at * co + axe[2] * si
             val thin = flip(co, axe[3])
-            val shape = points.map { P(200 + x * R + (it.x - 200 - at * R) * thin, it.y + (z - axe[2]) * axe[5]) }
-            return one(if (hold == Hold.Rigid) shape.map(::nod) else shape)
+            val moved = points.map { P(200 + x * R + (it.x - 200 - at * R) * thin, it.y + (z - axe[2]) * axe[5]) }
+            return one(if (hold == Hold.Rigid) moved.map(::nod) else moved)
+        }
+        if (motif != null && (kind == 5 || hold == Hold.Ball)) {
+            // Un petit motif du visage se penche avec lui, sans se déformer.
+            val heart = leans(listOf(motif))[0]
+            val down = heart.y - motif.y
+            return skin.pin(points.map { P(it.x, it.y + down) }, heart, if (side < 0) yaw + PI else yaw, if (side < 0) -1 else 1)
         }
         if (kind == 5 || hold == Hold.Ball) {
             return skin.lay(if (kind == 5) points else leans(points), if (side < 0) yaw + PI else yaw, if (side < 0) -1 else 1, width, closed)
         }
-        if (hold == Hold.Glass) return spun(leans(points), width, closed, { x, _ -> glass(x) })
+        if (hold == Hold.Glass && motif != null) {
+            // Un éclat ou une aile, à côté de la monture : d'un bloc.
+            val own = leans(listOf(motif))[0].x
+            val x = (own - FLAME_X) / BODY
+            val z = glass(x, tie.lens)
+            if (rear != (z * c < x * s)) return emptyList()
+            val thin = hypot(c, 0.8 * s * clamp((abs(x) - 0.7) / 0.27))
+            return one(leans(points).map { P(FLAME_X + (x * c + z * s) * BODY + (it.x - own) * thin, it.y) })
+        }
+        if (hold == Hold.Glass) return spun(leans(points), width, closed, { x, _ -> glass(x, tie.lens) })
         if (hold == Hold.Beard) {
             // Une mèche étroite est ronde : de profil, elle garde de l'épaisseur.
             val own = (tie.from + tie.to) / 2
@@ -455,12 +558,17 @@ internal class Turner(form: Form, now: Now, gaze: P, back: Boolean, private val 
             return spun(points, width, closed, ::beard) { p -> (p.x - own) * thick * clamp((p.y - 330) / 20) }
         }
         // Une aile part en arrière, une cape tombe autour du corps : de profil, on les voit encore.
-        if (kind == 1) return one(points.map { p ->
+        if (kind == 1) return points.map { p ->
             val x = (p.x - 200) / R
+            val way = sign(x)
             val far = if (axe!![3] == 1.0) 0.45 + abs(x) * 0.91 else abs(x)
-            val own = x - (if (axe[3] == 2.0) 0.42 * sign(x) * min(1.0, 1.2 * abs(sin)) else 0.0)
-            P(200 + (own * cos - (axe[1] + axe[2] * far) * sin) * R, p.y)
-        })
+            val own = x - (if (axe[3] == 2.0) 0.42 * way * min(1.0, 1.2 * abs(sin)) else 0.0)
+            if (axe[3] == 0.0 && x != 0.0) {
+                // Une queue est ronde : elle garde de l'épaisseur.
+                val thin = cos - axe[2] * way * sin
+                P(200 + (x * max(0.24, abs(thin)) * (if (thin < 0) -1 else 1) - axe[1] * sin) * R, p.y)
+            } else P(200 + (own * cos - (axe[1] + axe[2] * far) * sin) * R, p.y)
+        }.let { listOf(Placed(it, faded = thinned(it, points))) }
         if (kind == 2) return one(points.map { p ->
             val x = (p.x - 200) / R
             P(200 + (x * cos - (0.3 + sqrt(max(0.02, 1.05 - x * x * 0.55))) * sin * 0.8) * R, p.y)
@@ -468,10 +576,10 @@ internal class Turner(form: Form, now: Now, gaze: P, back: Boolean, private val 
         if (hold == Hold.Back) return one(points.map { P(200 + (it.x - 200) * max(0.34, abs(cos)) - 93 * sin, it.y) })
         if (side == 3) return one(points.map { P(200 + (it.x - 200) * cos + 38 * sin, it.y) })
         val from = if (side < 0) facing + PI else facing
-        if (hold == Hold.Suit) return if (side == 0 || spin == 0.0) one(points) else all(around(points, from, { 0.5 - it * it }))
-        if (hold == Hold.Neck) return if (side == 0 || spin == 0.0) one(points) else all(around(points, from, { 0.8 - it * it }))
+        if (hold == Hold.Suit) return if (side == 0 || spin == 0.0) one(points) else around(points, from, width, closed, { 0.5 - it * it })
+        if (hold == Hold.Neck) return if (side == 0 || spin == 0.0) one(points) else around(points, from, width, closed, { 0.74 - it * it })
         // Un chapeau est rond : de profil, il est à peine plus étroit. Ce qui penche d'un côté passe de l'autre.
-        if (side != 0) return all((if (spin != 0.0) around(points, from, { 0.42 - it * it }, 0.12) else listOf(points)).map { it.map(::nod) })
+        if (side != 0) return (if (spin != 0.0) around(points, from, width, closed, { 0.42 - it * it }, 0.12) else one(points)).map { Placed(it.points.map(::nod), it.open, it.faded) }
         val slim = 0.95 + 0.05 * abs(cos)
         return one(points.map { p ->
             val m = tie.midline?.let { midline(it, p.y) } ?: 0.0

@@ -26,6 +26,7 @@ import kotlinx.serialization.json.double
 import java.util.Calendar
 import kotlin.math.PI
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -61,6 +62,32 @@ class Plan(private val o: Map<String, JsonElement>) {
 
     val seats = rows("sieges")
     val fire = line("feu")!!
+
+    /** Le rond à remplir de feu : demi-largeur, vers le fond, vers l'avant. */
+    val hearth = line("foyer")
+
+    /** Où vont les coussins pour 6 puis 18 personnes autour de moi. Le banc et ma place ne bougent pas. */
+    private val spread = o["foule"]?.jsonArray.orEmpty().map { rank ->
+        rank.jsonArray.map { r -> (r as? kotlinx.serialization.json.JsonArray)?.let { a -> DoubleArray(a.size) { a[it].jsonPrimitive.double } } }
+    }
+
+    /**
+     * Plus il y a de monde, plus le cercle s'agrandit : de 0, les places du décor, à 1 pour six
+     * personnes autour de moi, puis 2 quand le banc est plein. `seen` : la part du décor qu'on
+     * voit en largeur ; sur un écran étroit, il s'arrête au bord. Mêmes règles que `lobby.js`.
+     */
+    fun crowd(others: Int, seen: Double): Double {
+        val far = 0.5 - (spread.firstOrNull()?.getOrNull(2)?.get(0) ?: return 0.0)
+        val near = 0.5 - seats[2][0]
+        return (clamp((others - 2) / 4.0) + clamp((others - 8) / 10.0)) * clamp((seen / 2 - 0.045 - near) / (far - near))
+    }
+
+    fun seat(i: Int, crowd: Double): DoubleArray? {
+        val base = seats.getOrNull(i) ?: return null
+        val one = spread.getOrNull(0)?.getOrNull(i) ?: return base
+        val two = spread.getOrNull(1)?.getOrNull(i) ?: one
+        return DoubleArray(3) { if (crowd <= 1) mixed(base[it], one[it], crowd) else mixed(one[it], two[it], crowd - 1) }
+    }
     val margin = o["marge"]?.jsonPrimitive?.double ?: 1.0
     val bulbs = rows("ampoules")
     val steams = rows("vapeurs")
@@ -169,8 +196,8 @@ class Decor(private val context: Context) {
         return out.takeIf { lay(Canvas(out), place, light, "-$name", w, out.height) }
     }
 
-    /** Compose le décor et les coussins de ceux qui sont là : `life`, de 0 à 1 par siège. */
-    fun bake(place: Place, light: Light, life: List<Double>, wide: Int): Ground {
+    /** Compose le décor et les coussins de ceux qui sont là : `life`, de 0 à 1 par siège ; `crowd` : voir `Plan.crowd`. */
+    fun bake(place: Place, light: Light, life: List<Double>, crowd: Double, wide: Int): Ground {
         val plan = plan(place)
         val m = plan.margin
         val w = min(2208, max(480, wide))
@@ -183,31 +210,42 @@ class Decor(private val context: Context) {
         val cover = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(cover)
         if (lay(c, place, light, "-sieges", w, h)) {
-            // Autour du feu, chaque secteur suit la présence de celui qui s'y assoit.
+            // Chaque coussin est découpé dans son secteur autour du feu, puis posé à sa place du moment.
             val turn = 2 * PI
-            val around = plan.seats.take(MINE + 1).mapIndexed { i, s ->
-                (atan2((y(s[1]) - y(plan.fire[1])).toDouble(), (x(s[0]) - x(plan.fire[0])).toDouble()) + turn) % turn to (life.getOrNull(i) ?: 0.0)
-            }.sortedBy { it.first }
-            val start = (around.first().first + around.last().first - turn) / 2
-            val colors = mutableListOf<Int>()
-            val stops = mutableListOf<Float>()
-            around.forEachIndexed { i, (angle, on) ->
-                val from = if (i > 0) (around[i - 1].first + angle) / 2 else start
-                val to = if (i + 1 < around.size) (angle + around[i + 1].first) / 2 else start + turn
-                for (edge in listOf(from + 0.03, to - 0.03)) {
-                    stops += clamp((edge - start) / turn).toFloat()
-                    colors += Color.argb((255 * on).toInt(), 0, 0, 0)
-                }
+            val fx = x(plan.fire[0])
+            val fy = y(plan.fire[1])
+            val around = plan.seats.take(MINE + 1).mapIndexed { i, s -> (atan2((y(s[1]) - fy).toDouble(), (x(s[0]) - fx).toDouble()) + turn) % turn to i }.sortedBy { it.first }
+            val n = around.size
+            around.forEachIndexed { k, (angle, i) ->
+                val on = life.getOrNull(i) ?: 0.0
+                if (on <= 0) return@forEachIndexed
+                val (sx, sy, size) = plan.seats[i]
+                val to = plan.seat(i, crowd)!!
+                val x0 = x(sx - size * 0.75)
+                val y0 = y(sy - size * 0.6 * RATIO)
+                val wide1 = ceil(x(sx + size * 0.75) - x0).toInt().coerceAtLeast(1)
+                val tall1 = ceil(y(sy + size * 0.75 * RATIO) - y0).toInt().coerceAtLeast(1)
+                val one = Bitmap.createBitmap(wide1, tall1, Bitmap.Config.ARGB_8888)
+                val o = Canvas(one)
+                o.drawBitmap(cover, -x0, -y0, null)
+                val before = (around[(k + n - 1) % n].first - angle - turn) % turn / 2
+                val after = (around[(k + 1) % n].first - angle + turn) % turn / 2
+                val start = angle + before - 0.03
+                val stops = doubleArrayOf(0.0, 0.06, after - before, after - before + 0.06)
+                val fan = SweepGradient(fx - x0, fy - y0, intArrayOf(0, Color.BLACK, Color.BLACK, 0), FloatArray(4) { clamp(stops[it] / turn).toFloat() })
+                fan.setLocalMatrix(android.graphics.Matrix().apply { setRotate(Math.toDegrees(start).toFloat(), fx - x0, fy - y0) })
+                o.drawRect(0f, 0f, wide1.toFloat(), tall1.toFloat(), Paint().apply { shader = fan; xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
+                val grow = (to[2] / size).toFloat()
+                val tx = x(to[0] - to[2] * 0.75)
+                val ty = y(to[1] - to[2] * 0.6 * RATIO)
+                g.drawBitmap(one, null, RectF(tx, ty, tx + wide1 * grow, ty + tall1 * grow), Paint(Paint.FILTER_BITMAP_FLAG).apply { alpha = (255 * on).toInt() })
+                one.recycle()
             }
-            val fan = SweepGradient(x(plan.fire[0]), y(plan.fire[1]), colors.toIntArray(), stops.toFloatArray())
-            fan.setLocalMatrix(android.graphics.Matrix().apply { setRotate(Math.toDegrees(start).toFloat(), x(plan.fire[0]), y(plan.fire[1])) })
-            c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = fan; xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
-            g.drawBitmap(cover, 0f, 0f, null)
         }
         cover.recycle()
         val far = if (plan.far != null) layer(place, light, "loin", min(1400, w)) else null
         val shoal = plan.sea?.let { sea -> read("${place.file}-betes", (sea.width / if (w > 1400) 1 else 2).toInt())?.let { shoal(sea, it, light) } }
-        return Ground(made, far, layer(place, light, "feu", min(960, w)), front(place, made), tones(made, plan, ::x, ::y), shoal)
+        return Ground(made, far, layer(place, light, "feu", min(960, w)), front(place, made), tones(made, plan, crowd, ::x, ::y), shoal)
     }
 
     /** Le banc, les coussins et les plantes, détourés dans le décor : ils repassent devant l'écran. */
@@ -234,14 +272,14 @@ class Decor(private val context: Context) {
     }
 
     /** La couleur du décor autour de chaque siège : c'est sa lumière. */
-    private fun tones(ground: Bitmap, plan: Plan, x: (Double) -> Float, y: (Double) -> Float): List<DoubleArray> {
+    private fun tones(ground: Bitmap, plan: Plan, crowd: Double, x: (Double) -> Float, y: (Double) -> Float): List<DoubleArray> {
         val w = 96
         val h = max(1, w * ground.height / ground.width)
         val small = Bitmap.createScaledBitmap(ground, w, h, true)
         val px = IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }
         val k = w.toDouble() / ground.width
         val unit = ground.width / plan.margin
-        return plan.seats.map { (sx, sy, size) ->
+        return plan.seats.indices.map { plan.seat(it, crowd)!! }.map { (sx, sy, size) ->
             val far = size * unit * 1.1
             val cx = x(sx).toDouble()
             val cy = y(sy) - size * unit * 0.6

@@ -66,6 +66,10 @@ class Sitter(var seat: Int) {
     var lean = 0.0
     var blink = 2 + Random.nextDouble() * 4
     var at: DoubleArray? = null
+
+    /** Son nom : 0 sous sa flamme, 1 au-dessus, 2 un cran plus haut ; et là où il en est. */
+    var up = -1
+    var raise = 0.0
     lateinit var form: Form
     var name = ""
     var color = 0
@@ -133,6 +137,11 @@ class Lobby {
     private var before: Ground? = null
     private var beforeAt = 0L
 
+    /** De combien le cercle s'est agrandi, et la part du décor qu'on voit en largeur. */
+    var crowd = 0.0
+        private set
+    private var seen = 1.0
+
     /** Vrai tant que l'image change vite. */
     var busy = true
         private set
@@ -197,6 +206,7 @@ class Lobby {
         val here = s.inside(s.myChannel).sortedBy { it.id }
         val found = seat(here.map { it.id }, s.me, plan.seats.size)
         people.values.forEach { it.gone = true }
+        crowd = Math.round(plan.crowd(here.size - 1, seen) * 32) / 32.0
         var sum = 0.0
         for (c in here) {
             val p = people.getOrPut(c.id) { Sitter(found[c.id] ?: plan.seats.size).apply { life = if (calm) 1.0 else 0.0 } }
@@ -226,7 +236,7 @@ class Lobby {
         if ((look - goal).getDistance() > 0.002f) moving = true
         val speaker = people[heard]?.at
         for ((id, p) in people) {
-            val seat = plan.seats.getOrNull(p.seat) ?: continue
+            val seat = plan.seat(p.seat, crowd) ?: continue
             p.life = if (calm) (if (p.gone) 0.0 else 1.0) else ease(p.life, if (p.gone) 0.0 else 1.0, 3.8, dt)
             val at = p.at ?: seat.copyOf()
             p.at = DoubleArray(3) { ease(at[it], seat[it], 4.5, dt) }
@@ -296,6 +306,7 @@ class Lobby {
     fun draw(scope: DrawScope, plan: Plan, place: Place, hour: Light, t: Double, dp: Float, foot: Double, zoom: Double, sharer: String?): RectF? = with(scope) {
         val c = drawContext.canvas.nativeCanvas
         val v = View(size.width.toDouble(), size.height.toDouble(), plan, look, foot, zoom)
+        seen = v.w / v.width
         val night = hour.dark
         val g = ground ?: return null
         val now = SystemClock.uptimeMillis()
@@ -337,17 +348,30 @@ class Lobby {
         for ((id, p) in order) {
             val at = p.at!!
             if (!burnt && at[1] > plan.fire[1]) {
-                paint.fire(c, fx, fy, plan.fire[2] * v.width, fire, t)
+                paint.fire(c, fx, fy, plan.fire[2] * v.width, fire, t, plan.hearth)
                 burnt = true
             }
             drawSitter(this, id, p, v.x(at[0]), v.y(at[1]), at[2] * v.width, fx, fy, v, g.tones.getOrNull(p.seat), night, t)
         }
-        if (!burnt) paint.fire(c, fx, fy, plan.fire[2] * v.width, fire, t)
-        for ((id, p) in order) {
+        if (!burnt) paint.fire(c, fx, fy, plan.fire[2] * v.width, fire, t, plan.hearth)
+        val step = 28.0 * dp
+        val names = order.map { (_, p) ->
             val at = p.at!!
             val size = at[2] * v.width
-            plate(c, p, v.x(at[0]), (v.y(at[1]) + 21 * dp + size * 0.06).toFloat(), dp, clamp(p.life), t)
-            bubbles[id]?.let { bubble(c, it.first, v.x(at[0]), (v.y(at[1]) - size * 1.05).toFloat(), dp) }
+            val x = v.x(at[0])
+            val y = v.y(at[1]).toDouble()
+            val half = plateHalf(p, dp)
+            val middle = x.coerceIn(half + 4 * dp, max(half + 4 * dp, c.width - half - 4 * dp))
+            Name(x.toDouble(), y, size, half.toDouble(), middle.toDouble(), y + 21 * dp + size * 0.06, y - size - 14 * dp, p.up)
+        }
+        val raised = raise(names, c.height.toDouble(), screen, dp)
+        order.forEachIndexed { i, (id, p) ->
+            val n = names[i]
+            // Il change de côté d'un glissement ; à l'arrivée, il y est déjà.
+            p.raise = if (p.up < 0 || abs(raised[i] - p.raise) < 0.01) raised[i].toDouble() else p.raise + (raised[i] - p.raise) * 0.2
+            p.up = raised[i]
+            plate(c, p, n.x.toFloat(), (mixed(n.low, n.high, min(1.0, p.raise)) - step * max(0.0, p.raise - 1)).toFloat(), dp, clamp(p.life), t)
+            bubbles[id]?.let { bubble(c, it.first, n.x.toFloat(), (n.y - n.size * 1.05 - step * p.raise).toFloat(), dp) }
         }
         screen
     }
@@ -566,7 +590,45 @@ class Lobby {
         c.restore()
     }
 
-    /** Le nom sous la flamme, bordé d'orange quand la personne parle. */
+    private class Name(val x: Double, val y: Double, val size: Double, val half: Double, val middle: Double, val low: Double, val high: Double, val up: Int)
+
+    /**
+     * Sous sa flamme, un nom peut couvrir quelqu'un : il passe alors au-dessus d'elle. Rend 0 en
+     * dessous, 1 au-dessus, 2 un cran plus haut. Même règle que `raisedNames` dans `lobby.js`.
+     */
+    private fun raise(all: List<Name>, h: Double, screen: RectF?, dp: Float): List<Int> {
+        class Box(val l: Double, val t: Double, val r: Double, val b: Double)
+        fun common(a: Box, b: Box) = max(0.0, min(a.r, b.r) - max(a.l, b.l)) * max(0.0, min(a.b, b.b) - max(a.t, b.t))
+        fun plate(n: Name, y: Double) = Box(n.middle - n.half, y - 13 * dp, n.middle + n.half, y + 13 * dp)
+        fun body(n: Name, high: Double) = Box(n.x - n.size * 0.34, n.y - n.size * high, n.x + n.size * 0.34, n.y)
+        val taken = mutableListOf<Box>()
+        val stand = screen?.let { Box(it.left.toDouble(), it.top.toDouble(), it.right.toDouble(), it.bottom.toDouble()) }
+        // Ceux de devant choisissent d'abord.
+        return all.reversed().map { n ->
+            val spots = listOf(plate(n, min(n.low, h - 18 * dp)), plate(n, n.high), plate(n, n.high - 28 * dp))
+            var up = 0
+            var least = Double.MAX_VALUE
+            spots.forEachIndexed { i, r ->
+                // Juste au-dessus de quelqu'un du fond, on le prendrait pour le sien.
+                val hides = all.sumOf { o -> if (o === n) 0.0 else common(r, body(o, if (o.y < n.y) 1.2 else 0.78)) } +
+                    2 * taken.sumOf { common(r, it) } + (stand?.let { 4 * common(r, it) } ?: 0.0)
+                val cost = hides + 52 * dp * n.half * (0.12 * i - (if (n.up == i) 0.1 else 0.0))
+                if ((i == 0 || r.t >= 4 * dp) && cost < least) { least = cost; up = i }
+            }
+            taken += spots[up]
+            up
+        }.reversed()
+    }
+
+    /** La moitié de la largeur d'un nom. */
+    private fun plateHalf(p: Sitter, dp: Float): Float {
+        words.textSize = 13 * dp
+        words.typeface = medium
+        val mark = p.mood == Mood.Mute || p.mood == Mood.Deaf || p.mood == Mood.Away
+        return (words.measureText(TextUtils.ellipsize(p.name, words, 112 * dp, TextUtils.TruncateAt.END).toString()) + 20 * dp + (if (mark) 19 * dp else 0f)) / 2
+    }
+
+    /** Le nom d'une flamme, bordé d'orange quand la personne parle. */
     private fun plate(c: Canvas, p: Sitter, x: Float, y: Float, dp: Float, show: Double, t: Double) {
         if (show < 0.05) return
         val w = c.width.toFloat()

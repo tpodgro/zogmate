@@ -131,32 +131,50 @@ class Painter {
         c.drawPath(tongue, fill)
     }
 
-    fun fire(c: Canvas, x: Float, y: Float, unit: Double, fire: Double, t: Double) {
+    /**
+     * `bed` : le rond à remplir, d'un bord à l'autre ; sans lui, un feu étroit posé sur ses
+     * bûches. Mêmes règles que `paintFire` dans `lobby.js`.
+     */
+    fun fire(c: Canvas, x: Float, y: Float, unit: Double, fire: Double, t: Double, bed: DoubleArray?) {
         val k = unit / 75
         val h = fire * 170
         val w = 20 + fire * 44
         val big = unit * (0.55 + fire * 0.6) * (1 + 0.05 * sin(t * 9) + 0.04 * sin(t * 5.7))
         glow(c, x, (y - h * k * 0.3).toFloat(), 3.4 * big, 2.5 * big, 0xff7a34, 0.1 + fire * 0.34)
         if (fire > 0.09) {
-            c.save()
-            c.translate(x, y)
-            c.scale(k.toFloat(), k.toFloat())
-            tongue(c, w, h, t * (1 + 1 / 9.0), 5.0, 0xffff502b.toInt())
-            tongue(c, w * 0.68, h * 0.68, t * (1 + 0.68 / 9), 3.4, 0xffff8f3f.toInt())
-            tongue(c, w * 0.36, h * 0.38, t * (1 + 0.36 / 9), 1.8, 0xffffd98a.toInt())
-            c.restore()
+            fun lick(fx: Double, fy: Double, w: Double, h: Double, seed: Double) {
+                c.save()
+                c.translate(fx.toFloat(), fy.toFloat())
+                c.scale(k.toFloat(), k.toFloat())
+                tongue(c, w, h, t * (1 + 1 / 9.0), 5 + seed, 0xffff502b.toInt())
+                tongue(c, w * 0.68, h * 0.68, t * (1 + 0.68 / 9), 3.4 + seed, 0xffff8f3f.toInt())
+                tongue(c, w * 0.36, h * 0.38, t * (1 + 0.36 / 9), 1.8 + seed, 0xffffd98a.toInt())
+                c.restore()
+            }
+            if (bed == null) lick(x.toDouble(), y.toDouble(), w, h, 0.0) else LICKS.forEachIndexed { i, (lx, ly, lw, lh) ->
+                lick(x + lx * bed[0] * unit, y - ((bed[1] - bed[2]) / 2 + ly * (bed[1] + bed[2]) / 2) * unit, lw * bed[0] * 56, lh * (0.7 + 2.3 * fire) * 68, i * 1.7)
+            }
         }
         // Étincelles, puis braises quand le feu dort.
+        val sparks = if (bed == null) 1.0 else bed[0] * 1.8
+        val wide = if (bed == null) 1.0 else bed[0] * 1.35
+        val deep = if (bed == null) 1.0 else (bed[1] + bed[2]) * 3.6
         for (i in 0 until 14) {
             val life = (t * (0.24 + 0.05 * (i % 4)) + i / 14.0) % 1
-            val sx = i * 37 % 60 - 30 + sin(t * 1.7 + i) * 12 * life
+            val sx = (i * 37 % 60 - 30) * sparks + sin(t * 1.7 + i) * 12 * life
             val sy = -h * 0.3 - life * (60 + fire * 190)
             val r = (1 - life) * 3.6 * max(0.4, k) * min(0.8, fire) * sin(life * PI)
             if (r > 0.2) glow(c, (x + sx * k).toFloat(), (y + sy * k).toFloat(), r * 2.6, r * 2.6, 0xffb066, 0.9)
             if (i < 9) glow(
-                c, (x + (i - 4) * 11 * k).toFloat(), (y + (i * 5 % 4 - 1) * 4 * k).toFloat(), 9 * k, 9 * k, 0xff502b,
+                c, (x + (i - 4) * 11 * wide * k).toFloat(), (y + (i * 5 % 4 - 1) * 4 * deep * k).toFloat(), 9 * k, 9 * k, 0xff502b,
                 0.25 + 0.45 * (0.5 + 0.5 * sin(t * 1.3 + i * 2.1)),
             )
         }
     }
 }
+
+/** Les langues du feu, du fond vers l'avant : leur pied dans le rond (de -1 à 1), et leur taille. Les mêmes que dans `feu.glsl`. */
+private val LICKS = listOf(
+    doubleArrayOf(-0.46, 0.52, 0.46, 0.62), doubleArrayOf(0.48, 0.5, 0.46, 0.66), doubleArrayOf(0.0, 0.22, 0.62, 1.0), doubleArrayOf(-0.72, -0.02, 0.36, 0.46),
+    doubleArrayOf(0.73, -0.04, 0.36, 0.42), doubleArrayOf(-0.34, -0.4, 0.46, 0.56), doubleArrayOf(0.36, -0.44, 0.44, 0.5),
+)
