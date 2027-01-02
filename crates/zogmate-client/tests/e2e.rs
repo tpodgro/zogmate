@@ -1888,6 +1888,19 @@ fn web_client_joins_talks_and_chats() {
         assert!(page.contains("Content-Security-Policy"));
         assert!(page.contains("Zogmate"));
 
+        // Un voisin de réseau n'est pas envoyé vers la passerelle.
+        assert!(!page.contains("zogmate-detour"));
+
+        // Une adresse tapée sans « https:// » mène quand même à la page.
+        let mut plain = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let req = format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
+        plain.write_all(req.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        plain.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 302"), "{answer}");
+        let way = format!("Location: https://localhost:{port}/\r\n");
+        assert!(answer.contains(&way), "{answer}");
+
         // Un fichier ne se télécharge pas sans session valide.
         let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let mut http = connector.connect(name.clone(), tcp).await.unwrap();

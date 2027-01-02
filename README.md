@@ -776,7 +776,10 @@ utiliser se choisit dans Réglages, « Voix et micro ».
 
 Sans nom de domaine, le serveur utilise un certificat auto-signé : le
 navigateur affiche un avertissement à la première visite (*Paramètres avancés*
-puis *Continuer*). Pour le supprimer, donne un vrai certificat au serveur :
+puis *Continuer*). Un serveur installé sur le VPS du projet envoie ensuite ses
+visiteurs sur `app.zogmate.com`, sauf un navigateur qui y est déjà venu ;
+`https://adresse:9987/?direct` l'évite. Les autres serveurs ne le font pas.
+Pour supprimer l'avertissement, donne un vrai certificat au serveur :
 
 ```toml
 web_cert = "/etc/letsencrypt/live/mon-serveur.fr/fullchain.pem"

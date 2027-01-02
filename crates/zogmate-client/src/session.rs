@@ -78,6 +78,8 @@ pub enum Event {
     },
     /// Un nom de domaine, plus court que l'adresse tapée, mène aussi au serveur.
     Shorter(String),
+    /// Le serveur est sur la machine de la passerelle web du projet.
+    BesideGateway,
     Server(ServerMsg),
     /// Le micro ou la sortie manque : on reste connecté, et il est repris dès
     /// qu'il revient.
@@ -450,10 +452,16 @@ async fn run(
     });
     ctx.emit(Event::Server(welcome));
     {
-        let (ctx, server) = (ctx.clone(), params.server.clone());
+        let (teller, server) = (ctx.clone(), params.server.clone());
         tokio::spawn(async move {
             if let Some(name) = zogmate_server::alias::shorter(&server).await {
-                ctx.emit(Event::Shorter(name));
+                teller.emit(Event::Shorter(name));
+            }
+        });
+        let (ctx, ip) = (ctx.clone(), conn.remote_address().ip());
+        tokio::spawn(async move {
+            if zogmate_server::detour::beside_gateway(ip).await {
+                ctx.emit(Event::BesideGateway);
             }
         });
     }
