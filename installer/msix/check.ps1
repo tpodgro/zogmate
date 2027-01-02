@@ -32,9 +32,10 @@ try {
 
 # Combien de points orange dans l'icône que Windows montre pour ce fichier : aucun
 # pour la page blanche, des centaines pour le logo.
-Add-Type -ReferencedAssemblies System.Drawing.Common, System.Drawing.Primitives, System.Runtime.InteropServices @"
-using System; using System.Drawing; using System.Runtime.InteropServices;
-public static class Logo {
+Add-Type -AssemblyName System.Drawing
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Shown {
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     struct Info {
         public IntPtr Icon; public int Index; public uint Attributes;
@@ -43,22 +44,26 @@ public static class Logo {
     }
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     static extern IntPtr SHGetFileInfo(string path, uint attributes, ref Info info, uint size, uint flags);
-    public static int Orange(string path) {
+    public static IntPtr Icon(string path) {
         var info = new Info();
         SHGetFileInfo(path, 0, ref info, (uint)Marshal.SizeOf(info), 0x100);
-        if (info.Icon == IntPtr.Zero) return 0;
-        int count = 0;
-        using (var icon = Icon.FromHandle(info.Icon)) using (var image = icon.ToBitmap())
-            for (int y = 0; y < image.Height; y++)
-                for (int x = 0; x < image.Width; x++) {
-                    var c = image.GetPixel(x, y);
-                    if (c.A > 200 && c.R > 200 && c.G < 130 && c.B < 90) count++;
-                }
-        return count;
+        return info.Icon;
     }
 }
 "@
-function HasLogo($file) { [Logo]::Orange($file) -gt 200 }
+function HasLogo($file) {
+    $handle = [Shown]::Icon($file)
+    if ($handle -eq [IntPtr]::Zero) { return $false }
+    $image = [Drawing.Icon]::FromHandle($handle).ToBitmap()
+    $orange = 0
+    foreach ($y in 0..($image.Height - 1)) {
+        foreach ($x in 0..($image.Width - 1)) {
+            $c = $image.GetPixel($x, $y)
+            if ($c.A -gt 200 -and $c.R -gt 200 -and $c.G -lt 130 -and $c.B -lt 90) { $orange++ }
+        }
+    }
+    $orange -gt 200
+}
 
 $makeappx = Join-Path $signtool.DirectoryName "makeappx.exe"
 $next = Join-Path ([IO.Path]::GetTempPath()) "zogmate-essai-suivant.msix"
