@@ -169,14 +169,12 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> HOSTED BY ZOGMATE: during the alpha, ask for a free server from the "Your server" page, while places last.
-> BADGES: 54 badges to earn, six at most on your profile card, and the whole collection in Settings.
-> WARDROBE: materials, beards, wings and hats no longer tear when your flame turns.
-> SAME ACCOUNT ON TWO PCS: your kept private messages stay, and both PCs get new ones.
-> SOUND: a headset that briefly disappears from Windows can no longer block sound until you restart.
-> AFTER AN UPDATE: you are back in your channel with no error and no noise.
-> STURDIER SERVERS: your server holds up better against floods of connections.
-> JOIN BY NAME: a server can have a short alias or its own domain name.
+> LOOK AT ANOTHER SERVER: one click shows its channels and who is there, without leaving your conversation. That server needs this version too.
+> MY PROFILE: the preview of your flame stays in view while you choose your items.
+> LOGO: the desktop shortcut finally has the logo, and it no longer disappears from the taskbar after an update.
+> UPDATES: the download is visible, and a version that is ready installs when you quit Zogmate.
+> PASTED LINKS: an http or Steam link works in place of a server address.
+> IN A BROWSER: servers hosted by Zogmate open with no certificate warning.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -245,14 +243,12 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> HÉBERGÉ PAR ZOGMATE : pendant l'alpha, demande un serveur gratuit depuis la page « Ton serveur », tant qu'il reste des places.
-> BADGES : 54 badges à gagner, six au plus sur la carte de ton profil, et toute la collection dans les Réglages.
-> GARDE-ROBE : matières, barbes, ailes et chapeaux ne se déchirent plus quand ta flamme tourne.
-> MÊME COMPTE SUR DEUX PC : tes messages privés gardés restent, et les deux PC reçoivent les nouveaux.
-> SON : un casque qui disparaît un instant pour Windows ne peut plus bloquer le son jusqu'au redémarrage.
-> APRÈS UNE MISE À JOUR : tu reviens dans ton canal sans erreur ni bruit.
-> SERVEURS PLUS SOLIDES : ton serveur résiste mieux aux connexions en masse.
-> REJOINDRE PAR NOM : un serveur peut avoir un alias court ou son nom de domaine.
+> REGARDER UN AUTRE SERVEUR : un clic montre ses canaux et qui s'y trouve, sans quitter ta conversation. Ce serveur doit aussi avoir cette version.
+> MON PROFIL : l'aperçu de ta flamme reste en vue pendant que tu choisis tes objets.
+> LOGO : le raccourci du bureau a enfin le logo, et il ne disparaît plus de la barre des tâches après une mise à jour.
+> MISES À JOUR : le téléchargement est visible, et une version prête s'installe quand tu quittes Zogmate.
+> LIENS COLLÉS : un lien http ou Steam marche à la place de l'adresse d'un serveur.
+> DANS UN NAVIGATEUR : les serveurs hébergés par Zogmate s'ouvrent sans alerte de certificat.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**
