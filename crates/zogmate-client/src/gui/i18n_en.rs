@@ -389,6 +389,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Un instant…", "One moment…"),
     ("Créer mon code de secours", "Create my recovery code"),
     ("Tu as un code de secours. Sa copie se met à jour toute seule.", "You have a recovery code. Its copy updates by itself."),
+    ("Ton code est créé, mais tu ne l'as pas encore noté. Affiche-le et garde-le ailleurs que sur ce PC.", "Your code is created, but you have not saved it yet. Show it and keep it somewhere other than this PC."),
     ("Ton code actuel ne marchera plus, même s'il est noté quelque part.", "Your current code will stop working, even if you wrote it down."),
     ("Changer le code", "Change the code"),
     ("Supprimer le code", "Delete the code"),

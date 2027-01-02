@@ -1,7 +1,7 @@
 //! Réglages « Code de secours » : le créer, le noter, le changer, et tenir à jour la
 //! copie du compte qu'il ouvre (voir `zogmate_client::rescue`).
 
-use super::account_ui::{qr_image, show_qr};
+use super::account_ui::{qr_image, show_qr, wiped_by_windows};
 use super::form::Btn;
 use super::i18n::tr;
 use super::raster::Raster;
@@ -216,7 +216,9 @@ impl App {
         }
         desk.next = Some(now + EVERY);
         let shared = self.settings.shared_toml();
-        if shared != self.account.rescue.sent && self.in_step() {
+        // Mes réglages peuvent être vieux : la synchronisation passe d'abord, si elle peut.
+        let ready = self.in_step() || self.sync_stuck();
+        if shared != self.account.rescue.sent && ready {
             self.rescue_job(Job::Refresh(self.settings.rescue.clone(), shared));
         }
     }
@@ -259,6 +261,24 @@ impl App {
              amis, tes favoris et tes Sparks. Zogmate en garde une copie chiffrée, que seul ce \
              code peut ouvrir.",
         )));
+        if !self.settings.backed_up && self.settings.rescue.is_empty() {
+            ui.label(
+                RichText::new(tr(
+                    "Pas encore sauvegardé. Si ton PC tombe en panne, personne ne peut te \
+                     rendre ton tag, tes rôles, tes amis et tes Sparks.",
+                ))
+                .color(p.red),
+            );
+        }
+        if !self.settings.backed_up && wiped_by_windows() {
+            ui.label(
+                RichText::new(tr(
+                    "Si tu désinstalles Zogmate, Windows efface ton compte sans prévenir. \
+                     Sauvegarde-le avant.",
+                ))
+                .color(p.red),
+            );
+        }
         let code = self.settings.rescue.clone();
         let busy = matches!(
             self.account.rescue.job,
@@ -291,12 +311,20 @@ impl App {
             self.ui_rescue_code(ui, &code);
             return;
         }
-        ui.label(
-            RichText::new(tr(
-                "Tu as un code de secours. Sa copie se met à jour toute seule.",
-            ))
-            .color(p.green),
-        );
+        let (text, ink) = match self.settings.backed_up {
+            true => (
+                tr("Tu as un code de secours. Sa copie se met à jour toute seule."),
+                p.green,
+            ),
+            false => (
+                tr(
+                    "Ton code est créé, mais tu ne l'as pas encore noté. Affiche-le et garde-le \
+                     ailleurs que sur ce PC.",
+                ),
+                p.red,
+            ),
+        };
+        ui.label(RichText::new(text).color(ink));
         let desk = &mut self.account.rescue;
         if desk.changing || desk.deleting {
             ui.label(tr(

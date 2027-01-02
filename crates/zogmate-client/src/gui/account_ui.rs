@@ -66,7 +66,7 @@ fn date_unsynced(s: &mut Settings, now: u64) {
 /// Désinstaller la version du Microsoft Store efface le compte, et Windows ne
 /// laisse rien afficher à ce moment-là : il faut le dire avant. Ailleurs, le
 /// désinstalleur s'en charge.
-fn wiped_by_windows() -> bool {
+pub(super) fn wiped_by_windows() -> bool {
     update::kind() == update::Kind::Store
 }
 
@@ -344,6 +344,12 @@ impl App {
     pub(super) fn in_step(&self) -> bool {
         let sync = self.account.sync.lock().unwrap();
         !self.settings.sync_devices || sync.last_ok.is_some() && sync.incoming.is_none()
+    }
+
+    /// La synchronisation n'aboutit pas, par exemple derrière un réseau qui bloque
+    /// l'annuaire.
+    pub(super) fn sync_stuck(&self) -> bool {
+        self.account.sync.lock().unwrap().error.is_some()
     }
 
     /// De temps en temps, fenêtre sous les yeux : rappelle de sauvegarder un
@@ -840,24 +846,6 @@ impl App {
 
         // ---- Code de secours ----
         ui.add_space(20.0);
-        if !self.settings.backed_up {
-            ui.label(
-                RichText::new(tr(
-                    "Pas encore sauvegardé. Si ton PC tombe en panne, personne ne peut te \
-                     rendre ton tag, tes rôles, tes amis et tes Sparks.",
-                ))
-                .color(p.red),
-            );
-        }
-        if !self.settings.backed_up && wiped_by_windows() {
-            ui.label(
-                RichText::new(tr(
-                    "Si tu désinstalles Zogmate, Windows efface ton compte sans prévenir. \
-                     Sauvegarde-le avant.",
-                ))
-                .color(p.red),
-            );
-        }
         self.ui_rescue(ui);
 
         // ---- Fichier de compte ----
