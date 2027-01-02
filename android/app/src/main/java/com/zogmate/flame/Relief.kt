@@ -202,8 +202,9 @@ internal fun DrawScope.drawShot(shot: Shot, seam: Float) {
     }
     val on = Turner(form, now, gaze, shot.back, shot.spin, false)
     dress(Depth.Under, on)
-    if (!shot.back || shot.spin != 0.0) for (p in flameFace(form, shot.mood, now, gaze, false, true)) {
-        for (placed in on.place(p.points, FACE, p.width, p.closed)) {
+    if (!shot.back || shot.spin != 0.0) for (part in flameFace(form, shot.mood, now, gaze, false, true)) {
+        val p = part.onSkin(form, shot.color)
+        for (placed in on.place(p.points, p.tie ?: FACE, p.width, p.closed)) {
             val at = placed.points
             paint(p, at, p.closed && !placed.open, fade = 1 - placed.faded)
             if (p.color != INK || p.width > 0 || p.points.size != 28) continue

@@ -26,6 +26,7 @@ const WARDROBE = {"niveau_max":5,
 "couvre":[1,2,4,5,10,11,12,15,16,17,19,23,24,25,26,27,32,33,28,35,36,37,38,39,40,41,44],
 "cache":[2,3,5,6,7,8,9,12,13,14,15,17,19,20,21,22,23,24,26,27,28,29,31,33,36,38,39,41,42,43,44,45,46,47],
 "cache_gauche":[11],
+"cache_bouche":[4,5,6,7,9,11,17,18,19,20,22,23,28,29,30,31,32,33,34,35,36,37],
 "images":[["",[313.33,98.89,108.89,270.0],[12,48,22],[2,321,49,121]],["",[265.56,206.67,114.44,160.0],[8,48,22],[92,662,51,72]],["",[307.78,198.89,115.56,178.89],[8,48,22],[553,562,52,80]],["",[300.0,237.78,160.0,114.44],[6,48,22],[2,744,72,51]],["",[283.33,132.22,164.44,226.67],[8,48,22],[470,446,74,102]],["",[295.56,144.44,132.22,235.56],[8,48,22],[233,446,59,106]],["",[298.89,106.67,155.56,254.44],[8,48,22],[462,321,70,114]],["",[263.33,148.89,165.56,242.22],[8,48,22],[155,446,74,109]],["",[287.78,106.67,115.56,264.44],[12,48,22],[139,321,52,119]],["",[284.44,7.78,157.78,347.78],[12,48,22],[88,2,71,156]],["",[278.89,61.11,178.89,326.67],[8,48,22],[237,2,80,147]],["b",[234.44,58.89,207.78,322.22],[8,48,22],[321,2,93,145]],["l",[303.33,54.44,140.0,312.22],[12,48,22],[418,2,63,140]],["",[285.56,46.67,155.56,343.33],[12,48,22],[163,2,70,154]],["l",[230.0,243.33,207.78,160.0],[6,48,22],[147,662,93,72]],["",[268.89,224.44,192.22,173.33],[6,48,22],[2,662,86,78]],["",[257.78,81.11,203.33,300.0],[8,48,22],[85,180,91,135]],["",[311.11,83.33,177.78,270.0],[8,48,22],[55,321,80,121]],["",[242.22,192.22,171.11,153.33],[6,48,22],[244,662,77,69]],["",[287.78,85.56,171.11,253.33],[8,48,22],[536,321,77,114]],["",[290.0,73.33,124.44,283.33],[12,48,22],[355,180,56,127]],["",[268.89,301.11,130.0,140.0],[8,48,22],[325,662,58,63]],["",[298.89,211.11,168.89,128.89],[6,48,22],[453,662,76,58]],["",[308.89,110.0,143.33,258.89],[8,48,22],[394,321,64,116]],["",[321.11,85.56,143.33,283.33],[8,48,22],[415,180,64,127]],["",[251.11,221.11,165.56,181.11],[8,48,22],[475,562,74,81]],["",[271.11,191.11,112.22,220.0],[8,48,22],[548,446,50,99]],["l",[264.44,84.44,202.22,300.0],[8,48,22],[180,180,91,135]],["l",[175.56,248.89,222.22,118.89],[6,48,22],[533,662,100,53]],["",[268.89,132.22,202.22,234.44],[8,48,22],[375,446,91,105]],["",[291.11,74.44,160.0,312.22],[8,48,22],[485,2,72,140]],["",[275.56,303.33,137.78,136.67],[6,48,22],[387,662,62,61]],["",[293.33,72.22,170.0,295.56],[8,48,22],[275,180,76,133]],["",[213.33,164.44,274.44,214.44],[6,48,22],[2,562,123,96]],["",[286.67,91.11,162.22,282.22],[8,48,22],[483,180,73,127]],["",[281.11,114.44,142.22,244.44],[8,48,22],[87,446,64,110]],["",[276.67,202.22,163.33,196.67],[8,48,22],[213,562,73,88]],["",[262.22,104.44,148.89,263.33],[8,48,22],[195,321,67,118]],["",[290.0,94.44,120.0,262.22],[12,48,22],[266,321,54,118]],["",[311.11,115.56,146.67,263.33],[8,48,22],[324,321,66,118]],["",[262.22,190.0,180.0,248.89],[8,48,22],[2,446,81,112]],["",[296.67,97.78,165.56,275.56],[8,48,22],[560,180,74,124]],["",[283.33,143.33,166.67,236.67],[8,48,22],[296,446,75,106]],["",[232.22,251.11,223.33,187.78],[6,48,22],[371,562,100,84]],["",[254.44,93.33,175.56,304.44],[8,48,22],[2,180,79,137]],["",[281.11,193.33,172.22,196.67],[8,48,22],[290,562,77,88]],["l",[244.44,212.22,178.89,197.78],[8,48,22],[129,562,80,89]],["l",[273.33,8.89,182.22,386.67],[12,48,22],[2,2,82,174]]],
 "repos":[640,797],
 "gestes":[[0.1,1.3,0,1,3,5,1.6,0],[0.06,2.4,-0.16,1.7,5,4,2.4,0],[0.03,1.7,-0.32,0.9,0,3,1.8,0],[0.07,7.0,0,1,2,3,9.0,0],[0.03,2.0,0.7,2.6,0,3,2.6,0],[0.28,2.6,0,1,0,3,2.6,0],[0.12,3.0,0.3,1.5,7,7,3.0,0],[0.05,5.6,0,1,2,4,5.6,0],[0.04,2.0,0.62,1.6,0,3,2.0,0],[0.1,1.1,0,1,0,7,1.7,0],[0.03,1.8,0,1,0,12,2.2,0],[0.04,1.6,-0.5,1.2,0,3,1.6,0],[0.05,2.2,0.55,1.9,0,4,2.2,0],[0.05,1.4,0,1,0,8,1.8,0],[0,1,0,1,0,5,2.4,196],[0.08,1.9,0,1,7,16,1.7,0],[0.05,1.5,0,1,0,6,1.9,0],[0.05,1.4,-0.35,0.8,0,3,1.4,0],[0.03,1.4,0,1,0,4,1.6,0],[0.06,1.8,-0.25,0.9,0,4,1.8,0],[0.05,1.6,-0.28,0.8,0,3,1.8,0],[0.14,1.7,0,1,0,4,1.4,0],[0.03,1.5,-0.18,1.1,0,4,1.5,0],[0.1,2.6,0.3,1.3,6,6,2.6,0],[0.14,2.8,0,1,5,4,2.8,0],[0.03,1.4,0,1,3,4,1.8,0],[0.09,2.2,0,1,0,5,2.2,0],[0.04,2.6,0.55,1.4,0,8,2.0,0],[0,1,0,1,0,7,1.9,200],[0.07,1.7,-0.2,0.9,0,5,1.8,0],[0.06,1.6,-0.24,0.9,0,4,1.6,0],[0.16,1.9,0,1,0,4,1.9,0],[0.06,1.8,-0.3,1.1,0,4,1.8,0],[0.13,3.2,0,1,4,3,3.2,0],[0.07,1.6,-0.24,0.8,0,5,1.8,0],[0.06,1.8,-0.28,0.8,0,4,1.8,0],[0.08,2.0,0,1,3,9,2.0,0],[0.04,1.4,0,1,0,7,1.6,0],[0.07,2.2,-0.22,0.9,0,5,2.2,0],[0.04,1.9,0.72,1.9,0,3,1.9,0],[0.03,1.5,0,1,-3,3,1.5,0],[0.05,1.5,0,1,12,6,1.5,0],[0.05,1.7,-0.16,1.2,0,4,1.7,0],[0.1,4.0,0,1,0,5,4.0,0],[0.06,1.8,0,1,0,13,2.2,0],[0.05,1.8,0,1,3,8,1.8,0],[0,1,0,1,0,12,2.3,192],[0.04,1.8,0.14,1.1,0,11,2.2,0]],
@@ -666,6 +667,8 @@ function faceLayers(slot, n, t, add, keep, put) {
   }
 }
 
+// Sa barbe couvre-t-elle sa bouche ? Elle s'ouvre alors autour d'elle.
+const mouthInBeard = (skin) => WARDROBE.cache_bouche.includes(skin.barbe);
 // Ce qu'un point d'une barbe suit du visage : tout au milieu, rien au bord du corps, qui
 // se resserre vers le bas. `x` : 1 au plus large du corps.
 const beardLoose = (x, y) => 1 - Math.min(1, x * x / Math.max(0.45, 1 - clamp((y - 236) / 132) ** 2));
@@ -974,7 +977,7 @@ function solidParts(form, when, mood, gaze, now, facing) {
       [ox, oy, closed] = spot;
       const near = Math.sqrt(Math.max(0.05, 1 - ((oy - middle) / 150) ** 2));
       oy += near * Math.sin(pitch) * 150; ox -= FLAME_X;
-      oz = body().face(FLAME_X + ox, oy) * FLAME_BODY;
+      oz = (mouthInBeard(skin) ? beardDepth(body(), middle, wide)(ox / FLAME_BODY, oy, FLAME_X + ox) : body().face(FLAME_X + ox, oy)) * FLAME_BODY;
     } else if (slot === 'tete') {
       const aim = gaze.aim || 0;
       oy = pose.sag * 250 - aim * 9 - loud * 5 - cry * (8 + 22 * Math.abs(Math.sin(t * 13))) - shock * 24; ox = (gaze.x || 0) * aim * 8;
@@ -1308,14 +1311,20 @@ const splitShape = (choice) => [choice & 15, choice >> 4], joinShape = (shape, f
 const TINTS = { ink: ['#141518', 1], white: ['#fff', 1], tongue: ['#ff6f61', 1], blush: ['#ff4a5e', 0.38], red: ['#e2264d', 1], gold: ['#ffd34f', 1], green: ['#a8e05f', 1], plaster: ['#ffe3cf', 1], pad: ['#f3b99b', 1] };
 // Une teinte du visage : par son nom, ou une couleur et son opacité.
 const tintOf = (tint) => TINTS[tint] || tint;
+// Ce que l'ouverture d'une barbe montre : la peau de la flamme, éclairée comme elle.
+function skinInk(points, color, form, light, now) {
+  const own = flameInk(color, form.skin.matiere)({ points });
+  return light ? pieceLit(own, light, partMiddle(points), now.pose.sag * 150) : own;
+}
 
 // Le visage d'un instant : des formes pleines, ou des traits si `width` compte.
 function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, pose = POSES.calm, gum } = {}, solid = false) {
   const look = FACES[form.face - 1], eyes = form.skin.yeux ? EYES()[form.skin.yeux - 1].slice(1) : look.eyes, worn = form.skin.bouche ? MOUTHS[form.skin.bouche - 1] : null;
   // Des yeux choisis remplacent celui du Cyclope ; une bouche choisie, ses détails.
   const on = clamp(t), extra = worn ? worn[2] : look.extra, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, one = oneEyed(form);
-  const mx = x * aim * 16, my0 = -aim * 18 + pose.sag * 150, parts = [], span = (n, f) => Array.from({ length: n }, (_, i) => f(i));
-  const add = (tint, width, points) => parts.push({ tint, width, points: points.map(([a, b]) => [a + mx, b + my0]) });
+  let hold; // Au milieu d'une barbe, la bouche la suit au lieu de la peau.
+  const mx = x * aim * 16, my0 = -aim * 18 + pose.sag * 150, parts = [], bearded = mouthInBeard(form.skin), span = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+  const add = (tint, width, points) => parts.push({ tint, width, hold, points: points.map(([a, b]) => [a + mx, b + my0]) });
   const high = 246 - 14 * shout, arc = (c, w, from, by) => span(11, (i) => { const k = i / 10; return [c - w + 2 * w * k, from + 4 * by * k * (1 - k)]; });
   (one ? (eyeHidden(form.skin) && mood !== 'away' ? [] : [[56, 0, 0, 0, 26]]) : [eyes[0], eyes[1] ?? eyes[0]]).forEach((e, i) => {
     const s = i ? 1 : -1, c = one ? 200 : 200 + s * 62;
@@ -1342,6 +1351,9 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   // La bouche.
   let [w, smile, skew, open] = worn ? worn[1] : look.mouth, my = one ? 320 : 313;
   const rest = open;
+  if (bearded) hold = 'lips';
+  // Les poils s'ouvrent autour d'elle : on la voit sur une barbe de toutes les couleurs.
+  const parting = (up, down, wide) => bearded && add('skin', 0, span(36, (i) => { const a = i / 36 * TAU, k = Math.cos(a), s = Math.sin(a); return [200 + k * (wide + 15), (s < 0 ? up(k) : down(k)) + s * 14]; }));
   // Un petit sourire reste un sourire, pas un V.
   smile *= Math.min(1, w / 32);
   if (mood === 'mute') {
@@ -1355,7 +1367,7 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
     for (const x of [-28, 28]) for (const y of [-6, 6]) add('ink', 0, plaster(x, y - x * 0.1, 2.7, 2.7, 2.7));
     return parts;
   }
-  if (mood === 'deaf') { add('ink', 10, span(17, (i) => [168 + 4 * i, my + 5 + 6 * Math.sin(i / 16 * TAU * 1.5 + t * 3)])); return parts; }
+  if (mood === 'deaf') { const flat = () => my + 5; parting(flat, flat, 32); add('ink', 10, span(17, (i) => [168 + 4 * i, my + 5 + 6 * Math.sin(i / 16 * TAU * 1.5 + t * 3)])); return parts; }
   // Une voix ne fait pas que s'ouvrir : elle s'arrondit et s'étire aussi.
   const beat = 0.5 + 0.5 * Math.sin(t * 13 + form.phase), vowel = 0.5 + 0.5 * Math.sin(t * 5.3 + form.phase * 2);
   if (mood === 'away') { const breath = 0.5 + 0.5 * Math.sin(t * 1.6); [w, smile, skew, open] = [8 + 3 * breath, 0, 0, 0.28 + 0.16 * breath]; }
@@ -1390,6 +1402,7 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   }));
   // Où tenir un objet en volume, si elle en a un.
   parts.mouth = [200 + mx, my + my0, tall < 5];
+  parting(top, low, w);
   extras(true);
   // À plat, sa bulle de chewing-gum : en volume, `solidParts` la peint.
   const chewed = !solid && worn?.[3] && mood !== 'away' && gumOf(worn[3]);
@@ -1509,7 +1522,7 @@ function flameSvg(key, shape, color, mood = 'calm', skin = '') {
     const outline = flamePath(form, now), under = skinParts(form, 'under', mood, {}, now), facets = under.filter((p) => p.cut), edge = `taille-${++cuts}`, ink = flameInk(color, matiere);
     const gem = facets.length ? `<clipPath id="${edge}"><path class="body" d="${outline}"/></clipPath><g clip-path="url(#${edge})">${partsSvg(facets, ink)}</g>` : '';
     svg = '<svg viewBox="20 4 360 360" aria-hidden="true">' + (matiere ? `<linearGradient id="${fade}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="${MATTER_STOPS[0]}" y2="${FLAME_BASE}">${stops.join('')}</linearGradient>` : '')
-      + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : color}" d="${outline}"/>` + gem + partsSvg(under.filter((p) => !p.cut), ink) + faceSvg(flameFace(form, mood, {}, now)) + parts('over') + snoresSvg(now) + '</svg>';
+      + parts('behind') + `<path class="body" fill="${matiere ? `url(#${fade})` : color}" d="${outline}"/>` + gem + partsSvg(under.filter((p) => !p.cut), ink) + faceSvg(flameFace(form, mood, {}, now).map((p) => (p.tint === 'skin' ? { ...p, tint: [ink(p), 1] } : p))) + parts('over') + snoresSvg(now) + '</svg>';
     if (STILLS.size > 600) STILLS.clear();
     STILLS.set(id, svg);
   }
@@ -1877,7 +1890,7 @@ function paintFlame(g, x, y, size, { form, now, mood, color, gaze, back, spin = 
     g.save(); g.translate(200, 270); g.scale(open * thin, open); g.translate(-200, -270);
     g.lineCap = g.lineJoin = 'round';
     for (const part of flameFace(form, mood, gaze, now)) {
-      const { tint, width } = part, [ink, alpha] = tintOf(tint), path = new Path2D(facePath(part));
+      const { tint, width } = part, [ink, alpha] = tint === 'skin' ? [skinInk(part.points, color, form, light, now), 1] : tintOf(tint), path = new Path2D(facePath(part));
       g.globalAlpha = open * alpha;
       if (width) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(path); } else { g.fillStyle = ink; g.fill(path); }
     }
@@ -3198,10 +3211,15 @@ function skinOn(form, middle, wide, tall) {
   };
   return { lay, pin, ground, depth, face, rows, kx };
 }
+// La profondeur d'une barbe : elle suit la joue, puis pend devant. `x` : `a`, en rayons de flamme.
+const beardDepth = (skin, middle, wide) => (x, b, a) => {
+  const down = clamp((b - middle - 20) / 60), hang = clamp((b - 345) / 50), round = 0.95 * wide * Math.sqrt(Math.max(0, 1 - (x / wide / 1.02) ** 2));
+  return mixed(skin.depth(a, b) + 0.015, mixed(round, 0.55 * wide + round * 0.42, hang), down * down * (3 - 2 * down));
+};
 // Où va une forme quand la tête tourne : rien si elle est passée de l'autre côté, deux
 // fois si un motif est peint devant et derrière. `how` : 'peau', une matière ; 'ball', posé
 // sur le visage ; 'verre', des lunettes, un peu devant lui ; 'beard', une barbe : elle suit la
-// joue, puis pend devant ;
+// joue, puis pend devant ; 'lips', une bouche au milieu de cette barbe ;
 // 'rigid', un chapeau ; 'neck', au cou ; 'suit', un costume, sous la tête ; 'back', dans le dos ; 'tool', dans sa main ; 'other', dans l'autre ;
 // rien, au sol. `side` : 1, devant seulement ; -1, dans le dos seulement ; 2, devant,
 // mais dessiné vu de dos ; 3, sous le menton : la flamme le cache, pas le tour.
@@ -3233,10 +3251,7 @@ function turnHead(gaze, form, now, back, spin = 0, rear = false) {
   // Une monture : presque plate devant, puis ses branches filent le long de la tête. Un
   // verre (`flat`) reste plat, même large.
   const glass = (x, flat) => { const far = Math.abs(x); return far < 0.84 || flat ? 0.05 + 0.93 * wide * Math.sqrt(Math.max(0, 1 - (0.78 * x) ** 2)) : mixed(0.05 + 0.93 * wide * 0.755, 0, clamp((far - 0.84) / 0.13)); };
-  const beard = (x, b, a) => {
-    const down = clamp((b - middle - 20) / 60), hang = clamp((b - 345) / 50), round = 0.95 * wide * Math.sqrt(Math.max(0, 1 - (x / wide / 1.02) ** 2));
-    return mixed(skin.depth(a, b) + 0.015, mixed(round, 0.55 * wide + round * 0.42, hang), down * down * (3 - 2 * down));
-  };
+  const beard = beardDepth(skin, middle, wide);
   // Le pied de la flamme est plus haut en volume qu'à plat : une barbe remonte avec lui.
   const rise = Math.max(0, FLAME_BASE - skin.ground), raised = ([a, b, ...more]) => [a, b - rise * clamp((b - 300) / 40), ...more];
   return (points, how = 'ball', side = 1, part = {}) => {
@@ -3268,6 +3283,7 @@ function turnHead(gaze, form, now, back, spin = 0, rear = false) {
       return [leans(points).map(([a, b]) => [FLAME_X + (x * C + z * S) * FLAME_BODY + (a - a0) * thin, b])];
     }
     if (how === 'verre') return spun(leans(points), (x) => glass(x, part.lens), part, C, S);
+    if (how === 'lips') return spun(leans(points), beard, part, C, S);
     if (how === 'beard') {
       // Une mèche étroite est ronde : de profil, elle garde de l'épaisseur.
       const { span: [from, to] } = part, own = (from + to) / 2, round = 0.7 * (1 - clamp((to - from - 60) / 90)), thick = Math.sqrt(C * C + (round * S) ** 2) * (C < 0 ? -1 : 1) - C;
@@ -3314,8 +3330,8 @@ function paintOver(g, x, y, size, { form, now, mood, color, gaze = {}, back, spi
     g.translate(200, 270); g.scale(open, open); g.translate(-200, -270);
     parts('under');
     g.lineCap = g.lineJoin = 'round';
-    for (const { tint, width, points } of back && !spin ? [] : flameFace(form, mood, gaze, now, true)) for (const at of on(points, 'ball', 1, { width })) {
-      const [ink, alpha] = tintOf(tint);
+    for (const { tint, width, points, hold } of back && !spin ? [] : flameFace(form, mood, gaze, now, true)) for (const at of on(points, hold || 'ball', 1, { width })) {
+      const [ink, alpha] = tint === 'skin' ? [skinInk(points, color, form, light, now), 1] : tintOf(tint);
       g.globalAlpha = open * alpha * (1 - (at.faded || 0)); g.beginPath(); at.forEach(([a, b], i) => (i ? g.lineTo(a, b) : g.moveTo(a, b)));
       if (width) { g.strokeStyle = ink; g.lineWidth = width; g.stroke(); continue; }
       g.closePath(); g.fillStyle = ink; g.fill();

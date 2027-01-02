@@ -410,6 +410,14 @@ internal class Stage(form: Form, now: Now) {
     val wide = bones.wide
     val middle = bones.roof + (BASE - bones.roof) * 0.4917
     val skin = Skin(form, middle, wide, (BASE - bones.roof) * (if (form.locks.size > 1) 0.44 else 0.5) / BODY)
+
+    /** La profondeur d'une barbe : elle suit la joue, puis pend devant. */
+    fun beard(x: Double, p: P): Double {
+        val down = clamp((p.y - middle - 20) / 60)
+        val hang = clamp((p.y - 345) / 50)
+        val round = 0.95 * wide * sqrt(max(0.0, 1 - (x / wide / 1.02).let { it * it }))
+        return mixed(skin.depth(p.x, p.y) + 0.015, mixed(round, 0.55 * wide + round * 0.42, hang), down * down * (3 - 2 * down))
+    }
 }
 
 /** Un objet épais ne devient jamais une ligne : de profil, il se retourne d'un geste. */
@@ -494,13 +502,6 @@ internal class Turner(form: Form, now: Now, gaze: P, back: Boolean, private val 
         return if (far < 0.84 || flat) 0.05 + 0.93 * wide * sqrt(max(0.0, 1 - (0.78 * x) * (0.78 * x))) else mixed(0.05 + 0.93 * wide * 0.755, 0.0, clamp((far - 0.84) / 0.13))
     }
 
-    private fun beard(x: Double, p: P): Double {
-        val down = clamp((p.y - middle - 20) / 60)
-        val hang = clamp((p.y - 345) / 50)
-        val round = 0.95 * wide * sqrt(max(0.0, 1 - (x / wide / 1.02).let { it * it }))
-        return mixed(skin.depth(p.x, p.y) + 0.015, mixed(round, 0.55 * wide + round * 0.42, hang), down * down * (3 - 2 * down))
-    }
-
     /** Le pied de la flamme est plus haut en volume qu'à plat : une barbe remonte avec lui. */
     private val rise = max(0.0, BASE - skin.ground)
 
@@ -550,12 +551,13 @@ internal class Turner(form: Form, now: Now, gaze: P, back: Boolean, private val 
             return one(leans(points).map { P(FLAME_X + (x * c + z * s) * BODY + (it.x - own) * thin, it.y) })
         }
         if (hold == Hold.Glass) return spun(leans(points), width, closed, { x, _ -> glass(x, tie.lens) })
+        if (hold == Hold.Lips) return spun(leans(points), width, closed, stage::beard)
         if (hold == Hold.Beard) {
             // Une mèche étroite est ronde : de profil, elle garde de l'épaisseur.
             val own = (tie.from + tie.to) / 2
             val round = 0.7 * (1 - clamp((tie.to - tie.from - 60) / 90))
             val thick = sqrt(c * c + (round * s) * (round * s)) * (if (c < 0) -1 else 1) - c
-            return spun(points, width, closed, ::beard) { p -> (p.x - own) * thick * clamp((p.y - 330) / 20) }
+            return spun(points, width, closed, stage::beard) { p -> (p.x - own) * thick * clamp((p.y - 330) / 20) }
         }
         // Une aile part en arrière, une cape tombe autour du corps : de profil, on les voit encore.
         if (kind == 1) return points.map { p ->

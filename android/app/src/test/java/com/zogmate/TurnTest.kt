@@ -7,6 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import kotlin.math.PI
+import kotlin.math.abs
 
 /** Une flamme en volume, sous tous les angles. */
 class TurnTest {
@@ -29,6 +30,23 @@ class TurnTest {
                 for (p in placed(worn(place, n), turn, depth)) for (q in p.points) {
                     assertTrue("$slot $n à $turn : ${q.x} ${q.y}", q.x in -120.0..520.0 && q.y in -160.0..520.0)
                 }
+            }
+        }
+    }
+
+    /** Une barbe s'ouvre autour de la bouche, qui la suit quand la tête tourne. Une moustache la laisse libre. */
+    @Test
+    fun a_mouth_stays_in_its_beard() {
+        for (n in listOf(1, 2, 3, 16)) assertFalse("barbe $n", worn(8, n).mouthInBeard())
+        for (beard in closet.bearded) for (mouth in 1..closet.count("bouche")) {
+            val form = flameForm("thomas", 0x23, List(18) { if (it == 8) beard else if (it == 1) mouth else 0 }, closet)
+            val opening = flameFace(form, Mood.Calm, Now(0.0), solid = true).first { it.tie != null }
+            assertEquals(0x6db3a4, opening.onSkin(form, 0x6db3a4).color)
+            for (turn in listOf(0.0, 0.7, 1.2, -1.2)) {
+                val seen = Turner(form, Now(0.0), P(0.0, 0.0), false, turn, false).place(opening.points, opening.tie!!, 0.0, true)
+                val bare = Turner(form, Now(0.0), P(0.0, 0.0), false, turn, false).place(opening.points, Tie(Hold.Ball, 1), 0.0, true)
+                fun far(all: List<Placed>) = all.flatMap { it.points }.maxOf { abs(it.x - FLAME_X) }
+                assertTrue("barbe $beard, bouche $mouth à $turn", far(seen) > 0 && (abs(turn) < 1 || far(seen) >= far(bare)))
             }
         }
     }
