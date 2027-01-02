@@ -1079,18 +1079,16 @@ Clic droit sur un utilisateur ou un canal pour agir.
 fenêtre affichée, sans partage d'écran. Médiane sur 5 minutes, les 31 décembre 2026 et
 1er janvier 2027 :
 
-| | Personnes | Mémoire vive occupée | Mémoire réservée |
-|---|---|---|---|
-| Zogmate 0.44.0, réglages « Économie » | 4 | **34 Mo** | 230 Mo |
-| Zogmate 0.44.0 | 4 | **45 Mo** | 260 Mo |
-| TeamSpeak 3.6.2 | 3 | 74 Mo | 160 Mo |
-| TeamSpeak 6 | 3 | 295 Mo | 519 Mo |
-| Discord 1.0.9275 | 1 | 604 Mo | 825 Mo |
+| | Personnes | Mémoire vive occupée |
+|---|---|---|
+| Zogmate 0.44.0, réglages « Économie » | 4 | **34 Mo** |
+| Zogmate 0.44.0 | 4 | **45 Mo** |
+| TeamSpeak 3.6.2 | 3 | 74 Mo |
+| TeamSpeak 6 | 3 | 295 Mo |
+| Discord 1.0.9275 | 1 | 604 Mo |
 
-« Occupée » est la mémoire vive que le programme est seul à utiliser. « Réservée » compte
-aussi ce que Windows a mis de côté : Zogmate lui rend ce dont il ne se sert plus. Partager
-ou regarder un écran demande quelques centaines de Mo de plus, et le résultat change d'un
-PC à l'autre.
+« Occupée » est la mémoire vive que le programme est seul à utiliser. Zogmate rend à
+Windows ce dont il ne se sert plus. Le résultat change d'un PC à l'autre.
 
 **Le serveur**, sous Linux, version 0.48.1, le 2 janvier 2027 : environ **22 Mo** au plus
 avec 6 personnes dont 2 navigateurs, la voix et un écran partagé en 1080p (9 Mo à vide). Il
