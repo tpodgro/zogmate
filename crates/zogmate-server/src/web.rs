@@ -14,6 +14,7 @@
 
 use crate::api;
 use crate::conn::{dispatch, store_upload};
+use crate::detour;
 use crate::link::{
     Link, SHARE_H264, SHARE_HELLO, SHARE_JPEG, SHARE_KEY, SHARE_START, SHARE_START_TO, SHARE_STOP,
     WEB_QUEUE, WEB_SCREEN, WEB_SHARE, WEB_VOICE, WebLink,
@@ -32,7 +33,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
 use tokio_rustls::TlsAcceptor;
@@ -148,6 +149,8 @@ const FONT_EXT: &[u8] = include_bytes!("../../../assets/polices/Rubik-Variable-e
 /// Changement d'adresse du client web (passerelle seulement).
 const MOTION_JS: &str = include_str!("../web/motion.js");
 const PASSAGE_JS: &str = include_str!("../web/passage.js");
+/// Envoie vers la passerelle (page du serveur seulement).
+const DETOUR_JS: &str = include_str!("../web/detour.js");
 
 /// Un fichier de la page.
 pub(crate) struct Asset {
@@ -195,6 +198,7 @@ pub(crate) fn asset(name: &str) -> Option<Asset> {
         "worklet.js" => (JS, FRESH, WORKLET_JS.as_bytes()),
         "emoji.js" => (JS, DAY, EMOJI_JS.as_bytes()),
         "style.css" => ("text/css; charset=utf-8", FRESH, STYLE_CSS.as_bytes()),
+        "detour.js" => (JS, FRESH, DETOUR_JS.as_bytes()),
         "passage.js" => (JS, FRESH, PASSAGE_JS.as_bytes()),
         "icon.png" | "favicon.ico" => ("image/png", DAY, ICON_PNG),
         "badges.webp" => ("image/webp", DAY, BADGES),
@@ -259,6 +263,8 @@ pub struct Web {
     connections: AtomicUsize,
     homes: Mutex<HashMap<IpAddr, usize>>,
     gateways: Gateways,
+    /// Pas de certificat reconnu : un détour par la passerelle évite l'avertissement.
+    detour: bool,
     /// L'API publique est activée.
     public_api: bool,
 }
@@ -270,6 +276,7 @@ pub fn spawn(
     tls: rustls::ServerConfig,
     server: Arc<Server>,
     gateways: Gateways,
+    detour: bool,
     public_api: bool,
 ) {
     let acceptor = TlsAcceptor::from(Arc::new(tls));
@@ -279,6 +286,7 @@ pub fn spawn(
         connections: AtomicUsize::new(0),
         homes: Mutex::new(HashMap::new()),
         gateways,
+        detour,
         public_api,
     });
     tokio::spawn(async move {
@@ -295,10 +303,12 @@ pub fn spawn(
             let web = web.clone();
             let acceptor = acceptor.clone();
             tokio::spawn(async move {
+                let mut tcp = tcp;
                 let home = visitor::home(remote.ip());
                 let local = tcp.local_addr().ok().map(|a| a.ip());
                 let crowded = web.arrive(home) > MAX_PER_HOME;
                 if (!crowded || web.gateways.trusts(remote.ip().to_canonical(), local).await)
+                    && !web.plain_http(&mut tcp, local).await
                     && let Ok(Ok(tls)) =
                         tokio::time::timeout(HEAD_TIMEOUT, acceptor.accept(tcp)).await
                     && let Err(e) = web.clone().handle(BufReader::new(tls), remote).await
@@ -351,7 +361,7 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-async fn read_request(stream: &mut Stream) -> Result<Option<Request>, String> {
+async fn read_request(stream: &mut (impl AsyncBufRead + Unpin)) -> Result<Option<Request>, String> {
     let mut head = String::new();
     let mut first = true;
     let mut req: Option<Request> = None;
@@ -479,6 +489,61 @@ impl Web {
         }
     }
 
+    /// Lien vers ce serveur par la passerelle, pour un navigateur qui l'ouvre à
+    /// l'adresse `host`. Seulement si elle est sur cette machine, dont `local` est
+    /// l'adresse (voir `detour.rs`).
+    async fn detour(
+        &self,
+        host: Option<&String>,
+        port: u16,
+        local: Option<IpAddr>,
+    ) -> Option<String> {
+        let link = detour::link(host?, port).filter(|_| self.detour)?;
+        detour::beside_gateway(local?).await.then_some(link)
+    }
+
+    /// Une adresse tapée sans `https://` arrive ici en clair. On répond où aller :
+    /// avant tout certificat, donc sans avertissement. `false` : c'est du TLS.
+    async fn plain_http(&self, tcp: &mut TcpStream, local: Option<IpAddr>) -> bool {
+        let mut first = [0];
+        match tokio::time::timeout(HEAD_TIMEOUT, tcp.peek(&mut first)).await {
+            Ok(Ok(1)) if first[0].is_ascii_uppercase() => {}
+            Ok(Ok(1)) => return false,
+            _ => return true,
+        }
+        let mut stream = BufReader::new(tcp);
+        let Ok(Ok(Some(req))) = tokio::time::timeout(HEAD_TIMEOUT, read_request(&mut stream)).await
+        else {
+            return true;
+        };
+        let host = req.headers.get("host");
+        let page = matches!(req.path.as_str(), "/" | "/index.html");
+        let way = self
+            .detour(host, 80, local)
+            .await
+            .filter(|_| page)
+            .or_else(|| {
+                let safe = |c: char| c.is_ascii_alphanumeric() || ".-_:[]".contains(c);
+                let host = host.filter(|h| !h.is_empty() && h.chars().all(safe))?;
+                Some(format!("https://{host}/"))
+            });
+        let answer = match way {
+            Some(url) if matches!(req.method.as_str(), "GET" | "HEAD") => {
+                format!("302 Found\r\nLocation: {url}\r\nCache-Control: no-store")
+            }
+            _ => "400 Bad Request".into(),
+        };
+        let answer = format!(
+            "HTTP/1.1 {answer}\r\n{SECURITY_HEADERS}Content-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+        let _ = tokio::time::timeout(HEAD_TIMEOUT, async {
+            stream.write_all(answer.as_bytes()).await?;
+            stream.shutdown().await
+        })
+        .await;
+        true
+    }
+
     fn client_for(&self, req: &Request) -> Option<ClientId> {
         let token = req.query.get("t")?;
         self.tokens
@@ -515,12 +580,21 @@ impl Web {
             match (req.method.as_str(), req.path.as_str()) {
                 ("GET", "/") | ("GET", "/index.html") => {
                     let extra = format!("{PAGE_CSP}{cache}");
+                    let local = stream.get_ref().get_ref().0.local_addr().ok();
+                    let local = local.map(|a| a.ip());
+                    let way = self.detour(req.headers.get("host"), 443, local).await;
+                    let head = way.map_or_else(String::new, |url| {
+                        format!(
+                            "<meta name=\"zogmate-detour\" content=\"{url}\">\
+                             <script src=\"detour.js\"></script>"
+                        )
+                    });
                     respond(
                         &mut stream,
                         "200 OK",
                         "text/html; charset=utf-8",
                         &extra,
-                        index_page("").as_bytes(),
+                        index_page(&head).as_bytes(),
                     )
                     .await?
                 }

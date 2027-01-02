@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{self, Command, ConnectParams, Deposit, Event, Session};
+use zogmate_client::traffic::Use;
 use zogmate_proto::games::{
     self, Act, DrawPhase, Felt, House, Ink, Move, Rebuy, Said, Setup, Stage, Table,
 };
@@ -211,6 +212,88 @@ fn probing_leaves_no_trace() {
     assert!(c.first_time);
     // Un nom qui n'existe pas échoue.
     assert!(rt.block_on(net::probe("serveur.invalid", &home)).is_err());
+}
+
+/// Un coup d'œil montre les canaux et qui s'y trouve, sans y paraître ni y
+/// entrer, et ne dit rien d'un canal privé à qui n'y est pas invité.
+#[test]
+fn a_glance_shows_the_channels_without_entering() {
+    use zogmate_client::glance;
+    let srv = server("glance", |c| c.password = Some("secret".into()));
+    let owner = connect_as(&srv, "Alice", Some("secret"), TransmitMode::Vad);
+    wait(&owner, "accueil", |ev| {
+        matches!(ev, Event::Server(ServerMsg::Described { .. })).then_some(())
+    });
+    owner.msg(ClientMsg::UsePrivilegeKey {
+        key: srv.key.clone().unwrap(),
+    });
+    for (name, private) in [("Salon", false), ("Cachette", true)] {
+        let (name, parent, password) = (name.to_string(), None, None);
+        owner.msg(if private {
+            ClientMsg::CreatePrivateChannel {
+                name,
+                parent,
+                password,
+                permanent: true,
+                text_only: false,
+                guests: Vec::new(),
+            }
+        } else {
+            ClientMsg::CreateChannel {
+                name,
+                parent,
+                password,
+                permanent: true,
+            }
+        });
+    }
+    let hidden = wait(&owner, "le canal privé", |ev| match ev {
+        Event::Server(ServerMsg::ChannelCreated(c)) if c.name == "Cachette" => Some(c.id),
+        _ => None,
+    });
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let home = srv.dir.join("home-Bob");
+    let look = |password: &str| {
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let (mut stop, mut seen) = (Some(stop), None);
+        let out = rt.block_on(glance::watch(
+            &srv.addr,
+            &home,
+            Some(password.into()),
+            stopped,
+            |g| {
+                seen = Some(g);
+                stop.take();
+            },
+        ));
+        out.map(|()| seen.unwrap())
+    };
+    let refused = look("devine").unwrap_err().to_string();
+    assert!(refused.contains("mot de passe incorrect"), "{refused}");
+
+    let g = look("secret").unwrap();
+    let names: Vec<&str> = g.channels.iter().map(|c| c.name.as_str()).collect();
+    assert!(names.contains(&"Salon"), "{names:?}");
+    assert!(!names.contains(&"Cachette"), "{names:?}");
+    let there: Vec<&str> = g.clients.iter().map(|c| c.nickname.as_str()).collect();
+    assert_eq!(there, ["Alice"]);
+    assert_eq!(srv.server.snapshot().len(), 1, "Bob n'est pas entré");
+    let known = std::fs::read_to_string(home.join("known_servers.toml")).unwrap_or_default();
+    assert_eq!(known.trim(), "");
+
+    // Qui est dans un canal privé disparaît avec lui.
+    owner.msg(ClientMsg::JoinChannel {
+        channel: hidden,
+        password: None,
+    });
+    wait(&owner, "l'entrée", |ev| match ev {
+        Event::Server(ServerMsg::ClientMoved { channel, .. }) if channel == hidden => Some(()),
+        // Personne d'autre n'a été annoncé entre-temps.
+        Event::Server(ServerMsg::ClientJoined(c)) => panic!("{} est arrivé", c.nickname),
+        _ => None,
+    });
+    assert!(look("secret").unwrap().clients.is_empty());
 }
 
 #[test]
@@ -717,6 +800,14 @@ fn screen_share() {
     std::thread::sleep(Duration::from_millis(500));
     assert!(version() > before, "Bob ne reçoit plus d'image");
 
+    // Le rapport sait d'où vient le débit, et ce que coûte chaque image.
+    let rates = zogmate_client::traffic::rates(60);
+    let (shared, watched) = (rates.of(Use::Shared)[1], rates.of(Use::Watched)[0]);
+    assert!(shared > 0.0 && watched > 0.0, "{shared} {watched}");
+    assert!(rates.total()[1] > shared, "{:?}", rates.total());
+    let cost = zogmate_client::screen::cost();
+    assert!(cost.size.0 > 0 && cost.encode > 0.0);
+
     alice.s.send(Command::StopShare);
     wait(&bob.s, "fin du partage", |ev| {
         matches!(ev, Event::ScreenEnded { .. }).then_some(())
@@ -973,6 +1064,11 @@ fn connects_with_a_domain_alias() {
         assert_eq!((key.as_str(), addr), ("Club.test:9987", real));
         // Un port tapé l'emporte, et un domaine sans alias reste ce qu'il est.
         assert!(resolve("club.test:9987").await.is_err());
+        // Le port de l'alias, tapé en trop, ne gêne pas.
+        let (_, same) = resolve(&format!("club.test:{}", real.port()))
+            .await
+            .unwrap();
+        assert_eq!(same, real);
         assert_eq!(alias::find("autre.test").await, None);
         // L'adresse complète a un nom plus court, s'il mène au même port.
         let port = real.port();
@@ -1791,6 +1887,19 @@ fn web_client_joins_talks_and_chats() {
         assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");
         assert!(page.contains("Content-Security-Policy"));
         assert!(page.contains("Zogmate"));
+
+        // Un voisin de réseau n'est pas envoyé vers la passerelle.
+        assert!(!page.contains("zogmate-detour"));
+
+        // Une adresse tapée sans « https:// » mène quand même à la page.
+        let mut plain = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let req = format!("GET / HTTP/1.1\r\nHost: localhost:{port}\r\n\r\n");
+        plain.write_all(req.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        plain.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 302"), "{answer}");
+        let way = format!("Location: https://localhost:{port}/\r\n");
+        assert!(answer.contains(&way), "{answer}");
 
         // Un fichier ne se télécharge pas sans session valide.
         let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();

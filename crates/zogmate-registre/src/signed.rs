@@ -205,6 +205,9 @@ pub enum Action {
     CancelServer,
     /// Je suis administrateur de mon serveur : sa clé peut s'effacer.
     TookServer,
+    /// L'administrateur de Zogmate (palier Admin) vient de choisir l'alias de ce
+    /// serveur, désigné par son empreinte : il s'ouvre sans attendre.
+    TrustServer(String),
     /// Efface le compte et tout ce que le registre en sait.
     Erase,
 }
