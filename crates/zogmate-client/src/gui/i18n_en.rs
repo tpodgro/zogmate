@@ -4,6 +4,14 @@
 
 #[rustfmt::skip]
 pub static EN: &[(&str, &str)] = &[
+    ("Coup d'œil", "Quick look"),
+    ("Tu regardes ce serveur sans y être. Ta voix reste sur {} ({}).", "You are looking at this server without being in it. Your voice stays on {} ({})."),
+    ("On regarde ses canaux…", "Getting its channels…"),
+    ("Double-clique sur un canal pour y entrer. C'est seulement là que tu quitteras {}.", "Double-click a channel to enter it. Only then will you leave {}."),
+    ("Tu ne peux pas entrer dans ce canal", "You cannot enter this channel"),
+    ("Canal textuel : double-clique pour rejoindre le serveur et le lire", "Text channel: double-click to join the server and read it"),
+    ("Double-clique pour y entrer et quitter ton serveur actuel", "Double-click to enter it and leave your current server"),
+    ("Ce serveur n'est pas encore à jour : on ne peut pas voir ses canaux sans y entrer.", "This server is not up to date yet: you cannot see its channels without joining it."),
     ("J'ai déjà Zogmate", "I already have Zogmate"),
     ("Retrouve ton compte", "Get your account back"),
     ("Scanne ce QR code avec l'application Zogmate de ton téléphone.", "Scan this QR code with the Zogmate app on your phone."),

@@ -82,6 +82,8 @@ mod games;
 mod gifs;
 #[path = "gui/giving.rs"]
 mod giving;
+#[path = "gui/glance.rs"]
+mod glance;
 #[path = "gui/hands.rs"]
 mod hands;
 #[path = "gui/hide.rs"]
@@ -830,6 +832,8 @@ enum Page {
     Server,
     Host,
     Notes,
+    /// Les canaux d'un autre serveur, sans quitter le mien.
+    Glance,
 }
 
 struct Toast {
@@ -960,6 +964,10 @@ struct App {
     calls: calls::Calls,
     /// Le serveur que je retrouverai en raccrochant.
     aside: Option<Box<aside::Aside>>,
+    /// Le serveur que je regarde sans y être.
+    looking: Option<glance::Looking>,
+    /// Adresse d'un serveur que je rejoins, et le canal où j'irai.
+    arrive: Option<(String, ChannelId)>,
     /// Dit à la session en cours qu'elle est de côté.
     beside: Arc<AtomicBool>,
     /// Vidéo en cours de lecture dans le tchat.
@@ -1148,6 +1156,8 @@ impl App {
             extras: extras::Extras::default(),
             calls: calls::Calls::default(),
             aside: None,
+            looking: None,
+            arrive: None,
             beside: Default::default(),
             video: None,
             lobby: lobby::Lobby::default(),
@@ -1358,6 +1368,7 @@ impl App {
         self.stage.missed.clear();
         self.keys.attach(None);
         self.resume = None;
+        self.arrive = None;
         self.session = None;
         self.channel_passwords.clear();
         self.knock = None;
@@ -1844,6 +1855,7 @@ impl App {
                     self.send_look();
                     self.send_proof();
                     self.send_twitch();
+                    self.arrived();
                 }
                 return;
             }
@@ -1908,6 +1920,7 @@ impl App {
             | ServerMsg::Presence { .. }
             | ServerMsg::ChannelAbout { .. }
             | ServerMsg::Described { .. }
+            | ServerMsg::Glance(_)
             | ServerMsg::Retired1
             | ServerMsg::WhisperTo { .. }
             | ServerMsg::WhisperAway { .. } => {}
@@ -3100,6 +3113,7 @@ impl eframe::App for App {
         if self.page == Page::Server && self.view.is_none() {
             self.page = Page::Home;
         }
+        self.glance_tick();
         self.narrow = ctx.screen_rect().width() < THREE_COLUMNS;
         let desk = self.settings_open || self.desk.is_some() || self.room.is_some();
         if self.welcome.is_some() && !desk {
@@ -3128,6 +3142,7 @@ impl eframe::App for App {
                     self.ui_friends(ctx);
                     self.ui_notes(ctx);
                 }
+                Page::Glance => self.ui_glance(ctx),
             }
             // Les partages regardés restent là, quelle que soit la page.
             self.ui_stage(ctx);
@@ -3182,6 +3197,7 @@ impl App {
         let p = pal();
         let current = self.view.as_ref().map(|v| v.address.clone());
         let aside = self.aside.as_ref().map(|a| a.address().to_string());
+        let looking = self.looking.as_ref().map(|l| l.address.clone());
         let page = self.page;
         let requests = self
             .view
@@ -3263,6 +3279,7 @@ impl App {
                                 icons: &self.icons,
                                 current: current.as_deref(),
                                 aside: aside.as_deref(),
+                                looking: looking.as_deref(),
                                 page,
                                 online: &online,
                             };
@@ -3419,6 +3436,10 @@ impl App {
                 }
             } else if current.as_deref() == Some(b.address.as_str()) {
                 self.page = Page::Server;
+            } else if self.stays() && aside.as_deref() != Some(b.address.as_str()) {
+                // Ma voix reste où elle est tant que je n'entre pas là-bas.
+                let name = RailView::label(&b).to_string();
+                self.look_at(ctx, b.address, b.password.unwrap_or_default(), name);
             } else {
                 self.disconnect();
                 self.page = Page::Home;
@@ -6310,6 +6331,8 @@ struct RailView<'a> {
     current: Option<&'a str>,
     /// Le serveur mis de côté pendant un appel.
     aside: Option<&'a str>,
+    /// Le serveur que je regarde sans y être.
+    looking: Option<&'a str>,
     page: Page,
     /// Adresses locales des serveurs hébergés en ligne.
     online: &'a [String],
@@ -6378,7 +6401,11 @@ impl RailView<'_> {
         let p = pal();
         let b = &self.servers[i];
         let connected = self.current == Some(b.address.as_str());
-        let active = connected && self.page == Page::Server;
+        let active = match self.page {
+            Page::Server => connected,
+            Page::Glance => self.looking == Some(b.address.as_str()),
+            _ => false,
+        };
         let label = Self::label(b);
         let (rect, r) =
             ui.allocate_exact_size(egui::vec2(66.0, 46.0), egui::Sense::click_and_drag());
@@ -7147,6 +7174,7 @@ mod tests {
                         icons: &HashMap::new(),
                         current: Some("exemple.fr"),
                         aside: None,
+                        looking: None,
                         page: Page::Server,
                         online: &[],
                     };
@@ -7211,6 +7239,7 @@ mod tests {
                             icons: &HashMap::new(),
                             current: Some("exemple.fr"),
                             aside: None,
+                            looking: None,
                             page: Page::Server,
                             online: &[],
                         };

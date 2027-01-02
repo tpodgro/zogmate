@@ -14,6 +14,7 @@ pub mod follow;
 pub mod friendcode;
 pub mod front;
 pub mod giphy;
+pub mod glance;
 mod h264;
 mod jitter;
 mod link;
