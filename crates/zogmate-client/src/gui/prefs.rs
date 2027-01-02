@@ -1007,24 +1007,6 @@ impl App {
                 tr("Sinon, un clic les affiche"),
             );
         });
-        form::group(ui, tr("GIF"), |ui| {
-            let state = match (
-                zogmate_client::giphy::key(&s.giphy_key),
-                s.giphy_key.trim().is_empty(),
-            ) {
-                (Some(_), true) => tr("Zogmate en fournit une : laisse vide"),
-                (Some(_), false) => tr("Ta clé est utilisée"),
-                (None, true) => {
-                    tr("Aucune clé : colle la tienne, gratuite sur developers.giphy.com")
-                }
-                (None, false) => tr("Cette clé n'est pas valide"),
-            };
-            changed.any |= form::row(ui, tr("Clé GIPHY"), state, 260.0, |ui| {
-                let edit = form::text(&mut s.giphy_key, "", 240.0);
-                ui.add(edit.char_limit(64).password(true)).changed()
-            });
-        });
-        form::note(ui, tr("La recherche de GIF passe par GIPHY."));
     }
 
     fn saver_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {

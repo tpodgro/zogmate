@@ -1157,9 +1157,10 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   heure), sans que l'ami la revoie. Qui a ton code peut encombrer ta boîte et retarder les
   demandes des autres, sans pouvoir les lire.
 - Recherche de GIF : elle demande une clé GIPHY, fournie dans les versions
-  publiées quand le secret `GIPHY_API_KEY` du dépôt est renseigné, ou saisie
-  par chacun dans Réglages, « Tchat et contacts ». Une clé gratuite est limitée
-  à 100 recherches par heure.
+  publiées quand le secret `GIPHY_API_KEY` du dépôt est renseigné. Pour
+  l'avoir en compilant soi-même, définir `ZOGMATE_GIPHY_KEY` avant la
+  compilation ; sans clé, la recherche n'est pas proposée. Une clé gratuite est
+  limitée à 100 recherches par heure, pour tout le monde à la fois.
 - Voix du poke : c'est la synthèse vocale du système de celui qui écoute
   (Windows, macOS, `spd-say` ou `espeak` sous Linux, le navigateur pour le
   client web). L'expéditeur choisit un genre de voix, pas une voix précise :
