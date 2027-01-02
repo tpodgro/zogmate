@@ -164,6 +164,7 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
+> HOSTED BY ZOGMATE: during the alpha, ask for a free server from the "Your server" page, while places last.
 > BADGES: 54 badges to earn, six at most on your profile card, and the whole collection in Settings.
 > WARDROBE: materials, beards, wings and hats no longer tear when your flame turns.
 > AFTER AN UPDATE: you are back in your channel with no error and no noise.
@@ -237,6 +238,7 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
+> HÉBERGÉ PAR ZOGMATE : pendant l'alpha, demande un serveur gratuit depuis la page « Ton serveur », tant qu'il reste des places.
 > BADGES : 54 badges à gagner, six au plus sur la carte de ton profil, et toute la collection dans les Réglages.
 > GARDE-ROBE : matières, barbes, ailes et chapeaux ne se déchirent plus quand ta flamme tourne.
 > APRÈS UNE MISE À JOUR : tu reviens dans ton canal sans erreur ni bruit.

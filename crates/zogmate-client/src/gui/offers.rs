@@ -81,6 +81,16 @@ fn clean(text: &str) -> String {
     soft.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Ce qui reste d'un nombre de personnes tapé : des chiffres, et le plafond
+/// au-delà.
+fn people(text: &str) -> String {
+    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+    match digits.parse::<u16>() {
+        Ok(n) => n.min(PEOPLE_MAX).to_string(),
+        Err(_) => String::new(),
+    }
+}
+
 /// La demande, si tout est rempli.
 fn wish(name: &str, people: &str, about: &str, nickname: &str) -> Option<Wish> {
     let people = people.trim().parse().ok()?;
@@ -224,23 +234,20 @@ impl App {
         }
     }
 
-    /// Le choix entre son PC et Zogmate. Sans place ni demande, l'offre
+    /// Où en est l'offre, en une ligne. Rien sans place ni demande : elle
     /// n'existe pas.
-    /// Renvoie vrai quand la suite de la page est celle de l'offre.
-    pub(super) fn ui_offer_choice(&mut self, ui: &mut egui::Ui, hosted: &mut bool) -> bool {
+    pub(super) fn offer_line(&mut self, ctx: &egui::Context) -> Option<String> {
         if !sparks::live() || (self.settings.sparks_off && !self.settings.offer_asked) {
-            return false;
+            return None;
         }
         self.refresh_offer(LOOK);
-        ui.ctx().request_repaint_after(LOOK);
-        let Some(seen) = &self.offers.seen else {
-            return false;
-        };
+        ctx.request_repaint_after(LOOK);
+        let seen = self.offers.seen.as_ref()?;
         let known = matches!(&seen.mine, Some((_, s)) if *s != Standing::Refused);
         if seen.left == 0 && !known {
-            return false;
+            return None;
         }
-        let places = match (&seen.mine, seen.left) {
+        Some(match (&seen.mine, seen.left) {
             (Some((_, Standing::Waiting)), _) => tr("Ta demande attend une réponse.").to_string(),
             (Some((_, Standing::Ready { .. })), _) => tr("Le tien est prêt.").to_string(),
             (_, 1) => {
@@ -250,6 +257,24 @@ impl App {
                 "Gratuit pendant l'alpha, allumé jour et nuit. Il reste {} places.",
                 n
             ),
+        })
+    }
+
+    /// Sur la page « Ton serveur » : la même offre, pour qui a déjà le sien.
+    /// Renvoie vrai quand on clique dessus.
+    pub(super) fn ui_offer_card(&mut self, ui: &mut egui::Ui) -> bool {
+        let Some(places) = self.offer_line(ui.ctx()) else {
+            return false;
+        };
+        ui.add_space(20.0);
+        form::choice(ui, icons::SERVER, tr("Hébergé par Zogmate"), &places, None)
+    }
+
+    /// Le choix entre son PC et Zogmate. Renvoie vrai quand la suite de la page
+    /// est celle de l'offre.
+    pub(super) fn ui_offer_choice(&mut self, ui: &mut egui::Ui, hosted: &mut bool) -> bool {
+        let Some(places) = self.offer_line(ui.ctx()) else {
+            return false;
         };
         ui.label(theme::title(tr("Il tourne")));
         let here = tr("Tant que Zogmate est ouvert.");
@@ -307,7 +332,9 @@ impl App {
                 let edit = egui::TextEdit::singleline(name).char_limit(NAME_MAX);
                 form::field(ui, tr("Nom"), "", edit);
                 let edit = egui::TextEdit::singleline(&mut o.people).char_limit(3);
-                form::field(ui, tr("Combien serez-vous ?"), "", edit.hint_text("10"));
+                let label = tf!("Combien serez-vous ? {} au plus", PEOPLE_MAX);
+                form::field(ui, &label, "", edit.hint_text("10"));
+                o.people = people(&o.people);
                 let edit = egui::TextEdit::multiline(&mut o.about)
                     .desired_rows(2)
                     .char_limit(ABOUT_MAX)
@@ -358,6 +385,13 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn people_stay_under_the_cap() {
+        for (typed, kept) in [("999", "50"), ("50", "50"), ("8a", "8"), ("-", "")] {
+            assert_eq!(people(typed), kept);
+        }
+    }
 
     #[test]
     fn a_wish_is_complete_and_plain() {

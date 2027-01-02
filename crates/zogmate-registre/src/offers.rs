@@ -17,7 +17,7 @@ use std::path::PathBuf;
 pub const NAME_MAX: usize = 40;
 pub const ABOUT_MIN: usize = 10;
 pub const ABOUT_MAX: usize = 300;
-pub const PEOPLE_MAX: u16 = 200;
+pub const PEOPLE_MAX: u16 = 50;
 /// Demandes reçues d'un même foyer en un jour.
 const PER_ADDRESS: u32 = 3;
 /// Demandes sans réponse, pour tout le monde.
@@ -409,6 +409,11 @@ mod tests {
             ..wish("Potes")
         };
         assert_eq!(o.ask("a", short, ip, 1), Err(No::BadRequest));
+        let crowd = Wish {
+            people: PEOPLE_MAX + 1,
+            ..wish("Potes")
+        };
+        assert_eq!(o.ask("a", crowd, ip, 1), Err(No::BadRequest));
         for id in ["a", "b", "c"] {
             o.ask(id, wish("Potes"), ip, 1).unwrap();
         }
