@@ -3,7 +3,7 @@
 //! réglable (grille, colonnes, lignes, focus).
 
 use super::form::{self, Btn};
-use super::i18n::tr;
+use super::i18n::{te, tr};
 use super::icons;
 use super::player;
 use super::theme::{self, bold, pal};
@@ -284,6 +284,10 @@ struct Picker {
     all_sound: bool,
     voices: bool,
     reach: Reach,
+    /// Ce que filme la webcam choisie, tant que son onglet est ouvert.
+    preview: Option<super::webcam::Studio>,
+    /// J'ai cliqué sur une webcam : Windows peut poser sa question.
+    lit: bool,
     /// Webcam jointe à l'écran.
     with_camera: bool,
     camera: Option<u64>,
@@ -486,6 +490,8 @@ impl App {
             cameras: Vec::new(),
             tab: current.map_or(0, tab_of),
             selected: current,
+            preview: None,
+            lit: false,
             audio: self.settings.share_audio,
             all_sound: self.settings.share_all_sound,
             voices: self.settings.share_voices,
@@ -558,6 +564,25 @@ impl App {
         let mut tune = None;
         let look = self.settings.camera_look.clone();
         let camera_access = self.consent.camera;
+        // Une seule webcam s'allume, et seulement dans son onglet.
+        let filmed = match picker.selected {
+            Some(Source::Camera(id)) if picker.tab == 2 => Some(id),
+            _ => None,
+        };
+        let filmed = filmed.filter(|_| match camera_access {
+            Access::Refused => false,
+            // Windows attend qu'on ait lu pourquoi il pose la question.
+            Access::Ask => picker.lit,
+            _ => true,
+        });
+        if picker.preview.as_ref().map(|s| s.id) != filmed {
+            picker.preview = filmed.map(super::webcam::Studio::open);
+        }
+        if let Some(s) = &mut picker.preview {
+            s.refresh(ctx);
+        }
+        let lost = picker.preview.as_ref().and_then(|s| s.error());
+        let mut retry = false;
         let title = if picker.change {
             tr("Que veux-tu montrer à la place ?")
         } else {
@@ -665,9 +690,14 @@ impl App {
                             ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
                             for item in shown {
                                 let selected = picker.selected == Some(item.info.source);
-                                let r = source_card(ui, item, selected);
+                                let live = picker.preview.as_ref().filter(|s| {
+                                    item.info.source == Source::Camera(s.id)
+                                });
+                                let r = source_card(ui, item, selected, live);
                                 if r.clicked() {
                                     picker.selected = Some(item.info.source);
+                                    picker.lit |= picker.tab == 2;
+                                    retry = live.is_some() && lost.is_some();
                                 }
                                 if r.double_clicked() {
                                     picker.selected = Some(item.info.source);
@@ -694,7 +724,16 @@ impl App {
                 };
                 form::group(ui, "", |ui| {
                     if alone {
-                        let hint = tr("Elle s'allume quand tu cliques sur Partager");
+                        let hint = match &picker.preview {
+                            _ if lost.is_some() => {
+                                tr("Pas d'image. Clique dessus pour réessayer")
+                            }
+                            Some(_) => tr("Toi seul la vois tant que tu ne partages pas"),
+                            None if camera_access == Access::Ask => {
+                                tr("Clique sur ta webcam pour te voir")
+                            }
+                            None => "",
+                        };
                         form::row(ui, tr("Ta webcam seule"), hint, 10.0, |_| ());
                         if let Some(Source::Camera(id)) = picker.selected
                             && super::webcam::entry(ui, &look)
@@ -799,6 +838,10 @@ look.shape.ratio().unwrap_or(16.0 / 9.0),
         if fix_camera {
             self.consent.card = Some(What::Camera);
         }
+        // Elle a pu se libérer depuis.
+        if retry || reload && lost.is_some() {
+            picker.preview = None;
+        }
         if reload {
             picker.rx = load_sources(ctx);
             picker.items = None;
@@ -810,6 +853,9 @@ look.shape.ratio().unwrap_or(16.0 / 9.0),
                 .and_then(|l| l.iter().find(|i| Some(i.info.source) == picker.selected))
         {
             let source = item.info.source;
+            if let Some(s) = picker.preview.take() {
+                s.hand_over();
+            }
             let audio = picker.audio && sound_available(Some(source));
             if picker.tab != 2 {
                 self.settings.share_audio = picker.audio;
@@ -2864,7 +2910,13 @@ pub(super) fn drag_camera(
 }
 
 /// Carte d'un écran ou d'une fenêtre dans le choix du partage.
-fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response {
+/// `live` : ce que filme cette webcam en ce moment.
+fn source_card(
+    ui: &mut egui::Ui,
+    item: &Item,
+    selected: bool,
+    live: Option<&super::webcam::Studio>,
+) -> egui::Response {
     let p = pal();
     let size = egui::vec2(216.0, 172.0);
     let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
@@ -2878,7 +2930,18 @@ fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response
     let thumb =
         egui::Rect::from_min_size(rect.min + egui::vec2(8.0, 8.0), egui::vec2(200.0, 113.0));
     painter.rect_filled(thumb, 10.0, Color32::from_rgb(9, 9, 12));
-    if let Some(tex) = &item.texture {
+    let lost = live.and_then(|s| s.error());
+    let texture = live.map_or(item.texture.as_ref(), |s| s.texture());
+    if let Some(e) = lost {
+        let font = egui::FontId::proportional(13.0);
+        let mut job =
+            egui::text::LayoutJob::simple(te(&e), font, Color32::WHITE, thumb.width() - 20.0);
+        job.halign = egui::Align::Center;
+        job.wrap.max_rows = 5;
+        let galley = painter.layout_job(job);
+        let at = thumb.center() - egui::vec2(0.0, galley.size().y / 2.0);
+        painter.galley(at, galley, Color32::WHITE);
+    } else if let Some(tex) = texture {
         let s = tex.size_vec2();
         let scale = (thumb.width() / s.x).min(thumb.height() / s.y);
         painter.image(
@@ -2887,6 +2950,9 @@ fn source_card(ui: &mut egui::Ui, item: &Item, selected: bool) -> egui::Response
             egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
             Color32::WHITE,
         );
+    } else if live.is_some() {
+        let spot = egui::Rect::from_center_size(thumb.center(), egui::Vec2::splat(28.0));
+        egui::Spinner::new().paint_at(ui, spot);
     } else if tab_of(item.info.source) == 2 {
         icons::paint(painter, icons::CAMERA, thumb.center(), 44.0, p.dim);
     } else if item.info.minimized {

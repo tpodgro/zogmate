@@ -118,11 +118,13 @@ pub struct Look {
     /// De -50 à 50.
     pub light: i32,
     pub contrast: i32,
+    /// Comme dans un miroir, pour tout le monde.
+    pub mirror: bool,
     pub shape: Shape,
     /// Agrandissement, de 100 à 300 %.
     pub zoom: u32,
-    /// Ce qui est montré de l'image agrandie : sa part, en dix-millièmes, de la
-    /// place qui reste à gauche et en haut.
+    /// Ce qui est montré de l'image agrandie, une fois inversée : sa part, en
+    /// dix-millièmes, de la place qui reste à gauche et en haut.
     pub at: (u32, u32),
     pub behind: Behind,
     /// Le lieu mis derrière moi, avec [`Behind::Scene`], sa lumière, et s'il bouge.
@@ -137,6 +139,7 @@ impl Default for Look {
             filter: Filter::None,
             light: 0,
             contrast: 0,
+            mirror: false,
             shape: Shape::Whole,
             zoom: 100,
             at: (5000, 5000),
@@ -151,7 +154,13 @@ impl Default for Look {
 impl Look {
     /// L'image sort telle que la webcam la donne.
     pub fn plain(&self) -> bool {
-        self.behind == Behind::Real && !self.cropped() && self.colors().is_none()
+        self.behind == Behind::Real && !self.mirror && !self.cropped() && self.colors().is_none()
+    }
+
+    /// Inverse l'image, et garde le même morceau de la pièce en vue.
+    pub fn flip(&mut self) {
+        self.mirror = !self.mirror;
+        self.at.0 = 10_000 - self.at.0.min(10_000);
     }
 
     pub fn cropped(&self) -> bool {
@@ -232,6 +241,8 @@ struct Person {
     sharp: Vec<u8>,
     /// Une image sur deux suffit, et coûte deux fois moins.
     skip: bool,
+    /// L'image était inversée : son contour ne vaut plus rien dans l'autre sens.
+    mirror: bool,
 }
 
 /// Le lieu de derrière, à la taille où il sert. `None` : il n'a pas pu être dessiné.
@@ -250,7 +261,7 @@ pub struct Effects {
 }
 
 impl Effects {
-    pub fn apply(&mut self, look: &Look, frame: Frame) -> Result<Frame> {
+    pub fn apply(&mut self, look: &Look, mut frame: Frame) -> Result<Frame> {
         if look.plain() {
             *self = Self::default();
             return Ok(frame);
@@ -260,13 +271,26 @@ impl Effects {
             w >= 2 && h >= 2 && frame.bgra.len() == w * h * 4,
             "image de webcam invalide"
         );
+        // D'abord : le lieu mis derrière, lui, reste à l'endroit.
+        if look.mirror {
+            for line in frame.bgra.chunks_exact_mut(w * 4) {
+                line.as_chunks_mut::<4>().0.reverse();
+            }
+        }
+        if self
+            .person
+            .as_ref()
+            .is_some_and(|p| p.mirror != look.mirror)
+        {
+            self.person = None;
+        }
         let area = look.crop(w, h);
         let (x0, y0, cw, ch) = area;
         let mut mask = None;
         if look.behind == Behind::Real {
             self.person = None;
         } else {
-            mask = Some(self.mask(&frame, area)?);
+            mask = Some(self.mask(&frame, area, look.mirror)?);
         }
         if look.behind != Behind::Scene {
             self.backdrop = None;
@@ -310,7 +334,12 @@ impl Effects {
     }
 
     /// La part de la personne dans chaque point du morceau montré.
-    fn mask(&mut self, frame: &Frame, area: (usize, usize, usize, usize)) -> Result<Vec<u8>> {
+    fn mask(
+        &mut self,
+        frame: &Frame,
+        area: (usize, usize, usize, usize),
+        mirror: bool,
+    ) -> Result<Vec<u8>> {
         let person = match &mut self.person {
             Some(p) => p,
             None => self.person.insert(Person {
@@ -319,6 +348,7 @@ impl Effects {
                 mask: Vec::new(),
                 sharp: Vec::new(),
                 skip: false,
+                mirror,
             }),
         };
         if !person.skip {
@@ -651,6 +681,47 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(square.view(1280, 720), (720, 720));
+    }
+
+    #[test]
+    fn mirrored_left_becomes_right() {
+        let frame = portrait();
+        let w = frame.width as usize;
+        let same_flipped = |a: &Frame, b: &Frame| {
+            let lines = a.bgra.chunks_exact(a.width as usize * 4);
+            lines
+                .zip(b.bgra.chunks_exact(a.width as usize * 4))
+                .all(|(a, b)| {
+                    let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
+                    a.iter().eq(b.iter().rev())
+                })
+        };
+        let mut look = Look::default();
+        look.flip();
+        assert!(!look.plain());
+        let out = Effects::default().apply(&look, frame.clone()).unwrap();
+        assert!(out.width as usize == w && same_flipped(&out, &frame));
+        // Cadré sur un côté, on y reste.
+        let mut look = Look {
+            shape: Shape::Square,
+            at: (0, 5000),
+            ..Default::default()
+        };
+        let before = Effects::default().apply(&look, frame.clone()).unwrap();
+        look.flip();
+        let after = Effects::default().apply(&look, frame.clone()).unwrap();
+        assert!(same_flipped(&before, &after));
+        // Inversée en plein partage, la pièce reste cachée dès la première image.
+        let mut look = Look {
+            behind: Behind::Hidden,
+            ..Default::default()
+        };
+        let mut fx = Effects::default();
+        fx.apply(&look, frame.clone()).unwrap();
+        look.flip();
+        let live = fx.apply(&look, frame.clone()).unwrap();
+        let fresh = Effects::default().apply(&look, frame).unwrap();
+        assert!(live.bgra == fresh.bgra);
     }
 
     #[test]

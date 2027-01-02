@@ -3,10 +3,10 @@
 //! s'éteint dès que plus personne ne s'en sert.
 
 use crate::screen::Frame;
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use effects::{Effects, Look};
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 mod cutout;
@@ -26,8 +26,16 @@ pub struct CameraInfo {
 /// Début du message quand Windows refuse la webcam à Zogmate.
 pub const REFUSED: &str = "Windows bloque la webcam";
 
+/// Un autre logiciel s'en sert.
+const TAKEN: &str = "la webcam est déjà utilisée par une autre application";
+
+/// Allumée, mais rien n'en sort.
+pub const SILENT: &str = "la webcam n'envoie pas d'image";
+
 /// Webcam d'essai, quand la mire de test est demandée.
 const TEST: u64 = 1;
+/// Et une autre, toujours prise ailleurs.
+const TEST_BUSY: u64 = 2;
 
 fn testing() -> bool {
     std::env::var_os("ZOGMATE_TEST_PATTERN").is_some()
@@ -41,10 +49,11 @@ pub fn list() -> Vec<CameraInfo> {
         Vec::new()
     });
     if testing() {
-        all.push(CameraInfo {
-            id: TEST,
-            name: "Webcam de test".into(),
-        });
+        let test = [(TEST, "Webcam de test"), (TEST_BUSY, "Webcam occupée")];
+        all.extend(test.map(|(id, name)| CameraInfo {
+            id,
+            name: name.into(),
+        }));
     }
     all
 }
@@ -106,7 +115,7 @@ impl Feed {
             }
             let left = until.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                bail!("la webcam n'envoie pas d'image");
+                bail!("{SILENT}");
             }
             s = self.news.wait_timeout(s, left).unwrap().0;
         }
@@ -137,29 +146,41 @@ impl Feed {
     }
 }
 
-/// Webcams ouvertes en ce moment.
-static OPEN: Mutex<Option<HashMap<u64, Weak<Feed>>>> = Mutex::new(None);
+/// Les images d'une webcam, et le verrou que son fil tient tant qu'il filme.
+type Opened = (Weak<Feed>, Arc<Mutex<()>>);
+
+/// Webcams ouvertes en ce moment, ou en train de s'éteindre.
+static OPEN: Mutex<Option<HashMap<u64, Opened>>> = Mutex::new(None);
 
 /// Ouvre une webcam, ou rejoint celle qui filme déjà.
 pub fn open(id: u64) -> Result<Arc<Feed>> {
     let mut slot = OPEN.lock().unwrap();
     let all = slot.get_or_insert_default();
-    all.retain(|_, f| f.strong_count() > 0);
-    if let Some(feed) = all.get(&id).and_then(Weak::upgrade)
+    all.retain(|_, (feed, busy)| feed.strong_count() > 0 || Arc::strong_count(busy) > 1);
+    if let Some(feed) = all.get(&id).and_then(|(feed, _)| feed.upgrade())
         && feed.error().is_none()
     {
         return Ok(feed);
     }
     let feed = Arc::new(Feed::default());
     let weak = Arc::downgrade(&feed);
-    all.insert(id, weak.clone());
+    let busy = all.get(&id).map(|(_, b)| b.clone()).unwrap_or_default();
+    all.insert(id, (weak.clone(), busy.clone()));
     std::thread::Builder::new()
         .name("zog-webcam".into())
         .spawn(move || {
+            // Rouverte aussitôt fermée, elle se dirait prise par une autre
+            // application : on attend qu'elle soit vraiment éteinte.
+            let _filming = busy.lock().unwrap_or_else(PoisonError::into_inner);
+            if weak.strong_count() == 0 {
+                return;
+            }
             // Faux dès que plus personne ne regarde : la webcam s'éteint.
             let push = |frame| weak.upgrade().map(|f| f.push(frame)).is_some();
             let result = if id == TEST && testing() {
                 test_camera(push)
+            } else if id == TEST_BUSY && testing() {
+                Err(anyhow!("{TAKEN}"))
             } else {
                 platform::run(id, || weak.strong_count() > 0, push)
             };
@@ -170,6 +191,15 @@ pub fn open(id: u64) -> Result<Arc<Feed>> {
             }
         })?;
     Ok(feed)
+}
+
+/// Garde une webcam allumée le temps qu'un partage la reprenne : elle
+/// s'éteindrait sinon pour se rallumer aussitôt.
+pub fn hand_over(feed: Arc<Feed>) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(2));
+        drop(feed);
+    });
 }
 
 /// Un visage rond qui se balance.
@@ -342,7 +372,9 @@ mod platform {
     //! Media Foundation, chargée au besoin : les éditions « N » de Windows ne
     //! l'ont pas, et Zogmate doit s'y lancer quand même.
 
-    use super::{CameraInfo, Frame, REFUSED, directshow, format_rank, id_from, nv12_to_bgra};
+    use super::{
+        CameraInfo, Frame, REFUSED, TAKEN, directshow, format_rank, id_from, nv12_to_bgra,
+    };
     use anyhow::{Context, Result, anyhow, bail};
     use std::ffi::c_void;
     use windows::Win32::Media::MediaFoundation::*;
@@ -532,7 +564,7 @@ mod platform {
                 "{REFUSED}. Autorise-la dans Paramètres, Confidentialité et sécurité, Appareil photo"
             ),
             0xC00D_3704 | 0xC00D_3E85 | 0x8007_0020 | 0x8007_001F => {
-                anyhow!("la webcam est déjà utilisée par une autre application")
+                anyhow!("{TAKEN}")
             }
             0xC00D_3EA2 => anyhow!("la webcam a été débranchée"),
             _ => anyhow!("la webcam ne répond pas ({e})"),
@@ -730,6 +762,24 @@ mod tests {
         assert_eq!(best(&all), (1280, 720, 30.0));
         assert_eq!(best(&all[..2]), (640, 480, 30.0));
         assert_eq!(best(&all[1..2]), (1280, 720, 10.0));
+    }
+
+    #[test]
+    fn a_camera_reopens_only_once_it_is_off() {
+        let first = open(43).unwrap();
+        assert!(first.wait(0).is_err());
+        drop(first);
+        // Le fil d'avant n'a pas fini de l'éteindre.
+        let busy = Arc::new(Mutex::new(()));
+        let filming = busy.lock().unwrap();
+        let old = (Weak::new(), busy.clone());
+        OPEN.lock().unwrap().get_or_insert_default().insert(43, old);
+        let again = open(43).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(again.error().is_none());
+        drop(filming);
+        assert!(again.wait(0).is_err());
+        assert!(again.error().is_some());
     }
 
     #[test]
