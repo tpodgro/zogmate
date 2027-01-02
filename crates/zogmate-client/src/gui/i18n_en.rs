@@ -4,7 +4,11 @@
 
 #[rustfmt::skip]
 pub static EN: &[(&str, &str)] = &[
-    ("Entrer et ouvrir les réglages du serveur", "Join and open server settings"),
+    ("Entrer sur le serveur", "Join the server"),
+    ("On ouvre ses réglages…", "Opening its settings…"),
+    ("Les réglages de {} se sont fermés : {}", "The settings of {} closed: {}"),
+    ("Enregistre ou annule d'abord tes changements sur le serveur.", "Save or discard your changes to the server first."),
+    ("Ce serveur n'est pas encore à jour : on ne peut pas ouvrir ses réglages sans y entrer.", "This server is not up to date yet: you cannot open its settings without joining it."),
     ("Tu n'es plus administrateur de ce serveur.", "You are no longer an administrator of this server."),
     ("Coup d'œil", "Quick look"),
     ("Tu regardes ce serveur sans y être. Ta voix reste sur {} ({}).", "You are looking at this server without being in it. Your voice stays on {} ({})."),
@@ -4009,6 +4013,8 @@ pub static EN: &[(&str, &str)] = &[
 
 #[rustfmt::skip]
 pub static EN_DYN: &[(&str, &str)] = &[
+    ("tu n'es plus administrateur de ce serveur", "you are no longer an administrator of this server"),
+    ("entre sur le serveur pour faire ça", "join the server to do that"),
     ("inactivité de {} min", "inactive for {} min"),
     ("Tu as été déplacé dans « {} » après {} min d'inactivité.", "You were moved to \"{}\" after {} min of inactivity."),
     ("{} partage son écran : pas de poke pendant un stream", "{} is sharing their screen: no pokes during a stream"),

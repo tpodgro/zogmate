@@ -99,7 +99,11 @@ impl App {
             if options.front {
                 // Des réglages de serveur ou de canal pas encore enregistrés restent
                 // ouverts.
-                if !self.game_on_screen() && self.desk.is_none() && self.room.is_none() {
+                if !self.game_on_screen()
+                    && self.desk.is_none()
+                    && self.room.is_none()
+                    && self.managing.is_none()
+                {
                     self.follow_alert(Go::Game);
                 }
                 if !self.focused {

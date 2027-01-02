@@ -163,6 +163,16 @@ pub struct ConnectParams {
     pub follow: Arc<dyn Fn(&Event) + Send + Sync>,
 }
 
+/// De quoi régler un serveur sans y entrer.
+pub struct ManageParams {
+    pub server: String,
+    pub nickname: String,
+    pub password: Option<String>,
+    pub home: PathBuf,
+    pub controls: Arc<Controls>,
+    pub notify: Arc<dyn Fn() + Send + Sync>,
+}
+
 /// Largeur maximale de l'aperçu de mon partage.
 const PREVIEW_WIDTH: usize = 1280;
 
@@ -184,17 +194,43 @@ pub struct Session {
 
 impl Session {
     pub fn connect(params: ConnectParams) -> Session {
+        let (notify, follow) = (params.notify.clone(), params.follow.clone());
+        Self::launch(params.controls.clone(), notify, follow, |rx, ctx| {
+            run(params, rx, ctx)
+        })
+    }
+
+    /// Ouvre les réglages d'un serveur sans y entrer. Seules les commandes
+    /// `Send`, `Upload` et `Download` y servent.
+    pub fn manage(params: ManageParams) -> Session {
+        let (controls, notify) = (params.controls.clone(), params.notify.clone());
+        let mut s = Self::launch(controls, notify, Arc::new(|_| {}), |rx, ctx| {
+            manage(params, rx, ctx)
+        });
+        // Rien à libérer avant la suite : fermer n'attend pas le réseau.
+        s.thread = None;
+        s
+    }
+
+    fn launch<F>(
+        controls: Arc<Controls>,
+        notify: Arc<dyn Fn() + Send + Sync>,
+        follow: Arc<dyn Fn(&Event) + Send + Sync>,
+        job: impl FnOnce(mpsc::UnboundedReceiver<Command>, Ctx) -> F + Send + 'static,
+    ) -> Session
+    where
+        F: Future<Output = Result<(String, bool)>>,
+    {
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = std::sync::mpsc::channel();
-        let controls = params.controls.clone();
         let screens: Screens = Arc::default();
         let preview: Arc<Mutex<ScreenView>> = Arc::default();
         let show_preview = Arc::new(AtomicBool::new(true));
         let next_transfer = Arc::new(AtomicU64::new(1));
         let ctx = Ctx {
             events: ev_tx,
-            notify: params.notify.clone(),
-            follow: params.follow.clone(),
+            notify,
+            follow,
             screens: screens.clone(),
             preview: preview.clone(),
             show_preview: show_preview.clone(),
@@ -216,7 +252,7 @@ impl Session {
                         return;
                     }
                 };
-                let (reason, lost) = match rt.block_on(run(params, cmd_rx, ctx.clone())) {
+                let (reason, lost) = match rt.block_on(job(cmd_rx, ctx.clone())) {
                     Ok(end) => end,
                     Err(e) => (
                         format!("{e:#}"),
@@ -600,33 +636,8 @@ async fn run(
                         }
                     });
                 }
-                Some(Command::Upload { kind, path }) => {
-                    let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);
-                    let (conn, ctx) = (conn.clone(), ctx.clone());
-                    tokio::spawn(async move {
-                        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                        match upload(&conn, &ctx, id, &path).await {
-                            Ok(info) => {
-                                ctx.emit(Event::UploadDone { id });
-                                ctx.emit(Event::Deposited { kind, file: info });
-                            }
-                            Err(e) => ctx.emit(Event::TransferFailed { id, name, error: format!("{e:#}") }),
-                        }
-                    });
-                }
-                Some(Command::Download { file, dest }) => {
-                    let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);
-                    let (conn, ctx) = (conn.clone(), ctx.clone());
-                    tokio::spawn(async move {
-                        match download(&conn, &ctx, id, &file, &dest).await {
-                            Ok(()) => ctx.emit(Event::DownloadDone { id, file, path: dest }),
-                            Err(e) => {
-                                let _ = tokio::fs::remove_file(part_path(&dest)).await;
-                                ctx.emit(Event::TransferFailed { id, name: file.name, error: format!("{e:#}") })
-                            }
-                        }
-                    });
-                }
+                Some(Command::Upload { kind, path }) => deposit(&conn, &ctx, kind, path),
+                Some(Command::Download { file, dest }) => fetch(&conn, &ctx, file, dest),
                 Some(Command::ChangeShare(opts))
                     if share.as_ref().is_some_and(|s| !s.stop.load(Ordering::Relaxed)) =>
                 {
@@ -689,6 +700,131 @@ async fn run(
     conn.close(0u32.into(), b"bye");
     let _ = tokio::time::timeout(Duration::from_secs(1), endpoint.wait_idle()).await;
     Ok(reason)
+}
+
+fn deposit(conn: &quinn::Connection, ctx: &Ctx, kind: Deposit, path: PathBuf) {
+    let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);
+    let (conn, ctx) = (conn.clone(), ctx.clone());
+    tokio::spawn(async move {
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string());
+        match upload(&conn, &ctx, id, &path).await {
+            Ok(info) => {
+                ctx.emit(Event::UploadDone { id });
+                ctx.emit(Event::Deposited { kind, file: info });
+            }
+            Err(e) => ctx.emit(Event::TransferFailed {
+                id,
+                name: name.unwrap_or_default(),
+                error: format!("{e:#}"),
+            }),
+        }
+    });
+}
+
+fn fetch(conn: &quinn::Connection, ctx: &Ctx, file: FileInfo, dest: PathBuf) {
+    let id = ctx.next_transfer.fetch_add(1, Ordering::Relaxed);
+    let (conn, ctx) = (conn.clone(), ctx.clone());
+    tokio::spawn(async move {
+        match download(&conn, &ctx, id, &file, &dest).await {
+            Ok(()) => ctx.emit(Event::DownloadDone {
+                id,
+                file,
+                path: dest,
+            }),
+            Err(e) => {
+                let _ = tokio::fs::remove_file(part_path(&dest)).await;
+                ctx.emit(Event::TransferFailed {
+                    id,
+                    name: file.name,
+                    error: format!("{e:#}"),
+                })
+            }
+        }
+    });
+}
+
+/// Le serveur ne connaît pas encore le bureau : ses réglages demandent d'y entrer.
+pub const NO_DESK: &str = "ce serveur est trop ancien pour ouvrir ses réglages sans y entrer";
+
+/// Règle un serveur sans y être : ni voix, ni partage, et personne ne me voit.
+async fn manage(
+    params: ManageParams,
+    mut cmd_rx: mpsc::UnboundedReceiver<Command>,
+    ctx: Ctx,
+) -> Result<(String, bool)> {
+    let c = tokio::select! {
+        c = net::connect(&params.server, &params.home) => c?,
+        // Rien d'autre n'est demandé avant la réponse du serveur.
+        _ = cmd_rx.recv() => return Ok((String::new(), false)),
+    };
+    if c.first_time {
+        net::forget_server(&params.home, &params.server);
+    }
+    let out = at_desk(&params, &c, cmd_rx, &ctx).await;
+    c.conn.close(0u32.into(), b"");
+    let _ = tokio::time::timeout(Duration::from_secs(1), c.endpoint.wait_idle()).await;
+    out
+}
+
+async fn at_desk(
+    params: &ManageParams,
+    c: &net::Connected,
+    mut cmd_rx: mpsc::UnboundedReceiver<Command>,
+    ctx: &Ctx,
+) -> Result<(String, bool)> {
+    let (mut send, mut recv) = c.conn.open_bi().await?;
+    let hello = ClientMsg::Manage {
+        protocol: PROTOCOL_VERSION,
+        nickname: params.nickname.clone(),
+        password: params.password.clone(),
+    };
+    write_msg(&mut send, &hello).await?;
+    let first = tokio::time::timeout(Duration::from_secs(10), read_msg::<ServerMsg>(&mut recv))
+        .await
+        .context("le serveur ne répond pas")?;
+    let welcome = match first {
+        Ok(Some(m @ ServerMsg::Welcome { .. })) => m,
+        Ok(Some(ServerMsg::Rejected { reason })) => {
+            return Err(Refused(format!("connexion refusée : {reason}")).into());
+        }
+        // Un serveur d'avant ferme à ce message, qu'il ne comprend pas.
+        _ => return Err(Refused(NO_DESK.into()).into()),
+    };
+    ctx.emit(Event::Connected {
+        fingerprint: c.fingerprint.clone(),
+        first_time: false,
+    });
+    ctx.emit(Event::Server(welcome));
+    // Lu à part : une lecture interrompue perdrait le début d'un message.
+    let (heard, mut hears) = mpsc::channel::<ServerMsg>(64);
+    tokio::spawn(async move {
+        while let Ok(Some(m)) = read_msg::<ServerMsg>(&mut recv).await {
+            if heard.send(m).await.is_err() {
+                break;
+            }
+        }
+    });
+    loop {
+        tokio::select! {
+            msg = hears.recv() => match msg {
+                Some(m) => ctx.emit(Event::Server(m)),
+                None => return Ok((close_reason(&c.conn), !dismissed(&c.conn))),
+            },
+            cmd = cmd_rx.recv() => match cmd {
+                None | Some(Command::Disconnect) => {
+                    // Ce qui vient d'être enregistré part avant l'adieu.
+                    let _ = send.finish();
+                    let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
+                    return Ok((String::new(), false));
+                }
+                Some(Command::Send(m)) => write_msg(&mut send, &m).await?,
+                Some(Command::Upload { kind, path }) => deposit(&c.conn, ctx, kind, path),
+                Some(Command::Download { file, dest }) => fetch(&c.conn, ctx, file, dest),
+                // Le reste demande d'être entré.
+                Some(_) => {}
+            },
+        }
+    }
 }
 
 /// Expulsé (2) ou banni (3) : ce n'est pas une panne.

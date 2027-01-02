@@ -162,6 +162,11 @@ pub fn connection(raw: &str, server: &str) -> Problem {
             "Ce serveur n'est pas encore à jour : on ne peut pas voir ses canaux sans y entrer.",
         )
         .into();
+    } else if raw == zogmate_client::session::NO_DESK {
+        return tr(
+            "Ce serveur n'est pas encore à jour : on ne peut pas ouvrir ses réglages sans y entrer.",
+        )
+        .into();
     } else if raw.contains("mot de passe incorrect") {
         tr("Ce serveur demande un mot de passe, et celui-ci n'est pas le bon.")
     } else {

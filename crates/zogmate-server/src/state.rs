@@ -1,6 +1,7 @@
 //! État partagé du serveur : canaux, clients, rôles, relais voix et écran.
 
 mod bots;
+pub mod desk;
 mod glance;
 mod table;
 
@@ -554,6 +555,8 @@ impl Channel {
 
 struct Inner {
     clients: HashMap<ClientId, Client>,
+    /// Ceux qui règlent le serveur sans y être (voir `state/desk.rs`).
+    desks: HashMap<ClientId, Client>,
     channels: BTreeMap<ChannelId, Channel>,
     next_client: ClientId,
     next_channel: ChannelId,
@@ -631,7 +634,7 @@ impl Inner {
 
     fn check_manager(&self, id: ClientId, channel: ChannelId) -> Res {
         let ch = self.channels.get(&channel).ok_or("canal inconnu")?;
-        if self.clients.get(&id).is_some_and(|c| ch.managed_by(c)) {
+        if self.actor(id).is_some_and(|c| ch.managed_by(c)) {
             Ok(())
         } else {
             Err("tu n'as pas le droit de régler ce canal".into())
@@ -737,6 +740,7 @@ impl Server {
             recent: Default::default(),
             muzzled: HashSet::new(),
             twitch_live: Vec::new(),
+            desks: HashMap::new(),
             guesses: HashMap::new(),
             sent_today: Default::default(),
             games: BTreeMap::new(),
@@ -986,7 +990,7 @@ impl Server {
                 icon: self.icon_of(&new),
             },
         );
-        for c in st.clients.values() {
+        for c in st.everyone() {
             Self::send_to(
                 c,
                 &ServerMsg::Permissions(Self::perms_of(&new, &self.role_perms(c.key))),
@@ -998,7 +1002,7 @@ impl Server {
 
     pub fn get_settings(&self, actor: ClientId) -> Res {
         let st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         if !a.may(rights::SERVER) {
@@ -1027,7 +1031,7 @@ impl Server {
         if old.open() != open {
             Self::broadcast_since(&st, V54, &ServerMsg::OpenAlias(open));
         }
-        let bosses = st.clients.values().filter(|c| c.may(rights::SERVER));
+        let bosses = st.everyone().filter(|c| c.may(rights::SERVER));
         for c in bosses.filter(|c| c.protocol >= V53) {
             Self::send_to(c, &ServerMsg::Alias(new.clone()));
         }
@@ -1041,7 +1045,7 @@ impl Server {
     pub fn set_alias(&self, actor: ClientId, name: Option<String>) -> Res {
         {
             let st = self.lock();
-            let Some(a) = st.clients.get(&actor) else {
+            let Some(a) = st.actor(actor) else {
                 return Ok(());
             };
             if !a.may(rights::SERVER) {
@@ -1074,7 +1078,7 @@ impl Server {
     pub fn update_settings(&self, actor: ClientId, mut new: ServerSettings) -> Res {
         {
             let st = self.lock();
-            let Some(a) = st.clients.get(&actor) else {
+            let Some(a) = st.actor(actor) else {
                 return Ok(());
             };
             if !a.may(rights::SERVER) {
@@ -1286,15 +1290,14 @@ impl Server {
     /// arrête ce qui n'est plus permis.
     fn refresh_rights_locked(&self, st: &mut Inner) {
         let fresh: Vec<(ClientId, Rights, u8)> = st
-            .clients
-            .values()
+            .everyone()
             .map(|c| {
                 let entry = st.store.entry_power(c.key);
                 (c.info.id, self.rights_of(st, c.key), entry)
             })
             .collect();
         for (id, rights, entry) in fresh {
-            if let Some(c) = st.clients.get_mut(&id) {
+            if let Some(c) = st.actor_mut(id) {
                 c.rights = rights;
                 c.entry = entry;
             }
@@ -1337,7 +1340,7 @@ impl Server {
     /// Règle les droits précis des rôles.
     pub fn set_role_rights(&self, actor: ClientId, list: Vec<(RoleKey, Rights)>) -> Res {
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         if a.info.role < Role::Admin {
@@ -1362,7 +1365,7 @@ impl Server {
     /// Règle la force d'entrée des rôles.
     pub fn set_entry_powers(&self, actor: ClientId, list: Vec<(RoleKey, u8)>) -> Res {
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         if a.info.role < Role::Admin {
@@ -1411,7 +1414,7 @@ impl Server {
     /// Choisit les icônes des rôles.
     pub fn set_role_icons(&self, actor: ClientId, list: Vec<(RoleKey, String)>) -> Res {
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         if a.info.role < Role::Admin {
@@ -1682,10 +1685,7 @@ impl Server {
         if channel == st.default_channel && !expelled.is_empty() {
             return Err("personne ne peut être exclu du canal d'accueil".into());
         }
-        let mine = st
-            .clients
-            .get(&actor)
-            .map_or(0, |a| st.rights_in(a, channel));
+        let mine = st.actor(actor).map_or(0, |a| st.rights_in(a, channel));
         let Some(ch) = st.channels.get_mut(&channel) else {
             return Ok(());
         };
@@ -1770,7 +1770,7 @@ impl Server {
         if !rights::valid_identity(&person.identity) {
             return Err("utilisateur inconnu".into());
         }
-        let (Some(a), Some(ch)) = (st.clients.get(&actor), st.channels.get(&channel)) else {
+        let (Some(a), Some(ch)) = (st.actor(actor), st.channels.get(&channel)) else {
             return Ok(());
         };
         if a.info.identity == person.identity {
@@ -1839,7 +1839,7 @@ impl Server {
     pub fn list_channel_bans(&self, actor: ClientId, channel: ChannelId) -> Res {
         let st = self.lock();
         st.check_manager(actor, channel)?;
-        if let (Some(a), Some(ch)) = (st.clients.get(&actor), st.channels.get(&channel)) {
+        if let (Some(a), Some(ch)) = (st.actor(actor), st.channels.get(&channel)) {
             Self::send_to(a, &Self::channel_bans_msg(ch));
         }
         Ok(())
@@ -1877,7 +1877,7 @@ impl Server {
         for ch in channels.iter().filter_map(|id| st.channels.get(id)) {
             kept |= ch.info.permanent;
             let msg = Self::channel_bans_msg(ch);
-            let bosses = st.clients.values().filter(|c| ch.managed_by(c));
+            let bosses = st.everyone().filter(|c| ch.managed_by(c));
             for c in bosses.filter(|c| c.protocol >= V41) {
                 Self::send_to(c, &msg);
             }
@@ -1893,7 +1893,7 @@ impl Server {
         if st.check_manager(actor, channel).is_ok() {
             return;
         }
-        let Some(me) = st.clients.get(&actor).map(Self::person) else {
+        let Some(me) = st.actor(actor).map(Self::person) else {
             return;
         };
         if let Some(ch) = st.channels.get_mut(&channel) {
@@ -1923,11 +1923,7 @@ impl Server {
     /// Rend quelqu'un muet, ou lui rend la parole.
     pub fn muzzle(&self, actor: ClientId, target: ClientId, on: bool) -> Res {
         let mut st = self.lock();
-        if !st
-            .clients
-            .get(&actor)
-            .is_some_and(|a| a.may(rights::MUZZLE))
-        {
+        if !st.actor(actor).is_some_and(|a| a.may(rights::MUZZLE)) {
             return Err("ton rôle ne permet pas de rendre quelqu'un muet".into());
         }
         let by = self.check_power(&st, actor, target, |p| (true, p.kick_power))?;
@@ -1955,7 +1951,7 @@ impl Server {
                     .values()
                     .filter(|c| c.protocol >= V37 && c.info.channel == here && c.info.id != target);
                 for c in near {
-                    let by = (st.clients.get(&actor)).map(|a| Self::name_for(&st, c, a));
+                    let by = (st.actor(actor)).map(|a| Self::name_for(&st, c, a));
                     let by = by.unwrap_or_default();
                     let client = target;
                     Self::send_to(c, &ServerMsg::MuzzledBy { client, by, on });
@@ -1967,7 +1963,7 @@ impl Server {
 
     pub fn send_staff(&self, actor: ClientId) -> Res {
         let st = self.lock();
-        if let Some(a) = st.clients.get(&actor) {
+        if let Some(a) = st.actor(actor) {
             if !a.may(rights::ROLES) {
                 return Err("ton rôle ne permet pas de donner des rôles".into());
             }
@@ -2084,19 +2080,8 @@ impl Server {
             c.veil.replace(st.veil_of(c));
         }
 
-        let welcome = ServerMsg::Welcome {
-            protocol: zogmate_proto::PROTOCOL_VERSION,
-            your_id: id,
-            server_name: settings.name.clone(),
-            motd: settings.motd.clone(),
-            rules: settings.rules.clone(),
-            roles: settings.roles.clone(),
-            channels: st.channels.values().map(|c| c.info.clone()).collect(),
-            clients: st.clients.values().map(|c| c.info.clone()).collect(),
-            permissions: Self::perms_of(&settings, &self.role_perms(key)),
-            web_port: self.web_port.load(std::sync::atomic::Ordering::Relaxed),
-            icon: self.icon_of(&settings),
-        };
+        let clients = st.clients.values().map(|c| c.info.clone()).collect();
+        let welcome = self.welcome_msg(&st, id, key, clients);
         if st
             .clients
             .get(&id)
@@ -2184,6 +2169,30 @@ impl Server {
         // En dernier : le client sait alors tout du serveur.
         out.push(ServerMsg::Described { reserved: [0; 2] });
         Ok((id, Self::veil_welcome(&st, id, out)))
+    }
+
+    /// Le serveur tel qu'on le décrit à `id`, qui arrive avec le rôle `key`.
+    fn welcome_msg(
+        &self,
+        st: &Inner,
+        id: ClientId,
+        key: RoleKey,
+        clients: Vec<ClientInfo>,
+    ) -> ServerMsg {
+        let settings = self.settings();
+        ServerMsg::Welcome {
+            protocol: zogmate_proto::PROTOCOL_VERSION,
+            your_id: id,
+            server_name: settings.name.clone(),
+            motd: settings.motd.clone(),
+            rules: settings.rules.clone(),
+            roles: settings.roles.clone(),
+            channels: st.channels.values().map(|c| c.info.clone()).collect(),
+            clients,
+            permissions: Self::perms_of(&settings, &self.role_perms(key)),
+            web_port: self.web_port.load(std::sync::atomic::Ordering::Relaxed),
+            icon: self.icon_of(&settings),
+        }
     }
 
     pub fn unregister(&self, id: ClientId, reason: &str) {
@@ -2919,7 +2928,7 @@ impl Server {
         }
         let already_reading = client.reading.contains(&channel);
         let by = by.filter(|b| *b != id);
-        let mover = by.and_then(|b| st.clients.get(&b));
+        let mover = by.and_then(|b| st.actor(b));
         if let Some(mover) = mover {
             // Seulement à qui le voit partir et arriver : pour les autres, il
             // se connecte ou se déconnecte.
@@ -3052,7 +3061,7 @@ impl Server {
         };
         let password = password.filter(|p| !p.is_empty());
         let mut st = self.lock();
-        let Some(actor) = st.clients.get(&id) else {
+        let Some(actor) = st.actor(id) else {
             return Ok(());
         };
         if !actor.may(rights::CREATE | rights::CHANNELS) {
@@ -3132,7 +3141,7 @@ impl Server {
             },
         );
         // Son auteur connaît le mot de passe qu'il vient de choisir.
-        if let Some(c) = st.clients.get_mut(&id) {
+        if let Some(c) = st.actor_mut(id) {
             c.unlocked.insert(new_id);
             let identity = c.info.identity.clone();
             if let Some(ch) = st.channels.get_mut(&new_id) {
@@ -3175,11 +3184,14 @@ impl Server {
         if channel == st.default_channel {
             return Err("le canal d'accueil ne peut pas être supprimé".into());
         }
-        if (st.clients.get(&id)).is_some_and(|c| Self::gambles_in(&st, &c.info.identity, channel)) {
+        if st
+            .actor(id)
+            .is_some_and(|c| Self::gambles_in(&st, &c.info.identity, channel))
+        {
             return Err(table::IN_PLAY.into());
         }
         // L'administrateur d'un canal permanent le règle, mais ne le supprime pas.
-        let manage = st.clients.get(&id).is_some_and(|c| c.may(rights::CHANNELS));
+        let manage = st.actor(id).is_some_and(|c| c.may(rights::CHANNELS));
         if ch.info.permanent && !manage {
             return Err("ton rôle ne peut pas supprimer un canal permanent".into());
         }
@@ -3547,7 +3559,7 @@ impl Server {
     /// Termine un sondage : son auteur, ou qui peut supprimer les messages.
     pub fn close_poll(&self, actor: ClientId, id: u64) -> Res {
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         let identity = a.info.identity.clone();
@@ -3571,7 +3583,7 @@ impl Server {
         let (_, seen) = Self::find_locked(st, id)
             .filter(|_| st.store.card(id).is_some())
             .ok_or("message introuvable (trop ancien)")?;
-        if !st.clients.get(&actor).is_some_and(|c| seen.by(c)) {
+        if !st.actor(actor).is_some_and(|c| seen.by(c)) {
             return Err("tu ne vois pas ce message".into());
         }
         Ok(seen)
@@ -3848,7 +3860,7 @@ impl Server {
     /// Supprime un message : le sien, ou n'importe lequel avec le droit adéquat.
     pub fn delete_message(&self, actor: ClientId, id: u64) -> Res {
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         let identity = a.info.identity.clone();
@@ -3948,7 +3960,7 @@ impl Server {
         if st.store.card(id).is_some() {
             return Err("un sondage ou un évènement ne se modifie pas".into());
         }
-        if let Some(a) = st.clients.get(&actor) {
+        if let Some(a) = st.actor(actor) {
             if let Seen::Channel(ch) = seen {
                 Self::check_write(&st, ch, a)?;
             }
@@ -4044,7 +4056,7 @@ impl Server {
     /// des autres, ou gérer les canaux).
     pub fn pin_message(&self, actor: ClientId, id: u64, pinned: bool) -> Res {
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         let Some((mut msg, seen)) = Self::find_locked(&st, id) else {
@@ -4053,7 +4065,7 @@ impl Server {
         if st.rights_at(a, &seen) & rights::PIN == 0 {
             return Err("ton rôle ne permet pas d'épingler un message".into());
         }
-        if !st.clients.get(&actor).is_some_and(|c| seen.by(c)) {
+        if !st.actor(actor).is_some_and(|c| seen.by(c)) {
             return Err("tu ne vois pas ce message".into());
         }
         let Some(key) = seen.pins_key(&st) else {
@@ -4084,7 +4096,7 @@ impl Server {
     /// droit de le lire.
     pub fn locate_message(&self, actor: ClientId, id: u64) {
         let st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return;
         };
         let message = Self::find_locked(&st, id)
@@ -4150,10 +4162,7 @@ impl Server {
         let banner = self.check_banner(banner)?;
         let mut st = self.lock();
         st.check_manager(actor, channel)?;
-        let manage = st
-            .clients
-            .get(&actor)
-            .is_some_and(|a| a.may(rights::CHANNELS));
+        let manage = st.actor(actor).is_some_and(|a| a.may(rights::CHANNELS));
         let default = st.default_channel;
         let Some(ch) = st.channels.get_mut(&channel) else {
             return Err("canal inconnu".into());
@@ -4255,7 +4264,7 @@ impl Server {
     /// Dit à `actor` depuis quand quelqu'un est connecté, et inactif.
     pub fn presence(&self, actor: ClientId, client: ClientId) {
         let st = self.lock();
-        if let (Some(a), Some(c)) = (st.clients.get(&actor), st.clients.get(&client)) {
+        if let (Some(a), Some(c)) = (st.actor(actor), st.clients.get(&client)) {
             Self::send_to(
                 a,
                 &ServerMsg::Presence {
@@ -4413,7 +4422,7 @@ impl Server {
         const NAME: &str = "AFK";
         {
             let st = self.lock();
-            let Some(a) = st.clients.get(&actor) else {
+            let Some(a) = st.actor(actor) else {
                 return Ok(());
             };
             if !a.may(rights::SERVER) {
@@ -4464,7 +4473,7 @@ impl Server {
     /// Règle la déconnexion des personnes inactives (0 = jamais).
     pub fn set_idle_kick(&self, actor: ClientId, minutes: u16) -> Res {
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         if !a.may(rights::SERVER) {
@@ -4571,7 +4580,7 @@ impl Server {
     pub fn set_server_banner(&self, actor: ClientId, banner: Option<BannerRef>) -> Res {
         let banner = self.check_banner(banner)?;
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         if !a.may(rights::SERVER) {
@@ -4608,7 +4617,7 @@ impl Server {
             let called = matches!(seen, Seen::Channel(ch) if st.called_to(c, ch));
             called || seen.by(c)
         };
-        if !st.clients.get(&actor).is_some_and(reaches) {
+        if !st.actor(actor).is_some_and(reaches) {
             return Err("tu ne vois pas ce message".into());
         }
         let mut list = st.store.reactions(id);
@@ -4617,8 +4626,7 @@ impl Server {
             .iter()
             .any(|r| r.emoji == emoji && r.by.contains(&identity));
         let may = st
-            .clients
-            .get(&actor)
+            .actor(actor)
             .is_some_and(|c| st.rights_at(c, &seen) & rights::REACT != 0);
         if !mine && !may {
             return Err("ton rôle ne permet pas de réagir ici".into());
@@ -4775,7 +4783,7 @@ impl Server {
     /// Règle la limite de pokes du serveur (0 = sans limite).
     pub fn set_poke_limit(&self, actor: ClientId, limit: u16) -> Res {
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         if !a.may(rights::SERVER) {
@@ -5024,7 +5032,7 @@ impl Server {
     pub fn set_custom_roles(&self, actor: ClientId, roles: Vec<CustomRole>) -> Res {
         let roles = zogmate_proto::sanitize_custom_roles(roles);
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         if a.info.role < Role::Admin {
@@ -5080,7 +5088,7 @@ impl Server {
         target: ClientId,
         allowed: fn(&Permissions) -> (bool, u8),
     ) -> Result<String, String> {
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Err("client inconnu".into());
         };
         let Some(t) = st.clients.get(&target) else {
@@ -5107,7 +5115,7 @@ impl Server {
 
     /// Un joueur n'écarte pas celui contre qui il joue des Sparks.
     fn check_rivals(st: &Inner, actor: ClientId, target: ClientId) -> Res {
-        let name = |id| st.clients.get(&id).map(|c| c.info.identity.as_str());
+        let name = |id| st.actor(id).map(|c| c.info.identity.as_str());
         match (name(actor), name(target)) {
             (Some(a), Some(t)) if Self::rivals(st, a, t) => Err(table::RIVALS.into()),
             _ => Ok(()),
@@ -5153,8 +5161,7 @@ impl Server {
             return Err("un bot ne se bannit pas : un administrateur peut le supprimer".into());
         }
         let limit = st
-            .clients
-            .get(&actor)
+            .actor(actor)
             .map(|a| self.permissions_for(a.key).max_ban_hours)
             .unwrap_or(0);
         if limit > 0 && seconds.is_none_or(|s| s > u64::from(limit) * 3600) {
@@ -5212,7 +5219,7 @@ impl Server {
 
     pub fn list_bans(&self, actor: ClientId) -> Res {
         let st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         if !a.may(rights::BAN) {
@@ -5224,14 +5231,14 @@ impl Server {
 
     pub fn lift_ban(&self, actor: ClientId, ban: &BanInfo) -> Res {
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         if !a.may(rights::BAN) {
             return Err("permission refusée".into());
         }
         st.store.lift_ban(ban);
-        if let Some(a) = st.clients.get(&actor) {
+        if let Some(a) = st.actor(actor) {
             Self::send_to(a, &ServerMsg::Bans(st.store.bans()));
         }
         Ok(())
@@ -5240,7 +5247,7 @@ impl Server {
     /// Celle des applications d'avant le protocole 41.
     pub fn unban(&self, actor: ClientId, index: u32) -> Res {
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         if !a.may(rights::BAN) {
@@ -5250,7 +5257,7 @@ impl Server {
         if !ban.is_some_and(|b| st.store.lift_ban(&b)) {
             return Err("bannissement introuvable".into());
         }
-        if let Some(a) = st.clients.get(&actor) {
+        if let Some(a) = st.actor(actor) {
             Self::send_to(a, &ServerMsg::Bans(st.store.bans()));
         }
         Ok(())
@@ -5276,7 +5283,7 @@ impl Server {
         if !ousted {
             self.check_power(&st, actor, target, |p| (p.move_users, p.move_power))?;
         }
-        if let (Some(a), Some(ch)) = (st.clients.get(&actor), st.channels.get(&channel))
+        if let (Some(a), Some(ch)) = (st.actor(actor), st.channels.get(&channel))
             && channel != st.default_channel
         {
             if !(ch.lets_in(a) && st.shows(a, channel)) {
@@ -5313,7 +5320,7 @@ impl Server {
     /// Donne un rôle à une identité, connectée ou non.
     pub fn assign_identity(&self, actor: ClientId, identity: &str, key: RoleKey) -> Res {
         let mut st = self.lock();
-        let Some(a) = st.clients.get(&actor) else {
+        let Some(a) = st.actor(actor) else {
             return Ok(());
         };
         if !a.may(rights::ROLES) {
@@ -5371,7 +5378,7 @@ impl Server {
         for id in ids {
             self.apply_role_locked(&mut st, id, key);
         }
-        if let Some(a) = st.clients.get(&actor).filter(|a| a.protocol >= V16) {
+        if let Some(a) = st.actor(actor).filter(|a| a.protocol >= V16) {
             Self::send_to(a, &ServerMsg::Staff(st.store.staff()));
         }
         if st.store.bot(&identity).is_some() {
@@ -5397,7 +5404,7 @@ impl Server {
     /// humain.
     pub fn allow_action(&self, id: ClientId) -> Res {
         let mut st = self.lock();
-        let Some(c) = st.clients.get_mut(&id) else {
+        let Some(c) = st.actor_mut(id) else {
             return Ok(());
         };
         let elapsed = c.act_last.elapsed().as_secs_f32();
@@ -5524,7 +5531,7 @@ impl Server {
 
     pub fn check_upload(&self, id: ClientId, size: u64) -> Res {
         let st = self.lock();
-        let Some(c) = st.clients.get(&id) else {
+        let Some(c) = st.actor(id) else {
             return Err("client inconnu".into());
         };
         // Un canal peut l'accorder à lui seul : l'envoi du message décide.
@@ -5557,7 +5564,8 @@ impl Server {
         let taken = room.map_or(0, |_| limits::stored(&self.files_dir));
         let mut st = self.lock();
         let st = &mut *st;
-        let Some(c) = st.clients.get_mut(&id) else {
+        let here = st.clients.get_mut(&id);
+        let Some(c) = here.or_else(|| st.desks.get_mut(&id)) else {
             return Err("client inconnu".into());
         };
         if c.uploads >= Self::MAX_UPLOADS {
@@ -5589,7 +5597,7 @@ impl Server {
             *incoming = incoming.saturating_sub(size);
         }
         let mut st = self.lock();
-        if let Some(c) = st.clients.get_mut(&id) {
+        if let Some(c) = st.actor_mut(id) {
             c.uploads = c.uploads.saturating_sub(1);
         }
     }
@@ -6114,7 +6122,7 @@ impl Server {
     /// Envoie un message à un seul client.
     pub fn reply(&self, id: ClientId, msg: ServerMsg) {
         let st = self.lock();
-        if let Some(c) = st.clients.get(&id) {
+        if let Some(c) = st.actor(id) {
             Self::send_to(c, &msg);
         }
     }

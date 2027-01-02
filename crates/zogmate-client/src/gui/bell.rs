@@ -278,7 +278,7 @@ impl App {
         if !self.focused || self.bell.unseen() == 0 {
             return;
         }
-        let desk = self.settings_open || self.desk.is_some() || self.room.is_some();
+        let desk = self.desk_shown();
         let friends = self.page == Page::Home && !desk;
         let v = self.view.as_ref().filter(|_| self.chat.on_screen);
         let reading = v.map(|v| (v.address.as_str(), v.tab));
@@ -319,7 +319,7 @@ impl App {
     pub(super) fn ui_bell(&mut self, ui: &mut egui::Ui) -> Option<Go> {
         let p = pal();
         self.see_what_is_open();
-        let desk = self.settings_open || self.desk.is_some() || self.room.is_some();
+        let desk = self.desk_shown();
         let page = self.page == Page::Notes && !desk;
         let here = self.focused;
         // Ce qui vient d'arriver sous mes yeux ne fait pas sonner la cloche.

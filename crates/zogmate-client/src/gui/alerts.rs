@@ -260,9 +260,7 @@ impl App {
             Go::Person(who) => self.meet(who),
             Go::Friends => {
                 self.page = Page::Home;
-                self.devices = None;
-                self.desk = None;
-                self.room = None;
+                self.close_desks();
             }
             Go::Sparks => self.apply(Action::OpenSparks),
             Go::Game => {
@@ -296,9 +294,7 @@ impl App {
             Go::Clips => self.open_clips(),
             Go::Notes => {
                 self.page = Page::Notes;
-                self.devices = None;
-                self.desk = None;
-                self.room = None;
+                self.close_desks();
             }
         }
     }
@@ -323,7 +319,7 @@ impl App {
 
     /// La partie est-elle sous mes yeux ?
     pub(super) fn game_on_screen(&self) -> bool {
-        let desk = self.settings_open || self.desk.is_some() || self.room.is_some();
+        let desk = self.desk_shown();
         self.page == Page::Server && !desk && self.game_shown()
     }
 }

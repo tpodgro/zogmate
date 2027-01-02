@@ -221,6 +221,12 @@ impl App {
         }));
     }
 
+    /// Des changements attendent-ils d'être enregistrés ?
+    pub(super) fn desk_unsaved(&self) -> bool {
+        self.desk.as_ref().is_some_and(|d| d.now != d.was)
+            || self.room.as_ref().is_some_and(|r| r.now != r.was)
+    }
+
     pub(super) fn desk_banner(&mut self) -> Option<&mut BannerEdit> {
         match (&mut self.desk, &mut self.room) {
             (Some(d), _) => Some(&mut d.now.banner),
@@ -358,7 +364,12 @@ impl App {
             None,
             |ui, tab| match tab {
                 Some(tab) => self.server_page(ui, tab, &mut desk, &mut out),
-                None => self.ui_desk_bar(ui),
+                None => {
+                    // Ma barre reste celle du serveur où je suis.
+                    self.flip();
+                    self.ui_desk_bar(ui);
+                    self.flip();
+                }
             },
         );
         desk.tab = tab;
@@ -1526,7 +1537,12 @@ impl App {
             None,
             |ui, tab| match tab {
                 Some(tab) => self.channel_page(ui, tab, &mut edit, &mut out),
-                None => self.ui_desk_bar(ui),
+                None => {
+                    // Ma barre reste celle du serveur où je suis.
+                    self.flip();
+                    self.ui_desk_bar(ui);
+                    self.flip();
+                }
             },
         );
         edit.tab = tab;

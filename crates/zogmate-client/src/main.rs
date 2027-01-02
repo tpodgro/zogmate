@@ -114,6 +114,8 @@ mod keys;
 mod lobby;
 #[path = "gui/look.rs"]
 mod look;
+#[path = "gui/managing.rs"]
+mod managing;
 #[path = "gui/marks.rs"]
 mod marks;
 #[path = "gui/memory.rs"]
@@ -563,6 +565,126 @@ struct ServerView {
 }
 
 impl ServerView {
+    /// Le serveur tel que le décrit son message de bienvenue.
+    fn new(
+        welcome: ServerMsg,
+        fingerprint: String,
+        address: String,
+        developer: bool,
+    ) -> Option<Self> {
+        let ServerMsg::Welcome {
+            protocol,
+            your_id,
+            server_name,
+            motd,
+            rules,
+            channels,
+            clients,
+            permissions,
+            web_port,
+            roles,
+            ..
+        } = welcome
+        else {
+            return None;
+        };
+        Some(Self {
+            me: your_id,
+            name: server_name,
+            motd,
+            fingerprint,
+            channels: channels.into_iter().map(|c| (c.id, c)).collect(),
+            clients: clients.into_iter().map(|c| (c.id, c)).collect(),
+            perms: permissions,
+            logs: HashMap::new(),
+            opened: Vec::new(),
+            unlocked: HashSet::new(),
+            activity: HashSet::new(),
+            server_log: Vec::new(),
+            server_unread: 0,
+            dms: BTreeMap::new(),
+            callers: HashSet::new(),
+            tab: ChatTab::Server,
+            watching: HashSet::new(),
+            picked: HashSet::new(),
+            sharing: false,
+            bans: None,
+            channel_bans: HashMap::new(),
+            address,
+            web_port,
+            beside_gateway: false,
+            friend_requests: Vec::new(),
+            sent_requests: HashSet::new(),
+            roles,
+            friend_keys: HashMap::new(),
+            silent_requests: HashSet::new(),
+            reactions: HashMap::new(),
+            open_channels: HashSet::new(),
+            listening: HashMap::new(),
+            briefs: None,
+            edited: HashSet::new(),
+            pins: HashMap::new(),
+            tag: String::new(),
+            banner: None,
+            custom: HashMap::new(),
+            links: HashMap::new(),
+            can_search: protocol >= 20,
+            protocol,
+            has_faces: protocol >= 23,
+            older: HashMap::new(),
+            cards: HashMap::new(),
+            marks: HashMap::new(),
+            moved_at: None,
+            moved_by: None,
+            silences: HashMap::new(),
+            role_rights: HashMap::new(),
+            accesses: HashMap::new(),
+            muzzled: HashSet::new(),
+            bot_ids: HashSet::new(),
+            bots: None,
+            bot_token: None,
+            developer,
+            staff: None,
+            custom_roles: Vec::new(),
+            role_keys: HashMap::new(),
+            channel_rules: HashMap::new(),
+            hidden: None,
+            no_whispers: None,
+            share_no_whispers: None,
+            whispers_told: true,
+            guards: None,
+            entry_powers: HashMap::new(),
+            afk: (0, None),
+            idle_kick: None,
+            poke_limit: None,
+            alias: None,
+            open_alias: None,
+            shorter: None,
+            asleep: HashSet::new(),
+            profiles: HashMap::new(),
+            looks: None,
+            shapes: HashMap::new(),
+            skins: HashMap::new(),
+            sent_skins: HashMap::new(),
+            poke_due: None,
+            proofs: HashMap::new(),
+            has_skins: protocol >= 25,
+            places: None,
+            locked_places: None,
+            screen_sizes: None,
+            voiced: None,
+            reaches: None,
+            carriers: HashSet::new(),
+            twitch: None,
+            twitch_live: Vec::new(),
+            role_icons: HashMap::new(),
+            presence: HashMap::new(),
+            abouts: HashMap::new(),
+            rules,
+            described: false,
+            viewers: HashMap::new(),
+        })
+    }
     /// Qui parle là où a lieu un partage que je regarde, et par quel partage.
     /// Entendue par deux partages, une voix vient de celui que j'écoute (`heard`).
     fn heard_through(&self, heard: Option<ClientId>) -> HashMap<ClientId, Through> {
@@ -989,6 +1111,10 @@ struct App {
     aside: Option<Box<aside::Aside>>,
     /// Le serveur que je regarde sans y être.
     looking: Option<glance::Looking>,
+    /// Le serveur que je règle sans y être.
+    managing: Option<Box<managing::Managing>>,
+    /// Les réglages d'un serveur étaient à l'écran à l'image d'avant.
+    desk_was: bool,
     /// Adresse d'un serveur que je rejoins, et le canal où j'irai.
     arrive: Option<(String, ChannelId)>,
     /// Dit à la session en cours qu'elle est de côté.
@@ -1180,6 +1306,8 @@ impl App {
             calls: calls::Calls::default(),
             aside: None,
             looking: None,
+            managing: None,
+            desk_was: false,
             arrive: None,
             beside: Default::default(),
             video: None,
@@ -1673,19 +1801,13 @@ impl App {
         };
         if let ServerMsg::Welcome {
             protocol,
-            your_id,
             server_name,
-            motd,
             rules,
-            channels,
-            clients,
-            permissions,
-            web_port,
-            roles,
             icon,
             ..
-        } = msg
+        } = &msg
         {
+            let (protocol, icon) = (*protocol, icon.clone());
             self.connecting = false;
             let fingerprint = std::mem::take(&mut self.pending_fingerprint);
             let pw = Some(self.form_password.clone()).filter(|p| !p.is_empty());
@@ -1698,7 +1820,7 @@ impl App {
                 // Revenu seul après une coupure : on ne l'a pas rejoint.
                 let joined = self.resume.is_none();
                 self.settings
-                    .remember_server(&address, &server_name, pw, joined);
+                    .remember_server(&address, server_name, pw, joined);
                 self.settings.save();
             }
             if !rules.is_empty() {
@@ -1710,101 +1832,10 @@ impl App {
             self.chat.forget_fresh();
             // Les numéros des personnes ont changé.
             self.keep = Default::default();
-            let mut view = ServerView {
-                me: your_id,
-                name: server_name,
-                motd,
-                fingerprint,
-                channels: channels.into_iter().map(|c| (c.id, c)).collect(),
-                clients: clients.into_iter().map(|c| (c.id, c)).collect(),
-                perms: permissions,
-                logs: HashMap::new(),
-                opened: Vec::new(),
-                unlocked: HashSet::new(),
-                activity: HashSet::new(),
-                server_log: Vec::new(),
-                server_unread: 0,
-                dms: BTreeMap::new(),
-                callers: HashSet::new(),
-                tab: ChatTab::Server,
-                watching: HashSet::new(),
-                picked: HashSet::new(),
-                sharing: false,
-                bans: None,
-                channel_bans: HashMap::new(),
-                address: address.clone(),
-                web_port,
-                beside_gateway: false,
-                friend_requests: Vec::new(),
-                sent_requests: HashSet::new(),
-                roles,
-                friend_keys: HashMap::new(),
-                silent_requests: HashSet::new(),
-                reactions: HashMap::new(),
-                open_channels: HashSet::new(),
-                listening: HashMap::new(),
-                briefs: None,
-                edited: HashSet::new(),
-                pins: HashMap::new(),
-                tag: String::new(),
-                banner: None,
-                custom: HashMap::new(),
-                links: HashMap::new(),
-                can_search: protocol >= 20,
-                protocol,
-                has_faces: protocol >= 23,
-                older: HashMap::new(),
-                cards: HashMap::new(),
-                marks: HashMap::new(),
-                moved_at: None,
-                moved_by: None,
-                silences: HashMap::new(),
-                role_rights: HashMap::new(),
-                accesses: HashMap::new(),
-                muzzled: HashSet::new(),
-                bot_ids: HashSet::new(),
-                bots: None,
-                bot_token: None,
-                developer: self.settings.developer,
-                staff: None,
-                custom_roles: Vec::new(),
-                role_keys: HashMap::new(),
-                channel_rules: HashMap::new(),
-                hidden: None,
-                no_whispers: None,
-                share_no_whispers: None,
-                whispers_told: true,
-                guards: None,
-                entry_powers: HashMap::new(),
-                afk: (0, None),
-                idle_kick: None,
-                poke_limit: None,
-                alias: None,
-                open_alias: None,
-                shorter: None,
-                asleep: HashSet::new(),
-                profiles: HashMap::new(),
-                looks: None,
-                shapes: HashMap::new(),
-                skins: HashMap::new(),
-                sent_skins: HashMap::new(),
-                poke_due: None,
-                proofs: HashMap::new(),
-                has_skins: protocol >= 25,
-                places: None,
-                locked_places: None,
-                screen_sizes: None,
-                voiced: None,
-                reaches: None,
-                carriers: HashSet::new(),
-                twitch: None,
-                twitch_live: Vec::new(),
-                role_icons: HashMap::new(),
-                presence: HashMap::new(),
-                abouts: HashMap::new(),
-                rules: rules.clone(),
-                described: false,
-                viewers: HashMap::new(),
+            let Some(mut view) =
+                ServerView::new(msg, fingerprint, address.clone(), self.settings.developer)
+            else {
+                return;
             };
             view.tab = ChatTab::Channel(view.my_channel());
             if !view.motd.is_empty() {
@@ -3064,6 +3095,7 @@ impl eframe::App for App {
         }
         self.poll_events();
         self.aside_tick();
+        self.managing_tick();
         let held = self.controls.held.load(Ordering::Relaxed);
         self.hold_voice();
         if held != self.controls.held.load(Ordering::Relaxed) {
@@ -3147,7 +3179,7 @@ impl eframe::App for App {
         }
         self.glance_tick();
         self.narrow = ctx.screen_rect().width() < THREE_COLUMNS;
-        let desk = self.settings_open || self.desk.is_some() || self.room.is_some();
+        let desk = self.desk_shown();
         if self.welcome.is_some() && !desk {
             self.ui_welcome(ctx);
         // Un partage en plein écran occupe toute la fenêtre.
@@ -3157,8 +3189,12 @@ impl eframe::App for App {
                 // Les réglages prennent la place des canaux et du centre.
                 _ if desk => {
                     self.ui_settings(ctx);
+                    self.ui_managing(ctx);
+                    // Le serveur que je règle prend la place du mien.
+                    self.flip();
                     self.ui_server_desk(ctx);
                     self.ui_channel_desk(ctx);
+                    self.flip();
                 }
                 Page::Server => self.ui_main(ctx),
                 Page::Home => {
@@ -3195,7 +3231,21 @@ impl eframe::App for App {
         self.ui_viewer(ctx);
         self.ui_video_big(ctx);
         self.ui_finder(ctx);
+        // Bannir d'un canal du serveur que je règle se passe chez lui.
+        let there = matches!(
+            self.dialog,
+            Dialog::Ban {
+                who: ban::Target::Channel(..),
+                ..
+            }
+        );
+        if there {
+            self.flip();
+        }
         self.ui_dialog(ctx);
+        if there {
+            self.flip();
+        }
         self.ui_giving(ctx);
         self.ui_outfit_editor(ctx);
         self.ui_history(ctx);
@@ -3313,7 +3363,6 @@ impl App {
                                 aside: aside.as_deref(),
                                 looking: looking.as_deref(),
                                 admin: &self.settings.admin_of,
-                                stays: self.stays(),
                                 page,
                                 online: &online,
                             };
@@ -3440,10 +3489,7 @@ impl App {
             self.page = page;
         }
         if go_page.is_some() || out.go.is_some() {
-            self.settings_open = false;
-            self.devices = None;
-            self.desk = None;
-            self.room = None;
+            self.close_desks();
         }
         // Un favori lâché dans la barre, hors de tout serveur : il sort de son dossier.
         if out.dropped.is_none()
@@ -3487,7 +3533,8 @@ impl App {
         }
         if let Some(i) = out.settings {
             let b = self.settings.servers[i].clone();
-            self.settings_of(ctx, b.address, b.password.unwrap_or_default());
+            let name = RailView::label(&b).to_string();
+            self.settings_of(b.address, b.password.unwrap_or_default(), name);
         }
         if let Some(i) = out.edit {
             let b = &self.settings.servers[i];
@@ -6384,8 +6431,6 @@ struct RailView<'a> {
     looking: Option<&'a str>,
     /// Adresses des serveurs que j'administre.
     admin: &'a BTreeSet<String>,
-    /// Aller ailleurs me ferait quitter un serveur.
-    stays: bool,
     page: Page,
     /// Adresses locales des serveurs hébergés en ligne.
     online: &'a [String],
@@ -6546,7 +6591,7 @@ impl RailView<'_> {
             // Chaque entrée tient sur une ligne.
             ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             if b.hosted || self.admin.contains(&b.address) {
-                let label = glance::settings_label(!connected && self.stays);
+                let label = tr("Réglages du serveur");
                 if icons::line(ui, label).clicked() {
                     out.settings = Some(i);
                     ui.close();
@@ -7250,7 +7295,6 @@ mod tests {
                         aside: None,
                         looking: None,
                         admin: &Default::default(),
-                        stays: true,
                         page: Page::Server,
                         online: &[],
                     };
@@ -7317,7 +7361,6 @@ mod tests {
                             aside: None,
                             looking: None,
                             admin: &Default::default(),
-                            stays: true,
                             page: Page::Server,
                             online: &[],
                         };

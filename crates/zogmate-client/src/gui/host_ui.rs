@@ -87,9 +87,7 @@ impl App {
             Some(i) => self.host_sel = i,
             None => self.new_hosting(),
         }
-        self.settings_open = false;
-        self.desk = None;
-        self.room = None;
+        self.close_desks();
         self.welcome = Some(super::welcome::Welcome::host());
     }
 

@@ -66,6 +66,28 @@ pub async fn handle_connection(
         return look(&server, &conn, &identity, pending, password, send, recv).await;
     }
 
+    if let ClientMsg::Manage {
+        protocol,
+        nickname,
+        password,
+    } = hello
+    {
+        let opened = match check_password(&server, remote.ip(), password.as_deref()).await {
+            Ok(()) => {
+                let (tx, rx) = mpsc::channel::<ServerMsg>(CLIENT_QUEUE);
+                let link = Link::Quic(conn.clone());
+                let desk = server.open_desk(&nickname, identity, link, tx, protocol);
+                desk.map(|(id, greetings)| (id, greetings, rx))
+            }
+            Err(reason) => Err(reason),
+        };
+        drop(pending);
+        return match opened {
+            Ok((id, greetings, rx)) => desk(server, conn, id, greetings, rx, send, recv).await,
+            Err(reason) => refuse(&conn, send, reason).await,
+        };
+    }
+
     let ClientMsg::Hello {
         protocol,
         nickname,
@@ -97,13 +119,7 @@ pub async fn handle_connection(
     drop(pending);
     let (id, greetings) = match registered {
         Ok(v) => v,
-        Err(reason) => {
-            write_msg(&mut send, &ServerMsg::Rejected { reason }).await?;
-            let _ = send.finish();
-            // Laisse le temps au message d'arriver avant de fermer.
-            let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
-            return Ok(());
-        }
+        Err(reason) => return refuse(&conn, send, reason).await,
     };
     let client_name: String = client_name
         .chars()
@@ -175,6 +191,97 @@ pub async fn handle_connection(
     Ok(())
 }
 
+async fn refuse(
+    conn: &quinn::Connection,
+    mut send: quinn::SendStream,
+    reason: String,
+) -> Result<()> {
+    write_msg(&mut send, &ServerMsg::Rejected { reason }).await?;
+    let _ = send.finish();
+    // Laisse le temps au message d'arriver avant de fermer.
+    let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
+    Ok(())
+}
+
+/// Un rôle retiré ou un bannissement ferme le bureau au plus après ce temps.
+const DESK_CHECK: Duration = Duration::from_secs(3);
+
+/// Quelqu'un règle le serveur sans y être (voir `state/desk.rs`).
+async fn desk(
+    server: Arc<Server>,
+    conn: quinn::Connection,
+    id: ClientId,
+    greetings: Vec<ServerMsg>,
+    mut rx: mpsc::Receiver<ServerMsg>,
+    mut send: quinn::SendStream,
+    mut recv: quinn::RecvStream,
+) -> Result<()> {
+    /// Rend sa place quoi qu'il arrive.
+    struct Open(Arc<Server>, ClientId);
+    impl Drop for Open {
+        fn drop(&mut self) {
+            self.0.close_desk(self.1);
+        }
+    }
+    let open = Open(server.clone(), id);
+    for g in &greetings {
+        write_msg(&mut send, g).await?;
+    }
+    let writer = tokio::spawn(async move {
+        while let Some(msg) = rx.recv().await {
+            if write_msg(&mut send, &msg).await.is_err() {
+                break;
+            }
+        }
+    });
+    // Une image ou une bannière à déposer, ou à montrer.
+    let streams = {
+        let (server, conn) = (server.clone(), conn.clone());
+        tokio::spawn(async move {
+            while let Ok((send, recv)) = conn.accept_bi().await {
+                let server = server.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = handle_stream(server, id, send, recv).await {
+                        tracing::debug!(id, "flux secondaire : {e:#}");
+                    }
+                });
+            }
+        })
+    };
+    let orders = async {
+        while let Some(msg) = read_msg_limit::<ClientMsg>(&mut recv, MAX_CLIENT_FRAME).await? {
+            server.check_desk(id).map_err(anyhow::Error::msg)?;
+            let done = if crate::state::desk::allowed(&msg) {
+                dispatch(&server, id, msg)
+            } else {
+                Err("entre sur le serveur pour faire ça".to_string())
+            };
+            if let Err(message) = done {
+                server.reply(id, ServerMsg::Error { message });
+            }
+        }
+        anyhow::Ok(())
+    };
+    let dismissed = async {
+        loop {
+            tokio::time::sleep(DESK_CHECK).await;
+            if let Err(reason) = server.check_desk(id) {
+                return reason;
+            }
+        }
+    };
+    let bye = tokio::select! {
+        done = orders => done.err().map(|e| e.to_string()),
+        reason = dismissed => Some(reason),
+    };
+    drop(open);
+    writer.abort();
+    streams.abort();
+    // Le code d'une expulsion : revenir aussitôt ne changerait rien.
+    conn.close(2u32.into(), bye.unwrap_or_default().as_bytes());
+    Ok(())
+}
+
 /// Le mot de passe du serveur, sans laisser le deviner.
 async fn check_password(
     server: &Server,
@@ -222,12 +329,7 @@ async fn look(
         pending.take();
         match answer {
             Ok(seen) => write_msg(&mut send, &ServerMsg::Glance(Box::new(seen))).await?,
-            Err(reason) => {
-                write_msg(&mut send, &ServerMsg::Rejected { reason }).await?;
-                let _ = send.finish();
-                let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
-                return Ok(());
-            }
+            Err(reason) => return refuse(conn, send, reason).await,
         }
         tokio::time::sleep(LOOK_PACE).await;
         let next = read_msg_limit(&mut recv, MAX_HELLO_FRAME);
@@ -270,7 +372,9 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
     // Un canal privé et ceux qui y sont n'existent pas pour les autres.
     server.veil_request(id, &mut msg)?;
     match msg {
-        ClientMsg::Hello { .. } | ClientMsg::Glance { .. } => Err("déjà connecté".to_string()),
+        ClientMsg::Hello { .. } | ClientMsg::Glance { .. } | ClientMsg::Manage { .. } => {
+            Err("déjà connecté".to_string())
+        }
         ClientMsg::JoinChannel { channel, password } => {
             server.join_channel(id, channel, password.as_deref())
         }
