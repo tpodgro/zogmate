@@ -1,6 +1,7 @@
 //! Messages plus anciens, chargés quand on remonte la conversation, et
 //! recherche dans tout ce que le serveur a gardé.
 
+use super::chat::Knock;
 use super::form;
 use super::i18n::tr;
 use super::theme::pal;
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 use zogmate_proto::{ChannelId, ChatMessage, ClientMsg, MAX_SEARCH};
 
 /// Sans réponse du serveur, on peut redemander.
-const PATIENCE: Duration = Duration::from_secs(4);
+pub(super) const PATIENCE: Duration = Duration::from_secs(4);
 /// Un fil affiché ne dépasse pas ce nombre de lignes, même en remontant.
 const MAX_LOADED: usize = 2500;
 
@@ -176,6 +177,12 @@ impl App {
         let (Some(channel), Some(before)) = (place(v.tab), v.first_message(v.tab)) else {
             return false;
         };
+        // De retour tout seul, je demande mon canal alors que l'accueil s'affiche
+        // encore : le serveur refuserait ses vieux messages, avec le bruit d'erreur.
+        let leaving = |k: &Knock| channel.is_some_and(|c| k.leaves(c));
+        if self.knock.as_ref().is_some_and(leaving) {
+            return false;
+        }
         let full = v.lines(v.tab).len() >= MAX_LOADED;
         let Some(older) = v.older.get_mut(&channel).filter(|o| o.more && !full) else {
             return false;

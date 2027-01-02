@@ -6100,6 +6100,17 @@ fn global_history_and_older_pages() {
         before: u64::MAX,
     });
     assert!(refusal(&carol).contains("canal"));
+    // Celui qu'on vient de demander à quitter non plus : l'application attend
+    // d'être arrivée (`Knock::leaves`).
+    carol.s.msg(ClientMsg::JoinChannel {
+        channel: carol.channel + 1,
+        password: None,
+    });
+    carol.s.msg(ClientMsg::LoadOlder {
+        channel: place,
+        before: u64::MAX,
+    });
+    assert_eq!(refusal(&carol), "tu n'es pas dans ce canal");
 }
 
 /// La recherche ne montre que ce que la personne peut lire.
