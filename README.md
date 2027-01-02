@@ -37,8 +37,9 @@
 - **Toutes les fonctions sont incluses.** Seules certaines tenues de ta flamme se
   débloquent, avec des Sparks gagnés en utilisant l'app et en parrainant tes amis.
   C'est facultatif : tu peux les refuser dans les réglages.
-- **Très léger.** 13 Mo de mémoire pour un serveur de six personnes, voix et
-  partage d'écran compris.
+- **Léger.** 45 Mo de mémoire vive pour l'application en vocal à quatre, et environ
+  22 Mo pour un serveur Linux de six personnes, partage d'écran compris
+  ([mesures](#légèreté)).
 
 | Ton serveur | Partage d'écran | Depuis un navigateur |
 |---|---|---|
@@ -74,7 +75,7 @@ complémentaires* puis *Exécuter quand même*.
 <details>
 <summary><b>Le lobby et les flammes</b></summary>
 
-- **Autour du feu** : chaque canal vocal est un lieu, parmi dix, éclairé selon
+- **Autour du feu** : chaque canal vocal est un lieu, parmi onze, éclairé selon
   l'heure de ton ordinateur. Les personnes du canal y sont assises en cercle, et
   la vue suit ta souris ou se fait glisser. L'heure et l'icône des réglages, en
   haut à droite, ouvrent les réglages de la scène : lumière, lieu et flammes.
@@ -737,13 +738,21 @@ code peut le lire, et il est retiré dès qu'il a servi. Sans accès à
 l'annuaire, exporte un **fichier de compte** protégé par un mot de passe et
 importe-le sur l'autre appareil.
 
-Cet export est aussi ta sauvegarde : si ton PC tombe en panne, personne d'autre n'a
-ton compte. Tant que tu ne l'as pas fait, Zogmate te le rappelle une fois par
-semaine, et le faire rapporte 30 Sparks.
+Pour retrouver ton compte même si tu perds tous tes appareils, crée un **code de
+secours** au même endroit, et garde-le ailleurs que sur ton PC : en photo, en image ou
+sur papier. Au premier lancement sur un nouveau PC, choisis « J'ai déjà Zogmate », puis
+tape ce code ou ouvre son image. Ton tag, tes rôles, tes amis, tes favoris et tes Sparks
+reviennent ; pas les messages privés gardés sur l'ancien PC, ni les serveurs qu'il
+hébergeait. Le registre de Zogmate garde la copie du compte, chiffrée avec ce code qu'il
+ne reçoit jamais. Perdu avec tes appareils, le code ne peut être rendu par personne, et
+qui le trouve a ton compte : tu peux le changer ou le supprimer à tout moment.
 
-Avant de désinstaller, pense à cet export. Le désinstalleur le propose, et garde
+Tant que ton compte n'est pas sauvegardé, par ce code ou par un fichier, Zogmate te le
+rappelle une fois par semaine, et le faire rapporte 30 Sparks.
+
+Avant de désinstaller, pense à cette sauvegarde. Le désinstalleur propose le fichier, et garde
 ton compte sur le PC sauf si tu demandes de l'effacer. Avec la version du
-Microsoft Store, Windows efface le compte sans rien demander : exporte-le avant.
+Microsoft Store, Windows efface le compte sans rien demander : sauvegarde-le avant.
 
 Les appareils appairés gardent ensuite en commun le pseudo, les favoris, les
 amis, le thème et les préférences (chiffrés avec la clé du compte). Restent
@@ -939,8 +948,8 @@ docker compose up -d && docker compose logs
 Le serveur crée `zogmate-server.toml` au premier lancement ; rien n'est
 obligatoire. Voir [`zogmate-server.example.toml`](zogmate-server.example.toml)
 pour toutes les options : nom, règlement, mot de passe, canaux, permissions des
-membres, limites. **Par défaut il n'y a aucune limite** de places ni de taille
-de fichier ; tu peux en fixer si ton serveur est public.
+membres, limites. **Par défaut il n'y a aucune limite** de places, et un fichier
+peut peser 100 Mo ; les deux se règlent.
 
 Tu prêtes un serveur à quelqu'un ? La section `[limits]` fixe des **plafonds qu'aucun
 administrateur ne dépasse** : personnes connectées, taille et place des fichiers, débit
@@ -1077,14 +1086,26 @@ Clic droit sur un utilisateur ou un canal pour agir.
 - **Service Linux durci** : utilisateur dédié sans privilèges, système de
   fichiers en lecture seule hors du dossier de données.
 
-## Légèreté (mesuré sous Linux)
+## Légèreté
 
-| | |
-|---|---|
-| Serveur, 6 personnes dont 2 navigateurs, voix + partage d'écran | **13 Mo de RAM**, CPU négligeable |
-| Cœur du client (voix + réseau, sans fenêtre) | 7 à 10 Mo |
+**L'application**, sous Windows 11 (Core i7-14700KF, 64 Go), en vocal, micro ouvert,
+fenêtre affichée, sans partage d'écran. Médiane sur 5 minutes, les 31 décembre 2026 et
+1er janvier 2027 :
 
-Le serveur ne décode jamais l'audio ni l'image : il relaie des paquets.
+| | Personnes | Mémoire vive occupée |
+|---|---|---|
+| Zogmate 0.44.0, réglages « Économie » | 4 | **34 Mo** |
+| Zogmate 0.44.0 | 4 | **45 Mo** |
+| TeamSpeak 3.6.2 | 3 | 74 Mo |
+| TeamSpeak 6 | 3 | 295 Mo |
+| Discord 1.0.9275 | 1 | 604 Mo |
+
+« Occupée » est la mémoire vive que le programme est seul à utiliser. Zogmate rend à
+Windows ce dont il ne se sert plus. Le résultat change d'un PC à l'autre.
+
+**Le serveur**, sous Linux, version 0.48.1, le 2 janvier 2027 : environ **22 Mo** au plus
+avec 6 personnes dont 2 navigateurs, la voix et un écran partagé en 1080p (9 Mo à vide). Il
+ne décode jamais l'audio ni l'image : il relaie des paquets.
 
 ## Architecture
 
@@ -1157,8 +1178,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
   Le H.264 est un format breveté : le décodeur libre OpenH264 est ici compilé
   depuis ses sources.
 - Client web : essayé avec Chrome. La voix passe par TCP (WebSocket), donc un
-  peu plus sensible aux pertes réseau que l'application. Le navigateur peut
-  regarder un partage d'écran à la fois. Partager le sien demande un serveur
+  peu plus sensible aux pertes réseau que l'application. Partager
+  son écran depuis le navigateur demande un serveur
   0.17.1 ou plus récent.
 - Amis : pas de serveur central, donc la présence d'un ami n'est visible que
   sur le serveur où tu es connecté. Hors de là, Zogmate indique le dernier
@@ -1240,11 +1261,11 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 
 - [x] Codec vidéo H.264 pour le partage d'écran, son du partage en stéréo
 - [x] Client web en anglais
-- [ ] Plusieurs partages à la fois dans le navigateur
+- [x] Plusieurs partages à la fois dans le navigateur
 - [ ] Voix du navigateur en WebTransport (UDP)
 - [ ] Annuaire optionnel pour voir ses amis en ligne sur tous les serveurs
 - [ ] Certificat Let's Encrypt automatique pour le client web
-- [ ] Annulation d'écho et contrôle automatique du gain
+- [x] Annulation d'écho, même volume pour tout le monde
 - [ ] Relais optionnel pour les appels quand aucune des deux box ne s'ouvre
 - [x] Recherche de GIF en ligne, émojis en couleur
 - [ ] Qualité du partage d'écran réglable par celui qui regarde

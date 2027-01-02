@@ -10,6 +10,10 @@ langue, donc ce script écrit :
     docs/en/index.html                      l'accueil en anglais
     docs/alternative-teamspeak/index.html   la page de tools/site/, en français
     docs/en/teamspeak-alternative/          la même en anglais
+    docs/alternative-discord/index.html     la comparaison avec Discord, en français
+    docs/en/discord-alternative/            la même en anglais
+    docs/heberger-serveur-vocal/index.html  le guide d'hébergement, en français
+    docs/en/host-voice-server/              le même en anglais
     docs/alias/index.html                   le guide des alias, en français
     docs/en/alias/                          le même en anglais
     docs/mentions-legales/index.html        les mentions légales, en français
@@ -18,9 +22,12 @@ langue, donc ce script écrit :
 
 Ne pas modifier ces fichiers à la main.
 """
+import datetime
 import html
+import json
 import pathlib
 import re
+import subprocess
 from html.parser import HTMLParser
 
 RACINE = pathlib.Path(__file__).resolve().parent.parent
@@ -31,7 +38,11 @@ ENTETE = re.compile(r"<!-- textes -->.*?<!-- /textes -->", re.S)
 
 PAGES = {
     "accueil": {
-        "fr": ("", None, None),
+        "fr": (
+            "",
+            "Zogmate : chat vocal gratuit entre amis, sans compte ni limite",
+            "Le chat vocal gratuit pour jouer et parler entre amis. Crée ton serveur en un clic, envoie une invitation, et tes potes arrivent, même depuis leur navigateur. Sans compte, sans pub, sans limite de places.",
+        ),
         "en": (
             "en/",
             "Zogmate: free voice chat for friends, no account, no limits",
@@ -48,6 +59,30 @@ PAGES = {
             "en/teamspeak-alternative/",
             "Free TeamSpeak alternative, no licence, no account: Zogmate",
             "TeamSpeak is ending its free community licences. Zogmate is a free voice server you host yourself, with no licence and no set number of slots.",
+        ),
+    },
+    "discord": {
+        "fr": (
+            "alternative-discord/",
+            "Alternative à Discord gratuite et sans compte : Zogmate",
+            "Zogmate est un chat vocal gratuit, sans compte, hébergé sur ton PC ou ton VPS. Comparaison avec Discord, mémoire mesurée, et quand rester sur Discord.",
+        ),
+        "en": (
+            "en/discord-alternative/",
+            "Free Discord alternative, no account needed: Zogmate",
+            "Zogmate is a free voice chat with no account, hosted on your PC or your VPS. How it compares to Discord, measured RAM use, and when to stay on Discord.",
+        ),
+    },
+    "heberger": {
+        "fr": (
+            "heberger-serveur-vocal/",
+            "Héberger un serveur vocal gratuit, sur PC ou VPS : Zogmate",
+            "Crée ton serveur vocal sur ton PC Windows en un clic, ou sur un VPS Linux en quatre commandes. Port à ouvrir, mémoire et débit nécessaires.",
+        ),
+        "en": (
+            "en/host-voice-server/",
+            "Host a free voice server on your PC or a VPS: Zogmate",
+            "Create your voice server on your Windows PC in one click, or on a Linux VPS with four commands. Port to open, memory and bandwidth you need.",
         ),
     },
     "alias": {
@@ -74,6 +109,34 @@ PAGES = {
             "Who publishes Zogmate, who hosts the site, and how to write to us.",
         ),
     },
+}
+
+
+DEPOT = "https://github.com/tpodgro/zogmate"
+STORE = "https://apps.microsoft.com/detail/9PPCV5705M6T"
+FONCTIONS = {
+    "fr": [
+        "Serveur vocal hébergé sur ton PC ou un VPS Linux",
+        "Sans compte ni limite de places",
+        "Voix Opus 48 kHz, sans bruit de fond ni écho",
+        "Partage d'écran avec le son, jusqu'à 60 images par seconde",
+        "Entrée par invitation, depuis l'application ou un navigateur",
+        "Appels directs chiffrés de bout en bout",
+    ],
+    "en": [
+        "Voice server hosted on your PC or a Linux VPS",
+        "No account and no seat limit",
+        "Opus voice at 48 kHz, without background noise or echo",
+        "Screen sharing with sound, up to 60 frames per second",
+        "Join with an invite, from the app or a browser",
+        "Direct calls with end-to-end encryption",
+    ],
+}
+# Les mêmes liens, en anglais.
+ANGLAIS = {PAGES[p]["fr"][0]: PAGES[p]["en"][0] for p in PAGES if p != "accueil"}
+IMAGE = {
+    "fr": "Zogmate : ton serveur, ta bande, vos voix.",
+    "en": "Zogmate: your server, your crew, your voices.",
 }
 
 
@@ -146,11 +209,64 @@ def entete(page, langue):
 <meta property="og:title" content="{e(titre)}">
 <meta property="og:description" content="{e(description)}">
 <meta property="og:url" content="{SITE}{adresse}">
+<meta property="og:locale" content="{"fr_FR" if langue == "fr" else "en_US"}">
+<meta property="og:image:alt" content="{e(IMAGE[langue])}">
 <link rel="canonical" href="{SITE}{adresse}">
 <link rel="alternate" hreflang="fr" href="{fr}">
 <link rel="alternate" hreflang="en" href="{en}">
 <link rel="alternate" hreflang="x-default" href="{en}">
+{donnees(page, langue)}
 <!-- /textes -->"""
+
+
+def donnees(page, langue):
+    """Ce que les moteurs lisent de la page, au format schema.org."""
+    adresse, titre, description = PAGES[page][langue]
+    if page != "accueil":
+        chemin = [("Zogmate", SITE + PAGES["accueil"][langue][0]), (titre.rsplit(":", 1)[0].strip(), SITE + adresse)]
+        objets = {
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": n, "name": nom, "item": lien} for n, (nom, lien) in enumerate(chemin, 1)
+            ],
+        }
+    else:
+        fr = langue == "fr"
+        editeur = {"@id": SITE + "#zogmate"}
+        objets = {
+            "@graph": [
+                {
+                    "@type": "Organization",
+                    **editeur,
+                    "name": "Zogmate",
+                    "url": SITE,
+                    "logo": SITE + "img/icone-180.png",
+                    "email": "contact@zogmate.com",
+                    "sameAs": [DEPOT, STORE],
+                },
+                {"@type": "WebSite", "name": "Zogmate", "url": SITE, "inLanguage": ["fr", "en"], "publisher": editeur},
+                {
+                    "@type": "SoftwareApplication",
+                    "name": "Zogmate",
+                    "description": description,
+                    "url": SITE + adresse,
+                    "image": SITE + "img/partage.jpg",
+                    "screenshot": SITE + ("img/lobby.webp" if fr else "img/en/lobby.webp"),
+                    "applicationCategory": "CommunicationApplication",
+                    "operatingSystem": "Windows 10, Windows 11",
+                    "inLanguage": ["fr", "en"],
+                    "isAccessibleForFree": True,
+                    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"},
+                    "downloadUrl": STORE,
+                    "license": DEPOT + "/blob/main/LICENSE",
+                    "datePublished": "2026-12-21",
+                    "featureList": FONCTIONS[langue],
+                    "publisher": editeur,
+                },
+            ]
+        }
+    texte = json.dumps({"@context": "https://schema.org", **objets}, ensure_ascii=False, separators=(",", ":"))
+    return f'<script type="application/ld+json">{texte.replace("</", "<" + chr(92) + "/")}</script>'
 
 
 def fabrique(source, page, langue):
@@ -170,9 +286,8 @@ def fabrique(source, page, langue):
 
     source = re.sub(r'(?<!<use )href="#([\w-]+)"', ancre, source)
     if langue == "en":
-        source = re.sub(r"""href=(["'])alternative-teamspeak/""", r"href=\1en/teamspeak-alternative/", source)
-        source = re.sub(r"""href=(["'])alias/""", r"href=\1en/alias/", source)
-        source = source.replace('href="mentions-legales/', 'href="en/legal-notice/')
+        for ici, la in ANGLAIS.items():
+            source = re.sub(rf"""href=(["']){ici}""", rf"href=\g<1>{la}", source)
     autre = "fr" if langue == "en" else "en"
     lien = PAGES[page][autre][0] or "./"
     source = re.sub(
@@ -188,22 +303,44 @@ def fabrique(source, page, langue):
     cible.write_text(source, encoding="utf-8")
 
 
+def lire(fichier):
+    return fichier.read_text(encoding="utf-8") if fichier.exists() else ""
+
+
+def date(adresse, dates):
+    """Le jour où le corps d'une page a changé. Les empreintes des fichiers n'y comptent pas."""
+
+    def corps(page):
+        return re.sub(r"\?v=\w+", "", page[page.find('<main id="top">') : page.find("</main>")])
+
+    avant = subprocess.run(
+        ["git", "show", f"HEAD:docs/{adresse}index.html"], cwd=RACINE, capture_output=True, encoding="utf-8"
+    ).stdout
+    garde = dates.get(SITE + adresse)
+    if garde and corps(avant) == corps(lire(DOCS / adresse / "index.html")):
+        return garde
+    return datetime.date.today().isoformat()
+
+
 def main():
     accueil = (DOCS / "index.html").read_text(encoding="utf-8")
     assert ENTETE.search(accueil)
+    # Les balises de l'accueil français, dont le titre et la description s'écrivent ici.
+    accueil = ENTETE.sub(lambda _: entete("accueil", "fr"), accueil, count=1)
+    (DOCS / "index.html").write_text(accueil, encoding="utf-8")
     fabrique(accueil, "accueil", "en")
-    for nom, fichier in (("teamspeak", "alternative-teamspeak"), ("alias", "alias"), ("mentions", "mentions-legales")):
+    for nom, fichier in (("teamspeak", "alternative-teamspeak"), ("discord", "alternative-discord"), ("heberger", "heberger-serveur-vocal"), ("alias", "alias"), ("mentions", "mentions-legales")):
         corps = (RACINE / f"tools/site/{fichier}.html").read_text(encoding="utf-8")
         page = accueil[: accueil.index('<main id="top">')] + corps + accueil[accueil.index("<footer>") :]
-        page = re.sub(r'<script type="application/ld\+json">.*?</script>\n', "", page, flags=re.S)
         # Le lobby animé n'est que sur l'accueil.
         page = re.sub(r'<script src="lobby/lobby\.js[^>]*></script>\n', "", page)
         for langue in ("fr", "en"):
             fabrique(page, nom, langue)
+    dates = dict(re.findall(r"<loc>([^<]+)</loc><lastmod>([^<]+)<", lire(DOCS / "sitemap.xml")))
     urls = ""
     for page in PAGES.values():
         liens = "".join(f'<xhtml:link rel="alternate" hreflang="{l}" href="{SITE}{page[l][0]}"/>' for l in ("fr", "en"))
-        urls += "".join(f"  <url><loc>{SITE}{page[l][0]}</loc>{liens}</url>\n" for l in ("fr", "en"))
+        urls += "".join(f"  <url><loc>{SITE}{page[l][0]}</loc><lastmod>{date(page[l][0], dates)}</lastmod>{liens}</url>\n" for l in ("fr", "en"))
     (DOCS / "sitemap.xml").write_text(
         '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" '
         f'xmlns:xhtml="http://www.w3.org/1999/xhtml">\n{urls}</urlset>\n',

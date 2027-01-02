@@ -1,0 +1,32 @@
+# Zogmate
+
+> Zogmate is a free voice chat app for groups of friends. The server runs on your own Windows PC in one click, or on a Linux server. There is no account, no ads and no seat limit. Friends join with an invite, from the Windows app or from a browser. Zogmate est un chat vocal gratuit pour une bande d'amis, sans compte, à héberger chez soi.
+
+- Platforms: Windows 10 and 11 (app and server), Linux x86_64 (server), any recent browser (to join). There is no mobile, macOS or desktop Linux download yet.
+- Price: free, with no paid plan, for noncommercial use. A business must ask first.
+- Source code: public, written in Rust, under the PolyForm Strict 1.0.0 licence. It can be read, but it is not open source in the usual sense: modifying or redistributing it is not allowed.
+- Features: Opus voice at 48 kHz, noise and echo removal, screen sharing with sound up to 60 fps, 90-second clips, text chat with files, roles with 30 permissions, whispering, in-game overlay, direct calls with end-to-end encryption, and four games (Scribble, Who Blew It?, Werewolf, poker).
+- Encryption: TLS 1.3 in transit on a server, end to end in direct calls.
+- First public release: 21 December 2026. Languages: French and English.
+
+## English
+
+- [Home](https://zogmate.com/en/): what Zogmate does, comparison table, questions and answers
+- [Discord alternative](https://zogmate.com/en/discord-alternative/): comparison, measured RAM use, when to stay on Discord
+- [TeamSpeak alternative](https://zogmate.com/en/teamspeak-alternative/): licence changes, comparison, when to stay on TeamSpeak
+- [Host a voice server](https://zogmate.com/en/host-voice-server/): on a PC or a Linux VPS, ports, memory and bandwidth
+- [Short address or domain name](https://zogmate.com/en/alias/): SRV record and alias
+
+## Français
+
+- [Accueil](https://zogmate.com/)
+- [Alternative à Discord](https://zogmate.com/alternative-discord/)
+- [Alternative à TeamSpeak](https://zogmate.com/alternative-teamspeak/)
+- [Héberger un serveur vocal](https://zogmate.com/heberger-serveur-vocal/)
+- [Nom court ou nom de domaine](https://zogmate.com/alias/)
+
+## Project
+
+- [Source code and full documentation](https://github.com/tpodgro/zogmate)
+- [Privacy](https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md)
+- [Microsoft Store](https://apps.microsoft.com/detail/9PPCV5705M6T)

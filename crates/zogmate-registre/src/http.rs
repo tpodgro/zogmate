@@ -6,6 +6,8 @@
 //! * `POST /sparks/serveurs` : un serveur allumé se signale (voir `census`).
 //! * `POST /sparks/alias` : un serveur demande ou garde son alias (voir `aliases`).
 //! * `GET /sparks/alias/NOM` : le serveur que désigne cet alias.
+//! * `POST /sparks/secours` : une demande signée, avec la place d'une copie de secours.
+//! * `POST /sparks/secours/ouvrir` : la copie que désigne un code (voir `rescue`).
 //! * `GET /sparks/cle` : clé publique du registre.
 //! * `POST /admin` : gestion des codes, avec la clé d'administration et depuis
 //!   cette machine seulement (voir `zogmate-registre code`).
@@ -17,6 +19,7 @@ use crate::creators::Door;
 use crate::follow::{self, Followers};
 use crate::ledger::{Ledger, Refusal, State};
 use crate::offers::{No, Offers, Standing};
+use crate::rescue::{self, Rescues, Seek};
 use crate::rules::{Item, SendLimits, Status, Tier};
 use crate::signed::{Action, CLOCK_SKEW, Checked, Receipt, Request, Seal};
 use serde::{Deserialize, Serialize};
@@ -37,6 +40,10 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(10);
 /// prendre, et combien arrivent à la fois.
 const PICTURE_PATH: &str = "/sparks/feedback";
 const ALIAS_PATH: &str = "/sparks/alias";
+/// Une copie de secours pèse un tiers de plus en base64, et sa demande est signée.
+const RESCUE_PATH: &str = "/sparks/secours";
+const SEEK_PATH: &str = "/sparks/secours/ouvrir";
+const RESCUE_BODY: usize = rescue::WEIGHT * 4 / 3 + MAX_BODY;
 const PICTURE_BODY: usize = 700 * 1024;
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(45);
 const PICTURES_AT_ONCE: usize = 16;
@@ -201,6 +208,7 @@ struct Inner {
     clicks: Counter,
     aliases: Aliases,
     offers: Offers,
+    rescues: Rescues,
 }
 
 pub struct Service {
@@ -221,12 +229,14 @@ impl Service {
         let clicks = Counter::open(ledger.beside("clics.json"));
         let aliases = Aliases::open(ledger.beside("alias.json"));
         let offers = Offers::open(ledger.beside("offres.json"));
+        let rescues = Rescues::open(ledger.beside("secours"));
         Self {
             inner: Mutex::new(Inner {
                 ledger,
                 clicks,
                 aliases,
                 offers,
+                rescues,
                 limits: Limits::default(),
                 census: Census::default(),
             }),
@@ -313,8 +323,21 @@ impl Service {
             limits,
             offers,
             aliases,
+            rescues,
             ..
         } = &mut *inner;
+        let rescued = match &checked.action {
+            Action::KeepRescue {
+                place,
+                sealed,
+                fresh,
+            } => Some(rescues.keep(&id, place, sealed, *fresh, from, now)),
+            Action::DropRescue => Some(rescues.drop_copy(&id)),
+            _ => None,
+        };
+        if let Some(done) = rescued {
+            return done.map_or_else(unrescued, |()| (200, json!({})));
+        }
         if let Action::TrustServer(server) = &checked.action {
             if !ledger.is_admin(&id) {
                 return refuse(403, "not_admin");
@@ -424,6 +447,18 @@ impl Service {
         let aliases = &mut self.lock().aliases;
         let standing = aliases.note(&server, news.name.as_deref(), news.quiet, from, now);
         (200, json!(standing))
+    }
+
+    /// La copie de secours d'un compte, pour qui a son code.
+    pub fn seek(&self, data: &[u8], from: IpAddr, now: u64) -> Reply {
+        if let Err(reply) = self.throttle(from, now) {
+            return reply;
+        }
+        let Ok(Seek { place }) = serde_json::from_slice(data) else {
+            return refuse(400, "bad_request");
+        };
+        let found = self.lock().rescues.find(&place, from, now);
+        found.map_or_else(unrescued, |found| (200, json!(found)))
     }
 
     /// Le serveur que désigne un alias.
@@ -570,9 +605,10 @@ impl Service {
 
     fn handle(&self, r: Incoming, peer: IpAddr) -> Response {
         let reply = match (r.method.as_str(), r.path.as_str()) {
-            ("POST", "/sparks/v1" | PICTURE_PATH) => {
+            ("POST", "/sparks/v1" | PICTURE_PATH | RESCUE_PATH) => {
                 self.ask(&r.body, r.visitor(peer), crate::now())
             }
+            ("POST", SEEK_PATH) => self.seek(&r.body, r.visitor(peer), crate::now()),
             ("POST", "/sparks/serveurs") => self.count(&r.body, r.visitor(peer), crate::now()),
             ("POST", "/sparks/clic") => {
                 let browser = r.header("user-agent").unwrap_or("");
@@ -607,6 +643,17 @@ fn declined(no: No) -> Reply {
         No::BadRequest => 400,
         No::TooMany => 429,
         No::Full | No::Already => 422,
+    };
+    refuse(status, no.code())
+}
+
+fn unrescued(no: rescue::No) -> Reply {
+    let status = match no {
+        rescue::No::BadRequest => 400,
+        rescue::No::Unknown => 404,
+        rescue::No::Replaced => 409,
+        rescue::No::TooMany => 429,
+        rescue::No::Unavailable => 503,
     };
     refuse(status, no.code())
 }
@@ -665,7 +712,8 @@ impl From<Reply> for Response {
     }
 }
 
-/// `pictures` : les places pour ce qui apporte une capture, là où on en accepte.
+/// `pictures` : les places pour ce qui pèse lourd, capture ou copie de secours, là où
+/// on en accepte.
 async fn read_request(
     stream: &mut TcpStream,
     pictures: Option<&Semaphore>,
@@ -674,8 +722,10 @@ async fn read_request(
         Ok(read) => read,
         Err(reply) => return Ok(Err(reply)),
     };
-    let pictures = pictures.filter(|_| incoming.path == PICTURE_PATH);
+    let pictures =
+        pictures.filter(|_| matches!(incoming.path.as_str(), PICTURE_PATH | RESCUE_PATH));
     let (most, time) = match pictures {
+        Some(_) if incoming.path == RESCUE_PATH => (RESCUE_BODY, PICTURE_TIMEOUT),
         Some(_) => (PICTURE_BODY, PICTURE_TIMEOUT),
         None => (MAX_BODY, TIMEOUT),
     };

@@ -64,6 +64,8 @@ mod easel;
 mod emoji;
 #[path = "gui/extras.rs"]
 mod extras;
+#[path = "gui/fallback.rs"]
+mod fallback;
 #[path = "gui/feedback.rs"]
 mod feedback;
 #[path = "gui/finder.rs"]
@@ -168,8 +170,8 @@ mod refuge;
 mod remote;
 #[path = "gui/report.rs"]
 mod report;
-#[path = "gui/fallback.rs"]
-mod fallback;
+#[path = "gui/rescue.rs"]
+mod rescue;
 #[path = "gui/resume.rs"]
 mod resume;
 #[path = "gui/returns.rs"]
@@ -3080,6 +3082,7 @@ impl eframe::App for App {
         }
         self.chat_tick();
         self.account_tick(ctx);
+        self.rescue_tick(ctx);
         self.backup_tick(ctx);
         self.update_tick(ctx);
         self.ui_resume_banner(ctx);
