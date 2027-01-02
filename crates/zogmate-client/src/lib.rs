@@ -7,9 +7,11 @@ pub mod audio;
 pub mod camera;
 pub mod clip;
 pub mod courier;
+pub mod device;
 mod dsp;
 #[cfg(windows)]
 mod duplicate;
+pub mod fed;
 pub mod follow;
 pub mod friendcode;
 pub mod front;

@@ -83,6 +83,16 @@ pub fn set_look(look: &Look) {
     *LOOK.lock().unwrap() = (!look.plain()).then(|| Arc::new(look.clone()));
 }
 
+/// L'image telle qu'on la montre. `None` : mieux vaut en sauter une que montrer ce
+/// qui devait être caché.
+pub(crate) fn dressed(effects: &Mutex<Effects>, frame: Frame) -> Option<Frame> {
+    let look = LOOK.lock().unwrap().clone().unwrap_or_default();
+    let changed = effects.lock().unwrap().apply(&look, frame);
+    changed
+        .inspect_err(|e| tracing::debug!("effets de la webcam : {e:#}"))
+        .ok()
+}
+
 impl Feed {
     /// Dernière image, et son numéro.
     pub fn latest(&self) -> Option<(u64, Arc<Frame>)> {
@@ -122,16 +132,9 @@ impl Feed {
     }
 
     pub(crate) fn push(&self, frame: Frame) {
-        let look = LOOK.lock().unwrap().clone().unwrap_or_default();
         let size = (frame.width, frame.height);
-        let changed = self.effects.lock().unwrap().apply(&look, frame);
-        // Mieux vaut sauter une image que montrer ce qui devait être caché.
-        let frame = match changed {
-            Ok(frame) => frame,
-            Err(e) => {
-                tracing::debug!("effets de la webcam : {e:#}");
-                return;
-            }
+        let Some(frame) = dressed(&self.effects, frame) else {
+            return;
         };
         let mut s = self.state.lock().unwrap();
         s.size = size;

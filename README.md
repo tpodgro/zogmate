@@ -803,6 +803,24 @@ web_key  = "/etc/letsencrypt/live/mon-serveur.fr/privkey.pem"
 
 `web = false` désactive complètement le client web.
 
+### Depuis un téléphone Android
+
+L'application Android est native (Kotlin et Jetpack Compose, avec le cœur Rust de
+l'application Windows) et marche à partir d'Android 7. Le vocal continue écran
+éteint, un casque Bluetooth se choisit d'un doigt, et on y retrouve le lobby, les
+jeux, les partages d'écran, les appels entre amis et les Sparks. Ton compte se
+partage avec ton PC par « Mes appareils ».
+
+Certains téléphones, Xiaomi et Redmi surtout, coupent les applications en
+arrière-plan : la page « Application » de l'onglet Toi dit quoi autoriser.
+
+Pour la compiler, il faut le SDK et le NDK d'Android, puis :
+
+```sh
+android/coeur.sh arm64-v8a          # le cœur, en Rust
+cd android && ./gradlew :app:assembleDebug
+```
+
 ### Sur un VPS Linux
 
 ```sh
@@ -1270,7 +1288,8 @@ cargo test                 # tests unitaires + scénarios de bout en bout
 - [ ] Relais optionnel pour les appels quand aucune des deux box ne s'ouvre
 - [x] Recherche de GIF en ligne, émojis en couleur
 - [ ] Qualité du partage d'écran réglable par celui qui regarde
-- [ ] Applications mobiles
+- [x] Application Android
+- [ ] Application iPhone
 
 ## Origine des fichiers
 

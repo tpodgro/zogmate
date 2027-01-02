@@ -215,12 +215,27 @@ pub async fn claimed(code: &str) -> Result<bool> {
 /// avant la fin du dépôt : tant que rien n'est là, on repasse un moment. Le
 /// compte est retiré aussitôt lu : un code ne sert qu'une fois.
 pub async fn claim(code: &str) -> Result<Bundle> {
+    claim_within(code, CLAIM_PATIENCE).await
+}
+
+/// [`claim`], en repassant aussi longtemps que `patience`. Un code scanné n'a pas
+/// de faute de frappe : s'il ne mène à rien, c'est que le dépôt n'est pas fini.
+pub async fn claim_within(code: &str, patience: Duration) -> Result<Bundle> {
     let code = normalize_code(code)
         .ok_or_else(|| anyhow!("code incomplet : il compte 20 lettres et chiffres"))?;
     let (directory, secret) = (names::directory()?, pairing_secret(&code));
     let started = Instant::now();
     loop {
-        match directory.get_blob(&secret).await? {
+        let found = match directory.get_blob(&secret).await {
+            Ok(found) => found,
+            // Un réseau qui vacille ne fait pas tout recommencer.
+            Err(e) if started.elapsed() < patience => {
+                tracing::debug!("annuaire injoignable, on repasse : {e:#}");
+                None
+            }
+            Err(e) => return Err(e),
+        };
+        match found {
             Some((data, _)) if !data.is_empty() => {
                 let bundle = Bundle::decode(&data)?;
                 let clear = directory.clear_blob(&secret, now());
@@ -233,7 +248,7 @@ pub async fn claim(code: &str) -> Result<Bundle> {
                 return Ok(bundle);
             }
             // Pas encore déposé, ou dépôt en cours.
-            None if started.elapsed() < CLAIM_PATIENCE => {
+            None if started.elapsed() < patience => {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
             // Dépôt vide : l'appairage est terminé, inutile d'attendre.

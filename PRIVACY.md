@@ -65,7 +65,9 @@ demandes :
   Le fichier de mise à jour est téléchargé depuis GitHub, au lancement si les
   mises à jour automatiques sont actives, sinon quand tu cliques sur
   « Mettre à jour ». La version du Microsoft Store ne fait pas cette
-  demande : le Store s'en charge.
+  demande : le Store s'en charge. Celle de Google Play non plus. Sur Android, l'application
+  installée depuis un fichier demande seulement le numéro de la dernière version, et c'est toi
+  qui télécharges le fichier.
 - **Recherche de GIF** : rien n'est demandé à GIPHY tant que tu n'ouvres
   pas l'onglet GIPHY du sélecteur de GIF. À ce moment, tes mots de recherche
   partent vers `api.giphy.com` et les aperçus sont téléchargés depuis GIPHY,
@@ -194,6 +196,20 @@ demandes :
   sans ton identité. Ton compte reste dans les sauvegardes du registre, gardées trente
   jours. Si l'administrateur a corrigé ton compte, ton tag reste dans son
   journal. Les serveurs oublient tes objets à ta prochaine connexion.
+- **Signaler quelqu'un** (application Android) : si tu envoies un signalement, l'administrateur
+  de Zogmate reçoit le motif choisi, tes précisions, le message en cause s'il y en a un, le nom du
+  serveur, le pseudo et l'identité de la personne signalée, et les tiens. Il passe par le registre
+  et arrive dans la boîte `contact@zogmate.com`, comme un feedback, ou part de ton application
+  d'e-mail si tu as refusé les Sparks. La personne signalée n'est pas prévenue. Bloquer quelqu'un
+  ne se dit à personne : la liste reste sur tes appareils.
+- **Application Android** : le micro ne s'ouvre que dans un canal vocal, un appel ou un
+  essai de micro, y compris écran éteint : une notification reste alors affichée. La
+  caméra et l'écran ne partent que si tu les partages. Scanner un QR code se fait sur le
+  téléphone, sans garder d'image. L'application ne lit ni tes contacts, ni ta position, ni tes
+  fichiers : tu choisis ceux que tu envoies. Elle n'a ni publicité, ni mesure d'audience, ni
+  identifiant publicitaire. « Supprimer mon compte », en bas de l'onglet Toi, efface ton compte
+  Sparks, ta copie de secours et tout ce que garde le téléphone. Le détail est sur
+  [cette page](https://zogmate.com/supprimer-mon-compte/).
 - **Nous écrire** : un message envoyé à `contact@zogmate.com` arrive dans une boîte hébergée
   par Infomaniak. L'administrateur le lit et y répond, aussi depuis son panel, qui n'en garde
   pas de copie. Le journal du panel retient à quelle adresse une réponse est partie.

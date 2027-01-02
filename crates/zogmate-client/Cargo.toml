@@ -14,6 +14,13 @@ path = "src/lib.rs"
 name = "zogmate"
 path = "src/main.rs"
 
+[features]
+default = ["decors"]
+decors = ["zogmate-server/decors"]
+# Le son passe par l'application qui nous porte, même sur un ordinateur : pour essayer
+# le cœur mobile sans téléphone.
+relay = []
+
 [dependencies]
 zogmate-proto.workspace = true
 anyhow.workspace = true
@@ -28,7 +35,6 @@ tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-cpal = "0.18"
 ringbuf = "0.4"
 unsafe-libopus = "0.2"
 nnnoiseless = { version = "0.5", default-features = false }
@@ -37,14 +43,10 @@ aec3 = { version = "0.5", default-features = false }
 jpeg-encoder = { version = "0.6", features = ["simd"] }
 fast_image_resize = "5"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp"] }
-eframe = { version = "0.32", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
-rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
-open = "5"
 futures-util = "0.3.34"
 getrandom = "0.4.4"
-zogmate-server = { path = "../zogmate-server" }
+zogmate-server = { path = "../zogmate-server", default-features = false }
 zogmate-registre = { path = "../zogmate-registre" }
-arboard = { version = "3", default-features = false, features = ["image-data"] }
 chrono = { version = "0.4.46", default-features = false, features = ["clock"] }
 openh264 = "0.9.10"
 openh264-sys2 = "0.9"
@@ -58,6 +60,15 @@ webpki-roots = "1"
 serde_json = "1.0.157"
 qrcode = { version = "0.14", default-features = false }
 rqrr = { version = "0.12.0", default-features = false }
+
+# Fenêtre, presse-papiers et carte son d'un ordinateur. Sur Android, `zogmate-mobile`
+# n'utilise que le cœur, et le système tient le micro (`device/relay.rs`).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+cpal = "0.18"
+eframe = { version = "0.32", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+open = "5"
+arboard = { version = "3", default-features = false, features = ["image-data"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 x11rb = { version = "0.13", features = ["randr", "shape"] }

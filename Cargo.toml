@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/zogmate-proto", "crates/zogmate-server", "crates/zogmate-client", "crates/zogmate-registre", "crates/zogmate-admin"]
+members = ["crates/zogmate-proto", "crates/zogmate-server", "crates/zogmate-client", "crates/zogmate-registre", "crates/zogmate-admin", "crates/zogmate-mobile"]
+# Le cœur mobile change la couche audio du client (`relay`) : il ne se compile que
+# quand on le demande, sans quoi l'application Windows perdrait sa carte son.
+default-members = ["crates/zogmate-proto", "crates/zogmate-server", "crates/zogmate-client", "crates/zogmate-registre", "crates/zogmate-admin"]
 exclude = ["vendor"]
 
 [workspace.package]
@@ -49,3 +52,9 @@ mainline = { path = "vendor/mainline" }
 # Copie corrigée : avec l'originale, un casque qui disparaît un instant peut couper
 # le son jusqu'au redémarrage de Zogmate.
 cpal = { path = "vendor/cpal" }
+
+# Le cœur de l'app Android : petit avant tout, mais la voix se calcule à temps même
+# sur un vieux téléphone.
+[profile.mobile]
+inherits = "release"
+opt-level = 3

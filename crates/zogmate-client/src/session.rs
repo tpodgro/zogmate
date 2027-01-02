@@ -885,7 +885,7 @@ impl ShareSound {
     fn follow(&mut self, opts: &ShareOptions, conn: &quinn::Connection, ctx: &Ctx) {
         let target = match opts.source {
             _ if !opts.audio => None,
-            screen::Source::Camera(_) => None,
+            screen::Source::Camera(_) | screen::Source::Fed => None,
             screen::Source::Pattern => Some(Target::Tone),
             screen::Source::Window(_) if opts.all_sound => Some(Target::Desktop),
             screen::Source::Window(_) => match screen::source_pid(opts.source) {

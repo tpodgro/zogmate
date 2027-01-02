@@ -1,0 +1,5 @@
+<!-- L'identité et les mots de passe ne quittent pas le téléphone : « Mes appareils » sert à ça, chiffré. -->
+<full-backup-content>
+    <exclude domain="file" path="." />
+    <exclude domain="sharedpref" path="." />
+</full-backup-content>

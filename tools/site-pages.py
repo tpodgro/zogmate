@@ -18,6 +18,10 @@ langue, donc ce script écrit :
     docs/en/alias/                          le même en anglais
     docs/mentions-legales/index.html        les mentions légales, en français
     docs/en/legal-notice/                   les mêmes en anglais
+    docs/conditions/index.html              les conditions d'utilisation, en français
+    docs/en/terms/                          les mêmes en anglais
+    docs/supprimer-mon-compte/index.html    comment supprimer son compte, en français
+    docs/en/delete-account/                 la même en anglais
     docs/sitemap.xml                        le plan du site
 
 Ne pas modifier ces fichiers à la main.
@@ -107,6 +111,30 @@ PAGES = {
             "en/legal-notice/",
             "Legal notice: Zogmate",
             "Who publishes Zogmate, who hosts the site, and how to write to us.",
+        ),
+    },
+    "conditions": {
+        "fr": (
+            "conditions/",
+            "Conditions d'utilisation : Zogmate",
+            "Ce que tu acceptes en utilisant Zogmate, ce qui est interdit, et comment bloquer ou signaler quelqu'un.",
+        ),
+        "en": (
+            "en/terms/",
+            "Terms of use: Zogmate",
+            "What you accept by using Zogmate, what is forbidden, and how to block or report someone.",
+        ),
+    },
+    "supprimer": {
+        "fr": (
+            "supprimer-mon-compte/",
+            "Supprimer ton compte : Zogmate",
+            "Comment supprimer ton compte Zogmate, ce qui est effacé, et ce qui reste ailleurs.",
+        ),
+        "en": (
+            "en/delete-account/",
+            "Delete your account: Zogmate",
+            "How to delete your Zogmate account, what is erased, and what remains elsewhere.",
         ),
     },
 }
@@ -329,7 +357,7 @@ def main():
     accueil = ENTETE.sub(lambda _: entete("accueil", "fr"), accueil, count=1)
     (DOCS / "index.html").write_text(accueil, encoding="utf-8")
     fabrique(accueil, "accueil", "en")
-    for nom, fichier in (("teamspeak", "alternative-teamspeak"), ("discord", "alternative-discord"), ("heberger", "heberger-serveur-vocal"), ("alias", "alias"), ("mentions", "mentions-legales")):
+    for nom, fichier in (("teamspeak", "alternative-teamspeak"), ("discord", "alternative-discord"), ("heberger", "heberger-serveur-vocal"), ("alias", "alias"), ("mentions", "mentions-legales"), ("conditions", "conditions"), ("supprimer", "supprimer-mon-compte")):
         corps = (RACINE / f"tools/site/{fichier}.html").read_text(encoding="utf-8")
         page = accueil[: accueil.index('<main id="top">')] + corps + accueil[accueil.index("<footer>") :]
         # Le lobby animé n'est que sur l'accueil.

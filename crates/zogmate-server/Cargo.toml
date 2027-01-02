@@ -14,6 +14,11 @@ path = "src/lib.rs"
 name = "zogmate-server"
 path = "src/main.rs"
 
+[features]
+default = ["decors"]
+# Les images des lieux, des jeux et des outils, pour la page web et l'application Windows.
+decors = []
+
 [dependencies]
 zogmate-proto.workspace = true
 # Signe les demandes d'alias.
