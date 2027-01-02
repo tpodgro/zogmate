@@ -52,6 +52,13 @@ pub async fn find(host: &str) -> Option<(String, u16)> {
     }))
 }
 
+/// La machine que désigne `host` quand on a tapé aussi le port : un nom qui n'est
+/// qu'un alias n'a pas d'adresse à lui. Le port doit être celui de l'alias.
+pub async fn at_port(host: &str, port: u16) -> Option<String> {
+    let (target, real) = find(host).await?;
+    (real == port).then_some(target)
+}
+
 /// Le nom de domaine qui suffit pour rejoindre `address` : « zogma.club » pour
 /// « zm.zogma.club:9988 ». On essaie les domaines au-dessus, du plus court au plus
 /// long ; il doit mener à la même machine, au même port.

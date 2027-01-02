@@ -4,28 +4,27 @@
 //! recherche. Le GIF choisi est téléchargé puis envoyé comme un fichier
 //! ordinaire : ceux qui le reçoivent ne contactent jamais GIPHY.
 
+use crate::traffic::{self, Use};
 use anyhow::{Context, Result, bail};
 use std::io::Read;
 use std::time::Duration;
 
 const API: &str = "https://api.giphy.com/v1/gifs";
 /// Clé fournie avec l'application, fixée à la compilation
-/// (`ZOGMATE_GIPHY_KEY`). Chacun peut aussi saisir la sienne dans les réglages.
+/// (`ZOGMATE_GIPHY_KEY`). Sans elle, la recherche n'est pas proposée.
 const BUILT_IN_KEY: Option<&str> = option_env!("ZOGMATE_GIPHY_KEY");
 /// Nombre de GIF par page.
 pub const PAGE: usize = 24;
 /// Taille maximale d'un GIF téléchargé.
 pub const MAX_GIF: u64 = 12 * 1024 * 1024;
 
-/// Clé à utiliser : celle des réglages, sinon celle de l'application.
-pub fn key(setting: &str) -> Option<String> {
-    let chosen = setting.trim();
-    let key = if chosen.is_empty() {
-        BUILT_IN_KEY.unwrap_or("").trim()
-    } else {
-        chosen
-    };
-    (key.len() >= 16 && key.chars().all(|c| c.is_ascii_alphanumeric())).then(|| key.to_string())
+/// Clé fournie avec l'application, si elle en a une d'utilisable.
+pub fn key() -> Option<&'static str> {
+    BUILT_IN_KEY.map(str::trim).filter(|k| usable(k))
+}
+
+fn usable(key: &str) -> bool {
+    key.len() >= 16 && key.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +204,7 @@ pub fn fetch(url: &str, max: u64) -> Result<Vec<u8>> {
         .take(max + 1)
         .read_to_end(&mut bytes)
         .context("téléchargement du GIF interrompu")?;
+    traffic::received(Use::Gifs, bytes.len());
     if bytes.len() as u64 > max {
         bail!("GIF trop volumineux");
     }
@@ -274,12 +274,9 @@ mod tests {
 
     #[test]
     fn keys_are_checked() {
-        assert_eq!(
-            key(" abcdEFGH12345678 ").as_deref(),
-            Some("abcdEFGH12345678")
-        );
-        assert!(key("trop-court").is_none());
-        assert!(key("abcd efgh 1234 5678 9").is_none());
+        assert!(usable("abcdEFGH12345678"));
+        assert!(!usable("trop-court"));
+        assert!(!usable("abcd efgh 1234 5678 9"));
         assert_eq!(encode("chat drôle & co"), "chat%20dr%C3%B4le%20%26%20co");
     }
 }

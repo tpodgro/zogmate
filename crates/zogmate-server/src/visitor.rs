@@ -152,8 +152,12 @@ impl Gateways {
         // publique, qui est alors aussi l'adresse de départ.
         remote.is_loopback()
             || local.is_some_and(|l| l.to_canonical() == remote)
-            || self.ips.contains(&remote)
-            || self.named().await.contains(&remote)
+            || self.holds(remote).await
+    }
+
+    /// Est-ce l'adresse d'une de ces passerelles ?
+    pub(crate) async fn holds(&self, ip: IpAddr) -> bool {
+        self.ips.contains(&ip) || self.named().await.contains(&ip)
     }
 
     /// Adresses actuelles des noms de domaine déclarés.

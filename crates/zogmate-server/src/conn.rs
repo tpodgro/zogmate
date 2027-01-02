@@ -62,6 +62,10 @@ pub async fn handle_connection(
         return Ok(());
     }
 
+    if let ClientMsg::Glance { password } = hello {
+        return look(&server, &conn, &identity, pending, password, send, recv).await;
+    }
+
     let ClientMsg::Hello {
         protocol,
         nickname,
@@ -80,17 +84,9 @@ pub async fn handle_connection(
         } else {
             "ce serveur est trop ancien pour ton client".to_string()
         })
-    } else if let Err(locked) = server.password_gate(remote.ip()) {
-        // Trop d'essais ratés récents depuis cette adresse.
-        Some(locked)
-    } else if !server.password_ok(server_password.as_deref()) {
-        server.note_password(remote.ip(), false);
-        // Ralentit les essais de mots de passe.
-        tokio::time::sleep(Duration::from_millis(800)).await;
-        Some("mot de passe incorrect".to_string())
     } else {
-        server.note_password(remote.ip(), true);
-        None
+        let given = server_password.as_deref();
+        check_password(&server, remote.ip(), given).await.err()
     };
 
     let (tx, mut rx) = mpsc::channel::<ServerMsg>(CLIENT_QUEUE);
@@ -179,6 +175,69 @@ pub async fn handle_connection(
     Ok(())
 }
 
+/// Le mot de passe du serveur, sans laisser le deviner.
+async fn check_password(
+    server: &Server,
+    ip: std::net::IpAddr,
+    given: Option<&str>,
+) -> Result<(), String> {
+    // Trop d'essais ratés récents depuis cette adresse.
+    server.password_gate(ip)?;
+    let ok = server.password_ok(given);
+    server.note_password(ip, ok);
+    if !ok {
+        // Ralentit les essais de mots de passe.
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        return Err("mot de passe incorrect".into());
+    }
+    Ok(())
+}
+
+/// Sans nouvelle demande pendant ce temps, celui qui regardait est parti.
+const LOOK_IDLE: Duration = Duration::from_secs(30);
+/// Au plus une réponse par seconde à la même personne.
+const LOOK_PACE: Duration = Duration::from_secs(1);
+
+/// Quelqu'un regarde les canaux sans entrer : personne ne le voit.
+async fn look(
+    server: &Server,
+    conn: &quinn::Connection,
+    identity: &str,
+    pending: Pending,
+    mut password: Option<String>,
+    mut send: quinn::SendStream,
+    mut recv: quinn::RecvStream,
+) -> Result<()> {
+    let ip = conn.remote_address().ip();
+    let seat = server.glance_seat(ip);
+    let link = Link::Quic(conn.clone());
+    let mut pending = Some(pending);
+    loop {
+        let answer = match &seat {
+            None => Err("trop de connexions depuis cette adresse".to_string()),
+            Some(_) => check_password(server, ip, password.as_deref())
+                .await
+                .and_then(|()| server.glance(identity, &link)),
+        };
+        pending.take();
+        match answer {
+            Ok(seen) => write_msg(&mut send, &ServerMsg::Glance(Box::new(seen))).await?,
+            Err(reason) => {
+                write_msg(&mut send, &ServerMsg::Rejected { reason }).await?;
+                let _ = send.finish();
+                let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
+                return Ok(());
+            }
+        }
+        tokio::time::sleep(LOOK_PACE).await;
+        let next = read_msg_limit(&mut recv, MAX_HELLO_FRAME);
+        match tokio::time::timeout(LOOK_IDLE, next).await {
+            Ok(Ok(Some(ClientMsg::Glance { password: given }))) => password = given,
+            _ => return Ok(()),
+        }
+    }
+}
+
 async fn control_loop(server: &Server, id: ClientId, recv: &mut quinn::RecvStream) -> Result<()> {
     while let Some(msg) = read_msg_limit::<ClientMsg>(recv, MAX_CLIENT_FRAME).await? {
         let result = dispatch(server, id, msg);
@@ -211,7 +270,7 @@ pub fn dispatch(server: &Server, id: ClientId, mut msg: ClientMsg) -> Result<(),
     // Un canal privé et ceux qui y sont n'existent pas pour les autres.
     server.veil_request(id, &mut msg)?;
     match msg {
-        ClientMsg::Hello { .. } => Err("déjà connecté".to_string()),
+        ClientMsg::Hello { .. } | ClientMsg::Glance { .. } => Err("déjà connecté".to_string()),
         ClientMsg::JoinChannel { channel, password } => {
             server.join_channel(id, channel, password.as_deref())
         }

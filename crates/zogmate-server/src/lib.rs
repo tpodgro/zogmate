@@ -9,6 +9,7 @@ pub mod census;
 pub mod chimes;
 pub mod config;
 mod conn;
+pub mod detour;
 pub mod direct;
 mod door;
 pub mod games;
@@ -48,7 +49,9 @@ pub struct Running {
 /// Ouvre un port libre en UDP et en TCP. `open` ouvre l'UDP sur le port demandé (0 :
 /// au choix du système). Si son numéro est pris en TCP, c'est le TCP qui choisit :
 /// Windows réserve des centaines de ports TCP à la suite, et l'UDP les donne un à un.
-/// Au bout de quelques essais, on garde le premier : la voix passe avant le client web.
+/// L'inverse arrive aussi : des ports voisins tous refusés en UDP, alors que le TCP les
+/// donne à la suite. Après quelques essais, on tire donc au hasard, loin de là.
+/// Si rien ne va, on garde le premier : la voix passe avant le client web.
 fn open_on_both<T>(
     mut open: impl FnMut(u16) -> Result<(T, SocketAddr)>,
 ) -> Result<(T, SocketAddr, Option<std::net::TcpListener>)> {
@@ -58,9 +61,10 @@ fn open_on_both<T>(
     }
     // Les ports écartés restent ouverts, pour que le système en donne d'autres.
     let mut refused = Vec::new();
-    for _ in 0..15 {
-        let Ok(listener) = std::net::TcpListener::bind((addr.ip(), 0)) else {
-            break;
+    for attempt in 0..40 {
+        let wanted = if attempt < 8 { 0 } else { random_port() };
+        let Ok(listener) = std::net::TcpListener::bind((addr.ip(), wanted)) else {
+            continue;
         };
         let port = listener.local_addr()?.port();
         match open(port) {
@@ -71,6 +75,16 @@ fn open_on_both<T>(
         }
     }
     Ok((first, addr, None))
+}
+
+/// Un port au hasard, hors de ceux des services connus. 0 si l'aléa manque : au choix
+/// du système.
+fn random_port() -> u16 {
+    let mut raw = [0; 2];
+    match getrandom::fill(&mut raw) {
+        Ok(()) => 20_000 + u16::from_le_bytes(raw) % 45_000,
+        Err(_) => 0,
+    }
 }
 
 /// Démarre le serveur et renvoie immédiatement (les connexions sont traitées
@@ -264,7 +278,10 @@ fn start_on(
                     .web_port
                     .store(port, std::sync::atomic::Ordering::Relaxed);
                 let gateways = visitor::Gateways::new(&cfg.trusted_gateways);
-                web::spawn(listener, tls, server.clone(), gateways, cfg.api.public);
+                // Un certificat reconnu se passe de détour.
+                let detour = !web_trusted_cert;
+                let public_api = cfg.api.public;
+                web::spawn(listener, tls, server.clone(), gateways, detour, public_api);
             }
             Err(e) => tracing::warn!("client web désactivé : port TCP {port} indisponible ({e})"),
         }
@@ -310,5 +327,28 @@ mod tests {
         let (_, addr, listener) = open_on_both(|_| Ok(((), taken.0))).unwrap();
         assert_eq!(addr, taken.0);
         assert!(listener.is_none());
+    }
+
+    /// Windows donne les ports TCP à la suite, et toute une plage peut être refusée en
+    /// UDP : on finit par chercher ailleurs.
+    #[test]
+    fn a_range_refused_in_udp_is_left() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let first = taken.local_addr().unwrap();
+        let mut asked = 0;
+        let (_, addr, listener) = open_on_both(|port| {
+            asked += 1;
+            match asked {
+                1 => return Ok((None, first)),
+                2..=16 => anyhow::bail!("plage réservée"),
+                _ => {}
+            }
+            let udp = std::net::UdpSocket::bind(("127.0.0.1", port))?;
+            let addr = udp.local_addr()?;
+            Ok((Some(udp), addr))
+        })
+        .unwrap();
+        assert!(addr.port() >= 20_000);
+        assert_eq!(listener.unwrap().local_addr().unwrap(), addr);
     }
 }

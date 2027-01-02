@@ -6,6 +6,7 @@ use crate::net;
 use crate::saver::{self, Brake};
 use crate::screen::{self, ScreenView, ShareOptions, Source};
 use crate::share_audio::Target;
+use crate::traffic::{self, Use};
 use anyhow::{Context, Result, anyhow, bail};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -77,6 +78,8 @@ pub enum Event {
     },
     /// Un nom de domaine, plus court que l'adresse tapée, mène aussi au serveur.
     Shorter(String),
+    /// Le serveur est sur la machine de la passerelle web du projet.
+    BesideGateway,
     Server(ServerMsg),
     /// Le micro ou la sortie manque : on reste connecté, et il est repris dès
     /// qu'il revient.
@@ -449,10 +452,16 @@ async fn run(
     });
     ctx.emit(Event::Server(welcome));
     {
-        let (ctx, server) = (ctx.clone(), params.server.clone());
+        let (teller, server) = (ctx.clone(), params.server.clone());
         tokio::spawn(async move {
             if let Some(name) = zogmate_server::alias::shorter(&server).await {
-                ctx.emit(Event::Shorter(name));
+                teller.emit(Event::Shorter(name));
+            }
+        });
+        let (ctx, ip) = (ctx.clone(), conn.remote_address().ip());
+        tokio::spawn(async move {
+            if zogmate_server::detour::beside_gateway(ip).await {
+                ctx.emit(Event::BesideGateway);
             }
         });
     }
@@ -476,10 +485,12 @@ async fn run(
         audio
     };
     let mut audio = listen();
+    tokio::spawn(traffic::follow(conn.clone()));
     {
         let (voice_conn, ear) = (conn.clone(), ear.clone());
         tokio::spawn(async move {
             while let Ok(d) = voice_conn.read_datagram().await {
+                traffic::received(Use::Sound, d.len());
                 if let Some(rx) = &*ear.lock().unwrap() {
                     rx.on_datagram(&d);
                 }
@@ -764,6 +775,7 @@ async fn upload(
         send.write_all(&buf[..n])
             .await
             .map_err(|_| anyhow!("envoi interrompu"))?;
+        traffic::sent(Use::Files, n);
         brake.upload(n).await;
         done += n as u64;
         if last.elapsed() > Duration::from_millis(100) {
@@ -838,6 +850,7 @@ async fn download(
             bail!("le serveur envoie plus de données que prévu");
         }
         out.write_all(&buf[..n]).await?;
+        traffic::received(Use::Files, n);
         brake.download(n).await;
         if last.elapsed() > Duration::from_millis(100) {
             last = Instant::now();
@@ -991,6 +1004,7 @@ async fn share_screen(
                 let period =
                     |o: &ShareOptions| Duration::from_secs_f64(1.0 / o.fps.clamp(1, 60) as f64);
                 let mut interval = period(&opts);
+                screen::forget_cost();
                 let mut captured = capture_frames(opts.source, interval, capture_stop.clone())?;
                 let mut encoder = screen::Encoder::new(opts);
                 let mut pace = screen::Pace::new(opts.quality);
@@ -1036,6 +1050,7 @@ async fn share_screen(
                                 opts = o;
                                 interval = period(&opts);
                                 captured = rx;
+                                screen::forget_cost();
                                 encoder = screen::Encoder::new(opts);
                                 encoder.set_camera(open_camera(&opts, &events));
                                 camera_ok = opts.camera.is_some();
@@ -1098,8 +1113,10 @@ async fn share_screen(
                     }
                     let stale = old_way && last_key.elapsed() > Duration::from_secs(10);
                     let key = requested || sharpen || stale;
+                    let began = Instant::now();
                     let encoded = match encoder.encode(frame, key) {
                         Ok(encoded) => {
+                            screen::encoded(began.elapsed());
                             failing = None;
                             encoded
                         }
@@ -1172,6 +1189,7 @@ async fn share_screen(
                     }
                     break;
                 }
+                traffic::sent(Use::Shared, bytes.len());
             }
             Err(e) => {
                 result = Err(e);
@@ -1240,7 +1258,11 @@ fn capture_frames(
             let mut next = Instant::now();
             let mut started = false;
             while !stop.load(Ordering::Relaxed) {
+                let began = Instant::now();
                 let mut frame = capturer.frame();
+                if let Ok(frame) = &frame {
+                    screen::captured(frame, capturer.by_gpu(), began.elapsed());
+                }
                 // Une source qui marchait et ne répond plus revient presque
                 // toujours : session verrouillée, demande d'administrateur,
                 // jeu qui change de définition.
@@ -1326,6 +1348,7 @@ async fn watch_stream(
     let taping = controls.clips.start(sharer);
     let mut reader = None;
     while let Ok(Some((raw, key))) = read_screen_frame_raw(&mut stream).await {
+        traffic::received(Use::Watched, raw.len());
         let video = screen_frame_h264(&raw);
         // Décodage hors du thread réseau.
         let watched = taping.tape.clone();

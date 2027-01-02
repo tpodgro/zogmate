@@ -7,9 +7,9 @@ use super::i18n::{te, tr};
 use super::theme::{bold, pal};
 use super::{App, tinted};
 use eframe::egui::{self, RichText};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use zogmate_client::update::store::{self, Found, Offer};
 use zogmate_client::update::{self, Kind, Release};
@@ -51,6 +51,36 @@ fn pace(limited: bool, gentle: bool, gaming: impl Fn() -> bool) -> u64 {
 /// minute.
 const REOPENS: Duration = Duration::from_secs(62);
 
+/// Un téléchargement du Store plus court que ça ne s'annonce pas.
+const BRIEF: Duration = Duration::from_secs(2);
+
+/// Après avoir quitté, le temps laissé au Store pour installer.
+const AT_EXIT_MOST: Duration = Duration::from_secs(30);
+
+/// La version du Store téléchargée mais pas encore installée quand on quitte.
+static AT_EXIT: Mutex<Option<Arc<Offer>>> = Mutex::new(None);
+
+/// À appeler une fois la fenêtre fermée : rien n'est interrompu, c'est le bon
+/// moment pour installer. Si le Store traîne ou refuse, la prochaine ouverture
+/// s'en chargera.
+pub fn install_on_exit() {
+    let Some(offer) = AT_EXIT.lock().ok().and_then(|mut o| o.take()) else {
+        return;
+    };
+    tracing::info!("Microsoft Store : installation en quittant");
+    store::stay_closed();
+    let (tx, rx) = mpsc::channel();
+    let thread = std::thread::Builder::new().name("zog-maj".into());
+    let _ = thread.spawn(move || {
+        let _ = tx.send(offer.install());
+    });
+    match rx.recv_timeout(AT_EXIT_MOST) {
+        Ok(Ok(done)) => tracing::info!("Microsoft Store : installée en quittant : {done}"),
+        Ok(Err(e)) => tracing::warn!("Microsoft Store : {e:#}"),
+        Err(_) => tracing::warn!("Microsoft Store : pas de réponse en quittant"),
+    }
+}
+
 /// Où en est la mise à jour faite au lancement.
 enum Startup {
     Pending,
@@ -61,6 +91,8 @@ enum Startup {
 enum Msg {
     Checked(Result<Option<Release>, String>),
     Downloaded(Result<std::path::PathBuf, String>),
+    /// Le Store télécharge tout seul : la part reçue, sur `Release::size`.
+    StoreLoading(Arc<AtomicU64>),
     /// Ce que le Store propose.
     Store(Result<Found, String>),
     /// Le Store a fini : installée (vrai), refusée par l'utilisateur (faux).
@@ -131,11 +163,30 @@ fn named(release: &Release) -> String {
         .to_string()
 }
 
-/// Ce qu'on a déjà tenté d'installer tout seul par le Store, et depuis quelle
-/// version : une réussite change la seconde.
+/// Ce qu'on a déjà tenté d'installer tout seul par le Store, depuis quelle
+/// version et quel jour. Une réussite change la version ; après un échec, on
+/// retente le lendemain.
 fn attempt(release: &Release) -> String {
-    format!("{}>{}", update::CURRENT, release.version)
+    attempt_on(release, chrono::Local::now().date_naive())
 }
+
+fn attempt_on(release: &Release, day: chrono::NaiveDate) -> String {
+    format!("{}>{} {day}", update::CURRENT, release.version)
+}
+
+/// Ce que le Store propose, comme une version de GitHub.
+fn from_store(version: String) -> Release {
+    Release {
+        version,
+        page: update::STORE_PAGE.into(),
+        installer: None,
+        size: 0,
+        sha256: None,
+    }
+}
+
+/// Le Store ne donne qu'une part du téléchargement : on la compte en millièmes.
+const PARTS: u64 = 1000;
 
 impl Default for UpdateUi {
     fn default() -> Self {
@@ -164,9 +215,26 @@ impl Default for UpdateUi {
     }
 }
 
+impl Drop for UpdateUi {
+    /// Zogmate se ferme alors qu'une version du Store est prête.
+    fn drop(&mut self) {
+        if matches!(self.state, State::Ready(_, Package::Store))
+            && !std::thread::panicking()
+            && let Ok(mut left) = AT_EXIT.lock()
+        {
+            *left = self.offer.take();
+        }
+    }
+}
+
 impl UpdateUi {
     pub fn store(&self) -> bool {
         self.kind == Kind::Store
+    }
+
+    /// Rien à installer en quittant.
+    pub fn nothing_at_exit(&mut self) {
+        self.offer = None;
     }
 
     pub fn installed(&self) -> bool {
@@ -198,7 +266,16 @@ impl UpdateUi {
             .name("zog-maj".into())
             .spawn(move || {
                 if store {
-                    let found = store::look(auto).map_err(|e| {
+                    let part = Arc::new(AtomicU64::new(0));
+                    let (loading, wake) = (tx.clone(), ctx.clone());
+                    let progress = move |done: f64| {
+                        let done = (done * PARTS as f64) as u64;
+                        if part.swap(done, Ordering::Relaxed) == 0 {
+                            let _ = loading.send(Msg::StoreLoading(part.clone()));
+                        }
+                        wake.request_repaint();
+                    };
+                    let found = store::look(auto, progress).map_err(|e| {
                         tracing::warn!("Microsoft Store : {e:#}");
                         "vérification des mises à jour impossible".to_string()
                     });
@@ -426,8 +503,22 @@ impl App {
                         Err(e) => u.state = State::Failed(release, e),
                     }
                 }
+                Msg::StoreLoading(part) => {
+                    // Après un échec, le bandeau garde son bouton.
+                    if matches!(u.state, State::Idle | State::Available(_)) {
+                        let mut release = from_store(String::new());
+                        release.size = PARTS;
+                        u.began = Instant::now();
+                        u.quiet = false;
+                        u.state = State::Downloading(release, part);
+                        u.asked = false;
+                    }
+                }
                 Msg::Store(result) => {
                     u.checking = false;
+                    if matches!(u.state, State::Downloading(..)) {
+                        u.state = State::Idle;
+                    }
                     let (offer, downloaded) = match result {
                         Ok(Found::Downloaded(offer)) => (Some(offer), true),
                         Ok(Found::Waiting(offer)) => (Some(offer), false),
@@ -444,13 +535,7 @@ impl App {
                         }
                     };
                     if let Some(offer) = offer {
-                        let release = Release {
-                            version: offer.version.clone(),
-                            page: update::STORE_PAGE.into(),
-                            installer: None,
-                            size: 0,
-                            sha256: None,
-                        };
+                        let release = from_store(offer.version.clone());
                         u.note = Some((tf!("{} est disponible.", named(&release)), false));
                         u.offer = Some(Arc::new(offer));
                         // Le bandeau ou l'avertissement répond à la place de la
@@ -560,6 +645,12 @@ impl App {
         let hidden = match &u.state {
             State::Idle => true,
             State::Available(_) => u.later,
+            State::Downloading(..) if u.kind == Kind::Store => {
+                // Déjà téléchargée, elle est prête aussitôt.
+                let brief = BRIEF.saturating_sub(u.began.elapsed());
+                ctx.request_repaint_after(brief);
+                !brief.is_zero() || u.later && !u.go
+            }
             State::Downloading(..) => u.quiet && !u.go,
             // L'avertissement est à l'écran, ou remis à plus tard.
             State::Ready(..) => u.restart_at.is_some() || u.snoozed.is_some() || u.too_soon(),
@@ -640,9 +731,16 @@ impl App {
                             }
                         });
                     }
-                    State::Ready(release, _) => {
+                    State::Ready(release, package) => {
                         ui.label(bold(tf!("{} est prêt.", named(release)), 14.0));
-                        let text = tr("Il s'installera dès que tu auras terminé.");
+                        let text = match package {
+                            Package::Installer(_) => {
+                                tr("Il s'installera dès que tu auras terminé.")
+                            }
+                            Package::Store => tr(
+                                "Il s'installera dès que tu auras terminé, ou quand tu quitteras Zogmate.",
+                            ),
+                        };
                         ui.label(RichText::new(text).color(p.text));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let text = RichText::new(tr("Redémarrer maintenant"));
@@ -652,10 +750,11 @@ impl App {
                     }
                     State::Downloading(release, received) => {
                         let done = received.load(Ordering::Relaxed);
-                        ui.label(bold(
-                            tf!("Téléchargement de Zogmate {}…", release.version),
-                            14.0,
-                        ));
+                        let title = match release.version.as_str() {
+                            "" => tr("Téléchargement de la nouvelle version…").to_string(),
+                            version => tf!("Téléchargement de Zogmate {}…", version),
+                        };
+                        ui.label(bold(title, 14.0));
                         if release.size > 0 {
                             ui.add(
                                 egui::ProgressBar::new(done as f32 / release.size as f32)
@@ -664,6 +763,10 @@ impl App {
                             );
                         } else {
                             ui.spinner();
+                        }
+                        if u.kind == Kind::Store {
+                            let text = tr("Elle s'installera ensuite toute seule.");
+                            ui.label(RichText::new(text).color(p.text));
                         }
                     }
                     State::Installing => {
@@ -1029,6 +1132,38 @@ mod tests {
         // Un clic : toute la vitesse, malgré le réglage.
         assert_eq!(pace(true, false, || true), 0);
         assert!(!super::super::settings::Settings::default().limit_updates);
+    }
+
+    #[test]
+    fn a_failed_store_update_is_tried_again_the_next_day() {
+        let release = from_store(String::new());
+        let day = chrono::NaiveDate::from_ymd_opt(2027, 1, 2).unwrap();
+        let tried = attempt_on(&release, day);
+        assert_eq!(tried, attempt_on(&release, day));
+        assert_ne!(tried, attempt_on(&release, day.succ_opt().unwrap()));
+    }
+
+    /// Seule une version du Store prête attend qu'on quitte Zogmate.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_ready_store_update_is_left_for_the_exit() {
+        let left = |state| {
+            let mut u = UpdateUi::default();
+            u.offer = Some(Arc::new(Offer {
+                version: String::new(),
+            }));
+            u.state = state;
+            drop(u);
+            AT_EXIT.lock().unwrap().take().is_some()
+        };
+        let release = || from_store(String::new());
+        assert!(!left(State::Available(release())));
+        assert!(!left(State::Installing));
+        assert!(!left(State::Ready(
+            release(),
+            Package::Installer("x".into())
+        )));
+        assert!(left(State::Ready(release(), Package::Store)));
     }
 
     #[test]

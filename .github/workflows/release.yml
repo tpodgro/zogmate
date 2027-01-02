@@ -18,7 +18,7 @@ on:
 env:
   TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
   # Clé GIPHY incluse dans l'application et le serveur publiés (recherche de
-  # GIF). Sans ce secret, chacun saisit sa propre clé dans les réglages.
+  # GIF). Sans ce secret, la recherche n'est pas proposée.
   ZOGMATE_GIPHY_KEY: ${{ secrets.GIPHY_API_KEY }}
 
 # Par défaut, lecture seule : seul le job « publish » (qui crée la release)
@@ -112,6 +112,9 @@ jobs:
           mkdir -p "zogmate-web-$V"
           cp target/x86_64-unknown-linux-musl/release/zogmate-web deploy/install-web.sh LICENSE "zogmate-web-$V/"
           cp -r docs "zogmate-web-$V/site"
+          # La passerelle envoie ces copies compressées aux navigateurs qui les acceptent.
+          find "zogmate-web-$V/site" -type f \( -name '*.js' -o -name '*.css' -o -name '*.svg' \
+            -o -name '*.json' -o -name '*.glsl' \) -exec gzip -9 -k -n {} +
           tar czf dist/zogmate-web-linux-x86_64.tar.gz "zogmate-web-$V"
       - name: Archive du registre des Sparks
         run: |

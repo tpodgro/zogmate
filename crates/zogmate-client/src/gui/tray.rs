@@ -128,6 +128,9 @@ impl Tray {
 
 impl Drop for Tray {
     fn drop(&mut self) {
+        // Le programme peut durer encore un peu, le temps d'une mise à jour :
+        // plus personne ici pour répondre à un autre Zogmate.
+        self.shared.away.store(false, Ordering::Relaxed);
         imp::remove();
     }
 }
@@ -154,6 +157,8 @@ impl App {
                 }
                 Ask::Quit => self.quit(ctx),
                 Ask::Leave => {
+                    // Windows installe déjà, et rouvrira Zogmate.
+                    self.updates.nothing_at_exit();
                     self.remember_place();
                     self.close_now(ctx);
                 }

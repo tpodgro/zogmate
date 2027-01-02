@@ -5,6 +5,9 @@
 //! réservé aussitôt, et s'ouvre après une semaine en ligne avec assez de monde. Un
 //! serveur devenu trop calme est prévenu, puis le perd.
 //!
+//! L'administrateur de Zogmate n'attend pas : un serveur qu'il a désigné a son alias
+//! aussitôt, et peut en changer. Il le perd comme les autres s'il devient trop calme.
+//!
 //! Limite connue : c'est le serveur qui dit s'il est actif, et un serveur modifié
 //! peut mentir. Il doit quand même rester allumé, et un foyer n'a que quelques
 //! alias.
@@ -108,6 +111,12 @@ struct Holder {
 }
 
 impl Holder {
+    /// Ouvre l'alias sans attendre, comme si du monde venait de passer.
+    fn open(&mut self, now: u64) {
+        self.granted = Some(now);
+        self.active = now;
+    }
+
     fn idle_days(&self, now: u64) -> u64 {
         now.saturating_sub(self.active) / DAY
     }
@@ -144,6 +153,9 @@ struct Book {
     names: BTreeMap<String, Holder>,
     /// Retirés par l'administrateur : plus personne ne peut les prendre.
     blocked: BTreeSet<String>,
+    /// Serveurs désignés par l'administrateur : leur alias s'ouvre sans attendre.
+    #[serde(default)]
+    trusted: BTreeSet<String>,
 }
 
 /// Un alias, pour l'administrateur.
@@ -189,7 +201,15 @@ impl Aliases {
 
     fn sweep(&mut self, now: u64) -> bool {
         let before = self.book.names.len();
-        self.book.names.retain(|_, h| !h.gone(now));
+        let Book { names, trusted, .. } = &mut self.book;
+        names.retain(|_, h| {
+            let gone = h.gone(now);
+            // Perdu faute de monde : il ne revient pas tout seul.
+            if gone && h.granted.is_some() {
+                trusted.remove(&h.server);
+            }
+            !gone
+        });
         self.book.names.len() != before
     }
 
@@ -227,6 +247,7 @@ impl Aliases {
                 };
                 changed |= kept != held;
                 let mut standing = Standing::Free;
+                let trusted = self.book.trusted.contains(server);
                 if let Some(h) = kept.and_then(|n| self.book.names.get_mut(&n)) {
                     h.from = Some(home(from));
                     h.seen = now;
@@ -238,6 +259,9 @@ impl Aliases {
                     let before = h.standing(now);
                     if let Some(quiet) = quiet {
                         h.active = h.active.max(now.saturating_sub(quiet));
+                    }
+                    if h.granted.is_none() && trusted {
+                        h.open(now);
                     }
                     let ready = h.hours.len() as u64 >= HOURS && h.idle_days(now) < WARN_DAYS;
                     if h.granted.is_none() && ready {
@@ -283,7 +307,8 @@ impl Aliases {
             None => {
                 let near = self.book.names.values();
                 let near = near.filter(|h| h.from == Some(from)).count();
-                if near >= PER_ADDRESS || self.book.names.len() >= MAX {
+                let many = near >= PER_ADDRESS && !self.book.trusted.contains(server);
+                if many || self.book.names.len() >= MAX {
                     return Err(Standing::TooMany);
                 }
                 Holder {
@@ -321,13 +346,42 @@ impl Aliases {
         .collect()
     }
 
+    /// L'administrateur désigne ce serveur, par l'empreinte de son certificat : son
+    /// alias s'ouvre tout de suite, ou dès qu'il en demandera un. Faux : mal écrite.
+    pub fn trust(&mut self, server: &str, now: u64) -> bool {
+        let server = server.replace(':', "").to_ascii_lowercase();
+        if crate::unhex(&server).is_none_or(|b| b.len() != 32) {
+            return false;
+        }
+        self.sweep(now);
+        let mut all = self.book.names.values_mut();
+        if let Some(h) = all.find(|h| h.server == server && h.granted.is_none()) {
+            h.open(now);
+        }
+        self.book.trusted.insert(server);
+        self.save();
+        true
+    }
+
+    /// Ouvre tout de suite un alias réservé. Faux : personne ne l'a demandé.
+    pub fn open_now(&mut self, name: &str, now: u64) -> bool {
+        self.sweep(now);
+        let holder = clean(name).and_then(|n| self.book.names.get(&n));
+        let Some(server) = holder.map(|h| h.server.clone()) else {
+            return false;
+        };
+        self.trust(&server, now)
+    }
+
     /// Retire un alias et le bloque, ou lève ce blocage. Faux : mal écrit.
     pub fn block(&mut self, name: &str, on: bool) -> bool {
         let Some(name) = clean(name) else {
             return false;
         };
         if on {
-            self.book.names.remove(&name);
+            if let Some(h) = self.book.names.remove(&name) {
+                self.book.trusted.remove(&h.server);
+            }
             self.book.blocked.insert(name);
         } else {
             self.book.blocked.remove(&name);
@@ -470,6 +524,34 @@ mod tests {
         let from = "192.0.2.1".parse().unwrap();
         assert_eq!(b.0.note("a", None, None, from, end), Standing::Free);
         assert_eq!(b.0.find("nouveau", end), None);
+    }
+
+    #[test]
+    fn the_administrator_does_not_wait() {
+        let mut b = Bench::new("administrateur");
+        let (mine, other) = ("ab".repeat(32), "cd".repeat(32));
+        // Désigné avant la demande, avec l'empreinte telle que l'application l'affiche.
+        let shown = ["AB"; 32].join(":");
+        assert!(b.0.trust(&shown, START));
+        assert_eq!(b.note(&mine, "zogma", None, START), Standing::Active);
+        assert_eq!(b.0.find("zogma", START), Some(mine.as_str()));
+        assert_eq!(b.note(&mine, "autre", None, START), Standing::Active);
+        // Ou après, depuis le panel : par l'alias, s'il est réservé.
+        assert!(!b.0.open_now("potes", START));
+        b.note(&other, "potes", None, START);
+        assert_eq!(b.0.find("potes", START), None);
+        assert!(b.0.open_now("Potes", START));
+        assert_eq!(b.0.find("potes", START), Some(other.as_str()));
+        let again = Aliases::open(b.1.join("alias.json"));
+        assert_eq!(again.find("potes", START), Some(other.as_str()));
+        // Retiré, ou perdu faute de monde : il attend de nouveau comme les autres.
+        b.0.block("potes", true);
+        let next = b.note(&other, "copains", LIVELY, START);
+        assert!(matches!(next, Standing::Waiting { .. }), "{next:?}");
+        let later = START + 31 * DAY;
+        let next = b.note(&mine, "autre", LIVELY, later);
+        assert!(matches!(next, Standing::Waiting { .. }), "{next:?}");
+        assert!(!b.0.trust("zogma", START));
     }
 
     #[test]

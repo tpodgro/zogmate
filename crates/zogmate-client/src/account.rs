@@ -96,7 +96,7 @@ impl Bundle {
     }
 }
 
-fn hex(data: &[u8]) -> String {
+pub(crate) fn hex(data: &[u8]) -> String {
     data.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -112,18 +112,27 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 
 /// Nouveau code d'appairage, à lire ou à recopier : `ABCDE-FGHJK-MNPQR-STVWX`.
 pub fn new_code() -> String {
-    let mut bytes = [0u8; CODE_LEN];
+    format_code(&random_letters(CODE_LEN))
+}
+
+/// Lettres et chiffres au hasard, sans ceux qui se confondent.
+pub(crate) fn random_letters(len: usize) -> String {
+    let mut bytes = vec![0u8; len];
     getrandom::fill(&mut bytes).expect("générateur aléatoire du système indisponible");
-    let raw: String = bytes
+    bytes
         .iter()
         .map(|b| ALPHABET[(b & 31) as usize] as char)
-        .collect();
-    format_code(&raw)
+        .collect()
 }
 
 fn format_code(raw: &str) -> String {
+    grouped(raw, 5)
+}
+
+/// Un code se lit mieux par petits groupes.
+pub(crate) fn grouped(raw: &str, by: usize) -> String {
     raw.as_bytes()
-        .chunks(5)
+        .chunks(by)
         .map(|c| String::from_utf8_lossy(c).to_string())
         .collect::<Vec<_>>()
         .join("-")
@@ -133,6 +142,11 @@ fn format_code(raw: &str) -> String {
 /// lettres ambiguës corrigées, tirets ignorés). Le lien du QR code convient
 /// aussi. `None` s'il est incomplet.
 pub fn normalize_code(input: &str) -> Option<String> {
+    letters(input, CODE_LEN).map(|raw| format_code(&raw))
+}
+
+/// Les `len` caractères d'un code tapé à la main, sans rien d'autre.
+pub(crate) fn letters(input: &str, len: usize) -> Option<String> {
     let code = input.rsplit(['#', '/']).next()?;
     let raw: String = code
         .chars()
@@ -144,7 +158,7 @@ pub fn normalize_code(input: &str) -> Option<String> {
             c => c,
         })
         .collect();
-    (raw.len() == CODE_LEN && raw.bytes().all(|b| ALPHABET.contains(&b))).then(|| format_code(&raw))
+    (raw.len() == len && raw.bytes().all(|b| ALPHABET.contains(&b))).then_some(raw)
 }
 
 /// Lien porté par le QR code d'un code d'appairage.

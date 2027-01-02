@@ -235,6 +235,9 @@ fn parse_target(text: &str) -> Result<Target, String> {
     if text.is_empty() || text.len() > 200 {
         return Err("indique le nom ou l'adresse du serveur".into());
     }
+    // Un lien de site à la place de l'adresse.
+    let inside = zogmate_proto::address_in_link(text);
+    let text = inside.as_deref().unwrap_or(text);
     if let Some(code) = names::parse_code(text) {
         return Ok(Target::Named(code));
     }
@@ -242,10 +245,7 @@ fn parse_target(text: &str) -> Result<Target, String> {
         return Err("nom de serveur incomplet (il manque une partie du code)".into());
     }
     // Liens d'invitation collés tels quels.
-    let text = text
-        .trim_start_matches("zogmate://")
-        .trim_start_matches("https://")
-        .trim_end_matches('/');
+    let text = text.trim_start_matches("zogmate://").trim_end_matches('/');
     if let Ok(addr) = text.parse::<SocketAddr>() {
         return Ok(Target::Host(addr.ip().to_string(), Some(addr.port())));
     }
@@ -274,7 +274,7 @@ fn parse_target(text: &str) -> Result<Target, String> {
 
 /// Une passerelle publique ne doit pas servir à atteindre la machine qui
 /// l'héberge ni son réseau privé.
-fn is_public(ip: IpAddr) -> bool {
+pub(crate) fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let o = v4.octets();
@@ -577,6 +577,29 @@ fn site_file(root: &Path, request_path: &str) -> Option<PathBuf> {
     Some(path)
 }
 
+/// Adresse d'une page demandée sans sa barre finale (`/en`). Une seule barre au
+/// début : deux mèneraient à un autre site.
+fn with_slash(path: &str, query: &str) -> String {
+    let mark = if query.is_empty() { "" } else { "?" };
+    format!("/{}/{mark}{query}", path.trim_matches('/'))
+}
+
+/// Le navigateur accepte-t-il une réponse compressée en gzip ?
+fn takes_gzip(accepted: &str) -> bool {
+    accepted.split(',').any(|one| {
+        let (name, options) = one.split_once(';').unwrap_or((one, ""));
+        let weight = options.trim().strip_prefix("q=").unwrap_or("1");
+        name.trim().eq_ignore_ascii_case("gzip") && weight.parse().is_ok_and(|q: f32| q > 0.0)
+    })
+}
+
+/// Le même fichier, compressé d'avance par `install-web.sh`.
+fn packed(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(".gz");
+    name.into()
+}
+
 /// Voir [`Gateway::visitor`]. `None` : l'adresse n'est pas connue.
 fn visitor_address(head: &Head, remote: IpAddr, proxies: &[IpAddr]) -> Option<IpAddr> {
     let remote = remote.to_canonical();
@@ -752,8 +775,30 @@ impl Gateway {
             .await;
         };
         let file = site_file(root, &head.path);
+        if let Some(folder) = &file
+            && !head.path.ends_with('/')
+            && folder.join("index.html").is_file()
+        {
+            let to = with_slash(&head.path, &head.query);
+            let extra = format!("Location: {to}\r\nCache-Control: max-age=3600\r\n");
+            let plain = "text/plain; charset=utf-8";
+            return respond(stream, "308 Permanent Redirect", plain, &extra, b"").await;
+        }
+        let gzip = takes_gzip(head.header("accept-encoding").unwrap_or_default());
+        let mut encoding = "";
         let data = match &file {
-            Some(path) => tokio::fs::read(path).await.ok(),
+            Some(path) => match tokio::fs::read(packed(path)).await {
+                Ok(data) if gzip => {
+                    encoding = "Content-Encoding: gzip\r\nVary: Accept-Encoding\r\n";
+                    Some(data)
+                }
+                small => {
+                    if small.is_ok() {
+                        encoding = "Vary: Accept-Encoding\r\n";
+                    }
+                    tokio::fs::read(path).await.ok()
+                }
+            },
             None => None,
         };
         match (file, data) {
@@ -764,7 +809,7 @@ impl Gateway {
                 } else {
                     "Cache-Control: max-age=3600\r\n"
                 };
-                let extra = format!("{cache}{}", self.always_https());
+                let extra = format!("{cache}{encoding}{}", self.always_https());
                 respond(stream, "200 OK", mime, &extra, &data).await
             }
             _ => {
@@ -853,10 +898,17 @@ impl Gateway {
             }
             Target::Host(host, port) => {
                 let port = port.unwrap_or(DEFAULT_PORT);
-                tokio::net::lookup_host((host.as_str(), port))
-                    .await
-                    .map_err(|_| "adresse de serveur introuvable".to_string())?
-                    .collect()
+                let look = async |host: &str| {
+                    let found = tokio::net::lookup_host((host, port)).await?;
+                    std::io::Result::Ok(found.collect::<Vec<_>>())
+                };
+                let mut found = look(host).await;
+                if found.is_err()
+                    && let Some(host) = alias::at_port(host, port).await
+                {
+                    found = look(&host).await;
+                }
+                found.map_err(|_| "adresse de serveur introuvable".to_string())?
             }
         };
         let allowed: Vec<SocketAddr> = found
@@ -1234,6 +1286,10 @@ mod tests {
             Ok(Target::Host("vocal.exemple.org".into(), Some(9987)))
         );
         assert_eq!(
+            parse_target("http://exemple.org/"),
+            Ok(Target::Host("exemple.org".into(), None))
+        );
+        assert_eq!(
             parse_target("zogmate://exemple.org"),
             Ok(Target::Host("exemple.org".into(), None))
         );
@@ -1426,5 +1482,23 @@ mod tests {
         assert_eq!(site_file(root, "/.well-known/.env"), None);
         assert_eq!(site_file(root, "/img/.well-known/a"), None);
         assert_eq!(site_file(root, "/a\\..\\b"), None);
+    }
+
+    #[test]
+    fn a_page_without_its_slash_stays_on_the_site() {
+        assert_eq!(with_slash("/en", ""), "/en/");
+        assert_eq!(with_slash("/en/alias", "code=ABC"), "/en/alias/?code=ABC");
+        assert_eq!(with_slash("//exemple.org", ""), "/exemple.org/");
+    }
+
+    #[test]
+    fn gzip_only_when_accepted() {
+        for yes in ["gzip", "br, GZIP;q=0.5", "deflate , gzip"] {
+            assert!(takes_gzip(yes), "{yes}");
+        }
+        for no in ["", "br", "gzip;q=0", "x-gzip-other"] {
+            assert!(!takes_gzip(no), "{no}");
+        }
+        assert_eq!(packed(Path::new("/s/a.js")), Path::new("/s/a.js.gz"));
     }
 }

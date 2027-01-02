@@ -325,8 +325,6 @@ pub struct Settings {
     pub folders: Vec<Folder>,
     /// Derniers émojis utilisés, le plus récent en premier.
     pub recent_emojis: Vec<String>,
-    /// Clé GIPHY personnelle (vide : celle fournie avec l'application).
-    pub giphy_key: String,
     /// Lire à voix haute le message d'un poke quand l'expéditeur le demande.
     pub poke_speech: bool,
     /// Dernière voix choisie pour mes pokes (0 = aucune).
@@ -426,7 +424,9 @@ pub struct Settings {
     /// Ce que j'ai réussi et que le registre n'a peut-être pas encore payé, avec son
     /// jour : fermer Zogmate, pour une mise à jour par exemple, ne le perd pas.
     pub sparks_deeds: Vec<(super::sparks::Deed, u64)>,
-    /// Mon compte a été sauvegardé dans un fichier.
+    /// Mon code de secours, pour tenir la copie à jour. Vide : je n'en ai pas.
+    pub rescue: String,
+    /// Mon compte est dans un fichier, ou j'ai noté mon code de secours.
     pub backed_up: bool,
     /// Dernier rappel de sauvegarder mon compte (secondes Unix).
     pub backup_told: u64,
@@ -574,7 +574,6 @@ impl Default for Settings {
             account_updated: 0,
             folders: Vec::new(),
             recent_emojis: Vec::new(),
-            giphy_key: String::new(),
             poke_speech: true,
             poke_voice: 1,
             poke_style: 0,
@@ -613,6 +612,7 @@ impl Default for Settings {
             sparks_feedback_seen: 0,
             sparks_hidden: Vec::new(),
             sparks_deeds: Vec::new(),
+            rescue: String::new(),
             backed_up: false,
             backup_told: 0,
             stage_place: Default::default(),
@@ -1464,12 +1464,21 @@ mod tests {
         s.recheck_mic();
         let new: toml::Table = toml::to_string_pretty(&s).unwrap().parse().unwrap();
         for (key, value) in old.parse::<toml::Table>().unwrap() {
-            // Témoin d'une remise à zéro, et écoute de tous les streams : ces
-            // deux-là ne sont plus enregistrés.
-            if !["volumes_reset", "stage_all_sounds"].contains(&key.as_str()) {
+            // Témoin d'une remise à zéro, écoute de tous les streams et clé GIPHY
+            // personnelle : ces trois-là ne sont plus enregistrés.
+            if !["volumes_reset", "stage_all_sounds", "giphy_key"].contains(&key.as_str()) {
                 assert_eq!(new.get(&key), Some(&value), "{key}");
             }
         }
+    }
+
+    #[test]
+    fn an_old_giphy_key_is_forgotten() {
+        // Une clé saisie avant le retrait du réglage ne gêne pas la lecture du
+        // reste, et disparaît au prochain enregistrement.
+        let s = Settings::parse("volume = 0.4\ngiphy_key = \"abcdefghij0123456789\"").unwrap();
+        assert_eq!(s.volume, 0.4);
+        assert!(!toml::to_string_pretty(&s).unwrap().contains("giphy"));
     }
 
     #[test]

@@ -9,6 +9,7 @@ use zogmate_registre::ledger::{Gain, Ledger, Refusal, Reward, State};
 use zogmate_registre::medals::{Game, WINS};
 use zogmate_registre::moves::What;
 use zogmate_registre::pots::Fate;
+use zogmate_registre::rescue;
 use zogmate_registre::rules::{
     self, Catalogue, DAY, FEEDBACK_DAILY, FEEDBACK_MAX, First, PICTURE_MAX, PICTURES_KEPT, Prize,
     Quest, SEND_AT_ONCE_BEFORE, SendLimits, Status, Tier, Topic, Weekly,
@@ -1205,6 +1206,33 @@ fn service(dir: &Dir) -> (Service, Vec<u8>) {
 
 fn send(s: &Service, r: &Request, now: u64) -> (u16, serde_json::Value) {
     s.ask(&serde_json::to_vec(r).unwrap(), HOME, now)
+}
+
+#[test]
+fn only_an_admin_account_opens_an_alias_at_once() {
+    let dir = Dir::new();
+    let code = dir.ledger().make_code(Tier::Admin, 1, None, "", MONDAY);
+    let code = code.unwrap();
+    let (s, _) = service(&dir);
+    let (boss, eve) = (Person::new(), Person::new());
+    let server = "ab".repeat(32);
+    let trust = || Action::TrustServer(server.clone());
+    for p in [&boss, &eve] {
+        assert_eq!(send(&s, &p.sign(MONDAY, Action::Open), MONDAY).0, 200);
+    }
+    let (status, answer) = send(&s, &boss.sign(MONDAY, trust()), MONDAY);
+    assert_eq!((status, &answer["error"]), (403, &"not_admin".into()));
+    assert_eq!(
+        send(&s, &boss.sign(MONDAY, Action::Redeem(code)), MONDAY).0,
+        200
+    );
+    assert_eq!(send(&s, &eve.sign(MONDAY, trust()), MONDAY).0, 403);
+    // La réponse est celle que l'application attend après chaque demande.
+    let (status, answer) = send(&s, &boss.sign(MONDAY, trust()), MONDAY);
+    assert_eq!(status, 200, "{answer}");
+    serde_json::from_value::<Answer>(answer).unwrap();
+    let bad = boss.sign(MONDAY, Action::TrustServer("ici".into()));
+    assert_eq!(send(&s, &bad, MONDAY).0, 400);
 }
 
 #[test]
@@ -3067,4 +3095,148 @@ fn the_longest_proof_still_fits() {
         "{}",
         body.len()
     );
+}
+
+fn keep(place: u8, sealed: &[u8], fresh: bool) -> Action {
+    Action::KeepRescue {
+        place: room(place),
+        sealed: rescue::pack(sealed),
+        fresh,
+    }
+}
+
+fn seek(s: &Service, place: u8, from: IpAddr) -> (u16, serde_json::Value) {
+    let place = room(place);
+    let asked = serde_json::to_vec(&rescue::Seek { place }).unwrap();
+    let (status, mut reply) = s.seek(&asked, from, MONDAY);
+    (status, reply["sealed"].take())
+}
+
+#[test]
+fn a_rescue_copy_comes_back_without_any_account() {
+    let dir = Dir::new();
+    let (s, _) = service(&dir);
+    let (tim, eve) = (Person::new(), Person::new());
+    assert_eq!(seek(&s, 1, HOME).0, 404);
+    // Sans compte Sparks : qui les refuse y a droit aussi.
+    assert_eq!(
+        send(&s, &tim.sign(MONDAY, keep(1, b"un", true)), MONDAY).0,
+        200
+    );
+    assert_eq!(seek(&s, 1, HOME), (200, rescue::pack(b"un").into()));
+    // Remise à jour, puis relue par un registre relancé.
+    assert_eq!(
+        send(&s, &tim.sign(MONDAY, keep(1, b"deux", false)), MONDAY).0,
+        200
+    );
+    drop(s);
+    let (s, _) = service(&dir);
+    assert_eq!(seek(&s, 1, HOME), (200, rescue::pack(b"deux").into()));
+    // La place d'un autre ne se prend pas.
+    assert_eq!(
+        send(&s, &eve.sign(MONDAY, keep(1, b"eve", true)), MONDAY).0,
+        400
+    );
+    assert_eq!(seek(&s, 1, HOME), (200, rescue::pack(b"deux").into()));
+}
+
+#[test]
+fn a_new_rescue_code_replaces_the_old_one_everywhere() {
+    let dir = Dir::new();
+    let (s, _) = service(&dir);
+    let tim = Person::new();
+    let put = |s: &Service, action| {
+        let (status, reply) = send(s, &tim.sign(MONDAY, action), MONDAY);
+        (status, reply["error"].as_str().map(str::to_string))
+    };
+    let replaced = (409, Some("rescue_replaced".to_string()));
+    assert_eq!(put(&s, keep(1, b"un", true)).0, 200);
+    assert_eq!(put(&s, keep(2, b"deux", true)).0, 200);
+    assert_eq!(seek(&s, 1, HOME).0, 404);
+    // Un appareil resté à l'ancien code ne le remet pas.
+    assert_eq!(put(&s, keep(1, b"un", false)), replaced);
+    assert_eq!(seek(&s, 2, HOME).0, 200);
+    // Supprimée, elle ne revient pas non plus, même après un redémarrage.
+    assert_eq!(put(&s, Action::DropRescue).0, 200);
+    assert_eq!(seek(&s, 2, HOME).0, 404);
+    drop(s);
+    let (s, _) = service(&dir);
+    assert_eq!(put(&s, keep(2, b"deux", false)), replaced);
+    assert_eq!(std::fs::read_dir(dir.0.join("secours")).unwrap().count(), 1);
+    assert_eq!(put(&s, keep(3, b"trois", true)).0, 200);
+    assert_eq!(seek(&s, 3, HOME).0, 200);
+}
+
+#[test]
+fn rescue_codes_cannot_be_guessed_nor_fill_the_disk() {
+    let dir = Dir::new();
+    let (s, _) = service(&dir);
+    let tim = Person::new();
+    let heavy = vec![7; rescue::WEIGHT + 1];
+    assert_eq!(
+        send(&s, &tim.sign(MONDAY, keep(1, &heavy, true)), MONDAY).0,
+        400
+    );
+    let bad = Action::KeepRescue {
+        place: "../journal.jsonl".into(),
+        sealed: rescue::pack(b"x"),
+        fresh: true,
+    };
+    assert_eq!(send(&s, &tim.sign(MONDAY, bad), MONDAY).0, 400);
+    for _ in 0..rescue::NEW_PER_DAY {
+        let one = Person::new();
+        let place = zogmate_proto::identity_of(&one.cert);
+        let (sealed, fresh) = (rescue::pack(b"x"), true);
+        let action = Action::KeepRescue {
+            place,
+            sealed,
+            fresh,
+        };
+        assert_eq!(send(&s, &one.sign(MONDAY, action), MONDAY).0, 200);
+    }
+    assert_eq!(
+        send(&s, &tim.sign(MONDAY, keep(1, b"x", true)), MONDAY).0,
+        429
+    );
+    for _ in 0..rescue::MISSES_PER_DAY {
+        assert_eq!(seek(&s, 9, HOME).0, 404);
+    }
+    assert_eq!(seek(&s, 9, HOME).0, 429);
+    let other = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 1));
+    assert_eq!(seek(&s, 9, other).0, 404);
+}
+
+#[test]
+fn a_full_size_rescue_copy_goes_through() {
+    use std::io::{Read, Write};
+    let dir = Dir::new();
+    let (s, _) = service(&dir);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let listener = runtime.block_on(tokio::net::TcpListener::bind("127.0.0.1:0"));
+    let listener = listener.unwrap();
+    let at = listener.local_addr().unwrap();
+    runtime.spawn(zogmate_registre::http::serve(
+        listener,
+        std::sync::Arc::new(s),
+    ));
+    let copy = keep(1, &vec![7; rescue::WEIGHT], true);
+    let signed = Person::new().sign(zogmate_registre::now(), copy);
+    let post = |path: &str, body: &[u8]| {
+        let mut stream = std::net::TcpStream::connect(at).unwrap();
+        let length = body.len();
+        write!(
+            stream,
+            "POST {path} HTTP/1.1\r\nContent-Length: {length}\r\n\r\n"
+        )
+        .unwrap();
+        let _ = stream.write_all(body);
+        let mut answer = String::new();
+        let _ = stream.read_to_string(&mut answer);
+        answer
+    };
+    let sent = post("/sparks/secours", &serde_json::to_vec(&signed).unwrap());
+    assert!(sent.starts_with("HTTP/1.1 200"), "{sent}");
+    let asked = format!(r#"{{"place":"{}"}}"#, room(1));
+    let found = post("/sparks/secours/ouvrir", asked.as_bytes());
+    assert!(found.contains(&rescue::pack(&vec![7; rescue::WEIGHT])));
 }

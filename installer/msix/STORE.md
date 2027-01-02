@@ -64,7 +64,12 @@ La clé expire au bout de deux ans au plus : il faut alors en créer une autre.
 - Pas de règle de pare-feu ajoutée à l'installation : Windows pose la question
   la première fois que vous hébergez.
 - Les mises à jour passent par le Store, mais se lancent depuis Zogmate : il les
-  télécharge, prévient, puis Windows le ferme, le remplace et le rouvre. Le Store
+  télécharge en montrant l'avancement, prévient, puis Windows le ferme, le remplace
+  et le rouvre. Si le moment n'est pas venu (partage, appel, serveur hébergé), elle
+  s'installe quand on quitte Zogmate, sans le rouvrir. Après un échec, il retente le
+  lendemain. Le téléchargement automatique dépend de Windows : il faut « Mises à jour
+  des applications » activé dans le Store et une connexion non limitée, sinon un
+  bouton « Mettre à jour » ouvre la demande d'accord de Windows. Le Store
   ne les propose qu'une fois la soumission validée, parfois quelques heures après.
   Pour l'essayer, il faut deux versions publiées de suite : la mise à jour est
   faite par la version déjà installée, pas par la nouvelle.
@@ -164,14 +169,13 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> HOSTED BY ZOGMATE: during the alpha, ask for a free server from the "Your server" page, while places last.
-> BADGES: 54 badges to earn, six at most on your profile card, and the whole collection in Settings.
-> WARDROBE: materials, beards, wings and hats no longer tear when your flame turns.
-> SAME ACCOUNT ON TWO PCS: your kept private messages stay, and both PCs get new ones.
-> SOUND: a headset that briefly disappears from Windows can no longer block sound until you restart.
-> AFTER AN UPDATE: you are back in your channel with no error and no noise.
-> STURDIER SERVERS: your server holds up better against floods of connections.
-> JOIN BY NAME: a server can have a short alias or its own domain name.
+> RECOVERY CODE: if you lose your PC and your phone, it gives you back your account, friends and preferences. Create it in Settings, "My devices". Whoever has this code has your account: never give it to anyone.
+> LOOK AT ANOTHER SERVER: one click shows its channels and who is there, without leaving your conversation. That server needs this version too.
+> MY PROFILE: the preview of your flame stays in view while you choose your items.
+> LOGO: the desktop shortcut finally has the logo, and it no longer disappears from the taskbar after an update.
+> UPDATES: the download is visible, and a version that is ready installs when you quit Zogmate.
+> PASTED LINKS: an http or Steam link works in place of a server address.
+> IN A BROWSER: the link to a server hosted by Zogmate opens with no certificate warning.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -240,14 +244,13 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> HÉBERGÉ PAR ZOGMATE : pendant l'alpha, demande un serveur gratuit depuis la page « Ton serveur », tant qu'il reste des places.
-> BADGES : 54 badges à gagner, six au plus sur la carte de ton profil, et toute la collection dans les Réglages.
-> GARDE-ROBE : matières, barbes, ailes et chapeaux ne se déchirent plus quand ta flamme tourne.
-> MÊME COMPTE SUR DEUX PC : tes messages privés gardés restent, et les deux PC reçoivent les nouveaux.
-> SON : un casque qui disparaît un instant pour Windows ne peut plus bloquer le son jusqu'au redémarrage.
-> APRÈS UNE MISE À JOUR : tu reviens dans ton canal sans erreur ni bruit.
-> SERVEURS PLUS SOLIDES : ton serveur résiste mieux aux connexions en masse.
-> REJOINDRE PAR NOM : un serveur peut avoir un alias court ou son nom de domaine.
+> CODE DE SECOURS : si tu perds ton PC et ton téléphone, il te rend ton compte, tes amis et tes préférences. Crée-le dans Réglages, « Mes appareils ». Qui a ce code a ton compte : ne le donne à personne.
+> REGARDER UN AUTRE SERVEUR : un clic montre ses canaux et qui s'y trouve, sans quitter ta conversation. Ce serveur doit aussi avoir cette version.
+> MON PROFIL : l'aperçu de ta flamme reste en vue pendant que tu choisis tes objets.
+> LOGO : le raccourci du bureau a enfin le logo, et il ne disparaît plus de la barre des tâches après une mise à jour.
+> MISES À JOUR : le téléchargement est visible, et une version prête s'installe quand tu quittes Zogmate.
+> LIENS COLLÉS : un lien http ou Steam marche à la place de l'adresse d'un serveur.
+> DANS UN NAVIGATEUR : le lien d'un serveur hébergé par Zogmate s'ouvre sans alerte de certificat.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**

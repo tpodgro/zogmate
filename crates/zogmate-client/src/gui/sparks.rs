@@ -23,6 +23,7 @@ use zogmate_registre::creators::Origin;
 use zogmate_registre::http::Answer;
 use zogmate_registre::ledger::{Daily, Gain, Present, Received, State};
 use zogmate_registre::medals::Game;
+use zogmate_registre::rescue;
 use zogmate_registre::rules::{self, First, Item, Quest, Tier};
 use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
 
@@ -89,6 +90,9 @@ pub(super) fn ask<T: serde::de::DeserializeOwned>(
         // Seule cette adresse accepte une demande aussi lourde.
         at = at.replace("/sparks/v1", "/sparks/feedback");
     }
+    if matches!(action, Action::KeepRescue { .. }) {
+        at = at.replace("/sparks/v1", "/sparks/secours");
+    }
     let mut again = true;
     loop {
         let now = zogmate_registre::now();
@@ -106,6 +110,27 @@ pub(super) fn ask<T: serde::de::DeserializeOwned>(
         }
         return Err(error.to_string());
     }
+}
+
+/// La copie de secours rangée à cette place. L'erreur est le code du refus. Rien
+/// n'est signé : qui a tout perdu n'a plus que son code.
+pub(super) fn seek_rescue(place: String) -> Result<Vec<u8>, String> {
+    let lost = || "network".to_string();
+    let at = url().replace("/sparks/v1", "/sparks/secours/ouvrir");
+    let body = serde_json::to_string(&rescue::Seek { place }).map_err(|_| lost())?;
+    let sent = (agent().post(&at))
+        .header("Content-Type", "application/json")
+        .send(body);
+    let text = sent.map_err(|_| lost())?.body_mut().read_to_string();
+    let reply: serde_json::Value =
+        serde_json::from_str(&text.map_err(|_| lost())?).map_err(|_| lost())?;
+    if let Some(error) = reply["error"].as_str() {
+        return Err(error.to_string());
+    }
+    let found = serde_json::from_value::<rescue::Found>(reply).ok();
+    found
+        .and_then(|f| rescue::unpack(&f.sealed))
+        .ok_or_else(lost)
 }
 
 pub(super) fn agent() -> ureq::Agent {
@@ -936,6 +961,12 @@ impl App {
     /// Une demande faite d'un clic attend sa réponse.
     pub(super) fn sparks_busy(&self) -> bool {
         self.sparks.busy
+    }
+
+    /// Mon compte a-t-il le palier Admin ?
+    pub(super) fn sparks_admin(&self) -> bool {
+        let state = self.sparks.state.as_ref();
+        state.is_some_and(|s| s.tier == Some(Tier::Admin))
     }
 
     /// Demande quelque chose au registre.
@@ -1931,7 +1962,7 @@ impl App {
                 let name = first_name(first).to_string();
                 let hint = match first {
                     First::Backup if !done => {
-                        tr("Dans un fichier, pour ne rien perdre si ton PC a un problème")
+                        tr("Avec un code de secours, pour ne rien perdre si ton PC a un problème")
                     }
                     _ => "",
                 };
