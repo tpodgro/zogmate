@@ -567,8 +567,11 @@ impl Service {
                 return response;
             }
             ("POST", ALIAS_PATH) => self.alias(&r.body, r.visitor(peer), crate::now()),
-            ("GET", path) if path.starts_with(ALIAS_PATH) => {
-                let name = path[ALIAS_PATH.len()..].trim_start_matches('/');
+            ("GET", path)
+                if let Some(name) = path
+                    .strip_prefix(ALIAS_PATH)
+                    .and_then(|p| p.strip_prefix('/')) =>
+            {
                 self.find_alias(name, r.visitor(peer), crate::now())
             }
             ("GET", "/sparks/cle") => (200, json!({ "key": crate::hex(&self.seal.public()) })),

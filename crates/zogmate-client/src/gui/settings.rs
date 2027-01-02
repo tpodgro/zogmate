@@ -2,7 +2,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use zogmate_client::audio::{Blocks, TransmitMode};
 use zogmate_client::saver::{self, InGame, Saver};
@@ -1107,11 +1106,11 @@ impl Settings {
             return;
         };
         let new = path.with_extension("new");
-        let written = std::fs::File::create(&new)
-            .and_then(|mut f| f.write_all(text.as_bytes()).and_then(|()| f.sync_all()))
+        // Des mots de passe de serveurs y sont : il n'est lisible que par ce compte.
+        let written = zogmate_client::net::write_secret_synced(&new, text.as_bytes())
             .and_then(|()| std::fs::rename(&new, path))
             // Un antivirus peut tenir le fichier : on écrit alors dedans.
-            .or_else(|_| std::fs::write(path, &text));
+            .or_else(|_| zogmate_client::net::write_secret(path, text.as_bytes()));
         match written {
             // La copie suit : si elle sert un jour, il n'y manquera rien.
             Ok(()) => drop(std::fs::copy(path, path.with_extension("bak"))),

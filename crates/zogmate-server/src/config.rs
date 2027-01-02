@@ -227,6 +227,8 @@ impl Config {
                 std::fs::create_dir_all(dir).ok();
             }
             let text = format!("{HEADER}{}", toml::to_string_pretty(&cfg)?);
+            // Lisible par les autres comptes : il ne contient encore aucun mot de
+            // passe, et le service peut tourner sous un autre compte que celui-ci.
             std::fs::write(path, text)
                 .with_context(|| format!("écriture de {}", path.display()))?;
             tracing::info!("configuration par défaut créée : {}", path.display());
@@ -240,7 +242,8 @@ impl Config {
             std::fs::create_dir_all(dir).ok();
         }
         let text = format!("{HEADER}{}", toml::to_string_pretty(self)?);
-        std::fs::write(path, text).with_context(|| format!("écriture de {}", path.display()))
+        crate::store::write_private(path, text.as_bytes())
+            .with_context(|| format!("écriture de {}", path.display()))
     }
 
     /// Dossier des données, résolu par rapport au fichier de configuration.

@@ -138,7 +138,7 @@ pub fn migrate_legacy_dir() -> bool {
 pub fn random_hex(bytes: usize) -> String {
     use std::fmt::Write;
     let mut buf = vec![0u8; bytes];
-    let _ = getrandom::fill(&mut buf);
+    getrandom::fill(&mut buf).expect("générateur aléatoire du système indisponible");
     let mut out = String::with_capacity(bytes * 2);
     for b in buf {
         let _ = write!(out, "{b:02x}");
@@ -248,6 +248,10 @@ pub async fn resolve(server: &str) -> Result<(String, SocketAddr)> {
 /// Écrit un fichier que seul ce compte de l'ordinateur peut lire. Sous Windows, le
 /// dossier de l'application n'est déjà ouvert qu'à son propriétaire.
 pub fn write_secret(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_secret_file(path, data).map(drop)
+}
+
+fn write_secret_file(path: &Path, data: &[u8]) -> std::io::Result<std::fs::File> {
     use std::io::Write;
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
@@ -257,7 +261,13 @@ pub fn write_secret(path: &Path, data: &[u8]) -> std::io::Result<()> {
     // Le fichier existait peut-être déjà, ouvert à tous.
     #[cfg(unix)]
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
-    file.write_all(data)
+    file.write_all(data)?;
+    Ok(file)
+}
+
+/// Pareil, et le fichier est vraiment sur le disque au retour.
+pub fn write_secret_synced(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    write_secret_file(path, data)?.sync_all()
 }
 
 /// Identité de l'utilisateur : un certificat auto-signé créé au premier

@@ -416,8 +416,18 @@ async fn respond(
         .write_all(head.as_bytes())
         .await
         .map_err(|e| e.to_string())?;
-    stream.write_all(body).await.map_err(|e| e.to_string())?;
+    for part in body.chunks(64 * 1024) {
+        push(stream, part).await?;
+    }
     stream.flush().await.map_err(|e| e.to_string())
+}
+
+/// Envoie un morceau. Un navigateur qui ne lit plus ne garde pas sa place.
+async fn push(stream: &mut Stream, part: &[u8]) -> Result<(), String> {
+    match tokio::time::timeout(Duration::from_secs(60), stream.write_all(part)).await {
+        Ok(sent) => sent.map_err(|e| e.to_string()),
+        Err(_) => Err("envoi interrompu".into()),
+    }
 }
 
 async fn respond_error(stream: &mut Stream, status: &str, message: &str) -> Result<(), String> {
@@ -698,10 +708,7 @@ Cache-Control: private, max-age=3600\r\n{SECURITY_HEADERS}\r\n",
                 return Err("fichier tronqué".into());
             }
             self.server.pace_file(n).await;
-            stream
-                .write_all(&buf[..n])
-                .await
-                .map_err(|e| e.to_string())?;
+            push(stream, &buf[..n]).await?;
             left -= n as u64;
         }
         stream.flush().await.map_err(|e| e.to_string())

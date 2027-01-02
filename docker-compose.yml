@@ -3,6 +3,10 @@ services:
   zogmate:
     build: .
     restart: unless-stopped
+    # Le serveur n'a besoin d'aucun privilège et n'écrit que dans /data.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     ports:
       - "9987:9987/udp"
       - "9987:9987/tcp"   # client web (navigateur)
