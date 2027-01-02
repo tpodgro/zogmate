@@ -38,6 +38,8 @@ pub(super) enum Go {
     Chat,
     /// Une page des réglages.
     Settings(usize),
+    /// Mes badges, dans mon profil.
+    Badges,
     /// De quoi sauvegarder mon compte, dans les réglages.
     Backup,
     /// Le dossier d'un fichier enregistré. Le fichier, lui, ne s'ouvre pas tout seul.
@@ -59,6 +61,7 @@ impl Go {
             | Go::Sparks
             | Go::Item(_)
             | Go::Settings(_)
+            | Go::Badges
             | Go::Backup
             | Go::File(_)
             | Go::Clips
@@ -275,6 +278,10 @@ impl App {
             Go::Settings(page) => {
                 self.settings_open = true;
                 self.settings_tab = page;
+            }
+            Go::Badges => {
+                self.follow_alert(Go::Settings(prefs::PROFILE));
+                self.profile.infos = true;
             }
             Go::Backup => {
                 self.follow_alert(Go::Settings(prefs::DEVICES));

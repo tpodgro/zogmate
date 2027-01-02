@@ -204,7 +204,7 @@ impl App {
             }
             _ => tf!("{} nouveaux badges sur ton profil.", new.len()),
         };
-        self.toast_to(text, false, Go::Settings(super::prefs::PROFILE));
+        self.toast_to(text, false, Go::Badges);
     }
 
     /// Mes badges dans mon profil : tous, par famille, et ceux de ma carte.
