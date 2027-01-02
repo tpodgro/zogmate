@@ -116,13 +116,15 @@ pub fn window(
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(p.chat))
         .show(ctx, |ui| {
-            if footer.is_some_and(|f| f.0) {
-                egui::TopBottomPanel::bottom("enregistrer")
-                    .exact_height(FOOT)
-                    .show_separator_line(false)
-                    .frame(egui::Frame::new().fill(p.panel))
-                    .show_inside(ui, |ui| foot = save_bar(ui, footer));
+            // « Enregistrer » apparaît dès la première lettre. Montré avant la page, il
+            // changerait l'identifiant des champs, et celui qu'on écrit se fermerait.
+            let saving = footer.is_some_and(|f| f.0);
+            let mut room = ui.available_rect_before_wrap();
+            if saving {
+                room.max.y -= FOOT;
             }
+            let outer = ui;
+            let ui = &mut outer.new_child(egui::UiBuilder::new().max_rect(room));
             // La croix reste en haut à droite pendant que la page défile : le
             // contenu lui laisse la place à côté, ou dessous s'il est étroit.
             let whole = ui.available_rect_before_wrap();
@@ -153,6 +155,13 @@ pub fn window(
             let tip = tr("Fermer (Échap)");
             if icons::button_with(&mut x, icons::CLOSE, tip, CROSS, None, false).clicked() {
                 open = false;
+            }
+            if saving {
+                egui::TopBottomPanel::bottom("enregistrer")
+                    .exact_height(FOOT)
+                    .show_separator_line(false)
+                    .frame(egui::Frame::new().fill(p.panel))
+                    .show_inside(outer, |ui| foot = save_bar(ui, footer));
             }
         });
     // Échap ferme la page, sauf s'il sert déjà à autre chose.
@@ -449,6 +458,7 @@ pub struct Btn<'a> {
     wide: bool,
     enabled: bool,
     copies: bool,
+    others: &'a [&'a str],
 }
 
 impl<'a> Btn<'a> {
@@ -461,6 +471,7 @@ impl<'a> Btn<'a> {
             wide: false,
             enabled: true,
             copies: false,
+            others: &[],
         }
     }
     pub fn main(label: &'a str) -> Self {
@@ -502,6 +513,13 @@ impl<'a> Btn<'a> {
     /// Copie quelque chose : il le dit lui-même un instant.
     pub fn copies(mut self) -> Self {
         self.copies = true;
+        self
+    }
+
+    /// Garde la place du plus long de ces textes : le bouton ne change pas de
+    /// largeur quand le sien change.
+    pub fn others(mut self, others: &'a [&'a str]) -> Self {
+        self.others = others;
         self
     }
 
@@ -553,6 +571,10 @@ impl<'a> Btn<'a> {
         let text = laid.galley.clone();
         let pad = if small { 16.0 } else { 22.0 };
         let mut width = text.size().x + lead + 2.0 * pad;
+        for other in self.others {
+            let laid = emoji::fit(ui, other, &font, faded, room);
+            width = width.max(laid.galley.size().x + lead + 2.0 * pad);
+        }
         if self.wide {
             // À l'étroit, les marges cèdent avant que le bouton déborde.
             let least = text.size().x + lead + 16.0;
@@ -1304,6 +1326,8 @@ pub fn pick<T: PartialEq + Clone>(
 pub fn slide(ui: &mut egui::Ui, label: &str, hint: &str, slider: egui::Slider<'_>) -> bool {
     row(ui, label, hint, 250.0, |ui| {
         ui.spacing_mut().slider_width = 170.0;
+        // Le nombre garde sa place : « 9 % » et « 100 % » ne poussent pas la barre.
+        ui.spacing_mut().interact_size.x = 68.0;
         blaze::slider(ui, slider).changed()
     })
 }
@@ -1316,10 +1340,113 @@ pub fn text<'a>(value: &'a mut String, hint: &str, width: f32) -> egui::TextEdit
         .margin(egui::vec2(12.0, 9.0))
 }
 
+/// Champ de mot de passe, avec un œil pour le lire ou le cacher. Il se cache de
+/// nouveau dès qu'il quitte l'écran.
+pub fn secret(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32) -> egui::Response {
+    const SIDE: f32 = 28.0;
+    let id = ui.next_auto_id().with("oeil");
+    let pass = ui.ctx().cumulative_pass_nr();
+    let seen: Option<u64> = ui.data(|d| d.get_temp(id));
+    let mut shown = seen.is_some_and(|s| pass <= s + 1);
+    // Le texte s'arrête avant l'œil, posé dans le champ.
+    let margin = egui::Margin {
+        left: 12,
+        right: SIDE as i8 + 10,
+        top: 9,
+        bottom: 9,
+    };
+    let edit = text(value, hint, width).password(!shown).margin(margin);
+    let r = ui.add(edit);
+    let at = egui::pos2(r.rect.right() - 5.0 - SIDE / 2.0, r.rect.center().y);
+    let spot = egui::Rect::from_center_size(at, egui::Vec2::splat(SIDE));
+    let (icon, tip) = if shown {
+        (icons::EYE_OFF, tr("Cacher le mot de passe"))
+    } else {
+        (icons::EYE, tr("Afficher le mot de passe"))
+    };
+    let eye = ui
+        .scope_builder(egui::UiBuilder::new().max_rect(spot), |ui| {
+            icons::button(ui, icon, tip)
+        })
+        .inner
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if eye.clicked() {
+        shown = !shown;
+        // On continue d'écrire là où l'on en était.
+        r.request_focus();
+    }
+    ui.data_mut(|d| {
+        if shown {
+            d.insert_temp(id, pass);
+        } else {
+            d.remove_temp::<u64>(id);
+        }
+    });
+    r
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use egui::{Event, Pos2, Rect};
+
+    /// L'œil montre le mot de passe, le cache, et ne le laisse pas affiché pour la
+    /// fois suivante.
+    #[test]
+    fn the_eye_shows_and_hides_the_password() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let mut word = String::from("braise42");
+        let mut time = 0.0;
+        // Une image : la place du champ, et le mot de passe s'y lit-il ?
+        let mut see = |here: bool, events: Vec<Event>| {
+            time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(400.0, 200.0))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut rect = Rect::NOTHING;
+            let out = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    if here {
+                        rect = secret(ui, &mut word, "", 200.0).rect;
+                    }
+                });
+            });
+            let read = out.shapes.iter().any(|s| match &s.shape {
+                egui::Shape::Text(t) => t.galley.text().contains("braise42"),
+                _ => false,
+            });
+            (rect, read)
+        };
+        see(true, vec![]);
+        let (rect, read) = see(true, vec![]);
+        assert!(!read);
+        let eye = egui::pos2(rect.right() - 19.0, rect.center().y);
+        let button = |pressed| Event::PointerButton {
+            pos: eye,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let press = |see: &mut dyn FnMut(bool, Vec<Event>) -> (Rect, bool)| {
+            see(true, vec![Event::PointerMoved(eye), button(true)]);
+            see(true, vec![button(false)]);
+            see(true, vec![]).1
+        };
+        assert!(press(&mut see));
+        assert!(see(true, vec![]).1);
+        // On continue d'écrire dans le champ.
+        assert!(ctx.wants_keyboard_input());
+        assert!(!press(&mut see));
+        assert!(press(&mut see));
+        // La page se ferme, puis revient.
+        see(false, vec![]);
+        see(false, vec![]);
+        assert!(!see(true, vec![]).1);
+    }
 
     /// Deux choix à la suite dans le même panneau, comme Lumière et Lieu dans les
     /// réglages de la scène : chacun répond à son propre clic.

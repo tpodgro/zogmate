@@ -7,7 +7,7 @@ use super::games::Play;
 use super::i18n::tr;
 use super::poker::amount;
 use super::theme::{self, pal};
-use super::{App, blaze, sparks};
+use super::{App, blaze, motion, player, sparks};
 use eframe::egui::{self, Color32};
 use std::time::{Duration, Instant};
 use zogmate_proto::games::{Act, BLINDS, CHIPS, Rebuy, Setup, Table};
@@ -189,12 +189,8 @@ impl App {
         *n = (*n).clamp(least, most);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
-            ui.spacing_mut().slider_width = (ui.available_width() - 130.0).clamp(80.0, 360.0);
-            let slider = egui::Slider::new(n, least..=most)
-                .show_value(false)
-                .trailing_fill(true);
-            blaze::slider(ui, slider);
-            number(ui, n, least, most);
+            let width = (ui.available_width() - 200.0).clamp(80.0, 360.0);
+            stake(ui, n, (least, most), width);
         });
         let n = *n;
         // Mes Sparks d'avant un changement de blindes reviennent d'abord.
@@ -249,7 +245,9 @@ impl App {
                 });
                 form::note(
                     ui,
-                    tr("Chacun arrive, se recave et repart quand il veut, avec ses jetons."),
+                    tr(
+                        "Chacun arrive, se recave et repart quand il veut, avec ses jetons. Arriver en cours de partie coûte une grosse blinde.",
+                    ),
                 );
                 let mut nets: Vec<(String, i64)> = (t.seats.iter())
                     .filter_map(|s| {
@@ -273,9 +271,14 @@ impl App {
                 if setup.stake == 0 {
                     fact(ui, tr("Mise"), tr("Gratuit"));
                 } else {
-                    let entries = self.play.entries(t);
-                    let pot = tf!("{} Sparks", amount(setup.stake.saturating_mul(entries)));
-                    fact(ui, tr("Pour le vainqueur"), &pot);
+                    let prizes = self.play.prizes(t);
+                    for (n, won) in prizes.iter().enumerate() {
+                        let place = match n {
+                            0 => tr("Pour le vainqueur").to_string(),
+                            n => tf!("Pour la place {}", n + 1),
+                        };
+                        fact(ui, &place, &tf!("{} Sparks", amount(*won)));
+                    }
                     let stake = tf!("{} Sparks", amount(setup.stake));
                     fact(ui, tr("Mise de chacun"), &stake);
                 }
@@ -287,7 +290,18 @@ impl App {
                 fact(ui, tr("Recave"), &rebuy);
                 fact(ui, tr("Temps pour jouer"), &format!("{} s", setup.seconds));
             });
-            form::note(ui, tr("Le dernier en jeu emporte tout."));
+            if self.play.winners > 1 && setup.stake > 0 {
+                let split = super::games::split_text(self.play.winners);
+                form::note(
+                    ui,
+                    &tf!(
+                        "Les derniers en jeu se partagent le pot : {}. Il y a toujours moins de gagnants que de joueurs.",
+                        split
+                    ),
+                );
+            } else {
+                form::note(ui, tr("Le dernier en jeu emporte tout."));
+            }
             form::group(ui, tr("Blindes"), |ui| {
                 fact(
                     ui,
@@ -380,6 +394,85 @@ fn line(text: &str, strong: bool, ink: Color32) -> egui::RichText {
     }
 }
 
+/// Un montant à choisir. Le curseur l'approche avec des nombres ronds ; « − » et
+/// « + », la molette et les flèches vont de 1 en 1, et il s'écrit aussi.
+pub fn stake(ui: &mut egui::Ui, value: &mut u32, (least, most): (u32, u32), width: f32) {
+    let most = most.max(least);
+    ui.spacing_mut().slider_width = width;
+    let pick = egui::Slider::new(value, least..=most)
+        .step_by(1.0)
+        .show_value(false)
+        .trailing_fill(true);
+    let r = blaze::slider(ui, pick);
+    if r.changed() && r.interact_pointer_pos().is_some() {
+        *value = rounded(*value, (least, most), width);
+    }
+    let mut by = player::notches(ui, &r) as i64;
+    by -= i64::from(one(ui, false));
+    number(ui, value, least, most);
+    by += i64::from(one(ui, true));
+    *value = (i64::from(*value) + by).clamp(least.into(), most.into()) as u32;
+}
+
+/// Le nombre rond le plus proche, sans que la poignée quitte la souris : jamais
+/// plus gros que ce que vaut un point du curseur.
+fn rounded(value: u32, (least, most): (u32, u32), width: f32) -> u32 {
+    if value == least || value == most {
+        return value;
+    }
+    let point = f64::from(most - least) / f64::from(width.max(1.0));
+    let mut step = 1;
+    for next in (0..9).flat_map(|n| [1, 2, 5].map(|k| k * 10u32.pow(n))) {
+        if f64::from(next) <= point {
+            step = next;
+        }
+    }
+    let near = (u64::from(value) + u64::from(step / 2)) / u64::from(step) * u64::from(step);
+    near.clamp(least.into(), most.into()) as u32
+}
+
+/// « − » ou « + » : un jeton par clic, et ça défile tant qu'on reste appuyé.
+fn one(ui: &mut egui::Ui, more: bool) -> bool {
+    let p = pal();
+    // Un simple clic serait oublié au bout de 0,8 s d'appui.
+    let sense = egui::Sense::click_and_drag();
+    let (rect, r) = ui.allocate_exact_size(egui::Vec2::splat(30.0), sense);
+    let tip = match more {
+        true => tr("Un de plus (reste appuyé pour continuer)"),
+        false => tr("Un de moins (reste appuyé pour continuer)"),
+    };
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    let lit = motion::hover(ui, &r).max(f32::from(u8::from(r.has_focus())));
+    let fill = theme::mix(p.raised, p.hover, lit);
+    ui.painter().circle_filled(rect.center(), 15.0, fill);
+    let line = egui::Stroke::new(2.0_f32, p.strong);
+    let c = rect.center();
+    ui.painter().hline(c.x - 5.0..=c.x + 5.0, c.y, line);
+    if more {
+        ui.painter().vline(c.x, c.y - 5.0..=c.y + 5.0, line);
+    }
+    let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+    // Le premier jeton part à l'appui, les suivants après un temps.
+    let (now, down, pressed) = ui.input(|i| {
+        let held = i.pointer.primary_down();
+        (i.time, held, i.pointer.primary_pressed())
+    });
+    let next = r.id.with("suivant");
+    if !(down && r.is_pointer_button_down_on()) {
+        // Au clavier, le clic vient sans la souris.
+        return r.clicked() && !ui.input(|i| i.pointer.any_released());
+    }
+    let due = ui.data(|d| d.get_temp::<f64>(next)).unwrap_or(f64::MAX);
+    if !pressed && now < due {
+        ui.ctx().request_repaint();
+        return false;
+    }
+    let wait = if pressed { 0.4 } else { 0.045 };
+    ui.data_mut(|d| d.insert_temp(next, now + wait));
+    ui.ctx().request_repaint();
+    true
+}
+
 /// Un nombre à écrire soi-même, dans un champ dont la largeur ne bouge pas.
 pub fn number(ui: &mut egui::Ui, value: &mut u32, least: u32, most: u32) {
     ui.scope(|ui| {
@@ -394,3 +487,93 @@ pub fn number(ui: &mut egui::Ui, value: &mut u32, least: u32, most: u32) {
 }
 
 const NUMBER: egui::Vec2 = egui::vec2(88.0, 34.0);
+
+#[cfg(test)]
+mod stake_tests {
+    use super::*;
+
+    /// Une image de plus, `at` secondes après le début.
+    fn frame(ctx: &egui::Context, at: f64, events: Vec<egui::Event>, n: &mut u32) -> egui::Rect {
+        let input = egui::RawInput {
+            time: Some(at),
+            events,
+            ..Default::default()
+        };
+        let mut used = egui::Rect::NOTHING;
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let row = ui.horizontal(|ui| stake(ui, n, (20, 5000), 200.0));
+                used = row.response.rect;
+            });
+        });
+        used
+    }
+
+    fn press(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
+        let button = egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        vec![egui::Event::PointerMoved(pos), button]
+    }
+
+    #[test]
+    fn a_stake_moves_one_by_one() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let mut n = 100;
+        let row = frame(&ctx, 0.0, Vec::new(), &mut n);
+        let plus = egui::pos2(row.right() - 15.0, row.center().y);
+        frame(&ctx, 0.1, vec![egui::Event::PointerMoved(plus)], &mut n);
+        // Un appui bref : un seul jeton, au bon endroit.
+        frame(&ctx, 0.2, press(plus, true), &mut n);
+        frame(&ctx, 0.3, press(plus, false), &mut n);
+        frame(&ctx, 0.4, Vec::new(), &mut n);
+        assert_eq!(n, 101);
+        // Gardé appuyé, ça défile.
+        frame(&ctx, 1.0, press(plus, true), &mut n);
+        for i in 1..=10 {
+            frame(&ctx, 1.4 + f64::from(i) * 0.05, Vec::new(), &mut n);
+        }
+        frame(&ctx, 2.0, press(plus, false), &mut n);
+        assert_eq!(n, 112);
+        // Un cran de molette sur le curseur.
+        let slider = egui::pos2(row.left() + 100.0, row.center().y);
+        frame(&ctx, 2.1, vec![egui::Event::PointerMoved(slider)], &mut n);
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, -1.0),
+            modifiers: Default::default(),
+        };
+        frame(&ctx, 2.2, vec![wheel], &mut n);
+        assert_eq!(n, 111);
+        // Tiré à la souris : un nombre rond, et la flèche ajoute un jeton.
+        frame(&ctx, 2.3, press(slider, true), &mut n);
+        frame(&ctx, 2.4, press(slider, false), &mut n);
+        assert!(n > 2000 && n.is_multiple_of(20), "{n}");
+        let before = n;
+        let right = egui::Event::Key {
+            key: egui::Key::ArrowRight,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        frame(&ctx, 2.5, vec![right], &mut n);
+        assert_eq!(n, before + 1);
+        // La place ne dépend pas du montant.
+        assert_eq!(frame(&ctx, 2.6, Vec::new(), &mut 20), row);
+        assert_eq!(frame(&ctx, 2.7, Vec::new(), &mut 5000), row);
+    }
+
+    #[test]
+    fn round_stakes_stay_under_the_mouse() {
+        // Peu de jetons : chaque valeur est à portée.
+        assert_eq!(rounded(37, (2, 200), 200.0), 37);
+        assert_eq!(rounded(2487, (20, 5000), 200.0), 2480);
+        assert_eq!(rounded(20, (20, 5000), 200.0), 20);
+        assert_eq!(rounded(4997, (20, 4997), 200.0), 4997);
+    }
+}

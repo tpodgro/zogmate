@@ -7,6 +7,11 @@
 name = "Mon serveur"
 motd = "Bienvenue !"
 
+# Alias : un nom court à taper pour entrer (3 à 24 lettres, chiffres ou tirets).
+# Il s'ouvre après une semaine en ligne avec au moins trois personnes passées, et
+# se perd après 30 jours sans activité. Demande announce = true.
+# alias = "monserveur"
+
 # Règlement : chaque nouveau venu doit l'accepter avant d'entrer.
 rules = """
 1. Respect entre membres.
@@ -83,6 +88,14 @@ create_channels = true
 # par exemple pour les afficher sur un site. Les canaux privés n'y sont jamais.
 [api]
 public = false
+
+# Plafonds de l'hébergeur : pour qui prête un serveur à d'autres. Aucun administrateur
+# du serveur ne peut les dépasser ni les changer. 0 ou absent = aucun plafond.
+# [limits]
+# max_clients = 20       # connectés au maximum, bots compris
+# max_file_mb = 25       # taille d'un fichier, en Mo
+# max_storage_mb = 1024  # place de tous les fichiers gardés, en Mo
+# max_out_mbps = 50      # débit sortant des streams et des fichiers, en Mbit/s
 
 # Canaux permanents. Le premier est le canal d'arrivée.
 [[channels]]

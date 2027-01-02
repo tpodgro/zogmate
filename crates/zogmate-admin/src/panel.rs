@@ -2,6 +2,8 @@
 
 use crate::access::Access;
 use crate::guard::{Entry, Guard};
+use crate::mail::{self, Account, Copy, Folder, Move, Trouble};
+use crate::offers;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,6 +16,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 use zogmate_proto::{pokes, skin, voices};
 use zogmate_registre::creators::Door;
+use zogmate_registre::feedback;
 use zogmate_registre::http::{self, Admin, Incoming, Reply, Response};
 use zogmate_registre::rules::{DAY, Status, Tier};
 
@@ -23,6 +26,9 @@ const MAX_USES: u32 = 10_000;
 /// Lignes du journal gardées, et connexions montrées dans Sécurité.
 const KEPT: usize = 2_000;
 const SHOWN: usize = 100;
+/// Copie des feedbacks par email : à quel rythme, et après un échec.
+const FORWARD_EVERY: Duration = Duration::from_secs(60);
+const FORWARD_RETRY: Duration = Duration::from_secs(600);
 
 /// Rien ne vient d'ailleurs, rien ne part ailleurs, aucun script dans la page.
 /// `data:` : les captures des feedbacks, reçues avec la session.
@@ -153,7 +159,9 @@ enum Kind {
     Items,
     Codes,
     Feedback,
+    Mail,
     Limits,
+    Servers,
 }
 
 impl Line {
@@ -172,7 +180,9 @@ impl Line {
         match what.split(' ').next() {
             Some("Code") => Kind::Codes,
             Some("Feedback") => Kind::Feedback,
+            Some("Email") => Kind::Mail,
             Some("Limites") => Kind::Limits,
+            Some("Serveur" | "Serveurs") => Kind::Servers,
             _ => Kind::Access,
         }
     }
@@ -230,6 +240,8 @@ pub struct Settings {
     pub registre_key: String,
     /// Ce qui doit tourner sur cette machine : un nom et un port.
     pub services: Vec<(String, u16)>,
+    /// Socket de l'outil qui prête des serveurs (`offers::socket`).
+    pub offers: PathBuf,
 }
 
 struct Inner {
@@ -239,6 +251,8 @@ struct Inner {
 
 pub struct Panel {
     settings: Settings,
+    /// La boîte mail, si le panel en a une.
+    mail: Option<Arc<Account>>,
     inner: Mutex<Inner>,
 }
 
@@ -246,6 +260,13 @@ pub struct Panel {
 struct Login {
     key: String,
     code: String,
+}
+
+/// Un message de la boîte mail.
+#[derive(Deserialize)]
+struct Letter {
+    folder: Folder,
+    uid: u32,
 }
 
 #[derive(Deserialize)]
@@ -373,13 +394,25 @@ fn change(order: &Admin) -> Option<String> {
             None => format!("#{} : choisit de nouveau sa limite d'envoi", who(id)),
         },
         Admin::Judge { n, status } => format!("Feedback n° {n} {}", status_name(*status)),
+        Admin::SetPlaces(places) => format!("Serveurs offerts : {places} places ouvertes"),
+        Admin::AcceptOffer { n, server, .. } => {
+            format!("Serveur offert {server} donné à la demande n° {n}")
+        }
+        Admin::RefuseOffer(n) => format!("Serveur offert refusé, demande n° {n}"),
+        Admin::EndOffer(server) => format!("Serveur offert {server} : place libérée"),
+        Admin::BlockAlias { name, on } => match on {
+            true => format!("Alias {name} retiré et bloqué"),
+            false => format!("Alias {name} de nouveau autorisé"),
+        },
         Admin::List
+        | Admin::Aliases
         | Admin::Overview
         | Admin::Prices
         | Admin::Creators
         | Admin::Redeemers(_)
         | Admin::Find(_)
         | Admin::Limits
+        | Admin::Offers
         | Admin::Feedbacks(_)
         | Admin::Picture(_) => return None,
     })
@@ -419,8 +452,10 @@ impl Panel {
         );
         Access::load(&settings.dir).context("crée d'abord ton accès : zogmate-admin acces")?;
         let journal = Journal::open(&settings.dir.join("journal.jsonl"))?;
+        let mail = Account::load(&settings.dir)?.map(Arc::new);
         Ok(Self {
             settings,
+            mail,
             inner: Mutex::new(Inner {
                 guard: Guard::default(),
                 journal,
@@ -545,7 +580,138 @@ impl Panel {
                     lines.map(|(l, kind)| json!({ "at": l.at, "what": l.what, "kind": kind }));
                 (200, lines.collect())
             }
+            "/api/courrier" => {
+                #[derive(Deserialize)]
+                struct Page {
+                    folder: Folder,
+                    #[serde(default)]
+                    skip: usize,
+                }
+                let Page { folder, skip } = parse(&r.body)?;
+                self.mail(move |m| m.list(folder, skip)).await?
+            }
+            "/api/courrier/lire" => {
+                let Letter { folder, uid } = parse(&r.body)?;
+                self.mail(move |m| m.read(folder, uid)).await?
+            }
+            "/api/courrier/piece" => {
+                #[derive(Deserialize)]
+                struct Part {
+                    folder: Folder,
+                    uid: u32,
+                    n: usize,
+                }
+                let Part { folder, uid, n } = parse(&r.body)?;
+                self.mail(move |m| m.file(folder, uid, n)).await?
+            }
+            // Ranger se défait : pas de code du téléphone.
+            "/api/courrier/ranger" => {
+                #[derive(Deserialize)]
+                struct Sort {
+                    folder: Folder,
+                    uid: u32,
+                    to: Move,
+                }
+                let Sort { folder, uid, to } = parse(&r.body)?;
+                let sort = move |m: &Account| m.sort(folder, uid, to).map(|()| json!({}));
+                self.mail(sort).await?
+            }
+            "/api/courrier/repondre" => {
+                #[derive(Deserialize)]
+                struct Answer {
+                    folder: Folder,
+                    uid: u32,
+                    text: String,
+                }
+                let Answer { folder, uid, text } = parse(&r.body)?;
+                if text.trim().is_empty() || text.chars().count() > mail::REPLY {
+                    return Err(refuse(400, "bad_reply"));
+                }
+                if !self.lock().guard.is_fresh(&access, token, now) {
+                    return Err(refuse(403, "confirm"));
+                }
+                let send = move |m: &Account| m.reply(folder, uid, &text).map(|to| json!(to));
+                let (status, to) = self.mail(send).await?;
+                let to = to.as_str().unwrap_or_default();
+                let what = format!("Email : réponse envoyée à {to}");
+                self.lock().journal.add(now, what);
+                (status, json!({ "to": to }))
+            }
             "/api/services" => (200, self.services().await),
+            "/api/offerts" => {
+                let order: offers::Order = parse(&r.body)?;
+                let change = order.change();
+                if change.is_some() && !self.lock().guard.is_fresh(&access, token, now) {
+                    return Err(refuse(403, "confirm"));
+                }
+                let text = self.offer(&order).await?;
+                // La place se libère pour une autre demande.
+                if let offers::Order::Delete(id) = &order {
+                    let (status, _) = self.order(Admin::EndOffer(id.clone())).await;
+                    if status != 200 {
+                        tracing::warn!("place de {id} non libérée au registre");
+                    }
+                }
+                match change {
+                    // `text` porte la clé du serveur : elle n'entre pas au journal.
+                    Some(what) => {
+                        self.lock().journal.add(now, what);
+                        (200, json!({ "text": text }))
+                    }
+                    None => (200, json!(offers::offers(&text))),
+                }
+            }
+            // Crée le serveur demandé, puis le dit à la personne par le registre.
+            "/api/offerts/accepter" => {
+                #[derive(Deserialize)]
+                struct Accept {
+                    n: u32,
+                    create: offers::Order,
+                }
+                let Accept { n, create } = parse(&r.body)?;
+                let offers::Order::Create { id, .. } = &create else {
+                    return Err(refuse(400, "bad_request"));
+                };
+                if !self.lock().guard.is_fresh(&access, token, now) {
+                    return Err(refuse(403, "confirm"));
+                }
+                // Une demande déjà réglée, ou retirée, ne crée rien.
+                let (status, desk) = self.order(Admin::Offers).await;
+                let waiting = |a: &Value| a["n"] == n && a["standing"] == "waiting";
+                if status != 200 {
+                    return Err((status, desk));
+                }
+                if !desk["asks"]
+                    .as_array()
+                    .is_some_and(|all| all.iter().any(waiting))
+                {
+                    return Err(refuse(422, "unknown_offer"));
+                }
+                let text = self.offer(&create).await?;
+                if let Some(what) = create.change() {
+                    self.lock().journal.add(now, what);
+                }
+                let (address, key) = offers::welcome(&text);
+                let told = match address {
+                    Some(address) => {
+                        let server = id.clone();
+                        let order = Admin::AcceptOffer {
+                            n,
+                            server,
+                            address,
+                            key,
+                        };
+                        let what = change(&order);
+                        let told = self.order(order).await.0 == 200;
+                        if let (Some(what), true) = (what, told) {
+                            self.lock().journal.add(now, what);
+                        }
+                        told
+                    }
+                    None => false,
+                };
+                (200, json!({ "text": text, "told": told }))
+            }
             "/api/registre" => {
                 let order: Admin = parse(&r.body)?;
                 if !sensible(&order, now) {
@@ -607,6 +773,88 @@ impl Panel {
                 refuse(502, "registre_down")
             }
         }
+    }
+
+    async fn offer(&self, order: &offers::Order) -> Result<String, Reply> {
+        let answer = offers::ask(self.settings.offers.clone(), order).await;
+        answer.map_err(|trouble| match trouble {
+            offers::Trouble::Missing => refuse(502, "no_offers"),
+            offers::Trouble::Down(e) => {
+                tracing::warn!("serveurs offerts : {e:#}");
+                refuse(502, "offers_down")
+            }
+            offers::Trouble::Refused(why) => {
+                (422, json!({ "error": "offer_refused", "detail": why }))
+            }
+        })
+    }
+
+    /// Demande quelque chose à la boîte mail, sans retenir le reste du panel.
+    async fn mail<F>(&self, ask: F) -> Result<Reply, Reply>
+    where
+        F: FnOnce(&Account) -> Result<Value, Trouble> + Send + 'static,
+    {
+        let done = match self.mail.clone() {
+            None => Err(Trouble::None),
+            Some(mail) => tokio::task::spawn_blocking(move || ask(&mail))
+                .await
+                .unwrap_or_else(|e| Err(e.into())),
+        };
+        done.map(|value| (200, value)).map_err(|trouble| {
+            if let Trouble::Down(e) = &trouble {
+                tracing::warn!("boîte mail : {e:#}");
+            }
+            refuse(502, trouble.code())
+        })
+    }
+
+    /// Envoie dans la boîte mail une copie de chaque nouveau feedback, tant que le
+    /// panel tourne. Ceux d'avant la première fois restent où ils sont.
+    pub async fn forward(self: Arc<Self>) {
+        if self.mail.is_none() {
+            return;
+        }
+        loop {
+            let wait = match self.forward_new().await {
+                Ok(()) => FORWARD_EVERY,
+                Err(e) => {
+                    tracing::warn!("copie des feedbacks : {e:#}");
+                    FORWARD_RETRY
+                }
+            };
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    async fn forward_new(&self) -> Result<()> {
+        let (status, mut new) = self.order(Admin::Feedbacks(Status::New)).await;
+        ensure!(status == 200, "le registre répond {new}");
+        let mut new: Vec<Copy> = serde_json::from_value(new["list"].take())?;
+        new.sort_by_key(|f| f.n);
+        let path = self.settings.dir.join("feedbacks-envoyes.json");
+        let done = |n: u32| mail::replace(&path, n.to_string().as_bytes());
+        let last: u32 = match std::fs::read_to_string(&path) {
+            Ok(text) => text.trim().parse().context("feedbacks-envoyes.json")?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return done(new.last().map_or(0, |f| f.n));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        for copy in new.into_iter().filter(|f| f.n > last) {
+            let n = copy.n;
+            let mut jpeg = None;
+            if copy.picture {
+                let (_, picture) = self.order(Admin::Picture(n)).await;
+                jpeg = picture["jpeg"].as_str().and_then(feedback::unpack);
+            }
+            let panel = self.settings.origin.clone();
+            let send = move |m: &Account| m.forward(&copy, jpeg, &panel).map(|()| json!({}));
+            if let Err((_, why)) = self.mail(send).await {
+                anyhow::bail!("n° {n} non envoyé : {why}");
+            }
+            done(n)?;
+        }
+        Ok(())
     }
 
     async fn services(&self) -> Value {

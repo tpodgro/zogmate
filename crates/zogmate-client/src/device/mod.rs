@@ -108,6 +108,11 @@ impl Drain {
         self.needs.block.fetch_max(block, Ordering::Relaxed);
     }
 
+    /// Le bloc est parti : qui remplit la file peut reprendre.
+    pub fn served(&self) {
+        self.needs.link.ring();
+    }
+
     /// La sortie ne marche plus.
     #[cfg(any(target_os = "android", feature = "relay"))]
     pub fn lose(&self) {

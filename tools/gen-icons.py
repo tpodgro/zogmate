@@ -175,6 +175,7 @@ ICONS = {
     "UNDO": ("undo", 0, "annuler le dernier trait"),
     "CARDS": ("playing_cards", 1, "poker"),
     "BELL": ("notifications", 1, "centre de notifications"),
+    "EYE_OFF": ("visibility_off", 1, "cacher"),
 }
 
 # Nom dans le code -> dessin de Zogmate, sur une grille de 100.

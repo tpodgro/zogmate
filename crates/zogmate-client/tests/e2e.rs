@@ -348,6 +348,161 @@ fn file_size_limit() {
     assert!(err.contains("trop volumineux"), "{err}");
 }
 
+/// Les plafonds de l'hébergeur tiennent, même contre un administrateur.
+#[test]
+fn host_limits_hold_against_an_administrator() {
+    let srv = server("plafonds", |c| {
+        c.limits.max_clients = 2;
+        c.limits.max_file_mb = 1;
+        c.limits.max_storage_mb = 2;
+    });
+    let now = srv.server.settings();
+    assert_eq!((now.max_clients, now.max_file_mb), (2, 1));
+    let alice = join(&srv, "Alice");
+    become_admin(&srv, &alice);
+    let _bob = join(&srv, "Bob");
+    alice
+        .s
+        .msg(ClientMsg::UpdateSettings(zogmate_proto::ServerSettings {
+            name: "Illimité".into(),
+            max_clients: 0,
+            max_file_mb: 500,
+            ..now
+        }));
+    hear(&alice, "réglages ramenés sous les plafonds", |m| match m {
+        ServerMsg::Notice { message } => message.contains("hébergeur").then_some(()),
+        _ => None,
+    });
+    let now = srv.server.settings();
+    assert_eq!(now.name, "Illimité");
+    assert_eq!((now.max_clients, now.max_file_mb), (2, 1));
+
+    // Un envoi en cours réserve sa place, puis la rend.
+    let mb = 1024 * 1024;
+    srv.server.begin_upload(alice.me, mb).unwrap();
+    srv.server.begin_upload(alice.me, mb).unwrap();
+    let refused = srv.server.begin_upload(alice.me, 1).unwrap_err();
+    assert!(refused.contains("plus de place"), "{refused}");
+    srv.server.end_upload(alice.me, mb);
+    srv.server.end_upload(alice.me, mb);
+    // Les fichiers gardés comptent.
+    std::fs::write(
+        srv.server.files_dir.join("a".repeat(32)),
+        vec![0; 1_500_000],
+    )
+    .unwrap();
+    assert!(srv.server.begin_upload(alice.me, mb).is_err());
+    srv.server.begin_upload(alice.me, mb / 4).unwrap();
+}
+
+/// Une machine qui frappe sans cesse est vite refusée, sans gêner ceux qui sont là,
+/// puis la porte se rouvre.
+#[test]
+fn a_rush_of_arrivals_is_held_back() {
+    let srv = server("ruee", |_| {});
+    let alice = join(&srv, "Alice");
+    let dir = tmp("ruee-assaut");
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let probe = |addr: String, dir: PathBuf| async move {
+        zogmate_client::net::probe(&addr, &dir).await.is_ok()
+    };
+    assert!(rt.block_on(probe(srv.addr.clone(), dir.clone())));
+    let rush: Vec<_> = (0..150)
+        .map(|_| rt.spawn(probe(srv.addr.clone(), dir.clone())))
+        .collect();
+    let entered = rt.block_on(async {
+        let mut n = 0;
+        for one in rush {
+            n += usize::from(one.await.unwrap());
+        }
+        n
+    });
+    // Trente sans preuve, trente avec, et ce qui se regagne entre-temps.
+    assert!((16..=90).contains(&entered), "{entered} entrées sur 150");
+    assert!(srv.server.nickname(alice.me).contains("Alice"));
+    std::thread::sleep(Duration::from_secs(3));
+    join(&srv, "Bob");
+}
+
+/// Au débit maximum de l'hébergeur, le dernier arrivé cesse de regarder, et
+/// personne d'autre ne s'ajoute.
+#[test]
+fn a_stream_stays_under_the_host_bandwidth() {
+    let srv = server("debit", |c| c.limits.max_out_mbps = 2);
+    let alice = join(&srv, "Alice");
+    let (bob, carol) = (join(&srv, "Bob"), join(&srv, "Carol"));
+    let (ctrl, _asked) = tokio::sync::mpsc::channel(64);
+    let generation = srv.server.start_share(alice.me, None, ctrl).unwrap();
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _inside = rt.enter();
+    srv.server.screen_watch(bob.me, alice.me, true).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    srv.server.screen_watch(carol.me, alice.me, true).unwrap();
+    // 1,6 Mbit/s par personne : il y a la place pour une seule.
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 80)
+        .encode(&[200; 32 * 16 * 3], 32, 16, jpeg_encoder::ColorType::Rgb)
+        .unwrap();
+    // La suite du fichier n'est pas lue, mais elle pèse.
+    jpeg.resize(10_000, 0);
+    let picture = zogmate_proto::ScreenFrame {
+        width: 32,
+        height: 16,
+        rects: vec![zogmate_proto::ScreenRect {
+            x: 0,
+            y: 0,
+            w: 32,
+            h: 16,
+            jpeg,
+        }],
+    };
+    let frame = zogmate_proto::encode_screen_frame(&picture, true, false, None).unwrap();
+    let (stop, go) = std::sync::mpsc::channel::<()>();
+    let (sharer, server) = (alice.me, srv.server.clone());
+    let feed = std::thread::spawn(move || {
+        while go.recv_timeout(Duration::from_millis(50)).is_err() {
+            server.screen_frame(sharer, generation, frame.clone(), true);
+        }
+    });
+    let refused = hear(
+        &carol,
+        "fin du partage pour la dernière arrivée",
+        |m| match m {
+            ServerMsg::Error { message } => Some(message),
+            _ => None,
+        },
+    );
+    assert!(refused.contains("débit maximum"), "{refused}");
+    let again = srv.server.screen_watch(carol.me, alice.me, true);
+    assert!(again.unwrap_err().contains("débit maximum"));
+    // Bob, arrivé avant, regarde toujours et peut redemander le partage.
+    srv.server.screen_watch(bob.me, alice.me, true).unwrap();
+    stop.send(()).unwrap();
+    feed.join().unwrap();
+}
+
+/// Un foyer IPv6 a des milliards d'adresses : elles comptent pour une.
+#[test]
+fn a_household_shares_its_limits() {
+    let srv = server("foyer", |cfg| cfg.max_file_mb = 1);
+    let ip = |text: &str| text.parse::<std::net::IpAddr>().unwrap();
+    for n in 1..=3 {
+        srv.server
+            .note_password(ip(&format!("2001:db8:0:1::{n}")), false);
+    }
+    assert!(srv.server.password_gate(ip("2001:db8:0:1::99")).is_err());
+    assert!(srv.server.password_gate(ip("2001:db8:0:2::1")).is_ok());
+
+    let alice = join(&srv, "Alice");
+    let mb = 1024 * 1024;
+    for _ in 0..50 {
+        srv.server.begin_upload(alice.me, mb).unwrap();
+        srv.server.end_upload(alice.me, mb);
+    }
+    let refused = srv.server.begin_upload(alice.me, mb).unwrap_err();
+    assert!(refused.contains("reviens demain"), "{refused}");
+}
+
 #[test]
 fn roles_kick_ban() {
     let srv = server("roles", |_| {});
@@ -762,6 +917,117 @@ fn detects_server_impersonation() {
     });
 }
 
+/// Petit DNS d'essai : `_zogmate._udp.club.test` mène à 127.0.0.1, sur `port`,
+/// qui peut changer. Celui de `potes.test` mène à `vocal.potes.test`.
+/// Tout autre nom n'existe pas.
+fn fake_dns(port: Arc<std::sync::atomic::AtomicU16>) -> std::net::SocketAddr {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let at = socket.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 1500];
+        while let Ok((n, from)) = socket.recv_from(&mut buf) {
+            // La question suit l'en-tête de 12 octets : un nom, puis 4 octets.
+            let name = buf[12..n].iter().position(|b| *b == 0).unwrap() + 1;
+            let question = &buf[12..12 + name + 4];
+            let wanted = b"\x08_zogmate\x04_udp\x04club\x04test\0\0\x21\0\x01";
+            let potes = b"\x08_zogmate\x04_udp\x05potes\x04test\0\0\x21\0\x01";
+            let target: &[u8] = if question.eq_ignore_ascii_case(wanted) {
+                b"\x03127\x010\x010\x011\0"
+            } else if question.eq_ignore_ascii_case(potes) {
+                b"\x05vocal\x05potes\x04test\0"
+            } else {
+                b""
+            };
+            let known = !target.is_empty();
+            let mut out = buf[..2].to_vec();
+            out.extend([0x81, if known { 0x80 } else { 0x83 }]);
+            out.extend([0, 1, 0, u8::from(known), 0, 0, 0, 0]);
+            out.extend(question);
+            if known {
+                // Même nom, SRV, une minute, taille : priorité, poids, port, cible.
+                let size = 6 + target.len() as u8;
+                out.extend([0xc0, 12, 0, 33, 0, 1, 0, 0, 0, 60, 0, size, 0, 0, 0, 0]);
+                out.extend(port.load(Ordering::Relaxed).to_be_bytes());
+                out.extend(target);
+            }
+            let _ = socket.send_to(&out, from);
+        }
+    });
+    at
+}
+
+/// Le nom de domaine seul mène au serveur, sur un port qui n'est pas l'habituel.
+#[test]
+fn connects_with_a_domain_alias() {
+    let mut srv = server("alias", |_| {});
+    let real: std::net::SocketAddr = srv.addr.parse().unwrap();
+    let port = Arc::new(std::sync::atomic::AtomicU16::new(real.port()));
+    unsafe { std::env::set_var("ZOGMATE_DNS", fake_dns(port.clone()).to_string()) };
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        use zogmate_client::net::resolve;
+        use zogmate_server::alias;
+        let (key, addr) = resolve(" Club.test ").await.unwrap();
+        // L'identité est retenue sous le nom tapé.
+        assert_eq!((key.as_str(), addr), ("Club.test:9987", real));
+        // Un port tapé l'emporte, et un domaine sans alias reste ce qu'il est.
+        assert!(resolve("club.test:9987").await.is_err());
+        assert_eq!(alias::find("autre.test").await, None);
+        // L'adresse complète a un nom plus court, s'il mène au même port.
+        let port = real.port();
+        let short = alias::shorter(&format!("Vocal.potes.test:{port}")).await;
+        assert_eq!(short.as_deref(), Some("potes.test"));
+        for none in ["vocal.potes.test:1", "potes.test", "127.0.0.1:9988"] {
+            assert_eq!(alias::shorter(none).await, None, "{none}");
+        }
+        assert_eq!(
+            alias::shorter(&format!("vocal.autre.test:{port}")).await,
+            None
+        );
+    });
+
+    srv.addr = "club.test".into();
+    let alice = join(&srv, "Alice");
+    assert!(!alice.identity.is_empty());
+
+    // La version web passe par le même alias.
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let at = listener.local_addr().unwrap();
+    rt.spawn(zogmate_server::gateway::serve(
+        listener,
+        zogmate_server::gateway::Options {
+            allow_private: true,
+            ..Default::default()
+        },
+    ));
+    use std::io::{Read, Write};
+    let mut tcp = std::net::TcpStream::connect(at).unwrap();
+    tcp.write_all(b"GET /app/gw/club.test/check HTTP/1.1\r\nHost: essai\r\n\r\n")
+        .unwrap();
+    let mut answer = String::new();
+    tcp.read_to_string(&mut answer).unwrap();
+    assert!(answer.contains("\"ok\":true"), "{answer}");
+
+    // L'alias mène maintenant à un autre serveur : qui connaissait le premier
+    // est prévenu, et n'entre pas.
+    let other = server("alias-autre", |_| {});
+    let moved: std::net::SocketAddr = other.addr.parse().unwrap();
+    port.store(moved.port(), Ordering::Relaxed);
+    let s = connect_as(&srv, "Alice", None, TransmitMode::Vad);
+    let reason = wait(&s, "refus", |ev| match ev {
+        Event::Disconnected { reason, .. } => Some(reason),
+        Event::Server(_) => panic!("entré sur un autre serveur sans être prévenu"),
+        _ => None,
+    });
+    assert!(
+        reason.contains(zogmate_client::net::IDENTITY_CHANGED),
+        "{reason}"
+    );
+}
+
 #[test]
 fn friend_requests_are_relayed() {
     let srv = server("friends", |_| {});
@@ -904,6 +1170,97 @@ fn connects_with_a_server_name() {
             "{private}"
         );
     });
+
+    // Même annuaire d'essai : un alias court, du registre jusqu'au serveur.
+    {
+        use zogmate_registre::signed::{Request, Seal};
+        use zogmate_registre::{http::Service, ledger::Ledger, rules::Catalogue};
+        let dir = tmp("alias-registre");
+        let ledger = Ledger::open(&dir.join("journal.jsonl"), Catalogue::builtin()).unwrap();
+        let seal = Seal::load_or_generate(&dir).unwrap();
+        let service = Arc::new(Service::new(ledger, seal, "cle".into()));
+        let other = server("names-autre", |_| {});
+        let now = zogmate_registre::now();
+        let home = "192.0.2.1".parse().unwrap();
+        let note = |srv: &TestServer, name: Option<&str>, at: u64| {
+            let (cert, key) = zogmate_server::tls::load_or_generate(&srv.dir.join("data")).unwrap();
+            let name = name.map(String::from);
+            let request = Request::sign_alias(&cert, key.secret_der(), at, name, Some(0)).unwrap();
+            let data = serde_json::to_vec(&request).unwrap();
+            let (status, answer) = service.alias(&data, home, at);
+            assert_eq!(status, 200, "{answer}");
+            // La même demande, renvoyée par quelqu'un d'autre, ne passe pas.
+            assert_eq!(service.alias(&data, home, at).0, 409);
+            answer
+        };
+        for hour in (0..168).rev() {
+            note(&srv, Some("zogma"), now - hour * 3600);
+            note(&other, Some("autre"), now - hour * 3600);
+        }
+        let serving = tokio::runtime::Runtime::new().unwrap();
+        let listener = serving
+            .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+            .unwrap();
+        let at = listener.local_addr().unwrap();
+        serving.spawn(zogmate_registre::http::serve(listener, service.clone()));
+        let url = format!("http://{at}/sparks/alias");
+        unsafe { std::env::set_var("ZOGMATE_ALIAS_URL", url) };
+
+        let by_alias = |addr: &str| {
+            let typed = TestServer {
+                addr: addr.into(),
+                fingerprint: String::new(),
+                key: None,
+                web_port: None,
+                server: srv.server.clone(),
+                dir: srv.dir.clone(),
+                _rt: tokio::runtime::Runtime::new().unwrap(),
+            };
+            let s = connect_as(&typed, "Alias", None, TransmitMode::Vad);
+            wait(&s, "réponse", |ev| match ev {
+                Event::Disconnected { reason, .. } => Some(Err(reason)),
+                Event::Server(ServerMsg::Welcome { .. }) => Some(Ok(())),
+                _ => None,
+            })
+        };
+        assert_eq!(by_alias("Zogma"), Ok(()));
+        // La version web suit le même alias.
+        rt.block_on(async {
+            let found = zogmate_server::badge::find("zogma").await.unwrap();
+            assert_eq!(found.map(|f| names::code_of(&f)), Some(code.clone()));
+            assert_eq!(zogmate_server::badge::find("inconnu").await.unwrap(), None);
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            use zogmate_server::gateway::{self, Options};
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let at = listener.local_addr().unwrap();
+            let options = Options {
+                allow_private: true,
+                ..Default::default()
+            };
+            tokio::spawn(gateway::serve(listener, options));
+            let mut tcp = tokio::net::TcpStream::connect(at).await.unwrap();
+            let ask = b"GET /app/gw/Zogma/check HTTP/1.1\r\nHost: essai\r\n\r\n";
+            tcp.write_all(ask).await.unwrap();
+            let mut answer = String::new();
+            tcp.read_to_string(&mut answer).await.unwrap();
+            assert!(answer.contains("\"ok\":true"), "{answer}");
+        });
+
+        // L'alias passe à un autre serveur : qui connaissait le premier le sait.
+        rt.block_on(async {
+            let secret = names::server_secret(&names::code_of(&other.fingerprint));
+            let addr = other.addr.parse().unwrap();
+            let directory = names::directory().unwrap();
+            directory.publish(&secret, &[addr]).await.unwrap();
+        });
+        note(&srv, None, now);
+        assert_eq!(note(&other, Some("zogma"), now), "active");
+        let refused = by_alias("zogma").unwrap_err();
+        assert!(
+            refused.contains(zogmate_client::net::IDENTITY_CHANGED),
+            "{refused}"
+        );
+    }
 
     // Même annuaire d'essai : appairage d'un deuxième appareil par code.
     {
@@ -1342,6 +1699,13 @@ fn deleting_messages() {
     become_admin(&srv, &alice);
     alice.s.msg(ClientMsg::DeleteMessage { id: his });
     assert_eq!(deleted(&bob, "modération"), his);
+
+    // Qui ne voit pas un message privé n'y touche pas, même administrateur.
+    let dan = join(&srv, "Dan");
+    let private = say_in(&bob, ChatTarget::Client(dan.me), "entre nous");
+    alice.s.msg(ClientMsg::DeleteMessage { id: private });
+    assert!(refusal(&alice).contains("tes propres messages"));
+    drop(dan);
 
     // Un message supprimé disparaît aussi de l'historique.
     drop(bob);
@@ -1803,6 +2167,78 @@ fn settings_of(admin: &Client) -> zogmate_proto::ServerSettings {
         Event::Server(ServerMsg::Settings(s)) => Some(s),
         _ => None,
     })
+}
+
+#[test]
+fn an_administrator_chooses_the_alias() {
+    use zogmate_proto::alias::{Chosen, Standing};
+    let srv = server("alias-choisi", |_| {});
+    let admin = join(&srv, "Alice");
+    become_admin(&srv, &admin);
+    let member = join(&srv, "Bob");
+    let set = |who: &Client, name: &str| who.s.msg(ClientMsg::SetAlias(Some(name.into())));
+    let refused = |who: &Client| {
+        wait(&who.s, "refus", |ev| match ev {
+            Event::Server(ServerMsg::Error { message }) => Some(message),
+            _ => None,
+        })
+    };
+    let shown = |who: &Client| {
+        wait(&who.s, "alias", |ev| match ev {
+            Event::Server(ServerMsg::Alias(a)) => Some(a),
+            _ => None,
+        })
+    };
+    // Un serveur qui ne se publie pas ne peut pas en avoir.
+    set(&admin, "zogma");
+    assert!(refused(&admin).contains("pas publié"));
+    srv.server.show_alias(Chosen {
+        able: true,
+        ..Chosen::default()
+    });
+    assert!(shown(&admin).able);
+    set(&member, "zogma");
+    assert!(refused(&member).contains("ton rôle"));
+    set(&admin, "zogma.club");
+    assert!(refused(&admin).contains("3 à 24"));
+    set(&admin, " Zogma ");
+    let now = shown(&admin);
+    assert_eq!((now.name.as_deref(), now.standing), (Some("zogma"), None));
+    srv.server.show_alias(Chosen {
+        standing: Some(Standing::Taken),
+        ..now
+    });
+    assert_eq!(shown(&admin).standing, Some(Standing::Taken));
+    // Ouvert, il sert à inviter : tout le monde l'apprend, même en arrivant.
+    let open = |who: &Client, wanted: Option<&str>| {
+        wait(&who.s, "alias ouvert", |ev| match ev {
+            Event::Server(ServerMsg::OpenAlias(a)) => (a.as_deref() == wanted).then_some(()),
+            _ => None,
+        })
+    };
+    let chosen = |standing| Chosen {
+        name: Some("zogma".into()),
+        standing: Some(standing),
+        able: true,
+    };
+    srv.server.show_alias(chosen(Standing::Active));
+    open(&member, Some("zogma"));
+    let late = connect_as(&srv, "Carol", None, TransmitMode::Vad);
+    let at_once = wait(&late, "alias à l'arrivée", |ev| match ev {
+        Event::Server(ServerMsg::OpenAlias(a)) => Some(a),
+        _ => None,
+    });
+    assert_eq!(at_once.as_deref(), Some("zogma"));
+    srv.server
+        .show_alias(chosen(Standing::Suspended { days: 9 }));
+    open(&member, None);
+    srv.server.show_alias(chosen(Standing::Taken));
+    while shown(&admin).standing != Some(Standing::Taken) {}
+    // Il arrive avec les réglages du serveur.
+    admin.s.msg(ClientMsg::GetSettings);
+    assert_eq!(shown(&admin).standing, Some(Standing::Taken));
+    admin.s.msg(ClientMsg::SetAlias(None));
+    assert_eq!(shown(&admin).name, None);
 }
 
 #[test]
@@ -3262,6 +3698,70 @@ fn a_share_carries_the_voices_of_its_channel_on_request() {
     until(&[], "plus de partage, plus de voix");
 }
 
+/// Son coupé, on n'entend plus que les voix du stream qu'on regarde : celles de son
+/// canal, qu'on y soit, ou d'ailleurs si celui qui partage les emporte.
+#[test]
+fn a_cut_sound_leaves_the_voices_of_the_watched_share() {
+    let srv = server("sonvoix", |_| {});
+    let alice = join(&srv, "Alice");
+    let bob = join(&srv, "Bob");
+    let mut carol = join(&srv, "Carol");
+    let mut dave = join(&srv, "Dave");
+    let (home, away) = (carol.channel, carol.channel + 1);
+    move_to(&mut dave, away);
+    carol.s.controls.set_cut(false, true);
+    carol.s.msg(ClientMsg::SetState {
+        muted: true,
+        deafened: true,
+    });
+    bob.s.send(Command::StartShare(ShareOptions {
+        source: Source::Pattern,
+        fps: 10,
+        ..Default::default()
+    }));
+    hear(&carol, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == bob.me && c.sharing => Some(()),
+        _ => None,
+    });
+    let until = |c: &Client, wanted: &[ClientId], what: &str| {
+        let wanted: std::collections::HashSet<_> = wanted.iter().copied().collect();
+        let start = Instant::now();
+        while *c.s.controls.speaking.lock().unwrap() != wanted {
+            assert!(start.elapsed() < Duration::from_secs(8), "{what}");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    };
+    until(&carol, &[], "son coupé, sans regarder");
+    std::thread::sleep(Duration::from_millis(600));
+    until(&carol, &[], "toujours rien");
+
+    // Dans le canal du stream.
+    carol.s.send(Command::Watch(bob.me));
+    until(&carol, &[alice.me, bob.me], "les voix du stream");
+    carol.s.send(Command::Unwatch(bob.me));
+    until(&carol, &[], "plus de stream, plus de voix");
+
+    // D'un autre canal : les voix du stream si Bob les emporte, jamais celles d'ici.
+    move_to(&mut carol, away);
+    carol.s.send(Command::Watch(bob.me));
+    std::thread::sleep(Duration::from_millis(600));
+    until(&carol, &[], "Bob n'emporte pas les voix");
+    bob.s.msg(ClientMsg::ShareVoices(true));
+    until(&carol, &[alice.me, bob.me], "les voix emportées, sans Dave");
+
+    // Micro coupé, le streameur parle encore à ses spectateurs.
+    move_to(&mut carol, home);
+    carol.s.send(Command::Watch(bob.me));
+    bob.s.controls.on_air.store(true, Ordering::Relaxed);
+    bob.s.controls.muted.store(true, Ordering::Relaxed);
+    bob.s.msg(ClientMsg::SetState {
+        muted: true,
+        deafened: false,
+    });
+    alice.s.controls.muted.store(true, Ordering::Relaxed);
+    until(&carol, &[bob.me], "le streameur, micro coupé");
+}
+
 /// Ce que `c` sait des partages dont la portée a été choisie : ceux montrés à
 /// tout le serveur, et ceux réservés à leur canal.
 fn reaches(c: &Client, what: &str, open: &[&Client], narrow: &[&Client]) {
@@ -4537,7 +5037,9 @@ fn hidden_channels_and_the_people_inside() {
         muted: true,
         deafened: false,
     });
-    say_in(&bob, ChatTarget::Channel(den), "ici Cachette");
+    let inside = say_in(&bob, ChatTarget::Channel(den), "ici Cachette");
+    mia.s.msg(ClientMsg::DeleteMessage { id: inside });
+    assert!(refusal(&mia).contains("tes propres messages"));
     hear(&alice, "du nouveau", |m| match m {
         ServerMsg::Activity { channel } => {
             assert_eq!(channel, den);
@@ -4911,6 +5413,69 @@ fn whispers_reach_a_hidden_channel_unless_it_refuses() {
     };
     assert_eq!(list("Bob"), 1);
     assert_eq!(list("Carol"), 0, "elle ne sait rien du canal");
+}
+
+/// Pendant son partage, chacun choisit si on peut lui chuchoter : oui au départ.
+#[test]
+fn a_sharer_may_refuse_whispers() {
+    let srv = server("chuchote-stream", |_| {});
+    let alice = join(&srv, "Alice");
+    let mut bob = join(&srv, "Bob");
+    alice.s.controls.muted.store(true, Ordering::Relaxed);
+    let home = alice.channel;
+    move_to(&mut bob, home + 1);
+    let refusing = |what: &str, wanted: &[ClientId]| {
+        hear(&bob, what, |m| match m {
+            ServerMsg::ShareNoWhispers(l) => (l == wanted).then_some(()),
+            _ => None,
+        });
+    };
+    let press = |id| {
+        session::whisper(&bob.s.controls, &bob.s.sender(), Some(id));
+        bob.s.controls.whisper.want(id);
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    let heard = || received_during(&alice, 400) > 5;
+    let share = || {
+        alice.s.send(Command::StartShare(ShareOptions {
+            source: Source::Pattern,
+            fps: 10,
+            ..Default::default()
+        }))
+    };
+
+    share();
+    hear(&bob, "partage", |m| match m {
+        ServerMsg::ClientUpdated(c) if c.id == alice.me && c.sharing => Some(()),
+        _ => None,
+    });
+    press(alice.me);
+    assert!(heard(), "accepté au départ");
+
+    // Refusé au milieu d'un chuchotement, puis de nouveau accepté.
+    alice.s.msg(ClientMsg::ShareWhispers(false));
+    refusing("refus", &[alice.me]);
+    assert_eq!(received_during(&alice, 400), 0, "elle refuse");
+    press(audio::NOBODY);
+    press(alice.me);
+    assert!(!bob.s.controls.whispering.load(Ordering::Relaxed));
+    alice.s.msg(ClientMsg::ShareWhispers(true));
+    refusing("accord", &[]);
+    press(audio::NOBODY);
+    press(alice.me);
+    assert!(heard(), "elle accepte");
+
+    // Le refus ne vaut que le temps du partage, et tient pour le suivant.
+    alice.s.msg(ClientMsg::ShareWhispers(false));
+    refusing("nouveau refus", &[alice.me]);
+    alice.s.send(Command::StopShare);
+    refusing("fin du partage", &[]);
+    press(audio::NOBODY);
+    press(alice.me);
+    assert!(heard(), "plus de partage");
+    share();
+    refusing("partage suivant", &[alice.me]);
+    assert_eq!(received_during(&alice, 400), 0, "toujours refusé");
 }
 
 /// Chaque droit retiré à un rôle est refusé par le serveur, pas seulement
@@ -5314,6 +5879,9 @@ fn receipts_are_relayed() {
         all: false,
         items: vec![(2, 3)],
         since: Some(20_811),
+        alpha: true,
+        badges: vec![],
+        shown: vec![],
         wishes: vec![],
     };
     let checked = |c: &Client| {
@@ -5532,6 +6100,17 @@ fn global_history_and_older_pages() {
         before: u64::MAX,
     });
     assert!(refusal(&carol).contains("canal"));
+    // Celui qu'on vient de demander à quitter non plus : l'application attend
+    // d'être arrivée (`Knock::leaves`).
+    carol.s.msg(ClientMsg::JoinChannel {
+        channel: carol.channel + 1,
+        password: None,
+    });
+    carol.s.msg(ClientMsg::LoadOlder {
+        channel: place,
+        before: u64::MAX,
+    });
+    assert_eq!(refusal(&carol), "tu n'es pas dans ce canal");
 }
 
 /// La recherche ne montre que ce que la personne peut lire.
@@ -6661,6 +7240,47 @@ fn players_throw_things_at_each_other() {
     std::thread::sleep(Duration::from_millis(games::THROW_EVERY));
     throw(&bob, 0, "🍅");
     assert_eq!(thrown(&zoe), (1, 0, "🍅".to_string()));
+}
+
+/// Au poker, qui a perdu ne lance plus rien, et on ne lui lance plus rien.
+#[test]
+fn a_beaten_player_is_left_alone() {
+    let srv = server("battu", |_| {});
+    let (ana, bob) = (join(&srv, "Ana"), join(&srv, "Bob"));
+    play(&ana, Act::Open(Setup::new(games::Kind::Poker)));
+    table(&bob, "table", |_| Some(()));
+    play(&bob, Act::Join);
+    table(&ana, "deux joueurs", |t| (t.seats.len() == 2).then_some(()));
+    play(&ana, Act::Start);
+    let players = [&ana, &bob];
+    let end = Instant::now() + Duration::from_secs(90);
+    let mut loser = None;
+    while loser.is_none() {
+        assert!(Instant::now() < end, "personne n'a perdu");
+        for (i, c) in players.into_iter().enumerate() {
+            while let Ok(ev) = c.s.events.try_recv() {
+                let Event::Server(ServerMsg::Poker(t, f)) = ev else {
+                    continue;
+                };
+                loser = loser.or((0..2).find(|seat| t.lost(&f, *seat)));
+                let Stage::Poker(p) = &t.stage else { continue };
+                if p.turn == Some(i as u8) {
+                    let all = Move::Raise(p.raise.1);
+                    play(c, Act::Play(if p.raise.1 > 0 { all } else { Move::Call }));
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let loser = loser.unwrap();
+    let throw = |from: usize| {
+        let (seat, item) = (1 - from as u8, "🍅".to_string());
+        players[from].s.msg(ClientMsg::Throw { seat, item });
+    };
+    throw(loser);
+    assert!(refusal(players[loser]).contains("tu as perdu"));
+    throw(1 - loser);
+    assert!(refusal(players[1 - loser]).contains("ce joueur a perdu"));
 }
 
 /// La table de poker, avec ce qu'elle a en plus des autres jeux.

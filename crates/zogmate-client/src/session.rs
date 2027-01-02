@@ -58,6 +58,8 @@ pub enum Command {
     /// Partage autre chose sans interrompre le partage en cours (en démarre un
     /// s'il vient de s'arrêter).
     ChangeShare(ShareOptions),
+    /// Déplace la webcam jointe au partage en cours, sans rien reprendre d'autre.
+    PlaceCamera(screen::CameraPlace),
     StopShare,
     Watch(ClientId),
     Unwatch(ClientId),
@@ -73,6 +75,8 @@ pub enum Event {
         fingerprint: String,
         first_time: bool,
     },
+    /// Un nom de domaine, plus court que l'adresse tapée, mène aussi au serveur.
+    Shorter(String),
     Server(ServerMsg),
     /// Le micro ou la sortie manque : on reste connecté, et il est repris dès
     /// qu'il revient.
@@ -364,6 +368,8 @@ struct ShareHandle {
     stop: Arc<AtomicBool>,
     /// Source demandée en cours de partage, prise par le thread de capture.
     change: Arc<Mutex<Option<ShareOptions>>>,
+    /// Nouvelle place de la webcam, prise à l'image suivante.
+    place: Arc<Mutex<Option<screen::CameraPlace>>>,
 }
 
 /// Tant qu'on est sur un serveur, les sons passent par sa sortie audio.
@@ -442,6 +448,14 @@ async fn run(
         first_time,
     });
     ctx.emit(Event::Server(welcome));
+    {
+        let (ctx, server) = (ctx.clone(), params.server.clone());
+        tokio::spawn(async move {
+            if let Some(name) = zogmate_server::alias::shorter(&server).await {
+                ctx.emit(Event::Shorter(name));
+            }
+        });
+    }
 
     controls.whisper.reset();
     let teller = ctx.clone();
@@ -606,7 +620,17 @@ async fn run(
                     if share.as_ref().is_some_and(|s| !s.stop.load(Ordering::Relaxed)) =>
                 {
                     if let Some(s) = &share {
+                        *s.place.lock().unwrap() = None;
                         *s.change.lock().unwrap() = Some(opts);
+                    }
+                }
+                Some(Command::PlaceCamera(place)) => {
+                    if let Some(s) = &share {
+                        // Un changement pas encore pris part avec cette place.
+                        if let Some(o) = s.change.lock().unwrap().as_mut() {
+                            o.place_camera(place);
+                        }
+                        *s.place.lock().unwrap() = Some(place);
                     }
                 }
                 Some(Command::StartShare(opts) | Command::ChangeShare(opts)) => {
@@ -615,10 +639,15 @@ async fn run(
                     }
                     let stop = Arc::new(AtomicBool::new(false));
                     let change = Arc::new(Mutex::new(None));
-                    share = Some(ShareHandle { stop: stop.clone(), change: change.clone() });
+                    let place = Arc::new(Mutex::new(None));
+                    share = Some(ShareHandle {
+                        stop: stop.clone(),
+                        change: change.clone(),
+                        place: place.clone(),
+                    });
                     let (conn, ctx) = (conn.clone(), ctx.clone());
                     tokio::spawn(async move {
-                        let error = share_screen(&conn, &ctx, opts, stop, change).await.err().map(|e| format!("{e:#}"));
+                        let error = share_screen(&conn, &ctx, opts, stop, change, place).await.err().map(|e| format!("{e:#}"));
                         let lost = conn.close_reason().is_some();
                         ctx.emit(Event::ShareStopped { error, lost });
                     });
@@ -901,6 +930,7 @@ async fn share_screen(
     mut opts: ShareOptions,
     stop: Arc<AtomicBool>,
     change: Arc<Mutex<Option<ShareOptions>>>,
+    place: Arc<Mutex<Option<screen::CameraPlace>>>,
 ) -> Result<()> {
     let (mut send, mut recv) = conn.open_bi().await?;
     let request = match opts.reach {
@@ -981,8 +1011,16 @@ async fn share_screen(
                 // Depuis quand aucune image n'a pu être préparée.
                 let mut failing: Option<Instant> = None;
                 // Nouvelle source, ouverte pendant que l'ancienne continue.
-                let mut next = None;
+                let mut next: Option<(ShareOptions, Captured)> = None;
                 while !capture_stop.load(Ordering::Relaxed) {
+                    let moved = place.lock().unwrap().take();
+                    if let Some(place) = moved {
+                        opts.place_camera(place);
+                        if let Some((o, _)) = &mut next {
+                            o.place_camera(place);
+                        }
+                        encoder.place_camera(place);
+                    }
                     let asked = change.lock().unwrap().take();
                     if let Some(o) = asked {
                         match capture_frames(o.source, period(&o), capture_stop.clone()) {

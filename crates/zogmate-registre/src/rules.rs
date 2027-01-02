@@ -99,6 +99,10 @@ pub const SEND_DELAY: u64 = 7 * DAY;
 /// en ouvrant des comptes.
 pub const SEND_AT_ONCE_BEFORE: u64 = 1_798_401_600;
 
+/// Les comptes ouverts jusqu'au 31 décembre 2026 à 13 h 54 min 51 s, heure de Paris,
+/// ont le badge des premiers. Une date passée : personne ne peut plus l'avoir.
+pub const ALPHA_UNTIL: u64 = 1_798_721_691;
+
 /// Le moment à partir duquel un compte ouvert à `opened` peut donner.
 pub fn send_from(opened: u64) -> u64 {
     if opened < SEND_AT_ONCE_BEFORE {
@@ -113,7 +117,7 @@ pub fn send_from(opened: u64) -> u64 {
 pub const FEEDBACK_ACCEPTED: u32 = 50;
 pub const FEEDBACK_DONE: u32 = 100;
 /// Feedbacks qu'une personne peut envoyer en un jour, et leur longueur.
-pub const FEEDBACK_DAILY: usize = 5;
+pub const FEEDBACK_DAILY: usize = 20;
 pub const FEEDBACK_MIN: usize = 10;
 pub const FEEDBACK_MAX: usize = 1_500;
 /// Poids d'une capture jointe, en octets. Une fois signée et envoyée, elle doit
@@ -406,6 +410,9 @@ pub fn price(level: u8) -> Option<u32> {
         .copied()
 }
 
+/// Le niveau le plus haut.
+const MYTHIC: u8 = 5;
+
 /// Remise d'un pack, en centièmes.
 pub const PACK_DISCOUNT: u32 = 30;
 
@@ -420,6 +427,13 @@ pub const SHOP_DISCOUNT: u32 = 30;
 /// Ce que la vitrine prend chaque jour dans chaque rayon : peu commun, rare,
 /// épique, puis légendaire et mythique ensemble.
 const SHOP: [usize; 4] = [2, 2, 1, 1];
+/// Un achat jamais porté se rend pendant quatorze jours. Porté, il ne se rend que
+/// dans l'heure qui suit l'achat : sinon, la boutique prêterait ses objets.
+pub const RETURN_DELAY: u64 = 14 * DAY;
+pub const RETURN_WORN: u64 = 3_600;
+/// Achats rendus au plus par mois. Un pack compte pour un.
+pub const RETURNS_MONTHLY: u32 = 3;
+
 /// Objets qu'une liste d'envies peut contenir.
 pub const WISHES: usize = 6;
 
@@ -501,6 +515,11 @@ impl Catalogue {
 
     pub fn price(&self, item: Item) -> Option<u32> {
         self.0.get(&item).and_then(|l| price(*l))
+    }
+
+    /// Du niveau le plus cher.
+    pub fn mythic(&self, item: Item) -> bool {
+        self.0.get(&item) == Some(&MYTHIC)
     }
 
     pub fn prices(&self) -> Vec<(Item, u32)> {

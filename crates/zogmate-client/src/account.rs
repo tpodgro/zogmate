@@ -87,9 +87,10 @@ impl Bundle {
             if let Ok(old) = std::fs::read(&path)
                 && old != data
             {
-                let _ = std::fs::write(dir.join(format!("{name}.ancien")), old);
+                let _ = crate::net::write_secret(&dir.join(format!("{name}.ancien")), &old);
             }
-            std::fs::write(&path, data).with_context(|| format!("écriture de {name}"))?;
+            crate::net::write_secret(&path, &data)
+                .with_context(|| format!("écriture de {name}"))?;
         }
         Ok(())
     }

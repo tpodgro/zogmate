@@ -7,6 +7,7 @@
 use anyhow::Result;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread::Thread;
 use std::time::{Duration, Instant};
 
 /// Sans nouvelles de la carte son depuis ce temps, le flux est mort : certains
@@ -47,6 +48,8 @@ pub struct Link {
     /// Depuis quand un micro ne donne que des zéros ([`HEARD`] : il a donné du
     /// son, ou ce n'est pas un micro).
     blank: AtomicU64,
+    /// Qui attend le prochain bloc de la carte son.
+    waiter: OnceLock<Thread>,
 }
 
 const HEARD: u64 = u64::MAX;
@@ -60,6 +63,7 @@ impl Default for Link {
             worked: AtomicBool::new(false),
             beat: AtomicU64::new(now()),
             blank: AtomicU64::new(HEARD),
+            waiter: OnceLock::new(),
         }
     }
 }
@@ -102,6 +106,21 @@ impl Link {
     #[cfg(any(target_os = "android", feature = "relay"))]
     pub fn lose(&self) {
         self.broken.store(true, Ordering::Relaxed);
+    }
+
+    /// Un bloc vient d'entrer ou de sortir : réveille le fil qui l'attend. À appeler
+    /// depuis la carte son : ni verrou, ni mémoire à réserver.
+    pub fn ring(&self) {
+        if let Some(waiter) = self.waiter.get() {
+            waiter.unpark();
+        }
+    }
+
+    /// Dort jusqu'au prochain bloc, et pas plus que `most`. Toujours appelé par le même
+    /// fil. Un bloc arrivé juste avant ne se perd pas : il réveille aussitôt.
+    pub fn wait(&self, most: Duration) {
+        self.waiter.get_or_init(std::thread::current);
+        std::thread::park_timeout(most);
     }
 
     /// Note une erreur du flux, sauf si elle ne l'empêche pas de continuer.

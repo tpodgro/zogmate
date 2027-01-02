@@ -1,7 +1,7 @@
 //! Réglages personnels : une fenêtre à rubriques, tout s'applique aussitôt.
 use super::form::{self, Btn, Page, Section};
 use super::i18n::{self, tr};
-use super::settings::Voicing;
+use super::settings::{Settings, Voicing};
 use super::theme::{self, pal};
 use super::{App, alerts, calibrate, finder, icons, profile, sparks, update_ui};
 use eframe::egui::{self, Color32, RichText};
@@ -167,6 +167,29 @@ struct Changed {
     sample: Option<Sound>,
 }
 
+/// La résolution et les images par seconde d'un partage d'écran, chacune à part.
+/// Rend vrai si l'une des deux a changé.
+pub(super) fn share_quality(ui: &mut egui::Ui, s: &mut Settings) -> bool {
+    let heights = [
+        (720, "720p"),
+        (1080, "1080p"),
+        (1440, "1440p"),
+        (0, tr("Native")),
+    ];
+    let hint = tr("Native : la taille d'origine");
+    let size = form::pick(ui, tr("Résolution"), hint, &mut s.share_height, &heights);
+    let rates = [
+        (5, "5"),
+        (10, "10"),
+        (15, "15"),
+        (30, "30"),
+        (45, "45"),
+        (60, "60"),
+    ];
+    let hint = tr("Plus il y en a, plus c'est fluide et plus il faut de débit");
+    size | form::pick(ui, tr("Images par seconde"), hint, &mut s.share_fps, &rates)
+}
+
 impl App {
     pub(super) fn ui_settings(&mut self, ctx: &egui::Context) {
         if !self.settings_open || self.settings_tab != REPORT {
@@ -221,8 +244,13 @@ impl App {
         if let Some(sound) = changed.sample {
             self.controls.sample(sound);
         }
+        // Un curseur qu'on tire change à chaque image : le son suit tout de suite, mais
+        // écrire sur le disque et prévenir le serveur attendent qu'il soit lâché.
+        let sliding = changed.any && ctx.input(|i| i.pointer.primary_down());
         if changed.any {
-            self.settings.saver.apply();
+            if !sliding {
+                zogmate_client::saver::choose(self.settings.saver, self.settings.saver_game);
+            }
             self.controls.set_sfx_volume(if self.settings.sounds {
                 self.settings.sound_volume
             } else {
@@ -245,8 +273,12 @@ impl App {
             self.controls.set_mic_gain(self.settings.mic_gain);
             super::calibrate::apply_treatment(&self.controls, &self.settings);
             self.keys.set_ptt(self.settings.ptt_key);
-            self.settings.save();
-            if self.view.is_some() {
+            if sliding {
+                self.unsaved = Some(std::time::Instant::now());
+            } else {
+                self.settings.save();
+            }
+            if self.view.is_some() && !sliding {
                 self.send(ClientMsg::SetPrefs {
                     accept_pokes: self.settings.accept_pokes,
                 });
@@ -337,6 +369,19 @@ impl App {
                 "Par-dessus une application en plein écran"
                 | "Quand une application est en plein écran",
             ) if !cfg!(windows) => return None,
+            (LOOK, "Fermeture directe") if !cfg!(windows) => return None,
+            (
+                _,
+                "Économiser en plein écran"
+                | "Réseau en jeu"
+                | "Processeur en jeu"
+                | "Mémoire en jeu",
+            ) if !cfg!(windows) => {
+                return None;
+            }
+            (_, "Réseau en jeu" | "Processeur en jeu" | "Mémoire en jeu") => {
+                there(s.saver_game.on, "Économiser en plein écran")
+            }
             (_, "Par-dessus une application en plein écran") if s.alerts => {
                 there(s.alerts_outside, "Hors de Zogmate, sur le bureau")
             }
@@ -354,10 +399,16 @@ impl App {
             (_, "Installer les mises à jour dès qu'elles arrivent") if !store => return None,
             (
                 UPDATES,
-                "Installer les mises à jour dès qu'elles arrivent" | "Vérifier maintenant",
+                "Installer les mises à jour dès qu'elles arrivent"
+                | "Vérifier maintenant"
+                | "Nouveautés",
             ) if store => there(true, ""),
             (UPDATES, _) if store => return None,
-            (_, "L'installer automatiquement") if !self.updates.installed() => return None,
+            (_, "L'installer automatiquement" | "Limiter la vitesse de téléchargement")
+                if !self.updates.installed() =>
+            {
+                return None;
+            }
             _ => there(true, ""),
         })
     }
@@ -387,6 +438,7 @@ impl App {
                     ui,
                     &mut s.check_updates,
                     &mut s.auto_update,
+                    &mut s.limit_updates,
                     &mut self.updates,
                 );
             }
@@ -394,39 +446,9 @@ impl App {
         }
     }
 
-    /// Trois qualités en clair, les chiffres dessous.
     fn screen_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
         let s = &mut self.settings;
-        for (icon, name, hint, height, fps) in [
-            (
-                icons::GAMEPAD,
-                tr("Fluide"),
-                tr("720p, 60 images par seconde. Pour les jeux rapides."),
-                720,
-                60,
-            ),
-            (
-                icons::SCREEN,
-                tr("Nette"),
-                tr("1080p, 30 images par seconde. Convient presque toujours."),
-                1080,
-                30,
-            ),
-            (
-                icons::FULLSCREEN,
-                tr("Native"),
-                tr("La taille de ton écran. Demande une bonne connexion."),
-                0,
-                30,
-            ),
-        ] {
-            let on = (s.share_height, s.share_fps) == (height, fps);
-            if form::choice(ui, icon, name, hint, Some(on)) && !on {
-                (s.share_height, s.share_fps) = (height, fps);
-                changed.any = true;
-            }
-            ui.add_space(4.0);
-        }
+        form::group(ui, "", |ui| changed.any |= share_quality(ui, s));
         form::group(ui, "", |ui| {
             changed.any |= form::toggle(
                 ui,
@@ -440,6 +462,12 @@ impl App {
                 tr("Étirer l'image"),
                 tr("Un jeu en 4/3 remplit l'image, sans bandes noires"),
             );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.share_whispers,
+                tr("Accepter les chuchotements"),
+                tr("On peut te chuchoter pendant que tu partages ton écran"),
+            );
             if !s.sparks_off {
                 changed.any |= form::toggle(
                     ui,
@@ -448,24 +476,6 @@ impl App {
                     tr("Il disparaît de Zogmate tant que tu partages ton écran"),
                 );
             }
-        });
-        let more = tr("Choisir la résolution et les images par seconde");
-        form::fold(ui, finder::QUALITY, more, |ui| {
-            form::group(ui, "", |ui| {
-                let heights = [(720, "720p"), (1080, "1080p"), (0, tr("Native"))];
-                changed.any |= form::pick(ui, tr("Résolution"), "", &mut s.share_height, &heights);
-                let rates = [
-                    (5, "5"),
-                    (10, "10"),
-                    (15, "15"),
-                    (30, "30"),
-                    (45, "45"),
-                    (60, "60"),
-                ];
-                let hint = tr("Plus il y en a, plus c'est fluide et plus il faut de débit");
-                changed.any |=
-                    form::pick(ui, tr("Images par seconde"), hint, &mut s.share_fps, &rates);
-            });
         });
     }
 
@@ -507,6 +517,17 @@ impl App {
             if form::pick(ui, tr("Langue"), "", &mut s.language, &langs) {
                 i18n::set(&s.language);
                 changed.any = true;
+            }
+            // Ailleurs, il n'y a pas d'icône où se ranger : la croix ferme toujours.
+            if cfg!(windows) {
+                changed.any |= form::toggle(
+                    ui,
+                    &mut s.close_quits,
+                    tr("Fermeture directe"),
+                    tr(
+                        "La croix ferme complètement Zogmate. Sinon, il reste ouvert près de l'horloge",
+                    ),
+                );
             }
             changed.any |= form::toggle(
                 ui,
@@ -602,7 +623,7 @@ impl App {
         let balance = self.sparks_balance();
         let veiled = self.sparks_veiled();
         let ready = !self.sparks_busy();
-        let (mut hear, mut choose, mut buy) = (None, None, None);
+        let (mut hear, mut choose, mut buy, mut undo) = (None, None, None, None);
         // Toujours là, repliée : les réglages dessous ne bougent pas quand on choisit « Voix ».
         form::fold(
             ui,
@@ -624,7 +645,11 @@ impl App {
                             (Some(p), _) => tf!("{} Sparks", p),
                             (None, _) => String::new(),
                         };
-                        form::row(ui, v.name, &hint, 290.0, |ui| {
+                        let bought = self.undo_voice(v.id);
+                        let sure = bought.as_ref().and_then(|p| self.undo_text(p));
+                        let room = if bought.is_some() { 420.0 } else { 290.0 };
+                        let hint = sure.unwrap_or(hint);
+                        form::row(ui, v.name, &hint, room, |ui| {
                             if v.id == now.id {
                                 Btn::quiet(tr("Choisie")).small().enabled(false).show(ui);
                             } else if owned {
@@ -641,6 +666,11 @@ impl App {
                             if Btn::plain(tr("Écouter")).small().show(ui) {
                                 hear = Some(v.id);
                             }
+                            if let Some(bought) = bought
+                                && let Some(clicked) = self.undo_buttons(ui, &bought)
+                            {
+                                undo = Some((bought, clicked));
+                            }
                         });
                     }
                     self.ui_sparks_message(ui);
@@ -654,6 +684,9 @@ impl App {
         }
         if let Some(id) = buy {
             self.buy_voice(id);
+        }
+        if let Some((purchase, clicked)) = undo {
+            self.undo(&purchase, clicked);
         }
         // Même hors connexion, et sans être à moi : c'est un essai.
         if let Some(phrase) = hear
@@ -1018,12 +1051,65 @@ impl App {
                 tr("Décor du lobby et images du tchat moins détaillés, flammes sans 3D"),
             );
         });
+        if cfg!(windows) {
+            self.saver_game(ui, changed);
+        }
         form::note(
             ui,
             tr(
                 "Tes autres réglages ne changent pas : ils reviennent dès que tu coupes l'économie. Un partage d'écran déjà lancé garde sa qualité.",
             ),
         );
+    }
+
+    /// Les mêmes économies, seulement pendant un jeu.
+    fn saver_game(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {
+        let always = self.settings.saver;
+        let s = &mut self.settings.saver_game;
+        let hint = |already: bool, hint| {
+            if already {
+                tr("Déjà économisé en permanence")
+            } else {
+                hint
+            }
+        };
+        form::group(ui, tr("Pendant un jeu"), |ui| {
+            changed.any |= form::toggle(
+                ui,
+                &mut s.on,
+                tr("Économiser en plein écran"),
+                tr(
+                    "Quand un jeu ou une autre application prend tout l'écran. Tout revient quelques secondes après sa fermeture",
+                ),
+            );
+            if !s.on {
+                return;
+            }
+            changed.any |= form::toggle(
+                ui,
+                &mut s.network,
+                tr("Réseau en jeu"),
+                hint(
+                    always.network,
+                    tr("Voix, partages, fichiers, images et mises à jour"),
+                ),
+            );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.cpu,
+                tr("Processeur en jeu"),
+                hint(always.cpu, tr("Animations et flammes en 3D")),
+            );
+            changed.any |= form::toggle(
+                ui,
+                &mut s.memory,
+                tr("Mémoire en jeu"),
+                hint(
+                    always.memory,
+                    tr("Décor du lobby, images du tchat et flammes en 3D"),
+                ),
+            );
+        });
     }
 
     fn developer_page(&mut self, ui: &mut egui::Ui, changed: &mut Changed) {

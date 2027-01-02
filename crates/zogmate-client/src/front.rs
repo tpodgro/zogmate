@@ -18,6 +18,66 @@ pub fn other_app_fullscreen() -> bool {
     }
 }
 
+/// L'application en plein écran, même quand on la quitte des yeux : un jeu en « plein
+/// écran fenêtré » tourne toujours pendant qu'on clique sur un autre écran.
+#[derive(Default)]
+pub struct Fullscreen {
+    /// Sa fenêtre et son programme.
+    #[cfg(windows)]
+    last: Option<(isize, u32)>,
+}
+
+impl Fullscreen {
+    #[cfg(windows)]
+    pub fn there(&mut self) -> bool {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        if other_app_fullscreen() {
+            let window = unsafe { GetForegroundWindow() };
+            self.last = Some((window as isize, owner(window)));
+            return true;
+        }
+        self.last = self.last.filter(|&(window, pid)| {
+            let window = window as windows_sys::Win32::Foundation::HWND;
+            // Une fenêtre fermée n'a plus de programme.
+            pid != 0 && owner(window) == pid && on_screen(window) && covers_screen(window)
+        });
+        self.last.is_some()
+    }
+
+    #[cfg(not(windows))]
+    pub fn there(&mut self) -> bool {
+        other_app_fullscreen()
+    }
+}
+
+/// Le programme de cette fenêtre, zéro si elle n'existe pas.
+#[cfg(windows)]
+fn owner(window: windows_sys::Win32::Foundation::HWND) -> u32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    pid
+}
+
+/// Ni cachée, ni mise de côté par Windows : une application du Store fermée, ou une
+/// fenêtre d'un autre bureau virtuel.
+#[cfg(windows)]
+fn on_screen(window: windows_sys::Win32::Foundation::HWND) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    let mut cloaked = 0u32;
+    // SAFETY : Windows écrit quatre octets, la taille annoncée.
+    unsafe {
+        DwmGetWindowAttribute(
+            window,
+            DWMWA_CLOAKED as u32,
+            (&raw mut cloaked).cast(),
+            size_of::<u32>() as u32,
+        );
+        IsWindowVisible(window) != 0 && cloaked == 0
+    }
+}
+
 /// Un moment où ne pas déranger : la même chose, ou une présentation.
 #[cfg(windows)]
 pub fn busy() -> bool {
@@ -137,9 +197,128 @@ pub fn refresh_rate(_window: isize) -> Option<u32> {
     None
 }
 
-/// Une autre application, au premier plan, cache-t-elle cette fenêtre en entier ?
+/// Personne ne peut-il voir cette fenêtre ? D'autres la cachent en entier, ou elle est sur
+/// un autre bureau.
 #[cfg(windows)]
 pub fn covered(window: isize) -> bool {
+    front_covers(window) || others_cover(window)
+}
+
+/// Les fenêtres posées au-dessus de celle-ci la cachent-elles, à elles toutes ? Celle du
+/// premier plan est parfois sur un autre écran. Dans le doute, elle se voit.
+#[cfg(windows)]
+fn others_cover(window: isize) -> bool {
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+    };
+    use windows_sys::Win32::Graphics::Gdi::GetWindowRgnBox;
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GW_HWNDPREV, GWL_EXSTYLE, GetWindow, GetWindowLongW, GetWindowRect,
+        GetWindowThreadProcessId, IsIconic, IsWindowVisible, WS_EX_LAYERED,
+        WS_EX_NOREDIRECTIONBITMAP, WS_EX_TRANSPARENT,
+    };
+    // Celles-ci peuvent laisser voir ce qu'il y a derrière.
+    const CLEAR: u32 = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP;
+    // SAFETY : chaque appel supporte une fenêtre fermée entre-temps, et n'écrit que dans la
+    // place qu'on lui donne.
+    unsafe {
+        let cloaked = |window| {
+            let mut hidden = 0u32;
+            DwmGetWindowAttribute(
+                window,
+                DWMWA_CLOAKED as u32,
+                (&raw mut hidden).cast(),
+                size_of::<u32>() as u32,
+            ) == 0
+                && hidden != 0
+        };
+        let own = window as windows_sys::Win32::Foundation::HWND;
+        let mut rect: RECT = std::mem::zeroed();
+        if own.is_null() || GetWindowRect(own, &mut rect) == 0 {
+            return false;
+        }
+        if cloaked(own) {
+            return true;
+        }
+        let sides = |r: RECT| [r.left, r.top, r.right, r.bottom];
+        let own_rect = sides(rect);
+        let mut over = Vec::new();
+        let mut at = own;
+        // L'ordre des fenêtres peut changer pendant qu'on le lit : on ne tourne pas sans fin.
+        for _ in 0..1000 {
+            at = GetWindow(at, GW_HWNDPREV);
+            if at.is_null() {
+                break;
+            }
+            let mut pid = 0;
+            GetWindowThreadProcessId(at, &mut pid);
+            if IsWindowVisible(at) == 0
+                || IsIconic(at) != 0
+                || pid == GetCurrentProcessId()
+                || GetWindowLongW(at, GWL_EXSTYLE) as u32 & CLEAR != 0
+                || cloaked(at)
+                || is_shell(&class_of(at))
+                // Une fenêtre découpée n'occupe pas tout son cadre.
+                || GetWindowRgnBox(at, &mut rect) != 0
+            {
+                continue;
+            }
+            // Le cadre qu'on voit, sans le bord invisible qui sert à la redimensionner.
+            if DwmGetWindowAttribute(
+                at,
+                DWMWA_EXTENDED_FRAME_BOUNDS as u32,
+                (&raw mut rect).cast(),
+                size_of::<RECT>() as u32,
+            ) == 0
+            {
+                over.push(sides(rect));
+            }
+        }
+        hidden_by(own_rect, &over)
+    }
+}
+
+/// Ces cadres recouvrent-ils, ensemble, tout celui-ci ? Comme [`holds`], on ne chipote pas
+/// sur le bord.
+#[cfg(any(windows, test))]
+fn hidden_by(own: [i32; 4], over: &[[i32; 4]]) -> bool {
+    const EDGE: i32 = 12;
+    let [x0, y0, x1, y1] = own;
+    if x1 <= x0 || y1 <= y0 {
+        return false;
+    }
+    // Ce qu'on voit encore, en morceaux.
+    let mut seen = vec![[x0 + EDGE, y0 + EDGE, x1 - EDGE, y1 - EDGE]];
+    for &[l, t, r, b] in over {
+        let mut left = Vec::new();
+        for [x0, y0, x1, y1] in seen {
+            let (l, t, r, b) = (l.max(x0), t.max(y0), r.min(x1), b.min(y1));
+            if l >= r || t >= b {
+                left.push([x0, y0, x1, y1]);
+                continue;
+            }
+            let around = [
+                [x0, y0, x1, t],
+                [x0, b, x1, y1],
+                [x0, t, l, b],
+                [r, t, x1, b],
+            ];
+            left.extend(around.into_iter().filter(|[a, b, c, d]| a < c && b < d));
+        }
+        seen = left;
+        // Trop morcelé pour que ce soit caché.
+        if seen.is_empty() || seen.len() > 200 {
+            break;
+        }
+    }
+    seen.iter().all(|[x0, y0, x1, y1]| x0 >= x1 || y0 >= y1)
+}
+
+/// L'application au premier plan cache-t-elle cette fenêtre en entier ?
+#[cfg(windows)]
+fn front_covers(window: isize) -> bool {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -381,6 +560,66 @@ mod tests {
     fn asking_about_no_window_is_harmless() {
         assert!(refresh_rate(0).is_none_or(|hertz| hertz >= 20));
         assert!(!covered(0));
+    }
+
+    /// Un jeu qu'on ne regarde plus compte encore, jusqu'à sa fermeture.
+    #[cfg(windows)]
+    #[test]
+    fn a_game_left_running_still_counts() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE,
+            SW_SHOWNOACTIVATE, ShowWindow, WS_EX_NOACTIVATE, WS_POPUP,
+        };
+        let class: Vec<u16> = "Static\0".encode_utf16().collect();
+        let window = unsafe {
+            CreateWindowExW(
+                WS_EX_NOACTIVATE,
+                class.as_ptr(),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                GetSystemMetrics(SM_CXSCREEN),
+                GetSystemMetrics(SM_CYSCREEN),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            )
+        };
+        assert!(!window.is_null());
+        let last = Some((window as isize, owner(window)));
+        unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+        assert!(Fullscreen { last }.there());
+        unsafe { ShowWindow(window, SW_HIDE) };
+        assert_eq!(Fullscreen { last }.there(), other_app_fullscreen());
+        unsafe { DestroyWindow(window) };
+        assert_eq!(Fullscreen { last }.there(), other_app_fullscreen());
+    }
+
+    /// Une fenêtre fermée entre-temps ne passe pas pour un jeu qui tourne.
+    #[cfg(windows)]
+    #[test]
+    fn a_closed_game_is_forgotten() {
+        let mut seen = Fullscreen {
+            last: Some((0x7FFF_FFF0, 1234)),
+        };
+        assert_eq!(seen.there(), other_app_fullscreen());
+    }
+
+    #[test]
+    fn several_windows_hide_ours_together() {
+        let ours = [100, 100, 1280, 820];
+        let (left, right) = ([0, 0, 960, 1080], [960, 0, 1920, 1080]);
+        assert!(hidden_by(ours, &[left, right]));
+        assert!(hidden_by(ours, &[[500, 300, 700, 400], right, left]));
+        assert!(!hidden_by(ours, &[left]));
+        assert!(!hidden_by(ours, &[]));
+        // Un jour entre les deux.
+        assert!(!hidden_by(ours, &[left, [980, 0, 1920, 1080]]));
+        // Une fenêtre sans taille n'est cachée par rien.
+        assert!(!hidden_by([0, 0, 0, 0], &[left]));
+        assert!(!hidden_by(ours, &[[0, 0, 1920, 700]]));
     }
 
     #[test]

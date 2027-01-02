@@ -5,6 +5,8 @@
 //!   zogmate-registre code creer vip --note "Tim"
 //!   zogmate-registre code liste
 //!   zogmate-registre code annuler 1a2b3c4d
+//!   zogmate-registre alias liste
+//!   zogmate-registre alias retirer zogma
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand, ValueEnum};
@@ -12,6 +14,8 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
+use zogmate_proto::alias::{HOURS, Standing};
+use zogmate_registre::aliases::Row;
 use zogmate_registre::http::{self, Admin, Service, serve};
 use zogmate_registre::ledger::Ledger;
 use zogmate_registre::rules::{Catalogue, DAY, Tier};
@@ -42,6 +46,24 @@ enum Ordre {
     Code {
         #[command(subcommand)]
         ordre: Code,
+    },
+    /// Gère les alias des serveurs (le registre doit tourner).
+    Alias {
+        #[command(subcommand)]
+        ordre: Alias,
+    },
+}
+
+#[derive(Subcommand)]
+enum Alias {
+    Liste,
+    /// Retire un alias à son serveur. Plus personne ne peut le prendre.
+    Retirer {
+        nom: String,
+    },
+    /// Rend un alias retiré à qui le demandera.
+    Autoriser {
+        nom: String,
     },
 }
 
@@ -96,6 +118,7 @@ fn main() -> Result<()> {
     match args.ordre {
         Ordre::Servir => servir(&args.dossier, args.adresse),
         Ordre::Code { ordre } => code(&args.dossier, args.adresse, ordre),
+        Ordre::Alias { ordre } => alias(&args.dossier, args.adresse, ordre),
     }
 }
 
@@ -119,9 +142,49 @@ fn servir(dossier: &Path, adresse: SocketAddr) -> Result<()> {
     })
 }
 
+fn admin_key(dossier: &Path) -> Result<String> {
+    std::fs::read_to_string(dossier.join("admin.key")).context("lecture de admin.key (avec sudo ?)")
+}
+
+fn alias(dossier: &Path, adresse: SocketAddr, ordre: Alias) -> Result<()> {
+    let key = admin_key(dossier)?;
+    let order = match ordre {
+        Alias::Liste => Admin::Aliases,
+        Alias::Retirer { nom } => Admin::BlockAlias {
+            name: nom,
+            on: true,
+        },
+        Alias::Autoriser { nom } => Admin::BlockAlias {
+            name: nom,
+            on: false,
+        },
+    };
+    let (status, value) = http::order(adresse, &key, &order)?;
+    if status != 200 {
+        bail!("refusé : {}", value["error"].as_str().unwrap_or("?"));
+    }
+    if !matches!(order, Admin::Aliases) {
+        println!("C'est fait.");
+        return Ok(());
+    }
+    for row in serde_json::from_value::<Vec<Row>>(value)? {
+        let standing = match row.standing {
+            Standing::Waiting { hours, lively } => {
+                let people = if lively { "" } else { ", pas assez de monde" };
+                format!("en attente ({hours} h sur {HOURS}{people})")
+            }
+            Standing::Active => "ouvert".into(),
+            Standing::Quiet { days } => format!("calme, suspendu dans {days} j"),
+            Standing::Suspended { days } => format!("suspendu, libéré dans {days} j"),
+            _ => String::new(),
+        };
+        println!("{:<24}  {}  {standing}", row.name, &row.server[..13]);
+    }
+    Ok(())
+}
+
 fn code(dossier: &Path, adresse: SocketAddr, ordre: Code) -> Result<()> {
-    let key = std::fs::read_to_string(dossier.join("admin.key"))
-        .context("lecture de admin.key (avec sudo ?)")?;
+    let key = admin_key(dossier)?;
     let order = match ordre {
         Code::Creer {
             palier,

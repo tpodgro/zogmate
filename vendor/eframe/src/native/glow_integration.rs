@@ -7,7 +7,13 @@
 
 #![allow(clippy::undocumented_unsafe_blocks)]
 
-use std::{cell::RefCell, num::NonZeroU32, rc::Rc, sync::Arc, time::Instant};
+use std::{
+    cell::RefCell,
+    num::NonZeroU32,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use egui_winit::ActionRequested;
 use glutin::{
@@ -446,26 +452,11 @@ impl WinitApp for GlowWinitApp<'_> {
         &mut self,
         _: &ActiveEventLoop,
         _: winit::event::DeviceId,
-        event: winit::event::DeviceEvent,
+        _event: winit::event::DeviceEvent,
     ) -> crate::Result<EventResult> {
-        if let winit::event::DeviceEvent::MouseMotion { delta } = event {
-            if let Some(running) = &mut self.running {
-                let mut glutin = running.glutin.borrow_mut();
-                if let Some(viewport) = glutin
-                    .focused_viewport
-                    .and_then(|viewport| glutin.viewports.get_mut(&viewport))
-                {
-                    if let Some(egui_winit) = viewport.egui_winit.as_mut() {
-                        egui_winit.on_mouse_motion(delta);
-                    }
-
-                    if let Some(window) = viewport.window.as_ref() {
-                        return Ok(EventResult::RepaintNext(window.id()));
-                    }
-                }
-            }
-        }
-
+        // Zogmate: the original redraws the focused window each time the mouse moves, even far
+        // outside of it. Nothing here uses the raw motion of the mouse, and the moves over the
+        // window arrive as `CursorMoved`.
         Ok(EventResult::Wait)
     }
 
@@ -680,10 +671,15 @@ impl GlowWinitRunning<'_> {
 
         let screen_size_in_pixels: [u32; 2] = window.inner_size().into();
 
+        // Zogmate: the card is far behind, this frame would only take memory.
+        let skipped = !hidden && ready.is_ok() && under_way.full(painter.gl());
+
         if hidden {
             if ready.is_ok() {
                 update_textures(&mut painter, &std::mem::take(pending_textures));
             }
+        } else if skipped {
+            integration.egui_ctx.request_repaint_of(viewport_id);
         } else if ready.is_ok() {
             if !clear_before_update {
                 painter.clear(screen_size_in_pixels, clear_color);
@@ -738,11 +734,11 @@ impl GlowWinitRunning<'_> {
             profiling::scope!("swap_buffers");
             // Zogmate: a frame that could not be shown is no reason to quit.
             let shown = ready.and_then(|context| {
-                if hidden {
+                if hidden || skipped {
                     return Ok(());
                 }
                 gl_surface.swap_buffers(context)?;
-                under_way.wait(painter.gl());
+                under_way.sent(painter.gl());
                 Ok(())
             });
             frame_timer.resume();
@@ -969,6 +965,14 @@ fn note_frame(
 /// keeping images that have been replaced or freed since.
 fn keep_textures(pending: &mut egui::TexturesDelta, newer: egui::TexturesDelta) {
     if !pending.set.is_empty() {
+        // A shared screen repaints the same area each time: only its last image is useful.
+        let area = |id: egui::TextureId, delta: &egui::epaint::ImageDelta| {
+            delta.pos.map(|pos| (id, pos, delta.image.size()))
+        };
+        let repainted: HashSet<_> = (newer.set.iter())
+            .filter_map(|(id, delta)| area(*id, delta))
+            .collect();
+        (pending.set).retain(|(id, delta)| area(*id, delta).is_none_or(|a| !repainted.contains(&a)));
         let replaced: HashSet<egui::TextureId> = newer
             .set
             .iter()
@@ -1005,17 +1009,23 @@ fn update_textures(painter: &mut egui_glow::Painter, textures: &egui::TexturesDe
 /// `swap_buffers` wait (a covered window, vsync turned off in the driver's settings), a driver may
 /// queue them faster than the card, busy with a game, gets through them.
 #[derive(Default)]
-struct UnderWay(std::collections::VecDeque<glow::Fence>);
+struct UnderWay {
+    frames: std::collections::VecDeque<glow::Fence>,
+    /// Since when the oldest one has been late.
+    late: Option<Instant>,
+}
 
 impl UnderWay {
     /// Frames allowed to wait, for all windows.
     const MOST: usize = 4;
     /// A card that is stuck does not stop the application, it only slows it down.
     const PATIENCE: i32 = 250_000_000;
+    /// After this long, the oldest frame is no longer expected.
+    const GIVE_UP: Duration = Duration::from_secs(5);
 
     /// Call after each frame: waits for the oldest one if there are too many.
     #[expect(unsafe_code)]
-    fn wait(&mut self, gl: &glow::Context) {
+    fn sent(&mut self, gl: &glow::Context) {
         use glow::HasContext as _;
 
         let version = gl.version();
@@ -1024,18 +1034,38 @@ impl UnderWay {
             return;
         }
         // SAFETY: the caller made the context current, and it has fences.
-        unsafe {
-            if let Ok(fence) = gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0) {
-                self.0.push_back(fence);
+        if let Ok(fence) = unsafe { gl.fence_sync(glow::SYNC_GPU_COMMANDS_COMPLETE, 0) } {
+            self.frames.push_back(fence);
+        }
+        self.full(gl);
+    }
+
+    /// Call before each frame: true if the card is so late that this one must be skipped, or
+    /// its images would pile up in memory.
+    #[expect(unsafe_code)]
+    fn full(&mut self, gl: &glow::Context) -> bool {
+        use glow::HasContext as _;
+
+        while self.frames.len() > Self::MOST {
+            let Some(oldest) = self.frames.front() else {
+                break;
+            };
+            // SAFETY: the caller made the context current, and this fence comes from it.
+            let waited = unsafe {
+                gl.client_wait_sync(*oldest, glow::SYNC_FLUSH_COMMANDS_BIT, Self::PATIENCE)
+            };
+            if waited == glow::TIMEOUT_EXPIRED
+                && self.late.get_or_insert_with(Instant::now).elapsed() < Self::GIVE_UP
+            {
+                return true;
             }
-            while self.0.len() > Self::MOST {
-                let Some(oldest) = self.0.pop_front() else {
-                    break;
-                };
-                gl.client_wait_sync(oldest, glow::SYNC_FLUSH_COMMANDS_BIT, Self::PATIENCE);
-                gl.delete_sync(oldest);
+            self.late = None;
+            if let Some(oldest) = self.frames.pop_front() {
+                // SAFETY: same as above.
+                unsafe { gl.delete_sync(oldest) };
             }
         }
+        false
     }
 }
 
@@ -1667,6 +1697,10 @@ fn render_immediate_viewport(
                 update_textures(&mut painter.borrow_mut(), &std::mem::take(pending_textures));
                 return Ok(());
             }
+            if under_way.full(painter.borrow().gl()) {
+                egui_ctx.request_repaint_of(viewport.ids.parent);
+                return Ok(());
+            }
 
             egui_glow::painter::clear(
                 painter.borrow().gl(),
@@ -1683,7 +1717,7 @@ fn render_immediate_viewport(
 
             profiling::scope!("swap_buffers");
             gl_surface.swap_buffers(current_gl_context)?;
-            under_way.wait(painter.borrow().gl());
+            under_way.sent(painter.borrow().gl());
             Ok(())
         },
     );

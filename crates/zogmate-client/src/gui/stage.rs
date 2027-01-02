@@ -133,6 +133,8 @@ pub struct Stage {
     zooms: HashMap<ClientId, Zoom>,
     /// Webcams que je ne veux pas voir.
     hidden_cameras: HashSet<ClientId>,
+    /// Le réglage de l'image de ma webcam, ouvert.
+    pub(super) studio: Option<super::webcam::Studio>,
     /// Où la souris emmène la fenêtre des partages.
     dragged_to: Option<egui::Pos2>,
     /// La fenêtre à part, tant qu'elle est ouverte.
@@ -195,6 +197,7 @@ impl Default for Stage {
             scene_width: 0.0,
             zooms: HashMap::new(),
             hidden_cameras: HashSet::new(),
+            studio: None,
             dragged_to: None,
             window: None,
         }
@@ -363,6 +366,18 @@ fn glow(painter: &egui::Painter, rect: egui::Rect) {
     painter.add(mesh);
 }
 
+/// Change l'image d'une vidéo. À la même taille, elle prend la place de l'ancienne : en
+/// donner une neuve à chaque fois fait réserver bien plus au pilote graphique, qui met
+/// des minutes à le rendre.
+pub(super) fn repaint(texture: &mut egui::TextureHandle, image: egui::ColorImage) {
+    let options = egui::TextureOptions::LINEAR;
+    if texture.size() == image.size {
+        texture.set_partial([0, 0], image, options);
+    } else {
+        texture.set(image, options);
+    }
+}
+
 impl App {
     // -----------------------------------------------------------------------
     // Choix de ce qu'on partage
@@ -376,6 +391,17 @@ impl App {
         self.settings.share_voices = on;
         self.settings.save();
         self.send(ClientMsg::ShareVoices(on));
+    }
+
+    /// Dit au serveur si on peut me chuchoter pendant mes partages, dès que ce
+    /// choix change, d'où qu'il vienne.
+    pub(super) fn share_whispers_tick(&mut self) {
+        let on = self.settings.share_whispers;
+        let Some(v) = self.view.as_mut() else { return };
+        if v.share_no_whispers.is_some() && v.whispers_told != on {
+            v.whispers_told = on;
+            self.send(ClientMsg::ShareWhispers(on));
+        }
     }
 
     pub(super) fn can_voice_share(&self) -> bool {
@@ -416,7 +442,7 @@ impl App {
             camera,
             reach,
         });
-        self.cmd(Command::ChangeShare(self.settings.saver.share(
+        self.cmd(Command::ChangeShare(self.settings.saving().share(
             ShareOptions {
                 source,
                 audio: true,
@@ -429,6 +455,26 @@ impl App {
                 reach: asked,
             },
         )));
+    }
+
+    /// Déplace la webcam de mon partage. Lâchée, sa place sert aussi la prochaine
+    /// fois.
+    pub(super) fn place_camera(&mut self, place: CameraPlace, dropped: bool) {
+        let mut moved = false;
+        let stage = &mut self.stage;
+        for s in [&mut stage.sharing, &mut stage.next_sharing] {
+            if let Some(c) = s.as_mut().and_then(|s| s.camera.as_mut()) {
+                moved |= c.place != place;
+                c.place = place;
+            }
+        }
+        if moved {
+            self.cmd(Command::PlaceCamera(place));
+        }
+        if dropped {
+            self.settings.camera_place = place;
+            self.settings.save();
+        }
     }
 
     pub(super) fn open_share_picker(&mut self) {
@@ -459,6 +505,10 @@ impl App {
     }
 
     pub(super) fn ui_share_picker(&mut self, ctx: &egui::Context) {
+        // Le réglage de la webcam passe devant, et la rend en se fermant.
+        if self.stage.studio.is_some() {
+            return;
+        }
         let Some(mut picker) = self.stage.picker.take() else {
             return;
         };
@@ -505,6 +555,8 @@ impl App {
         let mut start = false;
         let mut reload = false;
         let mut fix_camera = false;
+        let mut tune = None;
+        let look = self.settings.camera_look.clone();
         let camera_access = self.consent.camera;
         let title = if picker.change {
             tr("Que veux-tu montrer à la place ?")
@@ -644,6 +696,11 @@ impl App {
                     if alone {
                         let hint = tr("Elle s'allume quand tu cliques sur Partager");
                         form::row(ui, tr("Ta webcam seule"), hint, 10.0, |_| ());
+                        if let Some(Source::Camera(id)) = picker.selected
+                            && super::webcam::entry(ui, &look)
+                        {
+                            tune = Some(id);
+                        }
                     } else {
                         ui.add_enabled_ui(can_sound, |ui| {
                             let mut on = picker.audio && can_sound;
@@ -663,7 +720,17 @@ impl App {
                             &mut picker.place,
                             &mut picker.size,
                             &picker.cameras,
+                            (
+chosen.and_then(|i| i.texture.as_ref()),
+look.shape.ratio().unwrap_or(16.0 / 9.0),
+),
                         );
+                        if picker.with_camera
+                            && let Some(id) = picker.camera
+                            && super::webcam::entry(ui, &look)
+                        {
+                            tune = Some(id);
+                        }
                     }
                     let v = self.view.as_ref();
                     let aimed = v.filter(|v| v.reaches.is_some());
@@ -695,21 +762,7 @@ impl App {
                     {
                         s.save();
                     }
-                    let mut quality = (s.share_height, s.share_fps);
-                    let mut kinds = vec![
-                        ((720, 60), tr("Fluide")),
-                        ((1080, 30), tr("Nette")),
-                        ((0, 30), tr("Native")),
-                    ];
-                    if !kinds.iter().any(|(q, _)| *q == quality) {
-                        kinds.push((quality, tr("La mienne")));
-                    }
-                    let hint = match quality.0 {
-                        0 => tf!("Taille d'origine, {} images par seconde", quality.1),
-                        h => tf!("{}p, {} images par seconde", h, quality.1),
-                    };
-                    if form::pick(ui, tr("Qualité"), &hint, &mut quality, &kinds) {
-                        (s.share_height, s.share_fps) = quality;
+                    if super::prefs::share_quality(ui, s) {
                         s.save();
                     }
                     if !alone
@@ -740,6 +793,9 @@ impl App {
         });
         picker.voices = wanted;
         keep &= open;
+        if let Some(id) = tune {
+            self.open_studio(id);
+        }
         if fix_camera {
             self.consent.card = Some(What::Camera);
         }
@@ -789,7 +845,7 @@ impl App {
                 camera,
                 reach: picker.reach,
             };
-            let opts = self.settings.saver.share(ShareOptions {
+            let opts = self.settings.saving().share(ShareOptions {
                 source,
                 audio,
                 all_sound,
@@ -890,7 +946,7 @@ impl App {
         let img = egui::ColorImage::from_rgba_premultiplied(size, &pixels);
         match self.textures.get_mut(&id) {
             Some((tex, ver)) => {
-                tex.set(img, egui::TextureOptions::LINEAR);
+                repaint(tex, img);
                 *ver = version;
             }
             None => {
@@ -2165,19 +2221,17 @@ impl App {
             act = TileAct::Dropped(d.0);
         }
 
-        let hovered = ui.rect_contains_pointer(rect) || self.clips.menu == Some(id);
+        // Trop étroite pour un curseur couché, elle l'ouvre debout au-dessus de l'icône.
+        let upright = egui::Id::new(("volume-debout", id));
+        let hovered = ui.rect_contains_pointer(rect)
+            || self.clips.menu == Some(id)
+            || player::upright_open(ui, upright);
         let sounding = self
             .controls
             .share_sound
             .lock()
             .is_ok_and(|s| s.contains(&id));
-        let volume = self
-            .controls
-            .share_volume
-            .lock()
-            .ok()
-            .and_then(|m| m.get(&id).copied())
-            .unwrap_or(1.0);
+        let volume = self.controls.share_volume(id);
 
         let audience = self
             .view
@@ -2187,6 +2241,7 @@ impl App {
             .map_or(0, |a| a.len());
 
         let mut new_volume = None;
+        let mut sound_clicked = false;
         // Le nom en haut à gauche, qui regarde en haut à droite.
         let plate = |right: bool, icon: &str, tint: Color32, text: &str, room: f32| {
             let mut job = icons::text_sized(icon, text, 15.0, Some(tint));
@@ -2290,17 +2345,14 @@ impl App {
             let glyph = |icon: &str| -> egui::WidgetText {
                 icons::text_sized(icon, "", 16.0, Some(Color32::WHITE)).into()
             };
+            let round = |ui: &mut egui::Ui, text: egui::WidgetText| {
+                let b = egui::Button::new(text)
+                    .corner_radius(18)
+                    .min_size(egui::Vec2::splat(36.0));
+                tinted(ui, true, Color32::TRANSPARENT, b)
+            };
             let small = |ui: &mut egui::Ui, text: egui::WidgetText, tip: &str| {
-                tinted(
-                    ui,
-                    true,
-                    Color32::TRANSPARENT,
-                    egui::Button::new(text)
-                        .corner_radius(18)
-                        .min_size(egui::Vec2::splat(36.0)),
-                )
-                .on_hover_text(tip)
-                .clicked()
+                round(ui, text).on_hover_text(tip).clicked()
             };
             // Arrêter de regarder.
             let tip = if is_camera(id) {
@@ -2382,37 +2434,40 @@ impl App {
             if wide && let Some(v) = player::volume(ui, 84.0, volume, 1.5) {
                 new_volume = Some(v);
             }
-            if sound
-                && small(
-                    ui,
-                    glyph(if muted {
-                        icons::VOLUME_OFF
-                    } else {
-                        icons::VOLUME
-                    }),
-                    if hushed {
-                        tr("Entendre ce stream")
-                    } else if muted {
-                        tr("Réactiver le son de ce partage")
-                    } else {
-                        tr("Couper le son de ce partage")
-                    },
-                )
-            {
-                new_volume = Some(match (muted, hushed && volume > 0.0) {
-                    (_, true) => volume,
-                    (true, _) => 1.0,
-                    (false, _) => 0.0,
-                });
+            if sound {
+                let icon = match muted {
+                    true => icons::VOLUME_OFF,
+                    false => icons::VOLUME,
+                };
+                let tip = if hushed {
+                    tr("Entendre ce stream")
+                } else if muted {
+                    tr("Réactiver le son de ce partage")
+                } else {
+                    tr("Couper le son de ce partage")
+                };
+                let b = round(ui, glyph(icon));
+                if wide {
+                    sound_clicked = b.on_hover_text(tip).clicked();
+                } else {
+                    b.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip)
+                    });
+                    sound_clicked = b.clicked();
+                    new_volume = player::upright(ui, upright, &b, volume, 1.5);
+                }
             }
         }
-        if let Some(vol) = new_volume {
+        if new_volume.is_some() || sound_clicked {
             // On règle le son de celui qu'on veut entendre.
             if hushed {
                 act = TileAct::Choose;
             }
-            if let Ok(mut m) = self.controls.share_volume.lock() {
-                m.insert(id, vol);
+            if let Some(vol) = new_volume {
+                self.controls.set_share_volume(id, vol);
+            } else if !hushed || volume <= 0.0 {
+                // Un stream tu par le multiplex garde son volume : le choisir suffit.
+                self.controls.toggle_share_mute(id);
             }
             let identity = self
                 .view
@@ -2420,7 +2475,9 @@ impl App {
                 .and_then(|v| v.clients.get(&id))
                 .map(|c| c.identity.clone())
                 .unwrap_or_default();
-            self.remember_volume(&identity, vol, true);
+            let vol = self.controls.share_volume(id);
+            let before = self.controls.muted_share(id);
+            self.remember_volume(&identity, vol, before, true);
         }
 
         if matches!(act, TileAct::None) {
@@ -2664,11 +2721,15 @@ fn ui_camera_choice(
     place: &mut CameraPlace,
     size: &mut CameraSize,
     all: &[camera::CameraInfo],
+    // Ce qui est partagé, et la forme de la webcam.
+    (behind, ratio): (Option<&egui::TextureHandle>, f32),
 ) {
     let hint = if all.is_empty() {
         tr("Aucune webcam trouvée")
     } else if *place == CameraPlace::Apart {
         tr("À part : chacun la place où il veut")
+    } else if matches!(place, CameraPlace::Free(..)) {
+        tr("Là où tu l'as posée")
     } else {
         tr("Dans un coin de l'image")
     };
@@ -2702,13 +2763,104 @@ fn ui_camera_choice(
         (CameraPlace::BottomRight, "⬊"),
         (CameraPlace::Apart, tr("À part")),
     ];
-    form::pick(ui, tr("Sa place"), "", place, &places);
+    let hint = match *place {
+        CameraPlace::Apart => "",
+        _ => tr("Glisse-la où tu veux sur l'image, ou choisis un coin"),
+    };
+    form::pick(ui, tr("Sa place"), hint, place, &places);
+    if *place != CameraPlace::Apart {
+        place_pad(ui, place, *size, behind, ratio);
+    }
     let sizes = [
         (CameraSize::Small, tr("Petite")),
         (CameraSize::Medium, tr("Moyenne")),
         (CameraSize::Large, tr("Grande")),
     ];
     form::pick(ui, tr("Sa taille"), "", size, &sizes);
+}
+
+/// Ce qui va être partagé, en petit, et la webcam à y glisser.
+fn place_pad(
+    ui: &mut egui::Ui,
+    place: &mut CameraPlace,
+    size: CameraSize,
+    behind: Option<&egui::TextureHandle>,
+    ratio: f32,
+) {
+    let p = pal();
+    let most = egui::vec2(ui.available_width().min(320.0), 180.0);
+    let shape = behind.map_or(egui::vec2(16.0, 9.0), |t| t.size_vec2());
+    let image = shape * (most.x / shape.x).min(most.y / shape.y);
+    let row = egui::vec2(ui.available_width(), image.y + 14.0);
+    let (row, _) = ui.allocate_exact_size(row, egui::Sense::hover());
+    let image =
+        egui::Rect::from_min_size(egui::pos2(row.center().x - image.x / 2.0, row.top()), image);
+    let painter = ui.painter();
+    painter.rect_filled(image, 8.0, Color32::from_rgb(9, 9, 12));
+    if let Some(tex) = behind {
+        egui::Image::new((tex.id(), image.size()))
+            .corner_radius(8)
+            .paint_at(ui, image);
+    }
+    // Sa vraie forme n'est connue qu'une fois allumée : presque toujours du 16/9.
+    let h = (image.width() * size.part() / ratio).min(image.height() * 0.6);
+    let camera = egui::vec2(h * ratio, h);
+    let room = image.size() - camera;
+    let (x, y) = place.spot((room.x, room.y), image.width() / 60.0);
+    let camera = egui::Rect::from_min_size(image.min + egui::vec2(x, y), camera);
+    painter.rect_filled(camera, camera.width() / 18.0, p.accent);
+    let side = camera.height() * 0.6;
+    icons::paint(painter, icons::CAMERA, camera.center(), side, theme::INK);
+    if let Some((to, _)) = drag_camera(ui, image, camera) {
+        *place = to;
+    }
+}
+
+/// La webcam `camera`, posée sur `image`, se glisse. Renvoie sa nouvelle place, et
+/// si elle vient d'être lâchée.
+pub(super) fn drag_camera(
+    ui: &egui::Ui,
+    image: egui::Rect,
+    camera: egui::Rect,
+) -> Option<(CameraPlace, bool)> {
+    let id = ui.id().with("glisser-webcam");
+    let r = ui
+        .interact(camera, id, egui::Sense::drag())
+        .on_hover_cursor(egui::CursorIcon::Grab);
+    // Tenue, elle n'a plus besoin de conseil : il cacherait l'image.
+    let r = match r.dragged() {
+        true => r,
+        false => r.on_hover_text(tr("Glisse ta webcam où tu veux")),
+    };
+    // Où elle est tenue : l'image de l'aperçu suit avec un peu de retard.
+    if r.drag_started()
+        && let Some(from) = ui.input(|i| i.pointer.press_origin())
+    {
+        ui.data_mut(|d| d.insert_temp(id, from - camera.min));
+    }
+    let edge = |rect: egui::Rect| {
+        let line = egui::Stroke::new(2.0_f32, pal().accent);
+        let round = rect.width() / 18.0;
+        ui.painter()
+            .rect_stroke(rect, round, line, egui::StrokeKind::Outside);
+    };
+    if !r.dragged() && !r.drag_stopped() {
+        if r.hovered() {
+            edge(camera);
+        }
+        return None;
+    }
+    let held: egui::Vec2 = ui.data(|d| d.get_temp(id))?;
+    let at = r.interact_pointer_pos()? - held - image.min;
+    let room = image.size() - camera.size();
+    let place = CameraPlace::free((at.x, at.y), (room.x, room.y));
+    let (x, y) = place.spot((room.x, room.y), 0.0);
+    edge(egui::Rect::from_min_size(
+        image.min + egui::vec2(x, y),
+        camera.size(),
+    ));
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    Some((place, r.drag_stopped()))
 }
 
 /// Carte d'un écran ou d'une fenêtre dans le choix du partage.

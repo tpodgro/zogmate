@@ -13,10 +13,14 @@ uniform float u_pixel, u_floor;
 varying vec2 v_at;
 
 float smin(float a, float b, float k) { float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
-// Distance à une mèche : une courbe du second degré qui s'affine.
-float lock(vec3 p, vec3 a, vec3 b, vec3 c, float r0, float r1) {
+// Distance à une mèche : une courbe du second degré qui s'affine. `far` : au-delà, elle ne
+// change plus rien au point, et n'importe quelle distance plus grande convient.
+float lock(vec3 p, vec3 a, vec3 b, vec3 c, float r0, float r1, float far) {
   vec3 m = b - a, n = c - b - m, q = p - a, l = c - a;
   float t = clamp(dot(q, l) / dot(l, l), 0.0, 1.0);
+  // La courbe ne s'écarte jamais de sa corde de plus du quart de `n`.
+  float least = (length(q - l * t) - length(n) * 0.25 - max(r0, r1)) * 0.80;
+  if (least > far) return least;
   // Le point le plus proche de la courbe, en trois corrections.
   for (int i = 0; i < 3; i++) {
     vec3 e = m * (2.0 * t) + n * (t * t) - q, d = 2.0 * (m + n * t);
@@ -32,11 +36,35 @@ float map(vec3 p) {
   for (int i = 0; i < 5; i++) {
     if (i >= u_count) break;
     if (u_root[i].w < 0.02) continue;
-    d = smin(d, lock(p, u_root[i].xyz, u_bend[i].xyz, u_tip[i].xyz, u_bend[i].w, u_tip[i].w), 0.24);
+    d = smin(d, lock(p, u_root[i].xyz, u_bend[i].xyz, u_tip[i].xyz, u_bend[i].w, u_tip[i].w, d + 0.24), 0.24);
   }
   // Le dessous s'aplatit sur le coussin.
   float f = u_floor - p.y, h = max(0.22 - abs(d - f), 0.0) / 0.22;
   return max(d, f) + h * h * 0.055;
+}
+// Distance d'un point de l'écran à un segment.
+float line(vec2 p, vec2 a, vec2 b) {
+  vec2 l = b - a, q = p - a;
+  return length(q - l * clamp(dot(q, l) / max(dot(l, l), 1e-6), 0.0, 1.0));
+}
+// Le moins que `map` puisse rendre sur toute la profondeur, vu de face : `smin` grandit avec
+// ce qu'on lui donne, donc le moins de chaque pièce donne le moins du tout. Ce qui dépasse
+// le bord de la flamme reste vide sans qu'on y cherche la surface.
+float least(vec2 p) {
+  vec3 r = u_body.xyz;
+  float d = max(length((p - vec2(0.0, u_body.w)) / r.xy) - 1.0, -1.0) * min(r.x, min(r.y, r.z));
+  if (d < 0.0) return d;
+  for (int i = 0; i < 5; i++) {
+    if (i >= u_count) break;
+    if (u_root[i].w < 0.02) continue;
+    // Deux moitiés de courbe, chacune dans un trait assez épais pour la contenir. La seconde
+    // est plus fine : son rayon ne fait que baisser.
+    vec2 a = u_root[i].xy, b = u_bend[i].xy, c = u_tip[i].xy, half_ = b + (a - 2.0 * b + c) * 0.25;
+    float r0 = u_bend[i].w, r1 = u_tip[i].w, bow = length(a - 2.0 * b + c) * 0.0625;
+    float one = line(p, a, half_) - max(r0, r1), two = line(p, half_, c) - max(r1 + (r0 - r1) * 0.63, r1);
+    d = smin(d, (min(one, two) - bow) * 0.80, 0.24);
+  }
+  return max(d, u_floor - p.y);
 }
 float grain(vec2 c) { return fract(sin(dot(c, vec2(127.1, 311.7))) * 43758.5453); }
 const float AROUND = 11.0, ROWS = 2.1;
@@ -83,6 +111,9 @@ float cloud(vec3 p) {
 }
 vec4 flame() {
   vec2 at = v_at;
+  // Le bord se fond sur un peu plus d'un pixel, quelle que soit sa taille à l'écran.
+  float edge = clamp(u_pixel * 0.6, 0.006, 0.02);
+  if (least(at) > edge + u_pixel * 1.4 + 0.001) return vec4(0.0);
   float z = 1.5, d = 1.0, near = 9.0;
   vec3 p = vec3(at, z);
   for (int i = 0; i < 32; i++) {
@@ -90,8 +121,7 @@ vec4 flame() {
     if (d < 0.006 || z < -1.2) break;
     z -= d;
   }
-  // Le bord se fond sur un peu plus d'un pixel, quelle que soit sa taille à l'écran.
-  float edge = clamp(u_pixel * 0.6, 0.006, 0.02), cover = clamp(1.0 - (near - edge) / (u_pixel * 1.4), 0.0, 1.0);
+  float cover = clamp(1.0 - (near - edge) / (u_pixel * 1.4), 0.0, 1.0);
   if (cover <= 0.0) return vec4(0.0);
   vec2 e = vec2(0.012, 0.0);
   vec3 n = normalize(vec3(map(p + e.xyy) - map(p - e.xyy), map(p + e.yxy) - map(p - e.yxy), max(0.02, map(p + e.yyx) - map(p - e.yyx))));

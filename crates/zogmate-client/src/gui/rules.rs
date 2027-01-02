@@ -116,6 +116,13 @@ impl ServerView {
         if c.deafened {
             return Some(tf!("{} a coupé son son et ne t'entend pas", c.nickname));
         }
+        let refuse = self.share_no_whispers.as_ref();
+        if refuse.is_some_and(|r| r.contains(&c.id)) {
+            return Some(tf!(
+                "{} partage son écran et n'accepte pas les chuchotements",
+                c.nickname
+            ));
+        }
         // Un serveur d'avant le protocole 36 laisse tout passer.
         let shut = self.no_whispers.as_ref()?;
         if c.channel == self.my_channel() {

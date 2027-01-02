@@ -121,6 +121,7 @@ where
                 let _ = prod.try_push(sum / channels as f32);
             }
             link.captured(sound);
+            link.ring();
         },
         move |e| watch.error("erreur micro", &e),
         None,
@@ -173,6 +174,7 @@ where
                     *out = T::from_sample_(side(sides, i, channels));
                 }
             }
+            drain.served();
         },
         move |e| watch.error("erreur haut-parleurs", &e),
         None,

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 use zogmate_admin::access::Access;
+use zogmate_admin::mail::{Account, Trouble};
 use zogmate_admin::panel::{Panel, Settings};
 
 #[derive(Parser)]
@@ -37,6 +38,18 @@ enum Ordre {
         /// Remplace l'accès existant et ferme toutes les sessions.
         #[arg(long)]
         remplacer: bool,
+    },
+    /// Relie la boîte mail. Le mot de passe se donne sur l'entrée standard, jamais
+    /// dans la commande : il resterait dans l'historique du terminal.
+    Courrier {
+        #[arg(long, default_value = "contact@zogmate.com")]
+        adresse: String,
+        /// Serveur de réception (IMAP, TLS).
+        #[arg(long, default_value = "mail.infomaniak.com:993")]
+        imap: String,
+        /// Serveur d'envoi (SMTP, STARTTLS).
+        #[arg(long, default_value = "mail.infomaniak.com:587")]
+        smtp: String,
     },
     /// Lance le panel.
     Servir {
@@ -68,6 +81,11 @@ fn main() -> Result<()> {
     let origin = args.origine.trim_end_matches('/').to_string();
     match args.ordre {
         Ordre::Acces { remplacer } => acces(&args.dossier, &origin, remplacer),
+        Ordre::Courrier {
+            adresse,
+            imap,
+            smtp,
+        } => courrier(&args.dossier, adresse, imap, smtp),
         Ordre::Servir {
             adresse,
             registre,
@@ -88,10 +106,12 @@ fn main() -> Result<()> {
                 registre,
                 registre_key,
                 services,
+                offers: zogmate_admin::offers::socket(),
             })?);
             tokio::runtime::Runtime::new()?.block_on(async {
                 let listener = tokio::net::TcpListener::bind(adresse).await?;
                 tracing::info!("panel sur http://{}", listener.local_addr()?);
+                tokio::spawn(panel.clone().forward());
                 zogmate_registre::http::listen(listener, move |r, peer| {
                     panel.clone().handle(r, peer)
                 })
@@ -100,6 +120,30 @@ fn main() -> Result<()> {
             })
         }
     }
+}
+
+fn courrier(dir: &Path, address: String, imap: String, smtp: String) -> Result<()> {
+    let mut typed = String::new();
+    std::io::stdin().read_line(&mut typed)?;
+    let password = typed.trim_end_matches(['\r', '\n']).to_string();
+    if password.is_empty() {
+        bail!("mot de passe vide : rien n'a changé");
+    }
+    let account = Account {
+        address,
+        password,
+        imap,
+        smtp,
+    };
+    // La boîte n'est gardée que si elle s'ouvre et accepte d'envoyer.
+    match account.check() {
+        Ok(()) => account.save(dir)?,
+        Err(Trouble::Refused) => bail!("adresse ou mot de passe refusé : rien n'a changé"),
+        Err(Trouble::Down(e)) => return Err(e.context("boîte mail injoignable, rien n'a changé")),
+        Err(e) => bail!("rien n'a changé ({})", e.code()),
+    }
+    println!("Boîte mail reliée : {}", account.address);
+    Ok(())
 }
 
 fn acces(dir: &Path, origin: &str, replace: bool) -> Result<()> {

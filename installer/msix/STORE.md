@@ -98,8 +98,8 @@ honnêtement :
 - le contenu échangé n'est pas modéré par l'éditeur (chaque serveur a ses
   propres modérateurs) ;
 - pas d'achats, pas de publicité, pas de partage de position ;
-- **jeu d'argent simulé : oui**. Le canal propose un poker (Texas hold'em, en tournoi ou en cashgame), gratuit
-  ou en misant des Sparks. Les Sparks se gagnent en utilisant l'application : ils ne
+- **jeu d'argent simulé : oui**. Le canal propose un poker (Texas hold'em, en tournoi ou en cashgame) et trois
+  autres jeux, gratuits ou en misant des Sparks. Les Sparks se gagnent en utilisant l'application : ils ne
   s'achètent pas, ne se revendent pas et ne s'échangent contre aucun argent ni lot ;
 - jeu d'argent réel, mises en argent réel ou en cryptomonnaie : **non**.
 
@@ -151,7 +151,7 @@ nouvelle note, réponds comme ci-dessus.
 > Per channel, server-wide or private. Paste images, drop files, play videos in place, color emoji and GIF search.
 >
 > GAMES
-> Start a game in your channel: Scribble, where one draws and the others guess, Who Blew It?, where a traitor hides among you, Werewolf, where the village hunts its wolves, or Texas hold'em poker, free or with Sparks at stake. Sparks are points you earn in the app: they can't be bought or turned into money.
+> Start a game in your channel: Scribble, where one draws and the others guess, Who Blew It?, where a traitor hides among you, Werewolf, where the village hunts its wolves, or Texas hold'em poker. Every game is free, or can be played with Sparks at stake. Sparks are points you earn in the app: they can't be bought or turned into money.
 >
 > FRIENDS AND DIRECT CALLS
 > Add a friend with a friend code, then call them without any server, machine to machine, end-to-end encrypted.
@@ -164,12 +164,12 @@ nouvelle note, réponds comme ci-dessus.
 
 **What's new in this version**
 
-> A BELL FOR WHAT YOU MISSED: private messages, mentions, pokes, friend requests, calls, gifts and games stay in a list. One click takes you there.
-> FIVE POKER ROOMS: the lounge, the beach, the rooftop, the space station or the vault. The table host chooses, and everyone sees the same one.
-> POKER TIMER: the fuse burns during your whole turn, and a sound warns you at ten seconds. The host can change the stake until the game starts.
-> FIVE GEMS: Diamond, Sapphire, Emerald, Topaz and Amethyst join the Ruby.
-> BACK UP YOUR ACCOUNT: a quest takes you to the export, and a weekly reminder stops once it is done.
-> CREATOR CODES: enter a creator's code when you arrive to get an item, then Sparks after three days of voice chat.
+> HOSTED BY ZOGMATE: during the alpha, ask for a free server from the "Your server" page, while places last.
+> BADGES: 54 badges to earn, six at most on your profile card, and the whole collection in Settings.
+> WARDROBE: materials, beards, wings and hats no longer tear when your flame turns.
+> AFTER AN UPDATE: you are back in your channel with no error and no noise.
+> STURDIER SERVERS: your server holds up better against floods of connections.
+> JOIN BY NAME: a server can have a short alias or its own domain name.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -225,7 +225,7 @@ voice server, team chat
 > Par canal, global ou privé. Colle des images, dépose des fichiers, lis les vidéos sur place, émojis en couleur et recherche de GIF.
 >
 > JEUX
-> Lance une partie dans ton canal : Gribouille, où l'un dessine et les autres devinent, Qui a soufflé ?, où un traître se cache parmi vous, Loup-garou, où le village cherche ses loups, ou un poker Texas hold'em, gratuit ou en misant des Sparks. Les Sparks sont des points gagnés dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
+> Lance une partie dans ton canal : Gribouille, où l'un dessine et les autres devinent, Qui a soufflé ?, où un traître se cache parmi vous, Loup-garou, où le village cherche ses loups, ou un poker Texas hold'em. Chaque jeu est gratuit, ou se joue en misant des Sparks. Les Sparks sont des points gagnés dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 >
 > AMIS ET APPELS DIRECTS
 > Ajoute un ami avec son code ami, puis appelle-le sans serveur, d'une machine à l'autre, chiffré de bout en bout.
@@ -238,12 +238,12 @@ voice server, team chat
 
 **Nouveautés de cette version**
 
-> UNE CLOCHE POUR NE RIEN MANQUER : messages privés, mentions, pokes, demandes d'ami, appels, cadeaux et parties restent dans une liste. Un clic t'y emmène.
-> CINQ SALLES DE POKER : le salon, la plage, le toit, la station spatiale ou le coffre-fort. Le gérant choisit, et toute la table voit la même.
-> TON TOUR AU POKER : la mèche brûle pendant tout ton tour, et un son te prévient à dix secondes. Le gérant peut changer la mise jusqu'au début de la partie.
-> CINQ PIERRES : Diamant, Saphir, Émeraude, Topaze et Améthyste rejoignent le Rubis.
-> SAUVEGARDE TON COMPTE : une quête t'emmène à l'export, et un rappel chaque semaine s'arrête dès que c'est fait.
-> CODES CRÉATEUR : donne le code d'un créateur en arrivant pour recevoir un objet, puis des Sparks après trois jours de vocal.
+> HÉBERGÉ PAR ZOGMATE : pendant l'alpha, demande un serveur gratuit depuis la page « Ton serveur », tant qu'il reste des places.
+> BADGES : 54 badges à gagner, six au plus sur la carte de ton profil, et toute la collection dans les Réglages.
+> GARDE-ROBE : matières, barbes, ailes et chapeaux ne se déchirent plus quand ta flamme tourne.
+> APRÈS UNE MISE À JOUR : tu reviens dans ton canal sans erreur ni bruit.
+> SERVEURS PLUS SOLIDES : ton serveur résiste mieux aux connexions en masse.
+> REJOINDRE PAR NOM : un serveur peut avoir un alias court ou son nom de domaine.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**

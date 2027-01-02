@@ -1458,6 +1458,9 @@ impl App {
             Ending::Outnumbered => tr("Il ne reste plus assez de flammes pour leur résister."),
             Ending::Storm => tr("Personne n'a tenu les volets : la tempête a éteint le grand feu."),
         };
+        let pot = self.pot_text(t, &[]).unwrap_or_default();
+        let why = format!("{why} {pot}");
+        let why = why.trim_end();
         let size = (all.width() / 20.0).clamp(24.0, 46.0);
         let at = pos2(all.center().x, all.top() + 24.0 + size * 0.6);
         let middle = Align2::CENTER_CENTER;

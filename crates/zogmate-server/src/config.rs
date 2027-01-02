@@ -1,3 +1,4 @@
+use crate::limits::HostLimits;
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::net::SocketAddr;
@@ -9,6 +10,8 @@ use std::path::{Path, PathBuf};
 pub struct Config {
     /// Nom affiché aux clients.
     pub name: String,
+    /// Alias court, attribué par le registre de Zogmate (voir [`crate::badge`]).
+    pub alias: Option<String>,
     /// Message d'accueil.
     pub motd: String,
     /// Règlement : les nouveaux venus doivent l'accepter avant d'entrer.
@@ -60,6 +63,9 @@ pub struct Config {
     pub permissions: MemberPermissions,
     /// Ce que le serveur montre à d'autres programmes.
     pub api: ApiConfig,
+    /// Plafonds de l'hébergeur (voir [`HostLimits`]).
+    #[serde(skip_serializing_if = "HostLimits::is_none")]
+    pub limits: HostLimits,
     /// Canaux permanents. Le premier est le canal par défaut.
     pub channels: Vec<ChannelConfig>,
 }
@@ -130,6 +136,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             name: "Serveur Zogmate".into(),
+            alias: None,
             motd: "Bienvenue sur Zogmate !".into(),
             rules: String::new(),
             bind: SocketAddr::from(([0, 0, 0, 0], zogmate_proto::DEFAULT_PORT)),
@@ -157,6 +164,7 @@ impl Default for Config {
             data_dir: "zogmate-data".into(),
             permissions: MemberPermissions::default(),
             api: ApiConfig::default(),
+            limits: HostLimits::default(),
             channels: vec![
                 ChannelConfig::new("Accueil", None),
                 ChannelConfig::new("Discussion", None),
@@ -173,6 +181,7 @@ const HEADER: &str = "\
 # Configuration du serveur Zogmate.
 # Toutes les clés sont optionnelles. Redémarre le serveur après modification.
 #
+#   alias = \"monserveur\"          nom court à taper pour entrer (voir le README)
 #   password = \"secret\"            mot de passe pour entrer sur le serveur
 #   rules = \"\"\"...\"\"\"              règlement à accepter avant d'entrer
 #   max_clients = 0                 0 = illimité
@@ -187,6 +196,8 @@ const HEADER: &str = "\
 #   backups = 7                     sauvegardes quotidiennes gardées, 0 = aucune
 #
 #   [api] public = true             montre canaux et connectés à tous, pour un site web
+#
+#   [limits]                        plafonds qu'aucun administrateur ne dépasse
 #
 # Un canal peut avoir : topic, parent (nom d'un canal déclaré avant),
 # password, max_clients, open_listen (écoute ouverte), text_only (canal textuel).

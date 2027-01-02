@@ -6,20 +6,23 @@ use super::alerts::{Alert, Go};
 use super::form::{self, Btn};
 use super::i18n::tr;
 use super::theme::{self, pal};
-use super::{App, ServerView, icons, motion, profile};
+use super::{App, ServerView, icons, motion, pace, profile};
 use eframe::egui::{self, RichText};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 use zogmate_client::follow::Follow;
 use zogmate_client::net;
 use zogmate_client::sounds::Sound;
+use zogmate_proto::games::Kind;
 use zogmate_proto::sparks::{Proof, earned};
 use zogmate_proto::{ClientId, ClientMsg, pokes, skin as slots, voices};
 use zogmate_registre::creators::Origin;
 use zogmate_registre::http::Answer;
 use zogmate_registre::ledger::{Daily, Gain, Present, Received, State};
+use zogmate_registre::medals::Game;
 use zogmate_registre::rules::{self, First, Item, Quest, Tier};
 use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
 
@@ -70,7 +73,12 @@ fn post(agent: &ureq::Agent, at: &str, request: &Request) -> Option<serde_json::
     serde_json::from_str(&text).ok()
 }
 
-fn ask(agent: &ureq::Agent, ahead: &mut i64, action: &Action) -> Result<Answer, String> {
+/// Signe une demande et l'envoie. L'erreur est le code du refus.
+pub(super) fn ask<T: serde::de::DeserializeOwned>(
+    agent: &ureq::Agent,
+    ahead: &mut i64,
+    action: &Action,
+) -> Result<T, String> {
     let lost = || "network".to_string();
     let (cert, key) = net::load_or_create_identity(&net::config_dir()).map_err(|_| lost())?;
     let mut at = url();
@@ -100,17 +108,21 @@ fn ask(agent: &ureq::Agent, ahead: &mut i64, action: &Action) -> Result<Answer, 
     }
 }
 
+pub(super) fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .http_status_as_error(false)
+        .user_agent(concat!("Zogmate/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
 /// Le fil qui parle au registre, une demande à la fois.
 fn worker(ctx: egui::Context) -> (mpsc::Sender<Action>, mpsc::Receiver<Reply>) {
     let (tx, todo) = mpsc::channel::<Action>();
     let (done, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(20)))
-            .http_status_as_error(false)
-            .user_agent(concat!("Zogmate/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into();
+        let agent = agent();
         let mut ahead = 0;
         for action in todo {
             let answer = ask(&agent, &mut ahead, &action);
@@ -137,10 +149,15 @@ pub struct Sparks {
     beat: Option<Instant>,
     opened: Option<Instant>,
     asked: HashSet<First>,
-    /// Fait depuis le lancement, et quel jour.
-    did: HashMap<Deed, u64>,
+    /// Le dernier état reçu. Il reste quand le registre ne répond plus : ce qui a
+    /// été payé entre-temps s'annonce quand même.
+    last: Option<State>,
     /// Défis annoncés au registre, et pour quel jour.
     quests: HashSet<(Quest, u64)>,
+    /// Mes victoires, et si le registre les a déjà.
+    wins: Vec<(Game, String, bool)>,
+    /// Les badges que je viens de choisir, tant que le registre n'a pas répondu.
+    pub(super) showing: Option<Vec<u8>>,
     /// J'ai cliqué pour effacer mon compte, il reste à confirmer.
     erasing: bool,
     /// Une demande faite d'un clic attend sa réponse.
@@ -153,6 +170,7 @@ pub struct Sparks {
     pub(super) giving: Option<super::giving::Giving>,
     pub(super) feedback: super::feedback::Draft,
     pub(super) history: super::moves::History,
+    pub(super) returns: super::returns::Desk,
     /// Voix achetée à l'instant, à choisir tout de suite.
     bought_voice: Option<&'static str>,
     small: Option<egui::TextureHandle>,
@@ -220,6 +238,8 @@ fn refusal(code: &str) -> &'static str {
             tr("Le code d'un parrain se donne dans la semaine qui suit ton arrivée.")
         }
         "price_changed" => tr("La vitrine vient de changer : regarde le nouveau prix."),
+        "not_returnable" => tr("Cet achat ne se rembourse plus."),
+        "returned_enough" => tr("Tu as fait tes remboursements du mois."),
         "wishes_full" => tr("Ta liste d'envies est pleine : enlève d'abord un objet."),
         "they_own_it" => tr("Cette personne l'a déjà."),
         "no_account" => tr("Cette personne n'a pas activé ses Sparks."),
@@ -272,10 +292,44 @@ fn quest_name(quest: Quest) -> &'static str {
 }
 
 /// Quelque chose qui rapporte, et qui ne se voit qu'au moment où je le fais.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Deed {
     First(First),
     Quest(Quest),
+}
+
+/// Le registre n'a pas pu compter cette demande : elle est à refaire.
+fn again(code: &str) -> bool {
+    matches!(code, "network" | "too_many" | "unavailable")
+}
+
+/// Un gain, tel qu'il s'annonce : une quête réussie se dit comme telle.
+fn told(gain: Gain) -> String {
+    match gain {
+        Gain::First(_) | Gain::Quest(_) | Gain::Week | Gain::Days(_) => {
+            tf!("Quête réussie : {}", reason(gain))
+        }
+        _ => reason(gain).to_string(),
+    }
+}
+
+/// Les quêtes payées depuis `before` sans que `now` en parle : la réponse s'est
+/// perdue, ou un autre de mes appareils les a réussies.
+fn unannounced(before: &State, now: &State) -> Vec<(Gain, u32)> {
+    let firsts = FIRSTS
+        .into_iter()
+        .filter(|f| now.did(*f) && !before.did(*f));
+    let firsts = firsts.map(|f| (Gain::First(f), f.amount()));
+    let days = before.daily.as_ref().zip(now.daily.as_ref());
+    let days = days.filter(|(old, new)| old.day == new.day);
+    let quests = days.into_iter().flat_map(|(old, new)| {
+        let new = new.quests.iter().filter(|(_, done)| *done);
+        new.filter(|(q, _)| old.quests.contains(&(*q, false)))
+            .map(|(q, _)| (Gain::Quest(*q), rules::QUEST))
+    });
+    let known = |gain: &Gain| now.gains.iter().any(|(g, _)| g == gain);
+    firsts.chain(quests).filter(|(g, _)| !known(g)).collect()
 }
 
 /// Les objets offerts après `seen`, encore à moi. Sur un nouvel appareil, les plus
@@ -337,16 +391,16 @@ fn first_name(first: First) -> &'static str {
     }
 }
 
-/// L'annonce d'un gain, en bas de la fenêtre, avec une croix : un clic l'enlève.
+/// L'annonce d'un gain, en bas de la fenêtre, avec la place d'une croix pour la fermer.
 /// Une ligne à zéro est un objet, ou des étoiles.
 /// `age` : depuis combien de secondes ils sont là. La pièce tourne une fois sur
-/// elle-même pendant que le compte monte. Rend la place qu'elle prend.
+/// elle-même pendant que le compte monte. Rend la place qu'elle prend, et celle de la croix.
 pub fn ui_gains(
     ui: &mut egui::Ui,
     coin: &egui::TextureHandle,
     gains: &[(u32, String)],
     age: f32,
-) -> egui::Rect {
+) -> (egui::Rect, egui::Rect) {
     let p = pal();
     let frame = egui::Frame::new()
         .fill(theme::floating())
@@ -384,14 +438,11 @@ pub fn ui_gains(
             });
             ui.add_space(6.0);
             let size = egui::Vec2::splat(12.0);
-            let (at, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-            let (at, ink) = (at.shrink(1.5), egui::Stroke::new(1.5_f32, p.dim));
-            let line = |from, to| ui.painter().line_segment([from, to], ink);
-            line(at.left_top(), at.right_bottom());
-            line(at.right_top(), at.left_bottom());
-        });
+            ui.allocate_exact_size(size, egui::Sense::hover()).0
+        })
+        .inner
     });
-    shown.response.rect
+    (shown.response.rect, shown.inner)
 }
 
 /// Une pièce et un nombre, posés à cet endroit.
@@ -442,11 +493,76 @@ pub const PLAYED: &str = "Ta limite de jeu ne te laisse pas miser autant aujourd
 /// Ce qui se lit à la place de mon solde quand je le cache.
 pub const VEILED: &str = "Ton solde est caché pendant ton partage.";
 
+/// Le compteur de mon solde, en mouvement : il monte vers sa nouvelle valeur quand
+/// je gagne des Sparks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Count {
+    /// Le solde avant les gains en train de s'afficher.
+    base: u32,
+    /// D'où part le nombre affiché, et où il va.
+    from: u32,
+    to: u32,
+    at: f64,
+}
+
+impl Count {
+    /// Le nombre monte pendant ce temps, comme dans la bulle qui annonce le gain.
+    const CLIMB: f32 = 0.9;
+    /// « +25 » s'envole et s'efface.
+    const WHOLE: f32 = 1.8;
+
+    fn still(balance: u32) -> Self {
+        Self {
+            base: balance,
+            from: balance,
+            to: balance,
+            at: f64::NEG_INFINITY,
+        }
+    }
+
+    fn age(&self, now: f64) -> f32 {
+        (now - self.at) as f32
+    }
+
+    /// Le solde vaut maintenant `balance`. Une dépense s'affiche aussitôt. Un gain
+    /// qui arrive pendant le précédent s'y ajoute, sans que le nombre recule.
+    fn see(self, balance: u32, now: f64) -> Self {
+        if balance < self.to {
+            return Self::still(balance);
+        }
+        let moving = self.age(now) < Self::WHOLE;
+        if balance == self.to {
+            return if moving { self } else { Self::still(balance) };
+        }
+        Self {
+            base: if moving { self.base } else { self.to },
+            from: self.shown(now),
+            to: balance,
+            at: now,
+        }
+    }
+
+    fn shown(&self, now: f64) -> u32 {
+        let k = motion::glide(self.age(now) / Self::CLIMB);
+        self.from + (f64::from(self.to - self.from) * f64::from(k)).round() as u32
+    }
+
+    /// Ce que je viens de gagner, et depuis combien de secondes.
+    fn gain(&self, now: f64) -> Option<(u32, f32)> {
+        let age = self.age(now);
+        (self.to > self.base && age < Self::WHOLE).then(|| (self.to - self.base, age))
+    }
+}
+
 /// Mon solde, à côté de ma flamme : la pièce et le nombre. Un clic ouvre la page
 /// Sparks.
 pub struct Purse {
     coin: egui::TextureHandle,
     balance: u32,
+    /// Le nombre affiché : il rattrape le solde.
+    shown: u32,
+    /// Ce que je viens de gagner, et depuis combien de secondes.
+    gain: Option<(u32, f32)>,
     /// Je partage mon écran, et je cache mon solde : des points à la place.
     veiled: bool,
 }
@@ -454,11 +570,11 @@ pub struct Purse {
 impl Purse {
     const HEIGHT: f32 = 20.0;
 
-    fn text(&self, ui: &egui::Ui) -> std::sync::Arc<egui::Galley> {
-        let text = match self.balance {
+    fn text(&self, ui: &egui::Ui, count: u32) -> std::sync::Arc<egui::Galley> {
+        let text = match count {
             _ if self.veiled => "•••".to_string(),
             // Au-delà, le nom n'aurait plus de place. L'infobulle dit tout.
-            100_000.. => format!("{}k", self.balance / 1_000),
+            100_000.. => format!("{}k", count / 1_000),
             n => n.to_string(),
         };
         let font = theme::bold_font(13.5);
@@ -466,13 +582,38 @@ impl Purse {
     }
 
     pub fn width(&self, ui: &egui::Ui) -> f32 {
-        self.text(ui).size().x + 30.0
+        // La place du nombre d'arrivée : rien ne bouge autour pendant qu'il monte.
+        let wide = |count| self.text(ui, count).size().x;
+        wide(self.balance).max(wide(self.shown)) + 30.0
+    }
+
+    /// Ce que je viens de gagner s'envole au-dessus de la pièce. Dessiné par-dessus
+    /// le reste : la barre où est mon solde est trop basse.
+    fn paint_gain(&self, ui: &egui::Ui, at: egui::Rect, coin: egui::Pos2) {
+        let Some((gain, age)) = self.gain else { return };
+        let layer = egui::LayerId::new(egui::Order::Middle, ui.id().with("gain"));
+        let painter = ui.ctx().layer_painter(layer);
+        let burst = age / Count::CLIMB;
+        if burst < 1.0 {
+            motion::sparks(&painter, coin, burst, 24.0, 11);
+        }
+        let k = age / Count::WHOLE;
+        let fade = (age / 0.15).min((1.0 - k) / 0.35).clamp(0.0, 1.0);
+        let text = format!("+{gain}");
+        let text = painter.layout_no_wrap(text, theme::bold_font(13.5), pal().strong);
+        let size = text.size() + egui::vec2(14.0, 4.0);
+        let center = at.center_top() - egui::vec2(0.0, 4.0 + 16.0 * motion::glide(k));
+        let place = egui::Rect::from_center_size(center, size);
+        let fill = theme::floating().gamma_multiply(fade);
+        painter.rect_filled(place, size.y / 2.0, fill);
+        let ink = pal().strong.gamma_multiply(fade);
+        painter.galley_with_override_text_color(place.center() - text.size() / 2.0, text, ink);
     }
 
     /// Rend `true` quand on clique dessus.
     pub fn ui(&self, ui: &mut egui::Ui) -> bool {
         let p = pal();
-        let text = self.text(ui);
+        let text = self.text(ui, self.shown);
         let size = egui::vec2(self.width(ui), Self::HEIGHT);
         let (at, r) = ui.allocate_exact_size(size, egui::Sense::click());
         let tip = if self.veiled {
@@ -491,9 +632,15 @@ impl Purse {
             .gamma_multiply(if r.hovered() { 1.0 } else { 0.55 });
         ui.painter().rect_filled(at, Self::HEIGHT / 2.0, fill);
         let coin = at.left_center() + egui::vec2(11.0, 0.0);
-        paint_coin(ui, &self.coin, coin, 16.0);
+        // La pièce gonfle et fait un tour sur elle-même pendant que le nombre monte.
+        let climb = self.gain.map(|(_, age)| age / Count::CLIMB);
+        let climb = climb.filter(|k| *k < 1.0);
+        let turn = climb.map_or(1.0, |k| (motion::glide(k) * std::f32::consts::TAU).cos());
+        let wide = 16.0 * motion::pop(climb, 0.3);
+        paint_coin_turned(ui, &self.coin, coin, wide, turn);
         let left = egui::pos2(at.left() + 22.0, at.center().y - text.size().y / 2.0);
         ui.painter().galley(left, text, p.strong);
+        self.paint_gain(ui, at, coin);
         r.clicked()
     }
 }
@@ -512,7 +659,7 @@ fn paint_coin_turned(
     (ui.painter()).image(coin.id(), rect, whole, egui::Color32::WHITE);
 }
 
-fn picture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
+pub(super) fn picture(ctx: &egui::Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
     let img = image::load_from_memory(bytes)
         .map(|i| i.to_rgba8())
         .unwrap_or_else(|_| image::RgbaImage::new(1, 1));
@@ -737,14 +884,31 @@ impl App {
         self.sparks.state.as_ref()?.play.as_ref()?.left
     }
 
-    /// Mon solde, à montrer. Rien tant qu'il n'est pas connu.
+    /// Mon solde, à montrer. Rien tant qu'il n'est pas connu. S'il a monté depuis la
+    /// dernière image où il se voyait, le gain s'anime.
     pub(super) fn purse(&mut self) -> Option<Purse> {
         let balance = self.sparks_balance()?;
         let coin = self.coin();
         let veiled = self.sparks_veiled();
+        // Un autre compte a son propre compteur : passer de l'un à l'autre n'est pas
+        // un gain.
+        let id = egui::Id::new(("solde", &self.my_identity));
+        let now = self.ctx.input(|i| i.time);
+        let before = self.ctx.data(|d| d.get_temp::<Count>(id));
+        // Caché, il ne dit pas non plus ce que je gagne.
+        let count = before
+            .filter(|_| !veiled && !motion::calm())
+            .map_or(Count::still(balance), |c| c.see(balance, now));
+        self.ctx.data_mut(|d| d.insert_temp(id, count));
+        let gain = count.gain(now);
+        if gain.is_some() {
+            pace::animate(&self.ctx, pace::LIVELY);
+        }
         Some(Purse {
             coin,
             balance,
+            shown: count.shown(now),
+            gain,
             veiled,
         })
     }
@@ -756,6 +920,17 @@ impl App {
         let mut shared = shared.into_iter().flatten();
         self.settings.share_hides_sparks
             && shared.any(|s| !matches!(s.source, zogmate_client::screen::Source::Camera(_)))
+    }
+
+    /// Le registre n'a pas encore dit ce qu'il sait de mon compte. Injoignable, on
+    /// ne l'attend pas longtemps.
+    pub(super) fn sparks_awaited(&self) -> bool {
+        let patience = Duration::from_secs(30);
+        let asked = self.sparks.opened;
+        live()
+            && !self.settings.sparks_off
+            && self.sparks.state.is_none()
+            && asked.is_none_or(|at| at.elapsed() < patience)
     }
 
     /// Une demande faite d'un clic attend sa réponse.
@@ -818,11 +993,14 @@ impl App {
                 .filter(|f| !self.sparks.asked.contains(f) && self.has_done(*f))
                 .collect();
             for first in new {
+                self.sparks_did(Deed::First(first));
                 self.sparks.asked.insert(first);
                 self.ask_sparks(Action::First(first));
             }
         }
         self.quests_tick();
+        self.wins_tick();
+        self.returns_tick();
         self.wager_tick();
         if due(self.sparks.beat, BEAT)
             && let Some(beat) = self.voice_beat()
@@ -952,13 +1130,55 @@ impl App {
             .filter(|q| !self.sparks.quests.contains(&(*q, day)) && self.quest_done(*q, day))
             .collect();
         for quest in new {
+            // Une victoire ne dure pas : sans réponse, il faudra s'en souvenir.
+            self.sparks_did(Deed::Quest(quest));
             self.sparks.quests.insert((quest, day));
             self.ask_sparks(Action::Quest(quest));
         }
     }
 
+    /// Annonce une partie gagnée, pour les badges. Sans réponse, elle se redit.
+    fn wins_tick(&mut self) {
+        if let Some((game, table)) = self.won_game()
+            && !self.sparks.wins.iter().any(|w| w.1 == table)
+        {
+            self.sparks.wins.push((game, table, false));
+        }
+        if !self.sparks.state.as_ref().is_some_and(|s| s.badges) {
+            return;
+        }
+        let mut new = vec![];
+        for (game, table, told) in &mut self.sparks.wins {
+            if !std::mem::replace(told, true) {
+                new.push((*game, table.clone()));
+            }
+        }
+        for (game, table) in new {
+            self.ask_sparks(Action::Won { game, table });
+        }
+    }
+
+    /// La partie que je viens de gagner.
+    fn won_game(&self) -> Option<(Game, String)> {
+        if self.trial.is_some() || !self.game_won() {
+            return None;
+        }
+        let table = self.play.table.as_deref()?;
+        let game = match table.setup.kind() {
+            Kind::Draw => Game::Draw,
+            Kind::Poker => Game::Poker,
+            Kind::Refuge => Game::Refuge,
+            Kind::Wolves => Game::Wolves,
+        };
+        Some((game, table.id.clone()))
+    }
+
     fn quest_done(&self, quest: Quest, day: u64) -> bool {
-        if self.sparks.did.get(&Deed::Quest(quest)) == Some(&day) {
+        if self
+            .settings
+            .sparks_deeds
+            .contains(&(Deed::Quest(quest), day))
+        {
             return true;
         }
         let Some(v) = self.view.as_ref().filter(|_| self.trial.is_none()) else {
@@ -999,6 +1219,7 @@ impl App {
                 | Action::Deal { .. }
                 | Action::Wish { .. }
                 | Action::Pack(_)
+                | Action::Return(_)
                 | Action::Redeem(_)
                 | Action::Sponsor(_)
                 | Action::Invite { .. }
@@ -1008,6 +1229,8 @@ impl App {
                 | Action::SendLimit(_)
                 | Action::PlayLimit(_)
                 | Action::Stake { .. }
+                | Action::StakeShared { .. }
+                | Action::Wager { .. }
                 | Action::Bring { .. }
                 | Action::Feedback { .. }
                 | Action::Erase
@@ -1017,6 +1240,9 @@ impl App {
         let opening = action == Action::Open && self.sparks.state.is_none();
         if clicked || opening {
             self.sparks.busy = false;
+        }
+        if matches!(&action, Action::Show(list) if self.sparks.showing.as_ref() == Some(list)) {
+            self.sparks.showing = None;
         }
         let mut answer = match reply {
             Ok(answer) => answer,
@@ -1035,31 +1261,44 @@ impl App {
                     self.sparks.history.fail();
                 } else if let Action::First(first) = action {
                     // À refaire quand le registre répondra.
-                    if code == "network" {
+                    if again(&code) {
                         self.sparks.state = None;
                         self.sparks.asked.remove(&first);
                     }
                 } else if matches!(action, Action::Feedback { .. }) {
                     self.sparks.feedback.said = Some((refusal(&code).into(), true));
-                } else if let (Action::Quest(quest), "network") = (&action, code.as_str()) {
+                } else if let (Action::Quest(quest), true) = (&action, again(&code)) {
                     self.sparks.state = None;
                     self.sparks.quests.retain(|(q, _)| q != quest);
+                } else if let (Action::Won { table, .. }, true) = (&action, again(&code)) {
+                    self.sparks.state = None;
+                    let lost = self.sparks.wins.iter_mut().filter(|w| w.1 == *table);
+                    lost.for_each(|w| w.2 = false);
+                } else if matches!(action, Action::Show(_)) {
+                    self.toast_to(refusal(&code), true, Go::Sparks);
+                } else if let Action::Worn(items) = &action {
+                    // À redire quand le registre répondra.
+                    self.sparks.returns.told(items, false);
+                    self.sparks.state = None;
                 } else if code == "network"
                     && matches!(
                         action,
                         Action::Send { .. }
+                            | Action::Return(_)
                             | Action::Gift { .. }
                             | Action::GiftPack { .. }
                             | Action::Deal { to: Some(_), .. }
                     )
                 {
-                    // Le don est peut-être parti : le solde le dira.
+                    // Le don, ou l'achat rendu, est peut-être parti : le solde le dira.
                     let text = tr("Pas de réponse. Vérifie ton solde avant de recommencer.");
                     self.sparks.message = Some((text.into(), true));
                     self.ask_sparks(Action::Open);
                 } else if clicked || opening {
                     self.sparks.message = Some((refusal(&code).into(), true));
-                    if let Action::Stake { table, .. } = &action
+                    if let Action::Stake { table, .. }
+                    | Action::StakeShared { table, .. }
+                    | Action::Wager { table, .. } = &action
                         && self.enters_with(table)
                     {
                         // Assis à la table, je ne vois pas ce message.
@@ -1082,12 +1321,15 @@ impl App {
             return;
         };
         let gains = answer.state.gains.iter();
-        let mut gains: Vec<_> = gains.map(|(g, n)| (*n, reason(*g).to_string())).collect();
+        let last = self.sparks.last.take();
+        let lost = last.as_ref().map(|s| unannounced(s, &answer.state));
+        let gains = gains.copied().chain(lost.into_iter().flatten());
+        let mut gains: Vec<_> = gains.map(|(g, n)| (n, told(g))).collect();
         gains.extend(self.new_gifts(&answer.state.received));
         gains.extend(self.new_rewards(answer.state.feedbacks.as_deref().unwrap_or_default()));
         if let Some(season) = &answer.state.season {
-            let before = self.sparks.state.as_ref().and_then(|s| s.season.clone());
-            gains.extend(super::season::new_weeklies(before.as_ref(), season));
+            let before = last.as_ref().and_then(|s| s.season.as_ref());
+            gains.extend(super::season::new_weeklies(before, season));
             let fresh = self.settings.sparks_receipt.is_none();
             gains.extend(self.new_tiers(season, fresh));
         }
@@ -1140,6 +1382,8 @@ impl App {
                 self.sparks.message = Some((text, false));
                 self.sparks.giving = None;
             }
+            Action::Worn(items) => self.sparks.returns.told(items, true),
+            Action::Return(item) => self.returned(*item),
             Action::SendLimit(_) => self.sparks.send.limit = None,
             Action::PlayLimit(_) => self.sparks.send.play = None,
             Action::Buy((voices::FAMILY, n)) => {
@@ -1149,11 +1393,15 @@ impl App {
         }
         let presents = self.new_presents(&answer.state.presents, &owned);
         self.new_medal(owned.since);
+        self.new_alpha(owned.alpha);
+        self.new_badges(&owned.badges);
         self.sparks.owned = Some(owned);
         let moves = std::mem::take(&mut answer.state.moves);
         let before = self.sparks.state.as_ref().map(|s| s.balance);
         let moved = before != Some(answer.state.balance);
+        self.sparks.last = Some(answer.state.clone());
         self.sparks.state = Some(answer.state);
+        self.settle_deeds();
         if action == Action::History {
             self.sparks.history.fill(moves);
         } else if moved {
@@ -1180,8 +1428,26 @@ impl App {
             _ => false,
         };
         if bought && self.profile.fitting.is_some() && self.to_unlock().is_none() {
-            let text = tr("C'est à toi. Valide pour le porter.");
-            self.sparks.message = Some((text.into(), false));
+            self.sparks.message = Some((self.bought_text(), false));
+        }
+    }
+
+    /// Le registre fait foi : ce qu'il a payé n'est plus à demander, et un compte
+    /// qu'il sait sauvegardé l'est, même si mes réglages l'ont oublié.
+    fn settle_deeds(&mut self) {
+        let Some(state) = &self.sparks.state else {
+            return;
+        };
+        let s = &mut self.settings;
+        let (before, day) = (s.sparks_deeds.len(), today());
+        s.sparks_deeds.retain(|(deed, at)| match deed {
+            Deed::First(first) => !state.did(*first),
+            Deed::Quest(_) => *at == day,
+        });
+        let found = !s.backed_up && state.did(First::Backup);
+        s.backed_up |= found;
+        if found || s.sparks_deeds.len() != before {
+            s.save();
         }
     }
 
@@ -1194,7 +1460,10 @@ impl App {
         self.settings.sparks_feedback_seen = 0;
         self.settings.sparks_season_seen = (0, 0);
         self.settings.sparks_medal_seen = 0;
+        self.settings.sparks_alpha_seen = false;
+        self.settings.sparks_badges_seen.clear();
         self.settings.sparks_shop_seen = 0;
+        self.settings.sparks_deeds.clear();
         self.settings.save();
         self.toast(tr("Ton compte Sparks est effacé."), false);
     }
@@ -1205,10 +1474,12 @@ impl App {
         self.sparks.message = None;
         self.sparks.opened = None;
         self.sparks.state = None;
+        self.sparks.last = None;
         self.sparks.follow = None;
         self.sparks.asked.clear();
         self.sparks.erasing = false;
         self.sparks.history = Default::default();
+        self.sparks.returns = Default::default();
         self.sparks.send = Draft::default();
         self.sparks.giving = None;
     }
@@ -1301,9 +1572,14 @@ impl App {
         }
     }
 
-    /// Le pot d'une partie est à moi.
-    pub(super) fn toast_won(&mut self, pot: u32) {
-        self.toast_sparks(vec![(pot, tr("tu remportes la partie").into())]);
+    /// Le pot d'une partie est à moi, ou une part.
+    pub(super) fn toast_won(&mut self, won: u32, shared: bool) {
+        let why = if shared {
+            tr("ta part du pot")
+        } else {
+            tr("tu remportes la partie")
+        };
+        self.toast_sparks(vec![(won, why.into())]);
     }
 
     /// Annonce des gains. Ceux qui arrivent ensemble tiennent dans une seule bulle.
@@ -1391,14 +1667,28 @@ impl App {
 
     /// Je viens de faire ceci : c'est peut-être une première fois, ou un défi.
     pub(super) fn sparks_did(&mut self, deed: Deed) {
-        self.sparks.did.insert(deed, today());
+        let day = today();
+        let paid = |s: &State| matches!(deed, Deed::First(first) if s.did(first));
+        let known = self
+            .settings
+            .sparks_deeds
+            .iter()
+            .any(|(d, at)| *d == deed && (*at == day || matches!(deed, Deed::First(_))));
+        if known || self.settings.sparks_off || self.sparks.state.as_ref().is_some_and(paid) {
+            return;
+        }
+        let deeds = &mut self.settings.sparks_deeds;
+        // Les défis d'hier ne se demandent plus.
+        deeds.retain(|(d, at)| *at == day || matches!(d, Deed::First(_)));
+        deeds.push((deed, day));
+        self.settings.save();
     }
 
     fn has_done(&self, first: First) -> bool {
         let s = &self.settings;
         let v = self.view.as_ref().filter(|_| self.trial.is_none());
         match first {
-            _ if self.sparks.did.contains_key(&Deed::First(first)) => true,
+            _ if s.sparks_deeds.iter().any(|(d, _)| *d == Deed::First(first)) => true,
             First::Flame => s.look_set || s.skin_set || s.shape != 0,
             First::Server => v.is_some() && !self.in_call(),
             First::Friend => !s.friends.is_empty(),
@@ -1442,7 +1732,7 @@ impl App {
         let on = !self.settings.sparks_off;
         let balance = self.sparks_balance();
         let veiled = self.sparks_veiled();
-        let (mut buy, mut leave) = (false, false);
+        let (mut buy, mut leave, mut undo) = (false, false, None);
         let frame = egui::Frame::new()
             .fill(p.panel)
             .corner_radius(16)
@@ -1519,7 +1809,13 @@ impl App {
             if self.sparks.giving.is_none() {
                 self.ui_sparks_message(ui);
             }
+            if trying.is_none() {
+                undo = self.ui_undo_fitted(ui);
+            }
         });
+        if let Some((purchase, undo)) = undo {
+            self.undo(&purchase, undo);
+        }
         if let (true, Some((trying, cost))) = (buy, trying) {
             match (trying, cost) {
                 // Jamais plus que le prix affiché, même si la vitrine vient de changer.
@@ -1765,6 +2061,9 @@ impl App {
             // Un registre plus ancien ne saurait pas répondre.
             if state.history {
                 self.ui_history_row(ui);
+            }
+            if state.returns.is_some() {
+                self.ui_returns_row(ui);
             }
             if let Some(season) = &state.season {
                 self.ui_season(ui, season);
@@ -2198,6 +2497,68 @@ fn tier_name(tier: Tier) -> &'static str {
 mod tests {
     use super::*;
 
+    /// Le compteur monte jusqu'au nouveau solde, sans reculer ni dépasser.
+    #[test]
+    fn a_gain_makes_the_count_climb() {
+        let rest = Count::still(100);
+        assert_eq!((rest.shown(5.0), rest.gain(5.0)), (100, None));
+        let first = rest.see(150, 10.0);
+        assert_eq!(
+            (first.shown(10.0), first.gain(10.0)),
+            (100, Some((50, 0.0)))
+        );
+        let halfway = first.shown(10.3);
+        assert!((101..150).contains(&halfway), "{halfway}");
+        // Le même solde, à l'image d'après, ne relance rien.
+        assert_eq!(first.see(150, 10.3), first);
+        // Un autre gain arrive pendant ce temps : les deux s'ajoutent.
+        let second = first.see(175, 10.3);
+        assert_eq!(second.shown(10.3), halfway);
+        assert_eq!(second.gain(10.3), Some((75, 0.0)));
+        assert_eq!((second.shown(11.3), second.gain(12.2)), (175, None));
+        // Une fois posé, le gain suivant repart de zéro.
+        let third = second.see(180, 20.0);
+        assert_eq!(third.gain(20.0), Some((5, 0.0)));
+    }
+
+    #[test]
+    fn an_expense_shows_at_once() {
+        let spent = Count::still(100).see(150, 10.0).see(40, 10.2);
+        assert_eq!((spent.shown(10.2), spent.gain(10.2)), (40, None));
+    }
+
+    /// La réponse s'est perdue, ou un autre appareil l'a fait : ça se dit une fois.
+    #[test]
+    fn a_quest_is_always_announced_and_only_once() {
+        let state = |firsts: &[First], done: bool, day: u64| State {
+            firsts: firsts.to_vec(),
+            daily: Some(Daily {
+                day,
+                quests: vec![(Quest::Poke, done), (Quest::Win, false)],
+                voice: (false, 0),
+                blocks: 0,
+                share: (false, 0),
+                game: (false, 0),
+                crowd: (false, 0),
+                week: false,
+            }),
+            ..Default::default()
+        };
+        let before = state(&[First::Flame], false, 5);
+        let mut now = state(&[First::Flame, First::Backup], true, 5);
+        let backup = (Gain::First(First::Backup), 30);
+        let poke = (Gain::Quest(Quest::Poke), rules::QUEST);
+        assert_eq!(unannounced(&before, &now), [backup, poke]);
+        // Le registre le dit déjà dans sa réponse.
+        now.gains = vec![poke];
+        assert_eq!(unannounced(&before, &now), [backup]);
+        assert_eq!(unannounced(&now, &now), []);
+        // Le lendemain, les défis ont changé.
+        assert_eq!(unannounced(&before, &state(&[], true, 6)), []);
+        assert!(told(backup.0).ends_with(first_name(First::Backup)));
+        assert_ne!(told(backup.0), reason(backup.0));
+    }
+
     #[test]
     fn a_present_is_told_once_and_only_if_kept() {
         let now = 30 * rules::DAY;
@@ -2222,6 +2583,9 @@ mod tests {
             all: false,
             items: vec![(1, 2), (1, 3), (3, 1)],
             since: None,
+            alpha: false,
+            badges: vec![],
+            shown: vec![],
             wishes: vec![],
         };
         assert_eq!(unseen(&all, 0, now, &owned), [(3, 1), (1, 3)]);

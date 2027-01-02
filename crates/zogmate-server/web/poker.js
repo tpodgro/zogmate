@@ -392,7 +392,7 @@ function renderPoker() {
   const current = `${v.number} `;
   for (const key of parlor.seen.keys()) if (!key.startsWith(current)) parlor.seen.delete(key);
   if (!parlor.running) { parlor.running = true; requestAnimationFrame(drawParlor); }
-  renderMoves(v, me, body.clientWidth < 780);
+  renderMoves(v, me, body.clientWidth < 940);
   renderHands();
   tickGame();
 }
@@ -444,6 +444,27 @@ function renderPre(box, v, me, offers) {
   }
   box.append(row);
 }
+// Le plus gros nombre rond (1, 2, 5, 10, 20…) qui ne dépasse pas ce que vaut un pixel du curseur.
+function roundStake(range, width) {
+  const pixel = range / Math.max(1, width);
+  let step = 1;
+  for (let ten = 1; ten <= pixel; ten *= 10) for (const k of [1, 2, 5]) if (k * ten <= pixel) step = k * ten;
+  return step;
+}
+// Un bouton qui recommence tant qu'on reste appuyé.
+function holdButton(label, tip, act) {
+  const b = el('button', 'pk-one', label);
+  let timer = 0;
+  const stop = () => { clearTimeout(timer); timer = 0; };
+  const again = () => { if (!b.isConnected) return stop(); act(); timer = setTimeout(again, 45); };
+  b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip);
+  b.onpointerdown = (e) => { if (e.button) return; stop(); act(); timer = setTimeout(again, 400); };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = stop;
+  b.oncontextmenu = (e) => e.preventDefault();
+  // Au clavier, le clic vient sans pointeur.
+  b.onclick = (e) => { if (!e.detail) act(); };
+  return b;
+}
 function renderMoves(v, me, narrow) {
   const box = G.nodes.body.querySelector('.pk-moves'), h = me === null ? null : v.hands[me], mine = me !== null && v.turn === me;
   const enters = me === null && !G.far && !!G.felt && G.felt.rebuy === 'Open';
@@ -486,24 +507,33 @@ function renderMoves(v, me, narrow) {
   button(row, tr('Se coucher'), '', 'Fold');
   button(row, !v.call ? tr('Parole') : v.call >= h.chips ? tr`Suivre à tapis : ${amount(v.call)}` : tr`Suivre ${amount(v.call)}`, 'primary', v.call ? 'Call' : 'Check');
   if (max > 0) {
-    const more = button(row, '', '', () => ({ Raise: G.raise.to })), pick = el('div', 'pk-raise'), slider = el('input'), typed = el('input'), step = Math.max(1, v.blinds[1]);
+    const more = button(row, '', '', () => ({ Raise: G.raise.to })), pick = el('div', 'pk-raise'), slider = el('input'), typed = el('input');
     slider.type = 'range'; slider.min = min; slider.max = max; slider.step = 1; slider.setAttribute('aria-label', tr('Relance'));
     // Le montant se lit et s'écrit dans un champ à part : rien d'autre ne change de largeur.
     typed.type = 'text'; typed.inputMode = 'numeric'; typed.className = 'pk-sum'; typed.maxLength = 12; typed.autocomplete = 'off'; typed.setAttribute('aria-label', tr('Montant de la relance'));
+    // Les trois noms sont posés l'un sur l'autre : le bouton garde la largeur du plus long.
+    const names = [tr('Tapis'), tr('Miser'), tr('Relancer')].map((name) => el('span', '', name)); more.classList.add('pk-more'); more.append(...names);
     const quick = [[tr('Pot'), v.pot + v.call * 2 + h.bet], [tr('Tapis'), max]].map(([label, to]) => { const b = el('button', '', label), at = Math.max(min, Math.min(max, to)); b.type = 'button'; b.onclick = () => set(at); return [b, at]; });
     const set = (to) => {
       G.raise.to = to; slider.value = to;
       if (document.activeElement !== typed) typed.value = amount(to);
-      more.textContent = to === max ? tr('Tapis') : v.call === 0 && h.bet === 0 ? tr('Miser') : tr('Relancer');
+      const at = to === max ? 0 : v.call === 0 && h.bet === 0 ? 1 : 2;
+      names.forEach((n, i) => { n.classList.toggle('on', i === at); n.setAttribute('aria-hidden', i !== at); });
       for (const [b, at] of quick) b.classList.toggle('on', at === to);
     };
-    slider.oninput = () => { const to = +slider.value; set(to >= max ? max : Math.max(min, Math.min(max, Math.floor(to / step) * step))); };
+    const add = (n) => set(Math.max(min, Math.min(max, G.raise.to + n)));
+    // Tiré, le curseur donne des nombres ronds, jamais plus gros que ce que vaut un pixel : la poignée
+    // reste sous le doigt. La molette, les flèches, « − » et « + » vont de 1 en 1.
+    slider.oninput = () => { const to = +slider.value, step = roundStake(max - min, slider.clientWidth); set(to >= max ? max : to <= min ? min : Math.max(min, Math.min(max, Math.round(to / step) * step))); };
+    slider.onkeydown = (e) => { const way = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[e.key]; if (way) { e.preventDefault(); add(way); } };
+    wheelSteps(slider, add);
+    const less = holdButton('−', tr('Un de moins (reste appuyé pour continuer)'), () => add(-1)), plus = holdButton('+', tr('Un de plus (reste appuyé pour continuer)'), () => add(1));
     // Pendant l'écriture, le montant est gardé dans les bornes sans toucher au texte.
     typed.oninput = () => { const to = parseInt(typed.value.replace(/\D/g, ''), 10); if (to) set(Math.max(min, Math.min(max, to))); };
     typed.onfocus = () => typed.select();
     typed.onblur = () => { typed.value = amount(G.raise.to); };
     typed.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); typed.blur(); more.focus(); } };
-    pick.append(slider, typed, ...quick.map(([b]) => b)); set(min);
+    pick.append(slider, less, typed, plus, ...quick.map(([b]) => b)); set(min);
     if (narrow) box.append(pick, row); else { row.append(pick); box.append(row); }
   } else box.append(row);
 }
@@ -591,13 +621,13 @@ function pokerRules() {
     card.append(el('h2', '', tr('Règles de la partie')));
     if (cash) {
       facts(tr('Cashgame'), [[tr('Blindes, fixes'), `${cash} / ${cash * 2}`], [tr("Pour s'asseoir"), tr`${amount(cash * 40)} à ${amount(cash * 400)} Sparks`], [tr("Valeur d'un jeton"), tr('1 Spark')], [tr('Temps pour jouer'), `${s.seconds} s`]]);
-      card.append(el('p', 'muted', tr('Chacun arrive, se recave et repart quand il veut, avec ses jetons.')));
+      card.append(el('p', 'muted', tr('Chacun arrive, se recave et repart quand il veut, avec ses jetons. Arriver en cours de partie coûte une grosse blinde.')));
       const nets = felt.nets.map(([id, n]) => [t.seats.find((x) => x.identity === id), n]).filter(([seat]) => seat).sort((a, b) => b[1] - a[1]);
       if (nets.length) facts(tr('Depuis son arrivée'), nets.map(([seat, n]) => [seat.name, (n > 0 ? '+' : '−') + amount(Math.abs(n))]));
     } else {
-      const won = s.stake ? [[tr('Pour le vainqueur'), tr`${amount(s.stake * entriesOf(t))} Sparks`], [tr('Mise de chacun'), tr`${amount(s.stake)} Sparks`]] : [[tr('Mise'), tr('Gratuit')]];
+      const won = s.stake ? [...prizesOf(t).map((n, i) => [i ? tr`Pour la place ${i + 1}` : tr('Pour le vainqueur'), tr`${amount(n)} Sparks`]), [tr('Mise de chacun'), tr`${amount(s.stake)} Sparks`]] : [[tr('Mise'), tr('Gratuit')]];
       facts(tr("Ce qu'on gagne"), [...won, [tr('Jetons de départ'), amount(1500)], [tr('Recave'), rebuy ? tr`Jusqu'au niveau ${rebuy}` : tr('Non')], [tr('Temps pour jouer'), `${s.seconds} s`]]);
-      card.append(el('p', 'muted', tr('Le dernier en jeu emporte tout.')));
+      card.append(el('p', 'muted', s.stake && G.winners > 1 ? tr`Les derniers en jeu se partagent le pot : ${splitText(G.winners)}. Il y a toujours moins de gagnants que de joueurs.` : tr('Le dernier en jeu emporte tout.')));
       const level = stageOf(t) === 'Poker' ? Math.min(felt.level, BLINDS.length - 1) : -1;
       facts(tr('Blindes'), [[tr('Elles montent toutes les'), tr`${s.level} min`], ...BLINDS.map(([a, b], i) => [tr`Niveau ${i + 1}`, `${amount(a)} / ${amount(b)}`, i === level])]);
     }

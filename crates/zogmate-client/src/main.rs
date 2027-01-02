@@ -14,6 +14,8 @@ mod alive;
 mod aside;
 #[path = "gui/audience.rs"]
 mod audience;
+#[path = "gui/badges.rs"]
+mod badges;
 #[path = "gui/ban.rs"]
 mod ban;
 #[path = "gui/bell.rs"]
@@ -116,8 +118,12 @@ mod motion;
 mod moves;
 #[path = "gui/murmur.rs"]
 mod murmur;
+#[path = "gui/news.rs"]
+mod news;
 #[path = "gui/nudge.rs"]
 mod nudge;
+#[path = "gui/offers.rs"]
+mod offers;
 #[path = "gui/overlay.rs"]
 mod overlay;
 #[path = "gui/pace.rs"]
@@ -126,6 +132,8 @@ mod pace;
 mod parlor;
 #[path = "gui/perch.rs"]
 mod perch;
+#[path = "gui/pick.rs"]
+mod pick;
 #[path = "gui/pictures.rs"]
 mod pictures;
 #[path = "gui/plain.rs"]
@@ -160,6 +168,8 @@ mod remote;
 mod report;
 #[path = "gui/resume.rs"]
 mod resume;
+#[path = "gui/returns.rs"]
+mod returns;
 #[path = "gui/rules.rs"]
 mod rules;
 #[path = "gui/sea.rs"]
@@ -218,6 +228,8 @@ mod vault;
 mod viewer;
 #[path = "gui/village.rs"]
 mod village;
+#[path = "gui/webcam.rs"]
+mod webcam;
 #[path = "gui/welcome.rs"]
 mod welcome;
 #[path = "gui/whole.rs"]
@@ -239,8 +251,9 @@ use std::time::{Duration, Instant};
 use theme::{bold, pal};
 use tour::Spot;
 use tree::DragChannel;
-use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
+use zogmate_client::audio::{self, AudioOptions, Blocks, Controls, Through, TransmitMode};
 use zogmate_client::net;
+use zogmate_client::saver;
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session};
 use zogmate_client::sounds::Sound;
 use zogmate_client::update;
@@ -370,6 +383,8 @@ struct ServerView {
     /// Conversation affichée.
     tab: ChatTab,
     watching: HashSet<ClientId>,
+    /// Personnes choisies avec Maj + clic, pour agir sur toutes à la fois.
+    picked: HashSet<ClientId>,
     sharing: bool,
     bans: Option<Vec<BanInfo>>,
     /// Personnes bannies des canaux que je règle, une fois demandées.
@@ -463,6 +478,11 @@ struct ServerView {
     /// Canaux où l'on ne chuchote pas de l'extérieur. `None` : le serveur ne sait
     /// pas régler les chuchotements.
     no_whispers: Option<HashSet<ChannelId>>,
+    /// Qui partage son écran et refuse qu'on lui chuchote. `None` : le serveur ne
+    /// sait pas le régler (avant le protocole 51).
+    share_no_whispers: Option<HashSet<ClientId>>,
+    /// Ce que le serveur sait de mon choix : il les accepte au départ.
+    whispers_told: bool,
     /// Protection des canaux, si le serveur la connaît (protocole 32).
     guards: Option<HashMap<ChannelId, u8>>,
     /// Force d'entrée des rôles.
@@ -496,6 +516,12 @@ struct ServerView {
     /// Pokes par minute d'une même personne (0 = sans limite), si le serveur
     /// connaît ce réglage.
     poke_limit: Option<u16>,
+    /// Alias du serveur, si je peux le régler et que le serveur le connaît.
+    alias: Option<zogmate_proto::alias::Chosen>,
+    /// Alias qui mène au serveur, pour inviter avec.
+    open_alias: Option<String>,
+    /// Nom de domaine qui suffit pour le rejoindre (voir `Event::Shorter`).
+    shorter: Option<String>,
     /// Personnes endormies, si le serveur le dit.
     asleep: HashSet<ClientId>,
     /// Le serveur a fini de se décrire.
@@ -512,33 +538,32 @@ struct ServerView {
 }
 
 impl ServerView {
-    /// Qui je n'entends qu'à travers un partage que je regarde, et qui partage.
-    /// Entendue par deux partages, elle vient de celui que j'écoute (`heard`).
-    fn heard_through(&self, heard: Option<ClientId>) -> HashMap<ClientId, ClientId> {
-        let Some(voiced) = &self.voiced else {
-            return HashMap::new();
-        };
-        let near = [
+    /// Qui parle là où a lieu un partage que je regarde, et par quel partage.
+    /// Entendue par deux partages, une voix vient de celui que j'écoute (`heard`).
+    fn heard_through(&self, heard: Option<ClientId>) -> HashMap<ClientId, Through> {
+        let places = [
             Some(self.my_channel()),
             self.listening.get(&self.me).copied(),
         ];
-        let shares = self.watching.iter().filter(|id| voiced.contains(id));
-        let mut shares: Vec<ClientId> = shares.copied().collect();
+        let near = |s: &ClientInfo| places.contains(&Some(s.channel));
+        // D'ailleurs, un partage n'a de voix que si son auteur l'a voulu.
+        let voiced = |id| self.voiced.as_ref().is_some_and(|v| v.contains(&id));
+        let shares = self.watching.iter().filter_map(|id| self.clients.get(id));
+        let mut shares: Vec<&ClientInfo> = shares.filter(|s| near(s) || voiced(s.id)).collect();
         // Le dernier l'emporte.
-        shares.sort_by_key(|id| Some(*id) == heard);
+        shares.sort_by_key(|s| Some(s.id) == heard);
+        let through = |sharer, near| Through { sharer, near };
         shares
-            .iter()
-            .filter_map(|id| self.clients.get(id))
-            .filter(|s| !near.contains(&Some(s.channel)))
+            .into_iter()
             .flat_map(|s| {
                 let around = self.clients.values().filter(|c| c.channel == s.channel);
-                around.map(|c| (c.id, s.id))
+                around.map(move |c| (c.id, through(s.id, near(s))))
             })
             // De quelqu'un que je ne vois pas, je n'entends que son partage.
             .chain(
                 self.unseen_shares()
                     .filter(|s| self.watching.contains(&s.sharer))
-                    .map(|s| (s.sharer, s.sharer)),
+                    .map(|s| (s.sharer, through(s.sharer, false))),
             )
             .collect()
     }
@@ -758,7 +783,7 @@ enum Dialog {
     /// Lien vers un message d'un autre serveur.
     OtherServer(zogmate_proto::MessageLink),
     Kick {
-        client: ClientId,
+        clients: Vec<ClientId>,
         reason: String,
     },
     Ban {
@@ -797,12 +822,14 @@ enum Dialog {
     },
 }
 
-/// Ce que montre la fenêtre : accueil et amis, serveur rejoint, ou hébergement.
+/// Ce que montre la fenêtre : accueil et amis, serveur rejoint, hébergement,
+/// ou historique des notifications.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Home,
     Server,
     Host,
+    Notes,
 }
 
 struct Toast {
@@ -828,10 +855,8 @@ impl Toast {
     /// Le temps de le lire.
     fn life(&self) -> Duration {
         Duration::from_secs(match self {
-            // Plusieurs lignes à lire.
-            _ if self.gains.len() > 1 => 8,
-            _ if !self.gains.is_empty() => 4,
-            _ if self.error || self.go.is_some() => 8,
+            // Quelque chose à lire, ou une quête réussie.
+            _ if self.error || self.go.is_some() || !self.gains.is_empty() => 8,
             _ => 5,
         })
     }
@@ -960,6 +985,7 @@ struct App {
     overlay: overlay::Overlay,
     overlay_ui: overlay::OverlayUi,
     sparks: sparks::Sparks,
+    offers: offers::Offers,
     /// Volumes modifiés, pas encore écrits sur le disque.
     unsaved: Option<Instant>,
 }
@@ -987,7 +1013,10 @@ impl App {
             o.input_options.max_click_dist = 10.0;
         });
         let settings = Settings::load();
-        settings.saver.apply();
+        saver::choose(settings.saver, settings.saver_game);
+        memory::limit();
+        let waker = ctx.clone();
+        saver::watch(move || waker.request_repaint());
         i18n::set(&settings.language);
         theme::apply(ctx, &settings.theme);
         let mut settings = settings;
@@ -1025,6 +1054,8 @@ impl App {
         let my_identity = net::load_or_create_identity(&net::config_dir())
             .map(|(cert, _)| zogmate_proto::identity_of(&cert))
             .unwrap_or_default();
+        zogmate_client::camera::effects::set_places(lobby::behind::open);
+        zogmate_client::camera::set_look(&settings.camera_look);
         let overlay = overlay::Overlay::new(controls.clone(), &settings.overlay, &settings.obs);
         let keys = keys::Keys::start(
             controls.clone(),
@@ -1047,6 +1078,7 @@ impl App {
         let new_here =
             !settings.mic_checked && settings.servers.is_empty() && settings.friends.is_empty();
         let welcome = new_here.then(|| welcome::Welcome::new(auto_connect));
+        let tray = tray::Tray::new(cc, controls.clone());
         let mut app = Self {
             report: None,
             settings,
@@ -1062,7 +1094,7 @@ impl App {
             rules_due: None,
             closing: false,
             close_ask: false,
-            tray: tray::Tray::new(cc),
+            tray,
             thanks: false,
             narrow: false,
             narrow_side: false,
@@ -1131,6 +1163,7 @@ impl App {
             overlay,
             overlay_ui: Default::default(),
             sparks: Default::default(),
+            offers: Default::default(),
             unsaved: None,
         };
         app.take_place();
@@ -1266,6 +1299,7 @@ impl App {
         let overlay = self.overlay.clone();
         let notify: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
             overlay.wake();
+            tray::listen();
             ctx.request_repaint();
         });
         self.overlay.forget();
@@ -1372,6 +1406,11 @@ impl App {
                         tr("Nouveau serveur : son identité a été enregistrée."),
                         false,
                     );
+                }
+            }
+            Event::Shorter(name) => {
+                if let Some(v) = &mut self.view {
+                    v.shorter = Some(name);
                 }
             }
             Event::Server(msg) => self.handle_server(msg),
@@ -1646,6 +1685,7 @@ impl App {
                 callers: HashSet::new(),
                 tab: ChatTab::Server,
                 watching: HashSet::new(),
+                picked: HashSet::new(),
                 sharing: false,
                 bans: None,
                 channel_bans: HashMap::new(),
@@ -1688,11 +1728,16 @@ impl App {
                 channel_rules: HashMap::new(),
                 hidden: None,
                 no_whispers: None,
+                share_no_whispers: None,
+                whispers_told: true,
                 guards: None,
                 entry_powers: HashMap::new(),
                 afk: (0, None),
                 idle_kick: None,
                 poke_limit: None,
+                alias: None,
+                open_alias: None,
+                shorter: None,
                 asleep: HashSet::new(),
                 profiles: HashMap::new(),
                 looks: None,
@@ -1842,6 +1887,8 @@ impl App {
             | ServerMsg::Steps(_)
             | ServerMsg::Recess(_)
             | ServerMsg::Room(_)
+            | ServerMsg::Winners(_)
+            | ServerMsg::Wager(_)
             | ServerMsg::Stands(_) => self.hear_game(msg),
             ServerMsg::Welcome { .. } | ServerMsg::Pong { .. } => {}
             // Traités par `handle_chat`.
@@ -2008,10 +2055,15 @@ impl App {
             }
             ServerMsg::Afk { minutes, channel } => v.afk = (minutes, channel),
             ServerMsg::IdleKick(minutes) => v.idle_kick = Some(minutes),
+            ServerMsg::OpenAlias(name) => v.open_alias = name,
+            ServerMsg::Alias(alias) => v.alias = Some(alias),
             ServerMsg::PokeLimit(limit) => v.poke_limit = Some(limit),
             ServerMsg::ChannelGuards(list) => v.guards = Some(list.into_iter().collect()),
             ServerMsg::EntryPowers(list) => v.entry_powers = list.into_iter().collect(),
             ServerMsg::NoWhispers(list) => v.no_whispers = Some(list.into_iter().collect()),
+            ServerMsg::ShareNoWhispers(list) => {
+                v.share_no_whispers = Some(list.into_iter().collect());
+            }
             ServerMsg::HiddenChannels(list) => v.hidden = Some(list.into_iter().collect()),
             ServerMsg::Asleep(list) => v.asleep = list.into_iter().collect(),
             ServerMsg::Rejected { reason } => toast = Some((reason, true, None)),
@@ -2045,6 +2097,7 @@ impl App {
                 v.callers.remove(&id);
                 v.role_keys.remove(&id);
                 v.listening.remove(&id);
+                v.picked.remove(&id);
                 if let Some(c) = v.clients.remove(&id) {
                     tree::note_gone(&self.ctx, c.clone());
                     if v.watching.contains(&id) && v.unseen_share(id).is_none() {
@@ -2449,7 +2502,7 @@ impl App {
                 voice,
             } => {
                 if let Some(c) = v.clients.get(&from)
-                    && !controls.blocked(from).0
+                    && !controls.blocked(from).pokes
                 {
                     let due = (from, c.nickname.clone(), message, voice);
                     // Un serveur plus ancien n'envoie pas `Poked`.
@@ -2467,7 +2520,7 @@ impl App {
                 style,
             } => {
                 let shown = v.poke_style(from, style);
-                if client != v.me || !controls.blocked(from).0 {
+                if client != v.me || !controls.blocked(from).pokes {
                     self.lobby.poke(client, shown);
                 }
                 if client == v.me {
@@ -2992,8 +3045,10 @@ impl eframe::App for App {
         self.ui_resume_banner(ctx);
         self.load_icons(ctx);
         self.volumes_tick(ctx);
+        self.unpick_on_escape(ctx);
         self.look_tick(ctx);
         self.sparks_tick(ctx);
+        self.offers_tick(ctx);
         self.voice_tick();
         self.murmur(ctx.input(|i| i.time));
         theme::follow_system(ctx, &self.settings.theme);
@@ -3028,6 +3083,7 @@ impl eframe::App for App {
             && !self.controls.no_on_air.load(Ordering::Relaxed)
             && self.view.as_ref().is_some_and(|v| v.sharing);
         self.controls.on_air.store(on_air, Ordering::Relaxed);
+        self.share_whispers_tick();
         if std::mem::take(&mut self.confirm_leave) && self.view.is_some() {
             self.dialog = Dialog::ConfirmLeave;
         }
@@ -3065,6 +3121,10 @@ impl eframe::App for App {
                     self.ui_friends(ctx);
                     self.ui_host(ctx);
                 }
+                Page::Notes => {
+                    self.ui_friends(ctx);
+                    self.ui_notes(ctx);
+                }
             }
             // Les partages regardés restent là, quelle que soit la page.
             self.ui_stage(ctx);
@@ -3089,8 +3149,10 @@ impl eframe::App for App {
         self.ui_giving(ctx);
         self.ui_outfit_editor(ctx);
         self.ui_history(ctx);
+        self.ui_returns(ctx);
         self.ui_game_choice(ctx);
         self.ui_share_picker(ctx);
+        self.ui_studio(ctx);
         self.ui_clips(ctx);
         self.ui_poke_banner(ctx);
         self.ui_call_banner(ctx);
@@ -3134,7 +3196,6 @@ impl App {
         let mut out = RailOut::default();
         let mut go_page: Option<Page> = None;
         let mut add = false;
-        let mut create = false;
         let mut add_friend = false;
         let mut bell = None;
         egui::SidePanel::left("rail")
@@ -3253,13 +3314,8 @@ impl App {
                                     ink,
                                 );
                             }
-                            let r =
-                                r.on_hover_text(tr("Créer ou ajouter un serveur, ajouter un ami"));
+                            let r = r.on_hover_text(tr("Ajouter un serveur ou un ami"));
                             egui::Popup::menu(&r).show(|ui| {
-                                if icons::item(ui, icons::FIRE, tr("Créer un serveur")).clicked() {
-                                    create = true;
-                                    ui.close();
-                                }
                                 if icons::item(ui, icons::SERVER, tr("Ajouter un serveur"))
                                     .clicked()
                                 {
@@ -3415,9 +3471,6 @@ impl App {
                 .map(|f| f.name.clone())
                 .unwrap_or_default();
             self.dialog = Dialog::RenameFolder { id, name };
-        }
-        if create {
-            self.create_server();
         }
         if add {
             self.dialog = Dialog::EditFavorite {
@@ -3689,12 +3742,19 @@ impl App {
         });
     }
 
-    /// Adresse à donner pour rejoindre le serveur courant. Sur celui que
+    /// Adresse à donner pour rejoindre le serveur courant, la plus courte : son
+    /// alias, sinon son nom de domaine, sinon celle que j'ai tapée. Sur celui que
     /// j'héberge : son nom public (ou l'adresse Internet), pas 127.0.0.1.
     fn invite_address(&self) -> Option<String> {
-        let address = self.view.as_ref()?.address.clone();
-        let Some(run) = self.hosted_running(&address) else {
-            return Some(address);
+        let view = self.view.as_ref()?;
+        if let Some(alias) = &view.open_alias {
+            return Some(alias.clone());
+        }
+        let Some(run) = self.hosted_running(&view.address) else {
+            if let Some(name) = &view.shorter {
+                return Some(name.clone());
+            }
+            return Some(host::renamed(&view.address, &view.name, &view.fingerprint));
         };
         welcome::run_address(&run)
     }
@@ -4028,6 +4088,17 @@ impl App {
                     .show_inside(ui, |ui| {
                         self.ui_self_bar(ui, me_talking, &mut actions);
                     });
+                // Personnes choisies avec Maj + clic, et ce qu'on peut en faire.
+                if let Some(v) = self.view.as_ref().filter(|v| !v.picked.is_empty()) {
+                    egui::TopBottomPanel::bottom("picked_bar")
+                        .show_separator_line(false)
+                        .frame(
+                            egui::Frame::new()
+                                .fill(theme::mix(p.rail, p.accent, 0.12))
+                                .inner_margin(egui::Margin::symmetric(10, 6)),
+                        )
+                        .show_inside(ui, |ui| pick::bar(ui, v, &self.controls, &mut actions));
+                }
                 // Chuchotement en cours, canal écouté : rappel et bouton pour arrêter.
                 let status = self.view.as_ref().map(|v| {
                     let held = self.controls.whisper.target();
@@ -4146,6 +4217,9 @@ impl App {
                                 );
                                 let (rect, r) = ui.allocate_exact_size(rest, egui::Sense::click());
                                 theme::ground(&r);
+                                if r.clicked() && !v.picked.is_empty() {
+                                    actions.push(Action::Unpick);
+                                }
                                 if r.dnd_hover_payload::<DragChannel>().is_some() {
                                     ui.painter().hline(
                                         rect.x_range(),
@@ -4195,6 +4269,15 @@ impl App {
             (icons::MIC, tr("Couper le micro"))
         };
         let mut tip = self.with_shortcut(tip, keys::Act::Mute);
+        let talking = self.controls.transmitting.load(Ordering::Relaxed);
+        if !muted {
+            tip += "\n";
+            tip += if talking {
+                tr("On t'entend")
+            } else {
+                tr("Ta voix ne part pas en ce moment")
+            };
+        }
         // L'alerte est passée : le micro le rappelle à qui le survole.
         for name in v.carriers.iter().filter_map(|id| v.clients.get(id)) {
             tip += "\n";
@@ -4207,6 +4290,11 @@ impl App {
         }
         let painted = motion::painted(ui);
         let mic = round_button(ui, icon, &tip, muted.then_some(p.red), size);
+        // Mes braises, autour du micro : la preuve que ma voix part.
+        if talking && !muted {
+            let level = lobby::level(&self.controls, v.me, true);
+            flame::ember_ring(ui.painter(), mic.rect.center(), size / 2.0, level, p.hover);
+        }
         let nudge = motion::shake(motion::since(ui.ctx(), call, motion::AMPLE), 4.0);
         painted.shift(ui, egui::vec2(nudge, 0.0));
         if mic.clicked() {
@@ -4272,8 +4360,10 @@ impl App {
                 }));
             }
             grab.dnd_set_drag_payload(DragUser(v.me));
-            let side = purse.as_ref().map_or(40.0, |s| s.width(ui).max(40.0));
-            let width = (ui.available_width() - side - 8.0).max(40.0);
+            // Mon solde, seul à droite, à mi-hauteur de ma flamme.
+            let gap = ui.spacing().item_spacing.x;
+            let side = purse.as_ref().map_or(0.0, |s| s.width(ui) + gap);
+            let width = (ui.available_width() - side).max(40.0);
             ui.allocate_ui(egui::vec2(width, 40.0), |ui| {
                 ui.vertical(|ui| {
                     ui.set_width(width);
@@ -4311,29 +4401,9 @@ impl App {
                     }
                 });
             });
-            let embers = |ui: &mut egui::Ui| {
-                // Mes braises : la preuve que ma voix part.
-                let size = egui::vec2(40.0, 18.0);
-                let (place, r) = ui.allocate_exact_size(size, egui::Sense::hover());
-                let t = ui.input(|i| i.time) as f32;
-                flame::embers(ui.painter(), place, (10, 4), t, level, p.raised);
-                r.on_hover_text(if me_talking {
-                    tr("On t'entend")
-                } else {
-                    tr("Ta voix ne part pas en ce moment")
-                });
-            };
-            let Some(purse) = &purse else {
-                embers(ui);
-                return;
-            };
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                if purse.ui(ui) {
-                    actions.push(Action::OpenSparks);
-                }
-                embers(ui);
-            });
+            if purse.is_some_and(|s| s.ui(ui)) {
+                actions.push(Action::OpenSparks);
+            }
         });
         ui.add_space(6.0);
         // Micro coupé, mais le stream l'entend : cela doit se voir sans chercher.
@@ -4464,10 +4534,19 @@ impl App {
                             friends.contains(&c.identity),
                             Some(true),
                         );
+                        if v.picked.contains(&c.id) {
+                            let line = egui::Stroke::new(1.5_f32, p.accent);
+                            let inside = egui::StrokeKind::Inside;
+                            ui.painter().rect_stroke(r.rect, 14.0, line, inside);
+                            let at = r.rect.left_center() + egui::vec2(33.0, -11.0);
+                            pick::badge(ui.painter(), at, 7.0);
+                        }
                         if c.id == v.me || !bot && can_move(v, c) {
                             r.dnd_set_drag_payload(DragUser(c.id));
                         }
-                        if r.double_clicked() && c.id != v.me {
+                        if pick::clicked(&r, v, c, &mut actions) {
+                            // Choisie, ou retirée du groupe.
+                        } else if r.double_clicked() && c.id != v.me {
                             actions.push(Action::OpenDm(c.id));
                         } else if r.clicked() {
                             actions.push(Action::Card(profile::Card {
@@ -4476,7 +4555,7 @@ impl App {
                                 anchor: r.rect,
                             }));
                         }
-                        if c.id != v.me {
+                        if c.id != v.me || v.grouped(c.id) {
                             user_menu(&r, v, c, &self.controls, &friends, &mut actions);
                         }
                     }
@@ -4542,10 +4621,10 @@ impl App {
                 self.enter_channel(ch, None);
             }
             Action::Card(card) => self.show_card(card),
-            Action::Block(id, pokes, whispers) => {
+            Action::Block(id, what) => {
                 let known = self.view.as_ref().and_then(|v| v.clients.get(&id)).cloned();
                 if let Some(c) = known {
-                    self.block(&c.identity, &c.nickname, pokes, whispers);
+                    self.block(&c.identity, &c.nickname, what);
                 }
             }
             Action::Read(ch) => self.read_channel(ch),
@@ -4642,9 +4721,9 @@ impl App {
             Action::Watch(id) => self.tune(id, false),
             Action::WatchTwitch(id) => self.open_twitch(id),
             Action::WatchBeside(tile) => self.tune(tile, true),
-            Action::Kick(id) => {
+            Action::Kick(clients) => {
                 self.dialog = Dialog::Kick {
-                    client: id,
+                    clients,
                     reason: String::new(),
                 }
             }
@@ -4655,10 +4734,20 @@ impl App {
                     time: ban::Span::default(),
                 }
             }
-            Action::Move(id, ch) => self.send(ClientMsg::Move {
-                client: id,
-                channel: ch,
-            }),
+            Action::Move(ids, ch) => self.move_all(&ids, ch),
+            Action::Hush(ids, off) => self.hush(&ids, off),
+            Action::Pick(id) => {
+                if let Some(v) = &mut self.view
+                    && !v.picked.remove(&id)
+                {
+                    v.picked.insert(id);
+                }
+            }
+            Action::Unpick => {
+                if let Some(v) = &mut self.view {
+                    v.picked.clear();
+                }
+            }
             Action::SetRole(id, key) => {
                 self.send(ClientMsg::AssignRole {
                     client: id,
@@ -4817,6 +4906,26 @@ impl App {
         nick.unwrap_or_default()
     }
 
+    fn crowd_of(&self, ids: &[ClientId]) -> String {
+        let view = self.view.as_ref();
+        view.map(|v| v.crowd(ids)).unwrap_or_default()
+    }
+
+    fn names_of(&self, ids: &[ClientId]) -> String {
+        let view = self.view.as_ref();
+        view.map(|v| v.names(ids)).unwrap_or_default()
+    }
+
+    /// Ceux qui ne sont pas partis depuis.
+    fn still_here(&self, ids: &[ClientId]) -> Vec<ClientId> {
+        let here = |id: &ClientId| {
+            self.view
+                .as_ref()
+                .is_some_and(|v| v.clients.contains_key(id))
+        };
+        ids.iter().copied().filter(here).collect()
+    }
+
     /// Titre d'une boîte de dialogue, et la phrase qui dit ce qui va se passer.
     fn dialog_title(&self, dialog: &Dialog) -> (String, String) {
         let (title, hint): (&str, &str) = match dialog {
@@ -4835,9 +4944,14 @@ impl App {
             Dialog::ChannelPassword { .. } => (tr("Ce canal a un mot de passe"), ""),
             Dialog::Nickname(_) => (tr("Changer de pseudo"), ""),
             Dialog::OtherServer(_) => (tr("Message d'un autre serveur"), ""),
-            Dialog::Kick { client, .. } => {
-                let nick = self.nick_of(*client);
-                let hint = tf!("{} quitte le serveur, mais peut revenir.", nick);
+            Dialog::Kick { clients, .. } => {
+                let nick = self.crowd_of(clients);
+                let hint = if clients.len() > 1 {
+                    let names = self.names_of(clients);
+                    tf!("{} quittent le serveur, mais peuvent revenir.", names)
+                } else {
+                    tf!("{} quitte le serveur, mais peut revenir.", nick)
+                };
                 return (tf!("Expulser {} ?", nick), hint);
             }
             Dialog::Ban { who, time, .. } => return self.ban_title(who, *time),
@@ -5040,6 +5154,8 @@ impl App {
                             .color(pal().dim)
                             .small(),
                         );
+                    let tag = format!("#{}", zogmate_proto::tag_of(&self.my_identity));
+                    copied_code |= profile::my_tag(ui, &tag, self.my_friend_code().is_some());
                     let wanted = name.trim().to_string();
                     let valid = !wanted.is_empty();
                     if buttons(ui, tr("Enregistrer"), valid, &mut keep) || (enter && valid) {
@@ -5073,8 +5189,8 @@ impl App {
                         keep = false;
                     }
                 }
-                Dialog::Kick { client, reason } => {
-                    let nick = self.nick_of(*client);
+                Dialog::Kick { clients, reason } => {
+                    let nick = self.crowd_of(clients);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 7.0;
                         ui.label(bold(tf!("Motif, visible par {}", nick), 14.0));
@@ -5083,10 +5199,12 @@ impl App {
                     let label = tf!("Expulser {}", nick);
                     let ok = form::Btn::danger(&label).icon(icons::LEAVE);
                     if finish(ui, ok, &mut keep) {
-                        self.send(ClientMsg::Kick {
-                            client: *client,
-                            reason: reason.clone(),
-                        });
+                        for client in self.still_here(clients) {
+                            self.send(ClientMsg::Kick {
+                                client,
+                                reason: reason.clone(),
+                            });
+                        }
                         keep = false;
                     }
                 }
@@ -5531,7 +5649,7 @@ enum Action {
     /// Envoie ce message au serveur, tel quel.
     Send(ClientMsg),
     /// Bloque les pokes et les chuchotements de quelqu'un, ou non.
-    Block(ClientId, bool, bool),
+    Block(ClientId, Blocks),
     /// Montre ou recache un contenu sensible.
     Reveal(u64),
     /// Ouvre la carte de profil de quelqu'un.
@@ -5575,9 +5693,15 @@ enum Action {
     /// Regarder ce partage ou ce stream à côté de ceux qu'on regarde déjà.
     WatchBeside(ClientId),
     WatchTwitch(ClientId),
-    Kick(ClientId),
+    Kick(Vec<ClientId>),
     Ban(ban::Target),
-    Move(ClientId, ChannelId),
+    Move(Vec<ClientId>, ChannelId),
+    /// Choisit cette personne avec les autres, ou l'en retire.
+    Pick(ClientId),
+    /// Oublie les personnes choisies.
+    Unpick,
+    /// Coupe ces voix pour moi seulement, ou me les rend.
+    Hush(Vec<ClientId>, bool),
     SetRole(ClientId, zogmate_proto::RoleKey),
     /// Verrou et « Ne pas déranger » d'un canal.
     SetRule(zogmate_proto::ChannelRule),
@@ -6625,7 +6749,14 @@ fn user_menu(
 ) {
     egui::Popup::context_menu(row)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| user_items(ui, v, c, controls, friends, actions));
+        .show(|ui| {
+            // Un clic droit sur l'une des personnes choisies vaut pour toutes.
+            if v.grouped(c.id) {
+                pick::menu(ui, v, controls, actions);
+            } else {
+                user_items(ui, v, c, controls, friends, actions);
+            }
+        });
 }
 
 fn user_items(
@@ -6648,7 +6779,7 @@ fn user_items(
     ui.separator();
     if v.address == trial::ADDRESS {
         // Personne à qui écrire : seul le volume a un effet.
-        profile::volume_row(ui, controls, c.id, None, 110.0);
+        profile::volume_row(ui, controls, c.id, None, 138.0);
         return;
     }
     if (bot || v.may(rights::PRIVATE))
@@ -6724,7 +6855,7 @@ fn user_items(
                 .filter(|t| t.id != c.channel && !v.text_only(t.id) && !v.locked_out(t.id))
             {
                 if emoji::item(ui, icons::VOLUME, &target.name).clicked() {
-                    actions.push(Action::Move(c.id, target.id));
+                    actions.push(Action::Move(vec![c.id], target.id));
                     ui.close();
                 }
             }
@@ -6760,11 +6891,11 @@ fn user_items(
         });
     }
     if can_kick(v, c) && icons::danger(ui, icons::LEAVE, tr("Expulser")).clicked() {
-        actions.push(Action::Kick(c.id));
+        actions.push(Action::Kick(vec![c.id]));
         ui.close();
     }
     if can_ban(v, c) && icons::danger(ui, icons::BLOCK, tr("Bannir du serveur…")).clicked() {
-        actions.push(Action::Ban(ban::Target::Server(c.id)));
+        actions.push(Action::Ban(ban::Target::Server(vec![c.id])));
         ui.close();
     }
 }
@@ -6778,27 +6909,30 @@ fn person_items(
     friends: &HashSet<String>,
     actions: &mut Vec<Action>,
 ) {
-    let (pokes, whispers) = controls.blocked(c.id);
-    let mut wanted = (pokes, whispers);
-    if icons::check(ui, icons::POKE, tr("Bloquer ses pokes"), pokes)
+    let now = controls.blocked(c.id);
+    let mut wanted = now;
+    if icons::check(ui, icons::POKE, tr("Bloquer ses pokes"), now.pokes)
         .on_hover_text(tr("Tu ne verras ni n'entendras plus ses pokes"))
         .clicked()
     {
-        wanted.0 = !pokes;
+        wanted.pokes = !now.pokes;
     }
     if icons::check(
         ui,
         icons::WHISPER,
         tr("Bloquer ses chuchotements"),
-        whispers,
+        now.whispers,
     )
     .on_hover_text(tr("Tu n'entendras plus ce que cette personne te chuchote"))
     .clicked()
     {
-        wanted.1 = !whispers;
+        wanted.whispers = !now.whispers;
     }
-    if wanted != (pokes, whispers) {
-        actions.push(Action::Block(c.id, wanted.0, wanted.1));
+    if tosses::ignore_item(ui, now.tosses) {
+        wanted.tosses = !now.tosses;
+    }
+    if wanted != now {
+        actions.push(Action::Block(c.id, wanted));
         ui.close();
     }
     if friends.contains(&c.identity) {
@@ -6815,7 +6949,7 @@ fn person_items(
         actions.push(Action::AddFriend(c.id));
         ui.close();
     }
-    profile::volume_row(ui, controls, c.id, Some(&c.identity), 110.0);
+    profile::volume_row(ui, controls, c.id, Some(&c.identity), 138.0);
 }
 
 /// Copie le numéro qu'un bot attend pour ce canal ou cette personne.
@@ -6884,7 +7018,7 @@ fn channel_menu(ui: &mut egui::Ui, v: &ServerView, c: &ClientInfo, actions: &mut
         ))
         .clicked()
     {
-        actions.push(Action::Move(c.id, home));
+        actions.push(Action::Move(vec![c.id], home));
         ui.close();
     }
     if home.is_some()

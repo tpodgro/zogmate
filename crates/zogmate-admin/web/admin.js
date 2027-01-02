@@ -43,6 +43,16 @@ const ERRORS = {
   has_creator_code: 'Cette personne a déjà un code créateur ouvert. Ferme-le avant.',
   not_opened: "Ce compte n'existe pas.",
   unavailable: "Le registre n'a pas pu enregistrer. Le disque du VPS est peut-être plein.",
+  too_big: 'Ce texte est trop long.',
+  bad_reply: 'Écris une réponse, de 10 000 caractères au plus.',
+  mail_refused: "La boîte mail refuse l'adresse ou le mot de passe. S'il a changé, relance install-admin.sh sur le VPS avec --courrier.",
+  mail_down: 'La boîte mail ne répond pas. Réessaie dans un instant.',
+  mail_missing: "Ce message n'est plus là : il a peut-être été rangé ailleurs.",
+  mail_too_big: 'Ce message est trop lourd pour le panel. Ouvre-le sur le site de ta messagerie.',
+  mail_nobody: "Ce message n'a pas d'adresse à qui répondre.",
+  no_offers: "L'outil qui prête des serveurs n'est pas installé. Relance install-admin.sh sur le VPS.",
+  offers_down: "L'outil qui prête des serveurs ne répond pas. Sur le VPS : journalctl -u 'zogmate-offrir@*'",
+  unknown_offer: "Cette demande n'attend plus de réponse : elle a été retirée, ou déjà traitée.",
   network: 'Le panel ne répond pas. Vérifie ta connexion.',
 };
 const TOPICS = { idea: 'Idée', bug: 'Problème', other: 'Autre' };
@@ -65,7 +75,7 @@ const midnight = () => new Date(Math.ceil(Date.now() / 1000 / DAY) * DAY * 1000)
 const dayName = (d) => new Date(d * DAY * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
 class Refusal extends Error {
-  constructor(code) { super(ERRORS[code] || `Refusé (${code}).`); this.code = code; }
+  constructor(code, detail) { super(detail || ERRORS[code] || `Refusé (${code}).`); this.code = code; }
 }
 async function post(path, body) {
   let answer, value;
@@ -75,15 +85,17 @@ async function post(path, body) {
   } catch { throw new Refusal('network'); }
   if (answer.ok) return value;
   if (value.error === 'signed_out') showDoor();
-  throw new Refusal(value.error);
+  throw new Refusal(value.error, value.detail);
 }
-// Un ordre au registre. Un changement peut demander un nouveau code du téléphone.
-async function ask(order) {
-  try { return await post('/api/registre', order); } catch (e) {
+// Une demande qui change quelque chose peut réclamer un nouveau code du téléphone.
+async function vouched(path, body) {
+  try { return await post(path, body); } catch (e) {
     if (e.code !== 'confirm' || !await confirmPhone()) throw e.code === 'confirm' ? new Refusal('cancelled') : e;
-    return post('/api/registre', order);
+    return post(path, body);
   }
 }
+// Un ordre au registre.
+const ask = (order) => vouched('/api/registre', order);
 
 let quiet;
 function say(text) {
@@ -505,14 +517,14 @@ function feedbackCard(f) {
     const main = status === (f.status === 'accepted' ? 'done' : 'accepted');
     return button(gain ? `${verb} (+${gain})` : verb, main ? 'petit principal' : 'petit', async () => {
       const now = await ask({ judge: { n: f.n, status } });
-      say(now.paid > f.paid ? `${done} : ${count(now.paid - f.paid, 'Spark versé', 'Sparks versés')} à #${f.tag}.` : `${done}.`);
+      say(now.paid > f.paid ? `${done} : ${count(now.paid - f.paid, 'Spark versé', 'Sparks versés')} à ${author(f)}.` : `${done}.`);
       await open();
     });
   };
   // Un feedback traité est clos : il n'y a plus rien à décider.
   const next = f.status === 'done' ? [] : ['accepted', 'done', 'ignored'].filter((s) => s !== f.status);
   return el('article', { className: 'carte' },
-    el('div', { className: 'rang' }, el('span', { className: 'etat' }, TOPICS[f.topic]), el('strong', {}, `#${f.tag}`),
+    el('div', { className: 'rang' }, el('span', { className: 'etat' }, TOPICS[f.topic]), el('strong', {}, author(f)),
       el('span', { className: 'aide' }, `${moment(f.at)}, version ${f.version || 'inconnue'}, n° ${f.n}`),
       f.paid > 0 && el('span', { className: 'etat bon' }, `+${number(f.paid)} Sparks`)),
     el('p', { className: 'propos' }, f.text),
@@ -520,23 +532,269 @@ function feedbackCard(f) {
     el('div', { className: 'rang' }, next.map(move),
       button('Voir le compte', 'petit discret', () => { wanted = f.id; location.hash = 'comptes'; })));
 }
+// Les feedbacks d'avant la 0.42 n'ont pas de pseudo.
+const author = (f) => `${f.name || ''}#${f.tag}`;
+// Les personnes qui aident le plus. Un registre d'avant ce classement ne l'envoie pas.
+function topCard(top) {
+  const columns = [['Envoyés', (p) => p.sent], ['Retenus', (p) => p.kept], ['Traités', (p) => p.done], ['Sparks versés', (p) => p.paid]];
+  return card('Top utilisateurs feedback',
+    el('p', { className: 'aide' }, 'Classés par feedbacks retenus (acceptés ou traités), puis traités, puis envoyés.'),
+    el('div', { className: 'tableau', tabIndex: 0, role: 'region', 'aria-label': 'Top utilisateurs feedback' }, el('table', {},
+      el('thead', {}, el('tr', {}, ['Compte', ...columns.map(([name]) => name)].map((name) => el('th', { scope: 'col' }, name)))),
+      el('tbody', {}, top.map((p, i) => el('tr', {},
+        el('th', { scope: 'row' }, `${i + 1}. `, button(author(p), 'petit discret', () => { wanted = p.id; location.hash = 'comptes'; })),
+        columns.map(([, of]) => el('td', {}, number(of(p))))))))));
+}
 async function pageFeedback() {
-  const { counts, list } = await ask({ feedbacks: shelf });
-  const tabs = Object.entries(STATUSES).map(([key, [name]]) => {
-    const tab = button(`${name} : ${number(counts[key] || 0)}`, 'petit', async () => { shelf = key; await open(); });
+  const { counts, list, top = [] } = await ask({ feedbacks: shelf === 'top' ? 'new' : shelf });
+  const names = Object.entries(STATUSES).map(([key, [name]]) => [key, `${name} : ${number(counts[key] || 0)}`]);
+  if (top.length) names.push(['top', 'Top utilisateurs']);
+  else if (shelf === 'top') shelf = 'new';
+  const tabs = names.map(([key, name]) => {
+    const tab = button(name, 'petit', async () => { shelf = key; await open(); });
     tab.setAttribute('aria-pressed', key === shelf);
     return tab;
   });
   const hidden = (counts[shelf] || 0) - list.length;
   return [head('Feedback', `Accepter verse ${WORTH.accepted} Sparks, marquer traité en verse ${WORTH.done - WORTH.accepted} de plus. Ignorer ne verse rien. Chaque gain n'est versé qu'une fois, et changer d'avis ne reprend rien.`),
     el('div', { className: 'rang onglets', role: 'group', 'aria-label': 'État des feedbacks' }, tabs),
-    ...(list.length ? list.map(feedbackCard) : [el('p', { className: 'carte aide' }, shelf === 'new' ? 'Rien de nouveau à lire.' : 'Aucun feedback ici.')]),
-    hidden > 0 && el('p', { className: 'aide' }, `Les ${number(list.length)} plus récents sont affichés, ${number(hidden)} de plus sont gardés.`)].filter(Boolean);
+    ...(shelf === 'top' ? [topCard(top)] : list.length ? list.map(feedbackCard) : [el('p', { className: 'carte aide' }, shelf === 'new' ? 'Rien de nouveau à lire.' : 'Aucun feedback ici.')]),
+    shelf !== 'top' && hidden > 0 && el('p', { className: 'aide' }, `Les ${number(list.length)} plus récents sont affichés, ${number(hidden)} de plus sont gardés.`)].filter(Boolean);
+}
+
+// --- Emails
+
+const FOLDERS = { inbox: 'Reçus', feedback: 'Copies de feedbacks', sent: 'Envoyés', archive: 'Archives', junk: 'Indésirables', trash: 'Corbeille' };
+let folder = 'inbox';
+const size = (n) => (n < 1e6 ? `${number(Math.max(1, Math.round(n / 1e3)))} Ko` : `${number(Math.round(n / 1e5) / 10)} Mo`);
+// Les adresses web d'un message, cliquables et montrées en entier : on voit où elles mènent.
+function linked(text) {
+  return text.split(/(https?:\/\/[^\s<>"]+)/).map((part, i) => {
+    if (i % 2 === 0) return part;
+    const [, url, rest] = part.match(/^(.*?)([.,;:!?)\]]*)$/s);
+    return [el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, url), rest];
+  }).flat();
+}
+// Range un message, dit où il est passé, et propose de revenir en arrière.
+function sorter(m, uid, back) {
+  const go = (text, to, done) => button(text, 'petit', async () => {
+    await post('/api/courrier/ranger', { folder, uid, to });
+    say(done);
+    await back();
+  });
+  return [
+    folder !== 'inbox' && folder !== 'sent' && folder !== 'feedback' && go('Remettre dans Reçus', 'inbox', 'Message remis dans Reçus.'),
+    folder !== 'archive' && go('Archiver', 'archive', 'Message archivé.'),
+    folder !== 'sent' && go('Marquer non lu', 'unread', 'Message marqué non lu.'),
+    folder !== 'trash' && go('Mettre à la corbeille', 'trash', 'Message mis à la corbeille.'),
+  ];
+}
+function fileButton(f, uid, n) {
+  const name = f.name || `piece-${n + 1}`;
+  return button(`${name} (${size(f.size)})`, 'petit', async () => {
+    const { data } = await post('/api/courrier/piece', { folder, uid, n });
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+    // Sans type : le navigateur l'enregistre, il ne l'ouvre pas ici.
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+    el('a', { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  });
+}
+async function openLetter(uid) {
+  const mine = turn;
+  const m = await post('/api/courrier/lire', { folder, uid });
+  // Une autre page s'est ouverte entre-temps.
+  if (mine !== turn) return;
+  const back = async () => { await open(); $('page').focus(); };
+  const text = el('textarea', { rows: 8, maxLength: 10000, required: true });
+  const answer = m.reply_to && form({ className: 'carte' }, async () => {
+    const { to } = await vouched('/api/courrier/repondre', { folder, uid, text: text.value });
+    say(`Réponse envoyée à ${to}.`);
+    await back();
+  }, el('h2', {}, 'Répondre'), el('label', {}, `À ${m.reply_to}`, text),
+  m.reply_to.toLowerCase() !== m.address.toLowerCase() && el('p', { className: 'aide' }, `Attention, ce message demande une réponse à une autre adresse que la sienne (${m.address}).`),
+  el('div', {}, el('button', { className: 'principal' }, 'Envoyer la réponse')));
+  $('page').replaceChildren(...[
+    el('div', { className: 'onglets' }, button('Retour à la liste', 'petit', back)),
+    el('article', { className: 'carte' }, el('h1', { className: 'objet' }, m.subject || 'Sans objet'),
+      el('div', {}, el('strong', {}, m.name || m.address), m.name && ` ${m.address}`,
+        el('p', { className: 'aide' }, [m.at && moment(m.at), m.to.length && `à ${m.to.join(', ')}`, m.cc.length && `copie à ${m.cc.join(', ')}`].filter(Boolean).join(', '))),
+      el('p', { className: 'propos' }, m.text ? linked(m.text) : 'Ce message ne contient pas de texte.'),
+      m.cut && el('p', { className: 'aide' }, 'La suite de ce message est trop longue pour être affichée ici.'),
+      m.files.length > 0 && el('div', { className: 'rang' }, m.files.map((f, n) => fileButton(f, uid, n))),
+      el('div', { className: 'rang' }, folder === 'feedback' && el('a', { className: 'bouton', href: '#feedback' }, 'Traiter dans Feedback'), sorter(m, uid, back))),
+    answer].filter(Boolean));
+  scrollTo(0, 0);
+  $('page').focus();
+}
+function letterRow(m) {
+  const who = m.name || m.address || 'Inconnu';
+  const row = button('', `message${m.seen || folder === 'sent' ? '' : ' nouveau'}`, () => openLetter(m.uid));
+  row.append(...[el('span', { className: 'qui' }, folder === 'sent' ? `À ${who}` : who), el('span', { className: 'sujet' }, m.subject || 'Sans objet'),
+    m.answered && el('span', { className: 'etat bon' }, 'Répondu'), !m.seen && folder !== 'sent' && el('span', { className: 'etat' }, 'Non lu'), m.at && el('time', {}, moment(m.at))].filter(Boolean));
+  return el('li', {}, row);
+}
+async function pageMail() {
+  const title = (text) => head('Emails', text);
+  let first;
+  try { first = await post('/api/courrier', { folder }); } catch (e) {
+    if (e.code === 'signed_out') throw e;
+    if (e.code !== 'no_mail') return [title('La boîte mail de Zogmate.'), folderTabs(), el('p', { className: 'carte erreur' }, e.message)];
+    return [title('Lis les emails reçus et réponds-y depuis le panel.'), card("La boîte mail n'est pas encore reliée",
+      el('p', {}, "Sur le VPS, dans le dossier du panel, relance l'installation avec --courrier. Elle demande le mot de passe de la boîte, vérifie qu'il marche, puis le garde sur le VPS."),
+      el('p', { className: 'code petit' }, `sudo sh ./install-admin.sh ${location.host} --courrier`))];
+  }
+  const list = el('ul', { className: 'messages' }, first.list.map(letterRow));
+  const more = button('Voir plus', '', async () => {
+    const next = await post('/api/courrier', { folder, skip: list.children.length });
+    list.append(...next.list.map(letterRow));
+    more.hidden = !next.list.length || list.children.length >= next.total;
+  });
+  more.hidden = first.list.length >= first.total;
+  const unread = folder !== 'sent' && first.unread ? `, ${count(first.unread, 'non lu', 'non lus')}` : '';
+  return [title(`${first.address} : ${count(first.total, 'message', 'messages')}${unread} dans ce dossier.`), folderTabs(),
+    first.list.length ? list : el('p', { className: 'carte aide' }, 'Aucun message ici.'), more];
+}
+function folderTabs() {
+  return el('div', { className: 'rang onglets', role: 'group', 'aria-label': 'Dossier' }, Object.entries(FOLDERS).map(([key, name]) => {
+    const tab = button(name, 'petit', async () => { folder = key; await open(); });
+    tab.setAttribute('aria-pressed', key === folder);
+    return tab;
+  }));
+}
+
+// --- Serveurs offerts
+
+const RUNNING = { active: ['En marche', 'bon'], inactive: ['Coupé', ''], activating: ['Redémarre', 'mal'], failed: ['En panne', 'mal'] };
+// Le panel est sur admin.zogmate.com : ses serveurs offerts sont sous zogmate.com.
+const DOMAIN = location.hostname.split('.').slice(1).join('.') || 'zogmate.com';
+const copier = (text) => button('Copier', 'petit', async () => { await navigator.clipboard.writeText(text); say('Copié.'); });
+// L'enregistrement DNS qui mène à un serveur, champ par champ.
+function showDns(o) {
+  const fields = [['Type', 'SRV'], ['Nom', `_zogmate._udp.${o.id}`], ['Priorité', '0'], ['Poids', '0'], ['Port', String(o.port)], ['Cible', `${DOMAIN}.`]];
+  return dialog((close) => el('div', { className: 'pile' }, el('h2', {}, `${o.id}.${DOMAIN}`),
+    el('p', {}, `Facultatif, car le groupe entre déjà avec le nom du serveur. Pour une adresse plus courte, ajoute cet enregistrement dans la zone DNS de ${DOMAIN}. L'adresse marche ensuite en quelques minutes, sans port à taper.`),
+    el('ul', { className: 'lignes serre' }, fields.map(([name, value]) => el('li', {}, el('span', {}, `${name} : `, el('strong', {}, value)), value.length > 4 && copier(value)))),
+    el('p', { className: 'aide' }, `Chez Infomaniak, le protocole UDP a son propre champ. Le nom affiché à la fin doit être _zogmate._udp.${o.id}.${DOMAIN}. Si le serveur est supprimé, retire la ligne.`),
+    el('div', { className: 'fin' }, el('button', { className: 'principal', onclick: () => close() }, 'Fermer'))));
+}
+// Ce que l'outil répond : le nom et la clé du serveur, à transmettre au groupe.
+function showOffer(title, answer, id) {
+  const text = answer.split('groupe :\n').pop().split('\n').map((l) => l.trim().replace(/ +: /, ' : ')).join('\n') + `\nAdresse courte : ${id}.${DOMAIN}`;
+  return dialog((close) => el('div', { className: 'pile' }, el('h2', {}, title), el('p', { className: 'code petit propos' }, text),
+    text.includes('Clé') && el('p', {}, "La clé fait de la première personne qui s'en sert l'administrateur du serveur. Ne l'envoie qu'à elle."),
+    el('div', { className: 'fin' }, el('button', { className: 'discret', onclick: () => close() }, 'Fermer'),
+      button('Copier', 'principal', async () => { await navigator.clipboard.writeText(text); say('Copié.'); }))));
+}
+// Plus ou moins de monde en même temps sur un serveur déjà créé.
+async function changePlaces(o) {
+  const field = el('input', { type: 'number', min: 1, max: 1000, value: o.places, required: true });
+  const places = await dialog((close) => el('form', { className: 'pile', onsubmit: (e) => { e.preventDefault(); close(Number(field.value)); } },
+    el('h2', {}, `Places de « ${o.name} »`),
+    el('label', {}, 'Personnes connectées en même temps', field),
+    o.state !== 'inactive' && el('p', { className: 'aide' }, 'Le serveur redémarre pour en tenir compte : le groupe est coupé quelques secondes.'),
+    el('div', { className: 'fin' }, el('button', { type: 'button', className: 'discret', onclick: () => close() }, 'Annuler'),
+      el('button', { className: 'principal' }, 'Enregistrer'))));
+  if (!places || places === o.places) return;
+  await vouched('/api/offerts', { places: { id: o.id, places } });
+  say('Places enregistrées.');
+  await open();
+}
+function offerRow(o) {
+  const [state, look] = RUNNING[o.state] || [o.state, 'mal'];
+  const act = async (order, done) => { await vouched('/api/offerts', order); say(done); await open(); };
+  return el('li', {}, el('div', {}, el('strong', {}, o.name), el('div', { className: 'aide' },
+    `${o.id}, port ${o.port}, ${count(o.places, 'place', 'places')}. Disque : ${number(o.disk_max_mb)} Mo au plus. Mémoire : ${number(o.memory_mb)} Mo. Envoyé depuis son démarrage : ${number(o.sent_mb)} Mo.`)),
+  el('span', { className: `etat ${look}` }, state),
+  el('div', { className: 'rang actions' }, button('Places', 'petit', () => changePlaces(o)),
+  button('Adresse', 'petit', () => showDns(o)),
+  button('Relancer', 'petit', async () => {
+    const { text } = await vouched('/api/offerts', { restart: o.id });
+    await showOffer(`« ${o.name} » est relancé`, text, o.id);
+    await open();
+  }),
+  o.state !== 'inactive' && button('Couper', 'petit', async () => {
+    if (await sure(`Couper « ${o.name} » ?`, 'Tout le monde est déconnecté. Rien ne s’efface : « Relancer » le remet en marche.', 'Couper')) await act({ stop: o.id }, 'Serveur coupé.');
+  }),
+  button('Supprimer', 'petit', async () => {
+    if (await sure(`Supprimer « ${o.name} » ?`, 'Il disparaît pour tout le groupe. Ses données restent 30 jours sur le VPS, puis s’effacent.', 'Supprimer')) await act({ delete: o.id }, 'Serveur supprimé.');
+  })));
+}
+// Les demandes venues de l'application, et combien on en accepte.
+function requestsCard(desk, fill) {
+  const places = el('input', { type: 'number', min: 0, max: 20, value: desk.places, required: true });
+  const waiting = desk.asks.filter((a) => a.standing === 'waiting');
+  const row = (a) => el('li', {}, el('div', {}, el('strong', {}, a.wish.name), `, ${count(a.wish.people, 'personne', 'personnes')}`,
+    el('p', { className: 'propos' }, a.wish.about), el('div', { className: 'aide' }, `${a.wish.nickname}, le ${moment(a.at)}`)),
+  button('Accepter', 'petit', () => fill(a)),
+  button('Refuser', 'petit', async () => {
+    if (!await sure(`Refuser « ${a.wish.name} » ?`, "L'application le lui dira. Cette personne pourra refaire une demande.", 'Refuser')) return;
+    await ask({ refuse_offer: a.n });
+    say('Demande refusée.');
+    await open();
+  }));
+  return card('Demandes', form({ className: 'rang bas' }, async () => {
+    await ask({ set_places: Number(places.value) });
+    say('Places enregistrées.');
+    await open();
+  }, el('label', {}, 'Places ouvertes aux demandes', places), el('button', {}, 'Enregistrer')),
+  el('p', { className: 'aide' }, desk.places ? `${count(desk.left, 'place restante', 'places restantes')}. L'application propose un serveur offert tant qu'il en reste.` : "À 0, l'offre est fermée : l'application ne la montre pas."),
+  waiting.length ? el('ul', { className: 'lignes' }, waiting.map(row)) : el('p', { className: 'aide' }, 'Aucune demande en attente.'));
+}
+async function pageOffers() {
+  const all = await post('/api/offerts', 'list');
+  let desk, trouble;
+  try { desk = await ask('offers'); } catch (e) {
+    if (e.code === 'signed_out') throw e;
+    trouble = el('p', { className: 'carte erreur' }, e.message);
+  }
+  // La demande à laquelle le formulaire répond.
+  let answered = null;
+  const amount = (value, max) => el('input', { type: 'number', min: 1, max, value, required: true });
+  const name = el('input', { maxLength: 40, required: true, placeholder: 'Les potes' });
+  const id = el('input', { maxLength: 24, required: true, pattern: '[a-z0-9]([a-z0-9\\-]*[a-z0-9])?', title: 'Lettres minuscules, chiffres et tirets', autocapitalize: 'none', placeholder: 'les-potes' });
+  let typed = false;
+  id.oninput = () => { typed = id.value !== ''; };
+  name.oninput = () => { if (!typed) id.value = plain(name.value).replaceAll(' ', '-').slice(0, 24).replace(/-$/, ''); };
+  const [places, file, disk, rate] = [amount(20, 200), amount(25, 1000), amount(1024, 50000), amount(50, 1000)];
+  const title = el('h2', {}, 'Prêter un serveur');
+  const fill = (a) => {
+    answered = a;
+    title.textContent = `Répondre à ${a.wish.nickname}`;
+    name.value = a.wish.name;
+    typed = false;
+    name.oninput();
+    places.value = Math.max(20, Math.min(50, a.wish.people));
+    make.scrollIntoView({ block: 'center' });
+    id.focus();
+  };
+  const make = form({ className: 'carte' }, async () => {
+    const [n, f, d, r] = [places, file, disk, rate].map((i) => Number(i.value));
+    const create = { create: { id: id.value, name: name.value, places: n, file_mb: f, disk_mb: d, rate_mbps: r } };
+    const { text, told } = await (answered ? vouched('/api/offerts/accepter', { n: answered.n, create }) : vouched('/api/offerts', create));
+    if (told) {
+      say(`« ${name.value} » est prêt : l'application de ${answered.wish.nickname} le lui dit.`);
+      const made = (await post('/api/offerts', 'list')).find((o) => o.id === id.value);
+      if (made) await showDns(made);
+      return open();
+    }
+    if (told === false) say("Le serveur est créé, mais l'application n'a pas pu être prévenue. Envoie-lui le nom et la clé.");
+    await showOffer(`« ${name.value} » est prêt`, text, id.value);
+    const made = (await post('/api/offerts', 'list')).find((o) => o.id === id.value);
+    if (made) await showDns(made);
+    await open();
+  }, title,
+  el('div', { className: 'grille' }, el('label', {}, 'Nom du serveur', name), el('label', {}, 'Identifiant', id), el('label', {}, 'Places', places),
+    el('label', {}, 'Fichier, en Mo', file), el('label', {}, 'Disque, en Mo', disk), el('label', {}, 'Débit, en Mbit/s', rate)),
+  el('p', { className: 'aide' }, "Son administrateur règle tout le reste, mais ne dépasse jamais ces plafonds. L'identifiant devient son adresse : les-potes donne les-potes." + DOMAIN + '.'),
+  el('div', {}, el('button', { className: 'principal' }, 'Créer le serveur')));
+  return [head('Serveurs offerts', 'Chaque groupe a son serveur sur ton VPS, isolé des autres et du reste de la machine.'), desk ? requestsCard(desk, fill) : trouble, make,
+    card('Serveurs en place', all.length ? el('ul', { className: 'lignes' }, all.map(offerRow)) : el('p', { className: 'aide' }, 'Aucun serveur offert pour le moment.'))];
 }
 
 // --- Historique
 
-const KINDS = { all: 'Tout', sparks: 'Sparks', items: 'Cosmétiques', codes: 'Codes et avantages', feedback: 'Feedback', limits: 'Limites' };
+const KINDS = { all: 'Tout', sparks: 'Sparks', items: 'Cosmétiques', codes: 'Codes et avantages', feedback: 'Feedback', mail: 'Emails', servers: 'Serveurs', limits: 'Limites' };
 const PAGE = 50;
 async function pageHistory() {
   const all = await post('/api/historique');
@@ -587,7 +845,7 @@ async function pageSecurity() {
 
 // --- Navigation
 
-const PAGES = { vue: pageOverview, codes: pageCodes, createurs: pageCreators, comptes: pageAccounts, feedback: pageFeedback, historique: pageHistory, securite: pageSecurity };
+const PAGES = { vue: pageOverview, codes: pageCodes, createurs: pageCreators, comptes: pageAccounts, feedback: pageFeedback, emails: pageMail, serveurs: pageOffers, historique: pageHistory, securite: pageSecurity };
 let turn = 0;
 async function open() {
   const key = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'vue';
@@ -605,6 +863,8 @@ async function open() {
   $('porte').hidden = true;
   $('panel').hidden = false;
   $('page').replaceChildren(...content);
+  // Sur un téléphone, la barre défile jusqu'à la page ouverte.
+  document.querySelector('nav a[aria-current]').scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 function showDoor() {
   turn++;

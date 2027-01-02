@@ -448,6 +448,19 @@ function coverView(w, h, up = lobby.up, plan = plans.salon, look = [0, 0], foot 
   return { width, at: (x, y) => still(x, y, k(x, y)), still, left, top, tall, plan, marge: g };
 }
 
+// Plus il y a de monde, plus le cercle s'agrandit : de 0, les places du décor, à 1
+// pour six personnes autour de moi, puis 2 quand le banc est plein. Sur un écran
+// étroit, il s'arrête au bord. Mêmes règles que `crowd` et `seat_at` dans `lobby.rs`.
+function crowdOf(others, plan, w, width) {
+  const near = 0.5 - plan.sieges[2][0], far = 0.5 - plan.foule[0][2][0];
+  return (clamp((others - 2) / 4) + clamp((others - 8) / 10)) * clamp((w / width / 2 - 0.045 - near) / (far - near));
+}
+function seatAt(plan, i, crowd) {
+  const base = plan.sieges[i], [one, two] = plan.foule;
+  if (!one[i] || !crowd) return base;
+  return crowd < 1 ? base.map((v, n) => mixed(v, one[i][n], crowd)) : one[i].map((v, n) => mixed(v, two[i][n], crowd - 1));
+}
+
 // --- D'un lieu à l'autre --------------------------------------------------------------
 // Le nouveau lieu s'ouvre depuis le feu de camp, et ce qui reste de l'ancien
 // brûle par les bords. Mêmes règles que `journey.rs`.
@@ -724,21 +737,38 @@ function tongue(g, w, h, t, q) {
   g.bezierCurveTo(w * 1.04, -h * 0.14, w * 0.8, 4, 0, 4);
   g.fill();
 }
-function paintFire(g, x, y, unit, fire, t, own) {
-  const k = unit / 75, h = fire * 170, w = 20 + fire * 44, flicker = 1 + 0.05 * Math.sin(t * 9) + 0.04 * Math.sin(t * 5.7), big = unit * (0.55 + fire * 0.6) * flicker;
-  glow(g, x, y - h * k * 0.3, 3.4 * big, 2.5 * big, '#ff7a34', 0.1 + fire * 0.34);
-  if (fire > 0.09 && own) g.drawImage(own, x - w * 2.1 * k, y - h * 1.32 * k, w * 4.2 * k, h * 1.4 * k);
-  else if (fire > 0.09) for (const [a, c, color] of [[1, 1, '#ff502b'], [0.68, 0.68, '#ff8f3f'], [0.36, 0.38, '#ffd98a']]) {
-    g.save(); g.translate(x, y); g.scale(k, k); g.fillStyle = color;
-    tongue(g, w * a, h * c, t * (1 + a / 9), a * 5);
-    g.restore();
+// Le feu en volume : son éclat, sa hauteur, et ce qu'il occupe autour de son pied, en
+// unités de la scène (de côté, au-dessus, en dessous).
+const fireForce = (fire) => clamp((fire - 0.09) * 12), fireHigh = (fire) => 0.7 + 2.3 * fire;
+const fireBox = ([wide, back, front], fire) => [wide * 1.12, fireHigh(fire) * 1.05 + back * 0.7, front + 0.05];
+// Ses langues, du fond vers l'avant : leur pied dans le rond (de -1 à 1), et leur taille en
+// parts du rond et du feu. Les mêmes que dans `feu.glsl`.
+const LICKS = [[-0.46, 0.52, 0.46, 0.62], [0.48, 0.5, 0.46, 0.66], [0, 0.22, 0.62, 1], [-0.72, -0.02, 0.36, 0.46], [0.73, -0.04, 0.36, 0.42], [-0.34, -0.4, 0.46, 0.56], [0.36, -0.44, 0.44, 0.5]];
+// `bed` : le rond à remplir (`foyer` dans places.json) ; sans lui, un feu étroit posé sur
+// ses bûches. `own` : l'image calculée par la carte. Mêmes règles que `paint_fire` dans `lobby.rs`.
+function paintFire(g, x, y, unit, fire, t, own, bed) {
+  const k = unit / 75, high = fire * 170, w = 20 + fire * 44, embers = own ? 1 - fireForce(fire) : 1, flicker = 1 + 0.05 * Math.sin(t * 9) + 0.04 * Math.sin(t * 5.7), big = unit * (0.55 + fire * 0.6) * flicker;
+  glow(g, x, y - high * k * 0.3, 3.4 * big, 2.5 * big, '#ff7a34', 0.1 + fire * 0.34);
+  if (fire > 0.09 && own) { const [side, top, low] = fireBox(bed, fire).map((v) => v * unit); g.drawImage(own, x - side, y - top, side * 2, top + low); }
+  else if (fire > 0.09) {
+    const lick = (fx, fy, w, h, seed) => {
+      for (const [a, c, color] of [[1, 1, '#ff502b'], [0.68, 0.68, '#ff8f3f'], [0.36, 0.38, '#ffd98a']]) {
+        g.save(); g.translate(fx, fy); g.scale(k, k); g.fillStyle = color;
+        tongue(g, w * a, h * c, t * (1 + a / 9), a * 5 + seed);
+        g.restore();
+      }
+    };
+    // À plat aussi, le feu va d'un bord à l'autre.
+    if (bed) LICKS.forEach(([fx, fy, w, h], i) => lick(x + fx * bed[0] * unit, y - ((bed[1] - bed[2]) / 2 + fy * (bed[1] + bed[2]) / 2) * unit, w * bed[0] * 56, h * fireHigh(fire) * 68, i * 1.7));
+    else lick(x, y, w, high, 0);
   }
   // Étincelles, puis braises quand le feu dort.
+  const [sparks, wide, deep] = bed ? [bed[0] * 1.8, bed[0] * 1.35, (bed[1] + bed[2]) * 3.6] : [1, 1, 1];
   for (let i = 0; i < 14; i++) {
-    const life = (t * (0.24 + 0.05 * (i % 4)) + i / 14) % 1, sx = i * 37 % 60 - 30 + Math.sin(t * 1.7 + i) * 12 * life, sy = -h * 0.3 - life * (60 + fire * 190);
+    const life = (t * (0.24 + 0.05 * (i % 4)) + i / 14) % 1, sx = (i * 37 % 60 - 30) * sparks + Math.sin(t * 1.7 + i) * 12 * life, sy = -high * 0.3 - life * (60 + fire * 190);
     const r = (1 - life) * 3.6 * Math.max(0.4, k) * Math.min(0.8, fire) * Math.sin(life * Math.PI);
     if (r > 0.2) glow(g, x + sx * k, y + sy * k, r * 2.6, r * 2.6, '#ffb066', 0.9);
-    if (i < 9) glow(g, x + (i - 4) * 11 * k, y + (i * 5 % 4 - 1) * 4 * k, 9 * k, 9 * k, '#ff502b', 0.25 + 0.45 * (0.5 + 0.5 * Math.sin(t * 1.3 + i * 2.1)));
+    if (i < 9 && embers > 0) glow(g, x + (i - 4) * 11 * wide * k, y + (i * 5 % 4 - 1) * 4 * deep * k, 9 * k, 9 * k, '#ff502b', (0.25 + 0.45 * (0.5 + 0.5 * Math.sin(t * 1.3 + i * 2.1))) * embers);
   }
 }
 
@@ -770,9 +800,8 @@ function clipText(g, text, room) {
 // Du pied d'une flamme au milieu de son nom : il passe sous ce qui pend de sa
 // tenue. Même règle que `plate_drop` dans `lobby.rs`.
 const plateDrop = (form, size, sag = 0) => 21 + size * Math.max(0.06, hangOf(form.skin, sag));
-// Le nom sous la flamme, avec ses braises quand la personne parle. `y` : son milieu.
-// `aside` : elle et moi nous chuchotons, tout le cartouche passe à l'orange.
-function namePlate(g, box, x, y, name, mood, talking, muzzled, eye, level, t, show, aside) {
+// Ce qu'écrit le cartouche d'un nom, et la moitié de sa largeur.
+function plateOf(g, box, name, mood, talking, muzzled, eye, aside) {
   const tight = box.w < 100, dots = talking && !tight && !aside;
   let marks = mood === 'mute' ? ['micOff'] : mood === 'deaf' ? ['headsetOff'] : mood === 'away' ? ['moon'] : muzzled ? ['micOff'] : [];
   if (aside) marks = ['whisper', ...marks];
@@ -783,7 +812,12 @@ function namePlate(g, box, x, y, name, mood, talking, muzzled, eye, level, t, sh
   g.font = '500 14px Rubik, sans-serif'; g.textBaseline = 'middle';
   const short = [...name].length > 18 ? [...name].slice(0, 18).join('') + '…' : name;
   const text = clipText(g, short, Math.max(16, box.w - 2 * (pad + gap) - extra)), wide = g.measureText(text).width, half = (wide + 2 * pad + extra) / 2;
-  const cx = clamp(x, box.x + half + gap, Math.max(box.x + half + gap, box.x + box.w - half - gap)), cy = Math.min(y, box.y + box.h - 18);
+  return { text, wide, half, pad, dots, marks, middle: (x) => clamp(x, box.x + half + gap, Math.max(box.x + half + gap, box.x + box.w - half - gap)) };
+}
+// Le nom d'une flamme, avec ses braises quand la personne parle. `y` : son milieu.
+// `aside` : elle et moi nous chuchotons, tout le cartouche passe à l'orange.
+function namePlate(g, box, x, y, name, mood, talking, muzzled, eye, level, t, show, aside) {
+  const { text, wide, half, pad, dots, marks, middle } = plateOf(g, box, name, mood, talking, muzzled, eye, aside), cx = middle(x), cy = Math.min(y, box.y + box.h - 18);
   g.globalAlpha = show;
   pill(g, cx - half, cy - 13, half * 2, 26, aside ? '#ff502b' : 'rgb(20 21 24 / .92)');
   if (talking) { g.strokeStyle = '#ff502b'; g.lineWidth = 2; g.beginPath(); g.roundRect(cx - half - 1, cy - 14, half * 2 + 2, 28, 14); g.stroke(); }
@@ -795,9 +829,32 @@ function namePlate(g, box, x, y, name, mood, talking, muzzled, eye, level, t, sh
   g.globalAlpha = 1;
 }
 
+// Sous sa flamme, un nom peut couvrir quelqu'un : il passe alors au-dessus d'elle.
+// Chacun vient avec ses deux milieux possibles, `low` et `high`, du fond vers l'avant.
+// Rend 0 en dessous, 1 au-dessus, 2 un cran plus haut encore, par-dessus un autre nom ;
+// `up` dit où il est déjà, pour ne pas hésiter. Même règle que `raised` dans `lobby.rs`.
+const NAME_STEP = 28;
+function raisedNames(list, h, screen) {
+  const taken = [], common = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+  const plate = (n, y) => [n.cx - n.half, y - 13, n.cx + n.half, y + 13], body = (n, high) => [n.x - n.size * 0.34, n.y - n.size * high, n.x + n.size * 0.34, n.y];
+  // Juste au-dessus de quelqu'un du fond, on le prendrait pour le sien.
+  const hides = (n, r) => list.reduce((v, o) => v + (o === n ? 0 : common(r, body(o, o.y < n.y ? 1.2 : 0.78))), 0) + 2 * taken.reduce((v, o) => v + common(r, o), 0) + (screen ? 4 * common(r, screen) : 0);
+  // Ceux de devant choisent d'abord.
+  return [...list].reverse().map((n) => {
+    const spots = [plate(n, Math.min(n.low, h - 18)), plate(n, n.high), plate(n, n.high - NAME_STEP)];
+    let up = 0, least = Infinity;
+    spots.forEach((r, i) => {
+      const cost = hides(n, r) + 52 * n.half * (0.12 * i - (n.up === i ? 0.1 : 0));
+      if ((!i || r[1] >= 4) && cost < least) { least = cost; up = i; }
+    });
+    taken.push(spots[up]);
+    return up;
+  }).reverse();
+}
+
 // --- La scène ---------------------------------------------------------------------------
 const lobby = {
-  people: new Map(), poked: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, grown: 0, size: 0, own: SCREEN_SIZE, against: 0, held: 0, heads: [], full: 0, whole: false, facing: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
+  people: new Map(), poked: new Map(), channel: 0, fire: 0.35, quiet: 0, heard: 0, heardAt: 0, last: 0, stale: true, ground: null, before: null, beforeAt: 0, key: '', spots: new Map(), up: 0, place: 0, crowd: null, grown: 0, size: 0, own: SCREEN_SIZE, against: 0, held: 0, heads: [], full: 0, whole: false, facing: false, front: null, look: [0, 0], turn: { at: [0, 0], from: null }, pointer: null, extras: {}, around: {}, wasAround: null, screen: null, tones: null, w: 0, h: 0, drawn: 0,
   // Un message écrit dans ce canal passe un instant au-dessus de la flamme. `go` : où mène un clic.
   say(id, text, go) {
     const p = this.people.get(id), line = text.split('\n')[0], short = [...line].slice(0, 48).join('');
@@ -939,7 +996,7 @@ function paintStartled(canvas, { key, shape, color, skin }, size, s, u) {
 // qui s'y assoit. Le décor ne change presque jamais : il est peint à part.
 // Compose le décor et les coussins de ceux qui sont là, dans le repère de
 // l'image : la vue la déplace ensuite.
-function paintGround(place, light, view, plan, life, ratio) {
+function paintGround(place, light, view, plan, life, crowd, ratio) {
   const [a, b, k] = light, layers = [a, ...(k ? [b] : [])];
   if (!layers.every((h) => loaded(picture(place, h)))) return false;
   if (plan.loin && !['loin', 'feu'].flatMap((n) => layers.map((h) => picture(place, h, n))).every(settled)) return false;
@@ -957,17 +1014,24 @@ function paintGround(place, light, view, plan, life, ratio) {
   const c = cover.getContext('2d');
   lay(c, 'sieges');
   const [fx, fy] = at(plan.feu[0], plan.feu[1]);
-  if (c.createConicGradient) {
-    const around = plan.sieges.slice(0, MINE + 1).map(([x, y], i) => { const [px, py] = at(x, y); return [(Math.atan2(py - fy, px - fx) + TAU) % TAU, life[i] || 0]; }).sort((x, y) => x[0] - y[0]);
-    const n = around.length, start = (around[0][0] + around[n - 1][0] - TAU) / 2, fan = c.createConicGradient(start, fx, fy);
-    around.forEach(([angle, on], i) => {
-      const from = i ? (around[i - 1][0] + angle) / 2 : start, to = i + 1 < n ? (angle + around[i + 1][0]) / 2 : start + TAU;
-      for (const edge of [from + 0.03, to - 0.03]) fan.addColorStop(clamp((edge - start) / TAU), `rgb(0 0 0 / ${on})`);
-    });
-    c.globalCompositeOperation = 'destination-in';
-    c.fillStyle = fan; c.fillRect(0, 0, w, h);
-  }
-  g.drawImage(cover, 0, 0);
+  // Chaque coussin est découpé dans son secteur, puis posé à sa place du moment.
+  const around = plan.sieges.slice(0, MINE + 1).map(([x, y], i) => { const [px, py] = at(x, y); return [(Math.atan2(py - fy, px - fx) + TAU) % TAU, i]; }).sort((x, y) => x[0] - y[0]);
+  const n = around.length, one = document.createElement('canvas'), o = one.getContext('2d');
+  around.forEach(([angle, i], k) => {
+    if (!life[i]) return;
+    const [x, y, size] = plan.sieges[i], to = seatAt(plan, i, crowd), [x0, y0] = at(x - size * 0.75, y - size * 0.6), [x1, y1] = at(x + size * 0.75, y + size * 0.75), wide = x1 - x0, tall = y1 - y0;
+    one.width = Math.ceil(wide); one.height = Math.ceil(tall);
+    o.drawImage(cover, -x0, -y0);
+    if (o.createConicGradient) {
+      const before = (around[(k + n - 1) % n][0] - angle - TAU) % TAU / 2, after = (around[(k + 1) % n][0] - angle + TAU) % TAU / 2, start = angle + before - 0.03, fan = o.createConicGradient(start, fx - x0, fy - y0);
+      for (const [turn, on] of [[0, 0], [0.06, 1], [after - before, 1], [after - before + 0.06, 0]]) fan.addColorStop(clamp(turn / TAU), `rgb(0 0 0 / ${on})`);
+      o.globalCompositeOperation = 'destination-in';
+      o.fillStyle = fan; o.fillRect(0, 0, one.width, one.height);
+    }
+    const [tx, ty] = at(to[0] - to[2] * 0.75, to[1] - to[2] * 0.6), grow = to[2] / size;
+    g.globalAlpha = life[i]; g.drawImage(one, tx, ty, one.width * grow, one.height * grow);
+  });
+  g.globalAlpha = 1;
   lobby.ground = made;
   lobby.front = null;
   lobby.tones = readTones(made, { width: w / m, at }, plan, w, h);
@@ -1220,14 +1284,14 @@ function hearCry(c, voice, dt) {
 
 function lobbyPeople(dt) {
   const mine = myChannel(), here = peopleIn(mine).sort((a, b) => a.id - b.id), calm = still();
-  if (lobby.channel !== mine) { lobby.people.clear(); lobby.heard = 0; lobby.fire = 0.35; lobby.channel = mine; }
+  if (lobby.channel !== mine) { lobby.people.clear(); lobby.heard = 0; lobby.fire = 0.35; lobby.crowd = null; lobby.channel = mine; }
   const found = seatAll(here);
   for (const p of lobby.people.values()) p.gone = true;
   let sum = 0;
   for (const c of here) {
     let p = lobby.people.get(c.id);
     if (!p) {
-      p = { seat: found.get(c.id), life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, turn: +lobby.facing, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, cry: { usual: 0.58, held: 0, now: 0 }, at: null, bubble: null };
+      p = { seat: found.get(c.id), life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, turn: +lobby.facing, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, cry: { usual: 0.58, held: 0, now: 0 }, base: null, at: null, up: null, raise: 0, bubble: null };
       lobby.people.set(c.id, p);
     }
     p.gone = false;
@@ -1254,11 +1318,12 @@ function lobbySpot(u, x, y, w, h) {
   let b = lobby.spots.get(u.id);
   if (!b) {
     b = el('button', u.id === S.me ? 'spot mine' : 'spot'); b.type = 'button';
-    if (u.id === S.me) b.onclick = () => { lobby.facing = !lobby.facing; }; else onPerson(b, u);
-    b.oncontextmenu = (ev) => { ev.preventDefault(); const c = S.clients.get(u.id); if (c && c.id !== S.me) userMenu(c, ev); };
+    if (u.id === S.me) b.onclick = (ev) => { if (ev.shiftKey) pick(u); else lobby.facing = !lobby.facing; }; else onPerson(b, u);
+    b.oncontextmenu = (ev) => { ev.preventDefault(); const c = S.clients.get(u.id); if (c && (c.id !== S.me || grouped(c.id))) userMenu(c, ev); };
     $('spots').append(b);
     lobby.spots.set(u.id, b);
   }
+  b.classList.toggle('picked', S.picked.has(u.id));
   const name = u.id === S.me ? tr('Te retourner') : u.nickname;
   if (b.dataset.name !== name) { b.dataset.name = name; if (u.id === S.me) b.title = name; b.setAttribute('aria-label', name); }
   const css = `left:${Math.round(x)}px;top:${Math.round(y)}px;width:${Math.round(w)}px;height:${Math.round(h)}px`;
@@ -1342,11 +1407,12 @@ function screenGoal(now) {
 }
 
 // Le dernier message de quelqu'un, un instant au-dessus de sa flamme.
-function paintBubble(g, id, p, x, y, size, w, now, dt) {
+// `lift` : la place que prend son nom quand il est au-dessus d'elle.
+function paintBubble(g, id, p, x, y, size, lift, w, now, dt) {
   if (p.bubble && now - p.bubble.at > 4500) p.bubble = null;
   if (!p.bubble) return false;
   g.font = '400 14px Rubik, sans-serif'; g.textBaseline = 'middle';
-  const text = clipText(g, p.bubble.text, w - 48), half = g.measureText(text).width / 2 + 12, bx = clamp(x, half + 8, w - half - 8), by = Math.max(24, y - size * 1.05 - 20);
+  const text = clipText(g, p.bubble.text, w - 48), half = g.measureText(text).width / 2 + 12, bx = clamp(x, half + 8, w - half - 8), by = Math.max(24, y - size * 1.05 - 20 - lift);
   // Sous la souris, elle ne part pas toute seule.
   if (p.bubble.go && saidSpot(id, p.bubble, bx - half, by - 15, half * 2, 30).matches(':hover, :focus-visible')) p.bubble.at += dt * 1000;
   pill(g, bx - half, by - 15, half * 2, 30, '#f4f4f6');
@@ -1377,13 +1443,18 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   const up = +watched, lift = Math.abs(lobby.up - up) > 0.004 || Math.abs(lobby.grown - watched) > 0.004;
   lobby.up = calm || !lift ? up : ease(lobby.up, up, 7, dt);
   const turning = !pulling && turnView(dt, calm), view = coverView(w, h, lobby.up, plan, lobby.look, foot);
+  // Le cercle s'agrandit avec le monde. Les coussins et les flammes avancent du même
+  // pas, d'un point au plus.
+  const wider = crowdOf(here.length - 1, plan, w, view.width), spreading = !calm && lobby.crowd !== null && Math.abs(wider - lobby.crowd) > 0.003;
+  lobby.crowd = spreading ? ease(lobby.crowd, wider, 3.5, dt) : wider;
+  const crowd = Math.round(lobby.crowd * 96) / 96;
   // Décor.
   const life = Array(MINE + 1).fill(0);
   for (const p of lobby.people.values()) if (p.seat <= MINE) life[p.seat] = Math.max(life[p.seat], Math.round(clamp(p.life) * 16) / 16);
-  const where = [place, ...light].join(), key = where + '|' + life.join() + '|' + Math.ceil(view.width * ratio / 160);
+  const where = [place, ...light].join(), key = where + '|' + life.join() + '|' + crowd + '|' + Math.ceil(view.width * ratio / 160);
   if (lobby.stale || lobby.key !== key) {
     const old = lobby.ground, around = lobby.around;
-    if (paintGround(place, light, view, plan, life, ratio)) {
+    if (paintGround(place, light, view, plan, life, crowd, ratio)) {
       if (journey.old) { if (!journey.at) { journey.at = now; lobby.fire = 1; } } else if (old && lobby.where && lobby.where !== where && !calm) { lobby.before = old; lobby.beforeAt = now; lobby.wasAround = around; }
       lobby.around = { loin: extraLayer(place, light, plan, 'loin'), feu: extraLayer(place, light, plan, 'feu') };
       Object.assign(lobby, { key, where, stale: false });
@@ -1399,12 +1470,12 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   const go = $('scene-watch');
   go.hidden = !sharing || watched;
   lobby.screen = null;
-  let looked = null;
+  let looked = null, stand = null;
   if (sharing || watched) {
     // Debout derrière le banc, sans sortir de la scène.
     const half = wide / 2 + FRAME + 4, x = clamp(view.at(0.5, benchAt(plan, 0.5))[0], half, Math.max(half, w - half));
     const snap = growing ? (v) => v : Math.round, r = { x: snap(x - wide / 2), y: snap(Math.max(FRAME + 4, floorOf(view) - tall)), w: snap(wide), h: snap(tall) };
-    lobby.full = full;
+    lobby.full = full; stand = [r.x - FRAME, r.y - FRAME, r.x + r.w + FRAME, r.y + r.h + FRAME];
     if (watched) { lobby.screen = r; looked = [r.x + r.w / 2, r.y + r.h / 2]; }
     paintStand(g, view, r, place, night, watched ? screenLight(now) : glare.css, lobby.grown);
     if (sharing && !watched) {
@@ -1426,7 +1497,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   const heard = lobby.people.get(lobby.heard);
   let voice = null;
   if (heard && heard.at) { const [x, y] = view.at(heard.at[0], heard.at[1]); voice = [x, y - heard.at[2] * view.width * 0.4]; }
-  let moving = !!lobby.before || !!journey.old || lift || turning, fireDone = false;
+  let moving = !!lobby.before || !!journey.old || lift || turning || spreading, fireDone = false;
   const names = [], drawn = [], solid = S.settings.solid !== false && stage3d.ready() && !!stage3d.flames, putFire = () => { fireDone = true; drawn.push({ fire: true }); };
   for (const [id, p] of [...lobby.people].sort((a, b) => (a[1].at ? a[1].at[1] : 0) - (b[1].at ? b[1].at[1] : 0))) {
     const seat = plan.sieges[p.seat];
@@ -1437,7 +1508,9 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     if (calm) p.life = +!p.gone; else if (p.gone || ready || p.life > 0.5) p.life = ease(p.life, +!p.gone, 3.8, dt);
     const poked = startle(lobby.poked.get(id)), pose = poked || REST;
     if (p.life < 0.98 || poked || p.bubble) moving = true;
-    p.at = p.at ? p.at.map((v, i) => ease(v, seat[i], 4.5, dt)) : [...seat];
+    p.base = p.base ? p.base.map((v, i) => ease(v, seat[i], 4.5, dt)) : [...seat];
+    const spread = seatAt(plan, p.seat, crowd);
+    p.at = p.base.map((v, i) => v + spread[i] - seat[i]);
     if (!fireDone && p.at[1] > plan.feu[1]) putFire();
     const [x, y] = view.at(p.at[0], p.at[1]), size = p.at[2] * view.width;
     p.smooth = ease(p.smooth, p.level, p.level > p.smooth ? 14 : 6, dt);
@@ -1475,10 +1548,10 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   // Le feu, calculé par la carte puis gardé : les flammes utilisent la même image.
   let camp = null;
   if (solid && stage3d.camp && lobby.fire > 0.09) {
-    const k = unit / 75, cw = Math.min(700, Math.ceil((20 + lobby.fire * 44) * 4.2 * k * ratio)), ch = Math.min(900, Math.ceil(lobby.fire * 238 * k * ratio));
+    const [side, top, low] = fireBox(plan.foyer, lobby.fire), cw = Math.min(700, Math.ceil(side * 2 * unit * ratio)), ch = Math.min(900, Math.ceil((top + low) * unit * ratio));
     camp = lobby.camp ||= document.createElement('canvas');
     camp.width = cw; camp.height = ch;
-    stage3d.campfire(cw, ch, t, clamp((lobby.fire - 0.09) * 12)); camp.getContext('2d').drawImage(stage3d.canvas, 0, 0, cw, ch, 0, 0, cw, ch);
+    stage3d.campfire(cw, ch, t, fireForce(lobby.fire), plan.foyer, fireHigh(lobby.fire), [side, top, low]); camp.getContext('2d').drawImage(stage3d.canvas, 0, 0, cw, ch, 0, 0, cw, ch);
   }
   // Les flammes en volume se calculent d'un coup, puis chacune prend sa place.
   if (solid) {
@@ -1487,7 +1560,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     stage3d.volumes(list, ratio).forEach((cell, i) => { list[i].cell = cell; });
   }
   for (const f of drawn) {
-    if (f.fire) { paintFire(g, fx, fy, unit, lobby.fire, t, camp); continue; }
+    if (f.fire) { paintFire(g, fx, fy, unit, lobby.fire, t, camp, plan.foyer); continue; }
     paintShadow(g, ...f.shade);
     startleBend(g, f.x, f.y, f.size, f.pose, () => {
       if (!f.cell) { paintFlame(g, f.x, f.y, f.size, f); return; }
@@ -1500,12 +1573,22 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
   }
   for (const [id, p] of lobby.people) if (p.gone && p.life <= 0.02) lobby.people.delete(id);
   // Noms et bulles, jamais cachés par un voisin.
-  for (const [id, p, x, y, size] of names) {
-    namePlate(g, { x: 0, y: 0, w, h }, x, y + plateDrop(p.form, size, p.pose.sag), id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), eyeOf(id), p.smooth, t, clamp(p.life), !!S.aside?.has(id));
+  const box = { x: 0, y: 0, w, h }, plates = names.map(([id, p, x, y, size]) => {
+    const says = [id === S.me ? tr('Toi') : p.name, p.mood, S.talking.has(id), S.muzzled.has(id), eyeOf(id)], { half, middle } = plateOf(g, box, ...says, !!S.aside?.has(id));
+    return { says, x, y, size, half, cx: middle(x), low: y + plateDrop(p.form, size, p.pose.sag), high: y - size - 14, up: p.up };
+  });
+  const raised = raisedNames(plates, h, stand);
+  names.forEach(([id, p, x, y, size], i) => {
+    const { says, low, high } = plates[i], goal = raised[i];
+    // Il change de côté d'un glissement ; à l'arrivée, il y est déjà.
+    p.raise = calm || p.up === null || Math.abs(goal - p.raise) < 0.01 ? goal : ease(p.raise, goal, 12, dt);
+    p.up = raised[i];
+    if (p.raise !== goal) moving = true;
+    namePlate(g, box, x, mixed(low, high, Math.min(1, p.raise)) - NAME_STEP * Math.max(0, p.raise - 1), ...says, p.smooth, t, clamp(p.life), !!S.aside?.has(id));
     // Ce qu'elle dit dans le canal reste lisible, juste sous les alertes.
-    const speaks = paintBubble(g, id, p, x, y, size, w, now, dt);
-    if (!p.gone) lobby.heads.push({ id, x, y: y - size * 1.05 - (speaks ? 38 : 0) });
-  }
+    const speaks = paintBubble(g, id, p, x, y, size, NAME_STEP * p.raise, w, now, dt);
+    if (!p.gone) lobby.heads.push({ id, x, y: y - size * 1.05 - NAME_STEP * p.raise - (speaks ? 38 : 0) });
+  });
   if (journey.old) paintJourney(g, now, voyage, w, h);
   lobby.busy = !calm && (sum > 0.02 || moving || lobby.fire > 0.3);
   placeLabel(place, hour, night);

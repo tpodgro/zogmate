@@ -216,6 +216,30 @@ fn takes_turn<T>(line: &mut Vec<T>, phrase: impl Fn(&T) -> Option<bool>) -> bool
     current != Some(true)
 }
 
+/// Ce que je ne veux plus recevoir de quelqu'un.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Blocks {
+    pub pokes: bool,
+    pub whispers: bool,
+    /// Les objets qu'il lance pendant les jeux.
+    pub tosses: bool,
+}
+
+impl Blocks {
+    pub fn any(self) -> bool {
+        self != Self::default()
+    }
+}
+
+/// Par quel partage que je regarde j'entends quelqu'un.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Through {
+    pub sharer: ClientId,
+    /// Je l'entends aussi sans ce partage, parce que je suis dans son canal ou que
+    /// je l'écoute. Le volume du partage n'est alors le sien que son coupé.
+    pub near: bool,
+}
+
 /// Réglages partagés entre l'interface et les threads audio.
 pub struct Controls {
     pub muted: AtomicBool,
@@ -246,8 +270,8 @@ pub struct Controls {
     pub whispering: AtomicBool,
     /// Qui me chuchote, et quand pour la dernière fois.
     pub whispers_in: Mutex<HashMap<ClientId, Instant>>,
-    /// De qui je bloque les pokes et les chuchotements.
-    blocked: Mutex<HashMap<ClientId, (bool, bool)>>,
+    /// Ce que je bloque de chacun.
+    blocked: Mutex<HashMap<ClientId, Blocks>>,
     /// Niveau du micro en dBFS (pour l'indicateur des réglages).
     pub input_level_db: AtomicI32,
     /// Volume par utilisateur (1.0 par défaut, 0.0 = muet localement).
@@ -256,6 +280,8 @@ pub struct Controls {
     pub muted_volume: Mutex<HashMap<ClientId, f32>>,
     /// Volume du son de chaque partage d'écran regardé (1.0 par défaut).
     pub share_volume: Mutex<HashMap<ClientId, f32>>,
+    /// Volume à rendre aux partages que j'ai coupés d'un clic.
+    pub muted_share: Mutex<HashMap<ClientId, f32>>,
     /// Partages qu'on entend : les autres se taisent, même regardés.
     pub heard_shares: Mutex<HashSet<ClientId>>,
     /// Partages d'écran dont on reçoit du son en ce moment.
@@ -264,9 +290,8 @@ pub struct Controls {
     volume_bits: AtomicU32,
     /// Amener toutes les voix au même volume.
     pub even_voices: AtomicBool,
-    /// Personnes que je n'entends qu'à travers un partage, et qui partage :
-    /// le volume du partage est aussi le leur.
-    pub through_share: Mutex<HashMap<ClientId, ClientId>>,
+    /// Personnes qui parlent là où a lieu un partage que je regarde.
+    pub through_share: Mutex<HashMap<ClientId, Through>>,
     /// Volume de toutes les voix d'un coup (sans les partages d'écran).
     voice_volume_bits: AtomicU32,
     pub transmitting: AtomicBool,
@@ -357,6 +382,7 @@ impl Controls {
             user_volume: Mutex::new(HashMap::new()),
             muted_volume: Mutex::default(),
             share_volume: Mutex::new(HashMap::new()),
+            muted_share: Mutex::default(),
             heard_shares: Mutex::default(),
             share_sound: Mutex::new(HashSet::new()),
             vad_db: AtomicI32::new(vad_db),
@@ -532,10 +558,21 @@ impl Controls {
     }
     /// Joue un son de notification.
     pub fn play(&self, sound: crate::sounds::Sound) {
+        if sound.comes_with_arrival() && self.arriving() {
+            return;
+        }
         if !self.silent(sound) && !self.too_soon(sound) {
             let (data, spoken) = self.voiced(sound);
             self.play_at(data, None, spoken);
         }
+    }
+    /// Le son de mon arrivée sur le serveur attend encore, ou s'entend en ce moment.
+    fn arriving(&self) -> bool {
+        let mine = [Sound::Connected, Sound::Back].map(|s| self.voiced(s).0);
+        self.sfx.lock().is_ok_and(|q| {
+            q.iter()
+                .any(|p| mine.iter().any(|data| Arc::ptr_eq(data, &p.0)))
+        })
     }
     /// Un poke : le bruit de son animation, sauf si la voix l'annonce.
     pub fn play_poke(&self, style: u8) {
@@ -808,11 +845,11 @@ impl Controls {
         }
     }
 
-    /// Bloque les pokes et les chuchotements de quelqu'un.
-    pub fn set_blocked(&self, id: ClientId, pokes: bool, whispers: bool) {
+    /// Retient ce que je bloque de quelqu'un.
+    pub fn set_blocked(&self, id: ClientId, what: Blocks) {
         if let Ok(mut all) = self.blocked.lock() {
-            if pokes || whispers {
-                all.insert(id, (pokes, whispers));
+            if what.any() {
+                all.insert(id, what);
             } else {
                 all.remove(&id);
             }
@@ -844,10 +881,12 @@ impl Controls {
         all
     }
 
-    /// Ses pokes, ses chuchotements : bloqués ou non.
-    pub fn blocked(&self, id: ClientId) -> (bool, bool) {
+    /// Ce que je bloque de cette personne.
+    pub fn blocked(&self, id: ClientId) -> Blocks {
         let all = self.blocked.lock();
-        all.map_or((false, false), |b| b.get(&id).copied().unwrap_or_default())
+        all.map_or(Blocks::default(), |b| {
+            b.get(&id).copied().unwrap_or_default()
+        })
     }
 
     /// Ajoute les sons en cours à une trame de sortie (stéréo).
@@ -897,6 +936,36 @@ impl Controls {
             }
         } else {
             self.set_user_volume(id, self.muted_volume(id).unwrap_or(1.0));
+        }
+    }
+    /// Volume que j'ai choisi pour le partage de cette personne.
+    pub fn share_volume(&self, id: ClientId) -> f32 {
+        let volumes = self.share_volume.lock();
+        volumes.map_or(1.0, |v| v.get(&id).copied().unwrap_or(1.0))
+    }
+    pub fn set_share_volume(&self, id: ClientId, volume: f32) {
+        if let Ok(mut v) = self.share_volume.lock() {
+            v.insert(id, volume);
+        }
+        // Réglé à la main : il n'y a plus rien à rendre.
+        if let Ok(mut m) = self.muted_share.lock() {
+            m.remove(&id);
+        }
+    }
+    /// Volume que ce partage retrouvera, si je l'ai coupé d'un clic.
+    pub fn muted_share(&self, id: ClientId) -> Option<f32> {
+        self.muted_share.lock().ok()?.get(&id).copied()
+    }
+    /// Coupe ce partage pour moi seul, ou lui rend le volume qu'il avait.
+    pub fn toggle_share_mute(&self, id: ClientId) {
+        let now = self.share_volume(id);
+        if now > 0.0 {
+            self.set_share_volume(id, 0.0);
+            if let Ok(mut m) = self.muted_share.lock() {
+                m.insert(id, now);
+            }
+        } else {
+            self.set_share_volume(id, self.muted_share(id).unwrap_or(1.0));
         }
     }
     pub fn voice_volume(&self) -> f32 {
@@ -970,7 +1039,7 @@ impl VoiceRx {
             return;
         };
         self.controls.rx_packets.fetch_add(1, Ordering::Relaxed);
-        if pkt.flags & VOICE_FLAG_WHISPER != 0 && self.controls.blocked(pkt.sender).1 {
+        if pkt.flags & VOICE_FLAG_WHISPER != 0 && self.controls.blocked(pkt.sender).whispers {
             return;
         }
         if pkt.flags & VOICE_FLAG_WHISPER != 0
@@ -1019,6 +1088,9 @@ pub struct Speaker {
     last: [f32; 2],
     /// Une prise de parole est en cours de lecture.
     live: bool,
+    /// Volume de la trame d'avant : on glisse vers le nouveau au lieu d'y sauter,
+    /// sinon tirer un curseur fait grésiller. `None` après un silence.
+    gain: Option<f32>,
 }
 
 impl Speaker {
@@ -1041,6 +1113,7 @@ impl Speaker {
             },
             last: [0.0; 2],
             live: false,
+            gain: None,
         }
     }
 
@@ -1215,6 +1288,7 @@ fn open_mic(device: &Option<String>) -> Result<(device::Stream, Source, Arc<Link
     let (stream, cons, rate, link) = device::open_input(device)?;
     let source = Source::Mic {
         cons,
+        link: link.clone(),
         resampler: Resampler::new(rate, SAMPLE_RATE),
         pending: Vec::with_capacity(FRAME_SAMPLES * 4),
     };
@@ -1226,6 +1300,7 @@ fn open_sink(device: &Option<String>) -> Result<(device::Stream, Sink, Arc<Link>
     let (stream, prod, rate, needs) = device::open_output(device)?;
     let link = needs.link.clone();
     let sink = Sink::Device {
+        opened: Instant::now(),
         prod,
         sides: Box::new([
             Resampler::new(SAMPLE_RATE, rate),
@@ -1284,6 +1359,7 @@ fn standalone(device: &Option<String>, data: &[f32], volume: f32) {
 enum Source {
     Mic {
         cons: Cons,
+        link: Arc<Link>,
         resampler: Resampler,
         pending: Vec<f32>,
     },
@@ -1295,6 +1371,16 @@ enum Source {
     Silence {
         next: Instant,
     },
+}
+
+/// Le plus long sommeil d'un fil du son : il doit voir à temps qu'on change d'appareil ou
+/// que tout s'arrête.
+const NAP: Duration = Duration::from_millis(20);
+
+/// Dort jusqu'à l'heure de la trame suivante.
+fn doze(next: Instant) {
+    let left = next.saturating_duration_since(Instant::now());
+    std::thread::sleep(left.clamp(Duration::from_millis(1), NAP));
 }
 
 /// Vrai une fois par trame, à l'heure. Après un retard, on ne rattrape rien.
@@ -1321,6 +1407,14 @@ impl Source {
         Source::Silence { next }
     }
 
+    /// Dort jusqu'à ce qu'il y ait peut-être du nouveau.
+    fn wait(&self) {
+        match self {
+            Source::Mic { link, .. } => link.wait(NAP),
+            Source::Tone { next, .. } | Source::Silence { next } => doze(*next),
+        }
+    }
+
     /// Remplit `frame` (48 kHz, échelle ±1.0). Renvoie `false` si rien n'est prêt.
     fn next_frame(&mut self, frame: &mut [f32; FRAME_SAMPLES]) -> bool {
         match self {
@@ -1328,6 +1422,7 @@ impl Source {
                 cons,
                 resampler,
                 pending,
+                ..
             } => {
                 let mut tmp = [0f32; 512];
                 loop {
@@ -1441,7 +1536,7 @@ fn capture_thread(
             chain = voice.then(Chain::default);
         }
         if !source.next_frame(&mut frame) {
-            std::thread::sleep(Duration::from_millis(2));
+            source.wait();
             continue;
         }
 
@@ -1595,8 +1690,12 @@ fn capture_thread(
 // Thread de mixage
 // ---------------------------------------------------------------------------
 
+/// Temps pendant lequel une sortie qui vient de s'ouvrir garde plus d'avance.
+const SETTLING: Duration = Duration::from_secs(3);
+
 enum Sink {
     Device {
+        opened: Instant,
         prod: OutputQueue,
         sides: Box<[Resampler; 2]>,
         rate: usize,
@@ -1618,11 +1717,19 @@ impl Sink {
 
     /// Échantillons à garder d'avance : 40 ms, davantage si la carte son
     /// demande de gros blocs (Bluetooth) ou s'est déjà trouvée à court.
-    fn target(rate: usize, needs: &OutputNeeds) -> usize {
+    /// `open` : depuis quand elle est ouverte. Au début, Zogmate finit souvent de se
+    /// lancer et occupe la machine : on prend plus d'avance, sinon le premier son
+    /// sort haché.
+    fn target(rate: usize, needs: &OutputNeeds, open: Duration) -> usize {
         let block = needs.block.load(Ordering::Relaxed);
         let shortages = needs.underruns.load(Ordering::Relaxed).min(8) as usize;
         let wanted = (rate * 40 / 1000).max(block + rate * 25 / 1000) + shortages * rate / 100;
-        wanted.min(rate * 300 / 1000)
+        let least = if open < SETTLING {
+            rate * 150 / 1000
+        } else {
+            0
+        };
+        wanted.max(least).min(rate * 300 / 1000)
     }
 }
 
@@ -1654,18 +1761,11 @@ struct Desk {
     voices: Limiter,
     shares: Limiter,
     out: Limiter,
-    /// Mon son était coupé à la trame d'avant.
-    deaf: bool,
 }
 
 impl Desk {
     /// Réunit les voix (mono, au centre) et les partages (stéréo) dans `shares`.
-    /// `deaf`, mon son coupé, ne fait taire que les voix : les partages ont leur
-    /// propre volume.
-    fn blend(&mut self, voices: &mut [f32], shares: &mut [f32], deaf: bool) {
-        let open = |deaf: bool| if deaf { 0.0 } else { 1.0 };
-        dsp::ramp(voices, open(self.deaf), open(deaf));
-        self.deaf = deaf;
+    fn blend(&mut self, voices: &mut [f32], shares: &mut [f32]) {
         self.voices.hold(voices, 0.9);
         self.shares.hold_stereo(shares, 0.35);
         for (v, sides) in voices.iter().zip(shares.chunks_mut(2)) {
@@ -1679,6 +1779,23 @@ fn share_gain(id: &ClientId, heard: &HashSet<ClientId>, volumes: &HashMap<Client
     match heard.contains(id) {
         true => volumes.get(id).copied().unwrap_or(1.0),
         false => 0.0,
+    }
+}
+
+/// Ce que mon son coupé et les partages que je regarde laissent d'une voix.
+/// `of_share` donne le volume d'un partage. Son coupé, il ne reste que les voix
+/// d'un partage que je regarde, à son volume : ni les autres, ni les chuchotements.
+fn voice_gain(
+    through: Option<&Through>,
+    deaf: bool,
+    whispers: bool,
+    of_share: impl Fn(&ClientId) -> f32,
+) -> f32 {
+    match through {
+        _ if deaf && whispers => 0.0,
+        Some(t) if deaf || !t.near => of_share(&t.sharer),
+        None if deaf => 0.0,
+        _ => 1.0,
     }
 }
 
@@ -1706,12 +1823,19 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
         // de la carte son qui cadence tout, sans dérive.
         let ready = match &mut sink {
             Sink::Device {
-                prod, rate, needs, ..
-            } => prod.waiting() < Sink::target(*rate, needs),
+                prod,
+                rate,
+                needs,
+                opened,
+                ..
+            } => prod.waiting() < Sink::target(*rate, needs, opened.elapsed()),
             Sink::Null { next } => due(next),
         };
         if !ready {
-            std::thread::sleep(Duration::from_millis(2));
+            match &sink {
+                Sink::Device { needs, .. } => needs.link.wait(NAP),
+                Sink::Null { next } => doze(*next),
+            }
             continue;
         }
 
@@ -1745,6 +1869,7 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
                 .unwrap_or_default();
             let hushed = controls.clips.hushed();
             let even = controls.even_voices.load(Ordering::Relaxed);
+            let deaf = controls.deafened.load(Ordering::Relaxed);
             let mut sp = speakers.lock().unwrap();
             // Gardé longtemps : on n'a pas à réapprendre le volume de quelqu'un
             // après chaque silence.
@@ -1752,6 +1877,7 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
             for ((id, share), s) in sp.iter_mut() {
                 let one = &mut one[..FRAME_SAMPLES * s.channels];
                 let Some(talking) = s.render(one, &controls) else {
+                    s.gain = None;
                     continue;
                 };
                 // Protège les oreilles, même si l'autre a une version qui
@@ -1760,7 +1886,7 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
                     let from = if *share { "un partage" } else { "une voix" };
                     tracing::info!("sifflement de {hz:.0} Hz coupé dans {from}");
                 }
-                let of_share = |id| share_gain(id, &heard, &share_volumes);
+                let of_share = |id: &ClientId| share_gain(id, &heard, &share_volumes);
                 let (bus, vol) = if *share {
                     let on = if hushed == Some(*id) { 0.0 } else { 1.0 };
                     (&mut mix[..], of_share(id) * SHARE_LEVEL * on)
@@ -1771,7 +1897,7 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
                     }
                     s.level.process(one, even);
                     let own = volumes.get(id).copied().unwrap_or(1.0);
-                    let around = through.get(id).map_or(1.0, of_share);
+                    let around = voice_gain(through.get(id), deaf, s.whispers(), of_share);
                     (&mut voices_bus[..], own * around * voices)
                 };
                 // Un clip garde le partage et la voix de celui qui partage, quels
@@ -1784,8 +1910,9 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
                 if talking {
                     if *share { &mut sounding } else { &mut active }.insert(*id);
                 }
+                dsp::ramp(one, s.gain.replace(vol).unwrap_or(vol), vol);
                 for (m, v) in bus.iter_mut().zip(one.iter()) {
-                    *m += v * vol;
+                    *m += v;
                 }
             }
         }
@@ -1811,8 +1938,7 @@ fn mixer_thread(slot: Slot<Sink>, speakers: Speakers, controls: Arc<Controls>) {
         // Devant le règlement, on n'entend rien du tout, pas même un partage.
         let held = controls.held.load(Ordering::Relaxed);
         let gain = if held { 0.0 } else { controls.volume() * duck };
-        let deaf = controls.deafened.load(Ordering::Relaxed);
-        desk.blend(&mut voices_bus, &mut mix, deaf);
+        desk.blend(&mut voices_bus, &mut mix);
         // Pendant que je parle, ce que j'entends baisse si je l'ai demandé.
         let low = match controls.treatment.duck_db.load(Ordering::Relaxed) {
             db if controls.transmitting.load(Ordering::Relaxed) => 10f32.powf(-(db as f32) / 20.0),
@@ -2023,6 +2149,25 @@ mod tests {
         assert!((rms_db(&frame) + 60.0).abs() < 3.0, "{}", rms_db(&frame));
     }
 
+    /// Un stream réglé à 25 % puis coupé revient à 25 %, pas à 100 %.
+    #[test]
+    fn a_muted_share_gets_its_volume_back() {
+        let c = Controls::new(TransmitMode::Continuous, -45, 1.0);
+        c.set_share_volume(7, 0.25);
+        c.toggle_share_mute(7);
+        assert_eq!((c.share_volume(7), c.muted_share(7)), (0.0, Some(0.25)));
+        c.toggle_share_mute(7);
+        assert_eq!((c.share_volume(7), c.muted_share(7)), (0.25, None));
+        // Remonté au curseur pendant la coupure : c'est ce réglage qui compte.
+        c.toggle_share_mute(7);
+        c.set_share_volume(7, 0.6);
+        c.toggle_share_mute(7);
+        c.toggle_share_mute(7);
+        assert_eq!(c.share_volume(7), 0.6);
+        // La voix de la même personne n'est pas touchée.
+        assert_eq!((c.user_volume(7), c.muted_volume(7)), (1.0, None));
+    }
+
     #[test]
     fn only_the_chosen_share_is_heard() {
         let volumes = HashMap::from([(1, 0.5), (2, 1.5)]);
@@ -2051,7 +2196,7 @@ mod tests {
                     0.0
                 };
             }
-            desk.blend(&mut voice, &mut game, false);
+            desk.blend(&mut voice, &mut game);
             for ((sides, v), a) in game.chunks(2).zip(&voice).zip(&alone) {
                 assert!((v - a).abs() < 1e-4);
                 assert!(sides.iter().all(|s| s.abs() < 0.95));
@@ -2059,21 +2204,30 @@ mod tests {
         }
     }
 
-    /// Son coupé, les voix se taisent et le partage qu'on regarde reste.
+    /// Son coupé, il ne reste que les voix du partage qu'on regarde, à son volume.
     #[test]
-    fn a_cut_sound_silences_the_voices_not_the_shares() {
-        let mut desk = Desk::default();
-        let mut hear = |voice: f32, share: f32, deaf: bool| {
-            let mut voices = [voice; FRAME_SAMPLES];
-            let mut mix = [share; FRAME_SAMPLES * 2];
-            desk.blend(&mut voices, &mut mix, deaf);
-            mix[FRAME_SAMPLES * 2 - 1]
+    fn a_cut_sound_keeps_the_voices_of_the_watched_share() {
+        let gain = |through: Option<(ClientId, bool)>, deaf, whispers| {
+            let through = through.map(|(sharer, near)| Through { sharer, near });
+            voice_gain(through.as_ref(), deaf, whispers, |id| {
+                if *id == 7 { 0.25 } else { 0.0 }
+            })
         };
-        assert!((hear(0.2, 0.1, false) - 0.3).abs() < 1e-3);
-        hear(0.2, 0.1, true);
-        assert_eq!(hear(0.2, 0.0, true), 0.0);
-        assert!((hear(0.2, 0.1, true) - 0.1).abs() < 1e-3);
-        assert!((hear(0.2, 0.1, false) - 0.3).abs() < 1e-3);
+        let (near, far) = (Some((7, true)), Some((7, false)));
+        // Son ouvert : mon canal garde son volume.
+        assert_eq!(
+            [None, near, far].map(|t| gain(t, false, false)),
+            [1.0, 1.0, 0.25]
+        );
+        // Son coupé : tout passe par le partage.
+        assert_eq!(
+            [None, near, far].map(|t| gain(t, true, false)),
+            [0.0, 0.25, 0.25]
+        );
+        // D'un partage à l'écran qu'on n'écoute pas, rien.
+        assert_eq!(gain(Some((8, true)), true, false), 0.0);
+        // Un chuchotement n'est pas le son du stream.
+        assert_eq!([None, near, far].map(|t| gain(t, true, true)), [0.0; 3]);
     }
 
     /// Couper le son coupe le micro, et le rendre remet le micro comme il était.
@@ -2360,5 +2514,56 @@ mod tests {
         assert_eq!(line(), [mute, phrase(Sound::Poke)]);
         c.preview(Sound::Unmute);
         assert_eq!(line(), [phrase(Sound::Poke), unmute]);
+    }
+
+    /// Fait sonner `list` d'un coup et rend ce qui sort.
+    fn heard_together(list: &[Sound]) -> Vec<f32> {
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        c.mix_sounds(true);
+        c.set_sfx_sets(|_| zogmate_server::chimes::chosen(""));
+        list.iter().for_each(|s| c.play(*s));
+        let mut out = Vec::new();
+        while !c.sfx.lock().unwrap().is_empty() {
+            let mut mix = [0f32; FRAME_SAMPLES * 2];
+            c.mix_sfx(&mut mix);
+            out.extend(mix.chunks(2).map(|s| s[0]));
+        }
+        out
+    }
+
+    /// De retour tout seul après une mise à jour : on arrive, on est remis dans son
+    /// canal et les autres reviennent au même instant. Un seul son, pas un vacarme.
+    #[test]
+    fn coming_back_makes_one_sound() {
+        use Sound::*;
+        for first in [Connected, Back] {
+            let all = heard_together(&[first, Moved, Join, Leave, GameNew]);
+            assert!(
+                !all.is_empty() && all == heard_together(&[first]),
+                "{first:?}"
+            );
+        }
+        // Ce qui m'attend s'entend quand même, et le reste une fois l'arrivée finie.
+        assert_ne!(heard_together(&[Back, Private]), heard_together(&[Back]));
+        assert_ne!(heard_together(&[Moved, Join]), heard_together(&[Moved]));
+        let c = Controls::new(TransmitMode::from_u8(0), -45, 1.0);
+        c.mix_sounds(true);
+        c.set_sfx_sets(|_| zogmate_server::chimes::chosen(""));
+        c.play(Back);
+        c.mix_sfx(&mut vec![0.0; SAMPLE_RATE as usize * 4]);
+        c.play(Moved);
+        assert_eq!(c.sfx.lock().unwrap().len(), 1);
+    }
+
+    /// L'application qui démarre occupe la machine : la sortie prend de l'avance,
+    /// puis revient au délai court.
+    #[test]
+    fn a_fresh_output_keeps_more_ahead() {
+        let needs = OutputNeeds::default();
+        assert_eq!(Sink::target(48_000, &needs, Duration::ZERO), 7_200);
+        assert_eq!(Sink::target(48_000, &needs, SETTLING), 1_920);
+        // Une carte son qui demande davantage est toujours servie.
+        needs.block.store(12_000, Ordering::Relaxed);
+        assert_eq!(Sink::target(48_000, &needs, Duration::ZERO), 13_200);
     }
 }

@@ -5,8 +5,8 @@ use super::i18n::tr;
 use super::look::Face;
 use super::theme::{self, pal};
 use super::{
-    Action, App, ChatTab, ImgState, ServerView, emoji, icons, look, motion, paint_avatar,
-    seniority, tinted,
+    Action, App, ChatTab, ImgState, ServerView, badges, emoji, icons, look, motion, paint_avatar,
+    player, tinted,
 };
 use eframe::egui::{self, RichText};
 use std::time::{Duration, Instant};
@@ -222,11 +222,13 @@ impl App {
             self.settings_open = true;
             self.settings_tab = super::prefs::PROFILE;
         }
-        if close || edit || !actions.is_empty() {
+        // Copier mon code laisse la carte ouverte : elle le confirme sur place.
+        let leaves = |a: &Action| !matches!(a, Action::CopyFriendCode);
+        if close || edit || actions.iter().any(leaves) {
             self.profile.card = None;
         }
         for a in actions {
-            self.apply(a);
+            self.apply_ctx(ctx, a);
         }
     }
 
@@ -325,11 +327,12 @@ impl App {
                 let ink = look::name_color(name, v.look(identity));
                 let font = theme::bold_font(18.0);
                 emoji::line(ui, name, font, ink, egui::Sense::hover());
-                ui.label(
-                    RichText::new(format!("#{}", zogmate_proto::tag_of(identity)))
-                        .color(p.dim)
-                        .small(),
-                );
+                let tag = format!("#{}", zogmate_proto::tag_of(identity));
+                if !me {
+                    ui.label(RichText::new(tag).color(p.dim).small());
+                } else if my_tag(ui, &tag, self.my_friend_code().is_some()) {
+                    actions.push(Action::CopyFriendCode);
+                }
                 let about = v.profiles.get(identity).map_or("", |p| p.about.as_str());
                 let bot = v.bot_ids.contains(identity);
                 if bot {
@@ -338,9 +341,8 @@ impl App {
                     ui.add_space(3.0);
                     emoji::paragraph(ui, about, 13.5, p.text);
                 }
-                if let Some(since) = self.since(identity).filter(|_| !bot) {
-                    ui.add_space(3.0);
-                    seniority::line(ui, since);
+                if let Some(owned) = self.proven(identity).filter(|_| !bot) {
+                    badges::row(ui, owned);
                 }
                 let wishes = if bot { vec![] } else { self.wishes(identity) };
                 if !wishes.is_empty() {
@@ -480,8 +482,8 @@ impl App {
             ui.add_space(8.0);
             self.ui_look_settings(ui, None);
             ui.add_space(10.0);
-            self.ui_seniority(ui);
             self.ui_about(ui);
+            self.ui_badges(ui);
             return;
         }
         let side = (width * 0.36).clamp(290.0, 388.0);
@@ -502,8 +504,8 @@ impl App {
             } else {
                 self.ui_flame_preview(&mut ui);
                 ui.add_space(10.0);
-                self.ui_seniority(&mut ui);
                 self.ui_about(&mut ui);
+                self.ui_badges(&mut ui);
             }
             ui.min_rect().height()
         };
@@ -722,6 +724,7 @@ impl App {
             (&self.settings.user_volumes, &self.controls.user_volume),
             (&self.settings.muted_volumes, &self.controls.muted_volume),
             (&self.settings.share_volumes, &self.controls.share_volume),
+            (&self.settings.muted_shares, &self.controls.muted_share),
         ] {
             if let Ok(mut live) = live.lock() {
                 match saved.get(identity) {
@@ -731,15 +734,27 @@ impl App {
             }
         }
         let b = self.settings.blocked.get(identity);
-        let (pokes, whispers) = b.map_or((false, false), |b| (b.pokes, b.whispers));
-        self.controls.set_blocked(id, pokes, whispers);
+        let what = b.map(|b| b.what()).unwrap_or_default();
+        self.controls.set_blocked(id, what);
     }
 
-    pub(super) fn remember_volume(&mut self, identity: &str, volume: f32, share: bool) {
-        let saved = if share {
-            &mut self.settings.share_volumes
+    /// `muted` : le volume à rendre, si on vient de couper d'un clic.
+    pub(super) fn remember_volume(
+        &mut self,
+        identity: &str,
+        volume: f32,
+        muted: Option<f32>,
+        share: bool,
+    ) {
+        let s = &mut self.settings;
+        let (saved, before) = if share {
+            (&mut s.share_volumes, &mut s.muted_shares)
         } else {
-            &mut self.settings.user_volumes
+            (&mut s.user_volumes, &mut s.muted_volumes)
+        };
+        match muted.filter(|_| !identity.is_empty()) {
+            Some(v) => before.insert(identity.to_string(), v),
+            None => before.remove(identity),
         };
         if identity.is_empty() || (volume - 1.0).abs() < 0.005 {
             saved.remove(identity);
@@ -749,17 +764,25 @@ impl App {
         self.unsaved = Some(Instant::now());
     }
 
+    /// Retient le volume que cette personne a maintenant.
+    pub(super) fn note_volume(&mut self, id: ClientId, identity: &str) {
+        self.keep_volume(VolumeNote {
+            identity: identity.to_string(),
+            volume: self.controls.user_volume(id),
+            muted: self.controls.muted_volume(id),
+        });
+    }
+
+    fn keep_volume(&mut self, note: VolumeNote) {
+        self.remember_volume(&note.identity, note.volume, note.muted, false);
+    }
+
     /// Retient le volume réglé dans un menu ou une carte, et l'écrit sur le
     /// disque une fois le curseur relâché.
     pub(super) fn volumes_tick(&mut self, ctx: &egui::Context) {
         let note = ctx.data_mut(|d| d.remove_temp::<VolumeNote>(volume_note()));
         if let Some(note) = note {
-            self.remember_volume(&note.identity, note.volume, false);
-            let muted = &mut self.settings.muted_volumes;
-            match note.muted.filter(|_| !note.identity.is_empty()) {
-                Some(before) => muted.insert(note.identity, before),
-                None => muted.remove(&note.identity),
-            };
+            self.keep_volume(note);
         }
         if let Some(at) = self.unsaved {
             if at.elapsed() > Duration::from_millis(700) {
@@ -782,6 +805,42 @@ struct VolumeNote {
     volume: f32,
     /// Le volume à lui rendre, si elle vient d'être coupée.
     muted: Option<f32>,
+}
+
+/// Mon tag, sur ma carte et sous mon pseudo : un clic copie de quoi m'ajouter en ami, et une coche le
+/// confirme. `ready` : ai-je déjà un code à donner ?
+pub(super) fn my_tag(ui: &mut egui::Ui, tag: &str, ready: bool) -> bool {
+    let p = pal();
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let text = ui
+        .painter()
+        .layout_no_wrap(tag.to_string(), font, egui::Color32::PLACEHOLDER);
+    let size = egui::vec2(text.size().x + 20.0, text.size().y.max(18.0));
+    let (rect, r) = ui.allocate_exact_size(size, egui::Sense::click());
+    let tip = tr("Copier ton code ami : qui le reçoit peut t'ajouter de n'importe où");
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, tip));
+    let done = r.id.with("copie");
+    if r.clicked() && ready {
+        motion::copy(ui.ctx(), done);
+    }
+    let lit = if r.has_focus() {
+        1.0
+    } else {
+        motion::hover(ui, &r)
+    };
+    let ink = theme::mix(p.dim, p.strong, lit);
+    let at = egui::pos2(rect.left(), rect.center().y - text.size().y / 2.0);
+    let icon_at = egui::pos2(rect.right() - 7.0, rect.center().y);
+    ui.painter().galley(at, text, ink);
+    let (icon, ink) = if motion::copied(ui.ctx(), done) {
+        (icons::CHECK, p.green)
+    } else {
+        (icons::COPY, ink)
+    };
+    icons::paint(ui.painter(), icon, icon_at, 14.0, ink);
+    r.on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// Où un curseur de volume laisse son réglage, pour qu'il soit retenu.
@@ -817,15 +876,12 @@ pub fn volume_row(
             ui.spacing_mut().slider_width = width;
             // Le fond des cartes a la couleur habituelle du rail.
             ui.visuals_mut().widgets.inactive.bg_fill = theme::mix(p.hover, p.strong, 0.12);
-            let r = ui
-                .add(percent(&mut vol, 2.0).show_value(false))
-                .on_hover_text(tr("Son volume, pour toi seulement"));
-            let shown = format!("{:.0} %", vol * 100.0);
-            ui.label(RichText::new(shown).color(p.dim).size(13.0));
-            if r.changed() {
+            let tip = tr("Son volume, pour toi seulement");
+            let changed = player::level(ui, &mut vol, 2.0, tip);
+            if changed {
                 controls.set_user_volume(id, vol);
             }
-            muted || r.changed()
+            muted || changed
         })
         .inner;
     if let Some(identity) = identity.filter(|_| changed) {
@@ -841,6 +897,7 @@ pub fn volume_row(
 /// Curseur en pour cent.
 pub fn percent(value: &mut f32, max: f32) -> egui::Slider<'_> {
     egui::Slider::new(value, 0.0..=max)
+        .step_by(0.01)
         .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
         .custom_parser(|t| {
             let t = t.trim().trim_end_matches('%').trim();

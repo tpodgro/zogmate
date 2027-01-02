@@ -120,6 +120,8 @@ complémentaires* puis *Exécuter quand même*.
   réglages tout faits.
 - **Tes réglages restent les tiens** : une mise à jour ne change ni tes volumes,
   ni ceux des autres, ni ton micro. Un fichier abîmé reprend sa dernière copie.
+  Une quête réussie juste avant est payée au retour, et un autre appareil resté sur
+  une version plus ancienne n'efface rien.
 - **Même volume pour tout le monde** : ceux qui sont trop forts baissent, ceux
   qu'on entend mal remontent, peu à peu et sans suivre chaque mot. À couper dans
   Réglages, « Voix et micro ».
@@ -138,7 +140,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Économie de ressources** : dans Réglages, « Économie », trois interrupteurs au
   choix. Le réseau (voix à 24 kbit/s, partages plus légers, fichiers envoyés
   doucement), le processeur (moins d'animations) et la mémoire (décor moins
-  détaillé). Tes autres réglages reviennent dès que tu les coupes.
+  détaillé). Tes autres réglages reviennent dès que tu les coupes. Sous Windows, ces
+  économies peuvent aussi ne s'activer que pendant qu'un jeu est en plein écran, toutes
+  ou seulement celles que tu choisis.
 - **Reconnexion** : si le serveur redémarre ou si la connexion tombe,
   l'application revient toute seule dans le canal où tu étais.
 - **Casque débranché** : rebranche-le ou rallume-le, le son et le micro
@@ -185,6 +189,9 @@ complémentaires* puis *Exécuter quand même*.
 - **Ta voix reste dans ton stream** : micro coupé pendant un partage, le canal ne
   t'entend plus, mais ceux qui regardent ton stream dans ce canal, si. Un bandeau
   le rappelle, avec un bouton pour couper aussi ta voix pour eux.
+- **Chuchotements en stream** : « Accepter les chuchotements », dans les options du
+  partage, choisit si on peut te chuchoter pendant ce temps. Si tu refuses, celui
+  qui essaie en est prévenu.
 - **Halo en plein écran** : un contour lumineux rappelle que tu regardes l'écran
   de quelqu'un d'autre. Un bouton du stream l'éteint.
 - **Zoomer dans un stream** : la molette agrandit là où pointe la souris, on glisse
@@ -198,9 +205,12 @@ complémentaires* puis *Exécuter quand même*.
   navigateur te propose de les télécharger. Compte 10 à 15 Mo pour 30 secondes
   de jeu, en 1080p au plus. Dans l'application, ces 90 secondes attendent dans des
   fichiers temporaires qui s'effacent seuls, pas en mémoire.
-- **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se pose dans
-  le coin de ton choix. Séparée, chacun la place, l'agrandit ou la masque de son
-  côté. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
+- **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se glisse
+  où tu veux sur l'image, avant le partage ou pendant, depuis l'aperçu, ou se pose
+  dans un coin. Séparée, chacun la place, l'agrandit ou la masque de son côté. Dans
+  l'application, « Son image » règle ses couleurs, son cadrage et son arrière-plan,
+  flouté ou remplacé par un des onze lieux de Zogmate, à l'heure de ton choix, animé
+  ou non. Tout se calcule sur ton PC, et seulement si tu t'en sers. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
   Capture…) et dans le navigateur. Sur un téléphone, passe de la caméra selfie à
   celle du dos sans couper le partage.
 - **Streams Twitch** : donne ta chaîne dans ton profil. Quand tu es en direct,
@@ -231,7 +241,8 @@ complémentaires* puis *Exécuter quand même*.
   la gère. **Gribouille** : chacun dessine un mot à son tour, les autres le devinent
   (12 joueurs, mots en français ou en anglais, et les tiens). **Poker** (8 joueurs) :
   du Texas hold'em en tournoi, gratuit ou en misant des Sparks, où le dernier en jeu
-  emporte tout ; qui le propose peut permettre la recave jusqu'à un niveau de blindes,
+  emporte tout, ou partage le pot avec les deux, trois ou quatre premiers, au choix de
+  qui le propose ; il peut aussi permettre la recave jusqu'à un niveau de blindes,
   et jusque-là on peut aussi rejoindre la partie en cours.
   Ou en cashgame : un jeton vaut un Spark, les blindes ne montent pas, chacun arrive et
   repart quand il veut avec ses jetons. Les règles de la partie et l'historique des
@@ -259,7 +270,8 @@ complémentaires* puis *Exécuter quand même*.
   ambiances, sont calculés d'avance par `tools/gen-sons.py` ; ses cartes et les objets de
   ses mini-jeux, par `tools/gen-refuge.py` et `tools/gen-corvees.py` (avec Blender). Seul
   les coupe le volume du jeu, dans son bandeau : ni le son coupé, qui ne fait taire que
-  les voix, ni les réglages des notifications n'y changent rien.
+  les voix (celles d'un stream qu'on regarde restent, à son volume), ni les réglages des
+  notifications n'y changent rien.
   Pendant une partie, un joueur peut **réagir** d'un émoji, qui s'affiche au-dessus de sa
   flamme : une réaction toutes les deux secondes, parmi douze. Il peut aussi **lancer un
   objet** sur un autre joueur (peau de banane, tomate, seau d'eau, bombe, rose…), depuis le
@@ -346,6 +358,10 @@ complémentaires* puis *Exécuter quand même*.
   son rôle. [Écrire son premier bot](bots/README.md).
 - **Déplacer quelqu'un** : un modérateur le fait glisser sur un canal ; se glisser
   soi-même revient à changer de canal.
+- **Agir sur plusieurs personnes** : Maj + clic les sélectionne au lieu d'ouvrir leur
+  profil. Fais ensuite glisser le groupe sur un canal, ou passe par la barre sous les
+  canaux ou un clic droit pour les déplacer, les rendre muettes, changer leur rôle, les
+  expulser ou les bannir d'un seul coup. Échap annule la sélection.
 - **Qui a fait quoi** : le tchat du canal dit qui a déplacé, expulsé, banni ou rendu
   muet quelqu'un. Celui qu'on déplace voit qui l'a fait, d'où il vient et où il est.
 
@@ -366,9 +382,12 @@ complémentaires* puis *Exécuter quand même*.
   connectent et sur quel serveur tu les as vus pour la dernière fois. Avec son **code ami**, du type
   `TOMAZKI#EUW99K7QF2`, tu ajoutes quelqu'un que tu n'as jamais croisé sur un
   serveur, puis tu l'appelles.
-- **Ancienneté** : le profil dit depuis quand tu es là (« Membre depuis 2 ans ») et
-  montre ton badge, d'une semaine à vingt ans. La date vient de ton compte Sparks,
-  signée par le registre.
+- **Badges** : 54 badges à gagner, pour ton ancienneté, tes premiers pas, le vocal, les
+  quêtes, les jeux, tes feedbacks retenus, tes partages, tes parrainages et ta garde-robe.
+  Ta carte montre ceux que tu as gagnés, six au plus : au-delà, tu choisis lesquels dans ton
+  profil. Le survol d'un badge, ou un appui au téléphone, dit à quoi il correspond. Ils
+  viennent de ton compte Sparks, signés par le registre. Les comptes ouverts avant le
+  31 décembre 2026 à 13 h 54, heure de Paris, ont le badge **Flamme Alpha**.
 - **Poke** : attire l'attention de quelqu'un (son, bannière, fenêtre qui tremble).
   Le petit mot peut être **lu à voix haute** chez lui, avec la voix que tu choisis.
   Sa flamme réagit avec l'**animation** que tu choisis (sursaut, salto, crêpe, fusée,
@@ -394,15 +413,26 @@ complémentaires* puis *Exécuter quand même*.
   les personnes de ton serveur la voient sur ton profil et peuvent te l'offrir.
   L'**historique**, en haut de Réglages, Sparks, montre ce que tu as gagné, reçu, envoyé,
   dépensé et misé, jour par jour : les 200 derniers mouvements de chaque sorte.
+  Un achat se **rembourse** au même endroit, au prix payé : pendant quatorze jours si tu ne
+  l'as jamais porté, pendant une heure après l'achat sinon, et trois fois par mois au plus.
+  Un pack se rend en entier, un cadeau ne se rend pas.
+  « Annuler l'achat » fait la même chose sans quitter l'objet : dans l'atelier, et à côté
+  d'une voix ou d'une animation de poke.
   On peut aussi miser des Sparks au poker : celui
   qui propose la partie fixe la mise, sans limite. Le registre garde les mises
   et paie le gagnant quand les autres joueurs ont confirmé, ou ne répondent plus depuis cinq
-  minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. En
+  minutes ; si la partie n'a pas lieu ou finit en désaccord, chacun est remboursé. Un tournoi
+  avec mise ne se ferme pas en cours de route, et personne ne se sert de son rôle pour
+  exclure, bannir ou déplacer celui contre qui il joue des Sparks. En
   cashgame, les comptes d'un coup valent quand les joueurs présents ont envoyé les
-  mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Ce que l'application envoie pour les compter
+  mêmes ; en cas de désaccord, chacun repart avec ce qui était confirmé. Les autres jeux se
+  jouent aussi avec une mise, de 100 Sparks au plus par joueur : les gagnants se partagent
+  tout à parts égales, l'équipe entière au refuge et au Loup-garou, éliminés compris. Partir en
+  cours de partie fait perdre sa mise ; si la partie est fermée avant la fin, elle est rendue. Ce que l'application envoie pour les compter
   est décrit dans [PRIVACY.md](PRIVACY.md). Les comptes sont tenus par un petit service à part, `zogmate-registre`
   (installation : `deploy/install-registre.sh`). Un panel web, `zogmate-admin`, crée les
-  codes cadeaux, corrige un compte, lit les feedbacks et garde l'historique de ce que
+  codes cadeaux, corrige un compte, lit les feedbacks et les emails reçus par `contact@zogmate.com`, classe qui en envoie
+  d'utiles, et garde l'historique de ce que
   l'administrateur a fait (`deploy/install-admin.sh`). Il s'installe comme une app depuis le
   navigateur, avec sa propre icône.
 - **Codes créateur** : un créateur partage son code, ou son lien `zogmate.com/?code=NOM`. Qui
@@ -468,17 +498,22 @@ complémentaires* puis *Exécuter quand même*.
   balance quand il y a du nouveau, avec le nombre de nouveautés. Un clic
   sur une ligne mène à ce qu'elle annonce. Ce qui s'adresse à toi y est même si tu as
   coupé sa bulle ; ce que tu lis, ce qui n'est plus vrai et les messages effacés s'en
-  vont ou s'éteignent tout seuls. La liste se vide quand tu fermes Zogmate.
+  vont ou s'éteignent tout seuls. La croix d'une ligne l'enlève de la cloche sans rien
+  ouvrir ; « Voir l'historique » mène à une page avec les nouvelles et celles déjà vues,
+  cent au plus : les plus anciennes déjà vues s'effacent d'abord. Tout se vide quand tu
+  fermes Zogmate.
 - **Mises à jour automatiques** : au lancement, Zogmate installe la nouvelle
   version s'il y en a une, puis se relance (version installée sous Windows, réglage
-  désactivable). S'il est déjà ouvert, il prévient, laisse quelques secondes pour
+  désactivable). Le téléchargement va à pleine vitesse ; sur une petite connexion, « Limiter la
+  vitesse de téléchargement » protège le ping. S'il est déjà ouvert, il prévient, laisse quelques secondes pour
   repousser, puis se met à jour et se relance. La version du Microsoft Store
   fait pareil, par le Store. Si Windows refuse de le faire tout seul (mises à jour
   automatiques coupées dans le Store, connexion limitée), un bandeau propose
   « Mettre à jour », sans quitter Zogmate. « Rechercher une mise à jour » (clic droit
   sur l'icône, ou « Vérifier maintenant » dans les réglages) l'installe aussitôt et
   redémarre ; pendant un partage, un appel, une partie ou un envoi, ou si tu héberges
-  un serveur, il attend que ce soit fini.
+  un serveur, il attend que ce soit fini. Les nouveautés de chaque version se lisent
+  juste en dessous, en français et en anglais (`installer/notes` et `installer/notes/en`).
 - **Depuis un navigateur** : tes amis rejoignent le serveur sans rien installer, à
   l'adresse `https://adresse-du-serveur:9987`, avec la même interface. Sur
   téléphone, la voix passe d'abord, et une barre en bas garde sous le pouce le
@@ -548,6 +583,80 @@ Ce que cela protège, et ce que cela ne protège pas :
 
 Sur un serveur en ligne de commande, le nom s'affiche au démarrage ; `announce
 = false` dans la configuration désactive l'annonce.
+
+### Alias court
+
+Ton serveur peut avoir un nom court, sans code : tes amis tapent `zogma` et entrent.
+Connecté comme administrateur, ouvre le menu du serveur, puis **Réglages du serveur**,
+« Identité », « Alias ». Tu y vois aussi où il en est. Cela marche pour un VPS comme pour
+un PC, et depuis le navigateur. Le serveur et l'application doivent être plus récents que
+la 0.44.0, et le serveur garder `announce = true` (c'est le cas au départ).
+
+Tu peux aussi l'écrire dans `zogmate-server.toml`, tout en haut : `alias = "zogma"`. Le
+dernier des deux que tu changes l'emporte.
+
+- **Réservé aussitôt, ouvert après une semaine** : le serveur doit être resté en ligne
+  au moins 151 heures sur les 168 dernières, et avoir vu passer au moins trois personnes
+  différentes en une semaine, toi compris. Une réservation qui n'aboutit pas en deux
+  semaines peut être prise par un autre serveur.
+- **Un serveur actif le garde**, sur un VPS comme sur un PC. Sans trois personnes
+  différentes par semaine, ses administrateurs sont prévenus dans l'application au bout
+  de 7 jours, l'alias est suspendu à 14 jours, puis libéré à 30 jours. Suspendu, il
+  revient dès que le serveur est de nouveau actif. Un serveur éteint ne peut prévenir
+  personne, mais les mêmes délais courent.
+- **Un alias par serveur**, de 3 à 24 lettres sans accent, chiffres ou tirets. Certains
+  noms sont refusés.
+- **Si l'alias passe à un autre serveur**, l'application prévient ceux qui étaient déjà
+  entrés avec lui, et ne les fait pas entrer sans leur accord. La version web ne le
+  vérifie pas.
+
+C'est le registre de Zogmate qui attribue les alias. S'il est en panne, le nom complet
+`TonServeur#K7QF2M9XTB` marche toujours.
+
+### Alias : un nom de domaine, sans port
+
+Si tu as un nom de domaine, tes amis peuvent entrer avec lui seul : `exemple.fr` au
+lieu de `vocal.exemple.fr:9988`. Il leur faut une version plus récente que la 0.44.0.
+Le même guide est sur [zogmate.com/alias](https://zogmate.com/alias/).
+
+1. Ta machine doit avoir un nom. Sinon, ajoute un enregistrement **A**, par exemple
+   `vocal`, avec l'adresse IP de ton serveur.
+2. Là où tu gères ton domaine, ouvre la « zone DNS » et ajoute un enregistrement **SRV** :
+
+   | Champ | Valeur |
+   |---|---|
+   | Type | `SRV` |
+   | Nom, source ou sous-domaine | `_zogmate._udp` |
+   | Priorité, poids | `0`, `0` |
+   | Port | celui de ton serveur (`9987` au départ, `9988` dans l'exemple) |
+   | Cible | `vocal.exemple.fr` (le nom qui mène à ta machine, jamais une adresse IP) |
+   | TTL | laisse la valeur proposée |
+
+3. Vérifie, dans un terminal Windows ou Linux. Ton port et ta cible doivent s'afficher :
+
+   ```sh
+   nslookup -type=SRV _zogmate._udp.exemple.fr
+   ```
+
+   Un changement prend souvent quelques minutes, parfois quelques heures.
+4. Tape `exemple.fr` dans « Invitation ou adresse ».
+
+Si le formulaire est différent :
+
+- **Le protocole a son propre champ** (Infomaniak) : mets seulement `_zogmate` en source
+  et choisis **UDP**, pas TCP. Le nom affiché doit donner `_zogmate._udp.exemple.fr`.
+- **Le domaine apparaît deux fois dans la cible** : termine-la par un point,
+  `vocal.exemple.fr.`
+- **Cloudflare** : mets l'enregistrement A de la cible en « DNS only ». Son proxy ne
+  laisse pas passer la voix.
+
+Ton site web sur `exemple.fr` n'est pas touché, et l'ancienne adresse marche toujours.
+« Inviter des amis » donne ce nom court (ou l'alias, s'il est ouvert), même à ceux qui
+sont entrés avec l'adresse complète.
+La version web comprend aussi l'alias. Les amis restés sur une version plus ancienne de
+l'application gardent l'adresse complète. Si l'alias mène un jour à un autre serveur,
+l'application le signale à ceux qui connaissaient le premier, et ne les fait pas entrer
+sans leur accord. La version web, elle, ne le vérifie pas.
 
 ### Appels directs
 
@@ -825,6 +934,41 @@ pour toutes les options : nom, règlement, mot de passe, canaux, permissions des
 membres, limites. **Par défaut il n'y a aucune limite** de places ni de taille
 de fichier ; tu peux en fixer si ton serveur est public.
 
+Tu prêtes un serveur à quelqu'un ? La section `[limits]` fixe des **plafonds qu'aucun
+administrateur ne dépasse** : personnes connectées, taille et place des fichiers, débit
+des streams. Au débit maximum, un spectateur de plus est refusé avec un message clair, et
+la voix passe toujours.
+
+Pour en prêter plusieurs sur un VPS, après `install.sh` :
+
+```sh
+sudo ./deploy/offrir.sh installer
+sudo zogmate-offrir creer les-potes "Les potes" --places 20
+sudo zogmate-offrir liste
+```
+
+Chaque groupe a son serveur, avec son port, ses plafonds et un compte système à lui : il
+ne voit ni les autres, ni le reste de la machine. La commande affiche le nom et la clé à
+lui envoyer. `places` change le nombre de places, et `couper`, `relancer`, `exporter`, `supprimer` et `recuperer` font le reste ; un serveur
+supprimé reste récupérable 30 jours. Le panel `zogmate-admin` fait la même chose depuis sa
+page « Serveurs offerts », quand il est installé sur la même machine que le serveur.
+
+On peut aussi te demander un serveur depuis l'application, dans « Ton serveur ». Le
+panel règle le nombre de places offertes, et montre les demandes à accepter ou à refuser.
+À zéro, ou quand tout est pris, l'application n'en parle pas. La personne acceptée entre
+d'un clic et devient administratrice, sans recopier la clé.
+
+**Mettre à jour sans donner root.** `deploy/acces/` sert au VPS officiel, où un compte
+d'administration, `claude`, ne peut lancer avec sudo que des commandes de Zogmate :
+
+```sh
+sudo sh deploy/acces/installer.sh 0.47.1    # la version déjà installée
+sudo acces-claude limiter                   # s'annule en 15 minutes sans « confirmer »
+sudo zogmate-maj 0.48.0                     # programmes et site, permis au compte limité
+sudo zogmate-maj-complet 0.48.0             # si la version change aussi ses services
+sudo acces-claude ouvrir 2h                 # root complet, refermé tout seul
+```
+
 Le serveur garde 2 000 messages par canal (`history_size`). Un message supprimé
 l'est pour de bon, avec son fichier.
 
@@ -902,7 +1046,9 @@ Clic droit sur un utilisateur ou un canal pour agir.
 - **Anti-abus** : anti-flood du chat, plafond de paquets voix, tailles de
   messages bornées, files d'attente bornées (un client lent est déconnecté au
   lieu de faire gonfler la mémoire), délai sur les mauvais mots de passe,
-  limite de connexions par adresse IP en option.
+  limite de connexions par adresse IP en option,
+  nombre d'arrivées borné par foyer. Quand trop de monde frappe à la fois, chacun doit
+  prouver son adresse avant que le serveur calcule quoi que ce soit pour lui.
 - **Client web** : HTTPS uniquement, politique de sécurité du contenu stricte,
   origine des WebSocket vérifiée, fichiers servis en téléchargement (seuls les
   images, sons et vidéos s'affichent, dans un bac à sable), jeton de session
@@ -1148,6 +1294,11 @@ recherche de GIF utilise l'API de GIPHY (« Powered by GIPHY »).
 Les icônes de l'interface viennent de
 [Material Symbols](https://github.com/google/material-design-icons) (Google,
 Apache 2.0) ; `tools/gen-icons.py` les assemble.
+
+Le modèle qui détoure la personne devant sa webcam est « Selfie Segmenter » de
+[MediaPipe](https://github.com/google-ai-edge/mediapipe) (Google, Apache 2.0) ;
+`tools/gen-webcam.py` le range. Le portrait des tests est une photo de la NASA, dans
+le domaine public.
 
 Les voix qui annoncent les évènements sont des voix de synthèse, faites avec
 [Pocket TTS](https://github.com/kyutai-labs/pocket-tts) de Kyutai (code MIT,

@@ -418,11 +418,13 @@ footer .wrap { width: min(1560px, 100% - 48px); }
 
 /* Les pages sur un sujet, comme « Alternative à TeamSpeak ». */
 .tete { padding: clamp(150px, 20vh, 210px) 0 clamp(64px, 8vw, 110px); background: var(--orange); color: #141518; --focus: #141518; text-align: center; }
+.tete .lead a { color: inherit; }
 .tete h1 { max-width: 15em; margin: 0 auto 22px; color: #141518; font-size: clamp(42px, 6vw, 92px); letter-spacing: -.03em; }
 .tete .cta { justify-content: center; margin-top: 30px; }
 .tete .btn { background: #141518; color: #fff; }
 .tete .btn:hover { background: #2d2e34; }
 .tete .btn.neutre { background: #fff; color: #141518; font-weight: 700; }
 .tete .btn.neutre:hover { background: #ffe5de; }
+.sub + .terminal { margin: 28px 0; }
 .liste { display: grid; gap: 16px; margin-top: 28px; padding-left: 1.3em; font-size: 19px; line-height: 1.5; }
 .liste li::marker { color: var(--orange-texte); font-weight: 700; }

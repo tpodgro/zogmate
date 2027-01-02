@@ -102,6 +102,7 @@ pub fn capture(ticket: u64, samples: &[i16]) {
         let _ = prod.try_push(f32::from(*s) / 32768.0);
     }
     link.captured(samples.iter().any(|s| *s != 0));
+    link.ring();
 }
 
 /// Remplit `out` (stéréo entrelacée) avec ce qu'il faut faire entendre.
@@ -117,6 +118,7 @@ pub fn play(ticket: u64, out: &mut [i16]) {
             *o = (s.clamp(-1.0, 1.0) * 32767.0) as i16;
         }
     }
+    drain.served();
 }
 
 /// Le système a perdu ce micro ou cette sortie : la session en ouvre un autre.

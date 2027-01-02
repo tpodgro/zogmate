@@ -104,7 +104,7 @@ jobs:
           mkdir -p dist "zogmate-server-$V/deploy"
           cp target/x86_64-unknown-linux-musl/release/zogmate-server README.md LICENSE \
             zogmate-server.example.toml "zogmate-server-$V/"
-          cp deploy/install.sh deploy/uninstall.sh "zogmate-server-$V/deploy/"
+          cp deploy/install.sh deploy/uninstall.sh deploy/offrir.sh "zogmate-server-$V/deploy/"
           tar czf dist/zogmate-server-linux-x86_64.tar.gz "zogmate-server-$V"
       - name: Archive du site et de la passerelle web
         run: |
@@ -124,7 +124,7 @@ jobs:
         run: |
           V="${TAG#v}"
           mkdir -p "zogmate-admin-$V"
-          cp target/x86_64-unknown-linux-musl/release/zogmate-admin deploy/install-admin.sh LICENSE "zogmate-admin-$V/"
+          cp target/x86_64-unknown-linux-musl/release/zogmate-admin deploy/install-admin.sh deploy/offrir.sh LICENSE "zogmate-admin-$V/"
           tar czf dist/zogmate-admin-linux-x86_64.tar.gz "zogmate-admin-$V"
       - uses: actions/upload-artifact@v4
         with:

@@ -6,6 +6,7 @@ mod table;
 pub use bots::ELSEWHERE;
 
 use crate::config::Config;
+use crate::limits::{self, Flow, HostLimits, Second};
 use crate::link::{self, Link};
 use crate::store::{self, SavedChannel, Store, now};
 use crate::visitor::Origin;
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
+use zogmate_proto::alias::Chosen;
 use zogmate_proto::card::{Card, CardBody, GOING, MAYBE};
 use zogmate_proto::rights::{self, Access, ChannelAccess, Rights};
 use zogmate_proto::sparks::Proof;
@@ -71,9 +73,14 @@ const ACTION_PER_SEC: f32 = 25.0;
 const RECENT_MESSAGES: usize = 5000;
 /// Paquets voix max par seconde et par client (50 en usage normal).
 const VOICE_PER_SEC: u32 = 120;
+/// Taille d'un paquet de voix, au plus. Opus reste sous 1275 octets, comme un
+/// datagramme QUIC, mais un navigateur passe par un WebSocket.
+const MAX_VOICE: usize = 4096;
 
 struct Viewer {
     tx: mpsc::Sender<Bytes>,
+    /// Depuis quand il regarde.
+    since: Instant,
     synced: bool,
     /// Sait lire le H.264.
     h264: bool,
@@ -96,6 +103,8 @@ struct Share {
     /// Canal fermé depuis lequel on a voulu le montrer à tout le serveur. Dans un
     /// autre canal fermé, il se referme (voir [`Server::narrow_shares_locked`]).
     sealed: Option<ChannelId>,
+    /// Ce que son auteur envoie.
+    flow: Flow,
 }
 
 impl Share {
@@ -169,6 +178,8 @@ struct Client {
     share: Option<Share>,
     /// Son partage emporte les voix de son canal.
     share_voices: bool,
+    /// Pas de chuchotements pendant que cette personne partage son écran.
+    share_no_whispers: bool,
     leave_reason: Option<String>,
     accept_pokes: bool,
     /// Ma limite de pokes, à la place de celle du serveur (0 = sans limite).
@@ -228,6 +239,11 @@ impl Client {
             return "";
         }
         &self.info.identity
+    }
+
+    /// Partage-t-il son écran sans vouloir qu'on lui chuchote ?
+    fn refuses_whispers(&self) -> bool {
+        self.share_no_whispers && self.info.sharing
     }
 
     /// Montre-t-il son écran à tout le serveur ?
@@ -302,6 +318,16 @@ const V44: u32 = 44;
 const V45: u32 = 45;
 /// Protocole des salles de poker.
 const V49: u32 = 49;
+/// Protocole des places payées d'un tournoi.
+const V50: u32 = 50;
+/// Protocole des chuchotements refusés pendant un partage.
+const V51: u32 = 51;
+/// Protocole des mises hors poker.
+const V52: u32 = 52;
+/// Protocole de l'alias du serveur.
+const V53: u32 = 53;
+/// Protocole de l'alias dans les invitations.
+const V54: u32 = 54;
 /// Au plus une taille d'écran par canal dans ce délai, tant qu'on tire le coin.
 const SCREEN_PACE: Duration = Duration::from_millis(30);
 
@@ -473,12 +499,19 @@ struct Inner {
     /// Essais de mot de passe ratés par adresse IP (serveur et canaux), pour
     /// ralentir le forçage. Voir [`Server::gate_locked`].
     guesses: HashMap<Door, Guess>,
+    /// Octets envoyés en fichiers aujourd'hui par chaque foyer, et quel jour.
+    sent_today: (u64, HashMap<IpAddr, u64>),
     /// La partie de chaque canal, et la dernière liste envoyée.
     games: BTreeMap<ChannelId, table::Game>,
     games_told: Option<ServerMsg>,
+    /// Images parties pendant la seconde en cours.
+    screens_out: Second,
+    /// Dernière vérification du débit des partages.
+    trimmed: Instant,
 }
 
-/// Un mot de passe vu d'une adresse : celui d'un canal, ou celui du serveur.
+/// Un mot de passe vu d'un foyer (voir [`crate::visitor::home`]) : celui d'un
+/// canal, ou celui du serveur.
 type Door = (IpAddr, Option<ChannelId>);
 
 /// Essais de mot de passe ratés récents depuis une adresse.
@@ -579,6 +612,11 @@ pub struct Server {
     /// Rôles ajoutés par les administrateurs.
     custom: std::sync::RwLock<Vec<CustomRole>>,
     pub max_connections_per_ip: u32,
+    limits: HostLimits,
+    /// Place réservée aux fichiers en cours d'envoi, en octets.
+    incoming: Mutex<u64>,
+    /// Fichiers envoyés aux gens pendant la seconde en cours.
+    files_out: Mutex<Second>,
     pub files_dir: PathBuf,
     /// Port TCP du client web, renseigné au démarrage (0 = désactivé).
     pub web_port: std::sync::atomic::AtomicU16,
@@ -589,6 +627,9 @@ pub struct Server {
     rings: Mutex<Vec<Ring>>,
     /// Quelqu'un vient de donner sa chaîne Twitch.
     twitch_changed: std::sync::Arc<tokio::sync::Notify>,
+    /// Alias du serveur (voir [`crate::badge`]).
+    alias: Mutex<Chosen>,
+    alias_changed: tokio::sync::Notify,
     inner: Mutex<Inner>,
 }
 
@@ -601,6 +642,13 @@ pub struct Ring {
 }
 
 type Res = Result<(), String>;
+
+const FULL: &str =
+    "ce serveur n'a plus de place pour les fichiers : supprime d'anciens messages qui en ont";
+const CROWDED: &str = "ce serveur a atteint son débit maximum : réessaie quand moins de personnes \
+                       regardent, ou demande un stream plus léger";
+/// Un partage peut dépasser un instant le débit permis, le temps d'une image complète.
+const PEAK: f64 = 2.0;
 
 impl Server {
     pub fn new(cfg: &Config, data_dir: &Path) -> Result<Self> {
@@ -617,8 +665,11 @@ impl Server {
             muzzled: HashSet::new(),
             twitch_live: Vec::new(),
             guesses: HashMap::new(),
+            sent_today: Default::default(),
             games: BTreeMap::new(),
             games_told: None,
+            screens_out: Second::new(Instant::now()),
+            trimmed: Instant::now(),
         };
         let mut by_name: HashMap<String, ChannelId> = HashMap::new();
         // Disposition modifiée depuis l'application : elle remplace les
@@ -807,15 +858,21 @@ impl Server {
             ..ServerSettings::default()
         });
         settings.sanitize();
+        cfg.limits.bound(&mut settings);
         Ok(Self {
             settings: std::sync::RwLock::new(settings),
             custom: std::sync::RwLock::new(inner.store.custom_roles().to_vec()),
             max_connections_per_ip: cfg.max_connections_per_ip,
+            limits: cfg.limits,
+            incoming: Mutex::new(0),
+            files_out: Mutex::new(Second::new(Instant::now())),
             files_dir,
             web_port: std::sync::atomic::AtomicU16::new(0),
             lounge: std::sync::RwLock::new(None),
             rings: Mutex::new(Vec::new()),
             twitch_changed: Default::default(),
+            alias: Default::default(),
+            alias_changed: Default::default(),
             inner: Mutex::new(inner),
         })
     }
@@ -835,15 +892,17 @@ impl Server {
     }
 
     /// Applique de nouveaux réglages (hébergeur ou administrateur) et prévient tout le monde.
-    pub fn apply_settings(&self, mut new: ServerSettings) {
+    /// Vrai si les plafonds de l'hébergeur les ont changés.
+    pub fn apply_settings(&self, mut new: ServerSettings) -> bool {
         new.sanitize();
+        let bounded = self.limits.bound(&mut new);
         // L'image doit être un fichier image déjà envoyé, de taille raisonnable.
         if self.icon_of(&new).is_none() {
             new.icon = None;
         }
         *self.settings.write().unwrap_or_else(|e| e.into_inner()) = new.clone();
         let mut st = self.lock();
-        st.store.set_settings(new.clone());
+        st.store.set_settings(self.limits.kept(new.clone()));
         Self::broadcast_locked(
             &st,
             &ServerMsg::ServerInfo {
@@ -860,6 +919,7 @@ impl Server {
             );
         }
         self.refresh_rights_locked(&mut st);
+        bounded
     }
 
     pub fn get_settings(&self, actor: ClientId) -> Res {
@@ -870,7 +930,70 @@ impl Server {
         if !a.may(rights::SERVER) {
             return Err("ton rôle ne peut pas voir les réglages du serveur".into());
         }
+        if a.protocol >= V53 {
+            Self::send_to(a, &ServerMsg::Alias(self.alias()));
+        }
         Self::send_to(a, &ServerMsg::Settings(self.settings()));
+        Ok(())
+    }
+
+    /// L'alias du serveur, et où il en est.
+    pub fn alias(&self) -> Chosen {
+        self.alias.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Retient l'alias et le montre à ceux qui règlent le serveur.
+    pub fn show_alias(&self, new: Chosen) {
+        let st = self.lock();
+        let old = std::mem::replace(
+            &mut *self.alias.lock().unwrap_or_else(|e| e.into_inner()),
+            new.clone(),
+        );
+        let open = new.clone().open();
+        if old.open() != open {
+            Self::broadcast_since(&st, V54, &ServerMsg::OpenAlias(open));
+        }
+        let bosses = st.clients.values().filter(|c| c.may(rights::SERVER));
+        for c in bosses.filter(|c| c.protocol >= V53) {
+            Self::send_to(c, &ServerMsg::Alias(new.clone()));
+        }
+    }
+
+    /// Attend qu'un autre alias soit choisi.
+    pub async fn alias_soon(&self) {
+        self.alias_changed.notified().await;
+    }
+
+    pub fn set_alias(&self, actor: ClientId, name: Option<String>) -> Res {
+        {
+            let st = self.lock();
+            let Some(a) = st.clients.get(&actor) else {
+                return Ok(());
+            };
+            if !a.may(rights::SERVER) {
+                return Err(NO_SERVER.into());
+            }
+        }
+        let wanted = name.filter(|n| !n.trim().is_empty());
+        let name = match &wanted {
+            None => None,
+            Some(n) => Some(
+                zogmate_proto::alias::clean(n)
+                    .ok_or("un alias a 3 à 24 lettres sans accent, chiffres ou tirets")?,
+            ),
+        };
+        let old = self.alias();
+        if !old.able {
+            return Err("ce serveur ne peut pas avoir d'alias : il n'est pas publié".into());
+        }
+        if old.name != name {
+            self.show_alias(Chosen {
+                name,
+                standing: None,
+                able: true,
+            });
+            self.alias_changed.notify_one();
+        }
         Ok(())
     }
 
@@ -891,13 +1014,13 @@ impl Server {
                 new.moderator = old.moderator;
             }
         }
-        self.apply_settings(new);
-        self.reply(
-            actor,
-            ServerMsg::Notice {
-                message: "Réglages du serveur enregistrés.".into(),
-            },
-        );
+        let message = if self.apply_settings(new) {
+            "Réglages enregistrés, dans la limite fixée par l'hébergeur de ce serveur."
+        } else {
+            "Réglages du serveur enregistrés."
+        };
+        let message = message.into();
+        self.reply(actor, ServerMsg::Notice { message });
         Ok(())
     }
 
@@ -1009,6 +1132,13 @@ impl Server {
         for id in ids {
             self.apply_role_locked(&mut st, id, Role::Admin as RoleKey);
         }
+    }
+
+    /// Identités des personnes connectées, sans les bots.
+    pub fn people(&self) -> Vec<String> {
+        let st = self.lock();
+        let people = st.clients.values().filter(|c| !c.bot);
+        people.map(|c| c.info.identity.clone()).collect()
     }
 
     /// Personnes connectées et nom de leur canal (pour l'écran d'hébergement).
@@ -1539,6 +1669,7 @@ impl Server {
                 c.info.channel == channel
                     && people.iter().any(|p| p.identity == c.info.identity)
                     && st.may_oust(actor, c)
+                    && Self::check_rivals(st, actor, c.info.id).is_ok()
             })
             .map(|c| c.info.id)
             .collect();
@@ -1570,6 +1701,9 @@ impl Server {
         };
         if a.info.identity == person.identity {
             return Err("tu ne peux pas te bannir toi-même".into());
+        }
+        if Self::rivals(&st, &a.info.identity, &person.identity) {
+            return Err(table::RIVALS.into());
         }
         if st.store.bot(&person.identity).is_some() {
             return Err(BOT_STAYS.into());
@@ -1818,6 +1952,10 @@ impl Server {
         if !bot && settings.max_clients > 0 && people >= settings.max_clients {
             return Err("serveur plein".into());
         }
+        let most = self.limits.max_clients as usize;
+        if most > 0 && st.clients.len() >= most {
+            return Err("serveur plein".into());
+        }
         if !bot && self.max_connections_per_ip > 0 {
             let group = crate::visitor::net_key(origin.ip);
             let same = st
@@ -1890,6 +2028,7 @@ impl Server {
                 h264: false,
                 share: None,
                 share_voices: false,
+                share_no_whispers: false,
                 leave_reason: None,
                 accept_pokes: true,
                 poke_limit: None,
@@ -1984,6 +2123,9 @@ impl Server {
         if protocol >= V26 {
             // Même à zéro, il dit que ce serveur connaît ce réglage.
             out.push(ServerMsg::IdleKick(st.store.idle_kick()));
+        }
+        if protocol >= V54 {
+            out.push(ServerMsg::OpenAlias(self.alias().open()));
         }
         if protocol >= V38 {
             out.push(ServerMsg::PokeLimit(st.store.poke_limit()));
@@ -2567,12 +2709,13 @@ impl Server {
 
     /// Refuse l'entrée d'une adresse qui force le mot de passe du serveur.
     pub fn password_gate(&self, ip: IpAddr) -> Res {
-        Self::gate_locked(&self.lock(), (ip, None))
+        Self::gate_locked(&self.lock(), (crate::visitor::home(ip), None))
     }
 
     /// Note un essai de mot de passe serveur depuis `ip`.
     pub fn note_password(&self, ip: IpAddr, ok: bool) {
-        Self::note_password_locked(&mut self.lock(), (ip, None), ok);
+        let door = (crate::visitor::home(ip), None);
+        Self::note_password_locked(&mut self.lock(), door, ok);
     }
 
     /// Vérifie le mot de passe d'un canal, avec ralentissement du forçage par
@@ -2587,7 +2730,7 @@ impl Server {
         let Some(pw) = st.channels.get(&channel).and_then(|c| c.password.clone()) else {
             return Ok(());
         };
-        let ip = st.clients.get(&id).map(|c| c.origin.ip);
+        let ip = (st.clients.get(&id)).map(|c| crate::visitor::home(c.origin.ip));
         if let Some(ip) = ip {
             Self::gate_locked(st, (ip, Some(channel)))?;
         }
@@ -2996,6 +3139,9 @@ impl Server {
         };
         if channel == st.default_channel {
             return Err("le canal d'accueil ne peut pas être supprimé".into());
+        }
+        if (st.clients.get(&id)).is_some_and(|c| Self::gambles_in(&st, &c.info.identity, channel)) {
+            return Err(table::IN_PLAY.into());
         }
         // L'administrateur d'un canal permanent le règle, mais ne le supprime pas.
         let manage = st.clients.get(&id).is_some_and(|c| c.may(rights::CHANNELS));
@@ -3648,7 +3794,12 @@ impl Server {
         let Some((msg, seen)) = Self::find_locked(&st, id) else {
             return Err("message introuvable (trop ancien)".into());
         };
-        let may_all = st.rights_at(a, &seen) & rights::DELETE != 0;
+        // On ne modère que ce qu'on peut lire.
+        let reads = match &seen {
+            Seen::Channel(ch) => Self::may_read(&st, a, *ch),
+            seen => seen.by(a),
+        };
+        let may_all = reads && st.rights_at(a, &seen) & rights::DELETE != 0;
         if msg.from_identity != identity && !may_all {
             return Err("tu ne peux supprimer que tes propres messages".into());
         }
@@ -4600,6 +4751,9 @@ impl Server {
     /// Relaie un paquet voix vers les autres membres du canal.
     /// Appelé pour chaque datagramme : doit rester très rapide.
     pub fn relay_voice(&self, from: ClientId, datagram: &[u8]) {
+        if datagram.len() > MAX_VOICE {
+            return;
+        }
         let Some(up) = VoiceUp::decode(datagram) else {
             return;
         };
@@ -4670,11 +4824,12 @@ impl Server {
                 return;
             };
             // Comme micro ouvert : d'un autre canal, on n'entend que si le
-            // partage en emporte les voix.
+            // partage en emporte les voix. Le son coupé n'y change rien : c'est
+            // le son du stream, qui a son propre volume.
             for v in me.share.iter().flat_map(|s| s.viewers.keys()) {
                 if let Some(c) = st.clients.get(v)
                     && (c.info.channel == ch || c.listening == Some(ch) || me.share_voices)
-                    && !c.info.deafened
+                    && !c.bot
                 {
                     c.link.send_voice(&packet);
                 }
@@ -4698,12 +4853,12 @@ impl Server {
         if st.channels.get(&ch).is_some_and(|c| c.no_voice) {
             return;
         }
-        // Partages de ce canal qui emportent ses voix.
-        let voiced: Vec<(ClientId, &Share)> = st
+        // Partages de ce canal, et s'ils en emportent les voix.
+        let shares: Vec<(&Client, &Share)> = st
             .clients
             .values()
-            .filter(|c| c.share_voices && c.info.channel == ch)
-            .filter_map(|c| Some((c.info.id, c.share.as_ref()?)))
+            .filter(|c| c.info.channel == ch)
+            .filter_map(|c| Some((c, c.share.as_ref()?)))
             .collect();
         let Some(me) = st.clients.get(&from) else {
             return;
@@ -4711,16 +4866,22 @@ impl Server {
         // Un partage montré à tout le serveur n'emporte, vers ceux qui ne
         // pourraient pas entrer ici, que la voix de son auteur.
         let through = |c: &Client| {
-            let mut shares = voiced.iter();
-            shares.any(|(sharer, s)| {
-                s.viewers.contains_key(&c.info.id)
-                    && (*sharer == from || Self::may_visit(&st, c, ch))
+            shares.iter().any(|(sharer, s)| {
+                sharer.share_voices
+                    && s.viewers.contains_key(&c.info.id)
+                    && (sharer.info.id == from || Self::may_visit(&st, c, ch))
             })
+        };
+        // Son coupé, on n'entend plus que les voix du stream qu'on regarde :
+        // celles du canal où il a lieu.
+        let open = |c: &Client| {
+            let watches = |(_, s): &(&Client, &Share)| s.viewers.contains_key(&c.info.id);
+            !c.info.deafened || !c.bot && shares.iter().any(watches)
         };
         for c in st.clients.values() {
             if c.info.id != from
                 && (c.info.channel == ch || c.listening == Some(ch) || through(c))
-                && !c.info.deafened
+                && open(c)
                 && Self::game_hears(&st, ch, c, me)
             {
                 // Échec = client saturé ou parti : on jette le paquet, c'est de la voix.
@@ -4872,9 +5033,19 @@ impl Server {
         Ok(a.info.nickname.clone())
     }
 
+    /// Un joueur n'écarte pas celui contre qui il joue des Sparks.
+    fn check_rivals(st: &Inner, actor: ClientId, target: ClientId) -> Res {
+        let name = |id| st.clients.get(&id).map(|c| c.info.identity.as_str());
+        match (name(actor), name(target)) {
+            (Some(a), Some(t)) if Self::rivals(st, a, t) => Err(table::RIVALS.into()),
+            _ => Ok(()),
+        }
+    }
+
     pub fn kick(&self, actor: ClientId, target: ClientId, reason: &str) -> Res {
         let mut st = self.lock();
         let by = self.check_power(&st, actor, target, |p| (p.kick, p.kick_power))?;
+        Self::check_rivals(&st, actor, target)?;
         if st.clients.get(&target).is_some_and(|t| t.bot) {
             return Err(bots::KEPT.into());
         }
@@ -4900,6 +5071,7 @@ impl Server {
     ) -> Res {
         let mut st = self.lock();
         let by = self.check_power(&st, actor, target, |p| (p.ban, p.ban_power))?;
+        Self::check_rivals(&st, actor, target)?;
         if actor == target {
             return Err("tu ne peux pas te bannir toi-même".into());
         }
@@ -5023,6 +5195,7 @@ impl Server {
         if st.clients.get(&target).is_some_and(|t| t.bot) {
             return Err("un bot ne se déplace pas : il répond dans tous les canaux".into());
         }
+        Self::check_rivals(&st, actor, target)?;
         let ousted = channel == st.default_channel
             && st
                 .clients
@@ -5288,26 +5461,75 @@ impl Server {
     /// Nombre d'envois de fichiers simultanés autorisés par personne.
     const MAX_UPLOADS: u32 = 3;
 
+    /// Fichiers de la taille maximale qu'un même foyer peut envoyer en un jour.
+    /// Sans taille maximale, l'hôte n'a pas voulu de limite.
+    const UPLOADS_PER_DAY: u64 = 50;
+
     /// Réserve un créneau d'envoi (borne les envois simultanés d'une même
-    /// personne). À appairer
+    /// personne, et ce qu'un foyer envoie en un jour). À appairer
     /// avec [`Server::end_upload`].
-    pub fn begin_upload(&self, id: ClientId) -> Res {
+    pub fn begin_upload(&self, id: ClientId, size: u64) -> Res {
+        let max = self.settings().max_file_mb.saturating_mul(1024 * 1024);
+        // Gardé jusqu'à la fin : deux envois à la fois ne prennent pas la même place.
+        let mut incoming = self.incoming.lock().unwrap_or_else(|e| e.into_inner());
+        let room = self.limits.storage();
+        let taken = room.map_or(0, |_| limits::stored(&self.files_dir));
         let mut st = self.lock();
+        let st = &mut *st;
         let Some(c) = st.clients.get_mut(&id) else {
             return Err("client inconnu".into());
         };
         if c.uploads >= Self::MAX_UPLOADS {
             return Err("trop d'envois en même temps : attends qu'ils finissent".into());
         }
+        if room.is_some_and(|room| taken.saturating_add(*incoming).saturating_add(size) > room) {
+            return Err(FULL.into());
+        }
+        let today = now() / 86_400;
+        if st.sent_today.0 != today {
+            st.sent_today = (today, HashMap::new());
+        }
+        let home = crate::visitor::home(c.origin.ip);
+        let sent = st.sent_today.1.entry(home).or_default();
+        let total = sent.saturating_add(size);
+        if max > 0 && total > max.saturating_mul(Self::UPLOADS_PER_DAY) {
+            return Err("tu as envoyé beaucoup de fichiers aujourd'hui : reviens demain".into());
+        }
+        *sent = total;
+        *incoming += size;
         c.uploads += 1;
         Ok(())
     }
 
     /// Libère un créneau d'envoi réservé par [`Server::begin_upload`].
-    pub fn end_upload(&self, id: ClientId) {
+    pub fn end_upload(&self, id: ClientId, size: u64) {
+        {
+            let mut incoming = self.incoming.lock().unwrap_or_else(|e| e.into_inner());
+            *incoming = incoming.saturating_sub(size);
+        }
         let mut st = self.lock();
         if let Some(c) = st.clients.get_mut(&id) {
             c.uploads = c.uploads.saturating_sub(1);
+        }
+    }
+
+    /// Attend son tour pour envoyer `bytes` d'un fichier à quelqu'un : les partages
+    /// d'écran passent d'abord, mais les fichiers avancent toujours un peu.
+    pub async fn pace_file(&self, bytes: usize) {
+        let Some(out) = self.limits.out() else {
+            return;
+        };
+        loop {
+            let now = Instant::now();
+            let room = (out - Self::screens_rate(&self.lock(), now)).max(out / 10.0);
+            let ready = {
+                let mut sent = self.files_out.lock().unwrap_or_else(|e| e.into_inner());
+                sent.take(bytes, room, now)
+            };
+            if ready {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
 
@@ -5349,6 +5571,7 @@ impl Server {
             h264: (c.protocol >= V20).then_some(false),
             reach: None,
             sealed: None,
+            flow: Flow::new(Instant::now()),
         };
         share.choose_codec();
         if let Some((reach, from)) = asked {
@@ -5356,10 +5579,14 @@ impl Server {
         }
         let old = c.share.replace(share);
         c.info.sharing = true;
+        let refuses = c.share_no_whispers;
         let info = c.info.clone();
         // Avant l'annonce du partage : chacun sait alors s'il peut le regarder.
         if asked.is_some() || old.is_some_and(|s| s.reach.is_some()) {
             Self::tell_reaches(&st);
+        }
+        if refuses {
+            Self::tell_share_no_whispers(&st);
         }
         Self::broadcast_locked(&st, &ServerMsg::ClientUpdated(info));
         Self::tell_viewers(&st, id);
@@ -5395,8 +5622,12 @@ impl Server {
         };
         if let Some(share) = c.share.take() {
             c.info.sharing = false;
+            let refused = c.share_no_whispers;
             let info = c.info.clone();
             Self::broadcast_locked(st, &ServerMsg::ClientUpdated(info));
+            if refused {
+                Self::tell_share_no_whispers(st);
+            }
             if share.reach.is_some() {
                 Self::tell_reaches(st);
             }
@@ -5518,6 +5749,28 @@ impl Server {
         Ok(())
     }
 
+    fn share_no_whispers_msg(st: &Inner) -> ServerMsg {
+        let shut = st.clients.values().filter(|c| c.refuses_whispers());
+        ServerMsg::ShareNoWhispers(shut.map(|c| c.info.id).collect())
+    }
+
+    fn tell_share_no_whispers(st: &Inner) {
+        Self::broadcast_since(st, V51, &Self::share_no_whispers_msg(st));
+    }
+
+    /// Accepte ou non qu'on chuchote à `id` pendant ses partages.
+    pub fn set_share_whispers(&self, id: ClientId, on: bool) {
+        let mut st = self.lock();
+        if let Some(c) = st.clients.get_mut(&id)
+            && c.share_no_whispers == on
+        {
+            c.share_no_whispers = !on;
+            if c.info.sharing {
+                Self::tell_share_no_whispers(&st);
+            }
+        }
+    }
+
     /// Dit à tous qui regarde maintenant ce partage.
     fn tell_viewers(st: &Inner, sharer: ClientId) {
         if let Some(msg) = st.clients.get(&sharer).and_then(Self::viewers_msg) {
@@ -5529,12 +5782,19 @@ impl Server {
     /// jusqu'à la prochaine image clé au lieu de ralentir tout le monde.
     pub fn screen_frame(&self, id: ClientId, generation: u64, frame: Bytes, keyframe: bool) {
         let mut st = self.lock();
+        let st = &mut *st;
+        let out = self.limits.out();
+        let now = Instant::now();
+        if let Some(out) = out {
+            Self::trim_viewers(st, out, now);
+        }
         let Some(share) = st.clients.get_mut(&id).and_then(|c| c.share.as_mut()) else {
             return;
         };
         if share.generation != generation {
             return;
         }
+        share.flow.add(frame.len(), now);
         let mut need_key = false;
         let before = share.viewers.len();
         share.viewers.retain(|_, v| !v.tx.is_closed());
@@ -5552,9 +5812,11 @@ impl Server {
                 need_key = true;
                 continue;
             }
-            match v.tx.try_send(frame.clone()) {
-                Ok(()) => v.synced = true,
-                Err(_) => {
+            // Un pic trop fort : l'image est perdue, comme pour une connexion lente.
+            let fits = out.is_none_or(|out| st.screens_out.take(frame.len(), out * PEAK, now));
+            match fits && v.tx.try_send(frame.clone()).is_ok() {
+                true => v.synced = true,
+                false => {
                     v.synced = false;
                     need_key = true;
                 }
@@ -5569,7 +5831,48 @@ impl Server {
             share.request_keyframe();
         }
         if changed {
-            Self::tell_viewers(&st, id);
+            Self::tell_viewers(st, id);
+        }
+    }
+
+    /// Ce que les partages font sortir, en octets par seconde.
+    fn screens_rate(st: &Inner, now: Instant) -> f64 {
+        let shares = st.clients.values().filter_map(|c| c.share.as_ref());
+        shares
+            .map(|s| s.flow.rate(now) * s.viewers.len() as f64)
+            .sum()
+    }
+
+    /// Au-dessus du plafond de l'hébergeur, le dernier arrivé du partage le plus
+    /// lourd cesse de regarder. Un seul à la fois : cela suffit souvent.
+    fn trim_viewers(st: &mut Inner, out: f64, now: Instant) {
+        if now.saturating_duration_since(st.trimmed) < Duration::from_secs(1) {
+            return;
+        }
+        st.trimmed = now;
+        if Self::screens_rate(st, now) <= out {
+            return;
+        }
+        let weight = |s: &Share| s.flow.rate(now) * s.viewers.len() as f64;
+        let heaviest = st
+            .clients
+            .values()
+            .filter_map(|c| Some((c.info.id, c.share.as_ref()?)))
+            .max_by(|(_, a), (_, b)| weight(a).total_cmp(&weight(b)));
+        let Some((sharer, last)) = heaviest.and_then(|(id, s)| {
+            let last = s.viewers.iter().max_by_key(|(_, v)| v.since)?;
+            Some((id, *last.0))
+        }) else {
+            return;
+        };
+        if let Some(share) = st.clients.get_mut(&sharer).and_then(|c| c.share.as_mut()) {
+            share.viewers.remove(&last);
+        }
+        Self::tell_viewers(st, sharer);
+        if let Some(v) = st.clients.get(&last) {
+            Self::send_to(v, &ServerMsg::ScreenEnded { sharer });
+            let message = CROWDED.into();
+            Self::send_to(v, &ServerMsg::Error { message });
         }
     }
 
@@ -5639,6 +5942,8 @@ impl Server {
         let h264 = v.h264;
         let from = st.clients.get(&sharer);
         let allowed = from.is_some_and(|s| Self::may_watch(&st, v, s));
+        let now = Instant::now();
+        let others = Self::screens_rate(&st, now);
         let Some(s) = st.clients.get_mut(&sharer) else {
             return Err("utilisateur déconnecté".into());
         };
@@ -5655,9 +5960,16 @@ impl Server {
         let Some(share) = s.share.as_mut() else {
             return Err("cet utilisateur ne partage pas son écran".into());
         };
+        let after = others + share.flow.rate(now);
+        // Redemander le partage ne fait pas perdre son tour.
+        let since = share.viewers.get(&viewer).map(|v| v.since);
+        if since.is_none() && self.limits.out().is_some_and(|out| after > out) {
+            return Err(CROWDED.into());
+        }
         let (tx, mut rx) = mpsc::channel::<Bytes>(VIEWER_QUEUE);
         let new = Viewer {
             tx,
+            since: since.unwrap_or(now),
             synced: false,
             h264,
         };

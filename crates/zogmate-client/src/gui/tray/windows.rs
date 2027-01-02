@@ -1,12 +1,21 @@
 //! L'icône et son menu, sur leur propre fil, et la fenêtre qu'on y range.
+//! C'est aussi ce fil qui allume l'icône, ici et sur le bouton de la barre des
+//! tâches : une fenêtre réduite se redessine trop peu pour suivre une voix.
 
-use super::{Ask, Shared};
+use super::{Ask, FLAMES, Shared, flame, talking};
 use crate::i18n::tr;
+use crate::motion;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::cell::RefCell;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+};
+use windows::Win32::UI::Shell::{ITaskbarList3, TaskbarList};
+use windows_core::HSTRING;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
@@ -19,6 +28,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 const CLASS: &str = "ZogmateTray";
 /// Message envoyé par l'icône.
 const CLICKED: u32 = WM_APP + 1;
+/// Je me mets à parler : l'icône suit ma voix.
+const LISTEN: u32 = WM_APP + 2;
+/// Le minuteur qui la suit, et son rythme en millisecondes.
+const VOICE: usize = 1;
+const BEAT: u32 = 90;
 /// Marque des messages d'un Zogmate à l'autre.
 const LAUNCHED: usize = 0x5A06;
 /// Plus long qu'aucun lien d'invitation.
@@ -33,6 +47,8 @@ const QUIT: usize = 3;
 
 static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
 static HOST: AtomicIsize = AtomicIsize::new(0);
+/// La fenêtre de Zogmate, vue du fil de l'icône.
+static MAIN: AtomicIsize = AtomicIsize::new(0);
 /// « L'explorateur a redémarré » : il faut remettre l'icône.
 static TASKBAR_BACK: OnceLock<u32> = OnceLock::new();
 
@@ -57,10 +73,12 @@ pub struct Window(HWND);
 impl Window {
     pub fn of(cc: &eframe::CreationContext<'_>) -> Self {
         let handle = cc.window_handle().map(|h| h.as_raw());
-        Self(match handle {
+        let hwnd = match handle {
             Ok(RawWindowHandle::Win32(h)) => h.hwnd.get() as HWND,
             _ => null_mut(),
-        })
+        };
+        MAIN.store(hwnd as isize, Ordering::Relaxed);
+        Self(hwnd)
     }
 
     pub fn known(&self) -> bool {
@@ -184,20 +202,33 @@ fn add(hwnd: HWND) -> bool {
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = CLICKED;
     fill(&mut data.szTip, crate::WINDOW_TITLE);
-    // SAFETY : la ressource 1 est l'icône de l'exécutable (build.rs).
-    let done = unsafe {
-        let (w, h) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-        let module = GetModuleHandleW(null());
-        data.hIcon = LoadImageW(module, 1 as _, IMAGE_ICON, w, h, LR_SHARED);
-        if data.hIcon.is_null() {
-            data.hIcon = LoadIconW(null_mut(), IDI_APPLICATION);
-        }
-        Shell_NotifyIconW(NIM_ADD, &data) != 0
-    };
+    data.hIcon = calm_icon();
+    // SAFETY : la structure est complète.
+    let done = unsafe { Shell_NotifyIconW(NIM_ADD, &data) != 0 };
     if let Some(shared) = SHARED.get() {
         shared.shown.store(done, Ordering::Relaxed);
     }
     done
+}
+
+/// L'icône quand il ne se passe rien.
+fn calm_icon() -> HICON {
+    // SAFETY : la ressource 1 est l'icône de l'exécutable (build.rs).
+    unsafe {
+        let (w, h) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
+        let icon = LoadImageW(
+            GetModuleHandleW(null()),
+            1 as _,
+            IMAGE_ICON,
+            w,
+            h,
+            LR_SHARED,
+        );
+        match icon.is_null() {
+            true => LoadIconW(null_mut(), IDI_APPLICATION),
+            false => icon,
+        }
+    }
 }
 
 /// La première fois, dit où est passée la fenêtre.
@@ -238,6 +269,9 @@ unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
             },
             _ => {}
         },
+        LISTEN | WM_TIMER if msg == LISTEN || w == VOICE => {
+            glow(|glow| glow.beat(hwnd, shared));
+        }
         // L'installeur a besoin de remplacer l'application.
         WM_CLOSE => shared.ask(Ask::Quit),
         // Windows (ou le Store) remplace l'application et lui demande de se
@@ -261,11 +295,174 @@ unsafe extern "system" fn on_message(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM)
         }
         _ if TASKBAR_BACK.get() == Some(&msg) => {
             add(hwnd);
+            // L'icône remise est celle du repos.
+            glow(|glow| glow.shown = None);
         }
         // SAFETY : traitement par défaut.
         _ => return unsafe { DefWindowProcW(hwnd, msg, w, l) },
     }
     0
+}
+
+// ---------------------------------------------------------------------------
+// L'icône qui suit ma voix
+// ---------------------------------------------------------------------------
+
+thread_local! {
+    /// Seulement sur le fil de l'icône.
+    static GLOW: RefCell<Glow> = RefCell::default();
+}
+
+/// Windows peut livrer un message pendant qu'on lui parle : celui-là attendra le
+/// prochain battement.
+fn glow(change: impl FnOnce(&mut Glow)) {
+    GLOW.with(|glow| glow.try_borrow_mut().map(|mut g| change(&mut g)).ok());
+}
+
+/// Ma voix part, ou s'arrête. Se dit de n'importe quel fil, sans attendre.
+pub fn listen() {
+    let hwnd = HOST.load(Ordering::Relaxed) as HWND;
+    if !hwnd.is_null() {
+        // SAFETY : un message sans données.
+        unsafe { PostMessageW(hwnd, LISTEN, 0, 0) };
+    }
+}
+
+/// Un dessin, aux tailles où Windows le montre.
+struct Lit {
+    small: HICON,
+    big: HICON,
+    /// Posé sur le bouton de la barre des tâches. Windows y garde l'icône
+    /// d'origine quand Zogmate y est épinglé : la pastille, elle, se voit.
+    badge: HICON,
+}
+
+/// Faits à la première parole, et gardés : Windows les montre sans les copier.
+struct Kit {
+    lit: Vec<Lit>,
+    taskbar: Option<ITaskbarList3>,
+}
+
+#[derive(Default)]
+struct Glow {
+    kit: Option<Kit>,
+    /// Le dessin montré, s'il y en a un.
+    shown: Option<usize>,
+    /// Les icônes de la fenêtre avant de l'allumer, à lui rendre.
+    before: Option<[isize; 2]>,
+}
+
+impl Glow {
+    fn beat(&mut self, host: HWND, shared: &Shared) {
+        let main = MAIN.load(Ordering::Relaxed) as HWND;
+        // SAFETY : une question sur une fenêtre, et un minuteur sur la nôtre.
+        let hidden = unsafe {
+            match talking(&shared.controls) {
+                true => SetTimer(host, VOICE, BEAT, None),
+                false => KillTimer(host, VOICE) as usize,
+            };
+            shared.away.load(Ordering::Relaxed) || !main.is_null() && IsIconic(main) != 0
+        };
+        let wanted = flame(&shared.controls, hidden, motion::calm(), self.shown);
+        if wanted != self.shown {
+            self.show(host, main, wanted);
+            self.shown = wanted;
+        }
+    }
+
+    fn show(&mut self, host: HWND, main: HWND, wanted: Option<usize>) {
+        let kit = self.kit.get_or_insert_with(Kit::new);
+        let lit = wanted.and_then(|n| kit.lit.get(n));
+        let mut data = data(host);
+        data.uFlags = NIF_ICON;
+        data.hIcon = lit.map_or_else(calm_icon, |l| l.small);
+        // SAFETY : la structure est complète.
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+        if main.is_null() {
+            return;
+        }
+        let icons = match lit {
+            Some(l) => {
+                self.before.get_or_insert_with(|| window_icons(main));
+                Some([l.big as isize; 2])
+            }
+            None => self.before.take(),
+        };
+        for (kind, icon) in [ICON_BIG, ICON_SMALL]
+            .into_iter()
+            .zip(icons.unwrap_or_default())
+        {
+            if icons.is_some() {
+                // SAFETY : l'icône reste en vie ; la fenêtre la prend quand elle peut.
+                unsafe { PostMessageW(main, WM_SETICON, kind as WPARAM, icon) };
+            }
+        }
+        if let Some(taskbar) = &kit.taskbar {
+            use windows::Win32::Foundation::HWND;
+            use windows::Win32::UI::WindowsAndMessaging::HICON;
+            let badge = HICON(lit.map_or(null_mut(), |l| l.badge));
+            let text = HSTRING::from(if lit.is_some() { tr("Tu parles") } else { "" });
+            // SAFETY : notre fenêtre. Sans bouton, Windows refuse, et c'est sans suite.
+            let _ = unsafe { taskbar.SetOverlayIcon(HWND(main), badge, &text) };
+        }
+    }
+}
+
+/// La grande et la petite icône de la fenêtre.
+fn window_icons(main: HWND) -> [isize; 2] {
+    [ICON_BIG, ICON_SMALL].map(|kind| {
+        let mut icon = 0;
+        // SAFETY : la réponse s'écrit dans `icon`. Une fenêtre occupée n'est pas
+        // attendue longtemps.
+        unsafe {
+            let flags = SMTO_ABORTIFHUNG;
+            SendMessageTimeoutW(main, WM_GETICON, kind as WPARAM, 0, flags, 500, &mut icon);
+        }
+        icon as isize
+    })
+}
+
+impl Kit {
+    fn new() -> Self {
+        let sheet = image::load_from_memory(include_bytes!("../../../../../assets/icone-voix.png"));
+        let sheet = sheet.map(|i| i.into_rgba8()).unwrap_or_default();
+        // SAFETY : de simples mesures.
+        let (small, big) = unsafe { (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CXICON)) };
+        let lit = (0..FLAMES as u32).map(|n| Lit {
+            small: icon(&sheet, n, 0, small),
+            big: icon(&sheet, n, 0, big),
+            badge: icon(&sheet, n, 1, small),
+        });
+        // SAFETY : COM reste ouvert sur ce fil, qui vit autant que l'application.
+        let taskbar = unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            CoCreateInstance::<_, ITaskbarList3>(&TaskbarList, None, CLSCTX_ALL)
+                .and_then(|t| t.HrInit().map(|()| t))
+        };
+        if let Err(e) = &taskbar {
+            tracing::warn!("barre des tâches : {e}");
+        }
+        Self {
+            lit: lit.collect(),
+            taskbar: taskbar.ok(),
+        }
+    }
+}
+
+/// Une case de la planche, à la taille voulue.
+fn icon(sheet: &image::RgbaImage, column: u32, row: u32, size: i32) -> HICON {
+    let (side, size) = (sheet.height() / 2, size.max(1) as u32);
+    let one = image::imageops::crop_imm(sheet, column * side, row * side, side, side).to_image();
+    let mut one = image::imageops::thumbnail(&one, size, size);
+    // Windows range le bleu avant le rouge.
+    one.pixels_mut().for_each(|p| p.0.swap(0, 2));
+    // Le masque, une ligne par mot de 16 bits, ne sert qu'aux icônes sans transparence.
+    let mask = vec![0u8; (size.div_ceil(16) * 2 * size) as usize];
+    // SAFETY : les deux tableaux couvrent `size` lignes de `size` points.
+    unsafe {
+        let (w, module) = (size as i32, GetModuleHandleW(null()));
+        CreateIcon(module, w, w, 1, 32, mask.as_ptr(), one.as_ptr())
+    }
 }
 
 /// Montre le menu sous la souris et renvoie ce qui a été choisi (0 : rien).
@@ -360,18 +557,27 @@ unsafe fn received(l: LPARAM) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zogmate_client::audio::{Controls, TransmitMode};
 
-    /// Une mise à jour lancée depuis le Store ferme Zogmate pour de bon ; la
-    /// simple question de Windows, ou l'arrêt du PC, ne demande rien.
     #[test]
-    fn leaves_when_windows_updates_the_app() {
+    fn every_flame_makes_its_icons() {
+        let kit = Kit::new();
+        assert_eq!(kit.lit.len(), FLAMES);
+        for l in &kit.lit {
+            assert!([l.small, l.big, l.badge].iter().all(|i| !i.is_null()));
+        }
+    }
+
+    /// Le fil de l'icône, le même pour tous les tests.
+    fn begun() -> (HWND, Arc<Shared>) {
         let shared = Arc::new(Shared {
             ctx: Default::default(),
             asked: Default::default(),
             shown: Default::default(),
             away: Default::default(),
+            controls: Controls::new(TransmitMode::Vad, -40, 1.0),
         });
-        start(shared.clone());
+        start(shared);
         let mut waited = 0;
         while HOST.load(Ordering::Relaxed) == 0 && waited < 100 {
             std::thread::sleep(Duration::from_millis(50));
@@ -379,6 +585,78 @@ mod tests {
         }
         let hwnd = HOST.load(Ordering::Relaxed) as HWND;
         assert!(!hwnd.is_null());
+        (hwnd, SHARED.get().unwrap().clone())
+    }
+
+    /// Une fenêtre réduite change d'icône quand je parle, encore quand je crie,
+    /// et retrouve la sienne quand je me tais.
+    #[test]
+    fn a_minimized_window_lights_up_with_my_voice() {
+        let (_, shared) = begun();
+        let class = wide("STATIC");
+        // SAFETY : une fenêtre à nous, sur ce fil, détruite à la fin.
+        let main = unsafe {
+            let (none, name) = (null_mut(), class.as_ptr());
+            let kind = WS_OVERLAPPEDWINDOW;
+            CreateWindowExW(
+                0,
+                name,
+                name,
+                kind,
+                0,
+                0,
+                200,
+                200,
+                none,
+                none,
+                none,
+                null(),
+            )
+        };
+        assert!(!main.is_null());
+        let calm = calm_icon() as isize;
+        // SAFETY : la même fenêtre.
+        unsafe {
+            SendMessageW(main, WM_SETICON, ICON_BIG as WPARAM, calm);
+            ShowWindow(main, SW_SHOWMINNOACTIVE);
+        }
+        MAIN.store(main as isize, Ordering::Relaxed);
+        let now = || window_icons(main)[0];
+        // Les messages de la fenêtre passent pendant qu'on attend.
+        let until = |done: &dyn Fn(isize) -> bool| {
+            let start = std::time::Instant::now();
+            while !done(now()) && start.elapsed() < Duration::from_secs(10) {
+                // SAFETY : la file de ce fil.
+                unsafe {
+                    let mut msg: MSG = std::mem::zeroed();
+                    while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                        DispatchMessageW(&msg);
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(done(now()));
+            now()
+        };
+        let c = &shared.controls;
+        c.input_level_db.store(-60, Ordering::Relaxed);
+        c.transmitting.store(true, Ordering::Relaxed);
+        listen();
+        let low = until(&|icon| icon != calm && icon != 0);
+        c.input_level_db.store(-10, Ordering::Relaxed);
+        until(&|icon| icon != low && icon != calm);
+        c.transmitting.store(false, Ordering::Relaxed);
+        until(&|icon| icon == calm);
+        MAIN.store(0, Ordering::Relaxed);
+        // SAFETY : la même fenêtre.
+        unsafe { DestroyWindow(main) };
+    }
+
+    /// Une mise à jour lancée depuis le Store ferme Zogmate pour de bon ; la
+    /// simple question de Windows, ou l'arrêt du PC, ne demande rien.
+    #[test]
+    fn leaves_when_windows_updates_the_app() {
+        let (hwnd, shared) = begun();
         let update = ENDSESSION_CLOSEAPP as LPARAM;
         // SAFETY : la fenêtre du fil lancé plus haut.
         unsafe {

@@ -14,13 +14,13 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 use zogmate_client::account::{self, Bundle};
 use zogmate_client::announcer::Announcer;
-use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
+use zogmate_client::audio::{self, AudioOptions, Blocks, Controls, TransmitMode};
 use zogmate_client::clip::Cut;
 use zogmate_client::courier::{self, Courier, Desk};
 use zogmate_client::giphy;
 use zogmate_client::mic::{Calibration, TARGET_DB};
 use zogmate_client::net;
-use zogmate_client::saver::Saver;
+use zogmate_client::saver::{self, InGame, Saver};
 use zogmate_client::scan;
 use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{Command, ConnectParams, Deposit, Event, Session, whisper};
@@ -174,6 +174,8 @@ struct Person {
     pokes_blocked: bool,
     #[serde(default)]
     whispers_blocked: bool,
+    #[serde(default)]
+    tosses_blocked: bool,
 }
 
 fn read<T: DeserializeOwned>(args: Value) -> Result<T> {
@@ -403,7 +405,12 @@ impl Hub {
                 if let Some(v) = p.volume {
                     self.controls.set_user_volume(p.client, v);
                 }
-                (self.controls).set_blocked(p.client, p.pokes_blocked, p.whispers_blocked);
+                let blocks = Blocks {
+                    pokes: p.pokes_blocked,
+                    whispers: p.whispers_blocked,
+                    tosses: p.tosses_blocked,
+                };
+                self.controls.set_blocked(p.client, blocks);
             }
             "whisper" => {
                 let target = args["client"].as_u64().map(|c| c as ClientId);
@@ -827,7 +834,7 @@ impl Hub {
                 network,
                 ..Saver::default()
             };
-            saver.apply();
+            saver::choose(saver, InGame::default());
         }
         if let Some(s) = t.spoken {
             c.set_sfx_voice(s.on, &s.voice, s.english);

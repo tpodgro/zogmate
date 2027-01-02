@@ -4,15 +4,19 @@
 //! * `POST /sparks/feedback` : pareil, avec la place d'une capture d'écran.
 //! * `GET /sparks/flux` : WebSocket, prévient quand le compte change (voir `follow`).
 //! * `POST /sparks/serveurs` : un serveur allumé se signale (voir `census`).
+//! * `POST /sparks/alias` : un serveur demande ou garde son alias (voir `aliases`).
+//! * `GET /sparks/alias/NOM` : le serveur que désigne cet alias.
 //! * `GET /sparks/cle` : clé publique du registre.
 //! * `POST /admin` : gestion des codes, avec la clé d'administration et depuis
 //!   cette machine seulement (voir `zogmate-registre code`).
 
+use crate::aliases::Aliases;
 use crate::census::{Census, News};
 use crate::clicks::{Click, Counter};
 use crate::creators::Door;
 use crate::follow::{self, Followers};
 use crate::ledger::{Ledger, Refusal, State};
+use crate::offers::{No, Offers, Standing};
 use crate::rules::{Item, SendLimits, Status, Tier};
 use crate::signed::{Action, CLOCK_SKEW, Checked, Receipt, Request, Seal};
 use serde::{Deserialize, Serialize};
@@ -32,9 +36,12 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(10);
 /// Une demande avec une capture : son adresse, son poids, le temps qu'elle peut
 /// prendre, et combien arrivent à la fois.
 const PICTURE_PATH: &str = "/sparks/feedback";
+const ALIAS_PATH: &str = "/sparks/alias";
 const PICTURE_BODY: usize = 700 * 1024;
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(45);
 const PICTURES_AT_ONCE: usize = 16;
+/// Le temps laissé pour emporter une réponse du panel, pièce jointe comprise.
+const DOWNLOAD: Duration = Duration::from_secs(60);
 const MAX_CONNECTIONS: usize = 512;
 
 /// Par adresse : demandes par minute, et comptes ouverts par jour. Une bande
@@ -127,6 +134,25 @@ pub enum Admin {
         n: u32,
         status: Status,
     },
+    /// Les demandes de serveur offert, et combien de places sont ouvertes.
+    Offers,
+    SetPlaces(u32),
+    /// Le serveur demandé existe : son identifiant, son adresse et sa clé.
+    AcceptOffer {
+        n: u32,
+        server: String,
+        address: String,
+        key: Option<String>,
+    },
+    RefuseOffer(u32),
+    /// Un serveur offert est supprimé, par son identifiant : sa place se libère.
+    EndOffer(String),
+    /// Les alias des serveurs, puis en retirer un et le bloquer, ou le débloquer.
+    Aliases,
+    BlockAlias {
+        name: String,
+        on: bool,
+    },
 }
 
 /// Envoie un ordre au registre qui tourne sur cette machine. Rend le statut et
@@ -158,6 +184,7 @@ pub fn order(at: SocketAddr, key: &str, order: &Admin) -> anyhow::Result<Reply> 
 #[derive(Default)]
 struct Limits {
     minute: u64,
+    /// Par foyer (voir [`crate::census::home`]).
     asked: HashMap<IpAddr, u32>,
     day: u64,
     opened: HashMap<IpAddr, u32>,
@@ -170,6 +197,8 @@ struct Inner {
     limits: Limits,
     census: Census,
     clicks: Counter,
+    aliases: Aliases,
+    offers: Offers,
 }
 
 pub struct Service {
@@ -188,10 +217,14 @@ pub(crate) fn refuse(status: u16, error: &str) -> Reply {
 impl Service {
     pub fn new(ledger: Ledger, seal: Seal, admin_key: String) -> Self {
         let clicks = Counter::open(ledger.beside("clics.json"));
+        let aliases = Aliases::open(ledger.beside("alias.json"));
+        let offers = Offers::open(ledger.beside("offres.json"));
         Self {
             inner: Mutex::new(Inner {
                 ledger,
                 clicks,
+                aliases,
+                offers,
                 limits: Limits::default(),
                 census: Census::default(),
             }),
@@ -205,21 +238,39 @@ impl Service {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Une demande de plus venue de ce foyer.
+    fn throttle(&self, from: IpAddr, now: u64) -> Result<(), Reply> {
+        let limits = &mut self.lock().limits;
+        if limits.minute != now / 60 {
+            limits.minute = now / 60;
+            limits.asked.clear();
+            limits.seen.retain(|_, until| *until >= now);
+        }
+        let asked = limits.asked.entry(crate::census::home(from)).or_default();
+        *asked += 1;
+        if *asked > PER_MINUTE {
+            return Err(refuse(429, "too_many"));
+        }
+        Ok(())
+    }
+
+    /// Une demande signée n'est ni trop vieille, ni déjà vue.
+    fn fresh(&self, identity: &str, time: u64, nonce: &str, now: u64) -> Result<(), Reply> {
+        if time.abs_diff(now) > CLOCK_SKEW {
+            // L'application recale son horloge et recommence.
+            return Err((409, json!({ "error": "clock", "time": now })));
+        }
+        let once = (identity.to_string(), nonce.to_string());
+        let until = time + CLOCK_SKEW;
+        if self.lock().limits.seen.insert(once, until).is_some() {
+            return Err(refuse(409, "replayed"));
+        }
+        Ok(())
+    }
+
     /// Vérifie une demande signée, venue de `from`, à l'heure `now`.
     fn vet(&self, data: &[u8], from: IpAddr, now: u64) -> Result<Checked, Reply> {
-        {
-            let limits = &mut self.lock().limits;
-            if limits.minute != now / 60 {
-                limits.minute = now / 60;
-                limits.asked.clear();
-                limits.seen.retain(|_, until| *until >= now);
-            }
-            let asked = limits.asked.entry(from).or_default();
-            *asked += 1;
-            if *asked > PER_MINUTE {
-                return Err(refuse(429, "too_many"));
-            }
-        }
+        self.throttle(from, now)?;
         // La signature se vérifie sans retenir les autres demandes.
         let Ok(request) = serde_json::from_slice::<Request>(data) else {
             return Err(refuse(400, "bad_request"));
@@ -231,15 +282,7 @@ impl Service {
                 return Err(refuse(403, "bad_signature"));
             }
         };
-        if checked.time.abs_diff(now) > CLOCK_SKEW {
-            // L'application recale son horloge et recommence.
-            return Err((409, json!({ "error": "clock", "time": now })));
-        }
-        let until = checked.time + CLOCK_SKEW;
-        let once = (checked.identity.clone(), checked.nonce.clone());
-        if self.lock().limits.seen.insert(once, until).is_some() {
-            return Err(refuse(409, "replayed"));
-        }
+        self.fresh(&checked.identity, checked.time, &checked.nonce, now)?;
         Ok(checked)
     }
 
@@ -263,20 +306,40 @@ impl Service {
         };
         let id = checked.identity;
         let mut inner = self.lock();
-        let Inner { ledger, limits, .. } = &mut *inner;
+        let Inner {
+            ledger,
+            limits,
+            offers,
+            ..
+        } = &mut *inner;
+        let offered = match &checked.action {
+            Action::Offer => Some(Ok(())),
+            Action::AskServer(wish) => Some(offers.ask(&id, wish.clone(), from, now)),
+            Action::CancelServer => Some(offers.cancel(&id)),
+            Action::TookServer => Some(offers.taken(&id)),
+            _ => None,
+        };
+        if let Some(done) = offered {
+            return match done {
+                Ok(()) => (200, json!(offers.seen(&id))),
+                Err(no) => declined(no),
+            };
+        }
         if checked.action == Action::Open && !ledger.is_open(&id) {
             if limits.day != now / crate::rules::DAY {
                 limits.day = now / crate::rules::DAY;
                 limits.opened.clear();
             }
-            let opened = limits.opened.entry(from).or_default();
+            let opened = limits.opened.entry(crate::census::home(from)).or_default();
             if *opened >= OPENED_PER_DAY {
                 return refuse(429, "too_many");
             }
             *opened += 1;
         }
         let ticket = match &checked.action {
-            Action::Stake { table, amount } => Some(Ticket {
+            Action::Stake { table, amount }
+            | Action::StakeShared { table, amount, .. }
+            | Action::Wager { table, amount } => Some(Ticket {
                 table: table.clone(),
                 identity: id.clone(),
                 amount: *amount,
@@ -288,6 +351,9 @@ impl Service {
             _ => None,
         };
         let erased = checked.action == Action::Erase;
+        if erased {
+            offers.forget(&id);
+        }
         let done = ledger.act(&id, checked.action, now);
         self.followers.tell(ledger.changed());
         match done {
@@ -327,6 +393,37 @@ impl Service {
         (200, json!({}))
     }
 
+    /// Un serveur demande un alias, garde le sien ou le rend.
+    pub fn alias(&self, data: &[u8], from: IpAddr, now: u64) -> Reply {
+        let vetted = self.throttle(from, now).and_then(|()| {
+            let request = serde_json::from_slice::<Request>(data);
+            let request = request.map_err(|_| refuse(400, "bad_request"))?;
+            let (server, news) = request
+                .check_alias()
+                .map_err(|_| refuse(403, "bad_signature"))?;
+            self.fresh(&server, news.time, &news.nonce, now)?;
+            Ok((server, news))
+        });
+        let (server, news) = match vetted {
+            Ok(vetted) => vetted,
+            Err(reply) => return reply,
+        };
+        let aliases = &mut self.lock().aliases;
+        let standing = aliases.note(&server, news.name.as_deref(), news.quiet, from, now);
+        (200, json!(standing))
+    }
+
+    /// Le serveur que désigne un alias.
+    pub fn find_alias(&self, name: &str, from: IpAddr, now: u64) -> Reply {
+        if let Err(reply) = self.throttle(from, now) {
+            return reply;
+        }
+        match self.lock().aliases.find(name, now) {
+            Some(server) => (200, json!({ "server": server })),
+            None => refuse(404, "unknown_alias"),
+        }
+    }
+
     /// Une visite ou un clic sur le lien d'un créateur, dit par le site.
     fn click(&self, data: &[u8], from: IpAddr, browser: &str, now: u64) -> Reply {
         let Ok(Click { code, to }) = serde_json::from_slice(data) else {
@@ -355,9 +452,38 @@ impl Service {
             ledger,
             census,
             clicks,
+            aliases,
+            offers,
             ..
         } = &mut *self.lock();
+        let offered = match &order {
+            Admin::Offers => Some(Ok(())),
+            Admin::SetPlaces(places) => Some(offers.set_places(*places)),
+            Admin::AcceptOffer {
+                n,
+                server,
+                address,
+                key,
+            } => {
+                let (address, key) = (address.clone(), key.clone());
+                Some(offers.answer(*n, server, Standing::Ready { address, key }, now))
+            }
+            Admin::RefuseOffer(n) => Some(offers.answer(*n, "", Standing::Refused, now)),
+            Admin::EndOffer(server) => Some(offers.end(server)),
+            _ => None,
+        };
+        if let Some(done) = offered {
+            return match done {
+                Ok(()) => (200, json!(offers.desk(now))),
+                Err(no) => declined(no),
+            };
+        }
         let done = match order {
+            Admin::Offers
+            | Admin::SetPlaces(_)
+            | Admin::AcceptOffer { .. }
+            | Admin::RefuseOffer(_)
+            | Admin::EndOffer(_) => Err(Refusal::BadRequest),
             Admin::Make {
                 tier,
                 uses,
@@ -409,6 +535,11 @@ impl Service {
             Admin::Feedbacks(status) => Ok(json!(ledger.feedbacks(status))),
             Admin::Picture(n) => ledger.picture(n).map(|jpeg| json!({ "jpeg": jpeg })),
             Admin::Judge { n, status } => ledger.judge(n, status, now).map(|f| json!(f)),
+            Admin::Aliases => Ok(json!(aliases.list(now))),
+            Admin::BlockAlias { name, on } => match aliases.block(&name, on) {
+                true => Ok(json!({})),
+                false => Err(Refusal::BadRequest),
+            },
             Admin::Limits => Ok(json!(ledger.limits())),
             Admin::SetLimits(limits) => ledger.set_limits(limits, now).map(|l| json!(l)),
             Admin::SetSendLimit { id, limit } => {
@@ -435,6 +566,11 @@ impl Service {
                 response.headers.push(open);
                 return response;
             }
+            ("POST", ALIAS_PATH) => self.alias(&r.body, r.visitor(peer), crate::now()),
+            ("GET", path) if path.starts_with(ALIAS_PATH) => {
+                let name = path[ALIAS_PATH.len()..].trim_start_matches('/');
+                self.find_alias(name, r.visitor(peer), crate::now())
+            }
             ("GET", "/sparks/cle") => (200, json!({ "key": crate::hex(&self.seal.public()) })),
             ("POST", "/admin") if peer.is_loopback() && r.header("x-forwarded-for").is_none() => {
                 self.admin(r.header("x-registre-key"), &r.body, crate::now())
@@ -443,6 +579,16 @@ impl Service {
         };
         reply.into()
     }
+}
+
+fn declined(no: No) -> Reply {
+    let status = match no {
+        No::Unavailable => 503,
+        No::BadRequest => 400,
+        No::TooMany => 429,
+        No::Full | No::Already => 422,
+    };
+    refuse(status, no.code())
 }
 
 fn refused(refusal: Refusal) -> Reply {
@@ -606,14 +752,16 @@ where
     each(listener, move |mut stream, peer, _slot| {
         let handle = handle.clone();
         async move {
-            let whole = async {
-                let response = match read_request(&mut stream, None).await? {
-                    Ok(request) => handle(request, peer).await,
-                    Err(reply) => reply.into(),
-                };
-                write_response(&mut stream, response).await
+            let Ok(request) = read_request(&mut stream, None).await else {
+                return;
             };
-            let _ = tokio::time::timeout(TIMEOUT, whole).await;
+            // `handle` limite lui-même son attente : une boîte mail est plus lente
+            // que le registre.
+            let response = match request {
+                Ok(request) => handle(request, peer).await,
+                Err(reply) => reply.into(),
+            };
+            let _ = tokio::time::timeout(DOWNLOAD, write_response(&mut stream, response)).await;
         }
     })
     .await;

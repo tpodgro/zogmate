@@ -126,7 +126,19 @@ impl Planes {
     }
 }
 
+/// BGRA vers YUV, pour des lignes entières, deux par deux.
 fn convert(bgra: &[u8], w: usize, y: &mut [u8], u: &mut [u8], v: &mut [u8]) {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY : tout processeur de ce genre a SSE2.
+    unsafe {
+        quick::convert(bgra, w, y, u, v)
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    plain_convert(bgra, w, y, u, v);
+}
+
+/// La même, un point après l'autre.
+fn plain_convert(bgra: &[u8], w: usize, y: &mut [u8], u: &mut [u8], v: &mut [u8]) {
     let pairs = bgra.chunks_exact(w * 8).zip(y.chunks_exact_mut(w * 2));
     let colors = u.chunks_exact_mut(w / 2).zip(v.chunks_exact_mut(w / 2));
     for ((two, luma), (u, v)) in pairs.zip(colors) {
@@ -475,27 +487,216 @@ impl Palette {
     fn rgba(&self, yuv: &impl YUVSource, rows: std::ops::Range<usize>, out: &mut [u8]) {
         let (w, _) = yuv.dimensions();
         let (sy, su, sv) = yuv.strides();
-        let mut colors = vec![[0i16; 3]; w / 2];
+        let mut colors = Colors::new(w);
         for (y, line) in rows.zip(out.chunks_exact_mut(w * 4)) {
             if y % 2 == 0 {
-                let (u, v) = (&yuv.u()[y / 2 * su..], &yuv.v()[y / 2 * sv..]);
-                for ((c, &u), &v) in colors.iter_mut().zip(u).zip(v) {
-                    let (u, v) = (u as usize, v as usize);
-                    let green = self.u_green[u] + self.v_green[v];
-                    *c = [self.v_red[v], green, self.u_blue[u]];
-                }
+                colors.fill(self, &yuv.u()[y / 2 * su..], &yuv.v()[y / 2 * sv..]);
             }
-            let luma = yuv.y()[y * sy..][..w].as_chunks::<2>().0;
-            let pairs = line.as_chunks_mut::<8>().0.iter_mut().zip(luma);
-            for ((px, l), c) in pairs.zip(&colors) {
-                let paint = |l: u8| {
-                    let l = self.luma[l as usize];
-                    c.map(|c| (l.saturating_add(c) >> 6).clamp(0, 255) as u8)
-                };
-                let ([r, g, b], [r2, g2, b2]) = (paint(l[0]), paint(l[1]));
-                *px = [r, g, b, 255, r2, g2, b2, 255];
+            let light = &yuv.y()[y * sy..][..w];
+            #[cfg(target_arch = "x86_64")]
+            // SAFETY : tout processeur de ce genre a SSE2.
+            let done = unsafe { quick::paint(self, light, &colors, line) };
+            #[cfg(not(target_arch = "x86_64"))]
+            let done = 0;
+            self.paint(light, &colors, line, done);
+        }
+    }
+
+    /// Peint une ligne à partir du point `from`, un point après l'autre.
+    fn paint(&self, light: &[u8], colors: &Colors, line: &mut [u8], from: usize) {
+        for (x, px) in (line.as_chunks_mut::<4>().0.iter_mut().enumerate()).skip(from) {
+            let l = self.luma[light[x] as usize];
+            let part = |c: &[i16]| (l.saturating_add(c[x]) >> 6).clamp(0, 255) as u8;
+            *px = [
+                part(&colors.red),
+                part(&colors.green),
+                part(&colors.blue),
+                255,
+            ];
+        }
+    }
+}
+
+/// Ce que la couleur ajoute à chaque point d'une ligne.
+struct Colors {
+    red: Vec<i16>,
+    green: Vec<i16>,
+    blue: Vec<i16>,
+}
+
+impl Colors {
+    fn new(w: usize) -> Self {
+        let line = || vec![0; w];
+        Self {
+            red: line(),
+            green: line(),
+            blue: line(),
+        }
+    }
+
+    /// Une couleur vaut pour deux points de suite.
+    fn fill(&mut self, palette: &Palette, u: &[u8], v: &[u8]) {
+        let slots = (self.red.as_chunks_mut::<2>().0.iter_mut())
+            .zip(self.green.as_chunks_mut::<2>().0)
+            .zip(self.blue.as_chunks_mut::<2>().0);
+        for ((((r, g), b), &u), &v) in slots.zip(u).zip(v) {
+            let (u, v) = (u as usize, v as usize);
+            *r = [palette.v_red[v]; 2];
+            *g = [palette.u_green[u] + palette.v_green[v]; 2];
+            *b = [palette.u_blue[u]; 2];
+        }
+    }
+}
+
+/// Les mêmes conversions, plusieurs points à la fois, au bit près. SSE2 : tout
+/// processeur 64 bits d'Intel ou d'AMD l'a.
+#[cfg(target_arch = "x86_64")]
+mod quick {
+    use super::{Colors, Palette};
+    use std::arch::x86_64::*;
+
+    #[target_feature(enable = "sse2")]
+    fn load(from: &[u8; 16]) -> __m128i {
+        // SAFETY : seize octets à lire, à n'importe quelle adresse.
+        unsafe { _mm_loadu_si128(from.as_ptr().cast()) }
+    }
+
+    #[target_feature(enable = "sse2")]
+    fn load16(from: &[i16; 8]) -> __m128i {
+        // SAFETY : seize octets à lire, à n'importe quelle adresse.
+        unsafe { _mm_loadu_si128(from.as_ptr().cast()) }
+    }
+
+    #[target_feature(enable = "sse2")]
+    fn store(to: &mut [u8; 16], what: __m128i) {
+        // SAFETY : seize octets à écrire, à n'importe quelle adresse.
+        unsafe { _mm_storeu_si128(to.as_mut_ptr().cast(), what) }
+    }
+
+    /// Deux facteurs de 16 bits, le premier pour la moitié basse de chaque point.
+    #[target_feature(enable = "sse2")]
+    fn pair(low: i16, high: i16) -> __m128i {
+        _mm_set1_epi32(i32::from(low) & 0xffff | i32::from(high) << 16)
+    }
+
+    /// Bleu et rouge d'un côté, vert de l'autre, sur 16 bits chacun.
+    #[target_feature(enable = "sse2")]
+    fn split(px: __m128i) -> (__m128i, __m128i) {
+        let low = _mm_set1_epi16(0xff);
+        (
+            _mm_and_si128(px, low),
+            _mm_and_si128(_mm_srli_epi16::<8>(px), _mm_set1_epi32(0xff)),
+        )
+    }
+
+    #[target_feature(enable = "sse2")]
+    pub fn convert(bgra: &[u8], w: usize, y: &mut [u8], u: &mut [u8], v: &mut [u8]) {
+        // Ce qui dépasse le dernier bloc se fait un point après l'autre.
+        let whole = w / 16 * 16;
+        let pairs = bgra.chunks_exact(w * 8).zip(y.chunks_exact_mut(w * 2));
+        let colors = u.chunks_exact_mut(w / 2).zip(v.chunks_exact_mut(w / 2));
+        for ((two, light), (u, v)) in pairs.zip(colors) {
+            let (above, below) = two.split_at(w * 4);
+            let (first, second) = light.split_at_mut(w);
+            luma(above, first);
+            luma(below, second);
+            chroma(above, below, u, v);
+            if whole < w {
+                let left = w - whole;
+                // Les deux bouts de ligne, l'un sous l'autre.
+                let mut end = [0; 14 * 8];
+                end[..left * 4].copy_from_slice(&above[whole * 4..]);
+                end[left * 4..left * 8].copy_from_slice(&below[whole * 4..]);
+                let mut out = [0; 14 * 2];
+                super::plain_convert(
+                    &end[..left * 8],
+                    left,
+                    &mut out[..left * 2],
+                    &mut u[whole / 2..],
+                    &mut v[whole / 2..],
+                );
+                first[whole..].copy_from_slice(&out[..left]);
+                second[whole..].copy_from_slice(&out[left..left * 2]);
             }
         }
+    }
+
+    #[target_feature(enable = "sse2")]
+    fn luma(line: &[u8], out: &mut [u8]) {
+        let (blue_red, green) = (pair(25, 66), pair(129, 0));
+        let four = |px: &[u8; 16]| {
+            let (br, g) = split(load(px));
+            let sum = _mm_add_epi32(_mm_madd_epi16(br, blue_red), _mm_madd_epi16(g, green));
+            _mm_srli_epi32::<8>(_mm_add_epi32(sum, _mm_set1_epi32(128 + (16 << 8))))
+        };
+        let blocks = line.as_chunks::<16>().0.as_chunks::<4>().0;
+        for ([a, b, c, d], out) in blocks.iter().zip(out.as_chunks_mut::<16>().0) {
+            let low = _mm_packs_epi32(four(a), four(b));
+            let high = _mm_packs_epi32(four(c), four(d));
+            store(out, _mm_packus_epi16(low, high));
+        }
+    }
+
+    #[target_feature(enable = "sse2")]
+    fn chroma(above: &[u8], below: &[u8], u: &mut [u8], v: &mut [u8]) {
+        // Un point sur deux de deux registres : d'abord les pairs, puis les impairs.
+        let join = |a: __m128i, b: __m128i| {
+            let (a, b) = (_mm_castsi128_ps(a), _mm_castsi128_ps(b));
+            _mm_add_epi16(
+                _mm_castps_si128(_mm_shuffle_ps::<0x88>(a, b)),
+                _mm_castps_si128(_mm_shuffle_ps::<0xdd>(a, b)),
+            )
+        };
+        // Huit points sur deux lignes : la somme de chaque carré de quatre.
+        let squares = |a: &[[u8; 16]], c: &[[u8; 16]]| {
+            let add = |i: usize| {
+                let ((br, g), (br2, g2)) = (split(load(&a[i])), split(load(&c[i])));
+                (_mm_add_epi16(br, br2), _mm_add_epi16(g, g2))
+            };
+            let ((br, g), (br2, g2)) = (add(0), add(1));
+            (join(br, br2), join(g, g2))
+        };
+        let tone = |(br, g): (__m128i, __m128i), blue_red, green| {
+            let sum = _mm_add_epi32(_mm_madd_epi16(br, blue_red), _mm_madd_epi16(g, green));
+            _mm_srai_epi32::<10>(_mm_add_epi32(sum, _mm_set1_epi32(512 + (128 << 10))))
+        };
+        let blocks = (above.as_chunks::<16>().0.as_chunks::<4>().0.iter())
+            .zip(below.as_chunks::<16>().0.as_chunks::<4>().0);
+        let outs = (u.as_chunks_mut::<8>().0.iter_mut()).zip(v.as_chunks_mut::<8>().0);
+        for ((a, c), (u, v)) in blocks.zip(outs) {
+            let (left, right) = (squares(&a[..2], &c[..2]), squares(&a[2..], &c[2..]));
+            let both = |blue_red, green| {
+                _mm_packs_epi32(tone(left, blue_red, green), tone(right, blue_red, green))
+            };
+            let us = both(pair(112, -38), pair(-74, 0));
+            let vs = both(pair(-18, 112), pair(-94, 0));
+            let mut out = [0; 16];
+            store(&mut out, _mm_packus_epi16(us, vs));
+            u.copy_from_slice(&out[..8]);
+            v.copy_from_slice(&out[8..]);
+        }
+    }
+
+    /// Peint le début d'une ligne, et rend le nombre de points faits.
+    #[target_feature(enable = "sse2")]
+    pub fn paint(palette: &Palette, light: &[u8], colors: &Colors, line: &mut [u8]) -> usize {
+        let blocks = light.as_chunks::<8>().0.iter();
+        let colors = (colors.red.as_chunks::<8>().0.iter())
+            .zip(colors.green.as_chunks::<8>().0)
+            .zip(colors.blue.as_chunks::<8>().0);
+        let outs = line.as_chunks_mut::<16>().0.as_chunks_mut::<2>().0;
+        for ((light, ((r, g), b)), [near, far]) in blocks.zip(colors).zip(outs) {
+            let light = load16(&light.map(|l| palette.luma[l as usize]));
+            let part = |c| _mm_srai_epi16::<6>(_mm_adds_epi16(light, load16(c)));
+            // Rouge puis bleu, vert puis opaque : deux entrelacements les remettent en ordre.
+            let red_blue = _mm_packus_epi16(part(r), part(b));
+            let green_solid = _mm_packus_epi16(part(g), _mm_set1_epi16(255));
+            let red_green = _mm_unpacklo_epi8(red_blue, green_solid);
+            let blue_solid = _mm_unpackhi_epi8(red_blue, green_solid);
+            store(near, _mm_unpacklo_epi16(red_green, blue_solid));
+            store(far, _mm_unpackhi_epi16(red_green, blue_solid));
+        }
+        light.len() / 8 * 8
     }
 }
 
@@ -588,10 +789,114 @@ mod tests {
     use super::*;
     use crate::screen::test_pattern;
 
+    /// Un point après l'autre, sans raccourci.
+    fn plain_rgba(palette: &Palette, yuv: &Planes, out: &mut [u8]) {
+        for (y, line) in out.chunks_exact_mut(yuv.w * 4).enumerate() {
+            for (x, px) in line.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let at = y / 2 * (yuv.w / 2) + x / 2;
+                let (u, v) = (yuv.u[at] as usize, yuv.v[at] as usize);
+                let light = palette.luma[yuv.y[y * yuv.w + x] as usize];
+                let green = palette.u_green[u] + palette.v_green[v];
+                let part = |c| (light.saturating_add(c) >> 6).clamp(0, 255) as u8;
+                *px = [
+                    part(palette.v_red[v]),
+                    part(green),
+                    part(palette.u_blue[u]),
+                    255,
+                ];
+            }
+        }
+    }
+
+    #[test]
+    fn quick_colors_are_exactly_the_plain_ones() {
+        let mut seed = 5u32;
+        let mut noise = |n: usize| -> Vec<u8> {
+            (0..n)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    // Beaucoup de valeurs extrêmes : c'est là que les calculs débordent.
+                    match seed >> 28 {
+                        0..3 => 0,
+                        3..6 => 255,
+                        _ => (seed >> 16) as u8,
+                    }
+                })
+                .collect()
+        };
+        for (w, h) in [
+            (2, 2),
+            (14, 6),
+            (16, 4),
+            (30, 8),
+            (34, 10),
+            (130, 64),
+            (640, 360),
+        ] {
+            let bgra = noise(w * h * 4);
+            let empty = || (vec![0; w * h], vec![0; w * h / 4], vec![0; w * h / 4]);
+            let ((mut y, mut u, mut v), mut plain) = (empty(), empty());
+            convert(&bgra, w, &mut y, &mut u, &mut v);
+            plain_convert(&bgra, w, &mut plain.0, &mut plain.1, &mut plain.2);
+            assert!((&y, &u, &v) == (&plain.0, &plain.1, &plain.2), "{w} × {h}");
+            // Des valeurs que l'encodeur n'écrit pas, mais qu'un autre peut envoyer.
+            let planes = Planes {
+                w,
+                h,
+                y: noise(w * h),
+                u: noise(w * h / 4),
+                v: noise(w * h / 4),
+            };
+            for (hd, full) in [(false, false), (false, true), (true, false), (true, true)] {
+                let palette = Palette::new(Tint { hd, full });
+                let (mut quick, mut slow) = (vec![0; w * h * 4], vec![0; w * h * 4]);
+                palette.rgba(&planes, 0..h, &mut quick);
+                plain_rgba(&palette, &planes, &mut slow);
+                assert!(quick == slow, "{w} × {h}, {hd} {full}");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "mesure de vitesse"]
+    fn color_speed() {
+        let (w, h) = (1920, 1080);
+        let bgra = noise(w, h, 0);
+        let mut planes = Planes::default();
+        planes.fill(&bgra, w, h);
+        let palette = Palette::new(Tint {
+            hd: true,
+            full: false,
+        });
+        let mut out = vec![0; w * h * 4];
+        let time = |run: &mut dyn FnMut()| {
+            let best = (0..40).map(|_| {
+                let t = Instant::now();
+                run();
+                t.elapsed().as_secs_f64() * 1000.0
+            });
+            best.fold(f64::MAX, f64::min)
+        };
+        let (mut y, mut u, mut v) = (vec![0; w * h], vec![0; w * h / 4], vec![0; w * h / 4]);
+        println!(
+            "1080p, un cœur : vers YUV {:.2} ms au lieu de {:.2}, vers RGBA {:.2} ms au lieu de {:.2}",
+            time(&mut || convert(&bgra, w, &mut y, &mut u, &mut v)),
+            time(&mut || plain_convert(&bgra, w, &mut y, &mut u, &mut v)),
+            time(&mut || palette.rgba(&planes, 0..h, &mut out)),
+            time(&mut || plain_rgba(&palette, &planes, &mut out)),
+        );
+    }
+
     #[test]
     #[ignore = "mesure de vitesse"]
     fn speed() {
-        for (w, h, fps) in [(1280, 720, 30), (1920, 1080, 30), (1920, 1080, 60)] {
+        for (w, h, fps) in [
+            (1280, 720, 30),
+            (1920, 1080, 30),
+            (1920, 1080, 60),
+            (2560, 1440, 60),
+            (3840, 2160, 60),
+        ] {
             let mut coder = Coder::new(w, h, fps, 1.0).unwrap();
             let mut reader = Reader::new().unwrap();
             // Texture de photo qui défile, plus dure à encoder qu'une mire.

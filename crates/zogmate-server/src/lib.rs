@@ -1,16 +1,20 @@
 //! Serveur vocal Zogmate (bibliothèque : utilisée par l'exécutable et les tests).
 
+pub mod alias;
 pub mod api;
 pub mod backup;
+pub mod badge;
 mod bots;
 pub mod census;
 pub mod chimes;
 pub mod config;
 mod conn;
 pub mod direct;
+mod door;
 pub mod games;
 pub mod gateway;
 pub mod host;
+pub mod limits;
 pub mod link;
 pub mod mailbox;
 pub mod names;
@@ -118,12 +122,27 @@ fn start_on(
     {
         let endpoint = endpoint.clone();
         let server = server.clone();
+        let door = Arc::new(door::Door::default());
         tokio::spawn(async move {
             while let Some(incoming) = endpoint.accept().await {
+                // Sans preuve possible, l'adresse vaut comme prouvée.
+                let proven = incoming.remote_address_validated() || !incoming.may_retry();
+                let from = incoming.remote_address().ip();
+                let pending = match door.knock(from, proven, std::time::Instant::now()) {
+                    door::Answer::Enter(pending) => pending,
+                    door::Answer::Prove => {
+                        let _ = incoming.retry();
+                        continue;
+                    }
+                    door::Answer::Refuse => {
+                        incoming.refuse();
+                        continue;
+                    }
+                };
                 let server = server.clone();
                 tokio::spawn(async move {
                     let remote = incoming.remote_address();
-                    if let Err(e) = conn::handle_connection(server, incoming).await {
+                    if let Err(e) = conn::handle_connection(server, incoming, pending).await {
                         tracing::debug!(%remote, "connexion terminée : {e:#}");
                     }
                 });

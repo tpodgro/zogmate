@@ -10,6 +10,10 @@ langue, donc ce script écrit :
     docs/en/index.html                      l'accueil en anglais
     docs/alternative-teamspeak/index.html   la page de tools/site/, en français
     docs/en/teamspeak-alternative/          la même en anglais
+    docs/alias/index.html                   le guide des alias, en français
+    docs/en/alias/                          le même en anglais
+    docs/mentions-legales/index.html        les mentions légales, en français
+    docs/en/legal-notice/                   les mêmes en anglais
     docs/sitemap.xml                        le plan du site
 
 Ne pas modifier ces fichiers à la main.
@@ -44,6 +48,30 @@ PAGES = {
             "en/teamspeak-alternative/",
             "Free TeamSpeak alternative, no licence, no account: Zogmate",
             "TeamSpeak is ending its free community licences. Zogmate is a free voice server you host yourself, with no licence and no set number of slots.",
+        ),
+    },
+    "alias": {
+        "fr": (
+            "alias/",
+            "Rejoindre ton serveur avec un nom court ou ton domaine : Zogmate",
+            "Donne à ton serveur vocal Zogmate une adresse facile à retenir : ton nom de domaine, avec un enregistrement DNS SRV, ou un nom court gratuit.",
+        ),
+        "en": (
+            "en/alias/",
+            "Join your server with a short name or your domain: Zogmate",
+            "Give your Zogmate voice server an address people remember: your domain name, with a DNS SRV record, or a free short name.",
+        ),
+    },
+    "mentions": {
+        "fr": (
+            "mentions-legales/",
+            "Mentions légales : Zogmate",
+            "Qui édite Zogmate, qui héberge le site, et comment nous écrire.",
+        ),
+        "en": (
+            "en/legal-notice/",
+            "Legal notice: Zogmate",
+            "Who publishes Zogmate, who hosts the site, and how to write to us.",
         ),
     },
 }
@@ -141,6 +169,10 @@ def fabrique(source, page, langue):
         return f'href="{adresse if m[1] in ids else accueil}#{m[1]}"'
 
     source = re.sub(r'(?<!<use )href="#([\w-]+)"', ancre, source)
+    if langue == "en":
+        source = re.sub(r"""href=(["'])alternative-teamspeak/""", r"href=\1en/teamspeak-alternative/", source)
+        source = re.sub(r"""href=(["'])alias/""", r"href=\1en/alias/", source)
+        source = source.replace('href="mentions-legales/', 'href="en/legal-notice/')
     autre = "fr" if langue == "en" else "en"
     lien = PAGES[page][autre][0] or "./"
     source = re.sub(
@@ -149,8 +181,6 @@ def fabrique(source, page, langue):
         source,
         count=1,
     )
-    if langue == "en":
-        source = re.sub(r"""href=(["'])alternative-teamspeak/""", r"href=\1en/teamspeak-alternative/", source)
     avis = "<!-- Fait par tools/site-pages.py : ne pas modifier ici. -->"
     source = source.replace("<!DOCTYPE html>", f"<!DOCTYPE html>\n{avis}", 1)
     cible = DOCS / adresse / "index.html"
@@ -162,13 +192,14 @@ def main():
     accueil = (DOCS / "index.html").read_text(encoding="utf-8")
     assert ENTETE.search(accueil)
     fabrique(accueil, "accueil", "en")
-    corps = (RACINE / "tools/site/alternative-teamspeak.html").read_text(encoding="utf-8")
-    page = accueil[: accueil.index('<main id="top">')] + corps + accueil[accueil.index("<footer>") :]
-    page = re.sub(r'<script type="application/ld\+json">.*?</script>\n', "", page, flags=re.S)
-    # Le lobby animé n'est que sur l'accueil.
-    page = re.sub(r'<script src="lobby/lobby\.js[^>]*></script>\n', "", page)
-    for langue in ("fr", "en"):
-        fabrique(page, "teamspeak", langue)
+    for nom, fichier in (("teamspeak", "alternative-teamspeak"), ("alias", "alias"), ("mentions", "mentions-legales")):
+        corps = (RACINE / f"tools/site/{fichier}.html").read_text(encoding="utf-8")
+        page = accueil[: accueil.index('<main id="top">')] + corps + accueil[accueil.index("<footer>") :]
+        page = re.sub(r'<script type="application/ld\+json">.*?</script>\n', "", page, flags=re.S)
+        # Le lobby animé n'est que sur l'accueil.
+        page = re.sub(r'<script src="lobby/lobby\.js[^>]*></script>\n', "", page)
+        for langue in ("fr", "en"):
+            fabrique(page, nom, langue)
     urls = ""
     for page in PAGES.values():
         liens = "".join(f'<xhtml:link rel="alternate" hreflang="{l}" href="{SITE}{page[l][0]}"/>' for l in ("fr", "en"))

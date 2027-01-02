@@ -10,11 +10,21 @@
 //! Le registre ne sait pas qui est assis : une mise arrivée après le début reste à
 //! part tant qu'un joueur du départ ne l'a pas comptée dans ses nouvelles. Sans
 //! cela elle est rendue, et ne pèse pas sur le pot des autres.
+//!
+//! Le pot peut aussi se partager entre les premiers. Chacun mise alors en sachant
+//! combien de places sont payées. À la fin, ceux qui n'ont pas dit avoir perdu
+//! envoient le classement : il ne compte que s'ils donnent tous le même. Celui qui ment
+//! peut donc, là encore, faire rendre les mises, jamais prendre la part d'un autre.
+//!
+//! Dans les autres jeux, les gagnants se partagent tout à parts égales ([`EVEN`]). Tous
+//! ceux qui sont restés jusqu'au bout disent qui a gagné, perdants compris. Si tous
+//! disent « personne », la partie s'est arrêtée avant la fin : les mises sont rendues.
 
 use crate::ledger::{Event, Refusal};
 use crate::rules;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use zogmate_proto::games;
 
 /// Une application envoie une nouvelle par minute pendant la partie. Au-delà de
 /// ce silence, un joueur ne s'oppose plus à celui qui réclame.
@@ -29,8 +39,18 @@ const LONGEST: u64 = 12 * 3600;
 const UNKNOWN: u64 = 180;
 /// Le sort d'une partie finie se sait encore quelque temps.
 const REMEMBERED: u64 = rules::DAY;
-/// Places autour d'une table.
-const SEATS: usize = 8;
+/// Places autour d'une table de poker.
+const SEATS: usize = games::MAX_POKER;
+/// À la place du nombre de places payées : les gagnants, quel que soit leur nombre, se
+/// partagent tout à parts égales.
+pub const EVEN: u8 = 0;
+/// Est-ce le numéro d'une partie, tel qu'un serveur les tire au hasard ?
+pub fn named(table: &str) -> bool {
+    table.len() == 64 && table.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// Places autour d'une telle table : celles du plus grand jeu.
+const CROWD: usize = zogmate_proto::wolves::MAX_VILLAGE;
 
 /// Où en est une mise, pour celui qui demande.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +77,9 @@ pub struct Stake {
     /// Tout ce que j'ai déposé pour cette partie.
     #[serde(default)]
     pub mine: u32,
+    /// Ce que j'ai gagné : le pot, ou ma part.
+    #[serde(default)]
+    pub won: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -70,11 +93,15 @@ struct Player {
     claimed: Option<u64>,
     /// Arrivé en cours de partie à cette heure, et pas encore compté par les autres.
     late: Option<u64>,
+    /// Les premiers de la partie, d'après lui, une fois qu'elle est finie.
+    order: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone)]
 struct Pot {
     stake: u32,
+    /// Places payées. Une seule : le dernier en jeu emporte tout. Ou [`EVEN`].
+    places: u8,
     players: Vec<Player>,
     started: Option<u64>,
 }
@@ -84,6 +111,38 @@ impl Pot {
         let sure = self.players.iter().filter(|p| p.late.is_none());
         let entries = sure.map(|p| u32::from(p.entries));
         self.stake * entries.sum::<u32>()
+    }
+
+    /// Ce que chacun gagne si la partie finit dans cet ordre. Rien si ce classement
+    /// ne tient pas debout.
+    fn shares(&self, order: &[String]) -> Option<Vec<(String, u32)>> {
+        let sure = || self.players.iter().filter(|p| p.late.is_none());
+        let prizes = if self.places == EVEN {
+            games::even(self.total(), order.len())
+        } else {
+            games::prizes(self.total(), self.places, sure().count())
+        };
+        let order = order.get(..prizes.len())?;
+        let to = order.iter().enumerate().map(|(i, id)| {
+            let twice = order[..i].contains(id);
+            let known = sure().any(|p| p.id == *id);
+            // Quelqu'un dont le compte est effacé : sa part n'est à personne.
+            let gone = sure().any(|p| p.id.is_empty());
+            let id = if known { id.clone() } else { String::new() };
+            (!twice && (known || gone)).then_some(id)
+        });
+        to.zip(prizes).map(|(id, n)| Some((id?, n))).collect()
+    }
+
+    /// Le partage sur lequel tous ceux qui jouent encore sont d'accord. Un long
+    /// silence passe pour un accord.
+    fn shared(&self, active: &[&Player], now: u64) -> Option<Vec<(String, u32)>> {
+        let to = self.shares(active.iter().find_map(|p| p.order.as_ref())?)?;
+        let agrees = |p: &&Player| match &p.order {
+            None => now.saturating_sub(p.last) >= SILENT,
+            Some(order) => self.shares(order).as_ref() == Some(&to),
+        };
+        active.iter().all(agrees).then_some(to)
     }
 
     fn player(&mut self, id: &str) -> Option<&mut Player> {
@@ -107,24 +166,39 @@ impl Pot {
             .collect();
         let late = || self.players.iter().filter(|p| p.late.is_some());
         // Personne n'a compté ces mises : elles reviennent à leur propriétaire.
-        let pay = |p: &Player| {
+        let end = |event| {
             let mut events: Vec<Event> = late().map(back).collect();
-            events.push(Event::PotPaid {
+            events.push(event);
+            events
+        };
+        let pay = |p: &Player| {
+            end(Event::PotPaid {
                 table: table.clone(),
                 to: p.id.clone(),
                 amount: self.total(),
-            });
-            events
+            })
         };
+        let alone = self.places == 1;
+        if !alone && let Some(to) = self.shared(&active, now) {
+            let table = table.clone();
+            // Personne n'a gagné.
+            return end(if to.is_empty() {
+                Event::PotRefunded { table }
+            } else {
+                Event::PotShared { table, to }
+            });
+        }
         // Quelqu'un vient d'arriver : la partie continue peut-être contre lui.
-        if let [last] = active[..]
+        if alone
+            && let [last] = active[..]
             && (last.claimed.is_some() || late().next().is_none())
         {
             return pay(last);
         }
         let mut claims = active.iter().filter_map(|p| Some((*p, p.claimed?)));
         let first = claims.next();
-        if let Some((winner, _)) = first
+        if alone
+            && let Some((winner, _)) = first
             && claims.next().is_none()
             && (active.iter()).all(|p| p.id == winner.id || quiet(p, SILENT))
         {
@@ -144,8 +218,8 @@ impl Pot {
 #[derive(Debug, Clone)]
 struct Done {
     at: u64,
-    /// Vide : tout a été rendu.
-    to: Option<String>,
+    /// Ce que chaque gagnant a reçu. Vide : tout a été rendu.
+    to: Vec<(String, u32)>,
     pot: u32,
     stake: u32,
     players: Vec<(String, u8)>,
@@ -163,9 +237,15 @@ impl Pots {
     /// Rejoue un mouvement. Rend ce que chaque compte gagne ou perd.
     pub fn apply(&mut self, at: u64, event: &Event) -> Vec<(String, i64)> {
         match event {
-            Event::Staked { id, table, amount } => {
+            Event::Staked {
+                id,
+                table,
+                amount,
+                places,
+            } => {
                 let pot = self.live.entry(table.clone()).or_insert_with(|| Pot {
                     stake: *amount,
+                    places: *places,
                     players: vec![],
                     started: None,
                 });
@@ -175,6 +255,7 @@ impl Pots {
                     conceded: id.is_empty(),
                     last: at,
                     claimed: None,
+                    order: None,
                     // Effacé depuis, il ne peut plus rien reprendre.
                     late: pot.started.filter(|_| !id.is_empty()).map(|_| at),
                 });
@@ -224,19 +305,23 @@ impl Pots {
                 vec![]
             }
             Event::PotPaid { table, to, amount } => {
-                self.finish(at, table, Some(to.clone()));
+                self.finish(at, table, vec![(to.clone(), *amount)]);
                 vec![(to.clone(), i64::from(*amount))]
+            }
+            Event::PotShared { table, to } => {
+                self.finish(at, table, to.clone());
+                to.iter().map(|(id, n)| (id.clone(), (*n).into())).collect()
             }
             Event::PotRefunded { table } => {
                 let stake = self.live.get(table).map_or(0, |p| i64::from(p.stake));
-                let back = self.finish(at, table, None).into_iter();
+                let back = self.finish(at, table, vec![]).into_iter();
                 back.map(|(id, n)| (id, stake * i64::from(n))).collect()
             }
             _ => vec![],
         }
     }
 
-    fn finish(&mut self, at: u64, table: &str, to: Option<String>) -> Vec<(String, u8)> {
+    fn finish(&mut self, at: u64, table: &str, to: Vec<(String, u32)>) -> Vec<(String, u8)> {
         let Some(pot) = self.live.remove(table) else {
             return vec![];
         };
@@ -265,6 +350,7 @@ impl Pots {
                 let was = old.live.get(table).map_or(&[][..], |p| &p.players);
                 if let Some(was) = was.iter().find(|w| w.id == p.id) {
                     (p.last, p.claimed) = (was.last, was.claimed);
+                    p.order.clone_from(&was.order);
                 }
             }
         }
@@ -283,9 +369,23 @@ impl Pots {
             .collect()
     }
 
-    pub fn stake(&self, id: &str, table: &str, amount: u32) -> Result<Option<Event>, Refusal> {
-        let known = (1..=zogmate_proto::games::MAX_STAKE).contains(&amount);
-        if !known || table.len() != 64 || !table.bytes().all(|b| b.is_ascii_hexdigit()) {
+    /// `places` : combien de places seront payées, ou [`EVEN`]. Tous misent pour le même
+    /// partage.
+    pub fn stake(
+        &self,
+        id: &str,
+        table: &str,
+        amount: u32,
+        places: u8,
+    ) -> Result<Option<Event>, Refusal> {
+        let even = places == EVEN;
+        let most = if even {
+            games::MAX_WAGER
+        } else {
+            games::MAX_STAKE
+        };
+        let known = (1..=most).contains(&amount) && usize::from(places) <= games::PRIZES.len();
+        if !known || !named(table) {
             return Err(Refusal::BadRequest);
         }
         if self.done.contains_key(table) {
@@ -294,14 +394,18 @@ impl Pots {
         if let Some(pot) = self.live.get(table) {
             // Il redemande la preuve d'une mise déjà déposée.
             if let Some(me) = pot.players.iter().find(|p| p.id == id) {
-                let same = pot.stake == amount && !me.conceded;
+                let same = pot.stake == amount && pot.places == places && !me.conceded;
                 return if same {
                     Ok(None)
                 } else {
                     Err(Refusal::PotClosed)
                 };
             }
-            if pot.stake != amount || pot.players.len() >= SEATS {
+            let same = pot.stake == amount && pot.places == places;
+            let seats = if even { CROWD } else { SEATS };
+            // On n'entre pas dans ces jeux-là en cours de partie.
+            let late = even && pot.started.is_some();
+            if !same || late || pot.players.len() >= seats {
                 return Err(Refusal::PotClosed);
             }
         }
@@ -309,6 +413,7 @@ impl Pots {
             id: id.to_string(),
             table: table.to_string(),
             amount,
+            places,
         }))
     }
 
@@ -360,10 +465,15 @@ impl Pots {
         let Some(pot) = self.live.get_mut(table) else {
             return vec![];
         };
+        let even = pot.places == EVEN;
         let Some(me) = pot.player(id) else {
             return vec![];
         };
         me.last = now;
+        if even {
+            // Il la croyait finie : elle continue.
+            (me.claimed, me.order) = (None, None);
+        }
         let known = !me.conceded && me.late.is_none();
         let table = table.to_string();
         if pot.started.is_some() {
@@ -403,30 +513,49 @@ impl Pots {
         }
     }
 
+    /// La partie est finie : ses premiers, dans l'ordre, d'après cette personne.
+    pub fn rank(&mut self, id: &str, table: &str, order: Vec<String>, now: u64) {
+        let pot = self.live.get_mut(table);
+        let pot = pot.filter(|p| p.started.is_some() && p.places != 1);
+        let most = pot.as_ref().map_or(0, |p| match p.places {
+            EVEN => p.players.len(),
+            _ => games::PRIZES.len(),
+        });
+        let fits = order.len() <= most && order.iter().all(|id| id.len() <= 128);
+        if let Some(me) = pot.filter(|_| fits).and_then(|p| p.player(id)) {
+            me.last = now;
+            me.claimed.get_or_insert(now);
+            me.order = Some(order);
+        }
+    }
+
     /// Où en est la mise de cette personne.
     pub fn view(&self, id: &str, table: &str) -> Option<Stake> {
-        let (fate, pot, mine) = if let Some(pot) = self.live.get(table) {
+        let (fate, pot, mine, won) = if let Some(pot) = self.live.get(table) {
             let me = pot.players.iter().find(|p| p.id == id)?;
             let fate = match pot.started {
                 None => Fate::Open,
                 Some(_) => Fate::Playing,
             };
-            (fate, pot.total(), pot.stake * u32::from(me.entries))
+            (fate, pot.total(), pot.stake * u32::from(me.entries), 0)
         } else {
             let done = self.done.get(table)?;
             let (_, entries) = done.players.iter().find(|p| p.0 == id)?;
-            let fate = match &done.to {
-                None => Fate::Refunded,
-                Some(to) if to == id => Fate::Won,
-                Some(_) => Fate::Lost,
+            let won = done.to.iter().find(|(to, _)| to == id);
+            let fate = match won {
+                _ if done.to.is_empty() => Fate::Refunded,
+                Some(_) => Fate::Won,
+                None => Fate::Lost,
             };
-            (fate, done.pot, done.stake * u32::from(*entries))
+            let mine = done.stake * u32::from(*entries);
+            (fate, done.pot, mine, won.map_or(0, |(_, n)| *n))
         };
         Some(Stake {
             table: table.to_string(),
             fate,
             pot,
             mine,
+            won,
         })
     }
 }

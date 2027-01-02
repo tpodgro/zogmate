@@ -354,6 +354,7 @@ function showServerDesk(settings) {
     settings, banner: S.banner ? { image: S.banner.image, link: S.banner.link } : null, roles: S.customRoles, icons: Object.fromEntries(S.roleIcons),
     afk: { minutes: S.afk.minutes || 30, on: S.afk.minutes > 0 && S.channels.has(S.afk.channel), channel: S.channels.has(S.afk.channel) ? S.afk.channel : null },
     kick: { minutes: S.idleKick || 60, on: S.idleKick > 0 }, pokes: S.pokeLimit,
+    alias: S.alias && S.alias.able ? S.alias.name || '' : null,
     entry: S.guards ? Object.fromEntries(S.entryPowers) : null,
     rights: Object.fromEntries(fine() ? roleOrder().map((k) => [k, rightsOf(k)]) : []),
   });
@@ -375,7 +376,7 @@ function showServerDesk(settings) {
     ],
     opened() { if (d.tab === 'staff') send('GetStaff'); if (d.tab === 'bans') send('ListBans'); },
     dirty: () => !same(d.now, d.was),
-    ready: () => (!d.now.settings || !!d.now.settings.name.trim()) && linkOk(d.now.banner),
+    ready: () => (!d.now.settings || !!d.now.settings.name.trim()) && linkOk(d.now.banner) && aliasOk(d.now.alias),
     cancel() { d.now = copyOf(d.was); if (!SERVER_ROLES(d).some((r) => r[0] === d.role)) d.role = 0; },
     save() { saveServer(d); d.was = copyOf(d.now); d.title = d.now.settings.name; toast(tr('Réglages du serveur enregistrés.')); },
     page: (box, tab) => SERVER_PAGES[tab](box, d.now, d),
@@ -390,11 +391,34 @@ function pokeLimits(now) {
   return all;
 }
 const sendPokeLimit = () => { if (S.pokeLimit != null) send({ LimitPokes: S.settings.pokeLimit ?? null }); };
+// --- Alias du serveur (protocole 53) ---
+const aliasOk = (a) => !a || !a.trim() || (/^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$/i.test(a.trim()) && /[a-z]/i.test(a) && !/^localhost$/i.test(a.trim()));
+function aliasHint(typed) {
+  const a = typed.trim().toLowerCase();
+  if (!a) return tr('Un nom court à taper pour entrer, comme « zogma »');
+  if (!aliasOk(a)) return tr('3 à 24 lettres sans accent, chiffres ou tirets');
+  if (!S.alias || a !== S.alias.name) return tr("Il s'ouvre après une semaine en ligne, avec au moins 3 personnes passées");
+  const at = S.alias.standing;
+  if (!at) return tr('Demande en cours…');
+  if (at === 'active') return tr('Il suffit de le taper pour entrer');
+  // 151 heures, comme `HOURS` dans zogmate-proto.
+  if (at.waiting) return at.waiting.hours < 151 ? tr`Réservé. Il s'ouvre après ${151} h en ligne sur une semaine (${at.waiting.hours} h pour l'instant)` : tr("Réservé. Il s'ouvre dès que 3 personnes sont passées dans la semaine");
+  if (at.quiet) return tr`Ton serveur est trop calme : alias suspendu dans ${at.quiet.days} j`;
+  if (at.suspended) return tr`Suspendu, et libéré dans ${at.suspended.days} j. Il revient dès que 3 personnes passent dans la semaine`;
+  if (at === 'taken') return tr('Déjà pris par un autre serveur : choisis-en un autre');
+  if (at === 'too_many') return tr("Trop d'alias demandés depuis ta connexion");
+  return tr("Ce nom n'est pas accepté : choisis-en un autre");
+}
+function aliasChanged() {
+  const hint = $('alias-hint');
+  if (hint && desk && desk.kind === 'server') hint.textContent = aliasHint(desk.now.alias || '');
+}
 const linkOk = (b) => !b || !b.link.trim() || /^https?:\/\/[^\s]+$/.test(b.link.trim());
 const sentBanner = (b) => (b ? { file: b.image.id, link: b.link.trim() } : null);
 function saveServer(d) {
   const { now, was } = d;
   if (!same(now.settings, was.settings)) send({ UpdateSettings: now.settings });
+  if (now.alias !== was.alias) send({ SetAlias: (now.alias || '').trim() || null });
   if (!same(now.banner, was.banner)) send({ SetServerBanner: { banner: sentBanner(now.banner) } });
   if (!same(now.roles, was.roles)) send({ SetCustomRoles: { roles: now.roles } });
   if (!same(now.icons, was.icons)) send({ SetRoleIcons: Object.entries(now.icons).map(([k, i]) => [+k, i]) });
@@ -420,6 +444,12 @@ const SERVER_PAGES = {
     name.maxLength = 48; name.value = s.name; name.setAttribute('aria-label', tr('Nom du serveur'));
     name.oninput = () => { s.name = name.value; deskFoot(); };
     deskRow(g, tr('Nom du serveur'), '', name, { wide: true });
+    if (now.alias != null) {
+      const alias = el('input');
+      alias.maxLength = 24; alias.value = now.alias; alias.placeholder = tr('aucun'); alias.autocapitalize = 'off'; alias.spellcheck = false; alias.setAttribute('aria-label', tr('Alias'));
+      deskRow(g, tr('Alias'), aliasHint(now.alias), alias, { wide: true }).querySelector('.muted').id = 'alias-hint';
+      alias.oninput = () => { now.alias = alias.value; aliasChanged(); deskFoot(); };
+    }
     const face = deskGroup(box, tr('Image du serveur')), line = el('div', 'desk-media'), view = el('span', 'desk-icon'), side = el('div');
     if (s.icon) { const img = el('img'); img.alt = ''; img.src = `${api(`file/${s.icon}`)}?t=${S.token}`; view.append(img); } else view.textContent = initials(s.name);
     const file = el('input'), row = el('div', 'row'); file.type = 'file'; file.accept = 'image/*'; file.hidden = true;
@@ -831,6 +861,7 @@ const PREF_WORDS = Object.fromEntries([
   [tr('Résolution'), 'qualité 720p 1080p 1440p quality'],
   [tr('Images par seconde'), 'fps fluide qualité ips smooth quality'],
   [tr("Étirer l'image"), '4/3 bandes noires stretched black bars'],
+  [tr('Accepter les chuchotements'), 'stream chuchoter whisper partage'],
   [tr('Thème'), 'sombre clair couleurs mode nuit dark light colors'],
   [tr('Masquer la scène du lobby'), 'cacher hide'],
   [tr('Lieu, seulement chez toi'), 'lobby décor scène fond background scenery'],
@@ -1210,7 +1241,7 @@ const PREF_PAGES = {
     line.append(face, el('div', 'strong clip', me.nickname)); g.append(line);
     deskRow(g, tr('Pseudo'), `#${tagOf(me.identity || '')}`, deskButton(tr('Changer…'), 'edit', () => { d.close(); renameDialog(); }));
     const since = sinceOf(me.identity);
-    if (since != null) box.append(el('h3', '', tr('Ancienneté')), seniorityBox(since));
+    if (since != null) box.append(el('h3', '', tr('Badges')), badgesBox(me.identity, since));
     lookPage(box, me.nickname);
     deskText(box, tr('À propos de moi'), '', next.about, 190, 3, '', (v) => { next.about = v; });
     if (S.twitch) {
@@ -1257,6 +1288,7 @@ const PREF_PAGES = {
     deskPick(g, tr('Résolution'), tr('Écran : sa taille réelle, plus nette mais plus lourde'), [[720, '720p'], [1080, '1080p'], [1440, '1440p'], [0, tr('Écran')]], S.settings.shareHeight, set('shareHeight'));
     deskPick(g, tr('Images par seconde'), tr("Plus il y en a, plus c'est fluide et plus il faut de débit"), [[10, '10'], [15, '15'], [30, '30']], S.settings.shareFps, set('shareFps'));
     deskToggle(g, tr("Étirer l'image"), tr("Un jeu en 4/3 remplit l'image, sans bandes noires"), !!S.settings.shareStretched, set('shareStretched'));
+    deskToggle(g, tr('Accepter les chuchotements'), tr('On peut te chuchoter pendant que tu partages ton écran'), takesWhispers(), setShareWhispers);
   },
   look(box) {
     box.append(el('h3', '', tr('Thème')));
@@ -1371,10 +1403,10 @@ const PREF_PAGES = {
     deskToggle(g, tr("Lire à voix haute le message d'un poke"), tr("Quand celui qui te poke l'a demandé"), s.pokeSpeech !== false, (on) => setPref('pokeSpeech', on), { off: !s.pokes });
     const b = deskGroup(box, tr('Personnes bloquées')), all = Object.entries(S.blocked);
     for (const [identity, x] of all) {
-      const what = x.pokes && x.whispers ? tr('Pokes et chuchotements') : x.pokes ? tr('Pokes') : tr('Chuchotements');
-      deskRow(b, x.name, `#${tagOf(identity)} · ${what}`, deskButton(tr('Débloquer'), '', () => { setBlock(identity, x.name, { pokes: false, whispers: false }); drawDesk(true); }));
+      const what = [x.pokes && tr('Pokes'), x.whispers && tr('Chuchotements'), x.tosses && tr('Objets lancés')].filter(Boolean).join(', ');
+      deskRow(b, x.name, `#${tagOf(identity)} · ${what}`, deskButton(tr('Débloquer'), '', () => { setBlock(identity, x.name, { pokes: false, whispers: false, tosses: false }); drawDesk(true); }));
     }
-    if (!all.length) deskNote(b, tr("Personne. Un clic droit sur quelqu'un permet de bloquer ses pokes ou ses chuchotements."));
+    if (!all.length) deskNote(b, tr("Personne. Un clic droit sur quelqu'un permet de bloquer ses pokes, ses chuchotements ou les objets qu'il lance."));
   },
   keys(box) {
     const taken = () => { toast(tr('Cette touche sert déjà à parler : choisis-en une autre.'), { error: true }); drawDesk(true); };

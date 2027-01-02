@@ -206,6 +206,16 @@ impl Refuge {
         self.tell_all();
     }
 
+    /// Le camp qui a gagné, éteints compris, sans ceux qui sont partis.
+    pub fn winners(&self) -> Vec<usize> {
+        let Some(ending) = self.ending else {
+            return vec![];
+        };
+        let won = |f: &Flame| !f.left && f.blower != ending.flames_won();
+        let all = self.flames.iter().enumerate();
+        all.filter(|(_, f)| won(f)).map(|(i, _)| i).collect()
+    }
+
     /// La partie est-elle gagnée ?
     fn check(&mut self) -> bool {
         if self.over() {

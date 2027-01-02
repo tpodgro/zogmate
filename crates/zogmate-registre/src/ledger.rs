@@ -11,8 +11,9 @@
 use crate::cash::{Nets, Tables};
 use crate::creators::{self, Creator, Door, Invited, Origin, Row, Tracked};
 use crate::feedback::{self, Board, Feedbacks, Mine, Sheet as FeedbackSheet};
+use crate::medals::{self, Game, Tally};
 use crate::moves::{self, Move, What};
-use crate::pots::{Pots, Stake};
+use crate::pots::{self, Pots, Stake};
 use crate::rules::{
     self, Catalogue, DAY, First, Item, Prize, Quest, SendLimits, Status, Tier, Topic, Weekly,
 };
@@ -58,6 +59,14 @@ impl Gain {
     }
 }
 
+fn one() -> u8 {
+    1
+}
+
+fn is_one(n: &u8) -> bool {
+    *n == 1
+}
+
 /// Un mouvement du journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -75,6 +84,16 @@ pub(crate) enum Event {
     Bought {
         id: String,
         item: Item,
+        price: u32,
+    },
+    /// Premier port d'objets achetés, puis un achat rendu avec son prix.
+    Worn {
+        id: String,
+        items: Vec<Item>,
+    },
+    Returned {
+        id: String,
+        items: Vec<Item>,
         price: u32,
     },
     Sponsored {
@@ -198,6 +217,9 @@ pub(crate) enum Event {
         id: String,
         table: String,
         amount: u32,
+        /// Places payées à la fin. Absent : une seule. Zéro : voir `pots::EVEN`.
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        places: u8,
     },
     Unstaked {
         id: String,
@@ -214,6 +236,11 @@ pub(crate) enum Event {
         table: String,
         to: String,
         amount: u32,
+    },
+    /// Le pot partagé entre les premiers.
+    PotShared {
+        table: String,
+        to: Vec<(String, u32)>,
     },
     /// Chacun retrouve sa mise.
     PotRefunded {
@@ -252,6 +279,9 @@ pub(crate) enum Event {
         topic: Topic,
         text: String,
         version: String,
+        /// Le pseudo de son auteur ce jour-là.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
         /// Une capture est jointe, dans un fichier à part (voir `picture_path`).
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         picture: bool,
@@ -269,6 +299,16 @@ pub(crate) enum Event {
         season: u32,
         weekly: Option<Weekly>,
         stars: u32,
+    },
+    /// Partie gagnée, et badges choisis pour la carte (voir `medals`).
+    Won {
+        id: String,
+        game: Game,
+        table: String,
+    },
+    Shown {
+        id: String,
+        badges: Vec<u8>,
     },
     /// Récompense d'un palier de la saison : un objet, ou des Sparks.
     Rewarded {
@@ -289,6 +329,8 @@ impl Event {
             Event::Opened { id, .. }
             | Event::Earned { id, .. }
             | Event::Bought { id, .. }
+            | Event::Worn { id, .. }
+            | Event::Returned { id, .. }
             | Event::Sponsored { id, .. }
             | Event::Together { id }
             | Event::Invited { id, .. }
@@ -306,6 +348,8 @@ impl Event {
             | Event::FeedbackSent { id, .. }
             | Event::FeedbackJudged { id, .. }
             | Event::Starred { id, .. }
+            | Event::Won { id, .. }
+            | Event::Shown { id, .. }
             | Event::Rewarded { id, .. } => [id, ""],
             Event::CreatorMade { by, .. } => [by, ""],
             Event::CodeMade { .. }
@@ -319,6 +363,7 @@ impl Event {
             | Event::Admitted { .. }
             | Event::Conceded { .. }
             | Event::PotPaid { .. }
+            | Event::PotShared { .. }
             | Event::PotRefunded { .. }
             | Event::Restaked { .. }
             | Event::Caved { .. }
@@ -386,9 +431,19 @@ impl Event {
                 })
             }
             // Le pot des autres joueurs garde le même montant.
-            Event::Staked { id, table, amount } if id == gone => {
+            Event::Staked {
+                id,
+                table,
+                amount,
+                places,
+            } if id == gone => {
                 let id = String::new();
-                Some(Event::Staked { id, table, amount })
+                Some(Event::Staked {
+                    id,
+                    table,
+                    amount,
+                    places,
+                })
             }
             Event::Unstaked { id, table } if id == gone => {
                 let id = String::new();
@@ -420,6 +475,12 @@ impl Event {
                 let to = String::new();
                 Some(Event::PotPaid { table, to, amount })
             }
+            Event::PotShared { table, mut to } => {
+                for (id, _) in to.iter_mut().filter(|(id, _)| id == gone) {
+                    id.clear();
+                }
+                Some(Event::PotShared { table, to })
+            }
             // Son numéro reste pris : il ne désignera jamais un autre feedback.
             Event::FeedbackSent { id, n, topic, .. } if id == gone => Some(Event::FeedbackSent {
                 id: String::new(),
@@ -427,11 +488,14 @@ impl Event {
                 topic,
                 text: String::new(),
                 version: String::new(),
+                name: String::new(),
                 picture: false,
             }),
             Event::Opened { ref id, .. }
             | Event::Earned { ref id, .. }
             | Event::Bought { ref id, .. }
+            | Event::Worn { ref id, .. }
+            | Event::Returned { ref id, .. }
             | Event::Sponsored { ref id, .. }
             | Event::Together { ref id }
             | Event::Adjusted { ref id, .. }
@@ -444,6 +508,8 @@ impl Event {
             | Event::Conceded { ref id, .. }
             | Event::FeedbackJudged { ref id, .. }
             | Event::Starred { ref id, .. }
+            | Event::Won { ref id, .. }
+            | Event::Shown { ref id, .. }
             | Event::Rewarded { ref id, .. }
             | Event::TierCleared { ref id } => (id != gone).then_some(self),
             Event::CodeUsed { .. }
@@ -545,6 +611,49 @@ struct Account {
     /// Derniers mouvements du solde, dans le même ordre.
     moves: Vec<Move>,
     pass: Pass,
+    /// Ce que comptent les badges, et ceux que j'ai choisi de montrer.
+    tally: Tally,
+    shown: Vec<u8>,
+    /// Achats récents, du plus ancien au plus récent, et combien j'en ai rendu dans
+    /// le dernier mois où je l'ai fait.
+    purchases: Vec<Purchase>,
+    returned: (u64, u32),
+}
+
+/// Un achat qui peut encore se rendre : un objet, ou ceux d'un pack.
+#[derive(Debug)]
+struct Purchase {
+    /// Ligne du journal : les objets d'un pack s'y trouvent ensemble.
+    line: u64,
+    at: u64,
+    /// Chaque objet, et ce qu'il a coûté.
+    items: Vec<(Item, u32)>,
+    worn: bool,
+}
+
+impl Purchase {
+    fn has(&self, item: Item) -> bool {
+        self.items.iter().any(|(i, _)| *i == item)
+    }
+
+    /// Jusqu'à quand il se rend (secondes Unix).
+    fn until(&self) -> u64 {
+        self.at
+            + if self.worn {
+                rules::RETURN_WORN
+            } else {
+                rules::RETURN_DELAY
+            }
+    }
+
+    fn view(&self) -> Returnable {
+        Returnable {
+            items: self.items.iter().map(|(i, _)| *i).collect(),
+            price: self.items.iter().map(|(_, p)| p).sum(),
+            worn: self.worn,
+            until: self.until(),
+        }
+    }
 }
 
 /// Ce que je peux perdre au jeu en un jour. Baisser cette limite vaut tout de
@@ -850,6 +959,10 @@ pub enum Refusal {
     WishesFull,
     /// La vitrine a changé : cet objet coûte plus que le prix affiché.
     PriceChanged,
+    /// Cet achat n'existe pas, ou ne se rend plus.
+    NotReturnable,
+    /// Assez d'achats rendus ce mois-ci.
+    ReturnedEnough,
     /// Assez de feedbacks pour aujourd'hui.
     FeedbackEnough,
     /// Le disque a refusé l'écriture : rien n'a été compté.
@@ -896,6 +1009,26 @@ pub struct Sending {
     /// Ce registre sait aussi offrir un objet.
     #[serde(default)]
     pub gifts: bool,
+}
+
+/// Un achat que je peux rendre.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Returnable {
+    pub items: Vec<Item>,
+    /// Ce qu'il a coûté, et que je retrouve.
+    pub price: u32,
+    pub worn: bool,
+    /// Jusqu'à quand (secondes Unix), si rien ne change.
+    pub until: u64,
+}
+
+/// Mes achats à rendre.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Returns {
+    /// Encore ce mois-ci.
+    pub left: u32,
+    /// Du plus ancien au plus récent.
+    pub purchases: Vec<Returnable>,
 }
 
 /// Ma limite de jeu.
@@ -1028,12 +1161,18 @@ pub struct State {
     /// Ce registre accepte une capture avec un feedback.
     #[serde(default)]
     pub pictures: bool,
+    /// Ce registre compte mes victoires et retient les badges que je montre.
+    #[serde(default)]
+    pub badges: bool,
     /// Rien avant la première saison, ou si ce registre ne les connaît pas.
     #[serde(default)]
     pub season: Option<Season>,
     /// Rien : ce registre ne connaît ni la vitrine, ni les envies.
     #[serde(default)]
     pub shop: Option<Shop>,
+    /// Rien : ce registre ne reprend pas les achats.
+    #[serde(default)]
+    pub returns: Option<Returns>,
     /// Ce registre sait rendre l'historique.
     #[serde(default)]
     pub history: bool,
@@ -1051,8 +1190,9 @@ impl State {
 pub struct Ledger {
     path: PathBuf,
     journal: File,
-    /// Fin de la dernière ligne complète.
+    /// Fin de la dernière ligne complète, et combien de lignes sont comptées.
     end: u64,
+    lines: u64,
     catalogue: Catalogue,
     accounts: HashMap<String, Account>,
     by_code: HashMap<String, String>,
@@ -1107,6 +1247,7 @@ impl Ledger {
             path: path.to_path_buf(),
             journal,
             end: end as u64,
+            lines: 0,
             catalogue,
             accounts: HashMap::new(),
             by_code: HashMap::new(),
@@ -1127,6 +1268,7 @@ impl Ledger {
             }
             let entry: Entry = serde_json::from_slice(line)
                 .with_context(|| format!("journal illisible, ligne {}", n + 1))?;
+            ledger.lines += 1;
             for event in &entry.events {
                 ledger.apply(entry.at, event);
             }
@@ -1192,6 +1334,7 @@ impl Ledger {
             return Err(Refusal::Unavailable);
         }
         self.end += line.len() as u64;
+        self.lines += 1;
         for event in &entry.events {
             self.apply(at, event);
         }
@@ -1223,6 +1366,14 @@ impl Ledger {
                     | Gain::Quest(_) => {
                         if *gain == Gain::Voice {
                             account.voice_total = account.voice_total.saturating_add(1);
+                        }
+                        let tally = &mut account.tally;
+                        match gain {
+                            Gain::Share => tally.shares += 1,
+                            Gain::Game => tally.games += 1,
+                            Gain::Crowd => tally.crowd = true,
+                            Gain::Quest(_) => tally.quests += 1,
+                            _ => {}
                         }
                         account.days.retain(|d, _| d + 7 > day);
                         let today = account.days.entry(day).or_default();
@@ -1258,7 +1409,39 @@ impl Ledger {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.shift(at, -i64::from(*price), What::Bought(*item));
                 account.items.insert(*item);
+                let purchases = &mut account.purchases;
+                purchases.retain(|p| at < p.at + rules::RETURN_DELAY);
+                match purchases.last_mut().filter(|p| p.line == self.lines) {
+                    Some(pack) => pack.items.push((*item, *price)),
+                    None => purchases.push(Purchase {
+                        line: self.lines,
+                        at,
+                        items: vec![(*item, *price)],
+                        worn: false,
+                    }),
+                }
                 self.totals.entry(day).or_default().spent += u64::from(*price);
+            }
+            Event::Worn { id, items } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                for purchase in &mut account.purchases {
+                    purchase.worn |= items.iter().any(|i| purchase.has(*i));
+                }
+            }
+            Event::Returned { id, items, price } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                account.shift(at, i64::from(*price), What::Returned(items.clone()));
+                account.items.retain(|i| !items.contains(i));
+                // Rendu, il ne me fait plus envie.
+                account.wishes.retain(|i| !items.contains(i));
+                count(&mut account.returned, rules::month_of(day), 1);
+                let of = |p: &Purchase| items.iter().any(|i| p.has(*i));
+                if let Some(n) = account.purchases.iter().position(of) {
+                    // Ces Sparks n'ont finalement pas été dépensés ce jour-là.
+                    let bought = account.purchases.remove(n).at / DAY;
+                    let spent = &mut self.totals.entry(bought).or_default().spent;
+                    *spent = spent.saturating_sub(u64::from(*price));
+                }
             }
             Event::Sponsored { id, by } => {
                 self.accounts.entry(id.clone()).or_default().sponsor = Some(by.clone());
@@ -1368,6 +1551,7 @@ impl Ledger {
                         items: items.clone(),
                     };
                     account.shift(at, -i64::from(*price), what);
+                    account.tally.given += items.len() as u32;
                 }
                 if let Some(account) = self.accounts.get_mut(to) {
                     for item in items {
@@ -1386,6 +1570,11 @@ impl Ledger {
             Event::Taken { id, item } => {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.items.remove(item);
+                // Ce que l'administrateur a repris ne se rend plus.
+                for purchase in &mut account.purchases {
+                    purchase.items.retain(|(i, _)| i != item);
+                }
+                account.purchases.retain(|p| !p.items.is_empty());
             }
             Event::TierCleared { id } => {
                 self.accounts.entry(id.clone()).or_default().tier = None;
@@ -1447,6 +1636,7 @@ impl Ledger {
             | Event::Admitted { .. }
             | Event::Conceded { .. }
             | Event::PotPaid { .. }
+            | Event::PotShared { .. }
             | Event::PotRefunded { .. }
             | Event::Restaked { .. }
             | Event::Caved { .. }
@@ -1455,7 +1645,7 @@ impl Ledger {
                 let mut changes = self.pots.apply(at, event);
                 changes.extend(self.tables.apply(at, event));
                 let what = match event {
-                    Event::PotPaid { .. } => What::Won,
+                    Event::PotPaid { .. } | Event::PotShared { .. } => What::Won,
                     Event::Unstaked { .. } | Event::PotRefunded { .. } => What::Refunded,
                     Event::Cashed { .. } => What::CashedOut,
                     _ => What::Bet,
@@ -1481,9 +1671,10 @@ impl Ledger {
                 topic,
                 text,
                 version,
+                name,
                 picture,
             } => {
-                self.board.add(at, id, *n, *topic, text, version);
+                self.board.add(at, id, *n, *topic, text, version, name);
                 if *picture {
                     self.board.illustrate(*n);
                 }
@@ -1505,10 +1696,14 @@ impl Ledger {
                 weekly,
                 stars,
             } => {
-                let pass = self.accounts.entry(id.clone()).or_default().pass(*season);
+                let account = self.accounts.entry(id.clone()).or_default();
+                let pass = account.pass(*season);
                 pass.stars += stars;
                 if let Some(quest) = weekly {
-                    pass.weekly.insert((rules::week_of(day), *quest));
+                    let week = rules::week_of(day);
+                    pass.weekly.insert((week, *quest));
+                    let done = pass.weekly.iter().filter(|(w, _)| *w == week).count();
+                    account.tally.week |= done >= rules::WEEKLIES;
                 }
             }
             Event::Rewarded {
@@ -1520,9 +1715,18 @@ impl Ledger {
             } => {
                 let account = self.accounts.entry(id.clone()).or_default();
                 account.pass(*season).tiers.insert(*tier, (*item, *amount));
+                account.tally.season |= usize::from(*tier) == rules::TIERS;
                 account.items.extend(item);
                 account.shift(at, i64::from(*amount), What::Season);
                 self.totals.entry(day).or_default().earned += u64::from(*amount);
+            }
+            Event::Won { id, game, table } => {
+                let account = self.accounts.entry(id.clone()).or_default();
+                let wins = account.tally.wins.entry(*game).or_default();
+                wins.insert(table.clone());
+            }
+            Event::Shown { id, badges } => {
+                self.accounts.entry(id.clone()).or_default().shown = badges.clone();
             }
         }
     }
@@ -1556,8 +1760,31 @@ impl Ledger {
             all: account.is_some_and(|a| a.tier == Some(Tier::Admin)),
             items: account.map_or(vec![], |a| a.items.iter().copied().collect()),
             since: account.map(|a| a.opened / DAY),
+            alpha: account.is_some_and(|a| a.opened <= rules::ALPHA_UNTIL),
+            badges: account.map_or(vec![], |a| self.badges(id, a)),
+            shown: account.map_or(vec![], |a| a.shown.clone()),
             wishes: account.map_or(vec![], Account::wishes),
         }
+    }
+
+    /// Les badges gagnés, sans ceux que l'ancienneté donne.
+    fn badges(&self, id: &str, account: &Account) -> Vec<u8> {
+        let all = account.tier == Some(Tier::Admin);
+        let kept = || self.board.kept(id);
+        let about = |topic| kept().filter(|s| s.topic == topic).count();
+        medals::earned(&medals::Facts {
+            tally: &account.tally,
+            firsts: &account.firsts,
+            voice_days: account.voice_total,
+            sponsored: account.sponsored.values().sum(),
+            ideas: about(Topic::Idea),
+            bugs: about(Topic::Bug),
+            kept: kept().count(),
+            done: kept().filter(|s| s.status == Status::Done).count(),
+            // Tout est débloqué : tout est à lui.
+            items: if all { usize::MAX } else { account.items.len() },
+            mythic: all || account.items.iter().any(|i| self.catalogue.mythic(*i)),
+        })
     }
 
     /// Exécute une demande déjà vérifiée. `now` est l'heure du registre.
@@ -1575,6 +1802,9 @@ impl Ledger {
         self.settle_pots(now);
         let table = match &action {
             Action::Stake { table, .. }
+            | Action::StakeShared { table, .. }
+            | Action::Wager { table, .. }
+            | Action::Ranking { table, .. }
             | Action::Unstake { table }
             | Action::Playing { table, .. }
             | Action::Concede { table }
@@ -1608,6 +1838,8 @@ impl Ledger {
             }
             Action::First(first) => self.first(id, first),
             Action::Quest(quest) => self.quest(id, quest, now),
+            Action::Won { game, table } => self.won(id, game, table)?,
+            Action::Show(badges) => self.show(id, badges)?,
             Action::Sponsor(code) => self.sponsor(id, &code, now)?,
             Action::Invite { code, from } => self.invite(id, &code, from, now)?,
             Action::Buy(item) => self.buy(id, item, now)?,
@@ -1622,18 +1854,35 @@ impl Ledger {
             }
             Action::Wish { item, on } => self.wish(id, item, on)?,
             Action::Pack(n) => self.buy_pack(id, n)?,
+            Action::Worn(items) => self.wear(id, items, now),
+            Action::Return(item) => self.give_back(id, item, now)?,
             Action::Redeem(code) => self.redeem(id, &code, now)?,
             Action::Send { to, amount } => self.send(id, to, amount, now)?,
             Action::Gift { to, item } => self.gift(id, to, item, now)?,
             Action::GiftPack { to, pack } => self.gift_pack(id, to, pack, now)?,
             Action::SendLimit(limit) => self.choose_limit(id, limit)?,
             Action::PlayLimit(limit) => self.choose_play_limit(id, limit)?,
-            Action::Stake { table, amount } => self.stake(id, &table, amount, now)?,
+            Action::Stake { table, amount } => self.stake(id, &table, amount, 1, now)?,
+            Action::StakeShared {
+                table,
+                amount,
+                places,
+            } => {
+                if places == pots::EVEN {
+                    return Err(Refusal::BadRequest);
+                }
+                self.stake(id, &table, amount, places, now)?
+            }
+            Action::Wager { table, amount } => self.stake(id, &table, amount, pots::EVEN, now)?,
             Action::Unstake { table } => self.pots.unstake(id, &table),
             Action::Playing { table, players } => self.pots.playing(id, &table, players, now),
             Action::Concede { table } => self.pots.concede(id, &table),
             Action::Claim { table } => {
                 self.pots.claim(id, &table, now);
+                vec![]
+            }
+            Action::Ranking { table, order } => {
+                self.pots.rank(id, &table, order, now);
                 vec![]
             }
             Action::Rebuy { table, entry } => self.rebuy(id, &table, entry, now)?,
@@ -1654,8 +1903,13 @@ impl Ledger {
                 topic,
                 text,
                 version,
+                name,
                 picture,
-            } => self.feedback(id, topic, &text, version, picture.as_deref(), now)?,
+            } => self.feedback(id, topic, &text, version, &name, picture.as_deref(), now)?,
+            // Traitées avant, sans compte.
+            Action::Offer | Action::AskServer(_) | Action::CancelServer | Action::TookServer => {
+                return Err(Refusal::BadRequest);
+            }
             Action::Erase => vec![],
         };
         let gains = events
@@ -1721,8 +1975,16 @@ impl Ledger {
             stake: table.and_then(|t| self.pots.view(id, &t).or_else(|| self.tables.view(id, &t))),
             feedbacks: Some(self.board.mine(id)),
             pictures: true,
+            badges: true,
             season: self.season(id, now),
             shop: Some(self.shop(now)),
+            returns: Some(Returns {
+                left: self.returns_left(account, now),
+                purchases: (account.purchases.iter())
+                    .filter(|p| now < p.until())
+                    .map(Purchase::view)
+                    .collect(),
+            }),
             history: true,
             moves: if history {
                 account.moves.clone()
@@ -1799,8 +2061,15 @@ impl Ledger {
         Ok(vec![event])
     }
 
-    fn stake(&self, id: &str, table: &str, amount: u32, now: u64) -> Result<Vec<Event>, Refusal> {
-        let Some(event) = self.pots.stake(id, table, amount)? else {
+    fn stake(
+        &self,
+        id: &str,
+        table: &str,
+        amount: u32,
+        places: u8,
+        now: u64,
+    ) -> Result<Vec<Event>, Refusal> {
+        let Some(event) = self.pots.stake(id, table, amount, places)? else {
             return Ok(vec![]);
         };
         self.can_play(id, amount, now)?;
@@ -1953,6 +2222,29 @@ impl Ledger {
             gain: Gain::First(first),
             amount: first.amount(),
         }]
+    }
+
+    /// Une victoire de plus, tant qu'un badge en a besoin.
+    fn won(&self, id: &str, game: Game, table: String) -> Result<Vec<Event>, Refusal> {
+        if !pots::named(&table) {
+            return Err(Refusal::BadRequest);
+        }
+        if !self.accounts[id].tally.counts(game, &table) {
+            return Ok(vec![]);
+        }
+        let id = id.to_string();
+        Ok(vec![Event::Won { id, game, table }])
+    }
+
+    fn show(&self, id: &str, badges: Vec<u8>) -> Result<Vec<Event>, Refusal> {
+        if !medals::choosable(&badges) {
+            return Err(Refusal::BadRequest);
+        }
+        if self.accounts[id].shown == badges {
+            return Ok(vec![]);
+        }
+        let id = id.to_string();
+        Ok(vec![Event::Shown { id, badges }])
     }
 
     /// Un défi d'un autre jour ne rapporte rien : l'application n'a pas encore vu
@@ -2346,6 +2638,41 @@ impl Ledger {
         Ok(missing.into_iter().map(share).collect())
     }
 
+    /// Ce que je porte pour la première fois, parmi mes achats encore à rendre.
+    fn wear(&self, id: &str, mut items: Vec<Item>, now: u64) -> Vec<Event> {
+        let purchases = &self.accounts[id].purchases;
+        let fresh = |i: &Item| {
+            let mut unworn = purchases.iter().filter(|p| !p.worn && now < p.until());
+            unworn.any(|p| p.has(*i))
+        };
+        items.retain(fresh);
+        items.sort_unstable();
+        items.dedup();
+        if items.is_empty() {
+            return vec![];
+        }
+        let id = id.to_string();
+        vec![Event::Worn { id, items }]
+    }
+
+    fn returns_left(&self, account: &Account, now: u64) -> u32 {
+        let month = rules::month_of(now / DAY);
+        left(rules::RETURNS_MONTHLY, account.returned, month)
+    }
+
+    /// Rend un achat au prix payé. Un cadeau n'en est pas un : il est chez l'autre.
+    fn give_back(&self, id: &str, item: Item, now: u64) -> Result<Vec<Event>, Refusal> {
+        let account = &self.accounts[id];
+        let found = account.purchases.iter().find(|p| p.has(item));
+        let found = found.filter(|p| now < p.until());
+        let Returnable { items, price, .. } = found.ok_or(Refusal::NotReturnable)?.view();
+        if self.returns_left(account, now) == 0 {
+            return Err(Refusal::ReturnedEnough);
+        }
+        let id = id.to_string();
+        Ok(vec![Event::Returned { id, items, price }])
+    }
+
     /// À qui j'offre un objet. Offrir attend comme un don, contre les comptes
     /// ouverts à la chaîne. La limite d'envoi par jour ne compte pas : un objet ne
     /// redevient pas des Sparks. Seul un envoi coupé depuis le panneau l'arrête.
@@ -2497,12 +2824,14 @@ impl Ledger {
         Ok(vec![Event::PlayLimitChosen { id, limit }])
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn feedback(
         &self,
         id: &str,
         topic: Topic,
         text: &str,
         version: String,
+        name: &str,
         picture: Option<&str>,
         now: u64,
     ) -> Result<Vec<Event>, Refusal> {
@@ -2539,6 +2868,7 @@ impl Ledger {
             topic,
             text: text.to_string(),
             version,
+            name: feedback::signature(name),
             picture: picture.is_some(),
         }])
     }

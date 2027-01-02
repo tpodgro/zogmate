@@ -41,6 +41,7 @@ fn site(registre_key: &str) -> Site {
         topic: Topic::Idea,
         text: "Un thème violet".into(),
         version: "0.30.0".into(),
+        name: "Zoé".into(),
         picture: Some(zogmate_registre::feedback::pack(b"\xFF\xD8\xFFcapture")),
     };
     ledger
@@ -63,6 +64,7 @@ fn site(registre_key: &str) -> Site {
         registre,
         registre_key: registre_key.into(),
         services: vec![("Registre".into(), registre.port())],
+        offers: dir.join("offrir.sock"),
     });
     let panel = Arc::new(panel.unwrap());
     let (at, listener) = listen();
@@ -132,7 +134,14 @@ fn nothing_works_from_outside() {
         "securite",
         "historique",
         "services",
+        "offerts",
+        "offerts/accepter",
         "confirmer",
+        "courrier",
+        "courrier/lire",
+        "courrier/piece",
+        "courrier/ranger",
+        "courrier/repondre",
         "sortir",
     ] {
         let path = format!("POST /api/{path}");
@@ -226,6 +235,7 @@ fn feedbacks_are_read_and_judged() {
     let signed = s.enter();
     let (_, new) = s.order(&signed, r#"{"feedbacks":"new"}"#);
     assert!(new.contains("Un thème violet") && new.contains(r#""counts":{"new":1}"#));
+    assert!(new.contains(r#""top":[{"#) && new.contains(r#""sent":1"#));
     // La capture ne voyage que si on la demande.
     assert!(new.contains(r#""picture":true"#) && !new.contains("/9j/"));
     assert_eq!(s.order(SAME, r#"{"picture":1}"#).0, 401);
@@ -243,6 +253,159 @@ fn feedbacks_are_read_and_judged() {
     assert!(account.contains(r#""balance":50"#), "{account}");
     let (_, seen) = s.send("POST /api/historique", &signed, "");
     assert!(seen.contains("Feedback n° 1 accepté") && !seen.contains("violet"));
+}
+
+#[test]
+fn a_panel_without_a_mailbox_says_so() {
+    let s = site("bonne");
+    let signed = s.enter();
+    let (status, answer) = s.send("POST /api/courrier", &signed, r#"{"folder":"inbox"}"#);
+    assert_eq!(status, 502);
+    assert!(answer.contains("no_mail"), "{answer}");
+    let empty = r#"{"folder":"inbox","uid":1,"text":" "}"#;
+    let (status, answer) = s.send("POST /api/courrier/repondre", &signed, empty);
+    assert!(status == 400 && answer.contains("bad_reply"), "{answer}");
+}
+
+/// Un faux `zogmate-offrir` : il note ce qu'il reçoit et refuse « pris ».
+#[cfg(unix)]
+#[test]
+fn offered_servers_go_through_their_tool() {
+    use std::io::BufRead;
+    let s = site("bonne");
+    let signed = s.enter();
+    let ask = |headers: &str, body: &str| s.send("POST /api/offerts", headers, body);
+    let (status, answer) = ask(&signed, r#""list""#);
+    assert!(status == 502 && answer.contains("no_offers"), "{answer}");
+
+    let socket = std::os::unix::net::UnixListener::bind(s.dir.join("offrir.sock")).unwrap();
+    let tool = std::thread::spawn(move || {
+        let mut got = vec![];
+        for _ in 0..4 {
+            let (mut stream, _) = socket.accept().unwrap();
+            let lines = std::io::BufReader::new(&stream).lines();
+            let lines: Vec<String> = lines
+                .map(Result::unwrap)
+                .take_while(|l| !l.is_empty())
+                .collect();
+            let answer = match lines[0].as_str() {
+                "etat" => "potes\tLes potes\t10110\tactive\t8\t12\t1024\t40\nFIN 0\n",
+                _ if lines[1] == "pris" => "« pris » existe déjà.\nFIN 1\n",
+                _ => "    Clé administrateur : abcdef\nFIN 0\n",
+            };
+            stream.write_all(answer.as_bytes()).unwrap();
+            got.push(lines);
+        }
+        got
+    });
+    let (_, list) = ask(&signed, r#""list""#);
+    assert!(list.contains(r#""name":"Les potes""#), "{list}");
+    let create = |id: &str| {
+        format!(
+            r#"{{"create":{{"id":"{id}","name":"Les potes","places":8,"file_mb":25,"disk_mb":1024,"rate_mbps":50}}}}"#
+        )
+    };
+    let (_, made) = ask(&signed, &create("potes"));
+    assert!(made.contains("abcdef"), "{made}");
+    let (status, taken) = ask(&signed, &create("pris"));
+    assert!(status == 422 && taken.contains("existe déjà"), "{taken}");
+    let more = r#"{"places":{"id":"potes","places":40}}"#;
+    assert_eq!(ask(&signed, more).0, 200);
+    let got = tool.join().unwrap();
+    assert_eq!(got[3], ["places", "potes", "40"]);
+    assert_eq!(got[1][..3], ["creer", "potes", "Les potes"]);
+    // Un nom sur deux lignes ne part même pas vers l'outil.
+    assert_eq!(ask(&signed, r#"{"stop":"potes\nautre"}"#).0, 422);
+    assert_eq!(ask(&signed, r#"{"export":"potes"}"#).0, 400);
+
+    let (_, seen) = s.send("POST /api/historique", &signed, "");
+    assert!(seen.contains("Serveur offert potes créé") && seen.contains(r#""kind":"servers""#));
+    assert!(!seen.contains("abcdef") && !seen.contains("pris"), "{seen}");
+}
+
+/// D'une demande dans l'application au serveur donné, puis à la place rendue.
+#[cfg(unix)]
+#[test]
+fn a_wish_gets_its_server() {
+    use std::io::BufRead;
+    use zogmate_registre::offers::Wish;
+    use zogmate_registre::signed::Request;
+    let s = site("bonne");
+    let signed = s.enter();
+    let identity = rcgen::generate_simple_self_signed(vec!["zogmate".into()]).unwrap();
+    let app = |action: Action| {
+        let (cert, key) = (identity.cert.der(), identity.signing_key.serialize_der());
+        let request = Request::sign(cert, &key, zogmate_registre::now(), action).unwrap();
+        let body = serde_json::to_string(&request).unwrap();
+        let mut stream = std::net::TcpStream::connect(s.registre).unwrap();
+        let len = body.len();
+        write!(
+            stream,
+            "POST /sparks/v1 HTTP/1.1\r\nContent-Length: {len}\r\n\r\n{body}"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        answer
+    };
+    let wish = || {
+        Action::AskServer(Wish {
+            name: "Les potes".into(),
+            people: 8,
+            about: "On joue ensemble le soir.".into(),
+            nickname: "Zoé".into(),
+        })
+    };
+    assert!(app(Action::Offer).contains(r#""open":false"#));
+    assert!(app(wish()).contains("offer_full"));
+    assert_eq!(s.order(&signed, r#"{"set_places":1}"#).0, 200);
+    assert!(app(wish()).contains("waiting"));
+    let (_, desk) = s.order(&signed, r#""offers""#);
+    assert!(desk.contains("On joue ensemble le soir."), "{desk}");
+
+    let socket = std::os::unix::net::UnixListener::bind(s.dir.join("offrir.sock")).unwrap();
+    let tool = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = socket.accept().unwrap();
+            let lines = std::io::BufReader::new(&stream).lines();
+            let count = lines
+                .take_while(|l| !l.as_ref().unwrap().is_empty())
+                .count();
+            assert!(count > 1);
+            let answer = "    Serveur            : Les-potes#K7QF2M9XTB\n    Clé administrateur : abcdef\nFIN 0\n";
+            stream.write_all(answer.as_bytes()).unwrap();
+        }
+    });
+    let accept = |n: u32| {
+        let body = format!(
+            r#"{{"n":{n},"create":{{"create":{{"id":"potes","name":"Les potes","places":8,"file_mb":25,"disk_mb":1024,"rate_mbps":50}}}}}}"#
+        );
+        s.send("POST /api/offerts/accepter", &signed, &body)
+    };
+    // Une demande inconnue ne crée aucun serveur.
+    assert!(accept(9).1.contains("unknown_offer"));
+    let (_, done) = accept(1);
+    assert!(done.contains(r#""told":true"#), "{done}");
+    assert!(accept(1).1.contains("unknown_offer"));
+    let mine = app(Action::Offer);
+    assert!(
+        mine.contains("Les-potes#K7QF2M9XTB") && mine.contains("abcdef"),
+        "{mine}"
+    );
+    assert!(!app(Action::TookServer).contains("abcdef"));
+    let (_, seen) = s.send("POST /api/historique", &signed, "");
+    assert!(
+        seen.contains("donné à la demande n° 1") && !seen.contains("abcdef"),
+        "{seen}"
+    );
+
+    assert_eq!(
+        s.send("POST /api/offerts", &signed, r#"{"delete":"potes"}"#)
+            .0,
+        200
+    );
+    tool.join().unwrap();
+    assert!(app(Action::Offer).contains(r#""left":1,"mine":null"#));
 }
 
 #[test]

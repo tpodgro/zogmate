@@ -103,17 +103,17 @@ const S = {
   profiles: new Map(), presence: new Map(), abouts: new Map(), rules: '', social: false,
   // Qui regarde chaque partage d'écran.
   viewers: new Map(),
-  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null, pokeLimit: null, asleep: new Set(),
+  customRoles: [], roleKeys: new Map(), channelRules: new Map(), afk: { minutes: 0, channel: null }, idleKick: null, pokeLimit: null, alias: null, openAlias: null, asleep: new Set(),
   profile: Object.assign({ set: false, about: '' }, store.get('profile', {})),
   // Droits par rôle, accès de chaque canal, personnes rendues muettes, équipe.
   guards: null, entryPowers: new Map(), rights: new Map(), access: new Map(), muzzled: new Set(), botIds: new Set(), staff: null,
   friendRequests: [], sentRequests: new Set(), talking: new Set(),
-  silences: new Map(), wall: [], watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, bans: null, channelBans: new Map(),
+  silences: new Map(), wall: [], watching: 0, pingAt: 0, dragUser: 0, dragChannel: 0, picked: new Set(), bans: null, channelBans: new Map(),
   reactions: new Map(),
   // Écoute ouverte : canaux ouverts, et qui écoute quoi. Chuchotement : à qui.
   openChannels: new Set(), listening: new Map(), whispersIn: new Map(), lastWhisper: 0, aside: new Set(), keys: new Map(),
   // Apparence de chacun (`null` : serveur d'avant la 0.19), icônes des rôles,
-  // et ce que je bloque : identité -> { name, pokes, whispers }.
+  // et ce que je bloque : identité -> { name, pokes, whispers, tosses }.
   looks: null, roleIcons: new Map(), look: Object.assign({ set: false, name: null, badge: null, mark: '' }, store.get('look', {})), blocked: store.get('blocked', {}),
 };
 if (S.settings.micMethod !== 3) S.settings.micChecked = false; // le réglage en direct est proposé à tous, une fois
@@ -264,6 +264,7 @@ const ICONS = {
   undo: 'M289-200q-13 0-21.5-8.5T259-230q0-13 8.5-21.5T289-260h280q70 0 120.5-46.5T740-422q0-69-50.5-115.5T569-584H274l93 93q9 9 9 21t-9 21q-9 9-21 9t-21-9L181-593q-5-5-7-10t-2-11q0-6 2-11t7-10l144-144q9-9 21-9t21 9q9 9 9 21t-9 21l-93 93h294q95 0 163.5 64T800-422q0 94-68.5 158T568-200H289Z',
   cards: 'm610-409 29-105q2-9-1-18t-11-14l-90-62q-6-5-13.5-2t-9.5 11l-29 105q-2 9 1 18t11 14l90 62q6 5 13.5 2t9.5-11ZM195-160l-66-27q-32-14-43.5-48t6.5-67l103-245v387Zm142 58q-34 0-58-24t-24-58v-313l137 368q3 8 6.5 14t9.5 13h-71Zm183-25q-23 8-46-2t-31-33L251-684q-8-23 2.5-46t33.5-31l319-115q23-8 46.5 2t31.5 33l193 521q8 23-2 46t-33 31L520-127Z',
   bell: 'M190-200q-13 0-21.5-8.5T160-230q0-13 8.5-21.5T190-260h50v-304q0-84 49.5-150.5T420-798v-22q0-25 17.5-42.5T480-880q25 0 42.5 17.5T540-820v22q81 17 130.5 83.5T720-564v304h50q13 0 21.5 8.5T800-230q0 13-8.5 21.5T770-200H190ZM480-80q-33 0-56.5-23.5T400-160h160q0 33-23.5 56.5T480-80Z',
+  eyeOff: 'M794-86 648-229q-41 15-83 22t-85 7q-136 0-247-75.5T56-471q-4-7-5.5-14T49-500q0-8 1.5-15t5.5-14q26-46 56-89t70-78L77-801q-9-9-9-21t9-21q9-9 21.5-9t21.5 9l716 716q8 8 8 19.5T836-87q-8 10-20.5 10T794-86ZM480-330q14 0 28.5-2t28.5-8L320-557q-5 14-7.5 28.5T310-500q0 71 49.5 120.5T480-330Zm5-470q135 0 245.5 76T905-528q4 7 5.5 13.5T912-500q0 8-1.5 14.5T905-472q-24 45-53.5 86.5T784-311q-11 10-25 9t-25-12l-93-93q-5-5-6-12.5t2-14.5q7-16 10-32.5t3-33.5q0-71-49.5-120.5T480-670q-17 0-33.5 3T414-657q-7 3-14.5 2t-12.5-6l-59-60q-14-14-10-33.5t23-25.5q35-11 71.5-15.5T485-800Zm72 219q20 20 28.5 46.5T589-480q-1 5-6 7.5t-10-2.5L455-593q-4-4-2.5-9.5t6.5-7.5q26-5 52 2.5t46 26.5Z',
 };
 function icon(name, size = 16, cls = '', tip = '') {
   const s = el('span', 'ic ' + cls);
@@ -812,6 +813,7 @@ const isHidden = (id) => !!S.hidden && S.hidden.has(id);
 // Pourquoi je ne peux pas chuchoter à cette personne (vide : je peux). Un serveur
 // d'avant le protocole 36 laisse tout passer.
 const noWhisper = (u) => (u.deafened ? tr`${u.nickname} a coupé son son et ne t'entend pas`
+  : S.shareNoWhispers && S.shareNoWhispers.has(u.id) ? tr`${u.nickname} partage son écran et n'accepte pas les chuchotements`
   : !S.noWhispers || u.channel === myChannel() ? ''
   : isQuiet(u.channel) ? tr`${u.nickname} est dans un canal « Ne pas déranger »`
   : S.noWhispers.has(u.channel) ? tr`${u.nickname} est dans un canal sans chuchotements` : '');
@@ -995,6 +997,8 @@ function onControl(m) {
     case 'ScreenEnded': if (S.wall.includes(v.sharer)) { unwatch(v.sharer); toast(endedText(v.sharer), toHere); } break;
     case 'Afk': S.afk = v; renderInfo(); break;
     case 'IdleKick': S.idleKick = v; break;
+    case 'OpenAlias': S.openAlias = v; break;
+    case 'Alias': S.alias = v; aliasChanged(); break;
     case 'PokeLimit': {
       const first = S.pokeLimit == null;
       S.pokeLimit = v;
@@ -1004,6 +1008,12 @@ function onControl(m) {
     case 'ChannelGuards': S.guards = new Map(v); renderTree(); renderInfo(); break;
     case 'EntryPowers': S.entryPowers = new Map(v); renderTree(); renderInfo(); break;
     case 'NoWhispers': S.noWhispers = new Set(v); renderTree(); renderInfo(); renderVoiceStatus(); break;
+    case 'ShareNoWhispers': {
+      const first = !S.shareNoWhispers;
+      S.shareNoWhispers = new Set(v);
+      if (first && !takesWhispers()) send({ ShareWhispers: false });
+      renderVoiceStatus(); break;
+    }
     case 'HiddenChannels': S.hidden = new Set(v); renderTree(); renderInfo(); break;
     case 'Asleep': S.asleep = new Set(v); renderTree(); renderMe(); break;
     case 'WhisperTo': whisperReady(v.target || 0); break;
@@ -1019,7 +1029,7 @@ function onControl(m) {
     }
     case 'Listening':
       if (v.channel) S.listening.set(v.client, v.channel); else S.listening.delete(v.client);
-      renderTree(); renderVoiceStatus(); break;
+      applyVolumes(); renderTree(); renderVoiceStatus(); break;
     case 'Rejected':
       // Après une mise à jour, tout le monde revient d'un coup : on patiente.
       if (S.resume && /serveur plein|trop de connexions/i.test(v.reason || '')) { const ws = S.ws; S.ws = null; if (ws) ws.close(); lost(); break; }
@@ -1046,7 +1056,7 @@ function onControl(m) {
       const c = S.clients.get(v.id);
       const left = !S.reaches || !showsAll(v.id); // sinon son partage se regarde sans le voir
       if (left && S.wall.includes(v.id)) missedShare([v.id]);
-      S.clients.delete(v.id);
+      S.clients.delete(v.id); S.picked.delete(v.id);
       if (c) {
         departed(c);
         dropAlert('share', v.id);
@@ -1222,6 +1232,8 @@ function onControl(m) {
     case 'Steps': onSteps(v); break;
     case 'Recess': onRecess(v); break;
     case 'Room': G.room = v; break;
+    case 'Winners': G.winners = v; break;
+    case 'Wager': G.bet = v; break;
     case 'Stands': onStands(v); break;
     case 'Bans': S.bans = v; deskNews('bans'); break;
     case 'ChannelBans': S.channelBans.set(v.channel, v.bans); if (!desk || !desk.banning) deskNews('access'); break;
@@ -1344,7 +1356,7 @@ function onWelcome(v) {
   const rulesDue = !S.resume && !!v.rules && store.get('rules', '') !== v.rules;
   S.held = rulesDue;
   S.channels = new Map(v.channels.map((c) => [c.id, c]));
-  S.clients = new Map(v.clients.map((c) => [c.id, c]));
+  S.clients = new Map(v.clients.map((c) => [c.id, c])); S.picked.clear();
   S.perms = v.permissions;
   S.roles = v.roles || [];
   S.icon = v.icon || null;
@@ -1363,7 +1375,7 @@ function onWelcome(v) {
   S.tag = ''; S.banner = null; S.editing = null; S.goto = 0;
   S.profiles = new Map(); S.presence = new Map(); S.abouts = new Map(); S.social = false; S.viewers = new Map(); S.rules = v.rules || ''; S.motd = v.motd || '';
   S.guards = null; S.entryPowers = new Map(); S.rights = new Map(); S.access = new Map(); S.muzzled = new Set(); S.botIds = new Set(); S.staff = null;
-  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null;
+  S.asleep = new Set(); S.looks = null; S.shapes = null; S.skins = new Map(); S.proofs = new Map(); S.places = null; S.lockedPlaces = null; S.screenSizes = null; S.levels = new Map(); S.voiced = null; S.reaches = null; S.carriers = new Set(); S.twitch = null; S.live = new Set(); S.roleIcons = new Map(); S.customRoles = []; S.roleKeys = new Map(); S.channelRules = new Map(); S.hidden = null; S.noWhispers = null; S.shareNoWhispers = null; S.afk = { minutes: 0, channel: null }; S.idleKick = null; S.pokeLimit = null; S.alias = null; S.openAlias = null;
   Object.assign(whisper, { asked: 0, ready: 0, pending: 0, held: 0 });
   closeCard(); dropGames();
   hideAlerts(() => true); // chacun a un nouvel identifiant
@@ -1426,7 +1438,7 @@ function renameDialog() {
   const me = S.clients.get(S.me);
   dialog(tr('Changer de pseudo'), (card, ok) => {
     const input = el('input'); input.maxLength = 32; input.value = me.nickname; input.placeholder = tr('Ton pseudo');
-    card.append(emojiField(input), el('div', 'muted small', tr`Visible tout de suite par tout le monde. Ton tag #${tagOf(me.identity)} ne change pas : tes amis te retrouvent toujours.`));
+    card.append(emojiField(input), el('div', 'muted small', tr`Visible tout de suite par tout le monde. Ton tag #${tagOf(me.identity)} ne change pas : tes amis te retrouvent toujours.`), myTag());
     ok(tr('Enregistrer'), () => {
       const nickname = input.value.trim();
       if (!nickname) return false;
@@ -1479,6 +1491,7 @@ let treeDirty = false;
 function renderTree() {
   // Pas de reconstruction pendant un glisser-déposer : elle l'interromprait.
   if (S.dragUser || S.dragChannel) { treeDirty = true; return; }
+  renderPicked();
   const tree = $('tree');
   const scroll = tree.scrollTop, refocus = keepFocus(tree), before = chosen(tree, '.chan.read');
   tree.textContent = '';
@@ -1627,7 +1640,7 @@ function unseenRow(u) {
 function userRow(u, c, current) {
   const isMe = u.id === S.me;
   const bot = isBot(u), movable = isMe || (!bot && canMove(u));
-  const line = el('div', 'user' + (isMe ? ' me' : '') + (S.aside.has(u.id) ? ' aside' : ''));
+  const line = el('div', 'user' + (isMe ? ' me' : '') + (S.aside.has(u.id) ? ' aside' : '') + (S.picked.has(u.id) ? ' picked' : ''));
   const av = avatar(u.nickname, 26, u.identity, u);
   av.id = 'av-' + u.id;
   line.append(av, el('span', 'name grow clip', u.nickname));
@@ -1662,12 +1675,14 @@ function userRow(u, c, current) {
   line.title = `${u.nickname}#${tagOf(u.identity)}` + (u.sharing && !isMe
     ? (maySee(u) ? tr('\nClique sur ÉCRAN pour regarder son partage') : tr('\nEntre dans son canal pour regarder son écran'))
     : isMe ? tr('\nClic : ton profil · glisse-toi sur un canal pour y entrer')
-      : tr('\nClic : profil · double-clic : message privé') + (movable ? tr(' · glisse cette personne sur un canal pour la déplacer') : ''));
+      : tr('\nClic : profil · double-clic : message privé') + (movable ? tr(' · glisse cette personne sur un canal pour la déplacer') : ''))
+    + (bot ? '' : '\n' + tr('Maj + clic : en sélectionner plusieurs'));
   onPerson(line, u);
   if (!isMe) {
     line.oncontextmenu = (ev) => { ev.preventDefault(); userMenu(u, ev); };
   } else line.oncontextmenu = (ev) => {
     ev.preventDefault();
+    if (grouped(u.id)) return groupMenu(ev);
     openMenu(ev, (m) => {
       m.item(tr('Modifier mon profil…'), () => openSettings('profile'), { icon: 'person' });
       m.item(tr('Changer de pseudo…'), renameDialog, { icon: 'edit' });
@@ -1677,6 +1692,108 @@ function userRow(u, c, current) {
   arrival(line, u.id, moodOf(u));
   return line;
 }
+
+// --- Plusieurs personnes à la fois ----------------------------------------------------
+// Maj + clic les choisit, puis on agit sur toutes. Mêmes règles que `pick.rs` dans
+// l'application.
+const pickedOnes = (may = () => true) => [...S.picked].map((id) => S.clients.get(id)).filter((u) => u && may(u)).sort((a, b) => a.nickname.toLowerCase().localeCompare(b.nickname.toLowerCase()));
+const grouped = (id) => S.picked.size > 1 && S.picked.has(id);
+const isMovable = (u) => u.id === S.me || canMove(u);
+// Qui l'on emporte en faisant glisser cette personne : elle, ou tout le groupe.
+const carried = (id) => (grouped(id) ? pickedOnes(isMovable) : [S.clients.get(id)].filter(Boolean));
+const elsewhere = (list, channel) => list.filter((u) => u.channel !== channel);
+const crowd = (list) => (list.length === 1 ? list[0].nickname : tr`${list.length} personnes`);
+const namesOf = (list) => list.map((u) => u.nickname).join(', ');
+const stillHere = (list) => list.filter((u) => S.clients.has(u.id));
+function pick(u) {
+  if (!S.picked.delete(u.id)) S.picked.add(u.id);
+  closeCard(); renderTree(); renderPeople();
+}
+function unpick() {
+  if (!S.picked.size) return;
+  S.picked.clear(); renderTree(); renderPeople();
+}
+// M'envoyer dans un canal, c'est y entrer.
+function moveAll(list, c) {
+  for (const u of list) {
+    S.picked.delete(u.id);
+    if (u.id !== S.me) send({ Move: { client: u.id, channel: c.id } });
+  }
+  if (list.some((u) => u.id === S.me)) joinChannel(c);
+  renderTree(); renderPeople();
+}
+function moveItems(m, list) {
+  for (const c of [...S.channels.values()].sort(byPosition)) {
+    const going = elsewhere(list, c.id);
+    if (going.length && !textOnly(c.id) && !lockedOut(c.id)) m.item(c.name, () => moveAll(going, c), { icon: 'volume' });
+  }
+}
+// Chaque ligne dit combien de personnes elle touche : je n'ai pas forcément les
+// mêmes droits sur toutes.
+function groupMenu(ev) {
+  openMenu(ev, (m) => {
+    const all = pickedOnes(), others = pickedOnes((u) => u.id !== S.me);
+    m.title(crowd(all), all.length > 1 ? namesOf(all) : '');
+    m.sep();
+    const going = pickedOnes(isMovable);
+    if (going.length) m.sub(tr`Déplacer ${crowd(going)} vers`, (s) => moveItems(s, going), { icon: 'move' });
+    const quiet = pickedOnes(canMuzzle);
+    if (quiet.length) {
+      const on = quiet.every((u) => S.muzzled.has(u.id));
+      m.item(on ? tr`Rendre la parole à ${crowd(quiet)}` : tr`Couper le micro de ${crowd(quiet)} pour tous`, () => {
+        for (const u of quiet) if (S.muzzled.has(u.id) === on) send({ Muzzle: { client: u.id, on: !on } });
+      }, { icon: on ? 'mic' : 'micOff' });
+    }
+    const ranked = others.filter((u) => mayAssign(keyOf(u))), given = roleOrder().reverse().filter(mayAssign);
+    if (ranked.length && given.length) {
+      m.sub(tr`Rôle de ${crowd(ranked)}`, (s) => {
+        const base = ['Member', 'Moderator', 'Admin'];
+        for (const key of given) s.item(roleName(key), () => {
+          for (const u of ranked) if (keyOf(u) !== key) send(S.social ? { AssignRole: { client: u.id, role: key } } : { SetRole: { client: u.id, role: base[key] } });
+        }, { checked: ranked.every((u) => keyOf(u) === key) });
+      }, { icon: 'shield' });
+    }
+    // Sans aucun droit sur le serveur, il reste au moins mes propres oreilles.
+    if (others.length) {
+      const volume = (u) => S.userVolume[u.identity] ?? 100, off = others.every((u) => volume(u) <= 0);
+      m.item(off ? tr('Réactiver le son') : tr('Couper pour toi seulement'), () => {
+        for (const u of others) if (off) setUserVolume(u, S.mutedVolume[u.identity] || 100); else if (volume(u) > 0) setUserVolume(u, 0, volume(u));
+      }, { icon: off ? 'volume' : 'volumeOff' });
+    }
+    const kicked = others.filter(canKick), banned = others.filter(canBan);
+    if (kicked.length || banned.length) m.sep();
+    if (kicked.length) m.item(tr`Expulser ${crowd(kicked)}`, () => kickDialog(kicked), { icon: 'leave', cls: 'danger' });
+    if (banned.length) m.item(tr`Bannir ${crowd(banned)}`, () => banDialog(crowd(banned), { clients: banned }), { icon: 'block', cls: 'danger' });
+    m.sep();
+    m.item(tr('Tout désélectionner'), unpick, { icon: 'close' });
+  });
+}
+// La barre sous les canaux, tant que quelqu'un est choisi.
+function renderPicked() {
+  const box = $('picked'), n = S.picked.size;
+  box.hidden = !n; box.textContent = '';
+  if (!n) return;
+  const count = el('span', 'grow count-picked');
+  count.append(icon('people', 18), String(n));
+  count.title = namesOf(pickedOnes());
+  const act = (glyph, tip, fn, cls = '') => {
+    const b = el('button', 'ghost sq ' + cls); b.type = 'button'; b.title = tip; b.setAttribute('aria-label', tip);
+    setIcon(b, glyph, 18);
+    b.onclick = (ev) => { ev.stopPropagation(); fn(ev); };
+    box.append(b);
+  };
+  box.append(count);
+  const going = pickedOnes(isMovable), kicked = pickedOnes((u) => u.id !== S.me && canKick(u)), banned = pickedOnes((u) => u.id !== S.me && canBan(u));
+  if (going.length) act('move', tr`Déplacer ${crowd(going)} vers`, (ev) => openMenu(ev, (m) => moveItems(m, going)));
+  if (kicked.length) act('leave', tr`Expulser ${crowd(kicked)}`, () => kickDialog(kicked), 'danger');
+  if (banned.length) act('block', tr`Bannir ${crowd(banned)}`, () => banDialog(crowd(banned), { clients: banned }), 'danger');
+  act('more', tr('Autres actions'), groupMenu);
+  act('close', tr('Tout désélectionner'), unpick);
+}
+addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !e.defaultPrevented && !typing() && $('menu').hidden && $('card').hidden && $('modal').hidden) unpick();
+}, true);
+$('tree').addEventListener('click', (ev) => { if (ev.target === $('tree')) unpick(); });
 
 // --- Glisser-déposer d'un utilisateur vers un canal ----------------------------------
 function makeDraggable(node, u) {
@@ -1691,11 +1808,13 @@ function startUserDrag(ev, node, u) {
   const ghost = $('drag-ghost');
   ghost.textContent = '';
   const text = el('div');
-  text.append(el('div', 'clip', u.nickname), el('div', 'muted small', u.id === S.me ? tr('Dépose-toi sur un canal') : tr('Dépose sur un canal')));
+  const group = carried(u.id);
+  text.append(el('div', 'clip', crowd(group)), el('div', 'muted small', u.id === S.me && group.length === 1 ? tr('Dépose-toi sur un canal') : tr('Dépose sur un canal')));
   ghost.append(avatar(u.nickname, 24), text);
   ghost.hidden = false;
   ev.dataTransfer.setDragImage(ghost, -14, -10);
   node.classList.add('dragging');
+  if (group.length > 1) for (const n of document.querySelectorAll('.user.picked, .person.picked')) n.classList.add('dragging');
   $('app').classList.add('moving');
 }
 // Fin d'un déplacement, réussi ou non. L'écoute est sur la page : la ligne
@@ -1716,7 +1835,7 @@ function dropChannel(ev) {
   const node = ev.target.closest && ev.target.closest('.chan-block');
   if (!u || !node) return null;
   const c = S.channels.get(+node.dataset.ch);
-  return c && c.id !== u.channel && !textOnly(c.id) ? c : null;
+  return c && !textOnly(c.id) && elsewhere(carried(u.id), c.id).length ? c : null;
 }
 $('tree').addEventListener('dragover', (ev) => {
   if (!S.dragUser) return;
@@ -1734,9 +1853,7 @@ $('tree').addEventListener('drop', (ev) => {
   ev.preventDefault();
   const c = dropChannel(ev), id = S.dragUser;
   endDrag();
-  if (!c) return;
-  if (id === S.me) joinChannel(c);
-  else send({ Move: { client: id, channel: c.id } });
+  if (c) moveAll(elsewhere(carried(id), c.id), c);
 });
 
 // --- Glisser-déposer d'un canal pour le changer de place (administrateur) -------------
@@ -2008,36 +2125,53 @@ function channelMenu(c, ev) {
   });
 }
 
+// Un volume glisse vers sa nouvelle valeur : posé d'un coup, il grésille quand on tire le curseur.
+const glide = (param, to) => param.setTargetAtTime(to, audio.currentTime, 0.015);
+// Molette au-dessus d'un curseur : un pas à la fois, sans faire défiler ce qu'il y a derrière.
+function wheelSteps(node, act) {
+  node.addEventListener('wheel', (e) => { if (!e.deltaY) return; e.preventDefault(); act(e.deltaY < 0 ? 1 : -1); }, { passive: false });
+}
+// Une ligne de volume : l'icône coupe ou remet, le curseur règle, et le nombre s'écrit.
+// Tout a une largeur fixe : rien ne bouge sous la souris. `done` : une fois le réglage fini.
+function volumeLine({ max, tip, off, on, get, set, toggle, done = () => {} }) {
+  const row = el('div', 'slider'), mute = el('button', 'ghost sq'), vol = el('input'), num = el('input', 'volume-number');
+  let glyph = '';
+  const draw = () => {
+    const now = get(), next = now > 0 ? 'volume' : 'volumeOff';
+    vol.value = now;
+    if (document.activeElement !== num) num.value = now;
+    if (next === glyph) return;
+    glyph = next; setIcon(mute, glyph, 17);
+    mute.classList.toggle('off', !now); mute.title = now > 0 ? off : on; mute.setAttribute('aria-label', mute.title);
+  };
+  const change = (v) => { set(Math.max(0, Math.min(max, Math.round(v)))); draw(); };
+  mute.type = 'button'; vol.type = 'range'; vol.min = 0; vol.max = max; vol.title = tip + tr(' (molette : 1 % à la fois)'); vol.setAttribute('aria-label', tip);
+  num.type = 'number'; num.min = 0; num.max = max; num.title = tr('Volume exact, en %'); num.setAttribute('aria-label', tr('Volume en pour cent'));
+  vol.oninput = () => change(+vol.value); vol.onchange = done;
+  num.oninput = () => { if (num.value !== '') change(+num.value); }; num.onblur = draw; num.onchange = done;
+  let later = 0;
+  wheelSteps(vol, (way) => { change(get() + way); clearTimeout(later); later = setTimeout(done, 300); });
+  mute.onclick = (e) => { e.stopPropagation(); toggle(); draw(); done(); };
+  draw();
+  row.append(mute, vol, num, el('span', 'muted', '%'));
+  return row;
+}
 // `before` : le volume à lui rendre, quand on coupe quelqu'un d'un clic.
 function setUserVolume(u, volume, before = 0) {
   if (volume === 100) delete S.userVolume[u.identity]; else S.userVolume[u.identity] = volume;
   if (before) S.mutedVolume[u.identity] = before; else delete S.mutedVolume[u.identity];
   store.set('userVolume', S.userVolume); store.set('mutedVolume', S.mutedVolume);
   const p = peers.get(u.id);
-  if (p) p.gain.gain.value = peerGain(u.id);
+  if (p) glide(p.gain.gain, peerGain(u.id));
 }
 // Volume d'une personne : l'icône la coupe ou la rétablit, le curseur la règle.
 function volumeRow(u) {
-  const row = el('div', 'slider'), mute = el('button', 'ghost sq'), vol = el('input'), shown = el('span', 'muted small');
   const volume = () => S.userVolume[u.identity] ?? 100;
-  const draw = () => {
-    const on = volume() > 0;
-    vol.value = volume(); shown.textContent = volume() + ' %';
-    setIcon(mute, on ? 'volume' : 'volumeOff', 17);
-    mute.classList.toggle('off', !on);
-    mute.title = on ? tr('Couper pour toi seulement') : tr('Réactiver le son');
-  };
-  vol.type = 'range'; vol.min = 0; vol.max = 200;
-  vol.title = tr('Son volume, pour toi seulement');
-  vol.oninput = () => { setUserVolume(u, +vol.value); draw(); };
-  mute.onclick = (e) => {
-    e.stopPropagation();
-    if (volume() > 0) setUserVolume(u, 0, volume()); else setUserVolume(u, S.mutedVolume[u.identity] || 100);
-    draw();
-  };
-  draw();
-  row.append(mute, vol, shown);
-  return row;
+  return volumeLine({
+    max: 200, tip: tr('Son volume, pour toi seulement'), off: tr('Couper pour toi seulement'), on: tr('Réactiver le son'),
+    get: volume, set: (v) => setUserVolume(u, v),
+    toggle: () => { if (volume() > 0) setUserVolume(u, 0, volume()); else setUserVolume(u, S.mutedVolume[u.identity] || 100); },
+  });
 }
 // Ce que l'administrateur d'un canal peut faire de ceux qui y sont.
 function channelItems(m, u) {
@@ -2058,11 +2192,13 @@ function channelItems(m, u) {
 }
 const blocks = (u, what) => !!(u && (S.blocked[u.identity] || {})[what]);
 function setBlock(identity, name, change) {
-  const b = { pokes: false, whispers: false, ...S.blocked[identity], name, ...change };
-  if (b.pokes || b.whispers) S.blocked[identity] = b; else delete S.blocked[identity];
+  const b = { pokes: false, whispers: false, tosses: false, ...S.blocked[identity], name, ...change };
+  if (b.pokes || b.whispers || b.tosses) S.blocked[identity] = b; else delete S.blocked[identity];
   store.set('blocked', S.blocked);
 }
 function userMenu(u, ev) {
+  // Un clic droit sur l'une des personnes choisies vaut pour toutes.
+  if (grouped(u.id)) return groupMenu(ev);
   openMenu(ev, (m) => {
     m.title(u.nickname, '#' + tagOf(u.identity));
     m.sep();
@@ -2074,6 +2210,7 @@ function userMenu(u, ev) {
     for (const [what, label, glyph, tip] of [['pokes', tr('Bloquer ses pokes'), 'poke', tr("Tu ne verras ni n'entendras plus ses pokes")], ['whispers', tr('Bloquer ses chuchotements'), 'whisper', tr("Tu n'entendras plus ce que cette personne te chuchote")]]) {
       m.item(label, () => setBlock(u.identity, u.nickname, { [what]: !blocks(u, what) }), { checked: blocks(u, what), icon: glyph }).title = tip;
     }
+    ignoreItem(m, u.identity, u.nickname);
     if (S.friends[u.identity]) m.item(tr('Retirer des amis'), () => removeFriend(u.identity), { icon: 'heart' });
     else if (S.sentRequests.has(u.id)) m.item(tr("Demande d'ami envoyée"), () => {}, { disabled: true, icon: 'check' });
     else m.item(tr('Ajouter en ami'), () => askFriend(u), { icon: 'personAdd' });
@@ -2098,8 +2235,8 @@ function userMenu(u, ev) {
       const on = S.muzzled.has(u.id);
       m.item(on ? tr('Rendre la parole') : tr('Rendre muet'), () => send({ Muzzle: { client: u.id, on: !on } }), { icon: on ? 'mic' : 'micOff' }).title = tr("Plus personne ne l'entend, sur tout le serveur");
     }
-    if (canKick(u)) m.item(tr('Expulser…'), () => kickDialog(u), { icon: 'leave', cls: 'danger' });
-    if (canBan(u)) m.item(tr('Bannir du serveur…'), () => banDialog(u.nickname, { client: u.id }), { icon: 'block', cls: 'danger' });
+    if (canKick(u)) m.item(tr('Expulser…'), () => kickDialog([u]), { icon: 'leave', cls: 'danger' });
+    if (canBan(u)) m.item(tr('Bannir du serveur…'), () => banDialog(u.nickname, { clients: [u] }), { icon: 'block', cls: 'danger' });
     channelItems(m, u);
   });
 }
@@ -2206,7 +2343,7 @@ function pokeDialog(u) {
 
 const serverMenu = (ev) => openMenu(ev, serverItems);
 function serverItems(m) {
-  m.item(tr('Copier le lien navigateur'), () => copy(GATEWAY ? location.href : location.origin, tr('Lien navigateur copié.')), { icon: 'link' });
+  m.item(tr('Copier le lien navigateur'), () => copy(serverLink(), tr('Lien navigateur copié.')), { icon: 'link' });
   if (!S.settings.sceneHidden) m.item(tr('Revoir la visite'), startTour, { icon: 'info' });
   m.sep();
   m.item(tr('Changer de pseudo…'), renameDialog, { icon: 'edit' });
@@ -2397,12 +2534,13 @@ function createChannel(parent) {
   });
 }
 
-function kickDialog(u) {
-  dialog(tr`Expulser ${u.nickname}`, (card, ok) => {
+function kickDialog(list) {
+  dialog(tr`Expulser ${crowd(list)}`, (card, ok) => {
+    if (list.length > 1) card.append(el('div', 'muted', namesOf(list)));
     const reason = el('input'); reason.maxLength = 200;
     const l = el('label', '', tr('Motif')); l.append(emojiField(reason));
     card.append(l);
-    ok(tr('Expulser'), () => send({ Kick: { client: u.id, reason: reason.value } }));
+    ok(tr('Expulser'), () => { for (const u of stillHere(list)) send({ Kick: { client: u.id, reason: reason.value } }); });
     return reason;
   });
 }
@@ -2421,9 +2559,10 @@ function banTime() {
   }
   return { row, seconds: () => (unit ? Math.max(1, Math.min(9999, Math.round(+count.value) || 1)) * unit : null) };
 }
-// Bannir du serveur (`client`) ou d'un canal (`channel` et `identity`).
-function banDialog(name, { client, channel, identity }) {
+// Bannir du serveur (`clients`) ou d'un canal (`channel` et `identity`).
+function banDialog(name, { clients = [], channel, identity }) {
   dialog(channel ? tr`Bannir ${name} de « ${channelName(channel)} »` : tr`Bannir ${name}`, (card, ok) => {
+    if (clients.length > 1) card.append(el('div', 'muted', namesOf(clients)));
     const reason = el('input'); reason.maxLength = 200;
     const l = el('label', '', tr('Motif')); l.append(emojiField(reason));
     const time = banTime();
@@ -2432,7 +2571,7 @@ function banDialog(name, { client, channel, identity }) {
       const seconds = time.seconds(), why = reason.value;
       if (channel) return void send({ BanFromChannel: { channel, person: { identity, name }, reason: why, seconds } });
       // Un serveur plus ancien compte en minutes.
-      send(bansFromChannels() ? { BanFor: { client, reason: why, seconds } } : { Ban: { client, reason: why, minutes: seconds && Math.ceil(seconds / 60) } });
+      for (const { id: client } of stillHere(clients)) send(bansFromChannels() ? { BanFor: { client, reason: why, seconds } } : { Ban: { client, reason: why, minutes: seconds && Math.ceil(seconds / 60) } });
     });
     return reason;
   });
@@ -2535,7 +2674,8 @@ function renderPeople() {
         if (role) row.querySelector('.name').style.color = roleColor(role);
         row.title = `${c.nickname}#${tagOf(c.identity)}`;
         onPerson(row, c);
-        if (c.id !== S.me) {
+        row.classList.toggle('picked', S.picked.has(c.id));
+        if (c.id !== S.me || grouped(c.id)) {
           row.oncontextmenu = (ev) => { ev.preventDefault(); userMenu(c, ev); };
         } else row.oncontextmenu = (ev) => ev.preventDefault();
         if (c.id === S.me || (!isBot(c) && canMove(c))) makeDraggable(row, c);
@@ -2683,9 +2823,16 @@ function renderLive() {
   bar.textContent = '';
   if (!bar.hidden) bar.append(shareCard(other));
 }
+// Le lien à donner : avec l'alias du serveur, s'il en a un d'ouvert.
+function serverLink() {
+  if (!GATEWAY) return location.origin;
+  const url = new URL(location.href);
+  if (S.openAlias) url.searchParams.set('s', S.openAlias);
+  return url.href;
+}
 // La feuille de partage du téléphone, ou une copie du lien.
 function shareLink() {
-  const url = GATEWAY ? location.href : location.origin;
+  const url = serverLink();
   if (navigator.share) navigator.share({ title: S.serverName, text: tr`Rejoins-moi sur ${S.serverName}`, url }).catch(() => {});
   else copy(url, tr('Lien du serveur copié.'));
 }
@@ -3220,7 +3367,7 @@ $('pins').onclick = (ev) => {
 // --- Liens vers un message : zogmate://adresse/m/étiquette-numéro ------------------------------
 const MESSAGE_LINK = /zogmate:\/\/(\S+?)\/m\/([0-9a-fA-F]+)-(\d+)/g;
 function copyLink(id) {
-  const address = (GATEWAY ? TARGET : location.host).replace(/ /g, '-');
+  const address = (S.openAlias || (GATEWAY ? TARGET : location.host)).replace(/ /g, '-');
   copy(`zogmate://${address}/m/${S.tag}-${id}`, tr('Lien copié : colle-le dans un message pour citer celui-ci.'));
 }
 function findMessage(id) {
@@ -4997,13 +5144,16 @@ function pcmOf(ad, sides) {
 
 // Avec plusieurs partages à l'écran, on entend celui qu'on a choisi, ou tous.
 const audible = (sharer) => sharer === S.watching || (allSounds && S.wall.includes(sharer));
-// Vrai si je n'entends cette personne qu'à travers un partage que je regarde.
+// Le partage que je regarde par lequel j'entends cette personne. Dans mon canal, ou
+// dans celui que j'écoute, je l'entends sans lui, sauf son coupé.
 function throughShare(id) {
   const c = S.clients.get(id);
   // De quelqu'un que je ne vois pas, je n'entends que son partage.
   if (!c && S.wall.includes(id)) return { heard: audible(id) };
-  if (!c || !S.voiced || c.channel === myChannel() || c.channel === S.listening.get(S.me)) return null;
-  const from = S.wall.filter((w) => S.voiced.has(w) && S.clients.get(w)?.channel === c.channel);
+  if (!c) return null;
+  const near = c.channel === myChannel() || c.channel === S.listening.get(S.me);
+  if (near && !S.deafened) return null;
+  const from = S.wall.filter((w) => (near || S.voiced?.has(w)) && S.clients.get(w)?.channel === c.channel);
   return from.length ? { heard: from.some(audible) } : null;
 }
 // Un jeu ou une vidéo couvrirait les voix s'il était joué tel quel : le son d'un
@@ -5013,7 +5163,7 @@ function peerGain(id) {
   if (typeof id === 'string') return (clipHushed && id === 's' + clipHushed) || !audible(+id.slice(1)) ? 0 : share * 0.5;
   const c = S.clients.get(id);
   const through = throughShare(id);
-  return ((c && S.userVolume[c.identity]) ?? 100) / 100 * (!through ? 1 : through.heard ? share : 0);
+  return ((c && S.userVolume[c.identity]) ?? 100) / 100 * (!through ? (S.deafened ? 0 : 1) : through.heard ? share : 0);
 }
 // La voix de quelqu'un, ou le son de son partage (« s » devant son numéro).
 function peer(id) {
@@ -5260,11 +5410,11 @@ function loudness(pcm) {
 
 function onVoice(data) {
   if (S.held || !audioReady || !CAN_HEAR || data.length < 8) return;
-  // Son coupé : plus de voix, mais toujours le partage qu'on regarde, qui a son volume.
-  if (S.deafened && !(data[7] & FLAG_SHARE)) return;
   const dv = new DataView(data.buffer, data.byteOffset);
   const sender = dv.getUint32(1, true);
   const flags = data[7];
+  // Son coupé : il ne reste que le partage qu'on regarde et ses voix, à son volume.
+  if (S.deafened && !(flags & FLAG_SHARE) && ((flags & FLAG_WHISPER) || !throughShare(sender))) return;
   const opus = data.subarray(8);
   if ((flags & FLAG_WHISPER) && blocks(S.clients.get(sender), 'whispers')) return;
   // Les derniers sons d'un partage qu'on vient de quitter.
@@ -5312,9 +5462,9 @@ function duck() {
 function applyVolumes() {
   if (!master) return;
   duck();
-  voices.gain.value = S.settings.voices / 100;
+  glide(voices.gain, S.settings.voices / 100);
   for (const [id, p] of peers) {
-    p.gain.gain.value = peerGain(id);
+    glide(p.gain.gain, peerGain(id));
     p.play.port.postMessage(S.settings.evenVoices !== false);
   }
 }
@@ -5843,6 +5993,8 @@ $('on-air-off').onclick = () => { S.settings.streamVoice = false; store.set('set
 
 function pushState() {
   send({ SetState: { muted: S.held || S.muted, deafened: S.held || S.deafened } });
+  // Son coupé, les voix d'un stream prennent son volume.
+  applyVolumes();
   renderButtons();
 }
 
@@ -5864,7 +6016,16 @@ $('btn-deaf').onclick = () => {
   beep(S.deafened ? 'deafen' : 'undeafen');
 };
 $('btn-quit').onclick = confirmLeave;
-$('me-tag').onclick = () => { const me = S.clients.get(S.me); if (me) copy(`${me.nickname}#${tagOf(me.identity)}`, tr('Tag copié.')); };
+function copyTag() { const me = S.clients.get(S.me); if (me) copy(`${me.nickname}#${tagOf(me.identity)}`, tr('Tag copié.')); }
+$('me-tag').onclick = copyTag;
+// Mon tag, sur ma carte et sous mon pseudo : un clic le copie, pour qu'on m'ajoute en ami.
+function myTag() {
+  const b = el('button', 'link small with-icon my-tag');
+  b.type = 'button'; b.title = tr('Ton tag : clique pour copier « pseudo#TAG » et le donner à tes amis');
+  b.append('#' + tagOf(S.clients.get(S.me).identity), icon('copy', 13));
+  b.onclick = copyTag;
+  return b;
+}
 
 // Boutons de souris qui peuvent servir de touche. Le clic gauche et le clic droit
 // restent à la page.
@@ -5969,6 +6130,8 @@ function onPerson(node, u) {
   node.onclick = (e) => {
     if (Date.now() - longPressed < 700) return;
     e.stopPropagation();
+    // Maj : choisir plusieurs personnes au lieu d'ouvrir un profil.
+    if (e.shiftKey) { if (!isBot(u)) pick(u); return; }
     // Je viens de changer de canal : la liste a bougé sous la souris.
     if (Date.now() - movedAt < DOUBLE_CLICK) return;
     const twice = lastPerson.id === u.id && Date.now() - lastPerson.at < DOUBLE_CLICK;
@@ -5994,7 +6157,7 @@ function refreshCard() {
   if (!card) return;
   const box = $('card');
   // Pas de reconstruction pendant qu'on règle son volume.
-  if (!box.hidden && box.contains(document.activeElement) && document.activeElement.type === 'range') return;
+  if (!box.hidden && box.contains(document.activeElement) && document.activeElement.matches('.slider input')) return;
   box.replaceChildren(profileView(card.identity, card.name));
   box.hidden = false;
   if (phone()) { box.style.left = box.style.top = ''; return; }
@@ -6026,8 +6189,9 @@ function monthsLater(day, months) {
   const d = new Date(day * DAY_MS), y = d.getUTCFullYear(), m = d.getUTCMonth() + months;
   return Math.min(Date.UTC(y, m, d.getUTCDate()), Date.UTC(y, m + 1, 0)) / DAY_MS;
 }
+const AGES = BADGES[0].badges, ALL_BADGES = BADGES.flatMap((f) => f.badges), ALPHA = 54;
 const badgeDay = (since, b) => (b.mois ? monthsLater(since, b.mois) : since + 7);
-const badgesEarned = (since, now) => BADGES.filter((b) => badgeDay(since, b) <= now).length;
+const agesEarned = (since, now) => (since == null ? 0 : AGES.filter((b) => badgeDay(since, b) <= now).length);
 const writtenDay = (day) => new Date(day * DAY_MS).toLocaleDateString(LOCALE, { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 function memberSince(since, now) {
   const a = new Date(since * DAY_MS), b = new Date(now * DAY_MS), days = now - since;
@@ -6039,31 +6203,74 @@ function memberSince(since, now) {
   const years = Math.floor(months / 12);
   return years === 1 ? tr('Membre depuis 1 an') : tr`Membre depuis ${years} ans`;
 }
-const badgeWait = (n) => (!n ? tr('Une semaine') : n === 1 ? tr('1 mois') : n < 12 ? tr`${n} mois` : n === 12 ? tr('1 an') : tr`${n / 12} ans`);
-// Rien à la place du badge : il n'est pas encore débloqué.
-function medal(badge, size) {
-  const s = el('span', 'medal' + (badge ? '' : ' locked')), n = badge ? badge.carres : 2, dark = badge ? badge.sombre : 'var(--medal)', light = badge ? badge.clair : 'var(--panel)';
-  const side = 50 * Math.SQRT1_2;
-  const points = Array.from({ length: n }, (_, i) => `<rect x="${-side}" y="${-side}" width="${2 * side}" height="${2 * side}" transform="rotate(${90 * i / n})" fill="${dark}"/>`).join('');
-  s.innerHTML = `<svg viewBox="-50 -50 100 100" width="${size}" height="${size}" aria-hidden="true">${points}<circle r="34" fill="${light}"/><circle r="29" fill="${dark}"/><path transform="translate(-21.5 21.5) scale(.0448)" fill="${badge ? '#fff' : 'currentColor'}" d="${ICONS.fire}"/></svg>`;
+// Les badges : mêmes règles que `badges.rs` de l'application. Tous ceux de quelqu'un,
+// le plus parlant d'abord : le dernier de chaque famille, puis l'avant-dernier...
+const BADGE_ORDER = ['special', 'anciennete', 'contributeur', 'joueur', 'quetes', 'vocal', 'bande', 'garde-robe', 'scene', 'arrivee'], BADGES_SHOWN = 6;
+const today = () => Math.floor(Date.now() / DAY_MS);
+function badgesOf(identity) {
+  const proof = S.proofs.get(identity);
+  if (!proof) return [];
+  const aged = agesEarned(sinceOf(identity), today()), given = Array.isArray(proof.badges) ? proof.badges : [];
+  const has = (b) => (b.mois != null ? b.n <= aged : b.n === ALPHA ? proof.alpha === true : given.includes(b.n));
+  const rows = BADGE_ORDER.map((id) => BADGES.find((f) => f.id === id).badges.filter(has).map((b) => b.n).reverse());
+  const out = [];
+  for (let rank = 0; rows.some((r) => rank < r.length); rank++) for (const r of rows) if (rank < r.length) out.push(r[rank]);
+  return out;
+}
+// Ceux de sa carte : tous s'ils tiennent, sinon ceux que la personne a choisis.
+function badgesShown(identity) {
+  const all = badgesOf(identity), chosen = S.proofs.get(identity)?.shown;
+  if (all.length <= BADGES_SHOWN) return all;
+  const mine = Array.isArray(chosen) ? chosen.filter((n) => all.includes(n)) : [];
+  return (mine.length ? mine : all).slice(0, BADGES_SHOWN);
+}
+// Un badge de l'image `badges.webp`, trois blocs de dix-huit par ligne : gagnés, puis
+// grisés sur fond sombre et sur fond clair (`.locked`, dans la feuille de style).
+function medal(n, got) {
+  const s = el('span', 'medal' + (got ? '' : ' locked'));
+  s.style.setProperty('--x', (n - 1) % 18); s.style.setProperty('--y', Math.floor((n - 1) / 18));
   return s;
 }
+// Des badges côte à côte. Un survol, un appui ou le clavier dit à quoi chacun correspond.
+function medalRow(badges, got) {
+  const row = el('div', 'medals'), tip = el('div', 'medal-tip');
+  let held = null;
+  const hide = () => { held = null; tip.remove(); };
+  const say = (b, m) => {
+    tip.replaceChildren(el('div', 'strong', tr(b.nom)), el('div', 'muted small', tr(b.but)));
+    if (!got(b)) tip.append(el('div', 'muted small', tr('Pas encore débloqué')));
+    row.append(tip);
+    // Au-dessus du badge, sans dépasser la rangée.
+    const left = m.offsetLeft + m.offsetWidth / 2 - tip.offsetWidth / 2;
+    tip.style.left = `${Math.max(0, Math.min(left, row.clientWidth - tip.offsetWidth))}px`;
+    tip.style.top = `${m.offsetTop - tip.offsetHeight - 6}px`;
+  };
+  for (const b of badges) {
+    const m = el('button', 'medal-open'); m.type = 'button';
+    m.setAttribute('aria-label', `${tr(b.nom)}. ${tr(b.but)}${got(b) ? '' : `. ${tr('Pas encore débloqué')}`}`);
+    m.append(medal(b.n, got(b)));
+    m.onpointerenter = (e) => { if (e.pointerType === 'mouse') say(b, m); };
+    m.onpointerleave = (e) => { if (e.pointerType === 'mouse' && held !== m) hide(); };
+    m.onclick = () => { if (held === m) hide(); else { say(b, m); held = m; } };
+    m.onfocus = () => { if (m.matches(':focus-visible')) say(b, m); };
+    m.onblur = hide;
+    row.append(m);
+  }
+  return row;
+}
 function seniorityLine(since) {
-  const now = Math.floor(Date.now() / DAY_MS), badge = BADGES[badgesEarned(since, now) - 1], on = writtenDay(since);
+  const got = agesEarned(since, today()), badge = AGES[got - 1], on = writtenDay(since);
   const line = el('div', 'seniority'), text = el('div', 'grow');
-  text.append(el('div', 'strong clip', memberSince(since, now)), el('div', 'muted small clip', badge ? `${tr(badge.nom)} · ${on}` : on));
-  line.append(medal(badge, 36), text);
+  text.append(el('div', 'strong clip', memberSince(since, today())), el('div', 'muted small clip', badge ? `${tr(badge.nom)} · ${on}` : on));
+  line.append(medal(badge ? badge.n : 1, !!badge), text);
   return line;
 }
-// Mes badges, et le prochain.
-function seniorityBox(since) {
-  const box = el('div', 'seniority-box'), row = el('div', 'medals'), got = badgesEarned(since, Math.floor(Date.now() / DAY_MS)), next = BADGES[got];
-  BADGES.forEach((b, i) => {
-    const m = medal(i < got ? b : null, 32);
-    m.title = `${tr(b.nom)} · ${badgeWait(b.mois)}`; m.setAttribute('role', 'img'); m.setAttribute('aria-label', m.title);
-    row.append(m);
-  });
-  box.append(seniorityLine(since), row, el('div', 'muted small', next ? tr`Prochain badge : ${tr(next.nom)}, le ${writtenDay(badgeDay(since, next))}` : tr('Tu as tous les badges.')));
+// Tous les badges, par famille, et le prochain de l'ancienneté.
+function badgesBox(identity, since) {
+  const box = el('div', 'seniority-box'), mine = badgesOf(identity), got = (b) => mine.includes(b.n), next = AGES[agesEarned(since, today())];
+  box.append(seniorityLine(since), el('div', 'muted small', mine.length > BADGES_SHOWN ? tr("Les badges de ta carte se choisissent dans l'application.") : tr('Ta carte montre les badges que tu as gagnés, six au plus.')));
+  for (const family of BADGES) box.append(el('div', 'muted small', tr(family.nom)), medalRow(family.badges, got));
+  if (next) box.append(el('div', 'muted small', tr`Prochain badge : ${tr(next.nom)}, le ${writtenDay(badgeDay(since, next))}`));
   return box;
 }
 // Ce que sait faire un bot. Une ligne « !commande Pseudo : ce qu'elle fait »
@@ -6112,13 +6319,13 @@ function profileView(identity, fallback) {
     top.append(role);
   }
   const who = el('div', 'profile-name strong clip', name); who.style.color = nameColor(name, lookOf(identity));
-  body.append(top, who, el('div', 'muted small', '#' + tagOf(identity)));
+  body.append(top, who, me ? myTag() : el('div', 'muted small', '#' + tagOf(identity)));
   const about = (S.profiles.get(identity) || {}).about;
   const bot = S.botIds.has(identity);
   if (bot) botAbout(body, about || '');
   else if (about) { const p = el('div', 'profile-about'); linkify(p, about); body.append(p); }
-  const since = bot ? null : sinceOf(identity);
-  if (since != null) body.append(seniorityLine(since));
+  const badges = bot ? [] : badgesShown(identity).map((n) => ALL_BADGES.find((b) => b.n === n));
+  if (badges.length) body.append(medalRow(badges, () => true));
   const channel = twitchOf(identity);
   if (channel && u && onTwitch(u)) {
     const b = el('button', 'twitch-watch with-icon'); b.append(icon('live', 16), tr('Regarder son stream Twitch'));
@@ -6147,9 +6354,7 @@ function profileView(identity, fallback) {
     row.append(b);
   } else {
     if (!bot) {
-      const slide = volumeRow(u), vol = slide.querySelector('input');
-      vol.onchange = () => vol.blur();
-      body.append(slide);
+      body.append(volumeRow(u));
     }
     const talk = el('button', 'primary with-icon'); talk.append(icon('mail', 16), tr('Message'));
     talk.onclick = () => { closeCard(); openDm(u.id); };
@@ -6470,7 +6675,66 @@ function useStream(stream) {
   if (share.alone) return;
   shareSound(stream, track);
 }
-const camOpts = () => ({ place: S.settings.camPlace || 'bottom-right', size: S.settings.camSize || 'medium' });
+const camOpts = () => ({ place: S.settings.camPlace || 'bottom-right', size: S.settings.camSize || 'medium', x: S.settings.camX ?? 1, y: S.settings.camY ?? 1 });
+// La place et la taille de la webcam, suivies en direct par le partage en cours.
+function poseCam(prefs) {
+  for (const [key, value] of Object.entries(prefs)) setPref(key, value);
+  if (share && share.cam) share.worker.postMessage({ cam: camOpts() });
+}
+// L'image partagée en petit, et la webcam à y glisser.
+function placeCam() {
+  const videos = [];
+  const live = (stream) => { const v = playing(stream); videos.push(v); return v; };
+  modal((card, close) => {
+    card.append(el('h2', '', tr('Place de la webcam')), el('p', 'muted', tr('Glisse ta webcam où tu veux sur ton partage.')));
+    const pad = el('div', 'cam-pad'), box = el('div', 'cam-spot'), row = el('div', 'row ending'), ok = el('button', 'primary', tr("C'est bon"));
+    const screen = share && !share.alone && share.stream ? live(share.stream) : null, cam = share && share.cam ? live(share.cam) : null;
+    if (screen) pad.append(screen);
+    if (cam) box.append(cam); else setIcon(box, 'camera', 24);
+    box.tabIndex = 0; box.setAttribute('role', 'img'); box.setAttribute('aria-label', tr('Ta webcam : glisse-la, ou déplace-la avec les flèches'));
+    pad.append(box); ok.onclick = close; row.append(ok); card.append(pad, row);
+    const ratio = (v, or) => (v && v.videoWidth ? v.videoWidth / v.videoHeight : or);
+    // Mêmes tailles que `drawCam` et même marge que `compose`, dans `share.js`.
+    const lay = () => {
+      let wide = ratio(screen, 16 / 9);
+      if (S.settings.shareStretched && wide > 1) wide = Math.max(wide, 16 / 9);
+      pad.style.aspectRatio = wide; pad.style.maxWidth = `calc(56vh * ${wide})`;
+      const W = pad.clientWidth, H = pad.clientHeight, now = camOpts(), shape = ratio(cam, 16 / 9), gap = W / 60;
+      const h = Math.min(W * { small: 0.15, medium: 0.22, large: 0.32 }[now.size] / shape, H * 0.6), w = h * shape;
+      const x = now.place === 'free' ? (W - w) * now.x : now.place.endsWith('left') ? gap : W - gap - w;
+      const y = now.place === 'free' ? (H - h) * now.y : now.place.startsWith('top') ? gap : H - gap - h;
+      Object.assign(box.style, { width: `${w}px`, height: `${h}px`, left: `${x}px`, top: `${y}px` });
+      return { x, y, roomX: W - w, roomY: H - h };
+    };
+    const put = (x, y, { roomX, roomY }) => {
+      const part = (v, room) => (room > 0 ? Math.max(0, Math.min(1, v / room)) : 0);
+      poseCam({ camPlace: 'free', camX: part(x, roomX), camY: part(y, roomY) });
+      lay();
+    };
+    box.onpointerdown = (e) => {
+      if (e.button) return;
+      const from = lay();
+      box.setPointerCapture(e.pointerId);
+      box.onpointermove = (m) => put(from.x + m.clientX - e.clientX, from.y + m.clientY - e.clientY, from);
+      box.onpointerup = box.onpointercancel = () => { box.onpointermove = null; };
+    };
+    box.onkeydown = (e) => {
+      const way = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+      if (!way) return;
+      e.preventDefault();
+      const from = lay();
+      put(from.x + way[0] * 8, from.y + way[1] * 8, from);
+    };
+    for (const v of videos) v.onresize = lay;
+    const watcher = new ResizeObserver(() => {
+      if (pad.isConnected && pad.clientWidth) { lay(); return; }
+      // Fermée, de quelque façon que ce soit.
+      watcher.disconnect();
+      for (const v of videos) v.srcObject = null;
+    });
+    setTimeout(() => { lay(); watcher.observe(pad); });
+  });
+}
 // Joint la webcam à l'écran partagé, ou l'enlève.
 async function shareCamera(on) {
   if (!on) {
@@ -6608,12 +6872,12 @@ function shareMenu(ev) {
     }
     if (share) m.item(tr('Arrêter le partage'), () => stopShare(), { icon: 'screenStop', cls: 'danger' });
     if (canCamera() && canScreen() && !(share && share.alone)) {
-      const pose = (key, value) => { setPref(key, value); if (share && share.cam) share.worker.postMessage({ cam: camOpts() }); };
       const now = camOpts();
       m.sub(tr('Place de la webcam'), (n) => {
-        for (const [v, name] of [['bottom-right', tr('Superposée, en bas à droite')], ['bottom-left', tr('Superposée, en bas à gauche')], ['top-right', tr('Superposée, en haut à droite')], ['top-left', tr('Superposée, en haut à gauche')], ['apart', tr("Séparée : chacun la place où il veut")]]) n.item(name, () => pose('camPlace', v), { checked: now.place === v });
+        n.item(tr('Où je veux, en la glissant…'), () => placeCam(), { checked: now.place === 'free' });
+        for (const [v, name] of [['bottom-right', tr('Superposée, en bas à droite')], ['bottom-left', tr('Superposée, en bas à gauche')], ['top-right', tr('Superposée, en haut à droite')], ['top-left', tr('Superposée, en haut à gauche')], ['apart', tr("Séparée : chacun la place où il veut")]]) n.item(name, () => poseCam({ camPlace: v }), { checked: now.place === v });
         n.sep();
-        for (const [v, name] of [['small', tr('Petite')], ['medium', tr('Moyenne')], ['large', tr('Grande')]]) n.item(name, () => pose('camSize', v), { checked: now.size === v });
+        for (const [v, name] of [['small', tr('Petite')], ['medium', tr('Moyenne')], ['large', tr('Grande')]]) n.item(name, () => poseCam({ camSize: v }), { checked: now.size === v });
       }, { icon: 'camera' });
     }
     if (S.reaches) {
@@ -6634,6 +6898,7 @@ function shareMenu(ev) {
       }, { checked: carries(), icon: 'hearing' }).title = S.reaches && isClosed(myChannel()) ? tr("Ceux qui ne peuvent pas entrer ici n'entendent que toi") : tr("Les personnes de ton canal, elles, t'entendent déjà. Elles sont prévenues que leur voix part aussi.");
     }
     if (!S.noOnAir) m.item(tr("Mes spectateurs m'entendent toujours"), () => { S.settings.streamVoice = S.settings.streamVoice === false; store.set('settings', S.settings); renderButtons(); }, { checked: S.settings.streamVoice !== false, icon: 'mic' }).title = tr('Même quand mon micro est coupé dans le canal');
+    if (S.shareNoWhispers) m.item(tr('Accepter les chuchotements'), () => setShareWhispers(!takesWhispers()), { checked: takesWhispers(), icon: 'whisper' }).title = tr('On peut te chuchoter pendant que tu partages ton écran');
     const set = (key, value) => { S.settings[key] = value; store.set('settings', S.settings); if (share) share.worker.postMessage({ opts: shareOpts() }); };
     m.sep();
     for (const [h, name] of [[720, tr('720p, légère')], [1080, '1080p'], [1440, '1440p'], [0, tr("Taille réelle de l'écran")]]) m.item(name, () => set('shareHeight', h), { checked: S.settings.shareHeight === h });
@@ -6653,6 +6918,7 @@ $('viewer-volume').oninput = (ev) => {
   store.set('settings', S.settings);
   applyVolumes();
 };
+wheelSteps($('viewer-volume'), (way) => { const vol = $('viewer-volume'); vol.value = +vol.value + way; vol.oninput({ target: vol }); });
 
 // --- Streams Twitch -----------------------------------------------------------------------
 // Le stream s'ouvre dans un autre onglet.
@@ -6893,6 +7159,13 @@ setInterval(() => {
 // Dans mon canal, chacun sait que sa voix part avec le partage de quelqu'un.
 // Mon partage emporte les voix de mon canal, sauf si je l'ai refusé.
 const carries = () => S.settings.shareRoom !== false;
+// On peut me chuchoter pendant que je partage mon écran (protocole 51).
+const takesWhispers = () => S.settings.shareWhispers !== false;
+function setShareWhispers(on) {
+  S.settings.shareWhispers = on;
+  store.set('settings', S.settings);
+  if (S.shareNoWhispers) send({ ShareWhispers: on });
+}
 // Un stream emporte aussi ma voix ailleurs : on me le dit, même sans alertes. La
 // bulle prend la place de celle du partage, et part avec lui.
 const carriedBy = (id) => tr`Les spectateurs de ${nick(id)} t'entendent aussi.`;
@@ -7464,8 +7737,13 @@ $('password-show').onclick = () => { askServerPassword(); $('password').focus();
 function findAddress(pasted) {
   const link = pasted.match(/https?:\/\/\S+[?&]s=([^&\s]+)/);
   if (link) { try { return decodeURIComponent(link[1]); } catch { /* lien abîmé : on cherche ailleurs */ } }
+  // Un alias court est donné en lien.
+  const alias = pasted.match(/zogmate:\/\/([a-z0-9-]{3,24})\/?(?=[\s«»"'“”()<>,;.!]|$)/i);
+  if (alias) return alias[1];
   const words = pasted.split(/\s+/).map((w) => w.replace(/^[«»"'“”()<>,;.!]+|[«»"'“”()<>,;.!]+$/g, '').replace(/^zogmate:\/\//, '').replace(/\/$/, ''));
-  return words.find((w) => /^[^#]+#[a-z0-9]{10}$/i.test(w)) || words.find((w) => /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(w)) || pasted.trim();
+  return words.find((w) => /^[^#]+#[a-z0-9]{10}$/i.test(w)) || words.find((w) => /^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(w))
+    // Un nom de domaine, le dernier : le nom du serveur, cité avant, peut en avoir l'air.
+    || words.findLast((w) => /^([a-z0-9-]+\.)+[a-z][a-z0-9-]*(:\d+)?$/i.test(w)) || pasted.trim();
 }
 // Au collage, avant que le champ ne perde les retours à la ligne.
 $('server').addEventListener('paste', (e) => {

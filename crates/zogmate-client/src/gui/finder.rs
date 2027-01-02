@@ -12,7 +12,6 @@ use zogmate_proto::games::plain;
 
 /// Volets, et côté OBS de l'overlay : ce qu'il faut ouvrir pour voir une ligne.
 pub const ADVANCED: &str = "voix-plus";
-pub const QUALITY: &str = "qualite";
 pub const ALERTS: &str = "alertes";
 pub const VOICES: &str = "voix";
 pub const OBS: &str = "obs";
@@ -51,10 +50,11 @@ const fn inside(
 pub const SPOTS: &[Spot] = &[
     at(PROFILE, "Ma flamme", "couleur pseudo avatar apparence tenue objet objets chapeau lunettes barbe yeux tatouage maquillage tenues favoris possédés color outfit outfits item items hat glasses beard tattoo makeup favorites owned"),
     at(PROFILE, "À propos de moi", "texte présentation bio description"),
-    at(PROFILE, "Ancienneté", "badges membre depuis date création compte seniority member since"),
+    at(PROFILE, "Badges", "ancienneté récompenses succès membre depuis date création compte seniority badges achievements member since"),
     at(PROFILE, "Ma chaîne Twitch", "stream direct live"),
     at(DEVELOPER, "Mode Développeur", "bot bots api application identifiant développer developer"),
     at(SPARKS, "Historique de tes Sparks", "transactions mouvements reçus envoyés dépensés achats history received sent spent"),
+    at(SPARKS, "Rembourser un achat", "annuler remboursement rétractation rendre retour cancel refund return"),
     at(SPARKS, "Gagner des Sparks", "activer désactiver enable disable"),
     at(SPARKS, "Parrainage", "code parrain inviter créateur influenceur sponsor invite creator"),
     at(SPARKS, "Code cadeau", "gift"),
@@ -87,9 +87,10 @@ pub const SPOTS: &[Spot] = &[
     inside(VOICE, ADVANCED, "Qualité de la voix", "débit kbit bitrate opus"),
     at(SCREEN, "Partager aussi le son", "audio stream"),
     at(SCREEN, "Étirer l'image", "4/3 bandes noires stretched black bars"),
+    at(SCREEN, "Accepter les chuchotements", "stream chuchoter whisper partage"),
     at(SCREEN, "Cacher mon solde de Sparks", "masquer stream points hide balance"),
-    inside(SCREEN, QUALITY, "Résolution", "qualité 720p 1080p native quality"),
-    inside(SCREEN, QUALITY, "Images par seconde", "fps fluide qualité ips smooth quality"),
+    at(SCREEN, "Résolution", "qualité 720p 1080p 1440p native quality"),
+    at(SCREEN, "Images par seconde", "fps fluide qualité ips smooth quality"),
     at(OVERLAY, "Afficher l'overlay", "en jeu superposition ingame"),
     at(OVERLAY, "Afficher ou masquer", "overlay raccourci touche shortcut key"),
     at(OVERLAY, "Style", "overlay apparence look"),
@@ -113,6 +114,7 @@ pub const SPOTS: &[Spot] = &[
     at(CONTACTS, "Personnes bloquées", "débloquer blocage ignorer unblock ignore"),
     at(LOOK, "Thème", "sombre clair couleurs mode nuit dark light colors"),
     at(LOOK, "Langue", "français anglais english french"),
+    at(LOOK, "Fermeture directe", "croix fermer quitter réduire minimiser horloge fenêtre close quit minimize tray window"),
     at(LOOK, "Masquer la scène du lobby", "cacher hide"),
     at(LOOK, "Lieu du lobby", "décor scène fond background scenery"),
     at(LOOK, "Jour et nuit", "lumière heure lobby light"),
@@ -122,6 +124,10 @@ pub const SPOTS: &[Spot] = &[
     at(SAVER, "Économiser le réseau", "économie ressources connexion internet débit lag ping adsl bande passante save network bandwidth data"),
     at(SAVER, "Économiser le processeur", "économie ressources cpu performances fps lag jeu save processor"),
     at(SAVER, "Économiser la mémoire", "économie ressources ram performances save memory"),
+    at(SAVER, "Économiser en plein écran", "économie automatique jeu ingame application auto full screen game save"),
+    at(SAVER, "Réseau en jeu", "économie plein écran connexion lag ping full screen save"),
+    at(SAVER, "Processeur en jeu", "économie plein écran cpu fps full screen save"),
+    at(SAVER, "Mémoire en jeu", "économie plein écran ram full screen save"),
     at(NOTICES, "Style des sons", "sonnerie choisir changer ringtone tone pack"),
     at(NOTICES, "Activer les sons", "jeux bruitages games couper notifications muet mute"),
     at(NOTICES, "Volume", "sons notifications sounds"),
@@ -148,8 +154,10 @@ pub const SPOTS: &[Spot] = &[
     at(KEYS, "Donner une touche à quelqu'un", "chuchoter raccourci whisper shortcut"),
     at(UPDATES, "Me prévenir quand une nouvelle version est disponible", "mise à jour update"),
     at(UPDATES, "L'installer automatiquement", "mise à jour update"),
+    at(UPDATES, "Limiter la vitesse de téléchargement", "frein vitesse ping lent mise à jour update speed slow"),
     at(UPDATES, "Installer les mises à jour dès qu'elles arrivent", "automatique update store"),
     at(UPDATES, "Vérifier maintenant", "mise à jour version update"),
+    at(UPDATES, "Nouveautés", "patch notes version changements changelog what's new"),
 ];
 
 /// Un résultat possible : une page entière, ou une ligne de cette page.

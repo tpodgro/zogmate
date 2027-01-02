@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use zogmate_client::audio::TransmitMode;
-use zogmate_client::saver::Saver;
+use zogmate_client::audio::{Blocks, TransmitMode};
+use zogmate_client::saver::{self, InGame, Saver};
 use zogmate_client::sounds::{Notice, Sound};
 use zogmate_server::chimes::{self, Set};
 
@@ -38,7 +38,7 @@ fn is_zero(n: &u32) -> bool {
 /// change quand le serveur est renommé.
 pub fn same_server(a: &str, b: &str) -> bool {
     use zogmate_server::names::parse_code;
-    a == b || parse_code(a).is_some_and(|code| parse_code(b) == Some(code))
+    a.eq_ignore_ascii_case(b) || parse_code(a).is_some_and(|code| parse_code(b) == Some(code))
 }
 
 /// Un dossier de serveurs dans la barre de gauche.
@@ -130,6 +130,10 @@ pub struct WhisperKey {
     pub key: u32,
 }
 
+/// Hauteur et images par seconde d'un partage d'écran, au mieux : la taille d'origine,
+/// aussi fluide que possible.
+const BEST_SHARE: (u32, u32) = (0, 60);
+
 /// Change quand le calibrage du micro ne mesure plus de la même façon.
 const MIC_METHOD: u8 = 3;
 
@@ -184,6 +188,9 @@ pub struct Settings {
     pub shortcuts: std::collections::BTreeMap<String, u32>,
     pub share_height: u32,
     pub share_fps: u32,
+    /// La meilleure qualité a déjà remplacé l'ancien choix d'origine.
+    #[serde(default)]
+    pub share_best: bool,
     /// Mode étiré : pas de bandes noires autour d'un jeu en 4/3.
     pub share_stretched: bool,
     /// Pendant que je partage mon écran, mon solde de Sparks ne s'affiche nulle part.
@@ -199,6 +206,8 @@ pub struct Settings {
     pub camera_id: Option<u64>,
     pub camera_place: zogmate_client::screen::CameraPlace,
     pub camera_size: zogmate_client::screen::CameraSize,
+    /// Ses couleurs, son cadrage et son arrière-plan.
+    pub camera_look: zogmate_client::camera::effects::Look,
     /// Ceux qui regardent mon partage d'un autre canal entendent le mien. Le nom
     /// a changé en 0.24, où c'est devenu le choix de départ : l'ancien réglage,
     /// enregistré même par qui n'y avait jamais touché, ne dit rien.
@@ -211,6 +220,8 @@ pub struct Settings {
     pub developer: bool,
     /// Mes spectateurs m'entendent même quand mon micro est coupé.
     pub stream_voice: bool,
+    /// On peut me chuchoter pendant que je partage mon écran.
+    pub share_whispers: bool,
     /// Disposition des partages regardés en même temps.
     pub stage_layout: super::stage::Layout,
     /// Place de la fenêtre des partages : gauche, haut, largeur, hauteur.
@@ -298,8 +309,12 @@ pub struct Settings {
     pub check_updates: bool,
     /// L'installer aussi, sans rien demander.
     pub auto_update: bool,
+    /// Les télécharger lentement, pour laisser la connexion au reste.
+    pub limit_updates: bool,
     /// Version que cet appareil a déjà tenté d'installer tout seul.
     pub update_tried: String,
+    /// La croix ferme Zogmate au lieu de le ranger près de l'horloge.
+    pub close_quits: bool,
     /// On a déjà dit que la croix range Zogmate près de l'horloge.
     pub tray_told: bool,
     /// Dernière modification des réglages partagés (secondes Unix).
@@ -328,6 +343,8 @@ pub struct Settings {
     /// Volume à rendre à ceux qui ont été coupés d'un clic.
     pub muted_volumes: BTreeMap<String, f32>,
     pub share_volumes: BTreeMap<String, f32>,
+    /// Volume à rendre aux partages qui ont été coupés d'un clic.
+    pub muted_shares: BTreeMap<String, f32>,
     /// Le panneau de droite montre la description du canal, pas les membres.
     /// Onglet du panneau de droite : 0 tchat, 1 membres, 2 infos.
     pub side_tab: u8,
@@ -364,6 +381,8 @@ pub struct Settings {
     pub calm: bool,
     /// Économie de ressources, propre à cet ordinateur.
     pub saver: Saver,
+    /// Ce qui s'y ajoute pendant qu'une application est en plein écran.
+    pub saver_game: InGame,
     /// Ma silhouette (0 = celle de mon identité).
     pub shape: u8,
     /// Sa tenue : un numéro par famille (voir `zogmate_proto::skin`), et si je l'ai
@@ -375,6 +394,8 @@ pub struct Settings {
     pub favorites: BTreeSet<super::closet::Item>,
     /// Je refuse les Sparks : plus rien ne part vers le registre.
     pub sparks_off: bool,
+    /// J'ai demandé un serveur à Zogmate, et la réponse n'est pas réglée.
+    pub offer_asked: bool,
     /// Code d'un ami ou d'un créateur, donné au premier lancement, tant que le registre n'a pas
     /// répondu.
     pub sponsor_code: String,
@@ -392,16 +413,37 @@ pub struct Settings {
     pub sparks_season_seen: (u32, u8),
     /// Combien de badges d'ancienneté m'ont été annoncés.
     pub sparks_medal_seen: usize,
+    /// Le badge des premiers m'a été annoncé.
+    pub sparks_alpha_seen: bool,
+    /// Badges donnés par le registre qui m'ont été annoncés.
+    pub sparks_badges_seen: Vec<u8>,
     /// Dernier jour où une envie m'a été annoncée dans la vitrine.
     pub sparks_shop_seen: u64,
     /// Gains uniques déjà reçus, que je ne veux plus voir dans la liste.
     pub sparks_hidden: Vec<String>,
+    /// Ce que j'ai réussi et que le registre n'a peut-être pas encore payé, avec son
+    /// jour : fermer Zogmate, pour une mise à jour par exemple, ne le perd pas.
+    pub sparks_deeds: Vec<(super::sparks::Deed, u64)>,
     /// Mon compte a été sauvegardé dans un fichier.
     pub backed_up: bool,
     /// Dernier rappel de sauvegarder mon compte (secondes Unix).
     pub backup_told: u64,
-    /// Personnes dont je bloque les pokes ou les chuchotements, par identité.
+    /// Personnes dont je bloque quelque chose, par identité.
     pub blocked: BTreeMap<String, Blocked>,
+}
+
+/// Juste après une mise à jour, un antivirus peut tenir un fichier un instant : on
+/// insiste, plutôt que de repartir sans lui.
+fn read_patiently(path: &Path) -> Option<String> {
+    use std::io::ErrorKind::{InvalidData, NotFound};
+    for _ in 0..20 {
+        match std::fs::read_to_string(path) {
+            Ok(text) => return Some(text),
+            Err(e) if matches!(e.kind(), NotFound | InvalidData) => return None,
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
+    }
+    None
 }
 
 /// Ce que je ne veux plus recevoir de quelqu'un.
@@ -412,6 +454,17 @@ pub struct Blocked {
     pub name: String,
     pub pokes: bool,
     pub whispers: bool,
+    pub tosses: bool,
+}
+
+impl Blocked {
+    pub fn what(&self) -> Blocks {
+        Blocks {
+            pokes: self.pokes,
+            whispers: self.whispers,
+            tosses: self.tosses,
+        }
+    }
 }
 
 impl Default for Settings {
@@ -447,8 +500,9 @@ impl Default for Settings {
             reply_key: 0,
             whisper_keys: Vec::new(),
             shortcuts: Default::default(),
-            share_height: 1080,
-            share_fps: 15,
+            share_height: BEST_SHARE.0,
+            share_fps: BEST_SHARE.1,
+            share_best: true,
             share_stretched: false,
             share_hides_sparks: false,
             hide_share_preview: false,
@@ -458,10 +512,12 @@ impl Default for Settings {
             camera_id: None,
             camera_place: Default::default(),
             camera_size: Default::default(),
+            camera_look: Default::default(),
             share_voices: true,
             share_to_channel: false,
             developer: false,
             stream_voice: true,
+            share_whispers: true,
             stage_layout: Default::default(),
             stage_rect: None,
             stage_apart: false,
@@ -508,7 +564,9 @@ impl Default for Settings {
             sync_devices: false,
             check_updates: true,
             auto_update: true,
+            limit_updates: false,
             update_tried: String::new(),
+            close_quits: false,
             tray_told: false,
             account_updated: 0,
             folders: Vec::new(),
@@ -524,18 +582,21 @@ impl Default for Settings {
             user_volumes: BTreeMap::new(),
             muted_volumes: BTreeMap::new(),
             share_volumes: BTreeMap::new(),
+            muted_shares: BTreeMap::new(),
             side_tab: 0,
             lobby_place: 0,
             lobby_light: 0,
             scene_hidden: false,
             calm: false,
             saver: Saver::default(),
+            saver_game: InGame::default(),
             shape: 0,
             skin: Vec::new(),
             skin_set: false,
             outfits: Vec::new(),
             favorites: BTreeSet::new(),
             sparks_off: false,
+            offer_asked: false,
             sponsor_code: String::new(),
             sparks_erased: false,
             sparks_receipt: None,
@@ -543,9 +604,12 @@ impl Default for Settings {
             sparks_present_seen: 0,
             sparks_season_seen: (0, 0),
             sparks_medal_seen: 0,
+            sparks_alpha_seen: false,
+            sparks_badges_seen: Vec::new(),
             sparks_shop_seen: 0,
             sparks_feedback_seen: 0,
             sparks_hidden: Vec::new(),
+            sparks_deeds: Vec::new(),
             backed_up: false,
             backup_told: 0,
             stage_place: Default::default(),
@@ -661,7 +725,7 @@ impl Settings {
             s.rendezvous = zogmate_client::net::random_hex(20);
             s.save();
         }
-        if s.recheck_mic() {
+        if s.recheck_mic() | s.raise_share() {
             s.save();
         }
         s.tidy_folders();
@@ -679,14 +743,24 @@ impl Settings {
         true
     }
 
+    /// Un partage part désormais de la meilleure qualité. Qui a gardé l'ancien choix
+    /// d'origine y passe, une fois ; tout autre choix reste. Vrai s'il faut enregistrer.
+    fn raise_share(&mut self) -> bool {
+        if self.share_best {
+            return false;
+        }
+        self.share_best = true;
+        if (self.share_height, self.share_fps) == (1080, 15) {
+            (self.share_height, self.share_fps) = BEST_SHARE;
+        }
+        true
+    }
+
     /// Relit les réglages. Une mise à jour ne doit jamais les perdre : fichier
-    /// abîmé ou introuvable, on reprend la copie faite au lancement d'avant.
+    /// abîmé ou introuvable, on reprend la copie du dernier enregistrement.
     fn read(path: &Path) -> Self {
         let copy = path.with_extension("bak");
-        let load = |p: &Path| {
-            let text = std::fs::read_to_string(p).ok()?;
-            Self::parse(&text)
-        };
+        let load = |p: &Path| Self::parse(&read_patiently(p)?);
         if let Some(s) = load(path) {
             let _ = std::fs::copy(path, copy);
             return s;
@@ -715,27 +789,32 @@ impl Settings {
         toml::Table::from_iter(known).try_into().ok()
     }
 
-    /// Touches de ce raccourci (0 = aucune).
+    /// Ce qui est ménagé en ce moment, plein écran compris.
+    pub fn saving(&self) -> Saver {
+        self.saver.with(self.saver_game, saver::full())
+    }
+
     /// Presque rien ne bouge : je l'ai demandé, ou pour ménager le processeur.
     pub fn still(&self) -> bool {
-        self.calm || self.saver.cpu
+        self.calm || self.saving().cpu
     }
 
     /// Les flammes en volume, sauf s'il faut ménager l'ordinateur.
     pub fn solid(&self) -> bool {
-        self.solid_flames && !self.saver.cpu && !self.saver.memory
+        self.solid_flames && !self.saving().cpu && !self.saving().memory
     }
 
     /// Les images du tchat s'affichent sans qu'on les demande.
     pub fn shows_images(&self) -> bool {
-        self.auto_download_images && !self.saver.network
+        self.auto_download_images && !self.saving().network
     }
 
     /// Les mises à jour se téléchargent toutes seules.
     pub fn fetches_updates(&self) -> bool {
-        self.auto_update && !self.saver.network
+        self.auto_update && !self.saving().network
     }
 
+    /// Touches de ce raccourci (0 = aucune).
     pub fn shortcut(&self, act: super::keys::Act) -> u32 {
         self.shortcuts.get(act.id()).copied().unwrap_or(0)
     }
@@ -776,6 +855,7 @@ impl Settings {
         s.user_volumes = d.user_volumes;
         s.muted_volumes = d.muted_volumes;
         s.share_volumes = d.share_volumes;
+        s.muted_shares = d.muted_shares;
         s.stage_layout = d.stage_layout;
         s.stage_rect = d.stage_rect;
         s.stage_apart = d.stage_apart;
@@ -786,9 +866,12 @@ impl Settings {
         s.update_tried.clear();
         s.tray_told = d.tray_told;
         s.backup_told = d.backup_told;
+        s.sparks_deeds = d.sparks_deeds;
         s.folded = d.folded;
         s.language = d.language;
         s.saver = d.saver;
+        s.saver_game = d.saver_game;
+        s.limit_updates = d.limit_updates;
         s.servers.retain(|b| !b.hosted);
         // « Vu pour la dernière fois » change sans cesse : chaque appareil
         // garde le sien.
@@ -836,6 +919,7 @@ impl Settings {
         r.user_volumes = self.user_volumes.clone();
         r.muted_volumes = self.muted_volumes.clone();
         r.share_volumes = self.share_volumes.clone();
+        r.muted_shares = self.muted_shares.clone();
         r.stage_layout = self.stage_layout;
         r.stage_rect = self.stage_rect;
         r.stage_apart = self.stage_apart;
@@ -843,11 +927,14 @@ impl Settings {
         r.media_volume = self.media_volume;
         r.language = self.language.clone();
         r.saver = self.saver;
+        r.saver_game = self.saver_game;
+        r.limit_updates = self.limit_updates;
         r.sync_devices = self.sync_devices;
         r.account_updated = self.account_updated;
         r.update_tried = self.update_tried.clone();
         r.tray_told = self.tray_told;
         r.backup_told = self.backup_told;
+        r.sparks_deeds = self.sparks_deeds.clone();
         r.folded = self.folded.clone();
         let mut servers: Vec<Bookmark> =
             self.servers.iter().filter(|b| b.hosted).cloned().collect();
@@ -866,6 +953,65 @@ impl Settings {
         *self = r;
         self.tidy_folders();
         true
+    }
+
+    /// Comme [`Self::apply_shared`], pour deux appareils du même compte déjà en
+    /// route. Un réglage que l'autre ne connaît pas (sa version est plus ancienne)
+    /// ou que je ne comprends pas garde ma valeur, et ce qui est acquis le reste.
+    /// Rien si le texte est illisible ; vrai si l'autre appareil a quelque chose à
+    /// apprendre de celui-ci.
+    pub fn sync_shared(&mut self, text: &str) -> Option<bool> {
+        let mut all: toml::Table = text.parse().ok()?;
+        all.retain(|key, value| {
+            let alone = toml::Table::from_iter([(key.to_string(), value.clone())]);
+            alone.try_into::<Self>().is_ok()
+        });
+        let mine = toml::Table::try_from(&*self).ok()?;
+        // Absent des réglages d'origine, un réglage vide ne s'écrit pas : on ne peut
+        // pas dire que l'autre l'ignore.
+        for key in toml::Table::try_from(Self::default()).ok()?.keys() {
+            if let (false, Some(value)) = (all.contains_key(key), mine.get(key)) {
+                all.insert(key.clone(), value.clone());
+            }
+        }
+        let before = self.clone();
+        if !self.apply_shared(&toml::to_string(&all).ok()?) {
+            return None;
+        }
+        Some(self.keep_marks(&before))
+    }
+
+    /// Ce qui ne se défait pas : l'autre appareil a pu l'ignorer en enregistrant
+    /// ses réglages après les miens. Vrai si quelque chose lui manquait.
+    fn keep_marks(&mut self, mine: &Self) -> bool {
+        let marks = |s: &Self| {
+            (
+                (s.backed_up, s.toured),
+                (s.sparks_gift_seen, s.sparks_present_seen),
+                (s.sparks_feedback_seen, s.sparks_shop_seen),
+                (s.sparks_season_seen, s.sparks_medal_seen),
+                s.sparks_badges_seen.len(),
+            )
+        };
+        let theirs = marks(self);
+        self.backed_up |= mine.backed_up;
+        self.toured |= mine.toured;
+        // Compte Sparks effacé là-bas : ses numéros repartent de zéro.
+        if !self.sparks_erased {
+            self.sparks_gift_seen = self.sparks_gift_seen.max(mine.sparks_gift_seen);
+            self.sparks_present_seen = self.sparks_present_seen.max(mine.sparks_present_seen);
+            self.sparks_feedback_seen = self.sparks_feedback_seen.max(mine.sparks_feedback_seen);
+            self.sparks_shop_seen = self.sparks_shop_seen.max(mine.sparks_shop_seen);
+            self.sparks_season_seen = self.sparks_season_seen.max(mine.sparks_season_seen);
+            self.sparks_medal_seen = self.sparks_medal_seen.max(mine.sparks_medal_seen);
+            let known = self.sparks_badges_seen.clone();
+            let mine_too = mine.sparks_badges_seen.iter();
+            (self.sparks_badges_seen).extend(mine_too.filter(|n| !known.contains(n)));
+            if self.sparks_receipt.is_none() {
+                self.sparks_receipt = mine.sparks_receipt.clone();
+            }
+        }
+        marks(self) != theirs
     }
 
     /// Comment cette notification se fait entendre. Sans choix, comme avant
@@ -966,8 +1112,10 @@ impl Settings {
             .and_then(|()| std::fs::rename(&new, path))
             // Un antivirus peut tenir le fichier : on écrit alors dedans.
             .or_else(|_| std::fs::write(path, &text));
-        if let Err(e) = written {
-            tracing::warn!("enregistrement des réglages : {e}");
+        match written {
+            // La copie suit : si elle sert un jour, il n'y manquera rien.
+            Ok(()) => drop(std::fs::copy(path, path.with_extension("bak"))),
+            Err(e) => tracing::warn!("enregistrement des réglages : {e}"),
         }
     }
 
@@ -1231,6 +1379,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zogmate_registre::rules::First;
 
     #[test]
     fn the_muted_game_comes_back_at_its_volume() {
@@ -1267,6 +1416,29 @@ mod tests {
     }
 
     #[test]
+    fn the_webcam_stays_where_it_was_dropped() {
+        use zogmate_client::screen::CameraPlace::*;
+        for place in [Free(1234, 10_000), TopLeft] {
+            let look = zogmate_client::camera::effects::Look {
+                zoom: 150,
+                behind: zogmate_client::camera::effects::Behind::Scene,
+                place: 11,
+                moving: false,
+                ..Default::default()
+            };
+            let set = Settings {
+                camera_place: place,
+                camera_look: look.clone(),
+                ..Default::default()
+            };
+            let text = toml::to_string_pretty(&set).unwrap();
+            let back = Settings::parse(&text).unwrap();
+            assert_eq!(back.camera_place, place);
+            assert_eq!(back.camera_look, look);
+        }
+    }
+
+    #[test]
     fn an_update_keeps_what_was_set() {
         // Réglages d'une version d'avant la 0.19.2.
         let old = "volume = 0.4\n[user_volumes]\nfort = 0.4\nmuet = 0.0\nfaible = 1.8";
@@ -1293,6 +1465,24 @@ mod tests {
                 assert_eq!(new.get(&key), Some(&value), "{key}");
             }
         }
+    }
+
+    #[test]
+    fn a_share_starts_at_its_best() {
+        let new = Settings::default();
+        assert_eq!((new.share_height, new.share_fps), (0, 60));
+        assert!(new.share_audio && new.share_voices && !new.share_to_channel);
+        // L'ancien choix d'origine y passe une fois ; repris ensuite, il reste.
+        let mut s = Settings::parse("share_height = 1080\nshare_fps = 15").unwrap();
+        assert!(s.raise_share());
+        assert_eq!((s.share_height, s.share_fps), (0, 60));
+        (s.share_height, s.share_fps) = (1080, 15);
+        assert!(!s.raise_share());
+        assert_eq!((s.share_height, s.share_fps), (1080, 15));
+        // Un choix fait à la main ne bouge pas.
+        let mut s = Settings::parse("share_height = 720\nshare_fps = 60").unwrap();
+        s.raise_share();
+        assert_eq!((s.share_height, s.share_fps), (720, 60));
     }
 
     #[test]
@@ -1326,7 +1516,7 @@ mod tests {
         // Enregistrer par-dessus un fichier existant marche aussi.
         s.volume = 0.5;
         s.write(&path);
-        assert_eq!(Settings::read(&path).volume, 0.5);
+        // Sans même relancer Zogmate, la copie a le dernier enregistrement.
         for broken in ["", "volume = 0.", "volume = 0.2\n[user_vol"] {
             std::fs::write(&path, broken).unwrap();
             let s = Settings::read(&path);
@@ -1419,6 +1609,11 @@ mod tests {
                 network: true,
                 ..Default::default()
             },
+            saver_game: InGame {
+                on: true,
+                memory: false,
+                ..Default::default()
+            },
             sync_devices: true,
             ..Default::default()
         };
@@ -1432,12 +1627,71 @@ mod tests {
         assert_eq!(b.ptt_key, 0x42);
         assert!(b.sync_devices);
         assert!(b.saver.network && !b.still());
+        assert!(b.saver_game.on && !b.saver_game.memory);
         let addresses: Vec<&str> = b.servers.iter().map(|s| s.address.as_str()).collect();
         assert_eq!(addresses, ["192.168.1.2", "Les-copains#0123456789"]);
         assert_eq!(b.friends[0].last_seen, 900);
         // Les deux appareils partagent désormais exactement la même chose.
         assert_eq!(b.shared_toml(), shared);
         assert!(!b.apply_shared("ceci n'est pas du TOML ["));
+    }
+
+    /// Un autre appareil, resté sur une version d'avant ou réglé sans savoir,
+    /// ne me fait rien perdre.
+    #[test]
+    fn another_device_never_undoes_what_is_done() {
+        let mut mine = Settings {
+            backed_up: true,
+            toured: true,
+            sparks_gift_seen: 4,
+            sparks_season_seen: (0, 3),
+            poke_shake: !Settings::default().poke_shake,
+            ..Default::default()
+        };
+        mine.sparks_deeds
+            .push((super::super::sparks::Deed::First(First::Clip), 9));
+        let theirs = Settings {
+            nickname: "Thomas".into(),
+            sparks_gift_seen: 6,
+            ..Default::default()
+        };
+        // Sa version ne connaît pas ce réglage, et la mienne ne comprend pas l'autre.
+        let mut text: toml::Table = theirs.shared_toml().parse().unwrap();
+        text.remove("poke_shake");
+        text.insert("mode".into(), "Inconnu".into());
+        let text = toml::to_string(&text).unwrap();
+        let shake = mine.poke_shake;
+        assert_eq!(mine.sync_shared(&text), Some(true));
+        assert_eq!(mine.nickname, "Thomas");
+        assert!(mine.backed_up && mine.toured && mine.poke_shake == shake);
+        assert_eq!(
+            (mine.sparks_gift_seen, mine.sparks_season_seen),
+            (6, (0, 3))
+        );
+        assert_eq!(mine.sparks_deeds.len(), 1);
+        // L'autre l'apprend à son tour, et la discussion s'arrête là.
+        let mut theirs = theirs;
+        assert_eq!(theirs.sync_shared(&mine.shared_toml()), Some(false));
+        assert!(theirs.backed_up);
+        assert_eq!(mine.sync_shared(&theirs.shared_toml()), Some(false));
+        assert_eq!(mine.sync_shared("ceci n'est pas du TOML ["), None);
+    }
+
+    /// Une mise à jour ferme Zogmate avant la réponse du registre.
+    #[test]
+    fn a_deed_waits_for_the_next_launch() {
+        use super::super::sparks::Deed;
+        let deeds = vec![
+            (Deed::First(First::Clip), 3),
+            (Deed::Quest(zogmate_registre::rules::Quest::Poke), 20_000),
+        ];
+        let s = Settings {
+            sparks_deeds: deeds.clone(),
+            ..Default::default()
+        };
+        let text = toml::to_string_pretty(&s).unwrap();
+        assert_eq!(Settings::parse(&text).unwrap().sparks_deeds, deeds);
+        assert!(!s.shared_toml().contains("poke = "));
     }
 
     #[test]

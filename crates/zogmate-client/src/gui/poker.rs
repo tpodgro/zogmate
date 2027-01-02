@@ -4,7 +4,7 @@ use super::games::{Seats, act_name};
 use super::i18n::tr;
 use super::premove::{self, Premove, Wish};
 use super::theme;
-use super::{App, blaze, cash, emoji, form, fuse, lobby, motion, pace, parlor};
+use super::{App, cash, emoji, form, fuse, lobby, motion, pace, parlor};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2, pos2, vec2};
 use form::Btn;
 use parlor::{FELT, Spot, View};
@@ -110,7 +110,7 @@ impl App {
         let all = ui.available_rect_before_wrap();
         let me = seats.me.filter(|i| v.hands.get(*i).is_some());
         // La relance prend sa propre ligne quand tout ne tient pas sur une seule.
-        let narrow = all.width() < 780.0;
+        let narrow = all.width() < 900.0;
         // Un cashgame se rejoint en cours de route.
         let joins = me.is_none()
             && !self.play.far
@@ -714,7 +714,6 @@ impl App {
             return;
         }
         let (min, max) = v.raise;
-        let step = v.blinds.1.max(1);
         // Un nouveau tour repart de la plus petite relance.
         let key = (v.number, v.board.len(), v.call, min);
         if self.play.raise.0 != key {
@@ -724,16 +723,8 @@ impl App {
         *raise = (*raise).clamp(min, max.max(min));
         let can_raise = max > 0;
         let slider = |ui: &mut egui::Ui, raise: &mut u32, width: f32| {
-            ui.spacing_mut().slider_width = width;
             ui.visuals_mut().widgets.inactive.bg_fill = Color32::from_rgb(0x5a, 0x4a, 0x45);
-            let pick = egui::Slider::new(raise, min..=max)
-                .show_value(false)
-                .trailing_fill(true);
-            if blaze::slider(ui, pick).changed() && *raise != max {
-                *raise = (*raise / step * step).clamp(min, max);
-            }
-            // Le montant se lit et s'écrit ici : rien d'autre ne change de largeur.
-            cash::number(ui, raise, min, max);
+            cash::stake(ui, raise, (min, max), width);
             for (label, to) in [
                 (tr("Pot"), v.pot + v.call * 2 + hand.bet),
                 (tr("Tapis"), max),
@@ -755,7 +746,7 @@ impl App {
             (false, false) => tr("Relancer").to_string(),
         };
         let wide = match (can_raise, narrow) {
-            (true, false) => 740.0,
+            (true, false) => 860.0,
             (true, true) => 420.0,
             (false, _) => 270.0,
         };
@@ -789,16 +780,22 @@ impl App {
                 play = Some(if v.call == 0 { Move::Check } else { Move::Call });
             }
             if can_raise {
-                if Btn::plain(&more).show(&mut ui) {
+                // « Tapis » est plus court que « Relancer » : sans place gardée, tout
+                // glisserait sous la souris.
+                let others = [tr("Tapis"), tr("Miser"), tr("Relancer")];
+                if Btn::plain(&more).others(&others).show(&mut ui) {
                     play = Some(Move::Raise(*raise));
                 }
-                slider(&mut ui, raise, 100.0);
+                // « Suivre à tapis » est long : le curseur prend ce qui reste.
+                let room = (ui.available_width() - 305.0).clamp(50.0, 140.0);
+                slider(&mut ui, raise, room);
             }
         }
         if can_raise && narrow {
             let above = row_rect.translate(vec2(0.0, -54.0));
-            let mut ui = centered(ui, 420.0, above);
-            let room = (ui.available_width() - 260.0).clamp(60.0, 170.0);
+            let mut ui = centered(ui, 520.0, above);
+            ui.spacing_mut().item_spacing.x = 6.0;
+            let room = (ui.available_width() - 310.0).clamp(50.0, 200.0);
             slider(&mut ui, raise, room);
         }
         if let Some(play) = play.filter(|_| !early) {

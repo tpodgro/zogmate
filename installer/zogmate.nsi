@@ -28,8 +28,10 @@ InstallDirRegKey HKCU "Software\Zogmate" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
 ; Les images du lobby sont dans l'application et dans le serveur : un grand
-; dictionnaire ne les compte qu'une fois.
-SetCompressorDictSize 64
+; dictionnaire ne les compte qu'une fois. Il doit dépasser l'écart entre les deux
+; copies (environ 76 Mo en 0.40.0) : à 64 Mo, l'installeur a doublé de poids. À
+; 192 Mo, makensis (32 bits) manque de mémoire.
+SetCompressorDictSize 96
 
 !define MUI_ICON "..\assets\zogmate.ico"
 !define MUI_UNICON "..\assets\zogmate.ico"

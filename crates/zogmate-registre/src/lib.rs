@@ -9,16 +9,20 @@
 //! * `ledger` : les comptes, reconstruits depuis un journal jamais réécrit.
 //! * `pots`, `cash` : les mises d'un tournoi, et les caves d'un cashgame.
 //! * `creators`, `clicks` : les codes créateur, et les clics sur leur lien.
+//! * `medals` : les badges du profil.
 //! * `feedback` : les idées et les problèmes envoyés, et ce qu'ils deviennent.
 //! * `signed` : demandes signées par l'application, reçus signés par le registre.
 //! * `follow` : prévient l'application dès que son compte change.
 //! * `census` : combien de serveurs sont allumés, en mémoire seulement.
+//! * `aliases` : les noms courts des serveurs, et quand ils se libèrent.
+//! * `offers` : les demandes de serveur offert, et leur réponse.
 //! * `http` : le service, à placer derrière un serveur web qui fournit le HTTPS.
 //!
 //! Limite connue : l'application est libre, une version modifiée peut donc
 //! prétendre qu'on parle. Le registre mesure le temps avec sa propre horloge et
 //! plafonne les gains : tricher ne rapporte pas plus qu'un usage normal.
 
+pub mod aliases;
 pub mod cash;
 pub mod census;
 pub mod clicks;
@@ -27,7 +31,9 @@ pub mod feedback;
 pub mod follow;
 pub mod http;
 pub mod ledger;
+pub mod medals;
 pub mod moves;
+pub mod offers;
 pub mod pots;
 pub mod rules;
 pub mod signed;

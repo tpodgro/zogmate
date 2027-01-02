@@ -4,13 +4,16 @@
 
 use crate::screen::Frame;
 use anyhow::{Result, bail};
+use effects::{Effects, Look};
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};
 
+mod cutout;
 #[cfg(windows)]
 #[allow(non_snake_case)] // noms des méthodes COM
 mod directshow;
+pub mod effects;
 
 /// Une webcam branchée, ou une webcam virtuelle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +53,8 @@ pub fn list() -> Vec<CameraInfo> {
 struct State {
     seq: u64,
     frame: Option<Arc<Frame>>,
+    /// Taille donnée par la webcam, avant le cadrage.
+    size: (u32, u32),
     error: Option<String>,
 }
 
@@ -58,6 +63,15 @@ struct State {
 pub struct Feed {
     state: Mutex<State>,
     news: Condvar,
+    effects: Mutex<Effects>,
+}
+
+/// Ce qu'on change à l'image de toutes mes webcams.
+static LOOK: Mutex<Option<Arc<Look>>> = Mutex::new(None);
+
+/// Change l'image de mes webcams, dès la prochaine, partage en cours compris.
+pub fn set_look(look: &Look) {
+    *LOOK.lock().unwrap() = (!look.plain()).then(|| Arc::new(look.clone()));
 }
 
 impl Feed {
@@ -65,6 +79,11 @@ impl Feed {
     pub fn latest(&self) -> Option<(u64, Arc<Frame>)> {
         let s = self.state.lock().unwrap();
         s.frame.clone().map(|f| (s.seq, f))
+    }
+
+    /// Taille donnée par la webcam, avant le cadrage.
+    pub fn size(&self) -> (u32, u32) {
+        self.state.lock().unwrap().size
     }
 
     pub fn error(&self) -> Option<String> {
@@ -94,7 +113,19 @@ impl Feed {
     }
 
     pub(crate) fn push(&self, frame: Frame) {
+        let look = LOOK.lock().unwrap().clone().unwrap_or_default();
+        let size = (frame.width, frame.height);
+        let changed = self.effects.lock().unwrap().apply(&look, frame);
+        // Mieux vaut sauter une image que montrer ce qui devait être caché.
+        let frame = match changed {
+            Ok(frame) => frame,
+            Err(e) => {
+                tracing::debug!("effets de la webcam : {e:#}");
+                return;
+            }
+        };
         let mut s = self.state.lock().unwrap();
+        s.size = size;
         s.seq += 1;
         s.frame = Some(Arc::new(frame));
         self.news.notify_all();

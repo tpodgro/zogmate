@@ -316,7 +316,7 @@ impl App {
         form::note(
             ui,
             tr(
-                "Le créateur de Zogmate reçoit ton texte, ta capture si tu en joins une, la version de l'application et le tag de ton compte. N'y mets rien de secret.",
+                "Le créateur de Zogmate reçoit ton texte, ta capture si tu en joins une, la version de l'application, ton pseudo et le tag de ton compte. N'y mets rien de secret.",
             ),
         );
         if paste {
@@ -330,6 +330,7 @@ impl App {
                 topic,
                 text,
                 version,
+                name: self.settings.nickname.trim().to_string(),
                 picture,
             });
         }

@@ -32,6 +32,16 @@ demandes :
   nulle part. L'administrateur de Zogmate ne voit que des totaux. Pour couper : serveur
   arrêté, « Compter ce serveur » dans ses réglages avancés, ou `count = false` dans la
   configuration.
+- **Alias court d'un serveur** (seulement si la personne qui héberge en choisit un) : toutes
+  les cinq minutes, le serveur envoie au registre de Zogmate l'alias voulu, son
+  certificat public, et depuis combien de temps trois personnes différentes n'y sont
+  plus passées. Jamais qui, ni son adresse de connexion. Pour faire ce calcul, le serveur
+  garde chez lui le dernier passage de chaque identité, pendant trente jours. Le registre
+  garde l'alias, l'empreinte du serveur, ses heures en ligne de la semaine et la date de sa
+  dernière activité. Il voit l'adresse IP qui l'envoie, et la garde en mémoire sans
+  l'écrire, pour limiter le nombre d'alias par foyer. L'alias est public : qui le connaît
+  peut trouver le serveur. Quand tu tapes un nom court, l'application demande au registre
+  quel serveur il désigne : il voit ce nom et ton adresse IP, et ne les note pas.
 - **Activité publique d'un serveur** (désactivée par défaut) : la personne qui
   héberge un serveur peut le montrer sur un site web. N'importe qui voit alors ses
   canaux et, pour chaque personne connectée, son pseudo, son rôle, sa couleur, son
@@ -112,46 +122,67 @@ demandes :
   (compté jusqu'à cinq), tes défis du jour réussis (poker quelqu'un, réagir à un
   message, etc., sans dire qui ni quoi), tes premières fois (rejoindre un serveur,
   ajouter un ami, etc.), tes
-  parrainages, tes codes, tes achats, et les Sparks
+  parrainages, les parties que tu gagnes (à quel jeu, et le numéro de la partie, tiré au
+  hasard), dix au plus par jeu, les badges que tu choisis de montrer, tes codes, tes achats, le moment où tu portes pour la première fois un objet
+  acheté depuis moins de quatorze jours (il ne se rembourse alors plus que dans l'heure qui
+  suit l'achat), et les Sparks
   et les objets que tu offres (à qui, et combien ou lesquels).
   Les défis de la semaine et ta saison se calculent avec ces mêmes nouvelles : le
   registre retient tes étoiles, tes défis réussis et tes paliers.
-  Jamais tes messages, ta voix, ton pseudo ni l'adresse des serveurs. Tant que l'application est ouverte, elle reste
+  Jamais tes messages, ta voix ni l'adresse des serveurs, et ton pseudo seulement si
+  tu envoies un feedback. Tant que l'application est ouverte, elle reste
   connectée au registre, qui la prévient dès que ton solde ou tes objets changent. Il voit
   donc ton adresse IP pendant ce temps, et ne l'enregistre pas. La liste des objets que tu as débloqués, signée, est
   transmise aux serveurs où tu te connectes, qui la montrent à leurs membres. Elle dit aussi
   quel jour ton compte Sparks a été ouvert, sans l'heure : c'est ta date de création,
-  affichée sur ton profil avec ton badge d'ancienneté. Elle contient aussi ta liste
+  affichée sur ton profil avec ton badge d'ancienneté. Elle dit de même si ton compte fait
+  partie des tout premiers, qui ont le badge Flamme Alpha. Elle donne tous les badges que tu
+  as gagnés et ceux que tu montres : ta carte n'en affiche que six, mais un serveur peut lire
+  toute la liste. Elle contient aussi ta liste
   d'envies, si tu en fais une : les membres de ces serveurs la voient sur ton profil. Le
   registre la garde tant que tu n'en retires pas les objets.
   Si tu donnes le **code d'un créateur** en arrivant, le registre retient que ton compte est
   venu avec ce code, et si ton application vient du Microsoft Store, de l'installeur ou
   d'ailleurs. Il en tire des totaux par code et par mois : combien d'inscrits, combien sont
   restés trois jours. Le créateur et l'administrateur voient ces totaux, jamais qui s'est inscrit.
-  Si tu mises des Sparks au poker, le registre reçoit aussi le numéro de la partie,
-  tiré au hasard, ta mise, et si tu as gagné ou perdu : il sait donc quels comptes
-  ont misé dans la même partie. En cashgame, il reçoit après chaque coup ce que chaque
+  Si tu mises des Sparks dans un jeu, le registre reçoit aussi le numéro de la partie,
+  tiré au hasard, ta mise, et qui a gagné : il sait donc quels comptes
+  ont misé dans la même partie. Au poker en cashgame, il reçoit après chaque coup ce que chaque
   compte de la table a gagné ou perdu depuis son arrivée, ce que chacun apporte et ce
   avec quoi il repart. Il ne reçoit ni les cartes, ni le nom du serveur.
   L'administrateur du registre peut retrouver un compte par son tag ou son code de
   parrainage, voir son solde, ses objets et les codes cadeaux utilisés, et les
-  corriger. Il ne voit ni ton pseudo, ni quand ou avec qui tu parles. Le journal du
+  corriger. Il ne voit pas quand ou avec qui tu parles, et ne voit ton pseudo que sur tes
+  feedbacks. Le journal du
   registre garde les dons, avec l'identité des deux personnes. Celle qui reçoit voit
   de qui vient le don. Un objet offert suit la même règle.
   Le registre te rend, quand tu ouvres l'historique de tes Sparks, les derniers mouvements
   de ton solde. Personne d'autre ne peut le demander.
   Si tu envoies un feedback (Réglages, Feedback), le registre garde ton texte, son
-  sujet, sa date et la version de l'application, avec ta clé publique d'identité.
-  L'administrateur lit le texte et voit ton tag, puis dit si le feedback est retenu ou
-  traité. Si tu y joins une capture d'écran, il la voit aussi : elle part réduite, sans ce
+  sujet, sa date et la version de l'application, avec ton pseudo du moment et ta clé
+  publique d'identité. L'administrateur lit le texte et voit ton pseudo et ton tag, puis dit si le feedback est retenu ou
+  traité. Il voit aussi un classement des comptes selon leurs feedbacks envoyés, retenus
+  et traités. Si tu y joins une capture d'écran, il la voit aussi : elle part réduite, sans ce
   que le fichier disait d'autre (lieu, appareil, date). Le registre garde les 200
   dernières captures reçues, hors de ses sauvegardes, et efface les tiennes avec ton compte.
+  Une copie du feedback (texte, capture, pseudo, tag, date et version) arrive aussi dans la boîte
+  `contact@zogmate.com`, hébergée par Infomaniak. Effacer ton compte n'efface pas cette copie :
+  écris à cette adresse pour la faire retirer.
+  Si tu demandes un **serveur hébergé par Zogmate**, le registre garde ta demande : le nom du
+  serveur, le nombre de personnes, ta phrase sur le groupe, ton pseudo du moment, sa date et ta clé publique
+  d'identité. L'administrateur la lit pour répondre. Une demande refusée s'efface au bout de
+  trente jours, et tu peux retirer la tienne tant qu'elle attend. Une demande acceptée reste tant que le
+  serveur existe. L'application demande s'il reste des places quand tu ouvres « Ton
+  serveur », sauf si tu as refusé les Sparks.
   Refuser les Sparks arrête les envois et garde tes objets. Au même endroit, tu peux
   effacer ton compte Sparks : le registre retire aussitôt ton identité, ton solde,
   tes objets, tes parrainages, tes codes et tes feedbacks. Un don reste compté chez l'autre personne,
   sans ton identité. Ton compte reste dans les sauvegardes du registre, gardées trente
   jours. Si l'administrateur a corrigé ton compte, ton tag reste dans son
   journal. Les serveurs oublient tes objets à ta prochaine connexion.
+- **Nous écrire** : un message envoyé à `contact@zogmate.com` arrive dans une boîte hébergée
+  par Infomaniak. L'administrateur le lit et y répond, aussi depuis son panel, qui n'en garde
+  pas de copie. Le journal du panel retient à quelle adresse une réponse est partie.
 - **Lien d'un créateur** (`zogmate.com/?code=…`) : sur cette adresse seulement, le site
   prévient le registre de la visite et des clics vers le Microsoft Store, l'installeur ou la
   version web. Il n'y a ni cookie ni identifiant. Pour ne compter chacun qu'une fois par jour,

@@ -1,8 +1,8 @@
 //! Lecteur de vidéos et de sons dans le fil de discussion (voir
 //! `zogmate_client::video`).
 
-use super::theme::{bold, pal};
-use super::{App, icons};
+use super::theme::{self, bold, pal};
+use super::{App, blaze, icons, profile};
 use crate::i18n::tr;
 use eframe::egui::{self, Color32, RichText};
 use std::path::Path;
@@ -68,7 +68,7 @@ pub(super) fn upload(
     let look = egui::TextureOptions::LINEAR;
     match texture {
         Some((serial, tex)) => {
-            tex.set(image, look);
+            super::stage::repaint(tex, image);
             *serial = frame.serial;
         }
         None => *texture = Some((frame.serial, ctx.load_texture("video", image, look))),
@@ -367,21 +367,7 @@ impl VideoUi {
 /// Curseur de volume et son pourcentage, que l'on peut aussi écrire. À poser
 /// dans une ligne remplie de droite à gauche. `max` : 1.0 pour 100 %.
 pub(super) fn volume(ui: &mut egui::Ui, width: f32, value: f32, max: f32) -> Option<f32> {
-    let mut new = None;
-    let mut percent = (value * 100.0).round();
-    ui.scope(|ui| {
-        ui.style_mut().override_font_id = Some(egui::FontId::proportional(13.0));
-        ui.spacing_mut().interact_size = egui::vec2(46.0, 20.0);
-        let tip = tr("Volume : clique pour écrire un nombre, ou fais glisser");
-        let number = egui::DragValue::new(&mut percent)
-            .range(0.0..=max * 100.0)
-            .speed(0.4)
-            .fixed_decimals(0)
-            .suffix(" %");
-        if ui.add(number).on_hover_text(tip).changed() {
-            new = Some(percent / 100.0);
-        }
-    });
+    let mut new = written(ui, value, max);
     if width <= 0.0 {
         return new.filter(|v| (v - value).abs() > 0.001);
     }
@@ -390,6 +376,142 @@ pub(super) fn volume(ui: &mut egui::Ui, width: f32, value: f32, max: f32) -> Opt
         new = Some((v * max * 100.0).round() / 100.0);
     }
     new.filter(|v| (v - value).abs() > 0.001)
+}
+
+/// Le pourcentage, qu'on écrit ou qu'on fait glisser. Sa largeur ne bouge pas.
+fn written(ui: &mut egui::Ui, value: f32, max: f32) -> Option<f32> {
+    let mut percent = (value * 100.0).round();
+    ui.scope(|ui| {
+        ui.style_mut().override_font_id = Some(egui::FontId::proportional(13.0));
+        ui.spacing_mut().button_padding = egui::vec2(4.0, 1.0);
+        ui.spacing_mut().interact_size = WRITTEN;
+        let tip = tr("Volume : clique pour écrire un nombre, ou fais glisser");
+        let number = egui::DragValue::new(&mut percent)
+            .range(0.0..=max * 100.0)
+            .speed(0.4)
+            .fixed_decimals(0)
+            .suffix(" %");
+        let r = ui.add_sized(WRITTEN, number).on_hover_text(tip);
+        r.changed().then_some(percent / 100.0)
+    })
+    .inner
+}
+
+const WRITTEN: egui::Vec2 = egui::vec2(52.0, 20.0);
+
+/// Un curseur de volume et son pourcentage, de gauche à droite. La souris le tire,
+/// la molette et les flèches avancent de 1 %. Vrai quand il change.
+pub(super) fn level(ui: &mut egui::Ui, value: &mut f32, max: f32, tip: &str) -> bool {
+    let before = *value;
+    let r = blaze::slider(ui, profile::percent(value, max).show_value(false)).on_hover_text(tip);
+    let turned = notches(ui, &r);
+    if turned != 0.0 {
+        *value = ((*value * 100.0).round() + turned).clamp(0.0, max * 100.0) / 100.0;
+    }
+    if let Some(v) = written(ui, *value, max) {
+        *value = v;
+    }
+    (*value - before).abs() > 0.001
+}
+
+/// Les crans de molette tournés au-dessus de `r`. La page, elle, ne défile pas.
+pub(super) fn notches(ui: &egui::Ui, r: &egui::Response) -> f32 {
+    if !r.hovered() {
+        return 0.0;
+    }
+    ui.input_mut(|i| {
+        i.smooth_scroll_delta = egui::Vec2::ZERO;
+        let wheel = |e: &egui::Event| match e {
+            egui::Event::MouseWheel { delta, .. } if delta.y != 0.0 => delta.y.signum(),
+            _ => 0.0,
+        };
+        i.events.iter().map(wheel).sum::<f32>()
+    })
+}
+
+/// Où la souris tire `r`, dès l'appui : attendre qu'elle ait bougé ferait sauter
+/// le curseur au départ.
+fn pulled(ui: &egui::Ui, r: &egui::Response) -> Option<egui::Pos2> {
+    let moved = ui.input(|i| {
+        let p = &i.pointer;
+        p.primary_pressed() || p.primary_down() && p.delta() != egui::Vec2::ZERO
+    });
+    r.interact_pointer_pos()
+        .filter(|_| moved && r.is_pointer_button_down_on())
+}
+
+/// Le curseur de volume debout, là où il n'y a pas la place de le coucher. Il
+/// s'ouvre au survol de `button`, au-dessus, et reste tant que la souris est sur
+/// l'un des deux. `id` : sa mémoire, voir [`upright_open`].
+pub(super) fn upright(
+    ui: &egui::Ui,
+    id: egui::Id,
+    button: &egui::Response,
+    value: f32,
+    max: f32,
+) -> Option<f32> {
+    const SIZE: egui::Vec2 = egui::vec2(56.0, 150.0);
+    let screen = ui.ctx().screen_rect();
+    let near = button.rect;
+    // Au-dessus, ou au-dessous s'il n'y a pas la place.
+    let top = match near.top() - SIZE.y - 6.0 {
+        y if y >= screen.top() + 4.0 => y,
+        _ => near.bottom() + 6.0,
+    };
+    let left = (near.center().x - SIZE.x / 2.0).min(screen.right() - SIZE.x - 4.0);
+    let panel = egui::Rect::from_min_size(egui::pos2(left.max(screen.left() + 4.0), top), SIZE);
+    let (open, held): (bool, bool) = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    // L'espace entre les deux compte aussi : on le traverse pour y aller.
+    let around = |m: egui::Pos2| panel.union(near).contains(m);
+    let stays = open && (held || ui.ctx().pointer_latest_pos().is_some_and(around));
+    if !button.hovered() && !stays {
+        ui.data_mut(|d| d.remove::<(bool, bool)>(id));
+        return None;
+    }
+    let area = egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .fixed_pos(panel.min)
+        .show(ui.ctx(), |ui| {
+            let (rect, r) = ui.allocate_exact_size(SIZE, egui::Sense::click_and_drag());
+            let label = tr("Volume : glisse, ou tourne la molette pour avancer de 1 %");
+            r.widget_info(|| egui::WidgetInfo::slider(true, f64::from(value * 100.0), label));
+            let p = pal();
+            let rail = egui::Rect::from_min_max(
+                egui::pos2(rect.center().x - 2.5, rect.top() + 38.0),
+                egui::pos2(rect.center().x + 2.5, rect.bottom() - 16.0),
+            );
+            let mut new = value;
+            if let Some(pos) = pulled(ui, &r) {
+                new = (rail.bottom() - pos.y) / rail.height() * max;
+            }
+            new = ((new * 100.0).round() + notches(ui, &r)).clamp(0.0, max * 100.0) / 100.0;
+            let y = rail.bottom() - rail.height() * new / max;
+            let painter = ui.painter();
+            painter.rect_filled(rect, 22.0, theme::INK.gamma_multiply(0.92));
+            painter.text(
+                egui::pos2(rect.center().x, rect.top() + 18.0),
+                egui::Align2::CENTER_CENTER,
+                format!("{:.0} %", new * 100.0),
+                egui::FontId::proportional(13.0),
+                Color32::WHITE,
+            );
+            painter.rect_filled(rail, 3.0, Color32::from_gray(90));
+            painter.rect_filled(rail.with_min_y(y), 3.0, p.accent);
+            painter.circle_filled(egui::pos2(rail.center().x, y), 7.0, Color32::WHITE);
+            (new, r.is_pointer_button_down_on())
+        });
+    let (new, held) = area.inner;
+    ui.data_mut(|d| d.insert_temp(id, (true, held)));
+    // La souris sortie, il faut revenir voir pour le refermer.
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(200));
+    ((new - value).abs() > 0.001).then_some(new)
+}
+
+/// Le curseur debout de `id` est-il ouvert ? Ce qui le porte doit rester visible.
+pub(super) fn upright_open(ui: &egui::Ui, id: egui::Id) -> bool {
+    ui.data(|d| d.get_temp::<(bool, bool)>(id))
+        .is_some_and(|s| s.0)
 }
 
 /// Barre de progression cliquable et glissable. Renvoie la nouvelle valeur
@@ -404,10 +526,7 @@ fn bar(ui: &mut egui::Ui, width: f32, value: f32, step: f32, tip: &str) -> Optio
         r.on_hover_text(tip)
     };
     let active = r.hovered() || r.dragged();
-    let rail = egui::Rect::from_center_size(
-        rect.center(),
-        egui::vec2(width, if active { 6.0 } else { 4.0 }),
-    );
+    let rail = egui::Rect::from_center_size(rect.center(), egui::vec2(width, 5.0));
     let value = value.clamp(0.0, 1.0);
     let mut done = rail;
     done.set_width(width * value);
@@ -421,21 +540,13 @@ fn bar(ui: &mut egui::Ui, width: f32, value: f32, step: f32, tip: &str) -> Optio
             Color32::WHITE,
         );
     }
-    if step > 0.0 && r.hovered() {
-        let turned = ui.input_mut(|i| {
-            i.smooth_scroll_delta = egui::Vec2::ZERO;
-            let wheel = |e: &egui::Event| match e {
-                egui::Event::MouseWheel { delta, .. } if delta.y != 0.0 => delta.y.signum(),
-                _ => 0.0,
-            };
-            i.events.iter().map(wheel).sum::<f32>()
-        });
+    if step > 0.0 {
+        let turned = notches(ui, &r);
         if turned != 0.0 {
             return Some((value + turned * step).clamp(0.0, 1.0));
         }
     }
-    let pos = r.interact_pointer_pos()?;
-    (r.clicked() || r.dragged()).then(|| ((pos.x - rect.left()) / width).clamp(0.0, 1.0))
+    pulled(ui, &r).map(|pos| ((pos.x - rect.left()) / width).clamp(0.0, 1.0))
 }
 
 impl App {
@@ -487,5 +598,83 @@ impl App {
         // Le lobby ou un partage déjà en plein écran le reste.
         let full = on || self.whole || self.stage.is_full();
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(full));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(ctx: &egui::Context, events: Vec<egui::Event>, volume: &mut f32) -> bool {
+        let input = egui::RawInput {
+            events,
+            ..Default::default()
+        };
+        let id = egui::Id::new("debout");
+        let mut open = false;
+        let _ = ctx.run(input, |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let at =
+                    egui::Rect::from_min_size(egui::pos2(300.0, 300.0), egui::vec2(36.0, 36.0));
+                let b = ui.interact(at, egui::Id::new("son"), egui::Sense::click());
+                if let Some(v) = upright(ui, id, &b, *volume, 1.5) {
+                    *volume = v;
+                }
+                open = upright_open(ui, id);
+            });
+        });
+        open
+    }
+
+    /// Le curseur debout s'ouvre au survol, se tire jusqu'en haut, et se referme
+    /// quand la souris s'en va.
+    #[test]
+    fn the_upright_volume_opens_and_closes() {
+        let ctx = egui::Context::default();
+        super::theme::install_fonts(&ctx);
+        let to = |x: f32, y: f32| egui::Event::PointerMoved(egui::pos2(x, y));
+        let button = |x: f32, y: f32, pressed| egui::Event::PointerButton {
+            pos: egui::pos2(x, y),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut volume = 1.0;
+        assert!(!frame(&ctx, Vec::new(), &mut volume));
+        frame(&ctx, vec![to(318.0, 318.0)], &mut volume);
+        assert!(frame(&ctx, Vec::new(), &mut volume));
+        // L'espace entre l'icône et le curseur ne le ferme pas.
+        assert!(frame(&ctx, vec![to(318.0, 297.0)], &mut volume));
+        assert!(frame(&ctx, vec![to(318.0, 230.0)], &mut volume));
+        frame(&ctx, vec![button(318.0, 230.0, true)], &mut volume);
+        // Sorti du cadre en tirant, il suit encore.
+        assert!(frame(&ctx, vec![to(420.0, 60.0)], &mut volume));
+        assert_eq!(volume, 1.5);
+        frame(&ctx, vec![to(420.0, 278.0)], &mut volume);
+        assert_eq!(volume, 0.0);
+        frame(&ctx, vec![button(420.0, 278.0, false)], &mut volume);
+        frame(&ctx, Vec::new(), &mut volume);
+        assert!(!frame(&ctx, Vec::new(), &mut volume));
+    }
+
+    /// La ligne garde sa largeur, quel que soit le volume écrit.
+    #[test]
+    fn a_volume_never_moves_its_row() {
+        let ctx = egui::Context::default();
+        super::theme::install_fonts(&ctx);
+        let wide = |mut v: f32| {
+            let mut wide = 0.0;
+            for _ in 0..2 {
+                let _ = ctx.run(egui::RawInput::default(), |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let r = ui.horizontal(|ui| level(ui, &mut v, 2.0, ""));
+                        wide = r.response.rect.width();
+                    });
+                });
+            }
+            wide
+        };
+        assert_eq!(wide(0.0), wide(0.77));
+        assert_eq!(wide(0.0), wide(2.0));
     }
 }

@@ -7,6 +7,8 @@
 
 use crate::cash::Nets;
 use crate::creators::Origin;
+use crate::medals::Game;
+use crate::offers;
 use crate::rules::{First, Item, Quest, Topic};
 use crate::{hex, unhex};
 use anyhow::{Context, Result, anyhow, ensure};
@@ -16,10 +18,13 @@ use ring::signature::{ED25519, EcdsaKeyPair};
 use ring::signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use zogmate_proto::alias::News;
 use zogmate_proto::sparks::{CAVE, RECEIPT, TICKET, Ticket};
 
 /// Préfixes : une signature faite pour un usage ne vaut pas pour un autre.
 const REQUEST: &[u8] = b"zogmate-registre-1\n";
+/// Devant les nouvelles d'un serveur qui a un alias.
+const ALIAS: &[u8] = b"zogmate-alias-1\n";
 
 /// Écart d'horloge toléré entre l'application et le registre.
 pub const CLOCK_SKEW: u64 = 120;
@@ -52,6 +57,14 @@ pub enum Action {
     First(First),
     /// Un défi du jour est réussi.
     Quest(Quest),
+    /// J'ai gagné une partie de ce jeu, désignée par son numéro. Seuls les badges en
+    /// tiennent compte.
+    Won {
+        game: Game,
+        table: String,
+    },
+    /// Les badges que je montre sur ma carte. Vide : l'application choisit.
+    Show(Vec<u8>),
     /// Code de parrainage reçu d'un ami.
     Sponsor(String),
     /// Code reçu en arrivant : celui d'un ami, ou celui d'un créateur.
@@ -64,6 +77,11 @@ pub enum Action {
     Buy(Item),
     /// Pack de tenue, par son numéro : tous ses objets que je n'ai pas encore.
     Pack(u8),
+    /// Je porte ces objets : achetés, ils ne se rendent plus que dans l'heure.
+    Worn(Vec<Item>),
+    /// Rend l'achat où se trouve cet objet, et reprend ce qu'il a coûté. Un pack se
+    /// rend en entier.
+    Return(Item),
     /// Code cadeau.
     Redeem(String),
     /// Donne mes Sparks à quelqu'un, désigné par son identité.
@@ -104,6 +122,18 @@ pub enum Action {
         table: String,
         amount: u32,
     },
+    /// Pareil, pour une partie où plusieurs places sont payées. À part de `Stake` : un
+    /// registre qui ne sait pas partager un pot refuse, au lieu de prendre la mise.
+    StakeShared {
+        table: String,
+        amount: u32,
+        places: u8,
+    },
+    /// Pareil, pour un jeu hors poker : les gagnants se partagent tout à parts égales.
+    Wager {
+        table: String,
+        amount: u32,
+    },
     /// La reprend, avant le début.
     Unstake {
         table: String,
@@ -121,6 +151,12 @@ pub enum Action {
     /// J'ai gagné.
     Claim {
         table: String,
+    },
+    /// La partie est finie : les identités des places payées, dans l'ordre. Pour un jeu
+    /// hors poker, tous ses gagnants, ou personne si elle s'est arrêtée avant la fin.
+    Ranking {
+        table: String,
+        order: Vec<String>,
     },
     /// Remet ma mise dans un tournoi qui permet la recave. `entry` : la deuxième,
     /// la troisième...
@@ -153,10 +189,22 @@ pub enum Action {
         text: String,
         /// Version de l'application.
         version: String,
+        /// Mon pseudo, pour savoir à qui répondre. Vide : une application d'avant.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        name: String,
         /// Une capture d'écran, voir `feedback::pack`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         picture: Option<String>,
     },
+    /// Où en est l'offre de serveurs, et ma demande (voir `offers`). Ni celle-ci ni
+    /// les trois suivantes ne demandent un compte Sparks.
+    Offer,
+    /// Demande un serveur offert.
+    AskServer(offers::Wish),
+    /// Retire ma demande.
+    CancelServer,
+    /// Je suis administrateur de mon serveur : sa clé peut s'effacer.
+    TookServer,
     /// Efface le compte et tout ce que le registre en sait.
     Erase,
 }
@@ -194,6 +242,32 @@ fn prefixed(prefix: &[u8], text: &str) -> Vec<u8> {
 impl Request {
     /// Côté application : `key` est la clé PKCS#8 de l'identité.
     pub fn sign(cert: &[u8], key: &[u8], time: u64, action: Action) -> Result<Self> {
+        let body = serde_json::to_string(&Body {
+            time,
+            nonce: crate::random_code(20),
+            action,
+        })?;
+        Self::sign_text(REQUEST, cert, key, body)
+    }
+
+    /// Côté serveur : `key` est la clé de son certificat.
+    pub fn sign_alias(
+        cert: &[u8],
+        key: &[u8],
+        time: u64,
+        name: Option<String>,
+        quiet: Option<u64>,
+    ) -> Result<Self> {
+        let body = serde_json::to_string(&News {
+            time,
+            nonce: crate::random_code(20),
+            name,
+            quiet,
+        })?;
+        Self::sign_text(ALIAS, cert, key, body)
+    }
+
+    fn sign_text(prefix: &[u8], cert: &[u8], key: &[u8], body: String) -> Result<Self> {
         let rng = SystemRandom::new();
         // Les identités sont en P-384 ou, selon la version qui les a créées,
         // en P-256.
@@ -204,13 +278,8 @@ impl Request {
         .into_iter()
         .find_map(|alg| EcdsaKeyPair::from_pkcs8(alg, key, &rng).ok())
         .context("clé d'identité illisible")?;
-        let body = serde_json::to_string(&Body {
-            time,
-            nonce: crate::random_code(20),
-            action,
-        })?;
         let signature = pair
-            .sign(&rng, &prefixed(REQUEST, &body))
+            .sign(&rng, &prefixed(prefix, &body))
             .map_err(|_| anyhow!("signature impossible"))?;
         Ok(Self {
             cert: hex(cert),
@@ -221,12 +290,33 @@ impl Request {
 
     /// Vérifie la signature. La date et le rejeu se vérifient ensuite.
     pub fn check(&self) -> Result<Checked> {
+        let identity = self.check_text(REQUEST)?;
+        let body: Body = serde_json::from_str(&self.body).context("demande illisible")?;
+        ensure!(body.nonce.len() <= 64, "demande illisible");
+        Ok(Checked {
+            identity,
+            time: body.time,
+            nonce: body.nonce,
+            action: body.action,
+        })
+    }
+
+    /// Pareil pour les nouvelles d'un serveur. Rend aussi son empreinte.
+    pub fn check_alias(&self) -> Result<(String, News)> {
+        let server = self.check_text(ALIAS)?;
+        let news: News = serde_json::from_str(&self.body).context("demande illisible")?;
+        ensure!(news.nonce.len() <= 64, "demande illisible");
+        Ok((server, news))
+    }
+
+    /// L'identité de qui a signé ce texte, pour cet usage.
+    fn check_text(&self, prefix: &[u8]) -> Result<String> {
         let cert = unhex(&self.cert).context("certificat illisible")?;
         let signature = unhex(&self.signature).context("signature illisible")?;
         let der = pki_types::CertificateDer::from(cert.as_slice());
         let holder =
             webpki::EndEntityCert::try_from(&der).map_err(|_| anyhow!("certificat illisible"))?;
-        let message = prefixed(REQUEST, &self.body);
+        let message = prefixed(prefix, &self.body);
         let known = [
             webpki::ring::ECDSA_P384_SHA384,
             webpki::ring::ECDSA_P256_SHA256,
@@ -234,14 +324,7 @@ impl Request {
         .into_iter()
         .any(|alg| holder.verify_signature(alg, &message, &signature).is_ok());
         ensure!(known, "signature fausse");
-        let body: Body = serde_json::from_str(&self.body).context("demande illisible")?;
-        ensure!(body.nonce.len() <= 64, "demande illisible");
-        Ok(Checked {
-            identity: zogmate_proto::identity_of(&cert),
-            time: body.time,
-            nonce: body.nonce,
-            action: body.action,
-        })
+        Ok(zogmate_proto::identity_of(&cert))
     }
 }
 
@@ -256,6 +339,16 @@ pub struct Unlocked {
     /// Rien : pas de compte, ou un registre d'avant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
+    /// Le compte était là au tout début (`rules::ALPHA_UNTIL`) : il a le badge des
+    /// premiers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub alpha: bool,
+    /// Numéros de mes badges, sans ceux que l'ancienneté donne (voir `medals`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub badges: Vec<u8>,
+    /// Ceux que j'ai choisi de montrer sur ma carte. Vide : je n'ai rien choisi.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shown: Vec<u8>,
     /// Ma liste d'envies : on la voit pour savoir quoi m'offrir.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub wishes: Vec<Item>,

@@ -58,6 +58,10 @@ pub(super) struct Welcome {
     /// Ouvert depuis l'application, pour créer un serveur.
     later: bool,
     kind: Kind,
+    /// Un serveur hébergé par Zogmate, et non sur ce PC.
+    hosted: bool,
+    /// Venu pour lui seul : le choix du PC n'est pas proposé.
+    offer: bool,
 }
 
 /// Le serveur de l'invitation répond-il ? Demandé avant de régler le micro,
@@ -134,6 +138,8 @@ impl Welcome {
             waiting: false,
             later: false,
             kind: Kind::default(),
+            hosted: false,
+            offer: false,
         }
     }
 
@@ -149,6 +155,14 @@ impl Welcome {
             way: Way::Host,
             later: true,
             ..Self::new(false)
+        }
+    }
+
+    /// Demander un serveur à Zogmate, depuis la page de celui de ce PC.
+    pub fn offer() -> Self {
+        Self {
+            offer: true,
+            ..Self::host()
         }
     }
 
@@ -255,6 +269,9 @@ pub(super) fn invitation_text(server: &str, address: &str, password: bool) -> St
         SITE
     ));
     text.push('\n');
+    // Écrit en lien, un alias court se retrouve au milieu du texte.
+    let alias = zogmate_proto::alias::clean(address).map(|a| format!("zogmate://{a}"));
+    let address = alias.as_deref().unwrap_or(address);
     text.push_str(&tf!("IP du serveur : {}", address));
     if password {
         text.push('\n');
@@ -263,10 +280,11 @@ pub(super) fn invitation_text(server: &str, address: &str, password: bool) -> St
     text
 }
 
-/// Ce qu'il faut donner pour rejoindre un serveur hébergé ici : son nom
-/// public, ou à défaut son adresse Internet.
+/// Ce qu'il faut donner pour rejoindre un serveur hébergé ici : son alias, son
+/// nom public, ou à défaut son adresse Internet.
 pub(super) fn run_address(run: &HostRun) -> Option<String> {
-    run.name.as_ref().map(|(n, _)| n.clone()).or_else(|| {
+    let name = run.server.alias().open().or_else(|| run.share_name());
+    name.or_else(|| {
         let reach = run.reach.lock().ok()?.clone()?;
         reach.share_ip.map(|ip| {
             if run.port == zogmate_proto::DEFAULT_PORT {
@@ -578,15 +596,32 @@ impl App {
 
     /// Un nom suffit, le reste est déjà choisi.
     fn ui_create(&mut self, ui: &mut egui::Ui, first: bool, go: &mut Option<Step>) {
-        form::subject(
-            ui,
-            tr("Ton serveur"),
-            tr("Tu pourras tout changer après."),
-            false,
-        );
+        let only = self.welcome.as_ref().is_some_and(|w| w.offer);
+        if only {
+            // L'offre a pu se fermer entre-temps.
+            let Some(line) = self.offer_line(ui.ctx()) else {
+                *go = Some(Step::Way);
+                return;
+            };
+            form::subject(ui, tr("Hébergé par Zogmate"), &line, false);
+        } else {
+            let hint = tr("Tu pourras tout changer après.");
+            form::subject(ui, tr("Ton serveur"), hint, false);
+        }
         let i = self.host_index();
         let address = self.hostings[i].local_address();
         let name = self.hostings[i].cfg.name.clone();
+        let mut hosted = self.welcome.as_ref().is_some_and(|w| w.hosted);
+        let offer = only || self.ui_offer_choice(ui, &mut hosted);
+        if let Some(w) = &mut self.welcome {
+            w.hosted = hosted;
+        }
+        if offer {
+            if self.ui_offer(ui, &name) {
+                *go = Some(Step::Way);
+            }
+            return;
+        }
         let mut enter = false;
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 18.0;
@@ -927,11 +962,11 @@ impl App {
         self.close_ask = true;
     }
 
-    /// La croix range la fenêtre près de l'horloge. Sans icône où la ranger,
-    /// elle ferme.
+    /// La croix range la fenêtre près de l'horloge. Sans icône où la ranger, ou
+    /// si on l'a choisi, elle ferme.
     pub(super) fn close_tick(&mut self, ctx: &egui::Context) {
         if ctx.input(|i| i.viewport().close_requested()) && !self.closing {
-            if self.tray.shown() {
+            if self.tray.shown() && !self.settings.close_quits {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.put_away(ctx);
             } else if self.guests() > 0 {
@@ -1119,6 +1154,8 @@ mod tests {
             "82.64.1.2",
             "82.64.1.2:9988",
             "zm.zogma.club:9988",
+            "zogma.club",
+            "zogma",
             "vocal.exemple.fr",
         ] {
             for (name, password) in [("Les Copains", true), ("zogma.club", false)] {
