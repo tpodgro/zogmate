@@ -2407,6 +2407,355 @@ def trident_enfers(m, p):
     return 10, (320, 340), 0.94, anime
 
 
+def moulin_vent(m, p):
+    """Un moulin à vent en papier : quatre ailes pliées, deux couleurs par aile."""
+    tourne(m, [(0, 190), (4.6, 191), (5.6, 396), (0, 399)], 318, mat("#fff6e6", 0.45, coat=0.4))
+    for i in range(8):
+        y = 250 + i * 18
+        tube(m, [(318 + 5.6 * math.cos(a), y + a * 1.5, 5.6 * math.sin(a)) for a in (j / 8 * TAU for j in range(9))], 1.5, mat("#ff6f91", 0.4, coat=0.5))
+    roue = Noeud((318, 190, 16), m)
+    for i, (clair, sombre) in enumerate((("#ff5a7a", "#b81f45"), ("#ffc93a", "#c97a0a"), ("#3fc4d8", "#12788f"), ("#9a6bff", "#5427b8"))):
+        aile = Noeud((318, 190, 16), roue)
+        u, v, n = 8, 8, 0
+        # La feuille part du moyeu, puis son coin se replie vers nous et revient au centre.
+        som, tri = [], []
+        for a in range(u + 1):
+            for b in range(v + 1):
+                s, t = a / u, b / v
+                x, y = 74 * s * (1 - 0.5 * t * t * s), -74 * s * t * (1 - 0.14 * s)
+                creux = 26 * math.sin(math.pi * min(1, t * 1.02)) * s ** 0.8
+                som.append((318 + x, 190 + y, 16 + creux))
+        for a in range(u):
+            for b in range(v):
+                n = a * (v + 1) + b
+                tri.append((n, n + 1, n + v + 2, n + v + 1))
+        o = maille(aile, som, tri, mat(clair, 0.35, coat=0.6, emit=0.12))
+        o.modifiers.new("e", "SOLIDIFY").thickness = 0.018
+        decoupe(aile, f"M 322 186 L 386 186 C 378 160 352 140 330 134 C 334 152 332 170 322 186 Z", 1.6, mat(sombre, 0.4, coat=0.4), 12, 0.6)
+        tube(aile, [(326, 190, 18), (356, 190, 20), (391, 190, 18)], 1.6, mat("#fffaf0", 0.3, emit=0.2))
+        aile.pose(penche=i * 90)
+    boule(roue, 318, 190, 36, 11, metal("#ffd75a", 0.14), 11, 8)
+    boule(roue, 315, 186, 43, 3, lum(WHITE), 2.2, 1.4, n=12)
+    vent = Eclats(p, [(232, 150, 12), (402, 132, 14), (388, 262, 11), (246, 250, 13), (322, 88, 11)], "#ffffff")
+
+    def anime(k):
+        m.tour = 16 * onde(k)
+        roue.pose(penche=90 * (2 * k + 0.12 * onde(k)))
+        vent.anime(k)
+    return 9, (318, 352), 0.95, anime
+
+
+def cierge(m, p):
+    """Un cierge magique : sa tête crépite, des étincelles jaillissent en gerbe."""
+    tube(m, [(318, 396, 0), (318, 300, 0), (318, 196, 0)], 2.6, metal("#c3cad9", 0.2))
+    tourne(m, [(0, 196), (5, 200), (6, 232), (5.4, 290), (3, 296), (0, 297)], 318, mat("#6b6f7c", 0.85))
+    tourne(m, [(0, 190), (5.6, 193), (6.6, 204), (6, 214), (0, 216)], 318, lum("#ffb03a", 1.3))
+    poignee_ = [(0, 366), (6, 367), (6.6, 394), (0, 397)]
+    tourne(m, poignee_, 318, mat("#d8323a", 0.35, coat=0.7))
+    for y in (372, 388):
+        tore(m, 318, y, 0, 6.6, 1.5, metal("#ffd75a", 0.15), True)
+    grand, moyen = halo(p, 318, 194, 112, "#ff9a2e", 0.5, -50), halo(p, 318, 194, 56, "#ffe9a8", 0.85, 20)
+    coeur = Noeud((318, 194, 30), p)
+    for pointes, r, c in ((8, 34, "#fff2c2"), (6, 22, "#ffffff")):
+        decoupe(coeur, star(318, 194, r, 0.28, points=pointes), 1.6, lum(c, 1.4), 30, 0.5).visible_shadow = False
+    rnd, traits = random.Random(21), []
+    for i in range(64):
+        a = i * 2.39996
+        n = Noeud((318, 194, 20), p)
+        long = rnd.uniform(13, 26)
+        o = tube(n, [(318, 194, 20), (318, 194 - long * 0.5, 20), (318, 194 - long, 20)], 1.5, lum(rnd.choice(("#fff6cf", "#ffd75a", "#ffb03a", "#ffffff")), 1.5), (0.3, 1, 1.5))
+        o.visible_shadow = False
+        etoile = None
+        if i % 3 == 0:
+            etoile = Noeud((318, 194, 24), p)
+            decoupe(etoile, star(318, 194, rnd.uniform(6, 10), 0.24, points=4), 1.2, lum("#fff6cf", 1.4), 24, 0.4).visible_shadow = False
+        traits.append((n, etoile, a, rnd.uniform(58, 108), rnd.random(), rnd.choice((2, 3))))
+
+    def anime(k):
+        m.tour = 20 * onde(k)
+        coeur.pose(penche=45 * onde(k, 1), taille=1 + 0.22 * onde(k, 5) + 0.1 * onde(k, 8))
+        grand.scale = (1.12 + 0.1 * onde(k, 4),) * 3
+        moyen.scale = (0.56 + 0.07 * onde(k, 7),) * 3
+        for n, etoile, a, loin, q, fois in traits:
+            f = (k * fois + q) % 1
+            r = loin * (1 - (1 - f) ** 2)
+            x, y = math.sin(a) * r, -math.cos(a) * r + 30 * f * f
+            vx, vy = math.sin(a) * loin * 2 * (1 - f), -math.cos(a) * loin * 2 * (1 - f) + 60 * f
+            n.pose(dx=x, dy=y, penche=math.degrees(math.atan2(vx, -vy)), taille=min(1, f * 8) * (1 - f) ** 0.6, haut=1.25 - 0.6 * f)
+            if etoile:
+                etoile.pose(dx=x, dy=y, taille=max(0, math.sin(min(1, max(0, f - 0.45) / 0.55) * math.pi)), penche=90 * f)
+    return 13, (318, 380), 0.85, anime
+
+
+def sablier(m, p):
+    """Un sablier : le sable file, et l'heure se retourne une fois par boucle."""
+    x = 318
+    or_, bois = metal("#ffcf4a", 0.14), mat("#7a3f22", 0.35, coat=0.7)
+    for s in (-1, 1):
+        y = 310 + s * 78
+        tourne(m, [(0, y - 9), (46, y - 9), (50, y - 5), (50, y + 5), (46, y + 9), (0, y + 9)], x, bois)
+        tore(m, x, y - s * 9, 0, 40, 3.4, or_, True)
+        tourne(m, [(0, y + min(0, s * 15)), (20, y + min(0, s * 15) + (0 if s < 0 else 9)), (20, y + max(0, s * 15) - (0 if s > 0 else 9)), (0, y + max(0, s * 15))], x, or_)
+    for i in range(3):
+        a = math.radians(30 + i * 120)
+        px, pz = x + 42 * math.cos(a), 42 * math.sin(a)
+        tourne(m, [(0, 238), (4, 239), (3, 262), (5, 300), (6, 310), (5, 320), (3, 358), (4, 381), (0, 382)], px, or_, pz, 18)
+    gorge = lambda t: 4.5 + 30 * math.sin(min(1, abs(t) * 1.12) * math.pi / 2) ** 1.5 if abs(t) < 0.9 else 34.5 - 40 * (abs(t) - 0.9)
+    verre = tourne(m, [(gorge(t), 310 + 68 * t) for t in (i / 24 - 1 for i in range(49))], x, voile("#dff4ff", 0.1, 0.72), n=48, arrondi=False)
+    verre.visible_shadow = False
+    sable = mat("#ffa63c", 0.7, 0, 0.35)
+
+    def tas(noeud):
+        me = bpy.data.meshes.new("s")
+        n, rangs = 32, 14
+        me.from_pydata([(0, 0, 0)] * (n * rangs), [], [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i) for j in range(rangs - 1) for i in range(n)] + [tuple(range(n))[::-1], tuple(range((rangs - 1) * n, rangs * n))])
+        return me, pose_objet(bpy.data.objects.new("s", me), noeud, sable), n, rangs
+
+    def forme(t, a, b, creux):
+        """Le sable entre les hauteurs `a` et `b` (de -1 à 1), sa surface creusée ou bombée."""
+        me, o, n, rangs = t
+        pts = []
+        for j in range(rangs):
+            u = j / (rangs - 1)
+            if u < 0.5:  # la surface, du milieu vers le verre
+                v = u * 2
+                r, y = max(0.2, gorge(a) * 0.93 * v), a + creux * (1 - v) * 0.3
+            else:
+                v = (u - 0.5) * 2
+                y = a + (b - a) * v
+                r = max(0.2, gorge(y) * 0.93)
+            pts += [(x + r * math.cos(i / n * TAU), 310 + 68 * y, r * math.sin(i / n * TAU)) for i in range(n)]
+        for v, q in zip(me.vertices, pts):
+            v.co = vec(*q)
+        me.update()
+    haut, bas = tas(m), tas(m)
+    filet = tube(m, [(x, 310, 0), (x, 340, 0), (x, 370, 0)], 1.9, lum("#ffc45a"))
+    boule(m, x - 20, 268, 27, 4, lum(WHITE), 12, 2, 14)
+    halo(p, x, 310, 104, "#ffc45a", 0.34, -60)
+    grains_ = Eclats(p, [(246, 236, 13), (392, 262, 15), (252, 372, 11), (388, 380, 13), (322, 196, 12)], "#ffe9a8")
+
+    def anime(k):
+        # Le sable tombe pendant les quatre cinquièmes de la boucle, puis le sablier se retourne.
+        f = min(1, k / 0.8)
+        g = max(0, (k - 0.8) / 0.2)
+        g = g * g * (3 - 2 * g)
+        m.penche, m.tour = 180 * g, 24 * onde(k)
+        forme(haut, -0.62 + 0.57 * f ** 0.8, 0.0, 0.7 * min(1, f * 6) * (1 - f))
+        # En se retournant, le tas glisse contre la gorge : la boucle repart de là.
+        forme(bas, (0.948 - 0.328 * f ** 0.8) * (1 - g), 0.97 - 0.35 * g, -0.6 * min(1, f * 6) * (1 - f))
+        haut[1].hide_render = f >= 1
+        filet.hide_render = not 0.01 < f < 0.99
+        grains_.anime(k)
+    return 8, (318, 310), 0.86, anime
+
+
+def boule_cristal(m, p):
+    """Une boule de cristal : une nébuleuse y tourne, sur un socle d'or ciselé."""
+    x, y = 318, 262
+    or_ = metal("#ffcf4a", 0.14)
+    tourne(m, [(0, 322), (34, 324), (38, 330), (26, 340), (22, 352), (34, 366), (46, 372), (48, 382), (0, 384)], x, mat("#4a2a86", 0.3, coat=0.8))
+    for r, h, g in ((36, 325, 4), (24, 347, 3), (47, 377, 3.4)):
+        tore(m, x, h, 0, r, g, or_, True)
+    griffes = Noeud((x, 322, 0), m)
+    for i in range(5):
+        a = i / 5 * TAU + 0.3
+        tube(griffes, [(x + r * math.cos(a), h, r * math.sin(a)) for r, h in ((30, 332), (48, 318), (57, 298), (55, 282))], 4, or_, (1.3, 1.2, 0.9, 0.4))
+        boule(griffes, x + 47 * math.cos(a), 374, 47 * math.sin(a), 4, mat("#ff5a9a", 0.1, 0, 0.35, coat=1))
+    boule(p, x, y + 8, -54, 54, lum("#1a0d4a"), 54, 5)
+    halo(p, x, y, 100, "#a86bff", 0.5, -70)
+    # Des bras de spirale en grains de lumière, et une brume qui respire.
+    nebuleuse, rnd = Noeud((x, y, 0), p), random.Random(8)
+    for i in range(170):
+        u = (i / 170) ** 0.62
+        a = i % 3 / 3 * TAU + u * 4.4 + rnd.uniform(-0.26, 0.26)
+        r = 46 * u
+        boule(nebuleuse, x + r * math.cos(a), y + rnd.uniform(-5, 5) * (1 - u), r * math.sin(a), rnd.uniform(1.1, 3.1) * (1.2 - 0.5 * u), lum(("#fff2ff", "#ff9ae8", "#b48bff", "#6fd8ff")[min(3, int(u * 3.4 + rnd.random() * 0.8))], 1.25), n=8).visible_shadow = False
+    boule(nebuleuse, x, y, 0, 7.5, lum("#fff6e0", 1.4)).visible_shadow = False
+    brumes = []
+    for i, (dx, dy, r, c) in enumerate(((-18, 12, 26, "#ff6ad0"), (20, -14, 28, "#4a8bff"), (4, 22, 22, "#b46bff"))):
+        brumes.append((halo(p, x + dx, y + dy, r, c, 0.5, 20), r, i))
+    verre = boule(m, x, y, 0, 58, voile("#d8c8ff", 0.06, 0.62), n=64)
+    verre.visible_shadow = False
+    boule(p, x - 24, y - 30, 50, 13, lum(WHITE), 6.5, 3, -38).visible_shadow = False
+    boule(p, x - 38, y - 12, 44, 4, lum(WHITE), 3, 2).visible_shadow = False
+    boule(p, x + 30, y + 32, 42, 11, lum("#d8b8ff", 1), 2.4, 2, -42).visible_shadow = False
+    etoiles = Eclats(p, [(300, 236, 9), (344, 282, 11), (244, 200, 15), (398, 216, 13), (338, 234, 8), (392, 318, 12), (240, 300, 11)], "#ffe9ff", 62)
+
+    def anime(k):
+        griffes.pose(tour=72 * k)
+        m.tour = 0
+        nebuleuse.pose(tour=-120 * k, avant=34, penche=10 * onde(k))
+        for o, r, i in brumes:
+            o.scale = (r / 100 * (1.1 + 0.25 * onde(k, 1, i / 3)),) * 3
+        etoiles.anime(k)
+    return 8, (318, 352), 0.98, anime
+
+
+def meduse(m, p):
+    """Une méduse lumineuse qui nage : sa cloche pulse, ses bras suivent."""
+    x, y = MAIN
+    corps = Noeud((x, y - 30, 0), m)
+    n, rangs = 48, 15
+    fond = halo(p, x, y - 30, 104, "#6a8bff", 0.5, -80)
+
+    def cloche(c, alpha, bord_, taille):
+        me = bpy.data.meshes.new("c")
+        me.from_pydata([(0, 0, 0)] * (n * rangs), [], [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i) for j in range(rangs - 1) for i in range(n)])
+        o = pose_objet(bpy.data.objects.new("c", me), corps, voile(c, alpha, bord_))
+        o.visible_shadow = False
+        return me, taille
+
+    def gonfle(c, serre):
+        me, z = c
+        for j in range(rangs):
+            u = j / (rangs - 1)
+            a = u * 1.95
+            r = 55 * z * math.sin(a) ** 0.9 * (1 - serre * u ** 2) if a > 0 else 0.1
+            h = -46 * z * math.cos(a) * (1 + serre * 0.5)
+            for i in range(n):
+                t = i / n * TAU
+                pli = 1 + 0.07 * u ** 5 * math.cos(8 * t)
+                me.vertices[j * n + i].co = vec(r * pli * math.cos(t), h + 4 * u ** 6 * math.cos(8 * t), r * pli * math.sin(t))
+        me.update()
+    cloches = [cloche("#7fa8ff", 0.34, 0.9, 1), cloche("#ff8ae8", 0.42, 0.72, 0.72)]
+    for i in range(4):
+        t = i / 4 * TAU + 0.4
+        tore(corps, x + 15 * math.cos(t), y - 52, 15 * math.sin(t), 9, 3, lum("#ffd0fa", 1.15), True).visible_shadow = False
+    boule(corps, x, y - 56, 0, 9, lum("#fff2ff", 1.3)).visible_shadow = False
+    perles = []
+    for i in range(16):
+        b = Noeud((x, y - 30, 0), corps)
+        boule(b, x, y - 30, 0, 3, lum(("#9ff0ff", "#ffe0ff")[i % 2], 1.4), n=10).visible_shadow = False
+        perles.append((b, i / 16 * TAU))
+    bras, fils = [], []
+    for i in range(5):
+        t = i / 5 * TAU + 0.2
+        o = tube(corps, [(x, y, 0)] * 8, 5.4, lum(("#ffb0f0", "#c9a0ff", "#ffd0f6")[i % 3], 1.05, 0.9), (1, 1.5, 1.2, 1.4, 1, 1.1, 0.7, 0.15))
+        o.visible_shadow = False
+        bras.append((o, t))
+    for i in range(14):
+        t = i / 14 * TAU
+        o = tube(corps, [(x, y, 0)] * 8, 1.5, lum(("#8fd8ff", "#b8a0ff")[i % 2], 1.2), (1.3, 1.1, 1, 0.9, 0.8, 0.7, 0.5, 0.2))
+        o.visible_shadow = False
+        fils.append((o, t))
+    boule(corps, x - 21, y - 58, 40, 9, lum(WHITE, 1, 0.9), 4.4, 2, -38).visible_shadow = False
+    rnd, plancton = random.Random(3), []
+    for i in range(16):
+        b = Noeud((x, y, 20), p)
+        boule(b, x, y, 20, rnd.uniform(1.8, 4), lum(rnd.choice(("#bff0ff", "#ffd0fa", "#ffffff")), 1.2), n=10).visible_shadow = False
+        plancton.append((b, i / 16, rnd.uniform(-88, 88)))
+
+    def anime(k):
+        # Un battement vif, un long relâchement, deux fois par boucle.
+        b = (2 * k) % 1
+        serre = math.sin(min(1, b / 0.34) * math.pi / 2) ** 2 if b < 0.34 else (0.5 + 0.5 * math.cos((b - 0.34) / 0.66 * math.pi))
+        serre = 0.06 + 0.3 * serre
+        corps.pose(dy=-9 * onde(k, 2, 0.58) + 4, penche=6 * onde(k), dx=5 * onde(k, 1, 0.2))
+        for c in cloches:
+            gonfle(c, serre)
+        bas = y - 30 + 17
+        large = 51 * (1 - serre * 0.92)
+        for o, t in perles:
+            o.pose(dx=large * math.cos(t), dz=large * math.sin(t), dy=15 + 3 * math.cos(8 * t), taille=1 + 0.35 * onde(k, 2, t / TAU))
+        for o, t in bras:
+            pts = []
+            for j in range(8):
+                u = j / 7
+                r = 11 * (1 - 0.4 * u) + 9 * u * math.sin(TAU * (2 * k - 0.8 * u) + t * 2)
+                pts.append((x + r * math.cos(t) + 9 * u * math.sin(TAU * (k - 0.5 * u) + t), y - 44 + 112 * u * (1 - 0.16 * math.sin(TAU * (2 * k - 0.2))), r * math.sin(t)))
+            retube(o, corps, pts, (1, 1.5, 1.2, 1.5, 1, 1.2, 0.7, 0.1))
+        for o, t in fils:
+            pts = []
+            for j in range(8):
+                u = j / 7
+                r = large * (1 - 0.3 * u) + 8 * u * math.sin(TAU * (2 * k - 0.9 * u) + t * 3)
+                pts.append((x + r * math.cos(t) + 10 * u * u * math.sin(TAU * (k - 0.4 * u)), bas + 88 * u * (0.8 + 0.2 * math.cos(t * 5)), r * math.sin(t)))
+            retube(o, corps, pts, (1.3, 1.1, 1, 0.9, 0.8, 0.7, 0.5, 0.2))
+        fond.scale = (1 + 0.08 * onde(k, 2, 0.1),) * 3
+        for o, q, h in plancton:
+            f = (k + q) % 1
+            o.pose(dx=h + 8 * math.sin(TAU * (f + q)), dy=78 - 170 * f, taille=math.sin(f * math.pi) * (0.8 + 0.4 * onde(k, 3, q)))
+    return 0, MAIN, 1.0, anime
+
+
+def phenix(m, p):
+    """Un petit phénix qui vole sur place : ses ailes et sa traîne sont de feu."""
+    x, y = MAIN[0], MAIN[1] - 12
+    corps = Noeud((x, y, 0), m)
+    fond, fond2 = halo(p, x, y - 4, 116, "#ff7a1f", 0.5, -90), halo(p, x, y - 6, 62, "#ffe08a", 0.6, -80)
+    rouge, orange, jaune, creme = mat("#f0341c", 0.35, 0, 0.3, coat=0.5), mat("#ff7a1f", 0.35, 0, 0.35, coat=0.5), mat("#ffc23a", 0.35, 0, 0.45, coat=0.5), mat("#fff0b8", 0.4, 0, 0.5)
+    plume = lambda l, w: f"M 0 0 C {l * 0.25} {-w} {l * 0.75} {-w * 1.05} {l} {-w * 0.15} C {l * 0.8} {w * 0.55} {l * 0.3} {w * 0.7} 0 0 Z"
+    ailes = []
+    for s in (-1, 1):
+        epaule = Noeud((x + s * 11, y - 8, -4), corps)
+        main_ = Noeud((x + s * 37, y - 20, -4), epaule)
+        # Les rémiges, des plus longues, au bout, aux plus courtes ; puis deux rangs de couvertures.
+        for noeud, ox, oy, rangee in ((main_, 37, -20, ((-52, 64, 10), (-36, 64, 10), (-20, 60, 10), (-3, 54, 10), (14, 48, 9.5))), (epaule, 15, -10, ((-24, 42, 9.5), (-6, 50, 10), (11, 50, 10), (28, 46, 9.5), (45, 40, 9), (62, 33, 8.5)))):
+            for i, (a, l, w) in enumerate(rangee):
+                for z, k, mt in ((-8, 1, rouge), (-4.5, 0.74, orange), (-1, 0.46, jaune)):
+                    d = move(path(plume(l * k, w * (0.72 + 0.28 * k))), a, (0, 0), (ox, oy))
+                    d = [(v if j % 2 else v * s) + (y if j % 2 else x) for j, v in enumerate(d)]
+                    decoupe(noeud, d, 2.2, mt, z + i * 0.35, 0.9).visible_shadow = False
+        tube(epaule, [(x + s * 9, y - 6, 0), (x + s * 24, y - 20, 2), (x + s * 38, y - 21, 1)], 6, rouge, (1.3, 1.1, 0.9))
+        tube(main_, [(x + s * 37, y - 21, 1), (x + s * 50, y - 34, 1), (x + s * 62, y - 54, 0)], 4.6, rouge, (1.15, 0.9, 0.3))
+        ailes.append((epaule, main_, s))
+    boule(corps, x, y + 2, 2, 18, rouge, 25, 17, 0, 36)
+    boule(corps, x, y + 7, 8, 13, orange, 18, 13)
+    boule(corps, x, y + 11, 13, 8.5, jaune, 11, 9.5)
+    tete = Noeud((x, y - 20, 4), corps)
+    boule(tete, x, y - 33, 6, 17.5, rouge, 16.5, 16.5, n=36)
+    for s in (-1, 1):
+        boule(tete, x + s * 8, y - 29, 13, 8, creme, 8, 6)
+        boule(tete, x + s * 8, y - 33.5, 18.4, 4.3, mat("#2a0a10", 0.08, coat=1), 5.6, 3)
+        boule(tete, x + s * 8 - 1.5, y - 36, 21, 1.6, lum(WHITE), n=10)
+    bec = tourne_z(tete, x, y - 27, [(5.4, 17), (4, 24), (1.6, 30), (0, 32)], mat("#ffb52e", 0.25, 0, 0.2, coat=0.8))
+    bec.scale = (1, 1, 1)
+    huppe = [Feu(tete, x + dx, y - 44 + abs(dx) * 0.35, h, 2 - abs(dx) * 0.2, ("#f0341c", "#ff8a1f", "#ffe27a")) for dx, h in ((0, 36), (-9, 25), (9, 25))]
+    traine = []
+    for i, (a, l) in enumerate(((-40, 74), (-20, 94), (0, 108), (20, 94), (40, 74))):
+        for w, c, z, k in ((6.8, rouge, -10, 1), (4.2, orange, -6, 0.9), (1.9, jaune, -2, 0.82)):
+            o = tube(corps, [(x, y, 0)] * 7, w, c, (0.6, 1, 1.1, 1.15, 1, 0.8, 0.1))
+            o.visible_shadow = False
+            traine.append((o, a, l * k, z, i))
+        oeil = Noeud((x, y, 0), corps)
+        d = f"M {x} {y - 15} C {x + 11} {y - 5} {x + 9} {y + 9} {x} {y + 12} C {x - 9} {y + 9} {x - 11} {y - 5} {x} {y - 15} Z"
+        for k, c, z in ((1, rouge, 2), (0.72, orange, 4), (0.42, lum("#fff0b0", 1.2), 6)):
+            decoupe(oeil, move(path(d), 0, (x, y), size=k), 2.4, c, z, 0.9).visible_shadow = False
+        traine.append((oeil, a, l, 0, i))
+    rnd, braises = random.Random(17), []
+    for i in range(26):
+        b = Noeud((x, y, 24), p)
+        r, c = rnd.uniform(5, 10), lum(rnd.choice(("#fff0b0", "#ffc23a", "#ff8a1f", "#ff5a2a")), 1.25)
+        o = decoupe(b, star(x, y, r, 0.3, points=4), 1.2, c, 24, 0.4) if i % 3 == 0 else boule(b, x, y, 24, r * 0.36, c, n=10)
+        o.visible_shadow = False
+        braises.append((b, i / 26, rnd.uniform(-88, 88)))
+
+    def anime(k):
+        bat = onde(k, 3)
+        corps.pose(dy=-7 * onde(k, 3, -0.2), penche=4 * onde(k), tour=14 * onde(k, 1, 0.25))
+        for e, mn, s in ailes:
+            e.pose(penche=s * -(6 + 24 * bat), tour=s * 10 * onde(k, 3, 0.25))
+            mn.pose(penche=s * -(4 + 24 * onde(k, 3, -0.13)))
+        tete.pose(penche=5 * onde(k, 1, 0.3), dy=2 * onde(k, 3, 0.1))
+        for i, f in enumerate(huppe):
+            f.anime((k + i * 0.3) % 1)
+        for o, a, l, z, i in traine:
+            def point(u):
+                t = math.radians(a * (0.35 + 0.65 * u)) + 0.3 * u * math.sin(TAU * (k - 0.5 * u) + i * 0.7)
+                return x + math.sin(t) * l * u, y + 18 + math.cos(t) * l * u * 0.94, z - 4 * u
+            if isinstance(o, Noeud):
+                (ax, ay, _), (bx, by, bz) = point(0.9), point(1)
+                o.pose(dx=bx - x, dy=by - y, dz=bz, penche=math.degrees(math.atan2(-(bx - ax), by - ay)), taille=1 + 0.08 * onde(k, 3, i / 5))
+            else:
+                retube(o, corps, [point(j / 6) for j in range(7)], (0.6, 1, 1.1, 1.15, 1, 0.8, 0.1))
+        fond.scale = (1.16 + 0.08 * onde(k, 3),) * 3
+        fond2.scale = (0.62 + 0.05 * onde(k, 5),) * 3
+        for b, q, h in braises:
+            f = (k + q) % 1
+            b.pose(dx=h + 9 * math.sin(TAU * (2 * f + q)), dy=70 - 150 * f, taille=math.sin(f * math.pi) * (0.8 + 0.4 * onde(k, 4, q)), penche=140 * f)
+    return 0, MAIN, 1.0, anime
+
+
 OUTILS = {
     "Guimauve": guimauve, "Micro": micro, "Tasse": tasse, "Manette": manette, "Marteau": marteau, "Clé à molette": cle, "Baguette": baguette,
     "Guitare": guitare, "Épée": epee, "Ballon": ballon, "Trident": trident, "Faux": faux, "Sabre néon": sabre, "Sceptre": sceptre,
@@ -2417,6 +2766,7 @@ OUTILS = {
     "Bubble tea": bubbletea, "Nounours": nounours, "Rose éternelle": rose_eternelle, "Pop-corn": popcorn, "Hache": hache, "Arc": arc,
     "Loupe": loupe, "Téléphone": telephone, "Radio": radio, "Trophée": trophee, "Chaton": chaton, "Fée": fee,
     "Trident des enfers": trident_enfers,
+    "Moulin à vent": moulin_vent, "Cierge magique": cierge, "Sablier": sablier, "Boule de cristal": boule_cristal, "Méduse": meduse, "Phénix": phenix,
 }
 
 

@@ -44,7 +44,7 @@ pub struct Ticket {
 }
 
 /// Taille maximale du texte d'une preuve.
-pub const MAX_PROOF: usize = 4096;
+pub const MAX_PROOF: usize = 8192;
 
 /// La preuve de quelqu'un, telle que le registre l'a signée.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]

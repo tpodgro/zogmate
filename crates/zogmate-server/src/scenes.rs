@@ -292,7 +292,13 @@ pub fn tool(name: &str) -> Option<&'static [u8]> {
         "45.webp",
         "46.webp",
         "47.webp",
-        "48.webp"
+        "48.webp",
+        "49.webp",
+        "50.webp",
+        "51.webp",
+        "52.webp",
+        "53.webp",
+        "54.webp"
     )
 }
 
