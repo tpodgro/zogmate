@@ -32,7 +32,6 @@ $area = [Windows.Forms.SystemInformation]::VirtualScreen
 $image = New-Object Drawing.Bitmap $area.Width, $area.Height
 [Drawing.Graphics]::FromImage($image).CopyFromScreen($area.Location, [Drawing.Point]::Empty, $area.Size)
 $image.Save("$Out/ecran.png")
-(New-Object Drawing.Bitmap $image, 1024, 768).Save("$Out/petit.jpg", [Drawing.Imaging.ImageFormat]::Jpeg)
 Get-Process $name -ErrorAction SilentlyContinue | Stop-Process -Force
 Get-ChildItem $env:ZOGMATE_HOME | Out-String | Write-Host
 if (Test-Path $log) { Get-Content $log | Write-Host }
