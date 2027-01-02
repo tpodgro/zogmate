@@ -273,6 +273,7 @@ impl App {
             self.settings.account_updated = if teach { now().max(stamp + 1) } else { stamp };
             self.settings.save();
             self.account.last_shared = self.settings.shared_toml();
+            self.kept_elsewhere();
             super::theme::apply(ctx, &self.settings.theme);
             self.toast_to(
                 tr("Réglages mis à jour depuis un autre de tes appareils"),
@@ -303,6 +304,13 @@ impl App {
         }
         drop(s);
         self.account.last_shared = shared;
+    }
+
+    /// Mes réglages sont-ils à jour ? Sinon, en dater un de maintenant ferait
+    /// passer les vieux pour plus récents que ceux de mes autres appareils.
+    pub(super) fn in_step(&self) -> bool {
+        let sync = self.account.sync.lock().unwrap();
+        !self.settings.sync_devices || sync.last_ok.is_some() && sync.incoming.is_none()
     }
 
     /// De temps en temps, fenêtre sous les yeux : rappelle de sauvegarder un
