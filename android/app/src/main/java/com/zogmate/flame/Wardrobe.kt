@@ -22,6 +22,8 @@ class Layer(
     val axe: DoubleArray? = null,
     /** Le point qui tient un petit motif : voir `motifs` dans le générateur. */
     val motif: P? = null,
+    /** Ses formes se calculent à chaque image. */
+    val vif: Vivid? = null,
 )
 
 /** Une pièce d'un objet en volume : voir `SOLIDES` dans le générateur. */
@@ -85,7 +87,11 @@ class Wardrobe(text: String) {
                     points = l[4].numbers().let { if (it.isNotEmpty()) path = polyline(it); path },
                     life = (l.getOrNull(5) as? JsonArray)?.numbers()?.takeIf { it.isNotEmpty() },
                     axe = (l.getOrNull(6) as? JsonArray)?.numbers()?.takeIf { it.isNotEmpty() }?.let { it.copyOf(max(6, it.size)) },
-                    motif = (l.getOrNull(7) as? JsonArray)?.numbers()?.let { P(it[0], it[1]) },
+                    motif = (l.getOrNull(7) as? JsonArray)?.numbers()?.takeIf { it.isNotEmpty() }?.let { P(it[0], it[1]) },
+                    vif = (l.getOrNull(8) as? JsonArray)?.let { v ->
+                        val inks = v[1].jsonArray.map { ink -> VividInk(ink.jsonArray[0].jsonPrimitive.content, JsonArray(ink.jsonArray.drop(1)).numbers()) }
+                        Vivid(v[0].jsonPrimitive.content, inks, v[2].numbers(), v.size > 3)
+                    },
                 )
             }
         }

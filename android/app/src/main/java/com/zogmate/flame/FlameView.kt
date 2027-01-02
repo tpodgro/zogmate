@@ -203,7 +203,7 @@ internal fun hanging(form: Form): Float {
     val closet = form.closet ?: return 0f
     val low = listOf("barbe" to "barbe", "parure" to "parure", "parure" to "parure2").maxOf { (slot, place) ->
         val n = form.wears(place)
-        if (n == 0) 0.0 else closet.layers(slot, n).maxOfOrNull { l -> (l.points.maxOfOrNull { it.y } ?: 0.0) + l.width / 2 } ?: 0.0
+        if (n == 0) 0.0 else closet.layers(slot, n).filter { it.vif == null }.maxOfOrNull { l -> (l.points.maxOfOrNull { it.y } ?: 0.0) + l.width / 2 } ?: 0.0
     }
     return (low - BASE).coerceAtLeast(0.0).toFloat()
 }

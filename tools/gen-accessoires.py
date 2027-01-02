@@ -9,11 +9,14 @@ Repère : celui de `flame.rs`. Les yeux sont en (138, 246) et (262, 246), la
 bouche vers y = 313, le haut du crâne à y = 128, le pied à y = 368.
 
 Un accessoire est une liste de couches, dans l'ordre où on les peint :
-[drapeaux, couleur, opacité, épaisseur, points, vie]. Une épaisseur nulle remplit la
+[drapeaux, couleur, opacité, épaisseur, points, vie, tenue, motif, vif]. Une épaisseur nulle remplit la
 forme. Les points sont un départ puis des courbes de Bézier : x, y, puis
 six nombres par courbe ; aucun point, ceux de la couche d'avant. La couleur « F » est celle de la flamme. La vie, facultative,
-fait bouger la couche : voir `vit`. Un dernier nombre, facultatif aussi, dit comment elle tourne
-avec une flamme en volume : voir `TENUES`. Un point, enfin, tient un petit motif : voir `motifs`.
+fait bouger la couche : voir `vit`, puis `onde` et `bat`. La tenue, facultative aussi, dit comment elle
+tourne avec une flamme en volume : voir `TENUES`. Un point tient un petit motif : voir `motifs`. Une
+couche vive, enfin, calcule ses formes à chaque image, un feu ou un éclair : voir `vive`.
+
+Ce qui est légendaire ou mythique bouge sans cesse : un essai y veille dans `skin.rs`.
 
 Drapeaux : m, la couche a sa jumelle en miroir ; v, un verre (le Cyclope n'en
 porte qu'un, au milieu) ; b, derrière la flamme ; f, invisible de dos ; u, sous
@@ -51,7 +54,9 @@ K = 0.5523
 
 
 def path(text):
-    """Un chemin SVG (M, L, C, Q, Z) en départ et courbes."""
+    """Un chemin SVG (M, L, C, Q, Z) en départ et courbes ; des points déjà prêts restent tels quels."""
+    if isinstance(text, list):
+        return text
     parts = text.replace(",", " ").split()
     out, at, i, op = [], None, 0, None
     start = None
@@ -178,7 +183,119 @@ def vit(about, *layers, tourne=0, vite=1.8, phase=0, gonfle=0, spin=0, dx=0, dy=
     """Donne une vie à des couches : autour de `about`, elles se balancent de `tourne`
     degrés, gonflent, glissent, à la vitesse `vite` ; `spin` les fait tourner sans fin."""
     vie = [*about, round(math.radians(tourne), 4), vite, round(phase, 2), gonfle, spin, dx, dy]
-    return [[*layer[:5], vie] for layer in layers]
+    return [[*layer[:5], vie, *layer[6:]] for layer in layers]
+
+
+def souple(points, ferme=False):
+    """Une courbe douce qui passe par tous ces points."""
+    n = len(points)
+    at = (lambda i: points[i % n]) if ferme else (lambda i: points[min(max(i, 0), n - 1)])
+    out = [*points[0]]
+    for i in range(n if ferme else n - 1):
+        a, b, c, d = at(i - 1), at(i), at(i + 1), at(i + 2)
+        out += [b[0] + (c[0] - a[0]) / 6, b[1] + (c[1] - a[1]) / 6, c[0] - (d[0] - b[0]) / 6, c[1] - (d[1] - b[1]) / 6, *c]
+    return out
+
+
+def tournant(cx, cy, r, a, b, n=9, ry=None):
+    """Des points sur un arc, de l'angle `a` à l'angle `b`."""
+    return [(cx + math.cos(t) * r, cy + math.sin(t) * (ry or r)) for t in (math.radians(a + (b - a) * i / (n - 1)) for i in range(n))]
+
+
+def trace(points, ferme=True):
+    """Une ligne brisée, fermée ou non."""
+    return path("M " + " L ".join(f"{x} {y}" for x, y in points) + (" Z" if ferme else ""))
+
+
+def vivre(layers, change):
+    """Ajoute un mouvement à des couches, qui gardent celui qu'elles ont."""
+    out = []
+    for layer in layers:
+        vie, reste = (list(layer[5]) if len(layer) > 5 and layer[5] else [200, 246, 0, 0, 0, 0, 0, 0, 0]), layer[6:]
+        vie += [0] * (20 - len(vie))
+        change(vie)
+        out.append([*layer[:5], vie if any(vie[17:]) else vie[:17], *reste])
+    return out
+
+
+def onde(*layers, x=0, y=0, kx=0.0, ky=0.0, vite=3.0, ancre=(200, 246), loin=0):
+    """Une houle parcourt ces couches : chaque point glisse de (x, y) au plus, à son heure selon sa
+    place (`kx`, `ky`). Elle est nulle à l'`ancre` et entière à `loin` d'elle ; `loin` négatif ne
+    compte que la hauteur ; zéro, tout bouge autant."""
+    def change(vie):
+        vie[9:17] = [x, y, kx, ky, vite, *ancre, loin]
+    return vivre(layers, change)
+
+
+def bat(axe, *layers, force=0.6, vite=6.0, phase=0.0):
+    """Ces couches se referment vers la verticale `axe`, et se rouvrent. Une force de 2 les retourne."""
+    def change(vie):
+        # Elles gardent leur vie si elle tourne autour du même axe.
+        if not any(vie[2:9]):
+            vie[0] = axe
+        vie[17:] = [force, vite, round(phase, 2)]
+    return vivre(layers, change)
+
+
+# --- Les couches vives : leurs formes se calculent à chaque image (`vivid` dans `skin.js`,
+# `vivid.rs`, `Vivid.kt`). Leur dessin dit où : l'endroit qu'un feu occupe, le chemin d'une lueur.
+
+def grains(encres, n, duree, chemin, taille, ecart=(0, 0, 0.5), pointe=0, elan=1, voix=(0, 0), souffle=(0, 0), vague=0, forme=0, une=False, fond=False):
+    """`n` grains qui naissent, suivent `chemin` (une courbe : départ, milieu, arrivée) et meurent
+    en `duree` secondes, sans fin. `encres` : [couleur, part de la taille, âge où elle s'éteint,
+    opacité], peintes l'une après l'autre sur tous les grains ; `une` : chaque grain a la sienne.
+    `taille` : à la naissance, au plus gros, l'âge où il l'est, à la mort. `ecart` : de combien ils
+    s'éparpillent, au départ et à l'arrivée, et la part qui va en hauteur ; une encre
+    plus petite reste plus près du milieu. `pointe` : il s'étire devant lui, ou derrière si elle
+    est négative. `elan` : au-dessus de 1, il accélère. `voix` : ce qu'elle ajoute au chemin et à la
+    taille. `souffle` : des bouffées, leur force et leur vitesse. `vague` : il ondule. `forme` : 0, une goutte ;
+    1, un éclat. `fond` : il s'efface en mourant."""
+    a, b, c = chemin
+    return ["grains", [list(e) for e in encres], [n, duree, *a, *b, *c, *taille, *ecart, pointe, elan, *voix, *souffle, vague, forme, int(une), int(fond)]]
+
+
+def vive(d, sorte, encres, nombres, flags="l", alpha=1, dedans=False):
+    return [flags, WHITE, alpha, 0, d if isinstance(d, list) else path(d), None, None, [sorte, [list(e) for e in encres], [round(v, 4) for v in nombres], *([1] if dedans else [])]]
+
+
+FEU = (("#a81c0a", 1.25, 1, 1), ("#ff4d12", 1, 1, 1), ("#ff9420", 0.72, 0.9, 1), ("#ffd23f", 0.47, 0.74, 1), ("#fff7cf", 0.26, 0.55, 1))
+
+
+def pluie(d, encres, n, duree, chemin, taille, flags="l", alpha=1, dedans=False, **reste):
+    """Des grains (voir `grains`) à plat, dans le repère de la flamme. `dedans` : coupés au bord de `d`, qui
+    doit être sans creux. `chemin` : départ, milieu, arrivée."""
+    _, encres, nombres = grains(encres, n, duree, tuple((*p, 0) for p in chemin), taille, **reste)
+    return vive(d, "grains", encres, nombres, flags, alpha, dedans)
+
+
+def brasier(x, y, large, haut, taille=12, n=16, duree=0.8, flags="l", encres=FEU, penche=0, d=None, dedans=False, vague=4):
+    """Un feu qui brûle pour de bon : posé en (x, y), demi-largeur `large`, hauteur `haut`."""
+    return pluie(d or box(x - large, y - haut, 2 * large, haut, 2), encres, n, duree, ((x, y), (x, y - haut * 0.5), (x + penche, y - haut)), (taille * 0.45, taille, 0.35, taille * 0.1), flags, dedans=dedans, ecart=(large, large * 0.35, 0.12), pointe=1.5, elan=0.9, voix=(0.12, 0.25), souffle=(0.25, 8), vague=vague)
+
+
+def braises(x, y, large, haut, n=7, r=3, duree=1.7, flags="l", couleurs=("#ffd23f", "#ff9420", "#ff6a1c"), penche=0, vague=9):
+    """Des braises, ou des poussières, qui montent et s'éteignent. `haut` négatif : elles tombent."""
+    return pluie(box(x - large, min(y, y - haut), 2 * large, abs(haut), 2), [(c, 1, 1, 1) for c in couleurs], n, duree, ((x, y), (x, y - haut * 0.5), (x + penche, y - haut)), (r * 0.3, r, 0.3, r * 0.3), flags, ecart=(large, large * 1.1, 0.2), pointe=0.5, voix=(0.2, 0.3), vague=vague, une=True)
+
+
+def poussiere(x, y, large, haut, n=6, r=8, duree=2.4, flags="l", couleurs=(WHITE, "#ffe9a8"), monte=10):
+    """Des étoiles qui naissent çà et là, brillent et s'éteignent."""
+    return pluie(box(x - large, y - haut, 2 * large, 2 * haut, 2), [(c, 1, 1, 1) for c in couleurs], n, duree, ((x, y), (x, y - monte * 0.5), (x, y - monte)), (r * 0.1, r, 0.5, r * 0.1), flags, ecart=(large, large, haut / large), voix=(0.05, 0.3), forme=1, une=True)
+
+
+def lueur(d, couleur, large=7, duree=3.0, long=0.25, flags="l", coeur=WHITE, retard=0.0, part=1.0, alpha=1):
+    """Une lueur qui court le long de `d` en `duree` secondes ; `part` : la part du temps où elle court."""
+    return vive(d, "filet", [(couleur, 1, 0.55), (couleur, 0.62, 1), (coeur, 0.3, 1)], [duree * 1.0, long, large, retard, part], flags, alpha)
+
+
+def reflet(d, couleur=WHITE, large=16, duree=4.0, part=0.35, angle=20, flags="l", retard=0.0, alpha=0.6, bandes=None):
+    """Un reflet qui traverse `d`. `bandes` : d'autres encres (couleur, opacité, décalage, largeur)."""
+    return vive(d, "reflet", bandes or [(couleur, alpha, 0, large), (couleur, alpha * 0.75, large * 0.95, large * 0.28)], [duree, part, math.radians(angle), retard], flags)
+
+
+def foudre(x0, y0, x1, y1, duree=2.0, part=0.3, ecarts=12, coudes=6, large=5, retard=0.0, flags="l", couleur="#ffd84a", coeur="#fffbe0"):
+    """Un éclair, qui change de chemin tant qu'il dure."""
+    return vive(f"M {x0} {y0} L {x1} {y1}", "eclair", [(couleur, 0.35, large * 2.4), (couleur, 1, large), (coeur, 1, large * 0.42)], [duree, part, ecarts, coudes, retard], flags)
 
 
 def eclat(x, y, r, flags="", color=WHITE):
@@ -367,6 +484,29 @@ SUN = "M 82 214 C 82 208 86 206 92 206 L 178 208 C 188 208 192 212 191 220 C 189
 PILOT = "M 88 218 C 96 206 172 204 186 216 C 194 240 182 296 142 296 C 104 296 80 254 88 218 Z"
 SQUARE = box(86, 202, 102, 86, 20)
 
+def cristal():
+    """Deux pierres taillées à facettes : chacune prend la lumière à son tour."""
+    bords = [(104, 192), (172, 192), (200, 230), (184, 264), (140, 312), (94, 264), (76, 230)]
+    table = [(118, 210), (158, 210), (174, 234), (162, 252), (139, 272), (115, 252), (102, 234)]
+    face = lambda c, *p, f="mvl", a=1: fill(c, "M " + " L ".join(f"{x} {y}" for x, y in p) + " Z", f, a)
+    gros = [(138 + (x - 138) * 1.1, 248 + (y - 248) * 1.1) for x, y in bords]
+    tons = ("#d6f6ff", "#9fe4ff", "#58b4f0", "#3f8fe0", "#58b4f0", "#7fd0ff", "#bfeeff")
+    feux = ("#ffc4f0", "#fff0b0", "#b8ffd9", "#d9c4ff")
+    out = [arm("#1d5a9a", 10, 232), line("#9fe4ff", 4, "M 90 237 L 63 229", "mfl"), bridge("#1d5a9a", 13, 234), line("#bfeeff", 5, "M 186 232 Q 200 225 214 232", "l"), face("#1d5a9a", *gros, f="mv")]
+    for i in range(7):
+        a, b, c, d = bords[i], bords[(i + 1) % 7], table[(i + 1) % 7], table[i]
+        m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        out += [face(tons[i], a, m, d), face(tons[(i + 3) % 7], m, c, d), face(tons[(i + 1) % 7], m, b, c)]
+        # Un éclat de couleur, qui va et vient d'une facette à l'autre.
+        out += [face(WHITE if i % 2 else feux[i // 2], m, c, d, f="mvlc", a=0.75)]
+    out += [face("#8fdcff", *table), *[face(c, (138, 238), table[i], table[(i + 1) % 7], a=0.8) for i, c in enumerate(("#e6fbff", "#bfeeff", "#6cc4f5", "#4a9fe8", "#6cc4f5", "#a8e6ff", "#f4feff"))]]
+    out += [face(c, (138, 238), table[i], table[(i + 1) % 7], f="mvlc", a=0.55) for i, c in ((1, "#ffd6f4"), (3, "#d9ffe8"), (5, WHITE))]
+    contour = "M " + " L ".join(f"{x} {y}" for x, y in bords) + " Z"
+    return [*out, line("#f2fdff", 2.4, contour, "mvlo"),
+            reflet(contour, duree=3.4, part=0.42, angle=22, flags="mvl", bandes=[("#ff9ae0", 0.45, -13, 8), ("#fff0a0", 0.45, -5, 8), (WHITE, 0.8, 6, 14), ("#9fffd9", 0.45, 17, 8), ("#9fc4ff", 0.45, 25, 8)]),
+            *[eclat(x, y, r, "mv" if x < 200 else "") for x, y, r in ((96, 204, 26), (150, 300, 20), (182, 244, 18))], poussiere(138, 214, 74, 40, 5, 12, 2.2, "ml", (WHITE, "#d6f6ff"), 14)]
+
+
 LUNETTES = [
     ("Rondes", [
         fill(WHITE, oval(138, 246, 50), "mv", 0.2),
@@ -468,20 +608,28 @@ LUNETTES = [
         line("#ff3fa4", 5, "M 88 270 C 120 278 150 276 172 266", "ml"),
     ]),
     ("Flammèches", [
-        arm("#8f1f12", 10, 226), bridge("#8f1f12", 11, 238),
-        fill("#8f1f12", "M 138 306 C 96 306 74 276 80 240 C 82 222 78 206 70 192 C 92 196 104 206 108 216 C 112 198 110 182 100 166 C 128 176 142 194 146 212 C 154 202 156 188 152 174 C 178 192 196 222 194 252 C 192 286 170 306 138 306 Z", "mv"),
-        fill("#ff7a1f", "M 138 297 C 104 297 84 272 89 242 C 91 228 90 216 86 206 C 100 212 108 222 112 234 C 120 216 122 200 118 186 C 134 198 140 214 142 230 C 154 220 162 208 164 196 C 180 212 187 232 185 252 C 183 280 164 297 138 297 Z", "mvl"),
-        fill("#ffd34f", "M 138 290 C 114 290 102 274 106 256 C 110 262 116 264 120 262 C 126 250 132 240 142 236 C 144 246 150 250 156 246 C 166 254 172 262 169 272 C 166 284 154 290 138 290 Z", "mvlc"),
+        # La monture brûle : le feu part de derrière elle et monte.
+        fill("#3a0d08", oval(138, 246, 54), "mv"), brasier(138, 226, 46, 84, 18, 20, 0.85, "mvl", d="M 92 142 L 184 142 L 184 226 L 92 226 Z"), braises(138, 196, 44, 78, 6, 3.2, 1.5, "mvl"),
+        arm("#7a1a0e", 10, 232), bridge("#7a1a0e", 12, 240), line("#ffb02e", 4, "M 186 238 Q 200 229 214 238", "l"),
+        fill("#7a1a0e", oval(138, 246, 55), "mv"), fill("#ff9420", oval(138, 246, 51), "mvl"), fill("#ffd76a", oval(138, 246, 47.5), "mvl"), fill("#2a0705", oval(138, 246, 44), "mv"),
+        pluie(oval(138, 246, 43.5), FEU, 18, 0.9, ((138, 288), (138, 262), (138, 212)), (7, 18, 0.35, 2), "mvl", dedans=True, ecart=(34, 12, 0.1), pointe=1.3, elan=0.9, voix=(0.1, 0.25), souffle=(0.25, 7), vague=5),
+        braises(138, 276, 30, 62, 4, 2.4, 1.3, "mvl", (WHITE, "#ffe9a8"), vague=5),
+        lueur(oval(138, 246, 50), "#fff2b0", 6, 2.6, 0.3, "mvlo"), fill(WHITE, "M 104 236 C 107 220 118 210 132 207 C 120 215 113 225 111 239 Z", "mvl", 0.55),
     ]),
     ("Nébuleuse", [
-        line("#ffe9a8", 7, "M 66 246 L 334 246", "l"),
-        fill("#3a1f86", star(138, 246, 72, 0.62, points=8), "mv"),
-        fill("#7a4bff", star(138, 246, 58, 0.66, points=8), "mvl"),
-        fill("#1a1147", oval(138, 246, 35), "mv"),
-        fill("#ff7ad9", "M 110 252 C 118 226 154 222 166 240 C 150 236 136 242 132 254 C 128 266 116 264 110 252 Z", "mvl", 0.8),
-        fill("#6fe3ff", "M 166 244 C 164 268 134 276 116 266 C 134 264 144 258 146 248 C 150 240 162 238 166 244 Z", "mvl", 0.8),
-        fill(WHITE, star(138, 248, 15, 0.3, points=4), "mvlc"),
-        fill("#ffe9a8", star(74, 190, 13, 0.3, points=4), "mlc"), fill("#ffe9a8", star(196, 204, 10, 0.3, points=4), "lc"),
+        line("#8a6cff", 9, "M 66 246 L 334 246"), line("#e6dcff", 3, "M 66 244 L 334 244", "l"),
+        # Une étoile à huit branches respire autour de chaque verre.
+        *vit((138, 246), fill("#1c0f4e", star(138, 246, 78, 0.64, points=8), "mv"), fill("#7a4bff", star(138, 246, 69, 0.66, points=8), "mvl"), fill("#b79bff", star(138, 246, 58, 0.78, points=8), "mvl"), tourne=5, gonfle=0.035, vite=1.5),
+        fill("#1c0f4e", oval(138, 246, 46), "mv"), fill("#150a3e", oval(138, 246, 42), "mv"),
+        # Au fond, une galaxie qui tourne.
+        *vit((138, 246), fill("#4a24b8", "M 138 208 C 164 204 180 228 176 250 C 168 232 152 224 138 226 C 120 228 110 244 114 262 C 98 246 108 212 138 208 Z", "mvl", 0.95), fill("#4a24b8", "M 138 284 C 112 288 96 264 100 242 C 108 260 124 268 138 266 C 156 264 166 248 162 230 C 178 246 168 280 138 284 Z", "mvl", 0.95),
+             fill("#ff6ad0", "M 140 214 C 162 212 174 230 171 246 C 162 232 150 228 138 231 C 124 234 117 246 120 258 C 106 244 116 216 140 214 Z", "mvl", 0.85), fill("#4ad8ff", "M 136 278 C 114 280 102 262 105 246 C 114 260 126 264 138 261 C 152 258 159 246 156 234 C 170 248 160 276 136 278 Z", "mvl", 0.85),
+             *[fill(c, oval(138 + math.cos(a) * r, 246 + math.sin(a) * r, q), "mvlc") for a, r, q, c in ((0.3, 34, 2.4, WHITE), (1.2, 27, 1.8, "#ffe9a8"), (2.2, 36, 2, WHITE), (3.1, 22, 1.7, "#bfe8ff"), (4, 33, 2.6, WHITE), (4.9, 26, 1.8, "#ffc4f0"), (5.7, 37, 1.8, WHITE))], spin=0.75),
+        *vit((138, 246), fill("#e88ae0", oval(138, 246, 13), "mvl"), fill("#fffbe6", oval(138, 246, 7.5), "mvl"), gonfle=0.18, vite=2.6),
+        pluie(oval(138, 246, 41), [("#ffffff", 1, 1, 1), ("#ffe9a8", 1, 1, 1), ("#9fe8ff", 1, 1, 1)], 6, 2.2, ((138, 252), (138, 247), (138, 242)), (0.5, 7, 0.5, 0.5), "mvl", ecart=(26, 30, 0.9), forme=1, une=True),
+        line("#d9c8ff", 3, oval(138, 246, 43), "mvlo"), lueur(oval(138, 246, 44), "#9fe8ff", 6, 3.4, 0.35, "mvlo"),
+        fill(WHITE, "M 106 236 C 109 221 120 212 132 210 C 121 217 115 227 113 239 Z", "mvl", 0.4),
+        poussiere(138, 212, 76, 52, 6, 12, 2.6, "ml"),
     ]),
     ("Œil de chat", [
         arm("#8c1540", 10, 220), bridge("#8c1540", 10, 234),
@@ -551,18 +699,16 @@ LUNETTES = [
         line("#ff6a7f", 3, "M 98 246 L 182 246", "vlc"), line("#ff6a7f", 3, "M 140 206 L 140 286", "vlc"), line("#ffd0d8", 4, oval(140, 246, 24), "volc"),
         fill("#7dffb0", oval(59, 226, 4.5), "lc"),
     ]),
-    ("Cristal", [
-        arm("#2b6fb0", 9, 226), bridge("#2b6fb0", 10, 236),
-        fill("#2b6fb0", move(path("M 112 194 L 166 194 L 196 232 L 140 304 L 80 232 Z"), 0, (138, 246), (0, 4), 1.24), "mv"), fill("#7fdcff", move(path("M 116 203 L 162 203 L 185 232 L 140 290 L 92 232 Z"), 0, (138, 246), (0, 4), 1.24), "mvl"),
-        fill(WHITE, move(path("M 116 203 L 138 203 L 122 232 L 92 232 Z"), 0, (138, 246), (0, 4), 1.24), "mvl", 0.85), fill("#4aa8ee", move(path("M 122 232 L 158 232 L 140 290 Z"), 0, (138, 246), (0, 4), 1.24), "mvl"), fill("#c9f3ff", move(path("M 138 203 L 158 232 L 122 232 Z"), 0, (138, 246), (0, 4), 1.24), "mvl"),
-        fill(WHITE, star(92, 196, 14, 0.3, points=4), "lcd"), fill(WHITE, star(306, 286, 12, 0.3, points=4), "lcd"),
-    ]),
+    ("Cristal", cristal()),
     ("Éclipse", [
-        line("#ffb52e", 6, "M 60 246 L 340 246", "l"),
-        *vit((138, 246), *[fill("#ff7a1f" if i % 2 else "#ffd34f", move(path("M -9 -44 L 0 -74 L 9 -44 Z"), i * 30, (0, 0), (138, 246)), "mvl") for i in range(12)], spin=0.5, gonfle=0.05, vite=2.6),
-        fill("#ff9a2e", oval(138, 246, 52), "mvl"), fill("#fff2c2", oval(138, 246, 47), "mvl"), fill("#120a1c", oval(141, 247, 42), "mv"),
-        fill("#5a2a80", "M 108 262 C 122 284 158 284 174 260 C 168 282 154 289 140 289 C 124 288 112 278 108 262 Z", "mv", 0.7),
-        fill(WHITE, star(108, 214, 17, 0.25, points=4), "vlc"), fill(WHITE, star(232, 214, 17, 0.25, points=4), "lc"),
+        line("#b4560c", 9, "M 60 246 L 340 246"), line("#ffd36a", 4, "M 60 245 L 340 245", "l"),
+        # La couronne : de longues langues qui ondulent, et des courtes qui tournent à l'envers.
+        *onde(*vit((138, 246), *[fill(c, move(path(d), i * 30 + o, (0, 0), (138, 246)), "mvl") for c, d, o in (("#e8470c", "M -13 -40 C -10 -58 4 -62 0 -84 C 16 -66 14 -54 13 -40 Z", 0), ("#ff9a2e", "M -9 -42 C -8 -54 3 -58 1 -74 C 11 -60 10 -52 9 -42 Z", 0), ("#ffd34f", "M -7 -42 C -6 -50 -3 -56 2 -64 C 6 -56 7 -50 7 -42 Z", 15)) for i in range(12)], spin=0.35, gonfle=0.05, vite=2.6), x=4, y=4, kx=0.09, ky=0.07, vite=5, ancre=(138, 246), loin=84),
+        fill("#ff9a2e", oval(138, 246, 51), "mvl"), *vit((138, 246), fill("#fff2c2", oval(138, 246, 47), "mvl"), gonfle=0.03, vite=3.1), fill("#0c0616", oval(138, 246, 42), "mv"),
+        fill("#2c1444", oval(138, 246, 39), "mv"), fill("#0c0616", oval(141, 249, 38), "mv"),
+        # L'anneau de diamant : un point de soleil qui perce et fait le tour de la lune.
+        lueur(oval(138, 246, 44), "#ffe08a", 11, 4.2, 0.42, "mvlo"), *vit((138, 246), fill("#ffe9a8", star(138, 202, 22, 0.2, points=4), "mvlc"), fill(WHITE, star(138, 202, 13, 0.34, points=4), "mvl"), spin=1.496),
+        braises(138, 214, 56, 60, 6, 3, 1.8, "mvl", ("#fff2c2", "#ffb52e", "#ff7a1f")),
     ]),
     ("Papillons", [
         arm("#4a1a78", 8, 226), bridge("#4a1a78", 9, 240),
@@ -673,24 +819,37 @@ LUNETTES = [
         *[fill(WHITE, star(x, y, r, 0.5), "lc") for x, y, r in ((94, 222, 7), (306, 222, 7), (232, 274, 6), (168, 276, 6))],
     ]),
     ("Séraphin", [
-        *vit((88, 222), fill("#c9d3ea", PLUMES, "mv"), fill(WHITE, move(path(PLUMES), 0, (88, 222), (0, -1), 0.86), "mv"), *[line("#c9d3ea", 3.5, d, "mv") for d in ("M 84 214 C 70 206 58 196 50 180", "M 80 224 C 64 218 50 210 42 200")], tourne=11, vite=3.4),
-        bridge("#c98a1a", 9), fill("#c98a1a", oval(138, 246, 55), "mv"), fill("#ffe08a", oval(138, 246, 50), "mvl"), fill("#fffbe6", oval(138, 246, 41), "mvl"), fill("#ffe9a8", "M 100 252 C 118 232 158 232 176 252 C 172 276 156 286 138 286 C 120 286 104 276 100 252 Z", "mvl", 0.8),
-        *vit((138, 246), *[fill("#ffc94a", oval(138 + 32 * math.cos(i * math.pi / 4), 246 + 32 * math.sin(i * math.pi / 4), 3.4), "mvl") for i in range(8)], spin=0.6), *vit((138, 246), fill("#e9a92c", star(138, 246, 27, 0.3, points=4), "mvl"), fill(WHITE, star(138, 246, 19, 0.3, points=4), "mvl"), tourne=12, gonfle=0.12, vite=2.6),
-        *vit((200, 178), line("#ffd96b", 7, oval(200, 178, 40, 10), "lo"), line("#fff6d0", 3, demi(200, 178, 40, -10), "l"), dy=4, vite=2), eclat(172, 210, 24, "v"), eclat(296, 210, 24),
+        *onde(*vit((88, 222), fill("#9fb0d8", PLUMES, "mv"), fill("#e6ecfa", move(path(PLUMES), 0, (88, 222), (0, -1), 0.93), "mv"), fill(WHITE, move(path(PLUMES), 0, (88, 222), (0, -2), 0.76), "mvl"), *[line("#b4c2e4", 3, d, "mv") for d in ("M 84 214 C 70 206 58 196 50 180", "M 80 224 C 64 218 50 210 42 200")], line("#ffd96b", 3.5, "M 92 236 C 62 238 36 222 26 196", "mvl"), tourne=12, vite=3.4), x=2, y=5, kx=0.06, vite=3.4, ancre=(96, 226), loin=70),
+        bridge("#a86c10", 11), line("#ffe08a", 4.5, "M 184 235 Q 200 227 216 235", "l"), fill("#a86c10", oval(138, 246, 55), "mv"), fill("#ffc94a", oval(138, 246, 51.5), "mvl"), fill("#fff3c4", oval(138, 246, 46), "mvl"),
+        # Un coin de ciel : des nuages y passent, et le soleil y tourne.
+        fill("#8fd0ff", oval(138, 246, 41.5), "mvl"), fill("#c4e8ff", "M 96.5 250 C 110 240 124 256 138 248 C 152 240 166 256 179.5 250 C 178 272 160 287.5 138 287.5 C 116 287.5 98 272 96.5 250 Z", "mvl"),
+        pluie(oval(138, 246, 41), [("#ffffff", 1, 1, 0.95)], 9, 9, ((84, 264), (138, 262), (192, 264)), (9, 15, 0.5, 9), "mvl", dedans=True, ecart=(13, 13, 0.9)),
+        *vit((138, 246), *[fill("#fff0b0", move(path("M -3.4 -12 L 0 -38 L 3.4 -12 Z"), i * 45, (0, 0), (138, 246)), "mvl", 0.8) for i in range(8)], spin=0.4, gonfle=0.06, vite=2.2),
+        *vit((138, 246), fill("#e9a92c", star(138, 246, 27, 0.3, points=4), "mvl"), fill(WHITE, star(138, 246, 19, 0.3, points=4), "mvl"), tourne=12, gonfle=0.16, vite=2.6),
+        reflet(oval(138, 246, 42), WHITE, 18, 3.6, 0.3, 25, "mvl", alpha=0.85), lueur(oval(138, 246, 49), WHITE, 6, 3, 0.3, "mvlo"),
+        *vit((200, 176), line("#e9a92c", 9, oval(200, 176, 42, 11), "lo"), line("#ffe79a", 5, oval(200, 176, 42, 11), "lo"), lueur(oval(200, 176, 42, 11), WHITE, 6, 1.9, 0.4, "lo"), dy=4, vite=2),
+        poussiere(200, 196, 130, 46, 7, 13, 2.4, "l", (WHITE, "#ffe9a8", "#fff6d0"), 26),
     ]),
     ("Dragon", [
-        *[one for d, q in (("M 78 236 C 52 230 40 210 46 186 C 54 198 60 200 64 200 C 60 184 64 170 76 160 C 78 178 88 188 92 208 Z", 0), ) for one in (*vit((84, 226), fill("#d9320e", d, "mvl"), fill("#ffb52e", move(path(d), 0, (82, 226), size=0.6), "mvlc"), gonfle=0.1, tourne=4, vite=8, phase=q),)],
-        fill("#123a2a", "M 74 222 C 104 190 168 196 200 236 C 188 274 160 300 126 294 C 94 288 74 258 74 222 Z", "mv"), fill("#2f9a5c", "M 82 224 C 108 200 164 204 192 238 C 180 270 156 292 128 286 C 100 280 82 254 82 224 Z", "mv"),
-        *[fill("#1f6f42", demi(x, y, 9, -7), "mv") for x, y in ((104, 214), (124, 208), (144, 210), (162, 218), (112, 280), (132, 286), (152, 280))],
-        fill("#5a1206", oval(138, 248, 37, 29), "mv"), fill("#ff9a1f", oval(138, 248, 34, 26), "mvyl"), fill("#ffe04a", oval(138, 248, 22, 21), "mvpyl"), fill(INK, "M 138 226 C 147 240 147 256 138 270 C 129 256 129 240 138 226 Z", "mvpy"), fill(WHITE, oval(128, 238, 5), "vpy"), fill(WHITE, oval(252, 238, 5), "py"),
-        fill("#123a2a", "M 184 214 L 200 178 L 216 214 L 208 250 L 192 250 Z"), fill("#5fd08a", "M 190 214 L 200 190 L 206 214 L 202 240 L 195 240 Z"),
+        # Les cornes de la monture crachent un vrai feu.
+        brasier(70, 218, 13, 74, 15, 13, 0.75, "mvl", penche=-16), braises(64, 180, 12, 66, 4, 2.8, 1.3, "mvl", penche=-18),
+        fill("#0d2c20", "M 96 236 C 74 236 56 222 48 200 C 62 208 74 208 92 204 Z", "mv"), fill("#3fae6e", "M 92 228 C 76 227 66 218 60 209 C 70 212 80 212 92 210 Z", "mv"),
+        fill("#0d2c20", "M 70 220 C 102 186 168 192 202 236 C 190 276 160 304 126 298 C 92 292 70 260 70 220 Z", "mv"), fill("#1f7d4a", "M 78 223 C 106 196 166 200 193 238 C 181 271 156 294 128 289 C 98 283 78 254 78 223 Z", "mv"), fill("#3fbf74", "M 80 222 C 106 197 164 201 190 236 C 164 212 114 206 80 222 Z", "mvl"),
+        *[l for x, y, r in ((98, 214, 8), (114, 207, 8.4), (131, 205, 8.4), (148, 207, 8), (164, 214, 7.4), (178, 224, 6.4), (98, 272, 7.4), (112, 281, 8), (128, 285, 8), (145, 282, 7.6), (160, 273, 7)) for l in (fill("#14583a", oval(x, y + 1.4, r, r * 0.82), "mv"), fill("#56d68a", oval(x, y, r * 0.86, r * 0.66), "mvl"), fill("#c4ffd6", oval(x - r * 0.25, y - r * 0.22, r * 0.34, r * 0.2), "mvlc"))],
+        reflet("M 78 223 C 106 196 166 200 193 238 C 181 271 156 294 128 289 C 98 283 78 254 78 223 Z", "#d6ffe4", 14, 4.2, 0.3, 25, "mvl", alpha=0.55),
+        # L'iris rougeoie, et sa fente s'ouvre et se resserre.
+        fill("#3c0a04", oval(138, 248, 38, 30), "mv"), fill("#ff7a14", oval(138, 248, 34.5, 26.5), "mvyl"), fill("#ffb51f", oval(138, 248, 28, 24), "mvpyl"), *vit((138, 248), *[line("#ffe98a", 2.6, [*move([138, 262], a, (138, 248)), *move([138, 262, 138, 270, 138, 270], a, (138, 248))], "mvpyl") for a in range(0, 360, 30)], spin=0.35), fill("#fff0a0", oval(138, 248, 13, 17), "mvpylc"),
+        *bat(138, fill("#12060a", "M 138 224 C 149 240 149 256 138 272 C 127 256 127 240 138 224 Z", "mvpy"), force=0.5, vite=1.7), fill(WHITE, oval(127, 237, 5.4), "vpyl"), fill(WHITE, oval(251, 237, 5.4), "pyl"),
+        fill("#0d2c20", "M 182 214 L 200 170 L 218 214 L 209 254 L 191 254 Z"), fill("#3fbf74", "M 189 214 L 200 184 L 200 246 L 195 246 Z", "l"), fill("#1f7d4a", "M 211 214 L 200 184 L 200 246 L 205 246 Z"), fill("#ffcf4a", oval(200, 222, 7, 9)), fill("#fff3b0", oval(198, 219, 2.6, 3.6), "lc"),
     ]),
     ("Trou noir", [
-        line("#ff9a3a", 5, "M 60 246 L 340 246", "l"), fill("#ff8a2e", oval(138, 246, 61), "mvl"), fill("#1c0b38", oval(138, 246, 57), "mv"),
-        *vit((138, 246), *[fill(c, move(BRAS, a, (0, 0), (138, 246), 1.24), "mvl", 0.95) for c, a in (("#6a35e0", 0), ("#ff5a1c", 60), ("#c94bff", 120), ("#ffb52e", 180), ("#6a35e0", 240), ("#ff5a1c", 300))], spin=2.6),
-        fill("#fff2c2", oval(138, 246, 30), "mvl"), fill("#050308", oval(138, 246, 26), "mv"),
-        *vit((138, 246), line("#ff8a2e", 10, oval(138, 246, 63, 13, -14), "mvlo"), line("#fff2c2", 4, oval(138, 246, 63, 12, -14), "mvlo"), tourne=4, vite=1.6), fill("#050308", demi(138, 245, 26, 25, -14), "mv"),
-        *[fill(WHITE, star(x, y, r, 0.28, points=4), "mvlcd") for x, y, r in ((78, 188, 12), (186, 190, 9), (86, 304, 10))],
+        line("#b4480c", 8, "M 60 246 L 340 246"), line("#ffc27a", 3.4, "M 60 245 L 340 245", "l"), *vit((138, 246), fill("#ff6a1c", oval(138, 246, 64), "mvl", 0.4), gonfle=0.06, vite=2.4), fill("#ff9a3a", oval(138, 246, 60), "mvl"), fill("#14072e", oval(138, 246, 57), "mv"),
+        # Deux spirales de gaz, à deux vitesses, tombent vers le centre.
+        *vit((138, 246), *[fill(c, move(BRAS, a, (0, 0), (138, 246), 1.26), "mvl", 0.95) for c, a in (("#5a2ad8", 0), ("#e8401c", 72), ("#a83cff", 144), ("#ff9a2e", 216), ("#3a6cff", 288))], spin=1.9), *vit((138, 246), *[fill(c, move(BRAS, a, (0, 0), (138, 246), 0.98), "mvl", 0.9) for c, a in (("#ffcf6a", 30), ("#ff7ad9", 120), ("#ffe9b0", 210), ("#ff7a3a", 300))], spin=3.1),
+        *vit((138, 246), *[fill(WHITE, oval(138 + math.cos(a) * r, 246 + math.sin(a) * r, q), "mvl") for a, r, q in ((0.2, 50, 2.2), (1.7, 42, 1.8), (2.9, 52, 2), (4.1, 39, 1.8), (5.2, 48, 2.2))], spin=2.5),
+        fill("#ff9a3a", oval(138, 246, 32), "mvl"), fill("#fff6d6", oval(138, 246, 29), "mvl"), fill("#030206", oval(138, 246, 25.5), "mv"),
+        *vit((138, 246), line("#ff7a1c", 12, oval(138, 246, 65, 14, -14), "mvlo"), line("#ffd58a", 6, oval(138, 246, 65, 13.4, -14), "mvlo"), line("#fffbe6", 2.4, oval(138, 246, 65, 13, -14), "mvlo"), lueur(oval(138, 246, 65, 13, -14), WHITE, 9, 1.5, 0.3, "mvlo"), tourne=4, vite=1.6), fill("#030206", demi(138, 245, 25.5, 24.5, -14), "mv"), lueur(oval(138, 246, 28), "#ffe9b0", 5, 1.1, 0.4, "mvlo"),
+        poussiere(138, 246, 74, 62, 6, 10, 2, "ml", (WHITE, "#ffd9a8", "#d9b8ff"), 4),
     ]),
     *[(f"Rondes {nom}", verres(ROND, *MONTURES[cle])) for nom, cle in (("marron", "marron"), ("beiges", "beige"), ("noires", "noir"), ("argentées", "argenté"), ("dorées", "doré"))],
     *[(f"Rectangles {nom}", verres(RECTANGLE, *MONTURES[cle])) for nom, cle in (("marron", "marron"), ("beiges", "beige"), ("noirs", "noir"), ("argentés", "argenté"), ("dorés", "doré"))],
@@ -906,48 +1065,66 @@ TETE = [
         eclat(300, 92, 28, "sf"), eclat(104, 300, 18, "sf"),
     ]),
     ("Licorne", [
-        *vit((124, 172), fill("#ff8fc7", "M 96 190 C 60 150 74 104 118 98 C 100 122 112 146 134 156 Z"), tourne=8, vite=2), *vit((150, 152), fill("#9f8bff", "M 128 164 C 90 128 104 78 152 74 C 136 100 146 124 168 138 Z"), tourne=8, vite=2, phase=0.8),
-        *vit((276, 172), fill("#8fe3ff", "M 304 190 C 340 150 326 104 282 98 C 300 122 288 146 266 156 Z"), tourne=8, vite=2, phase=1.6), *vit((250, 152), fill("#ffd98a", "M 272 164 C 310 128 296 78 248 74 C 264 100 254 124 232 138 Z"), tourne=8, vite=2, phase=2.4),
+        *[l for axe, phase, c, clair, d in (((124, 172), 0, "#ff8fc7", "#ffd0e8", "M 96 190 C 60 150 74 104 118 98 C 100 122 112 146 134 156 Z"), ((150, 152), 0.8, "#9f8bff", "#dcd4ff", "M 128 164 C 90 128 104 78 152 74 C 136 100 146 124 168 138 Z"), ((276, 172), 1.6, "#8fe3ff", "#e0f8ff", "M 304 190 C 340 150 326 104 282 98 C 300 122 288 146 266 156 Z"), ((250, 152), 2.4, "#ffd98a", "#fff4d0", "M 272 164 C 310 128 296 78 248 74 C 264 100 254 124 232 138 Z"))
+          for l in onde(*vit(axe, fill(c, d), fill(clair, move(path(d), 0, axe, (0, -4), 0.62), "l", 0.75), reflet(d, WHITE, 12, 3.2, 0.4, 70, "l", phase / 8, 0.75), tourne=7, vite=2, phase=phase), x=7, y=3, ky=0.05, vite=3, ancre=axe, loin=90)],
         *depasse(fill("#f7d774", "M 170 166 L 196 -8 C 198 -16 204 -16 206 -8 L 230 166 C 212 174 188 174 170 166 Z", "l"),
         fill("#fff3bf", "M 170 166 L 196 -8 C 198 -14 201 -15 202 -12 L 192 171 C 184 170 176 169 170 166 Z", "l"),
         *[line("#d79a2b", 5, f"M {201-w} {y+9} Q 200 {y+10} {200+w} {y-7}") for y, w in ((140, 25), (106, 20), (72, 15), (40, 10), (12, 6))]),
-        fill("#ffc9e6", star(150, 28, 13, 0.3, points=4), "lcd"), fill("#c9f3ff", star(258, 44, 16, 0.3, points=4), "lcd"), fill("#fff2c2", star(240, -6, 9, 0.3, points=4), "lcd"),
+        # Une magie qui monte le long de la corne, et s'échappe de sa pointe.
+        pluie("M 168 160 L 190 -20 L 210 -20 L 232 160 Z", [("#ffc9e6", 1, 1, 1), ("#c9f3ff", 1, 1, 1), ("#fff2c2", 1, 1, 1), ("#d9ccff", 1, 1, 1)], 11, 2.4, ((200, 150), (200, 60), (200, -46)), (2, 11, 0.45, 1), "l", ecart=(44, 26, 0.1), voix=(0.15, 0.3), vague=10, forme=1, une=True),
+        poussiere(200, 60, 110, 70, 5, 13, 2.2, "l", ("#ffc9e6", "#c9f3ff", "#fff2c2"), 12),
     ]),
     ("Samouraï", [
         ombre(200),
-        fill("#7c1220", "M 74 176 C 46 190 28 214 20 246 L 84 232 C 90 214 98 202 110 192 Z", "m"), *[line("#d99a2b", 5, d, "m") for d in ("M 34 222 C 48 208 68 198 92 194", "M 24 242 C 42 232 64 226 86 224")],
-        fill("#1f222c", "M 72 176 C 66 90 132 46 200 46 C 268 46 334 90 328 176 C 254 156 146 156 72 176 Z"), fill("#343947", "M 72 176 C 66 90 132 46 200 46 C 158 66 136 112 134 164 C 112 167 90 171 72 176 Z"),
-        *[line("#4c5265", 4, f"M {x} 162 Q {x+(200-x)*0.35} 92 200 50") for x in (106, 154, 246, 294)], fill(GOLD, oval(200, 47, 14, 8)),
-        fill("#8c1524", "M 52 182 C 132 142 268 142 348 182 L 340 206 C 262 172 138 172 60 206 Z"), fill("#c62a3d", "M 52 182 C 132 142 268 142 348 182 L 345 191 C 264 154 136 154 55 191 Z"),
-        *depasse(fill("#b47a18", "M 190 146 C 122 128 80 74 76 -10 C 108 54 146 90 194 108 Z", "m"), fill("#ffd15c", "M 190 138 C 130 120 92 76 80 10 C 112 64 148 96 194 110 Z", "m")),
-        fill("#b47a18", oval(200, 126, 32), "f"), fill("#ffd15c", oval(200, 125, 27), "f"), fill("#c62a3d", oval(200, 125, 15), "cf"), fill("#ff8a8a", oval(195, 120, 4), "f", 0.8),
-        eclat(82, 4, 20), eclat(318, 4, 20), eclat(150, 74, 18),
+        *onde(fill("#5e0c18", "M 74 176 C 46 190 28 214 20 246 L 84 232 C 90 214 98 202 110 192 Z", "m"), fill("#9c1c2e", "M 78 182 C 54 194 38 212 30 236 L 80 225 C 86 210 94 200 104 192 Z", "m"), *[line("#e8ae3a", 4.5, d, "m") for d in ("M 34 222 C 48 208 68 198 92 194", "M 24 242 C 42 232 64 226 86 224")], x=2, y=6, kx=0.04, vite=2.4, ancre=(104, 190), loin=90),
+        fill("#15171f", "M 72 176 C 66 90 132 46 200 46 C 268 46 334 90 328 176 C 254 156 146 156 72 176 Z"), fill("#2b2f3d", "M 79 168 C 78 96 138 54 200 54 C 262 54 322 96 321 168 C 250 149 150 149 79 168 Z"), fill("#434960", "M 79 168 C 78 96 138 54 200 54 C 160 72 138 114 136 156 C 114 159 94 163 79 168 Z"),
+        *[line("#5b6279", 4, f"M {x} 162 Q {x+(200-x)*0.35} 92 200 50") for x in (106, 154, 246, 294)], *[fill(GOLD, oval(x, y, 3.4), "l") for x, y in ((112, 128), (160, 112), (240, 112), (288, 128))], reflet("M 79 168 C 78 96 138 54 200 54 C 262 54 322 96 321 168 C 250 149 150 149 79 168 Z", "#c9d6ff", 20, 5, 0.3, 20, "l", alpha=0.4), fill("#b47a18", oval(200, 47, 17, 10)), fill("#ffd15c", oval(200, 45, 13, 7), "l"),
+        fill("#8c1524", "M 52 182 C 132 142 268 142 348 182 L 340 206 C 262 172 138 172 60 206 Z"), fill("#d8344a", "M 52 182 C 132 142 268 142 348 182 L 345 191 C 264 154 136 154 55 191 Z"), lueur("M 58 198 C 136 166 264 166 342 198", "#ffcf5a", 6, 3.6, 0.3),
+        *depasse(fill("#b47a18", "M 190 146 C 122 128 80 74 76 -10 C 108 54 146 90 194 108 Z", "m"), fill("#ffc23e", "M 190 138 C 130 120 92 76 80 10 C 112 64 148 96 194 110 Z", "m"), fill("#ffe79a", "M 192 118 C 146 102 104 60 84 24 C 112 66 150 96 194 110 Z", "ml")),
+        reflet("M 190 138 C 130 120 92 76 80 10 C 112 64 148 96 194 110 Z", WHITE, 20, 3.4, 0.4, 20, "l", 0, 0.9), reflet("M 210 138 C 270 120 308 76 320 10 C 288 64 252 96 206 110 Z", WHITE, 20, 3.4, 0.4, -20 + 180, "l", 0.35, 0.9),
+        fill("#b47a18", oval(200, 126, 32), "f"), fill("#ffd15c", oval(200, 125, 27), "f"), *vit((200, 125), *[line("#b47a18", 3, [*move([200, 103], a, (200, 125)), *move([200, 97, 200, 97, 200, 97], a, (200, 125))], "f") for a in range(0, 360, 30)], spin=0.5), fill("#8c1020", oval(200, 125, 17), "f"), *vit((200, 125), fill("#ff3a4e", oval(200, 125, 13.5), "lf"), gonfle=0.1, vite=3), fill("#ffc4c4", oval(195, 119, 4.6, 3.4), "lf", 0.9),
+        *[eclat(x, y, r) for x, y, r in ((82, 4, 26), (318, 4, 26), (150, 74, 20))],
+        # Des pétales de cerisier, que le vent emporte.
+        pluie("M 60 0 L 340 0 L 340 190 L 60 190 Z", [("#ffb0cc", 1, 1, 1), ("#ffd6e4", 1, 1, 1), ("#ff8fb4", 1, 1, 1)], 9, 4.2, ((90, -6), (220, 60), (300, 190)), (2, 7.5, 0.3, 4), "", ecart=(120, 70, 0.3), pointe=1.2, vague=20, une=True, fond=True),
     ]),
     ("Glacier", [
-        fill("#3f86c9", "M 112 126 L 100 60 L 140 106 L 166 34 L 200 98 L 234 34 L 260 106 L 300 60 L 288 126 Z", "b"),
-        fill("#6fc3f5", "M 98 180 L 66 76 L 128 132 L 146 32 L 178 118 L 200 -8 L 222 118 L 254 32 L 272 132 L 334 76 L 302 180 C 240 194 160 194 98 180 Z", "l"),
-        fill("#d6f4ff", "M 98 180 L 66 76 L 116 150 L 118 184 Z", "l"), fill("#d6f4ff", "M 146 32 L 178 118 L 170 170 L 150 168 Z", "l", 0.85),
-        fill("#d6f4ff", "M 200 -8 L 200 188 L 184 176 L 178 118 Z", "l"), fill("#d6f4ff", "M 254 32 L 250 174 L 230 172 L 222 118 Z", "l", 0.7), fill("#d6f4ff", "M 334 76 L 290 166 L 272 132 Z", "l", 0.6),
-        line(WHITE, 5, "M 98 180 C 160 194 240 194 302 180"),
-        fill(WHITE, star(104, 34, 14, 0.3, points=4), "lcd"), fill(WHITE, star(300, 28, 17, 0.3, points=4), "lcd"), fill(WHITE, star(246, -8, 10, 0.3, points=4), "lcd"),
+        fill("#2a62a8", "M 112 126 L 100 60 L 140 106 L 166 34 L 200 98 L 234 34 L 260 106 L 300 60 L 288 126 Z", "b"), fill("#4f9fe0", "M 116 126 L 104 72 L 142 114 L 166 46 L 196 106 L 186 126 Z", "b"),
+        fill("#2f7cc4", "M 94 184 L 58 64 L 126 122 L 146 18 L 178 104 L 200 -24 L 222 104 L 254 18 L 274 122 L 342 64 L 306 184 C 240 199 160 199 94 184 Z"),
+        # Chaque cristal a quatre faces, qui prennent la lumière à leur tour.
+        *[l for x, y, a, b, c in ((66, 80, 98, 116, 120), (146, 34, 122, 150, 176), (200, -8, 170, 200, 230), (254, 34, 224, 250, 278), (334, 80, 280, 284, 302)) for l in (
+            fill("#dff7ff", f"M {x} {y} L {a} 180 L {(a + b) / 2} 184 Z", "l"), fill("#9fdcff", f"M {x} {y} L {(a + b) / 2} 184 L {b} 186 Z", "l"), fill("#6cc0f8", f"M {x} {y} L {b} 186 L {(b + c) / 2} 184 Z", "l"), fill("#4a9ce8", f"M {x} {y} L {(b + c) / 2} 184 L {c} 180 Z", "l"),
+            fill("#f4feff", f"M {x} {y} L {(a + b) / 2} 184 L {b} 186 Z", "lc", 0.8), fill("#c4d4ff", f"M {x} {y} L {(b + c) / 2} 184 L {c} 180 Z", "lc", 0.5), line(WHITE, 2.4, f"M {x} {y + 5} L {b} 184", "l"))],
+        *[reflet(f"M {x} {y} L {a} 180 L {c} 180 Z", WHITE, 15, 3.8, 0.28, 65, "l", r, 0.85) for x, y, a, c, r in ((66, 80, 98, 120, 0), (146, 34, 122, 176, 0.12), (200, -8, 170, 230, 0.24), (254, 34, 224, 278, 0.36), (334, 80, 280, 302, 0.48))],
+        fill("#2f7cc4", "M 92 176 C 160 192 240 192 308 176 L 304 198 C 240 212 160 212 96 198 Z"), fill("#e6f9ff", "M 98 181 C 160 195 240 195 302 181 L 300 190 C 240 203 160 203 100 190 Z", "l"), lueur("M 98 187 C 160 200 240 200 302 187", "#7fd0ff", 7, 2.8, 0.3),
+        *[eclat(x, y, r) for x, y, r in ((146, 34, 26), (200, -6, 32), (254, 36, 24), (66, 80, 22), (334, 80, 22))],
+        # Un souffle froid : des flocons qui tombent doucement tout autour.
+        pluie("M 50 -20 L 350 -20 L 350 180 L 50 180 Z", [(WHITE, 1, 1, 1), ("#cfefff", 1, 1, 1)], 13, 3.6, ((200, -30), (206, 80), (194, 190)), (1, 5, 0.3, 2), "l", ecart=(150, 170, 0.15), vague=12, une=True, fond=True), poussiere(200, 70, 150, 80, 5, 14, 2.4, "l", (WHITE, "#d6f4ff"), -14),
     ]),
     ("Soleil", [
-        *[one for i in range(9) for one in vit((200, 186), fill("#ff8a1f" if i % 2 else "#ffd34f", move(path("M -13 0 C -10 -34 -2 -50 0 -64 C 2 -50 10 -34 13 0 Z" if i % 2 else "M -16 0 C -14 -44 -3 -66 0 -81 C 3 -66 14 -44 16 0 Z"),
-               -78 + i * 19.5, (0, 0), (200 + 132 * math.sin(math.radians(-78 + i * 19.5)), 186 - 132 * math.cos(math.radians(-78 + i * 19.5)))), "bl"), gonfle=0.03, tourne=2, vite=2.4, phase=(i % 2) * 3.1)],
-        line("#ffb52e", 15, "M 66 196 C 58 20 342 20 334 196", "bl"), line("#fff2c2", 5, "M 66 196 C 58 20 342 20 334 196", "bl"),
-        fill("#c4801a", "M 104 182 L 98 130 L 142 152 L 200 100 L 258 152 L 302 130 L 296 182 C 240 194 160 194 104 182 Z"),
-        fill("#ffd34f", "M 112 174 L 108 144 L 146 164 L 200 114 L 254 164 L 292 144 L 288 174 C 240 185 160 185 112 174 Z", "l"),
-        fill("#fff6d8", oval(200, 158, 15), "lf"), fill("#ff6a1f", oval(200, 158, 9), "lcf"),
+        # Une couronne solaire : trois rangs de flammes qui ondulent, du rouge à l'or.
+        *[l for c, r, large, long, pas, v in (("#e8440c", 126, 17, 92, 15.6, 3.1), ("#ff8a1f", 126, 14, 72, 15.6, 3.7), ("#ffd34f", 124, 9, 50, 15.6, 4.3)) for i in range(-5, 6) for a in (i * pas,) for x, y in ((200 + r * math.sin(math.radians(a)), 186 - r * math.cos(math.radians(a))),)
+          for l in onde(*vit((x, y), fill(c, move(path(f"M {-large} 8 C {-large} {-long * 0.4} {large * 0.5} {-long * 0.5} 0 {-long} C {large * 1.3} {-long * 0.6} {large} {-long * 0.3} {large} 8 Z"), a, (0, 0), (x, y), 1 if i % 2 else 0.84), "bl"), gonfle=0.06, vite=v, phase=i * 1.7), x=9, y=5, kx=0.05, ky=0.05, vite=v + 1, ancre=(200, 186), loin=230)],
+        line("#e88a12", 19, "M 66 196 C 58 20 342 20 334 196", "bl"), line("#ffd34f", 12, "M 66 196 C 58 20 342 20 334 196", "bl"), line("#fff6d0", 4, "M 66 196 C 58 20 342 20 334 196", "bl"), lueur("M 66 196 C 58 20 342 20 334 196", "#fff6d0", 15, 2.6, 0.35, "bl"),
+        fill("#a8620c", "M 104 182 L 96 124 L 142 150 L 200 92 L 258 150 L 304 124 L 296 182 C 240 196 160 196 104 182 Z"),
+        fill("#ffc23a", "M 112 174 L 107 142 L 146 163 L 200 110 L 254 163 L 293 142 L 288 174 C 240 185 160 185 112 174 Z", "l"), fill("#ffe79a", "M 112 174 L 107 142 L 146 163 L 200 110 L 200 120 L 148 173 L 118 158 L 120 176 Z", "l"),
+        reflet("M 112 174 L 107 142 L 146 163 L 200 110 L 254 163 L 293 142 L 288 174 C 240 185 160 185 112 174 Z", WHITE, 20, 3.4, 0.35, 20, "l", alpha=0.85), *[fill(c, oval(x, y, r), "l") for x, y in ((126, 168), (274, 168)) for c, r in (("#a8300c", 7), ("#ff7a2a", 5))],
+        *[fill(c, oval(x, y, r), "l") for x, y in ((97, 124), (200, 92), (303, 124)) for c, r in (("#a8620c", 9), ("#fff2b0", 6.5))],
+        *vit((200, 156), *[fill("#ff7a1f", move(path("M -4 -14 L 0 -25 L 4 -14 Z"), i * 45, (0, 0), (200, 156)), "lf") for i in range(8)], spin=0.8), fill("#fff6d8", oval(200, 156, 15), "lf"), *vit((200, 156), fill("#ff5a14", oval(200, 156, 10.5), "lf"), gonfle=0.14, vite=3), fill("#ffd9a0", oval(196.5, 152, 3.4), "lf"),
+        braises(200, 90, 130, 130, 11, 4, 2.2, "l", ("#fff2c2", "#ffd34f", "#ff9a2e")),
     ]),
     ("Dragon", [
-        fill("#3b1a5e", "M 86 196 C 40 170 6 112 22 36 C 26 26 34 28 36 38 C 46 88 92 104 146 128 Z", "mb"),
-        fill("#7e3fd0", "M 86 196 C 44 164 14 108 28 38 C 34 96 78 130 128 154 Z", "mb"),
-        *[line("#2a1145", 6, d, "mb") for d in ("M 28 104 C 42 106 54 100 62 92", "M 44 138 C 58 136 72 128 80 116", "M 68 168 C 82 162 94 152 102 138")],
-        fill("#ff5a2a", "M 28 60 C 22 50 24 38 30 32 C 38 40 38 54 28 60 Z", "mblc"),
-        fill("#4d2380", "M 92 178 C 112 120 150 92 200 88 C 250 92 288 120 308 178 C 250 158 150 158 92 178 Z"),
-        fill("#7e3fd0", "M 134 164 L 142 94 L 172 130 L 200 48 L 228 130 L 258 94 L 266 164 C 226 156 174 156 134 164 Z"),
-        fill("#a56bf0", "M 200 48 L 200 158 C 176 158 154 160 134 164 L 142 94 L 172 130 Z", "", 0.55),
-        fill("#ffb52e", "M 200 104 C 216 122 216 142 200 156 C 184 142 184 122 200 104 Z", "lf"), fill("#fff2c2", "M 200 116 C 207 126 207 138 200 146 C 193 138 193 126 200 116 Z", "lcf"),
+        # Les pointes des cornes brûlent.
+        brasier(29, 48, 11, 78, 15, 13, 0.75, "mbl", penche=4), braises(29, 20, 14, 80, 5, 3.2, 1.5, "mbl"),
+        fill("#2a1048", "M 86 196 C 40 170 6 112 22 36 C 26 26 34 28 36 38 C 46 88 92 104 146 128 Z", "mb"),
+        fill("#6a32b8", "M 86 190 C 44 160 16 108 28 42 C 36 96 82 124 134 144 Z", "mb"), fill("#a468f0", "M 46 138 C 28 110 22 78 28 42 C 34 84 54 108 84 122 Z", "mbl", 0.8),
+        *[line("#2a1048", 6, d, "mb") for d in ("M 25 104 C 40 106 54 100 62 92", "M 42 140 C 58 138 72 128 80 114", "M 66 170 C 82 164 96 152 104 132")], *[line("#d0a4ff", 2.2, d, "mbl") for d in ("M 26 99 C 40 101 52 96 59 89", "M 42 135 C 57 133 70 124 77 111", "M 66 165 C 81 159 94 148 101 129")],
+        fill("#2a1048", "M 88 182 C 106 116 148 84 200 80 C 252 84 294 116 312 182 C 250 160 150 160 88 182 Z"), fill("#4d2380", "M 96 174 C 114 122 152 94 200 90 C 248 94 286 122 304 174 C 248 154 152 154 96 174 Z"),
+        *[l for x, y in ((118, 150), (134, 158), (132, 134), (268, 134), (266, 158), (282, 150)) for l in (fill("#6a32b8", oval(x, y, 9, 7)), fill("#b98aff", oval(x - 1, y - 2, 5, 3), "lc", 0.8))],
+        fill("#2a1048", "M 130 168 L 138 84 L 171 120 L 200 34 L 229 120 L 262 84 L 270 168 C 226 160 174 160 130 168 Z"), fill("#7e3fd0", "M 138 160 L 145 102 L 173 133 L 200 56 L 227 133 L 255 102 L 262 160 C 226 153 174 153 138 160 Z"),
+        fill("#b27cff", "M 200 56 L 200 155 C 176 155 156 157 138 160 L 145 102 L 173 133 Z", "l", 0.7), reflet("M 138 160 L 145 102 L 173 133 L 200 56 L 227 133 L 255 102 L 262 160 C 226 153 174 153 138 160 Z", "#f0dcff", 18, 3.8, 0.35, 20, "l", alpha=0.75),
+        # Un œil de feu veille au milieu du front.
+        fill("#2a1048", oval(200, 130, 19, 31), "f"), fill("#ffb52e", oval(200, 130, 14.5, 26), "lf"), pluie(oval(200, 130, 14, 25.5), FEU, 9, 0.9, ((200, 156), (200, 138), (200, 106)), (4, 10, 0.35, 1), "lf", dedans=True, ecart=(9, 4, 0.1), pointe=1.2, vague=3), *bat(200, fill("#1a0608", "M 200 108 C 207 122 207 138 200 152 C 193 138 193 122 200 108 Z", "f"), force=0.55, vite=1.9), fill(WHITE, oval(194, 116, 3.4, 5, 20), "lf", 0.9),
+        lueur("M 92 178 C 150 158 250 158 308 178", "#ff9ae6", 6, 3.2, 0.3),
     ]),
     ("Béret", [
         ombre(186),
@@ -1025,16 +1202,23 @@ TETE = [
         fill(WHITE, star(232, 72, 13, 0.3, points=4), "lcd"),
     ]),
     ("Orage", [
-        fill("#ffd034", "M 162 112 L 126 164 L 152 162 L 134 204 L 188 148 L 160 150 L 184 112 Z", "lc"), fill("#ffd034", "M 256 112 L 232 150 L 254 148 L 244 182 L 290 134 L 264 136 L 280 112 Z", "lc"),
-        *[fill("#3a4263", oval(x, y, rx, ry), "d") for x, y, rx, ry in ((112, 84, 56, 40), (184, 56, 66, 52), (266, 66, 60, 46), (314, 92, 44, 32), (210, 98, 110, 32))],
-        *[fill("#7580ad", oval(x, y, rx, ry), "d") for x, y, rx, ry in ((106, 74, 44, 28), (178, 44, 52, 36), (262, 54, 46, 32), (312, 84, 30, 20))], *[fill("#aeb8dd", oval(x, y, rx, ry), "d", 0.8) for x, y, rx, ry in ((94, 66, 20, 11), (164, 32, 25, 14), (252, 42, 21, 12))],
-        *[line("#6fc3f5", 6, f"M {x} {y} L {x - 5} {y + 16}", "l") for x, y in ((92, 138), (110, 164), (208, 140), (318, 136), (302, 164))],
+        # La pluie, puis de vrais éclairs, qui changent de chemin à chaque coup.
+        pluie("M 80 120 L 320 120 L 320 250 L 80 250 Z", [("#6fc3f5", 1, 1, 1), ("#b8e6ff", 1, 1, 1)], 20, 0.75, ((206, 108), (202, 170), (196, 246)), (2.2, 3.4, 0.2, 2), "l", ecart=(104, 110, 0.1), pointe=-4.5, elan=1.3, une=True),
+        foudre(150, 112, 122, 232, 2.3, 0.3, 17, 7, 7), foudre(140, 160, 168, 212, 2.3, 0.24, 10, 4, 3.4, 0.0), foudre(262, 112, 284, 226, 3.1, 0.26, 17, 7, 7, 0.45), foudre(272, 162, 246, 208, 3.1, 0.2, 10, 4, 3.4, 0.45), foudre(206, 112, 200, 178, 4.3, 0.16, 12, 5, 5, 0.7, couleur="#a8b8ff", coeur=WHITE),
+        *onde(*[fill("#252b45", oval(x, y, rx, ry), "d") for x, y, rx, ry in ((112, 84, 59, 43), (184, 56, 69, 55), (266, 66, 63, 49), (314, 92, 47, 35), (210, 99, 113, 34))],
+        *[fill("#4a5480", oval(x, y, rx, ry), "d") for x, y, rx, ry in ((112, 82, 54, 37), (184, 54, 64, 49), (266, 64, 58, 43), (314, 90, 42, 29), (210, 94, 108, 28))],
+        *[fill("#6e7ab0", oval(x, y, rx, ry), "d") for x, y, rx, ry in ((106, 74, 44, 28), (178, 42, 52, 36), (262, 52, 46, 32), (312, 82, 30, 20))], *[fill("#98a4d6", oval(x, y, rx, ry), "d") for x, y, rx, ry in ((98, 66, 28, 16), (168, 32, 34, 21), (254, 42, 29, 18), (308, 76, 18, 11))], *[fill("#c8d2f4", oval(x, y, rx, ry), "d", 0.9) for x, y, rx, ry in ((92, 60, 14, 7), (158, 23, 18, 9), (246, 34, 15, 8))], x=3, y=3, kx=0.03, ky=0.02, vite=1.4),
+        # Le nuage s'allume du dedans quand la foudre gronde.
+        *[vive(oval(x, y, rx, ry), "reflet", [("#fff2b0", 0.5, 0, 4000)], [v, p, 0, r], "ld") for x, y, rx, ry, v, p, r in ((140, 76, 48, 32, 2.3, 0.1, 0.96), (268, 72, 46, 31, 3.1, 0.08, 0.42), (200, 60, 42, 32, 4.3, 0.06, 0.68))],
+        foudre(104, 78, 178, 52, 3.7, 0.2, 9, 5, 4, 0.2, couleur="#a8c4ff", coeur=WHITE), foudre(226, 56, 300, 84, 2.9, 0.2, 9, 5, 4, 0.6, couleur="#a8c4ff", coeur=WHITE),
     ]),
     ("Planète", [
-        line("#b58bff", 13, demi(205, 80, 124, 34, -8), "bld"), line("#ffe0a8", 5, demi(205, 80, 112, 27, -8), "bld"),
+        line("#7a52d8", 17, demi(205, 80, 124, 34, -8), "bld"), line("#b58bff", 12, demi(205, 80, 124, 34, -8), "bld"), line("#ffe0a8", 5, demi(205, 80, 112, 27, -8), "bld"),
         fill("#a8471c", oval(204, 78, 66), "d"), fill("#ff9d4d", oval(200, 74, 60), "ld"), fill("#ffc98a", "M 144 58 C 176 48 224 50 254 62 C 250 50 244 40 236 32 C 210 18 170 18 152 40 Z", "ld", 0.8), fill("#d9662a", "M 142 84 C 174 74 228 78 260 90 C 256 100 252 106 246 112 C 216 100 172 98 148 104 Z", "ld", 0.85), fill("#fff2d8", oval(176, 44, 12, 7, -30), "ld", 0.8),
-        line("#b58bff", 13, demi(205, 80, 124, -34, -8), "ld"), line("#ffe0a8", 5, demi(205, 80, 112, -27, -8), "ld"),
-        *vit((205, 80), fill("#8ff0c0", oval(98, 34, 11), "ld"), tourne=34, vite=0.9), fill(WHITE, star(300, 22, 17, 0.28, points=4), "lcd"), fill(WHITE, star(82, 144, 13, 0.28, points=4), "lcd"), fill("#ffe9a8", star(316, 138, 12, 0.28, points=4), "lcd"), fill(WHITE, star(140, 2, 10, 0.28, points=4), "lcd"),
+        line("#7a52d8", 17, demi(205, 80, 124, -34, -8), "ld"), line("#b58bff", 12, demi(205, 80, 124, -34, -8), "ld"), line("#ffe0a8", 5, demi(205, 80, 112, -27, -8), "ld"),
+        # Une comète et sa poussière font le tour de l'anneau, devant puis derrière.
+        *[lueur(souple([(205 + math.cos(a) * 124 * math.cos(math.radians(-8)) - math.sin(a) * 34 * math.sin(math.radians(-8)), 80 + math.cos(a) * 124 * math.sin(math.radians(-8)) + math.sin(a) * 34 * math.cos(math.radians(-8))) for a in (math.radians(g + i * 15) for i in range(13))]), c, 13, 3.4, 0.45, f + "ld3", retard=r, part=0.5) for g, f, r in ((0, "", 0), (180, "b", 0.5)) for c, r in (("#9fe8ff", r), ("#ffe08a", (r + 0.5) % 1))],
+        *onde(fill("#8ff0c0", oval(98, 34, 12), "ld"), fill("#d9ffe8", oval(94, 30, 4.6), "ld"), x=14, y=9, vite=1.1), poussiere(200, 76, 150, 86, 9, 15, 2.6, "ld", (WHITE, "#ffe9a8", "#d9c8ff"), 6),
     ]),
     # Les quatre suivants ne se gagnent qu'en saison (voir SAISONS).
     ("Chapka", [
@@ -1109,9 +1293,15 @@ TETE = [
         *devant(line("#2f6a3a", 7, "M 214 176 C 236 160 262 150 292 146"), *vit((250, 158), *[fill(c, move(path(f"M 0 0 C {9 * z} {-13 * z} {11 * z} {-28 * z} 0 {-42 * z} C {-11 * z} {-28 * z} {-9 * z} {-13 * z} 0 0 Z"), a, (0, 0), (x, y))) for x, y, a in ((286, 147, 34), (262, 151, 4), (268, 150, 118), (238, 160, -26)) for c, z in (("#2f7a3a", 1), ("#7fd070", 0.72))], tourne=4, vite=2.2)),
     ]),
     ("Couronne de papillons", [
-        line("#a8690f", 10, "M 78 186 C 116 144 284 144 322 186"), line("#ffe08a", 5, "M 79 184 C 116 142 284 142 321 184"), *[line("#ffd15c", 4, d) for d in ("M 110 164 C 98 142 104 124 120 118", "M 290 164 C 302 142 296 124 280 118", "M 156 152 C 146 130 154 108 170 100", "M 244 152 C 254 130 246 108 230 100", "M 200 150 L 200 104")],
-        *[one for i, (x, y, z, a, c, m) in enumerate(((96, 128, 0.42, -26, "#1f5fb0", "#7fd0ff"), (304, 128, 0.42, 26, "#1f5fb0", "#7fd0ff"), (148, 92, 0.52, -14, "#7a2fb8", "#d9a0ff"), (252, 92, 0.52, 14, "#7a2fb8", "#d9a0ff"), (200, 66, 0.72, 0, "#c42a78", "#ff9ad0"))) for one in vit((x, y), fill(m, oval(x, y, 74 * z), "lc", 0.2), *[fill(e, move(d, a, (138, 246), (x - 138, y - 246), z * q), "l") for e, q in ((c, 1.06), (m, 0.84)) for one_ in (AILE_HAUT, AILE_BAS) for d in (one_, miroir(one_, 138))], *[fill(WHITE, move(oval(px, py, 10, 7), a, (138, 246), (x - 138, y - 246), z), "lc") for px, py in ((180, 216), (96, 216))], line("#2a1040", 9 * z, move(path("M 138 220 L 138 280"), a, (138, 246), (x - 138, y - 246), z)), gonfle=0.1, tourne=6, dy=4, vite=4.4, phase=i * 1.3)],
-        *[fill(c, oval(x, y, 6.5), "l") for c, x, y in (("#ff9ad0", 200, 152), ("#7fd0ff", 158, 156), ("#7fd0ff", 242, 156), ("#d9a0ff", 118, 168), ("#d9a0ff", 282, 168))], *[fill("#fff6d0", star(x, y, r, 0.28, points=4), "lcd") for x, y, r in ((52, 96, 11), (348, 92, 12), (118, 44, 10), (284, 40, 11), (230, 14, 9))],
+        line("#8a520a", 12, "M 78 186 C 116 144 284 144 322 186"), line("#ffd15c", 7, "M 79 184 C 116 142 284 142 321 184"), line("#fff2b8", 2.4, "M 80 182 C 117 140 283 140 320 182", "l"), lueur("M 79 184 C 116 142 284 142 321 184", "#fff6d0", 8, 2.8, 0.3),
+        *onde(*[line("#ffd15c", 4, d) for d in ("M 110 164 C 98 142 104 124 120 118", "M 290 164 C 302 142 296 124 280 118", "M 156 152 C 146 130 154 108 170 100", "M 244 152 C 254 130 246 108 230 100", "M 200 150 L 200 104")], x=3, ky=0.05, vite=2.2, ancre=(200, 158), loin=-60),
+        # Chaque papillon referme ses ailes et les rouvre, à son rythme.
+        *[one for i, (x, y, z, a, c, m, clair) in enumerate(((96, 126, 0.46, -16, "#173f8a", "#4aa8ff", "#c9ecff"), (304, 126, 0.46, 16, "#173f8a", "#4aa8ff", "#c9ecff"), (146, 88, 0.56, -9, "#54208a", "#b06cff", "#ecd6ff"), (254, 88, 0.56, 9, "#54208a", "#b06cff", "#ecd6ff"), (200, 58, 0.76, 0, "#96184e", "#ff62b0", "#ffd6ea")))
+          for one in vit((x, y), *bat(x, *[fill(e, move(d, a, (138, 246), (x - 138, y - 246), z * q), "l", o) for e, q, o in ((c, 1.1, 1), (m, 0.9, 1), (clair, 0.5, 0.85)) for one_ in (AILE_HAUT, AILE_BAS) for d in (one_, miroir(one_, 138))],
+              *[line(c, 2.6 * z, move(path(d), a, (138, 246), (x - 138, y - 246), z)) for d in ("M 142 246 C 160 236 176 220 190 204", "M 134 246 C 116 236 100 220 86 204", "M 142 250 C 158 254 170 266 176 280", "M 134 250 C 118 254 106 266 100 280")], *[fill(WHITE, move(oval(px, py, 6, 4.4), a, (138, 246), (x - 138, y - 246), z), "lc") for px, py in ((186, 208), (90, 208), (174, 218), (102, 218))], force=0.72, vite=4.6 + (i % 3) * 0.7, phase=i * 1.3),
+              line("#1c0a30", 9 * z, move(path("M 138 220 L 138 280"), a, (138, 246), (x - 138, y - 246), z)), *[line("#1c0a30", 3.4 * z, move(path(d), a, (138, 246), (x - 138, y - 246), z)) for d in ("M 138 222 C 134 206 126 198 118 194", "M 138 222 C 142 206 150 198 158 194")], tourne=5, dy=5, vite=2.3, phase=i * 1.3)],
+        *[l for c, x, y in (("#ff9ad0", 200, 152), ("#7fd0ff", 158, 156), ("#7fd0ff", 242, 156), ("#d9a0ff", 118, 168), ("#d9a0ff", 282, 168)) for l in (fill("#8a520a", oval(x, y, 8.4)), fill(c, oval(x, y, 6.5), "l"), fill(WHITE, oval(x - 2, y - 2.4, 2), "l"))],
+        pluie("M 60 0 L 340 0 L 340 150 L 60 150 Z", [("#ffe9a8", 1, 1, 1), ("#ffc4e4", 1, 1, 1), ("#c9ecff", 1, 1, 1)], 14, 2.8, ((200, 50), (200, 100), (200, 168)), (1, 4.2, 0.3, 1), "l", ecart=(120, 130, 0.3), vague=10, une=True), poussiere(200, 70, 140, 66, 6, 13, 2.2, "l", ("#fff6d0", WHITE), 8),
     ]),
     ("Voile", [
         *vit((200, 120), fill("#dfe6f5", "M 200 92 C 92 92 52 170 38 256 C 28 316 14 352 2 384 C 60 396 340 396 398 384 C 386 352 372 316 362 256 C 348 170 308 92 200 92 Z", "b", 0.55), fill(WHITE, "M 200 98 C 104 98 68 172 56 256 C 48 316 38 350 28 378 C 90 388 310 388 372 378 C 362 350 352 316 344 256 C 332 172 296 98 200 98 Z", "b", 0.4),
@@ -1127,13 +1317,27 @@ TETE = [
 def wings(*layers):
     """Des ailes. De face, elles dépassent derrière ; de dos, on les voit en entier,
     attachées au milieu du dos."""
-    behind = [[f.replace("b", "") + "q", c, a, w * 1.1, [v if i % 2 else 54 + v * 1.1 for i, v in enumerate(d)]] for f, c, a, w, d in layers if "k" in f]
-    return [[f + "f" * ("k" in f), c, a, w, d] for f, c, a, w, d in folded(*layers)] + behind
+    behind = [[f.replace("b", "") + "q", c, a, w * 1.1, [v if i % 2 else 54 + v * 1.1 for i, v in enumerate(d)], *largeur(reste, lambda x: 54 + x * 1.1)] for f, c, a, w, d, *reste in layers if "k" in f]
+    return [[f + "f" * ("k" in f), *reste] for f, *reste in folded(*layers)] + behind
+
+
+def largeur(reste, place):
+    """La vie d'une couche, et ses grains, quand ses points changent de place en largeur."""
+    vie, axe, vif = [*reste, None, None, None][:3]
+    if vie:
+        vie = [place(vie[0]), *vie[1:14], *([place(vie[14])] if len(vie) > 14 else []), *vie[15:]]
+    if vif and vif[0] == "grains":
+        d = list(vif[2])
+        for i in (2, 5, 8):
+            d[i] = round(place(d[i]), 2)
+        vif = [*vif[:2], d, *vif[3:]]
+    return [vie, axe, vif] if vif else [vie] if vie else []
 
 
 def folded(*layers):
     """Des ailes repliées juste assez pour tenir dans une tuile."""
-    return [[f, c, a, w, [v if i % 2 or v > 100 else 100 - (100 - v) * 0.8 for i, v in enumerate(d)]] for f, c, a, w, d in layers]
+    serre = lambda x: x if x > 100 else 100 - (100 - x) * 0.8
+    return [[f, c, a, w, [v if i % 2 else serre(v) for i, v in enumerate(d)], *largeur(reste, serre)] for f, c, a, w, d, *reste in layers]
 
 
 def rond(x, y, r, n=8):
@@ -1190,14 +1394,30 @@ def cravate(fond, sombre, clair, *motif, noeud=(), brille=False):
     pan = "M 188 354 L 212 354 L 231 406 L 200 430 L 169 406 Z"
     couches = [
         *vit((200, 346), fill(sombre, pan, "s"), fill(fond, "M 190 354 L 210 354 L 227 405 L 200 425 L 173 405 Z", "s"),
-             *[[*one[:5]] if "s" in one[0] else ["s" + one[0], *one[1:5]] for one in motif],
+             *[["s" * ("s" not in one[0]) + one[0], *one[1:]] for one in motif],
              fill(clair, "M 190 354 L 195 354 L 181 406 L 173 404 Z", "s", 0.5), fill("#1a0a10", "M 188 354 L 212 354 L 214.5 361 C 206 365 194 365 185.5 361 Z", "s", 0.24),
              *([fill(WHITE, raie(377, 8), "slc", 0.75)] if brille else []), tourne=6, vite=2),
         fill(sombre, "M 179 333 C 190 329 210 329 221 333 L 213 357 C 206 360 194 360 187 357 Z", "s"), fill(fond, "M 182 335 C 192 331 208 331 218 335 L 211 354 C 205 357 195 357 189 354 Z", "s"), *[["s" + one[0], *one[1:]] for one in noeud],
         fill(clair, "M 185 336 L 191 334 L 194 354 L 190 353 Z", "s", 0.5)]
     # Elle pend sous le menton : le haut du nœud passe derrière la flamme, qui le tient.
     pose = lambda d: move(d, 0, (200, 333), (0, 17), 0.87)
-    return [["bi" + f, c, a, w, pose(d), *[[*pose(vie[0][:2]), *vie[0][2:]] for _ in vie]] for f, c, a, w, d, *vie in couches]
+    return [["bi" + f, c, a, w, pose(d), *([[*pose(reste[0][:2]), *reste[0][2:]] if reste[0] else None] if reste else []), *([reste[1], grains_poses(reste[2], pose, 0.87)] if len(reste) > 2 else [])] for f, c, a, w, d, *reste in couches]
+
+
+def grains_poses(vif, pose, k):
+    """Une couche vive, déplacée et agrandie de `k` avec le dessin qui la porte."""
+    sorte, encres, d, *reste = vif
+    d = list(d)
+    if sorte == "grains":
+        for i in (2, 5, 8):
+            d[i:i + 2] = pose(d[i:i + 2])
+        for i in (11, 12, 14, 15, 16, 24):
+            d[i] *= k
+    elif sorte == "filet":
+        d[2] *= k
+    elif sorte == "reflet":
+        encres = [[c, a, decale * k, large * k] for c, a, decale, large in encres]
+    return [sorte, encres, [round(v, 4) for v in d], *reste]
 
 
 # Un costume, sous le menton : la veste et ses manches, vues de face et de dos.
@@ -1345,26 +1565,37 @@ PARURE = [
         fill("#9fe0ff", oval(18, 204, 17, 24, -38), "mbska"), fill("#ffe08a", oval(42, 326, 13, 11), "mbska"),
         fill(WHITE, oval(-16, 188, 4.5), "mbskac"), fill(WHITE, oval(-16, 232, 4.5), "mbskac"), fill(WHITE, oval(4, 352, 4), "mbskac"))),
     ("Ailes d'ange", wings(
-        fill("#c9d3ea", "M 112 318 C 70 344 20 336 2 312 C 8 312 14 310 18 308 C -8 298 -26 274 -30 250 C -24 252 -18 252 -12 250 C -34 222 -42 180 -32 142 C -22 128 -10 132 -4 142 C 24 188 80 206 122 236 Z", "mbska"),
-        fill(WHITE, "M 110 304 C 72 324 36 318 22 300 C 28 300 34 298 40 294 C 14 284 -4 264 -12 240 C -4 242 4 240 10 236 C -14 212 -28 176 -22 146 C -18 138 -12 140 -8 146 C 18 196 80 212 118 244 Z", "mbska"),
-        line("#c9d3ea", 5, "M 40 294 C 62 294 84 286 100 272", "mbska"), line("#c9d3ea", 5, "M 10 236 C 40 250 70 252 98 250", "mbska"),
-        line("#ffe9a8", 6, "M -22 146 C 0 200 74 212 118 240", "mbskalc"),
-        fill("#ffe9a8", star(-24, 112, 12, 0.3, points=4), "mbslcd"), fill("#ffe9a8", star(-22, 306, 10, 0.3, points=4), "mbslcd"))),
+        *onde(fill("#b3c0de", "M 112 318 C 70 344 20 336 2 312 C 8 312 14 310 18 308 C -8 298 -26 274 -30 250 C -24 252 -18 252 -12 250 C -34 222 -42 180 -32 142 C -22 128 -10 132 -4 142 C 24 188 80 206 122 236 Z", "mbska"),
+            fill(WHITE, "M 110 304 C 72 324 36 318 22 300 C 28 300 34 298 40 294 C 14 284 -4 264 -12 240 C -4 242 4 240 10 236 C -14 212 -28 176 -22 146 C -18 138 -12 140 -8 146 C 18 196 80 212 118 244 Z", "mbska"),
+            # Ses plumes, une par une.
+            *[fill("#dfe6f6", d, "mbska") for d in ("M 112 262 C 74 262 34 246 10 222 C 4 214 0 204 0 196 C 22 226 66 240 114 246 Z", "M 110 284 C 84 290 52 286 34 272 C 28 268 24 262 22 256 C 44 270 78 272 112 266 Z", "M 108 302 C 90 312 62 312 46 304 C 64 302 86 296 110 284 Z")],
+            *[line("#b3c0de", 4, d, "mbska") for d in ("M 40 294 C 62 294 84 286 100 272", "M 10 236 C 40 250 70 252 98 250", "M -14 176 C 0 198 20 212 44 222", "M 4 210 C 22 226 44 236 66 240", "M 30 264 C 46 274 64 276 82 272")],
+            line("#ffe9a8", 6, "M -22 146 C 0 200 74 212 118 240", "mbskal"),
+            lueur("M -28 142 C -18 132 -12 138 -8 146 C 18 196 80 212 118 244", "#ffd766", 11, 2.6, 0.5, "mbskal"), lueur("M 2 312 C 20 336 70 344 112 318", "#ffe9a8", 7, 2.6, 0.5, "mbskal", retard=0.45),
+            x=5, y=9, kx=0.03, ky=0.02, vite=2.4, ancre=(114, 262), loin=150),
+        poussiere(-4, 210, 46, 110, 8, 12, 2.6, "mbsla", (WHITE, "#ffe9a8", "#ffd766"), -16),
+        # Des plumes qui s'en détachent.
+        pluie(box(-50, 220, 130, 160, 4), [("#ffffff", 1, 1, 1), ("#dfe6f6", 1, 1, 1)], 4, 3.8, ((20, 250), (-8, 310), (-16, 390)), (3, 6, 0.3, 2), "mbsl", ecart=(24, 30, 0.3), pointe=1.4, vague=16, une=True))),
     ("Ailes de feu", wings(
-        fill("#2a1145", "M 104 318 C 88 300 70 298 52 312 C 46 286 24 274 -2 282 C 2 250 -14 228 -40 222 C -16 196 -14 150 -36 104 C 20 124 84 178 122 246 Z", "mbska"),
-        fill("#a82438", "M 102 304 C 88 288 70 286 58 292 C 50 270 30 260 10 264 C 10 238 -4 220 -20 214 C -2 190 -2 156 -14 126 C 32 148 82 194 112 250 Z", "mbska"),
-        fill("#ff6a2a", "M 104 286 C 84 252 44 196 -10 132 C 34 156 80 196 112 250 Z", "mbskal", 0.75),
-        *[line("#2a1145", 7, d, "mbska") for d in ("M -36 104 C 14 154 66 206 108 270", "M -40 222 C 6 224 56 240 104 276", "M -2 282 C 36 274 70 276 102 290")],
-        fill("#ffd34f", "M -36 104 C -46 92 -46 76 -38 64 C -26 76 -24 92 -36 104 Z", "mbskalc"),
-        fill("#ff8a3f", oval(-12, 330, 5), "mbslcd"), fill("#ffd34f", oval(18, 346, 4), "mbslcd"), fill("#ff8a3f", oval(-26, 292, 4), "mbslcd"))),
+        # Le feu court tout le long des doigts de l'aile, derrière sa membrane.
+        *[brasier(x, y, large, haut, t, n, 0.85, "mbskal", penche=-14, encres=FEU[:1] + FEU[1::2]) for x, y, large, haut, t, n in ((-22, 128, 15, 62, 17, 13), (14, 168, 20, 54, 17, 13), (62, 210, 24, 44, 15, 12), (-24, 230, 13, 42, 13, 10))],
+        *onde(fill("#2a1145", "M 104 318 C 88 300 70 298 52 312 C 46 286 24 274 -2 282 C 2 250 -14 228 -40 222 C -16 196 -14 150 -36 104 C 20 124 84 178 122 246 Z", "mbska"),
+            fill("#a82438", "M 102 304 C 88 288 70 286 58 292 C 50 270 30 260 10 264 C 10 238 -4 220 -20 214 C -2 190 -2 156 -14 126 C 32 148 82 194 112 250 Z", "mbska"),
+            fill("#ff6a2a", "M 104 286 C 84 252 44 196 -10 132 C 34 156 80 196 112 250 Z", "mbskal", 0.85), fill("#ffb03f", "M 108 270 C 88 236 50 190 8 152 C 46 172 86 206 114 252 Z", "mbskal", 0.8),
+            *[line("#2a1145", 7, d, "mbska") for d in ("M -36 104 C 14 154 66 206 108 270", "M -40 222 C 6 224 56 240 104 276", "M -2 282 C 36 274 70 276 102 290")],
+            *[lueur(d, "#ff8a2a", 9, 1.9, 0.5, "mbskal", "#fff2b0", r) for d, r in (("M 108 270 C 66 206 14 154 -36 104", 0), ("M 104 276 C 56 240 6 224 -40 222", 0.33), ("M 102 290 C 70 276 36 274 -2 282", 0.66))],
+            x=5, y=8, kx=0.03, ky=0.02, vite=2.8, ancre=(112, 262), loin=150),
+        *[brasier(x, y, 5, 34, 10, 7, 0.7, "mbskal", encres=FEU[1::2]) for x, y in ((-38, 108), (-40, 226), (-2, 286), (52, 314))],
+        braises(6, 250, 50, 190, 9, 4, 2.0, "mbsl", penche=-16))),
     ("Anneau astral", [
-        line("#7a4bff", 17, "M 22 306 C 10 262 390 262 378 306", "bsld"), line("#6fe3ff", 5, "M 36 298 C 40 266 360 266 364 298", "bsld"),
-        line("#7a4bff", 17, "M 22 306 C 34 372 366 372 378 306", "sld"), line("#6fe3ff", 5, "M 38 318 C 66 364 334 364 362 318", "sld"),
-        line("#ff7ad9", 4, "M 16 312 C 34 388 366 388 384 312", "sldc"),
-        fill("#ffb86b", oval(28, 318, 21), "sld"), fill("#ffdca8", oval(22, 311, 8, 6, -30), "sld"), line("#fff2dc", 4, "M 0 326 C 16 334 44 326 56 310", "sld"),
-        fill("#8ff0c0", oval(352, 338, 12), "sld"),
-        fill(WHITE, star(124, 366, 13, 0.3, points=4), "slcd"), fill(WHITE, star(268, 364, 10, 0.3, points=4), "slcd"),
-        fill("#ffe9a8", star(384, 268, 11, 0.3, points=4), "slcd"), fill("#ffe9a8", star(8, 262, 9, 0.3, points=4), "slcd"),
+        # L'anneau fait le tour du corps : sa moitié de derrière, puis celle de devant.
+        *[line(c, w, souple(tournant(200, 312, rx, a, b, 13, ry)), f) for f, a, b in (("bsld", 180, 360), ("sld", 0, 180)) for c, w, rx, ry in (("#3a1f9a", 24, 180, 46), ("#7a4bff", 17, 180, 46), ("#6fe3ff", 4.6, 170, 41), ("#ff7ad9", 4.6, 189, 51))],
+        # Deux comètes se poursuivent dessus, sans fin.
+        *[lueur(souple(tournant(200, 312, 180, a, a + 180, 13, 46)), c, 17, 4.2, 0.55, f, retard=r, part=0.5) for f, a, k in (("sld", 0, 0), ("bsld", 180, 0.5)) for c, r in (("#ffe08a", k), ("#9fe8ff", (k + 0.5) % 1))],
+        # Une planète et sa lune, sur l'anneau.
+        *onde(line("#fff2dc", 4, souple(tournant(28, 322, 30, 180, 360, 7, 8)), "sld"), fill("#a8471c", oval(28, 320, 22), "sld"), fill("#ff9d4d", oval(26, 318, 19), "sld"), fill("#ffdca8", "M 9 314 C 18 308 34 308 44 314 L 45 320 C 34 314 18 314 8 320 Z", "sld", 0.9), fill("#d9662a", "M 9 326 C 20 320 34 321 44 326 L 41 331 C 32 327 22 327 12 331 Z", "sld", 0.9), line("#fff2dc", 4, souple(tournant(28, 322, 30, 0, 180, 7, 8)), "sld"),
+            fill("#2c8a63", oval(354, 336, 14), "sld"), fill("#8ff0c0", oval(352, 334, 11.5), "sld"), fill("#e2fff0", oval(348, 330, 4), "sld"), x=3, y=6, kx=0.02, vite=1.6),
+        poussiere(200, 362, 150, 16, 10, 15, 2.2, "sld", (WHITE, "#ffe9a8", "#9fe8ff"), 8), poussiere(200, 276, 196, 26, 9, 13, 2.8, "bsld", (WHITE, "#ffe9a8", "#ffb0ec"), 8),
     ]),
     ("Cravate", cravate("#3f66c8", "#1f3a78", "#8fb0ff", *[fill("#1f3a78", raie(y, 10)) for y in (374, 396, 418)], noeud=[fill("#1f3a78", "M 184 342 L 217 337 L 215 345 L 186 350 Z")])),
     ("Collier de perles", [
@@ -1414,15 +1645,26 @@ PARURE = [
         fill("#5a3a80", "M 104 300 C 90 280 76 278 62 288 C 52 266 32 258 12 266 C 6 246 -8 234 -24 232 C -16 200 -20 164 -34 136 C 16 146 72 188 112 252 Z", "mbska"),
         *[line("#1d1426", 6, d, "mbska") for d in ("M -53 120 C 0 164 62 214 108 272", "M -38 246 C 6 236 60 250 106 280", "M 6 282 C 38 272 74 276 104 292")])),
     ("Ailes de fée", wings(
-        fill("#35c9b8", "M 108 290 C 74 210 26 120 -20 128 C -52 142 -28 244 20 284 C 50 304 88 304 108 290 Z", "mbska", 0.9), fill("#c9fff2", "M 96 280 C 66 214 24 146 -10 146 C -30 160 -8 236 30 270 C 54 286 80 288 96 280 Z", "mbskal", 0.85),
-        fill("#8a6cf0", "M 106 300 C 70 296 14 304 4 334 C 2 364 40 372 66 352 C 88 336 102 320 106 300 Z", "mbska", 0.9), fill("#e4d8ff", "M 92 306 C 64 304 26 312 18 334 C 20 352 42 354 60 342 C 76 330 88 320 92 306 Z", "mbskal", 0.85),
-        line("#35c9b8", 4, "M 98 284 C 66 234 30 184 -4 160", "mbska"), line("#35c9b8", 3, "M 60 236 C 40 236 20 228 4 214", "mbska"), line("#8a6cf0", 3, "M 94 308 C 70 316 46 326 28 338", "mbska"),
-        *[fill(WHITE, star(x, y, r, 0.28, points=4), "mbslcd") for x, y, r in ((-34, 116, 14), (-28, 288, 11), (-6, 372, 9))])),
+        *bat(108, *onde(
+            fill("#35c9b8", "M 108 290 C 74 210 26 120 -20 128 C -52 142 -28 244 20 284 C 50 304 88 304 108 290 Z", "mbska", 0.9), fill("#c9fff2", "M 96 280 C 66 214 24 146 -10 146 C -30 160 -8 236 30 270 C 54 286 80 288 96 280 Z", "mbskal", 0.85),
+            fill("#8fe8ff", "M 84 268 C 60 214 24 164 0 162 C -14 176 2 222 32 252 C 50 268 72 274 84 268 Z", "mbskal", 0.6), fill("#ffd6f4", "M 72 252 C 54 216 28 184 10 182 C 4 194 16 222 36 242 C 50 254 64 258 72 252 Z", "mbskal", 0.7),
+            fill("#8a6cf0", "M 106 300 C 70 296 14 304 4 334 C 2 364 40 372 66 352 C 88 336 102 320 106 300 Z", "mbska", 0.9), fill("#e4d8ff", "M 92 306 C 64 304 26 312 18 334 C 20 352 42 354 60 342 C 76 330 88 320 92 306 Z", "mbskal", 0.85), fill("#ffc4f0", "M 78 314 C 58 314 36 320 32 334 C 36 344 48 344 58 336 C 68 330 76 322 78 314 Z", "mbskal", 0.75),
+            *[line("#35c9b8", w, d, "mbska") for w, d in ((4, "M 98 284 C 66 234 30 184 -4 160"), (3, "M 60 236 C 40 236 20 228 4 214"), (3, "M 40 208 C 24 206 8 196 -8 182"), (3, "M 76 260 C 58 264 42 262 26 254"))], line("#8a6cf0", 3, "M 94 308 C 70 316 46 326 28 338", "mbska"),
+            lueur("M 108 290 C 74 210 26 120 -20 128 C -52 142 -28 244 20 284", "#9ffff0", 10, 2.4, 0.4, "mbskal"), lueur("M 106 300 C 70 296 14 304 4 334 C 2 364 40 372 66 352", "#ffc4f0", 9, 2.4, 0.4, "mbskal", retard=0.4),
+            *[vive(d, "reflet", [(c, 0.5, 0, 12), (WHITE, 0.55, 12, 4)], [3.2, 0.5, 0.5, r], "mbskal") for d, c, r in (("M 96 280 C 66 214 24 146 -10 146 C -30 160 -8 236 30 270 C 54 286 80 288 96 280 Z", "#fff0b8", 0), ("M 92 306 C 64 304 26 312 18 334 C 20 352 42 354 60 342 C 76 330 88 320 92 306 Z", "#b8fff0", 0.2))],
+            x=4, y=6, kx=0.03, ky=0.03, vite=3.2, ancre=(108, 290), loin=170), force=0.16, vite=7),
+        poussiere(20, 250, 62, 130, 10, 11, 2.0, "mbsl", ("#fff7c0", WHITE, "#b8fff0", "#ffc4f0"), -22))),
     ("Ailes cosmiques", wings(
-        fill("#150b40", "M 112 318 C 80 350 24 356 -4 330 C 4 328 12 324 16 318 C -18 310 -44 282 -50 252 C -42 256 -34 256 -28 252 C -56 218 -64 160 -48 112 C -36 100 -24 106 -18 118 C 14 172 78 196 124 234 Z", "mbska"),
-        fill("#5a2fd0", "M 108 306 C 80 330 38 334 14 320 C 26 316 34 312 38 304 C 4 296 -22 274 -32 250 C -22 252 -12 250 -6 246 C -34 214 -48 164 -38 122 C -32 114 -26 118 -22 126 C 8 184 76 206 118 244 Z", "mbskal"),
-        fill("#ff6ad0", "M 104 292 C 72 304 40 298 20 280 C 40 282 56 278 64 268 C 26 256 -14 216 -30 158 C 2 206 66 222 112 252 Z", "mbskal", 0.75), fill("#6fe3ff", "M 106 276 C 76 270 26 238 2 196 C 34 226 78 236 112 256 Z", "mbskal", 0.8),
-        *[fill(WHITE, star(x, y, r, 0.28, points=4), "mbskalc") for x, y, r in ((-22, 160, 11), (-8, 262, 9), (40, 318, 9), (30, 238, 8))], *[fill("#ffe9a8", star(x, y, r, 0.28, points=4), "mbslcd") for x, y, r in ((-46, 88, 15), (-56, 296, 12), (8, 374, 10))])),
+        *onde(fill("#150b40", "M 112 318 C 80 350 24 356 -4 330 C 4 328 12 324 16 318 C -18 310 -44 282 -50 252 C -42 256 -34 256 -28 252 C -56 218 -64 160 -48 112 C -36 100 -24 106 -18 118 C 14 172 78 196 124 234 Z", "mbska"),
+            fill("#3a1f9a", "M 108 306 C 80 330 38 334 14 320 C 26 316 34 312 38 304 C 4 296 -22 274 -32 250 C -22 252 -12 250 -6 246 C -34 214 -48 164 -38 122 C -32 114 -26 118 -22 126 C 8 184 76 206 118 244 Z", "mbskal"),
+            x=5, y=9, kx=0.03, ky=0.02, vite=2.2, ancre=(114, 262), loin=150),
+        # Une nébuleuse passe dedans.
+        *onde(fill("#7a3cf0", "M 110 300 C 84 318 48 318 32 308 C 44 306 50 300 50 294 C 18 284 -8 262 -18 244 C -8 246 2 242 6 236 C -18 204 -32 168 -28 138 C 2 188 70 210 114 248 Z", "mbskal", 0.9), fill("#ff6ad0", "M 104 292 C 72 304 40 298 20 280 C 40 282 56 278 64 268 C 26 256 -14 216 -30 158 C 2 206 66 222 112 252 Z", "mbskal", 0.8), fill("#6fe3ff", "M 106 276 C 76 270 26 238 2 196 C 34 226 78 236 112 256 Z", "mbskal", 0.85), fill("#fff0ff", "M 106 268 C 82 262 48 244 26 222 C 54 238 84 244 112 256 Z", "mbskal", 0.7),
+            x=6, y=9, kx=0.06, ky=0.05, vite=2.2, ancre=(114, 262), loin=150),
+        *onde(lueur("M 124 234 C 78 196 14 172 -18 118 C -24 106 -36 100 -48 112 C -64 160 -56 218 -28 252", "#9fe8ff", 11, 3.0, 0.4, "mbskal"), lueur("M -50 252 C -44 282 -18 310 16 318 C 12 324 4 328 -4 330 C 24 356 80 350 112 318", "#ff8ae0", 10, 3.0, 0.4, "mbskal", retard=0.5),
+            x=5, y=9, kx=0.03, ky=0.02, vite=2.2, ancre=(114, 262), loin=150),
+        poussiere(20, 236, 46, 72, 9, 11, 2.0, "mbskal", (WHITE, "#ffe9a8", "#9fe8ff"), 4), poussiere(-20, 230, 42, 150, 7, 15, 2.8, "mbsl", ("#ffe9a8", WHITE, "#ffb0ec"), 12),
+        pluie(box(-60, 120, 160, 220, 4), [("#8a5bff", 1, 1, 0.35), ("#ff6ad0", 0.6, 1, 0.35)], 7, 3.2, ((20, 300), (-20, 250), (-50, 170)), (3, 13, 0.5, 2), "mbsl", ecart=(30, 40, 0.3), vague=12))),
     ("Créoles", [
         *vit((62, 268), line("#a8690f", 10, oval(60, 294, 23, 25), "mo"), line("#ffd15c", 5.5, oval(59, 293, 23, 25), "mo"), line("#fff2c2", 3, "M 40 282 C 44 274 50 271 56 270", "m"), fill("#a8690f", oval(63, 268, 7.5), "m"), fill("#ffe08a", oval(62, 267, 5), "m"), tourne=11, vite=2.4),
         eclat(44, 310, 18, "m"),
@@ -1509,16 +1751,25 @@ PARURE = [
         *[fill(WHITE, star(x, y, r, 0.24, points=4), "slc") for x, y, r in ((96, 336, 13), (222, 372, 14), (296, 342, 12))], eclat(188, 380, 24, "s"), eclat(140, 356, 18, "s"), eclat(262, 352, 18, "s"),
     ]),
     ("Ailes mécaniques", [
-        *wings(*[fill(c, move(path(d), 0, (104, 262), size=z), "mbska") for d in ("M 108 268 C 74 240 26 196 -24 108 C 10 118 74 158 118 238 Z", "M 106 282 C 60 262 4 232 -46 172 C -10 170 60 196 112 256 Z", "M 106 294 C 58 288 0 272 -48 232 C -12 224 56 236 110 270 Z", "M 108 306 C 66 310 12 306 -28 284 C 4 270 60 268 110 284 Z") for c, z in (("#5a3410", 1), ("#d9a04a", 0.9))],
-            *[line("#fff0c0", 3.5, d, "mbska") for d in ("M -8 124 C 30 148 70 184 100 236", "M -28 178 C 14 190 60 214 98 254", "M -30 234 C 10 238 56 248 98 272", "M -12 284 C 24 282 62 280 98 288")], *[fill("#7a4a1a", oval(x, y, 4.5), "mbska") for x, y in ((40, 176), (24, 210), (22, 248), (34, 288))]),
-        *vit((52, 262), fill("#4a2a0c", star(52, 262, 31, 0.76, points=10), "mbskf"), fill("#c98a3a", star(52, 262, 26, 0.76, points=10), "mbskf"), fill("#4a2a0c", oval(52, 262, 13), "mbskf"), fill("#7dffd0", oval(52, 262, 8), "mbsklf"), spin=1.1),
+        # Quatre lames qui s'ouvrent l'une après l'autre.
+        *wings(*[one for i, (d, rayon, rivet) in enumerate((("M 108 268 C 74 240 26 196 -24 108 C 10 118 74 158 118 238 Z", "M -8 124 C 30 148 70 184 100 236", (40, 176)), ("M 106 282 C 60 262 4 232 -46 172 C -10 170 60 196 112 256 Z", "M -28 178 C 14 190 60 214 98 254", (24, 210)), ("M 106 294 C 58 288 0 272 -48 232 C -12 224 56 236 110 270 Z", "M -30 234 C 10 238 56 248 98 272", (22, 248)), ("M 108 306 C 66 310 12 306 -28 284 C 4 270 60 268 110 284 Z", "M -12 284 C 24 282 62 280 98 288", (34, 288))))
+                for one in vit((108, 272), *[fill(c, move(path(d), 0, (104, 262), size=z), "mbska") for c, z in (("#5a3410", 1), ("#c07f30", 0.92), ("#e9b45a", 0.8))], line("#fff0c0", 3.5, rayon, "mbska"), fill("#5a3410", oval(*rivet, 5.4), "mbska"), fill("#ffe2a0", oval(rivet[0] - 1.2, rivet[1] - 1.2, 2.4), "mbska"),
+                    vive(move(path(d), 0, (104, 262), size=0.9), "reflet", [("#fff6d8", 0.75, 0, 14), (WHITE, 0.8, 13, 4)], [3.4, 0.45, 0.5, i * 0.1], "mbskal"), tourne=5.5 - i, vite=2.6, phase=-i * 0.55)]),
+        *vit((52, 262), fill("#4a2a0c", star(52, 262, 31, 0.76, points=10), "mbskf"), fill("#c98a3a", star(52, 262, 26, 0.76, points=10), "mbskf"), *[fill("#7a4a1a", oval(52 + 16 * math.cos(a), 262 + 16 * math.sin(a), 3.6), "mbskf") for a in (0, 1.257, 2.513, 3.77, 5.027)], fill("#4a2a0c", oval(52, 262, 11), "mbskf"), spin=1.1), *vit((52, 262), fill("#7dffd0", oval(52, 262, 7), "mbsklf"), fill(WHITE, oval(50, 260, 2.6), "mbsklf"), gonfle=0.25, vite=5),
         *vit((34, 306), fill("#4a2a0c", star(34, 306, 19, 0.74, points=8), "mbskf"), fill("#e0b060", star(34, 306, 15, 0.74, points=8), "mbskf"), fill("#4a2a0c", oval(34, 306, 5.5), "mbskf"), spin=-1.7),
-        fill("#5a3410", box(150, 216, 100, 96, 24), "skq"), fill("#c98a3a", box(158, 224, 84, 80, 18), "skq"), *vit((200, 264), fill("#5a3410", star(200, 264, 30, 0.76, points=10), "skq"), fill("#ffd98a", star(200, 264, 25, 0.76, points=10), "skq"), spin=1.1), fill("#7dffd0", oval(200, 264, 10), "skql"),
-        *[one for x, y, q in ((8, 330, 0), (18, 344, 2)) for one in vit((x, y), fill("#e8ecf6", oval(x, y, 8), "mbsc", 0.5), dy=9, gonfle=0.3, vite=2.6, phase=q)],
+        *vit((74, 226), fill("#4a2a0c", star(74, 226, 15, 0.72, points=7), "mbskf"), fill("#f0cf86", star(74, 226, 11, 0.72, points=7), "mbskf"), fill("#4a2a0c", oval(74, 226, 4), "mbskf"), spin=-2.3),
+        fill("#5a3410", box(150, 216, 100, 96, 24), "skq"), fill("#c98a3a", box(158, 224, 84, 80, 18), "skq"), *vit((200, 264), fill("#5a3410", star(200, 264, 30, 0.76, points=10), "skq"), fill("#ffd98a", star(200, 264, 25, 0.76, points=10), "skq"), spin=1.1), *vit((200, 264), fill("#7dffd0", oval(200, 264, 10), "skql"), fill(WHITE, oval(197, 261, 3.6), "skql"), gonfle=0.25, vite=5),
+        # La vapeur s'échappe par bouffées, et quelques étincelles.
+        pluie(box(-30, 250, 60, 90, 4), [("#c3c9d8", 1, 1, 0.4), (WHITE, 0.65, 0.9, 0.45)], 9, 1.9, ((16, 330), (-12, 312), (-26, 262)), (3, 15, 0.7, 6), "mbsl", ecart=(5, 22, 0.4), elan=0.8, vague=5, fond=True),
+        pluie(box(0, 262, 80, 80, 4), [("#ffe08a", 1, 1, 1), (WHITE, 1, 1, 1)], 7, 0.7, ((44, 284), (20, 288), (2, 330)), (0.8, 3, 0.2, 0.4), "mbskl", ecart=(4, 26, 0.5), pointe=1.8, une=True),
     ]),
     ("Ailes arc-en-ciel", wings(
-        *[fill(c, move(path("M 112 318 C 72 346 14 334 -8 308 C 0 306 8 304 12 300 C -18 288 -38 260 -42 232 C -34 236 -26 236 -20 234 C -42 200 -46 152 -30 112 C -18 104 -10 110 -4 122 C 22 180 78 200 122 238 Z"), 0, (116, 280), size=z), "mbska" + "l" * (i > 0)) for i, (c, z) in enumerate((("#e8447a", 1.02), ("#ff8a4a", 0.91), ("#ffdc5a", 0.8), ("#6fdc7a", 0.68), ("#5ab8ff", 0.55), ("#b48bff", 0.42)))],
-        *[line(WHITE, 4, d, "mbska") for d in ("M -26 126 C -4 182 60 206 108 246", "M -34 240 C 0 256 54 264 100 268", "M 0 308 C 34 312 72 304 102 288")], *[fill(WHITE, star(x, y, r, 0.28, points=4), "mbslcd") for x, y, r in ((-34, 88, 14), (-48, 286, 11), (6, 352, 10))])),
+        # Chaque couleur ondule à son heure : l'arc-en-ciel coule du dos vers la pointe.
+        *[one for i, (c, z) in enumerate((("#c42a62", 1.07), ("#ff4f7e", 1.0), ("#ff8a4a", 0.89), ("#ffdc5a", 0.78), ("#6fdc7a", 0.66), ("#5ab8ff", 0.53), ("#b48bff", 0.4))) for one in onde(fill(c, move(path("M 112 318 C 72 346 14 334 -8 308 C 0 306 8 304 12 300 C -18 288 -38 260 -42 232 C -34 236 -26 236 -20 234 C -42 200 -46 152 -30 112 C -18 104 -10 110 -4 122 C 22 180 78 200 122 238 Z"), 0, (116, 280), size=z), "mbska" + "l" * (i > 0)), x=6, y=10, kx=0.045, ky=0.03, vite=3, ancre=(114, 262), loin=150)],
+        *onde(*[line(WHITE, 4, d, "mbskal") for d in ("M -26 126 C -4 182 60 206 108 246", "M -34 240 C 0 256 54 264 100 268", "M 0 308 C 34 312 72 304 102 288")],
+            *[lueur(d, c, 11, 2.2, 0.5, "mbskal", retard=r) for d, c, r in (("M 108 246 C 60 206 -4 182 -26 126", "#ffe08a", 0), ("M 100 268 C 54 264 0 256 -34 240", "#9ffff0", 0.3), ("M 102 288 C 72 304 34 312 0 308", "#ffc4f0", 0.6))],
+            reflet("M 112 318 C 72 346 14 334 -8 308 C 0 306 8 304 12 300 C -18 288 -38 260 -42 232 C -34 236 -26 236 -20 234 C -42 200 -46 152 -30 112 C -18 104 -10 110 -4 122 C 22 180 78 200 122 238 Z", WHITE, 18, 3.4, 0.45, -35, "mbskal", alpha=0.5), x=6, y=10, kx=0.045, ky=0.03, vite=3, ancre=(114, 262), loin=150),
+        poussiere(-4, 220, 54, 130, 12, 13, 2.2, "mbsl", ("#ff8ab0", "#ffc98a", "#fff3a0", "#a8f0b0", "#9fdcff", "#d9c4ff"), 14))),
     ("Tourbillon de pétales", [
         *[one for flags, sens, r0, q0 in (("bs", 0.5, 172, 0), ("s", 0.44, 160, 0.5)) for one in vit((200, 214), *[layer for i in range(7) for a, r in [((i + q0) / 7 * math.tau, r0 + 16 * math.sin(i * 2.4))] for x, y in [(200 + r * math.cos(a), 214 + r * math.sin(a))] for layer in (
             fill("#e0608f", move(path("M 0 -14 C 4 -11 11 -8 11 2 C 10 11 4 15 0 16 C -4 15 -10 11 -11 2 C -11 -8 -4 -11 0 -14 Z"), i * 77, (0, 0), (x, y), 0.95 + 0.12 * (i % 3)), flags), fill("#ffc4d8", move(path("M 0 -10 C 3 -8 7 -5 7 2 C 6 8 3 11 0 12 C -3 11 -6 8 -7 2 C -7 -5 -3 -8 0 -10 Z"), i * 77, (0, 0), (x, y), 0.95 + 0.12 * (i % 3)), flags))], spin=sens, gonfle=0.05, vite=1.6)],
@@ -1533,18 +1784,27 @@ PARURE = [
         fill("#ff4f7f", heart(200, 374, 13), "slc"),
     ]),
     ("Tentacules", [
-        *[one for d, q, x, y in (("M 176 352 C 100 342 -4 296 2 224 C 6 188 44 178 54 206 C 60 226 38 234 32 222 C 28 214 34 206 40 210 C 34 200 22 210 22 230 C 20 272 66 292 176 300 Z", 0, 96, 310), ("M 176 352 C 112 378 8 384 -8 336 C -14 310 14 296 26 314 C 32 328 16 336 10 328 C 6 340 26 350 48 348 C 74 346 100 330 140 300 Z", 1.8, 104, 350)) for one in vit((x, y),
-            fill("#3a1466", d, "mbsk"), fill("#8a4bd6", move(path(d), 0, (x - 40, y - 30), (3, 1), 0.88), "mbsk"), tourne=7, vite=1.9, phase=q)],
-        *vit((96, 310), *[fill("#ffb0dc", oval(x, y, r), "mbsk") for x, y, r in ((12, 238, 5), (16, 256, 5.4), (26, 272, 5.6), (42, 286, 5.6))], tourne=7, vite=1.9), *vit((104, 350), *[fill("#ffb0dc", oval(x, y, r), "mbsk") for x, y, r in ((8, 348, 4.6), (24, 358, 5), (44, 362, 5))], tourne=7, vite=1.9, phase=1.8),
-        fill("#3a1466", "M 66 322 C 92 316 110 292 150 280 C 184 270 216 270 250 280 C 290 292 308 316 334 322 C 336 352 300 384 200 384 C 100 384 64 352 66 322 Z", "skq"), fill("#8a4bd6", "M 78 330 C 104 324 122 300 156 290 C 186 281 214 281 244 290 C 278 300 296 324 322 330 C 318 354 280 374 200 374 C 120 374 82 354 78 330 Z", "skq"), *[fill("#ffb0dc", oval(x, y, r), "skq") for x, y, r in ((150, 326, 9), (200, 334, 11), (250, 326, 9), (172, 354, 6), (228, 354, 6))],
-        *[layer for x, y, r in ((8, 190, 7), (388, 200, 8), (396, 280, 6), (-2, 284, 6)) for layer in bulle(x, y, r, "bs")],
+        # Chaque bras ondule d'un bout à l'autre, ses ventouses avec lui.
+        *[one for d, q, x, y, ronds in (
+                ("M 176 352 C 100 342 -4 296 2 224 C 6 188 44 178 54 206 C 60 226 38 234 32 222 C 28 214 34 206 40 210 C 34 200 22 210 22 230 C 20 272 66 292 176 300 Z", 0, 96, 310, ((12, 222, 4.6), (12, 238, 5), (16, 256, 5.4), (26, 272, 5.6), (42, 286, 5.8), (62, 298, 6))),
+                ("M 176 352 C 112 378 8 384 -8 336 C -14 310 14 296 26 314 C 32 328 16 336 10 328 C 6 340 26 350 48 348 C 74 346 100 330 140 300 Z", 1.8, 104, 350, ((-1, 334, 4), (8, 349, 4.6), (24, 358, 5), (44, 362, 5.4), (66, 360, 5.6))))
+            for one in onde(*vit((x, y), fill("#3a1466", d, "mbsk"), fill("#8a4bd6", move(path(d), 0, (x - 40, y - 30), (3, 1), 0.88), "mbsk"), fill("#b27cf0", move(path(d), 0, (x - 40, y - 30), (6, -1), 0.7), "mbsk", 0.55), *[fill(c, oval(a, b, r * k), "mbsk") for a, b, r in ronds for c, k in (("#ffb0dc", 1), ("#c9559a", 0.45))], tourne=6, vite=1.9, phase=q),
+                x=10, y=12, kx=0.05, ky=0.045, vite=3.4, ancre=(120, 320), loin=110)],
+        fill("#3a1466", "M 66 322 C 92 316 110 292 150 280 C 184 270 216 270 250 280 C 290 292 308 316 334 322 C 336 352 300 384 200 384 C 100 384 64 352 66 322 Z", "skq"), fill("#8a4bd6", "M 78 330 C 104 324 122 300 156 290 C 186 281 214 281 244 290 C 278 300 296 324 322 330 C 318 354 280 374 200 374 C 120 374 82 354 78 330 Z", "skq"), *[one for x, y, r in ((150, 326, 9), (200, 334, 11), (250, 326, 9), (172, 354, 6), (228, 354, 6)) for one in vit((x, y), fill("#ffb0dc", oval(x, y, r), "skq"), fill("#c9559a", oval(x, y, r * 0.45), "skq"), gonfle=0.14, vite=3, phase=x)],
+        # Une lumière des abysses passe dans chaque bras, et des bulles remontent.
+        *[lueur(d, "#7df0ff", 9, 2.8, 0.45, "mbskl", retard=r, alpha=0.9) for d, r in (("M 120 322 C 60 306 12 274 12 226 C 16 196 44 188 48 208", 0), ("M 112 346 C 70 364 10 364 2 334 C 0 316 16 306 22 318", 0.5))],
+        pluie(box(-20, 150, 440, 240, 4), [("#3f9fd0", 1, 1, 0.9), ("#c9f6ff", 0.72, 1, 0.9), (WHITE, 0.24, 1, 1)], 12, 3.4, ((200, 380), (200, 290), (200, 160)), (2, 8, 0.4, 7), "bsl", ecart=(206, 210, 0.05), vague=12),
     ]),
     ("Constellation", [
-        *vit((200, 216), fill("#5a2fd0", rond(200, 216, 186), "bsl", 0.16), fill("#ff6ad0", oval(256, 120, 92, 62, 40), "bslc", 0.2), fill("#4ab8ff", oval(126, 300, 96, 60, 40), "bslc", 0.22),
-            line("#6a5ad0", 3, rond(200, 216, 180), "bslo"), line("#b8a8ff", 3, "M 32 160 L 70 90 L 146 62 L 196 34 L 268 62 L 344 104 L 376 190 L 352 286 L 300 354", "bsl"), line("#b8a8ff", 3, "M 268 62 L 300 26", "bsl"), line("#b8a8ff", 3, "M 32 160 L 24 246 L 66 320 L 128 368", "bsl"),
-            *[fill(c, star(x, y, r, 0.36, points=4), "bslc") for x, y, r, c in ((32, 160, 15, WHITE), (70, 90, 12, "#ffe9a8"), (146, 62, 11, WHITE), (196, 34, 17, "#bfe8ff"), (268, 62, 12, WHITE), (300, 26, 10, "#ffc4f0"), (344, 104, 15, "#ffe9a8"), (376, 190, 12, WHITE), (352, 286, 16, "#bfe8ff"), (300, 354, 12, WHITE), (24, 246, 11, "#ffc4f0"), (66, 320, 15, WHITE), (128, 368, 11, "#ffe9a8"))], spin=0.16),
-        *vit((200, 216), fill("#8fd8ff", "M 200 26 C 160 24 112 40 82 72 C 116 50 160 42 200 44 Z", "bsl", 0.7), fill(WHITE, "M 200 30 C 172 28 140 38 116 52 C 144 42 172 38 200 40 Z", "bsl"), fill(WHITE, star(202, 35, 17, 0.42), "bsl"), spin=0.9),
-        *[fill("#ffe9a8", star(x, y, r, 0.28, points=4), "slcd") for x, y, r in ((52, 356, 12), (348, 340, 13), (200, 382, 10), (126, 372, 7), (276, 376, 8))],
+        *onde(fill("#5a2fd0", rond(200, 216, 186), "bsl", 0.2), fill("#ff6ad0", oval(276, 110, 104, 66, 40), "bsl", 0.3), fill("#4ab8ff", oval(106, 306, 108, 64, 40), "bsl", 0.32), x=16, y=14, kx=0.02, ky=0.025, vite=1.3),
+        *vit((200, 216), line("#6a5ad0", 3, rond(200, 216, 180), "bslo"),
+            *[line(c, w, d, "bsl") for d in ("M 32 160 L 70 90 L 146 62 L 196 34 L 268 62 L 344 104 L 376 190 L 352 286 L 300 354", "M 268 62 L 300 26", "M 32 160 L 24 246 L 66 320 L 128 368") for c, w in (("#6a4be0", 6), ("#c9bcff", 2.6))],
+            # La lumière saute d'étoile en étoile.
+            *[lueur(d, c, 12, 3.6, 0.45, "bsl", retard=r) for d, c, r in (("M 32 160 L 70 90 L 146 62 L 196 34 L 268 62 L 344 104 L 376 190 L 352 286 L 300 354", "#9fe8ff", 0), ("M 128 368 L 66 320 L 24 246 L 32 160", "#ffb0ec", 0.5))],
+            *[one for i, (x, y, r, c) in enumerate(((32, 160, 17, WHITE), (70, 90, 14, "#ffe9a8"), (146, 62, 13, WHITE), (196, 34, 19, "#bfe8ff"), (268, 62, 14, WHITE), (300, 26, 12, "#ffc4f0"), (344, 104, 17, "#ffe9a8"), (376, 190, 14, WHITE), (352, 286, 18, "#bfe8ff"), (300, 354, 14, WHITE), (24, 246, 13, "#ffc4f0"), (66, 320, 17, WHITE), (128, 368, 13, "#ffe9a8"))) for one in (fill("#8a6cff", oval(x, y, r * 0.8), "bsl", 0.45), fill(c, star(x, y, r, 0.32, points=4), "bslc"), fill(WHITE, oval(x, y, r * 0.24), "bsl"))], spin=0.16),
+        # Une étoile filante en fait le tour, et une poussière brille devant.
+        *vit((200, 216), lueur(souple(tournant(200, 216, 196, -90, 268, 24)), "#8fd8ff", 15, 3.2, 0.22, "bsl"), spin=0.3),
+        poussiere(200, 372, 150, 14, 9, 14, 2.2, "sl", ("#ffe9a8", WHITE, "#bfe8ff"), 10), poussiere(200, 200, 210, 190, 14, 12, 2.6, "bsl", (WHITE, "#ffe9a8", "#ffc4f0"), 6),
     ]),
     ("Cravate rouge", cravate("#e0263c", "#8f1024", "#ff7a86", brille=True)),
     ("Cravate noire", cravate("#2b2d38", "#0f1015", "#5c6072", fill("#8a93a6", box(178, 384, 34, 7, 2.5)), fill("#f4f7fc", box(178, 383, 34, 4, 2)), fill("#bfe8ff", oval(206, 386.5, 3.4), "lc"))),
@@ -1558,7 +1818,12 @@ PARURE = [
     ("Cravate à canards", cravate("#4fb4e0", "#1f6a94", "#b0e4fa", *[one for x, y, z in ((201, 371, 0.8), (188, 391, 0.95), (212, 397, 0.95), (197, 412, 0.72)) for one in (fill("#c98a1a", oval(x, y + 1, 8.6 * z, 6 * z)), fill("#ffd83a", oval(x, y, 8 * z, 5.4 * z)), fill("#ffd83a", oval(x + 5 * z, y - 6 * z, 4.6 * z)), fill("#ff7a2e", oval(x + 10.4 * z, y - 5.4 * z, 3 * z, 1.7 * z)), fill(INK, oval(x + 6 * z, y - 7 * z, 1.1 * z)), fill("#f0b41e", oval(x - 2 * z, y - 0.4, 4 * z, 2.4 * z, -14)))])),
     ("Cravate arc-en-ciel", cravate("#ff4f5e", "#5a2a80", WHITE, *[fill(c, raie(y, 11.6)) for c, y in (("#ff4f5e", 359), ("#ff9a3a", 370), ("#ffe04a", 381), ("#5fd06a", 392), ("#4aa8ff", 403), ("#9a6bff", 415), ("#9a6bff", 426))], noeud=[fill("#9a6bff", "M 182 335 C 192 331 208 331 218 335 L 211 354 C 205 357 195 357 189 354 Z")], brille=True)),
     ("Cravate dorée", cravate("#ffc53a", "#9a5c08", "#fff2b8", *[fill("#e09a1c", raie(y, 3)) for y in (366, 378, 390, 402, 414)], *[fill("#fff6cf", star(x, y, 5.4, 0.3, points=4), "lc") for x, y in ((206, 372), (188, 392), (214, 396), (200, 410))], noeud=[fill("#e8266a", oval(201, 344, 5.6)), fill("#ffb0cc", oval(199, 342, 2))], brille=True)),
-    ("Cravate galaxie", cravate("#2a1466", "#120830", "#8a5bff", fill("#7a2fd0", raie(376, 17), "l", 0.7), fill("#e04fc0", raie(396, 14), "l", 0.6), fill("#2f8fe0", raie(414, 12), "l", 0.6), *[fill(c, star(x, y, r, 0.3, points=4), "lc") for x, y, r, c in ((204, 366, 5, WHITE), (189, 381, 6, "#ffe9a8"), (211, 386, 7, WHITE), (181, 399, 5, "#9fe4ff"), (199, 402, 7, WHITE), (218, 402, 5, "#ffb0ec"), (201, 419, 5, "#ffe9a8"))], noeud=[fill("#7a2fd0", oval(200, 345, 11, 7, -20), "l", 0.7), fill(WHITE, star(203, 342, 5, 0.3, points=4), "lc")])),
+    ("Cravate galaxie", cravate("#2a1466", "#120830", "#8a5bff",
+        # La Voie lactée y défile, une étoile filante la traverse.
+        pluie("M 190 354 L 210 354 L 227 405 L 200 425 L 173 405 Z", [("#7a2fd0", 1, 1, 0.8), ("#e04fc0", 0.7, 1, 0.75), ("#3f9ff0", 0.42, 1, 0.8)], 12, 3.6, ((200, 352), (196, 388), (204, 430)), (8, 15, 0.5, 8), "l", dedans=True, ecart=(13, 18, 0.1), vague=4),
+        fill("#ffd0f4", oval(200, 396, 9, 5, -24), "l", 0.5), *[fill(c, star(x, y, r, 0.3, points=4), "lc") for x, y, r, c in ((204, 366, 6, WHITE), (189, 381, 7, "#ffe9a8"), (211, 386, 8, WHITE), (181, 399, 6, "#9fe4ff"), (199, 402, 9, WHITE), (218, 402, 6, "#ffb0ec"), (201, 417, 6, "#ffe9a8"))],
+        lueur("M 211 360 C 206 380 196 398 182 408", "#9fe8ff", 6, 2.6, 0.45, "l", part=0.5), reflet("M 190 354 L 210 354 L 227 405 L 200 425 L 173 405 Z", "#d9c4ff", 7, 4.2, 0.35, 25, "l", retard=0.5, alpha=0.6),
+        noeud=[fill("#7a2fd0", oval(200, 345, 13, 7, -20), "l", 0.8), fill("#e04fc0", oval(204, 347, 8, 4, -20), "l", 0.7), fill(WHITE, star(204, 342, 6, 0.3, points=4), "lc"), reflet("M 182 335 C 192 331 208 331 218 335 L 211 354 C 205 357 195 357 189 354 Z", "#d9c4ff", 6, 4.2, 0.35, 25, "l", retard=0.4, alpha=0.6)])),
     # Les costumes : veste et chemise, puis les trois pièces, avec leur gilet.
     ("Costume marine", costume("#27407e", "#111d42", "#5f80cc", "#fbfcff", "#c3cce0", pochette="#fbfcff", cou=cravatine("#b3203c", "#5e0c1e", "#f07a8c"))),
     ("Costume gris", costume("#a3abba", "#596274", "#dde2ec", "#cfe4ff", "#8fb2dc")),
@@ -1572,7 +1837,9 @@ PARURE = [
         plus=[line("#a8690f", 4, "M 203 434 Q 188 449 170 432"), line("#ffd15c", 2.4, "M 203 433 Q 188 448 170 431")])),
     ("3 pièces en tweed", costume("#a0724a", "#4a2e18", "#d8ae80", "#fff6e6", "#d8c4a4", carreaux=("#6e4a2c", "#f0cf98"), revers=OUVERT, pochette="#e8a33a", gilet=("#4f6b48", "#23331f", "#86a87c"), bouton="#e8c078", cou=cravatine("#e0a038", "#8a5a12", "#ffdf9a", ("#7a3a1c", 398, 4), ("#7a3a1c", 412, 4), ("#7a3a1c", 426, 4)))),
     ("3 pièces blanc et or", costume("#fbf8f1", "#b08a3c", "#ffffff", "#2b2d38", "#0f1015", revers=OUVERT_POINTE, bord="#e0a52c", pochette="#ffc94a", gilet=("#ffcf5a", "#a86c10", "#fff2b8"), bouton="#fff6d8", cou=cravatine("#fff6e0", "#c08a28", "#ffffff"),
-        plus=[eclat(254, 396, 15), eclat(148, 376, 13), eclat(206, 436, 12)])),
+        plus=[  # L'or brille pour de bon : une lumière court sur les revers, une autre balaie le gilet.
+            lueur("M 150 344 L 131 350 L 122 384 L 104 379 L 116 403 L 156 451", "#ffd75a", 9, 2.8, 0.45, "ml"), *[vive(d, "reflet", [("#fffbe6", 0.85, 0, 9), (WHITE, 0.9, 9, 3)], [2.8, 0.45, 0.4, r], "l") for d, r in (("M 146 372 L 160 380 L 200 414 L 200 452 L 160 452 Z", 0.45), ("M 254 372 L 240 380 L 200 414 L 200 452 L 240 452 Z", 0.55))],
+            poussiere(200, 396, 98, 46, 9, 13, 1.9, "l", (WHITE, "#ffe9a8", "#ffd75a"), 8), *[fill("#ffd75a", star(x, y, 12, 0.28, points=4), "lc") for x, y in ((254, 396), (148, 376))]])),
 ]
 
 
@@ -1608,6 +1875,8 @@ def spark(x, y, r, color=WHITE, flags="lc"):
 
 
 # Le reflet peint d'une matière : à plat seulement, `flamme.glsl` a le sien.
+# Tout le corps, pour un reflet qui le balaie.
+BALAYE = "M 168 96 C 132 140 50 190 50 262 C 50 330 110 390 200 390 C 290 390 350 330 350 262 C 350 190 268 140 232 96 Z"
 SHEEN = "M 92 262 C 84 210 106 164 146 146 C 122 178 110 214 112 262 C 112 284 96 284 92 262 Z"
 
 # Le bord du corps au repos, large de 143 de chaque côté : `flameCurves` et `grow`.
@@ -1750,25 +2019,35 @@ MATIERES = [
         *[fill("#ffffff", oval(x, y, 4.5), "lc") for x, y in ((104, 186), (296, 186), (126, 346), (274, 346))],
     ]),
     ("Abysses", [
-        line("#8ff7ea", 5, "M 96 192 C 116 178 132 200 152 186 C 172 172 188 194 208 180 C 228 168 244 190 264 178 C 280 170 292 182 304 190", "dl"),
-        line("#8ff7ea", 3.5, "M 118 168 C 134 158 148 174 164 164 C 180 154 196 170 212 160 C 228 152 244 166 262 158", "dl"),
-        fill("#ffb25c", "M 262 330 C 272 318 290 318 298 328 L 312 318 L 310 342 L 298 334 C 290 344 272 342 262 330 Z", "dl"), fill(INK, oval(273, 328, 2.6), "d"),
-        fill("#2ec7a6", "M 104 348 C 92 326 112 316 100 292 C 122 308 108 326 122 350 Z", "", 0.85), fill("#1f9a86", "M 124 356 C 116 338 130 330 124 314 C 142 328 132 342 142 360 Z", "", 0.85),
-        *[line("#d6fffb", 3.5, oval(x, y, q), "orl") for x, y, q in ((252, 312, 6), (242, 340, 4), (150, 340, 7), (94, 280, 5), (304, 290, 5))],
+        fill("#0b4f78", "M 50 300 C 110 288 150 312 200 300 C 250 288 300 310 350 298 L 350 380 L 50 380 Z", "", 0.55),
+        # La lumière de la surface danse, et descend en rayons.
+        *onde(*[fill("#c9fff4", d, "l", 0.2) for d in ("M 150 128 L 124 300 L 78 300 Z", "M 200 112 L 206 320 L 166 320 Z", "M 250 128 L 314 290 L 278 290 Z")], x=18, kx=0.0, ky=0.01, vite=1.1),
+        *onde(*[line(c, w, d, "l") for c, w, d in (("#8ff7ea", 5, "M 86 192 C 116 178 132 200 152 186 C 172 172 188 194 208 180 C 228 168 244 190 264 178 C 280 170 292 182 314 190"), ("#d6fffb", 3.5, "M 108 168 C 134 158 148 174 164 164 C 180 154 196 170 212 160 C 228 152 244 166 272 158"), ("#8ff7ea", 3, "M 78 218 C 100 208 116 224 136 214 C 156 204 172 222 192 212"))], x=7, y=6, kx=0.06, vite=2.2),
+        # Des algues qui ondoient, ancrées au fond.
+        *[one for d, c, x, y in (("M 104 372 C 84 336 108 316 92 276 C 124 302 108 330 126 372 Z", "#2ec7a6", 112, 372), ("M 122 372 C 114 340 132 328 124 300 C 146 322 134 344 146 372 Z", "#1f9a86", 132, 372), ("M 282 372 C 268 340 290 322 276 288 C 304 314 292 340 304 372 Z", "#2ec7a6", 292, 372), ("M 302 372 C 296 346 312 334 306 312 C 324 332 314 350 320 372 Z", "#1f9a86", 310, 372)) for one in onde(fill(c, d, "", 0.95), x=13, kx=0.02, ky=0.045, vite=2.1, ancre=(x, y), loin=90)],
+        # Une méduse se gonfle et flotte.
+        *onde(*vit((302, 214), fill("#ff9ae0", "M 284 216 C 284 192 320 192 320 216 C 313 211 308 219 302 214 C 296 219 291 211 284 216 Z", "l", 0.9), fill("#ffe0f6", oval(296, 205, 5.6, 3.2, -24), "l", 0.9), gonfle=0.1, vite=3), *[line("#ff9ae0", 2.6, f"M {x} 216 C {x - 5} 224 {x + 5} 232 {x} 242", "l") for x in (292, 298.5, 305, 311.5)], y=6, x=4, ky=0.07, vite=2.3),
+        # Deux poissons traversent, se retournent et reviennent.
+        *[one for x, y, k, c, clair, amp, v, q in ((210, 312, 1.0, "#ff8a2a", "#ffe08a", 84, 0.9, 0), (196, 206, 0.8, "#ffd23f", "#fff6c0", 78, 1.15, 2)) for one in bat(x, *vit((x, y), *[fill(e, move(path(d), 0, (0, 0), (x, y), k), "") for e, d in ((c, "M -22 0 C -12 -15 10 -15 20 -2 L 36 -14 L 34 14 L 20 3 C 10 15 -12 14 -22 0 Z"), (clair, "M -2 -11 C 4 -6 4 6 -2 11 L 5 10 C 11 5 11 -5 5 -10 Z"), (INK, oval(-13, -3, 2.8)))], dx=amp, vite=v, phase=q), force=2, vite=v, phase=q - math.pi / 2)],
+        pluie(box(60, 150, 280, 220, 4), [("#2f9fd0", 1, 1, 0.8), ("#c9f6ff", 0.72, 1, 0.9), (WHITE, 0.26, 1, 1)], 13, 3.6, ((200, 374), (200, 280), (200, 160)), (1.5, 7.5, 0.5, 5), ecart=(126, 104, 0.04), vague=8),
     ]),
     ("Phénix", [
-        *[fill(color, move(path("M 0 -26 C 13 -10 13 12 0 26 C -13 12 -13 -10 0 -26 Z"), turn, (0, 0), (x, y)), flags, alpha)
-          for x, y, turn, color, flags, alpha in (
-              (200, 166, 0, "#fff3b0", "l", 0.9), (166, 172, -16, "#ffd04a", "l", 0.85), (234, 172, 16, "#ffd04a", "l", 0.85), (134, 186, -32, "#ff9a2e", "l", 0.8), (266, 186, 32, "#ff9a2e", "l", 0.8),
-              (100, 304, 24, "#ffd04a", "l", 0.6), (300, 304, -24, "#ffd04a", "l", 0.6), (122, 334, 40, "#ff9a2e", "l", 0.7), (278, 334, -40, "#ff9a2e", "l", 0.7))],
-        *[fill("#fff3b0", oval(x, y, q), "rl") for x, y, q in ((110, 340, 5), (292, 338, 6), (150, 354, 4), (250, 354, 4), (86, 270, 4), (314, 262, 4), (200, 196, 4))],
+        # Des plumes de braise, qui frissonnent l'une après l'autre.
+        *onde(*[l for y, n, large, c, clair in ((214, 7, 218, "#8f1a10", "#e8541c"), (178, 5, 176, "#b5300f", "#ff8a2a"), (146, 3, 110, "#d9541a", "#ffc23f")) for i in range(n) for x in [200 + (i - (n - 1) / 2) * large / (n - 1)] for l in (fill(c, move(path("M 0 -26 C 17 -12 18 14 0 34 C -18 14 -17 -12 0 -26 Z"), (x - 200) * -0.1, (0, 0), (x, y)), "", 0.85), fill(clair, move(path("M 0 -18 C 10 -8 11 10 0 24 C -11 10 -10 -8 0 -18 Z"), (x - 200) * -0.1, (0, 0), (x, y)), "l", 0.85), line("#fff0b0", 2.4, move(path("M 0 -16 L 0 22"), (x - 200) * -0.1, (0, 0), (x, y)), "l"))], x=3, y=4, kx=0.05, ky=0.05, vite=3),
+        # Un vrai feu brûle à ses pieds et lui lèche les flancs.
+        brasier(200, 378, 136, 104, 38, 30, 1.05, vague=7), *[brasier(x, 330, 14, 118, 20, 13, 1.0, penche=p, vague=6) for x, p in ((72, 20), (328, -20))],
+        braises(200, 350, 110, 210, 15, 5, 2.1),
     ]),
     ("Cosmos", [
-        fill("#ff6ad0", "M 92 210 C 116 156 184 142 226 160 C 262 176 290 166 302 206 C 268 186 236 200 204 184 C 164 168 128 182 92 210 Z", "l", 0.6),
-        fill("#5ad9ff", "M 84 288 C 104 316 140 318 158 350 C 122 352 90 330 84 288 Z", "l", 0.5), fill("#ff6ad0", "M 316 276 C 300 306 262 316 244 354 C 288 350 318 320 316 276 Z", "l", 0.5),
-        fill("#ffc27a", oval(272, 168, 14), "ld"), line("#fff0d0", 4, "M 250 174 C 262 184 286 170 294 160", "ld"),
-        spark(140, 164, 14), spark(206, 158, 10), spark(104, 320, 13), spark(298, 328, 12), spark(232, 190, 8),
-        *[fill(WHITE, oval(x, y, q), "lc") for x, y, q in ((172, 180, 2.8), (116, 196, 2.6), (300, 226, 2.6), (128, 344, 2.6), (270, 346, 3), (92, 262, 2.4), (246, 150, 2.4))],
+        *onde(fill("#7a3cf0", "M 50 236 C 104 140 184 130 226 150 C 272 170 300 150 350 200 L 350 250 C 290 200 250 226 204 206 C 150 184 110 210 50 270 Z", "l", 0.6), fill("#ff6ad0", "M 60 224 C 116 156 184 142 226 160 C 262 176 290 166 340 206 C 280 186 236 200 204 184 C 164 168 122 186 60 224 Z", "l", 0.7),
+            fill("#3fb8ff", "M 50 268 C 104 306 140 308 168 380 L 70 380 L 50 340 Z", "l", 0.55), fill("#ff6ad0", "M 350 256 C 300 300 262 310 234 380 L 330 380 L 350 340 Z", "l", 0.55), fill("#ffd0f4", "M 92 210 C 130 176 176 166 214 176 C 184 176 130 190 92 210 Z", "l", 0.6), x=12, y=12, kx=0.03, ky=0.03, vite=1.5),
+        # Une galaxie tourne au front.
+        *vit((134, 176), *[fill(c, move(path(d), a, (0, 0), (134, 176)), "l", o) for a in (0, 180) for c, d, o in (("#9fe8ff", "M 0 0 C 8 -18 30 -16 36 4 C 28 -8 14 -6 0 0 Z", 0.9), ("#ffb0ec", "M 0 0 C 18 -6 26 10 18 24 C 18 10 10 4 0 0 Z", 0.9))], spin=0.9), *vit((134, 176), fill("#fffbe6", oval(134, 176, 7), "l"), gonfle=0.25, vite=3),
+        # Une planète et sa lune ; l'anneau passe derrière puis devant.
+        *vit((276, 172), line("#fff0d0", 4, souple(tournant(276, 172, 28, 180, 360, 7, 8)), "l"), fill("#c95f22", oval(276, 172, 18), "l"), fill("#ffc27a", oval(273, 169, 14), "l"), fill("#fff0d0", oval(268, 164, 4), "l"), line("#fff0d0", 4, souple(tournant(276, 172, 28, 0, 180, 7, 8)), "l"), tourne=8, dy=5, vite=1.5), *vit((276, 172), fill("#9fe8ff", oval(276, 138, 5.5), "l"), spin=1.4),
+        lueur("M 60 150 C 140 190 250 290 350 330", "#9fe8ff", 14, 3.4, 0.35, part=0.45), lueur("M 340 210 C 280 260 180 320 90 350", "#ffb0ec", 11, 4.6, 0.35, retard=0.5, part=0.4),
+        poussiere(200, 250, 128, 116, 22, 16, 2.4, "l", (WHITE, "#ffe9a8", "#9fe8ff", "#ffb0ec"), 0),
+        *[fill(WHITE, oval(x, y, q), "lc") for x, y, q in ((172, 180, 2.8), (106, 226, 2.6), (300, 226, 2.6), (128, 344, 2.6), (270, 346, 3), (92, 262, 2.4), (226, 150, 2.4))],
     ]),
     ("Bonbon", [
         *[line(c, 9, move(path("M -9 0 L 9 0"), a, (0, 0), (x, y))) for x, y, a, c in (
@@ -1812,41 +2091,68 @@ MATIERES = [
         *[fill("#d8ffea", oval(x, y, 7.5), "mlc") for x, y in ((108, 176), (108, 340), (136, 326), (146, 182))], fill("#0a1f18", box(178, 142, 44, 34, 6)), line("#5affb0", 4, box(178, 142, 44, 34, 6), "ol"), fill("#5affb0", box(191, 152, 18, 14, 3), "lc"), line("#5affb0", 4, "M 200 344 L 200 366", "l"),
     ]),
     ("Fantôme", [
-        fill(WHITE, SHEEN, "l", 0.6), fill("#8aa8e8", "M 74 296 C 100 322 122 308 146 334 C 170 356 196 336 226 352 C 256 360 296 340 324 292 C 316 336 276 366 200 367 C 124 366 84 338 74 296 Z", "l", 0.45),
-        *[fill(WHITE, move(path("M 0 -20 C 14 -20 15 -4 14 14 C 8 8 5 8 0 14 C -5 8 -8 8 -14 14 C -15 -4 -14 -20 0 -20 Z"), a, (0, 0), (x, y), s), "ld", 0.85) for x, y, a, s in ((148, 170, -14, 1), (262, 174, 14, 0.85), (98, 320, 12, 0.8), (290, 326, -12, 1))], *[fill("#33406e", oval(x, y, 2.6), "d") for x, y in ((143, 166), (152, 164), (258, 169), (266, 171), (285, 322), (294, 324))],
+        fill(WHITE, SHEEN, "l", 0.6),
+        # Une brume monte du sol et traîne.
+        *onde(fill("#8aa8e8", "M 50 296 C 100 322 122 308 146 334 C 170 356 196 336 226 352 C 256 360 296 340 350 292 L 350 380 L 50 380 Z", "l", 0.5), fill("#d9e6ff", "M 50 326 C 90 342 130 332 160 350 C 200 362 250 344 280 352 C 310 352 330 336 350 326 L 350 380 L 50 380 Z", "l", 0.55), x=14, y=9, kx=0.035, vite=1.6),
+        pluie(box(60, 260, 280, 110, 4), [("#c9dcff", 1, 1, 0.3), (WHITE, 0.6, 1, 0.3)], 10, 4.2, ((200, 362), (200, 330), (200, 280)), (8, 26, 0.5, 6), ecart=(120, 130, 0.1), vague=18, fond=True),
+        # Des fantômes errent et leur drap flotte.
+        *[one for x, y, s, amp, v, q in ((150, 176, 1.15, 30, 0.9, 0), (262, 190, 0.9, 30, 1.1, 2.2), (106, 318, 0.95, 26, 1.0, 4), (290, 322, 1.15, 28, 0.8, 1)) for one in bat(x, *onde(*vit((x, y), *[fill(c, move(path(d), 0, (0, 0), (x, y), s), f, a) for c, d, f, a in (("#8aa8e8", "M 0 -24 C 19 -24 20 -4 19 22 C 12 14 8 14 3 22 C -2 14 -8 14 -12 22 C -14 16 -18 16 -20 22 C -20 -4 -19 -24 0 -24 Z", "l", 0.7), (WHITE, "M 0 -20 C 15 -20 16 -4 15 16 C 10 10 7 10 3 16 C -2 10 -7 10 -10 16 C -12 12 -14 12 -16 16 C -16 -4 -15 -20 0 -20 Z", "l", 0.95),
+                ("#33406e", oval(-7, -5, 2.8, 4), "", 1), ("#33406e", oval(3, -5, 2.8, 4), "", 1), ("#33406e", oval(-2, 4, 2.6, 3.4), "", 1))], dx=amp, dy=7, vite=v, phase=q), x=3.5, y=2, ky=0.13, kx=0.08, vite=4, ancre=(x, y - 16), loin=34), force=0.3, vite=v, phase=q - math.pi / 2)],
+        # Des feux follets.
+        pluie(box(60, 130, 280, 240, 4), [("#5a8aff", 1, 1, 0.6), ("#a8f0ff", 0.62, 1, 0.9), (WHITE, 0.3, 1, 1)], 7, 3.4, ((200, 320), (200, 250), (200, 170)), (1, 6.5, 0.4, 1), ecart=(110, 90, 0.35), pointe=0.9, vague=16),
     ]),
     ("Aurore", [
-        *[fill(c, d, "l" + f, a) for c, d, f, a in (("#4dffb8", "M 80 236 C 104 168 146 200 178 162 C 206 134 236 184 270 160 C 292 148 308 172 316 200 C 286 182 272 204 244 200 C 206 190 196 222 164 214 C 126 206 108 220 80 236 Z", "", 0.75), ("#ff7ae0", "M 100 200 C 124 152 156 170 184 146 C 214 128 246 158 282 150 C 256 172 226 160 202 172 C 170 190 136 176 100 200 Z", "c", 0.6),
-                                                ("#4dffb8", "M 74 292 C 108 322 134 306 160 336 C 138 350 90 330 74 292 Z", "", 0.6), ("#7a9aff", "M 326 286 C 300 310 262 308 238 342 C 284 352 318 324 326 286 Z", "c", 0.7))],
-        *[line("#e0fff2", 3, f"M {x} {y} L {x + 2} {y + 26}", "lc") for x, y in ((128, 178), (164, 168), (208, 158), (248, 170), (286, 164))], spark(108, 330, 11), spark(300, 236, 9), spark(292, 340, 10),
+        # Des rideaux de lumière ondulent, et des colonnes y passent.
+        *onde(*[fill(c, d, "l", a) for c, d, a in (("#1fc79a", "M 50 250 C 100 150 146 196 178 152 C 206 124 236 184 270 150 C 292 138 318 172 350 210 L 350 262 C 300 200 272 232 244 226 C 206 216 196 250 164 240 C 126 230 108 240 50 300 Z", 0.5), ("#4dffb8", "M 50 236 C 104 158 146 200 178 162 C 206 134 236 184 270 160 C 292 148 318 172 350 200 C 296 182 272 204 244 200 C 206 190 196 222 164 214 C 126 206 100 220 50 262 Z", 0.8), ("#d9fff0", "M 60 232 C 108 172 146 206 178 170 C 206 144 236 190 270 168 C 288 160 300 172 330 190 C 296 172 272 186 250 184 C 214 178 192 206 164 198 C 130 192 104 206 60 232 Z", 0.5),
+                ("#ff7ae0", "M 80 200 C 124 146 156 166 184 140 C 214 120 246 152 300 140 C 256 172 226 160 202 172 C 170 190 136 176 80 200 Z", 0.7), ("#4dffb8", "M 50 286 C 108 322 134 306 170 346 C 138 366 80 350 50 320 Z", 0.65), ("#7a9aff", "M 350 276 C 300 310 262 308 228 348 C 284 366 328 340 350 310 Z", 0.75), ("#ff7ae0", "M 350 300 C 310 326 280 328 250 352 C 290 360 330 346 350 326 Z", 0.5))],
+            *[line("#e0fff2", 3, f"M {x} {y} L {x + 2} {y + 34}", "lc") for x, y in ((98, 196), (128, 178), (164, 168), (208, 152), (248, 166), (286, 160), (312, 184))], x=10, y=15, kx=0.045, ky=0.01, vite=1.9),
+        *[vive("M 50 250 C 104 150 146 190 178 152 C 206 124 236 174 270 150 C 292 138 318 162 350 190 L 350 262 C 296 210 272 232 244 226 C 206 216 196 250 164 240 C 126 230 100 240 50 290 Z", "reflet", [("#c9fff0", 0.45, 0, 26), ("#ffffff", 0.4, 30, 9), ("#ffb8f0", 0.5, 60, 16)], [5.2, 0.9, 0.12, 0]), vive("M 50 286 C 108 322 134 306 170 346 C 138 366 80 350 50 320 Z", "reflet", [("#e0fff2", 0.6, 0, 16)], [4.1, 0.6, 0.12, 0.4])],
+        lueur("M 330 140 C 250 200 170 260 90 300", "#c9fff0", 10, 5.0, 0.3, retard=0.3, part=0.3), poussiere(200, 250, 126, 110, 16, 13, 2.8, "l", (WHITE, "#c9fff0", "#ffd0f6"), 4),
     ]),
     # Les quatre suivantes ne se gagnent qu'en saison (voir SAISONS).
     ("Boule à neige", [
-        fill("#e9f4ff", "M 74 306 C 112 292 150 318 200 308 C 252 298 288 318 326 304 C 316 344 276 367 200 367 C 124 367 84 344 74 306 Z", "", 0.95), fill("#b9d6f2", "M 90 334 C 134 350 250 356 312 330 C 296 356 258 367 200 367 C 142 367 104 356 90 334 Z", "", 0.8),
-        *[layer for x, y, z in ((98, 316, 1), (300, 314, 1.1), (128, 330, 0.7), (270, 332, 0.7)) for layer in (fill("#6d4a2a", move(path("M -4 0 L 4 0 L 4 12 L -4 12 Z"), 0, (0, 0), (x, y), z)), *[fill(c, move(path(f"M 0 {t - 22} L {w} {t} L {-w} {t} Z"), 0, (0, 0), (x, y), z)) for c, t, w in (("#1f6b58", 2, 20), ("#2a8a70", -12, 16), ("#3aa888", -26, 11))], fill(WHITE, move(path("M 0 -48 L 6 -36 L -6 -36 Z"), 0, (0, 0), (x, y), z)))],
+        # La neige tombe derrière le décor, puis devant.
+        pluie(box(60, 130, 280, 240, 4), [("#dcecff", 1, 1, 0.9)], 16, 5.2, ((200, 128), (206, 230), (200, 322)), (3, 3.6, 0.5, 3), "l", ecart=(120, 132, 0.05), vague=14),
+        fill("#e9f4ff", "M 50 306 C 112 292 150 318 200 308 C 252 298 288 318 350 304 L 350 380 L 50 380 Z", "", 0.95), fill("#b9d6f2", "M 50 334 C 134 350 250 356 350 330 L 350 380 L 50 380 Z", "", 0.8),
+        *[one for x, y, z, q in ((98, 316, 1, 0), (300, 314, 1.1, 1.5), (128, 330, 0.7, 3), (270, 332, 0.7, 4.4)) for one in (fill("#6d4a2a", move(path("M -4 0 L 4 0 L 4 12 L -4 12 Z"), 0, (0, 0), (x, y), z)), *vit((x, y), *[fill(c, move(path(f"M 0 {t - 22} L {w} {t} L {-w} {t} Z"), 0, (0, 0), (x, y), z)) for c, t, w in (("#1f6b58", 2, 20), ("#2a8a70", -12, 16), ("#3aa888", -26, 11))], fill(WHITE, move(path("M 0 -48 L 6 -36 L -6 -36 Z"), 0, (0, 0), (x, y), z)), tourne=3, vite=1.7, phase=q),
+            # Une guirlande y clignote.
+            *[one for i, (a, b, c) in enumerate(((-9, -2, "#ff5a6e"), (6, -5, "#ffd23f"), (-4, -16, "#6fe3ff"), (5, -28, "#ff8ae0"))) for one in vit((x + a * z, y + b * z), fill(c, oval(x + a * z, y + b * z, 3 * z), "l"), gonfle=0.45, vite=4, phase=i * 1.6 + q)])],
         fill(WHITE, SHEEN, "l", 0.45), fill(WHITE, "M 128 172 C 134 160 144 152 156 148 C 144 160 138 170 134 182 Z", "l", 0.5),
-        *vit((200, 200), *[fill(WHITE, oval(x, y, q), "ld") for x, y, q in ((116, 200, 4), (168, 160, 5), (212, 182, 3.5), (254, 156, 4.5), (292, 194, 5), (84, 256, 4), (312, 250, 4), (236, 146, 3))], dx=6, vite=1.3),
-        *[line("#cfe8ff", 3, move(path(f"M {-r} 0 L {r} 0"), a, (0, 0), (x, y)), "lc") for x, y, r in ((140, 178, 12), (274, 176, 14), (200, 152, 9)) for a in (0, 60, 120)],
+        *[one for x, y, r, v in ((140, 178, 13, 0.6), (274, 176, 15, -0.5), (200, 152, 10, 0.8)) for one in vit((x, y), *[line("#cfe8ff", 3, move(path(f"M {-r} 0 L {r} 0"), a, (0, 0), (x, y)), "l") for a in (0, 60, 120)], spin=v)],
+        pluie(box(60, 130, 280, 240, 4), [(WHITE, 1, 1, 1)], 20, 4.0, ((200, 128), (192, 250), (200, 372)), (4, 5.4, 0.5, 4), "l", ecart=(124, 134, 0.05), vague=18),
     ]),
     ("Coquelicots", [
-        *[line("#3f7d3a", 5, d) for d in ("M 104 366 C 100 340 96 324 100 306", "M 146 366 C 150 350 150 342 146 328", "M 252 366 C 250 350 254 340 258 326", "M 298 360 C 304 336 304 322 298 300")],
-        *[fill("#5a9a48", oval(x, y, 17, 6, a)) for x, y, a in ((122, 350, -38), (170, 356, 30), (234, 356, -30), (280, 348, 36))],
-        *[layer for x, y, r in ((98, 296, 22), (146, 322, 16), (258, 320, 17), (302, 290, 22), (262, 164, 15), (134, 168, 14)) for layer in (*[fill(c, oval(x + dx * r, y + dy * r, r * 0.72, r * 0.62)) for c, dx, dy in (("#a8142a", -0.5, 0.1), ("#a8142a", 0.5, 0.1), ("#e02a3c", 0, -0.42), ("#f5485a", 0, 0.42))], fill("#231018", oval(x, y, r * 0.32)), fill(GOLD, oval(x, y, r * 0.12)))],
-        *vit((200, 170), *[fill("#ff8f9c", move(path("M 0 -9 C 8 -4 7 6 0 9 C -7 6 -8 -4 0 -9 Z"), a, (0, 0), (x, y)), "d") for x, y, a in ((180, 154, 30), (222, 186, -40), (90, 236, 70), (314, 236, 10))], dx=5, vite=1.4),
+        fill("#8fc46a", "M 50 340 C 110 322 150 346 200 336 C 250 326 300 346 350 332 L 350 380 L 50 380 Z", "", 0.7), fill("#5a9a48", "M 50 358 C 120 344 170 364 230 354 C 280 346 310 360 350 352 L 350 380 L 50 380 Z", "", 0.8),
+        # Le vent couche le champ : chaque tige plie depuis le sol.
+        *[one for x, y, r, pied, q in ((98, 294, 23, 104, 0), (146, 320, 17, 146, 1), (258, 318, 18, 254, 2), (302, 288, 23, 298, 3), (200, 346, 15, 202, 4)) for one in onde(line("#3f7d3a", 5, f"M {pied} 366 C {pied - 4} {(y + 366) / 2 + 10} {x + 3} {(y + 366) / 2} {x} {y}"), fill("#5a9a48", oval((x + pied) / 2 + 12, (y + 400) / 2, 15, 5, -34)),
+            *[fill(c, oval(x + dx * r, y + dy * r, r * 0.72, r * 0.62)) for c, dx, dy in (("#a8142a", -0.5, 0.1), ("#a8142a", 0.5, 0.1), ("#d81f34", 0, -0.42), ("#f5485a", 0, 0.42))], fill("#ff8f9c", oval(x - r * 0.1, y + r * 0.62, r * 0.4, r * 0.16), "", 0.7), fill("#231018", oval(x, y, r * 0.32)), *[fill("#ffd34f", oval(x + math.cos(a) * r * 0.24, y + math.sin(a) * r * 0.24, r * 0.06)) for a in (0, 1.05, 2.1, 3.14, 4.2, 5.24)],
+            x=15, y=3, kx=0.012, vite=1.9, ancre=(x, 366), loin=-80)],
+        *[one for x, y, r, v in ((262, 164, 16, 1), (134, 172, 15, 2)) for one in vit((x, y), *[fill(c, oval(x + dx * r, y + dy * r, r * 0.72, r * 0.62)) for c, dx, dy in (("#a8142a", -0.5, 0.1), ("#a8142a", 0.5, 0.1), ("#d81f34", 0, -0.42), ("#f5485a", 0, 0.42))], fill("#231018", oval(x, y, r * 0.32)), fill(GOLD, oval(x, y, r * 0.12)), tourne=14, dy=4, vite=1.7, phase=v)],
+        # Un papillon volette, des pétales et du pollen passent.
+        *[one for s in (-1, 1) for one in bat(200, *onde(fill("#3f5fd0", move(path("M 0 0 C 6 -20 26 -22 26 -8 C 26 2 14 6 0 2 Z"), 0, (0, 0), (200, 206)) if s > 0 else miroir(move(path("M 0 0 C 6 -20 26 -22 26 -8 C 26 2 14 6 0 2 Z"), 0, (0, 0), (200, 206)))), fill("#9fc4ff", (lambda d: d if s > 0 else miroir(d))(move(path("M 4 -3 C 9 -14 21 -16 21 -8 C 21 -1 13 2 4 -3 Z"), 0, (0, 0), (200, 206))), "l"), fill("#3f5fd0", (lambda d: d if s > 0 else miroir(d))(move(path("M 0 2 C 14 4 20 12 14 18 C 8 22 2 14 0 2 Z"), 0, (0, 0), (200, 206)))), x=0, y=9, vite=2.2), force=0.75, vite=13)], *onde(line(INK, 3.4, "M 200 200 L 200 220"), y=9, vite=2.2),
+        pluie(box(60, 130, 280, 240, 4), [("#e02a3c", 1, 1, 1), ("#ff8f9c", 1, 1, 1)], 9, 4.6, ((150, 126), (190, 240), (260, 380)), (5, 7.5, 0.5, 5), "", ecart=(110, 110, 0.2), pointe=0.7, vague=22, une=True), pluie(box(60, 130, 280, 240, 4), [("#fff2a8", 1, 1, 1)], 10, 3.0, ((200, 350), (210, 260), (220, 180)), (0.5, 3, 0.5, 0.5), ecart=(120, 110, 0.3), vague=14),
         fill("#fff8d8", SHEEN, "", 0.4),
     ]),
     ("Lagon", [
-        fill("#ffe08a", oval(200, 170, 22), "l", 0.95), fill("#ffe08a", oval(200, 170, 32), "lc", 0.3),
-        fill("#0e8fae", "M 72 268 C 100 256 126 280 156 268 C 186 256 214 280 244 268 C 274 256 300 280 328 266 C 326 330 284 367 200 367 C 116 367 74 330 72 268 Z", "", 0.6),
-        fill("#f3dca4", "M 86 330 C 130 312 176 336 214 330 C 256 324 290 336 312 326 C 296 354 258 367 200 367 C 142 367 104 356 86 330 Z"),
-        *vit((200, 280), line("#e6fffb", 5, "M 82 284 C 106 274 128 294 154 284", "l"), line("#e6fffb", 5, "M 250 288 C 274 278 296 298 320 286", "l"), line("#e6fffb", 4, "M 172 326 C 186 320 204 330 222 322", "l"), dx=6, vite=1.5),
-        fill("#7a4a2b", "M 284 336 C 280 304 284 276 292 254 L 300 258 C 293 280 292 306 296 336 Z"), *vit((296, 256), *[fill(c, move(path("M 0 0 C 12 -16 32 -16 44 -2 C 30 -4 14 0 0 0 Z"), a, (0, 0), (296, 256), 0.75)) for c, a in (("#1f7d4a", 200), ("#2fa862", 160), ("#1f7d4a", -30), ("#2fa862", 20), ("#3fc476", 235))], tourne=5, vite=1.8),
-        fill("#ff7a5c", star(130, 346, 13, 0.5, 12)), fill(WHITE, SHEEN, "", 0.4), spark(120, 176, 10), spark(276, 170, 11),
+        # Le soleil rayonne, la mer roule, les reflets courent.
+        *vit((200, 168), *[fill("#ffe9a0", move(path("M -5 -32 L 5 -32 L 0 -54 Z"), a, (0, 0), (200, 168)), "l", 0.9) for a in range(0, 360, 36)], spin=0.35), *vit((200, 168), fill("#ffe08a", oval(200, 168, 32), "l", 0.4), gonfle=0.1, vite=2), fill("#ffe08a", oval(200, 168, 23), "l", 0.95), fill("#fff8d8", oval(195, 162, 11), "l", 0.8),
+        *onde(fill("#0a7596", "M 20 264 C 60 250 100 278 140 264 C 180 250 220 278 260 264 C 300 250 340 278 380 264 L 380 390 L 20 390 Z", "", 0.75), x=10, y=5, kx=0.04, vite=2.2),
+        *onde(fill("#14a8c9", "M 20 288 C 60 274 100 300 140 288 C 180 276 220 300 260 288 C 300 276 340 300 380 288 L 380 390 L 20 390 Z", "", 0.85), line("#e6fffb", 5, "M 20 288 C 60 274 100 300 140 288 C 180 276 220 300 260 288 C 300 276 340 300 380 288", "l"), x=14, y=6, kx=0.045, vite=-2.6),
+        *onde(fill("#43d9dc", "M 20 314 C 60 302 100 326 140 314 C 180 302 220 326 260 314 C 300 302 340 326 380 314 L 380 390 L 20 390 Z", "", 0.9), line(WHITE, 4, "M 20 314 C 60 302 100 326 140 314 C 180 302 220 326 260 314 C 300 302 340 326 380 314", "l"), x=16, y=6, kx=0.05, vite=3),
+        fill("#f3dca4", "M 50 346 C 130 326 176 350 214 344 C 256 338 290 346 350 334 L 350 390 L 50 390 Z"), *onde(line(WHITE, 5, "M 40 345 C 130 325 176 349 214 343 C 256 337 290 345 360 333", "l"), y=4, x=6, kx=0.05, vite=2.4),
+        # Le palmier plie dans la brise.
+        *onde(fill("#7a4a2b", "M 276 350 C 272 304 276 276 284 250 L 293 254 C 286 280 286 306 290 350 Z"), *[line("#5a3319", 2.4, f"M {278 + i * 0.6} {335 - i * 16} L {287 + i * 0.6} {331 - i * 16}") for i in range(5)], *[fill(c, move(path("M 0 0 C 12 -18 34 -18 48 -2 C 32 -5 14 2 0 0 Z"), a, (0, 0), (289, 252), 0.95)) for c, a in (("#1f7d4a", 200), ("#1f7d4a", -30), ("#2fa862", 160), ("#2fa862", 20), ("#3fc476", 235), ("#3fc476", 275))], *[fill("#8a5230", oval(x, y, 5)) for x, y in ((284, 258), (293, 260))], x=9, y=4, kx=0.05, vite=2.1, ancre=(284, 350), loin=-120),
+        fill("#ff7a5c", star(130, 356, 13, 0.5, 12)), fill(WHITE, SHEEN, "", 0.4), poussiere(200, 300, 124, 34, 16, 11, 1.5, "l", (WHITE, "#fff6c0"), 0),
+        *[one for x, y, k, v in ((126, 180, 1, 0), (152, 160, 0.7, 1.4)) for one in onde(*vit((x, y), line(WHITE, 3.6 * k, move(path("M -15 -5 C -10 -11 -4 -7 0 0 C 4 -7 10 -11 15 -5"), 0, (0, 0), (x, y), k)), dx=18, dy=5, vite=0.9, phase=v), y=6, vite=7, ancre=(x, y), loin=16)],
     ]),
     ("Érable", [
-        *vit((200, 246), *[layer for x, y, r, a, c, d in ((108, 188, 24, -24, "#e23a1c", "#8f1c0c"), (156, 160, 17, 18, "#ffc23a", "#b56a10"), (206, 170, 21, -8, "#ff7a1c", "#a8400c"), (262, 164, 19, 30, "#e23a1c", "#8f1c0c"), (298, 200, 20, -14, "#ffc23a", "#b56a10"), (86, 290, 21, 34, "#ffc23a", "#b56a10"), (124, 330, 23, -18, "#ff7a1c", "#a8400c"), (172, 350, 15, 22, "#e23a1c", "#8f1c0c"), (236, 348, 18, -30, "#ffc23a", "#b56a10"), (284, 326, 23, 14, "#e23a1c", "#8f1c0c"), (316, 278, 18, -8, "#ff7a1c", "#a8400c")) for layer in (
-            fill(c, move(path("M 0 -1 L 0.2 -0.55 L 0.5 -0.7 L 0.45 -0.2 L 0.95 -0.3 L 0.72 0.05 L 0.85 0.25 L 0.3 0.5 L 0.35 0.66 L 0 0.58 L -0.35 0.66 L -0.3 0.5 L -0.85 0.25 L -0.72 0.05 L -0.95 -0.3 L -0.45 -0.2 L -0.5 -0.7 L -0.2 -0.55 Z"), a, (0, 0), (x, y), r)), *[line(d, 2.2, move(path(v), a, (0, 0), (x, y), r)) for v in ("M 0 -0.6 L 0 1", "M 0 0.35 L 0.5 -0.05", "M 0 0.35 L -0.5 -0.05")])], tourne=1, vite=1.3),
-        fill("#fff0d0", SHEEN, "", 0.35),
+        # Chaque feuille frémit à son heure ; d'autres se détachent et tournoient.
+        *[one for i, (x, y, r, a, c, d, clair) in enumerate(((108, 188, 26, -24, "#e23a1c", "#8f1c0c", "#ff7a4a"), (156, 158, 19, 18, "#ffc23a", "#b56a10", "#fff0a0"), (206, 170, 23, -8, "#ff7a1c", "#a8400c", "#ffc06a"), (262, 164, 21, 30, "#e23a1c", "#8f1c0c", "#ff7a4a"), (298, 200, 22, -14, "#ffc23a", "#b56a10", "#fff0a0"), (86, 290, 23, 34, "#ffc23a", "#b56a10", "#fff0a0"), (124, 330, 25, -18, "#ff7a1c", "#a8400c", "#ffc06a"), (172, 350, 17, 22, "#e23a1c", "#8f1c0c", "#ff7a4a"), (236, 348, 20, -30, "#ffc23a", "#b56a10", "#fff0a0"), (284, 326, 25, 14, "#e23a1c", "#8f1c0c", "#ff7a4a"), (316, 278, 20, -8, "#ff7a1c", "#a8400c", "#ffc06a")))
+            for put in [lambda d_, x=x, y=y, r=r, a=a: move(path(d_), a, (0, 0), (x, y), r)] for one in bat(x, *vit((x, y + r), *[fill(e, put("M 0 -1 L 0.2 -0.55 L 0.5 -0.7 L 0.45 -0.2 L 0.95 -0.3 L 0.72 0.05 L 0.85 0.25 L 0.3 0.5 L 0.35 0.66 L 0 0.58 L -0.35 0.66 L -0.3 0.5 L -0.85 0.25 L -0.72 0.05 L -0.95 -0.3 L -0.45 -0.2 L -0.5 -0.7 L -0.2 -0.55 Z")) for e in (c,)],
+                fill(clair, put("M 0 -1 L -0.2 -0.55 L -0.5 -0.7 L -0.45 -0.2 L -0.95 -0.3 L -0.72 0.05 L -0.85 0.25 L -0.3 0.5 L 0 0.5 Z"), "", 0.4), *[line(d, 2.2, put(v)) for v in ("M 0 -0.6 L 0 1", "M 0 0.35 L 0.5 -0.05", "M 0 0.35 L -0.5 -0.05")], tourne=13, dy=3, vite=1.9, phase=i * 1.1), force=0.28, vite=1.5, phase=i * 1.7)],
+        *[one for i, (x, y, r, c, d) in enumerate(((150, 224, 15, "#ffb02e", "#a85a0c"), (246, 236, 17, "#e8481c", "#8f1c0c"), (206, 300, 14, "#ff8a2a", "#a8400c"))) for one in bat(x, *vit((x, y), *[fill(c, move(path("M 0 -1 L 0.2 -0.55 L 0.5 -0.7 L 0.45 -0.2 L 0.95 -0.3 L 0.72 0.05 L 0.85 0.25 L 0.3 0.5 L 0.35 0.66 L 0 0.58 L -0.35 0.66 L -0.3 0.5 L -0.85 0.25 L -0.72 0.05 L -0.95 -0.3 L -0.45 -0.2 L -0.5 -0.7 L -0.2 -0.55 Z"), 0, (0, 0), (x, y), r)), line(d, 2, move(path("M 0 -0.6 L 0 1"), 0, (0, 0), (x, y), r))], dx=34, dy=22, vite=1.1, phase=i * 2, tourne=70), force=1.6, vite=2.6, phase=i)],
+        pluie(box(60, 130, 280, 240, 4), [("#ffc23a", 1, 1, 1), ("#ff7a1c", 1, 1, 1), ("#e23a1c", 1, 1, 1)], 11, 4.2, ((170, 124), (230, 240), (210, 384)), (4, 7, 0.5, 5), "", ecart=(120, 110, 0.2), pointe=0.9, vague=26, une=True),
+        reflet(BALAYE, "#ffe9a8", 34, 6.0, 0.5, 28, alpha=0.3), fill("#fff0d0", SHEEN, "", 0.35),
     ]),
     ("Paillettes", [
         fill("#ffd6ec", SHEEN, "l", 0.6), *[fill(c, oval(x, y, r), "lc") for c, x, y, r in (("#ffe9a8", 124, 178, 4), ("#ffffff", 150, 160, 3.4), ("#ffb0e8", 178, 172, 4.4), ("#ffffff", 206, 154, 3.6), ("#ffe9a8", 236, 170, 4.2), ("#c9f0ff", 262, 162, 3.6), ("#ffffff", 288, 186, 4.4), ("#ffb0e8", 306, 216, 3.8), ("#ffe9a8", 86, 214, 3.8), ("#c9f0ff", 80, 252, 4.2), ("#ffffff", 84, 292, 3.8), ("#ffe9a8", 104, 324, 4.4), ("#ffb0e8", 130, 344, 3.8), ("#ffffff", 158, 354, 4.2), ("#c9f0ff", 190, 348, 3.6), ("#ffe9a8", 220, 356, 4.2), ("#ffffff", 250, 344, 3.8), ("#ffb0e8", 278, 334, 4.4), ("#ffe9a8", 304, 308, 4), ("#c9f0ff", 320, 276, 3.8), ("#ffffff", 316, 244, 3.4), ("#ffffff", 200, 186, 3.4), ("#ffe9a8", 160, 190, 3.2), ("#ffb0e8", 246, 194, 3.4))],
@@ -1857,10 +2163,19 @@ MATIERES = [
         fill(WHITE, SHEEN, "l", 0.55), *vit((292, 292), fill("#ffffff", star(296, 296, 15, 0.5, 12), "lc"), tourne=14, vite=1.8), spark(138, 160, 13), spark(256, 150, 15), spark(306, 246, 11), spark(92, 268, 10),
     ]),
     ("Nacre", [
-        fill(WHITE, SHEEN, "l", 0.8), *vit((200, 246), fill("#ffc4e0", "M 150 150 C 200 138 262 150 296 196 C 262 178 220 176 186 184 C 164 188 148 172 150 150 Z", "l", 0.5), fill("#b0e8ff", "M 76 280 C 92 312 122 330 160 334 C 200 338 244 344 282 330 C 252 362 160 372 118 344 C 92 328 78 306 76 280 Z", "l", 0.55), fill("#d9c4ff", "M 316 226 C 328 262 318 304 290 328 C 300 296 302 262 316 226 Z", "l", 0.6), fill("#c4ffe4", "M 214 142 C 244 146 270 158 288 178 C 262 168 236 164 212 164 C 204 156 206 146 214 142 Z", "l", 0.5), dx=5, dy=2, gonfle=0.012, vite=1.3),
-        fill(WHITE, oval(134, 172, 13, 8, -38), "l", 0.95), fill(WHITE, oval(114, 196, 5, 4), "l", 0.9), spark(284, 172, 14), spark(100, 316, 12), spark(300, 306, 12),
+        fill(WHITE, SHEEN, "l", 0.8),
+        # Ses couleurs coulent comme sur un coquillage.
+        *onde(fill("#ffc4e0", "M 140 140 C 200 128 272 140 320 190 C 262 178 220 176 186 190 C 154 198 130 172 140 140 Z", "l", 0.7), fill("#b0e8ff", "M 50 270 C 92 312 122 326 160 330 C 200 334 244 344 300 326 C 252 372 160 380 108 350 C 72 328 54 306 50 270 Z", "l", 0.75), fill("#d9c4ff", "M 346 210 C 348 262 328 314 280 342 C 296 300 302 262 346 210 Z", "l", 0.75), fill("#c4ffe4", "M 204 132 C 244 140 280 154 308 184 C 262 168 236 168 212 168 C 194 160 196 142 204 132 Z", "l", 0.7), fill("#ffe6b8", "M 60 224 C 76 250 110 262 150 250 C 120 284 78 276 56 256 Z", "l", 0.6), fill("#ffd0ec", "M 170 346 C 210 330 260 340 300 300 C 290 350 230 376 170 346 Z", "l", 0.6), x=14, y=12, kx=0.03, ky=0.03, vite=1.7),
+        # Un arc-en-ciel la balaie.
+        vive(BALAYE, "reflet", [("#ffb0d8", 0.6, 0, 24), ("#ffe6a8", 0.6, 22, 20), ("#b8ffdc", 0.6, 42, 20), ("#a8dcff", 0.6, 62, 20), ("#d4baff", 0.6, 82, 24), (WHITE, 0.75, 104, 7)], [5.0, 0.62, 0.45, 0]),
+        fill(WHITE, oval(134, 172, 13, 8, -38), "l", 0.95), fill(WHITE, oval(114, 196, 5, 4), "l", 0.9), poussiere(200, 250, 126, 112, 14, 19, 2.0, "l", (WHITE, "#fff6d8", "#ffe0f2"), 0),
     ]),
-    ("Diamant", brillant(*PIERRES["Diamant"], feux=("#ffc9dc", "#bfe4ff", "#ffe9b0", "#c9f5dc", "#d9ccff", "#ffd3c2", "#bdf0f5"))),
+    ("Diamant", [*brillant(*PIERRES["Diamant"], feux=("#ffc9dc", "#bfe4ff", "#ffe9b0", "#c9f5dc", "#d9ccff", "#ffd3c2", "#bdf0f5")),
+        # Ses feux : la lumière se brise en couleurs en le traversant, et chaque arête s'allume.
+        vive(BALAYE, "reflet", [(WHITE, 0.7, 0, 20), ("#ff9ac0", 0.5, 17, 9), ("#ffe08a", 0.5, 26, 9), ("#9ff0c0", 0.5, 35, 9), ("#8fd0ff", 0.5, 44, 9), ("#c9a8ff", 0.5, 53, 9), (WHITE, 0.85, 66, 5)], [3.8, 0.5, 0.5, 0]),
+        vive(BALAYE, "reflet", [(WHITE, 0.45, 0, 12), (WHITE, 0.6, 14, 4)], [5.1, 0.4, -0.6, 0.5]),
+        poussiere(200, 250, 130, 116, 18, 24, 1.5, "l", (WHITE, WHITE, "#d9f2ff", "#fff0c8", "#ffd9ec"), 0),
+    ]),
     ("Saphir", brillant(*PIERRES["Saphir"])),
     ("Émeraude", brillant(*PIERRES["Émeraude"])),
     ("Topaze", brillant(*PIERRES["Topaze"])),
@@ -1985,9 +2300,13 @@ BARBES = [
         *[fill("#ffe0ee", oval(x, y, 9, 6, -25), "u") for x, y in ((102, 318), (140, 350), (190, 366), (240, 350), (278, 318))], *moustache("#ff94c2", "#ffd6e8"),
     ]),
     ("Barbe de feu", [
-        fill("#c4260e", JOUES + " C 346 316 330 356 318 384 C 306 376 298 372 290 374 C 286 400 272 420 254 434 C 250 418 242 406 232 402 C 226 424 214 442 200 454 C 186 442 174 424 168 402 C 158 406 150 418 146 434 C 128 420 114 400 110 374 C 102 372 94 376 82 384 C 70 356 54 316 66 250 Z", "ul"),
-        fill("#ff7a1f", "M 78 276 C 78 314 84 340 92 360 C 104 350 116 350 124 356 C 126 382 134 398 142 406 C 150 388 160 380 174 382 C 180 406 190 424 200 434 C 210 424 220 406 226 382 C 240 380 250 388 258 406 C 266 398 274 382 276 356 C 284 350 296 350 308 360 C 316 340 322 314 322 276 C 300 298 276 296 250 292 C 226 288 212 292 200 296 C 188 292 174 288 150 292 C 124 296 100 298 78 276 Z", "ul"),
-        fill("#ffd34f", "M 104 304 C 108 324 124 334 142 336 C 146 356 152 366 158 370 C 164 356 176 350 186 354 C 190 376 196 390 200 398 C 204 390 210 376 214 354 C 224 350 236 356 242 370 C 248 366 254 356 258 336 C 276 334 292 324 296 304 C 270 306 240 300 200 306 C 160 300 130 306 104 304 Z", "ulc"), *moustache("#e8400f", "#ffb04a"),
+        *onde(fill("#c4260e", JOUES + " C 346 316 330 356 318 384 C 306 376 298 372 290 374 C 286 400 272 420 254 434 C 250 418 242 406 232 402 C 226 424 214 442 200 454 C 186 442 174 424 168 402 C 158 406 150 418 146 434 C 128 420 114 400 110 374 C 102 372 94 376 82 384 C 70 356 54 316 66 250 Z", "ul"),
+            fill("#ff7a1f", "M 78 276 C 78 314 84 340 92 360 C 104 350 116 350 124 356 C 126 382 134 398 142 406 C 150 388 160 380 174 382 C 180 406 190 424 200 434 C 210 424 220 406 226 382 C 240 380 250 388 258 406 C 266 398 274 382 276 356 C 284 350 296 350 308 360 C 316 340 322 314 322 276 C 300 298 276 296 250 292 C 226 288 212 292 200 296 C 188 292 174 288 150 292 C 124 296 100 298 78 276 Z", "ul"),
+            x=7, y=9, kx=0.06, ky=0.05, vite=6, ancre=(200, 290), loin=-130),
+        # Un vrai feu, qui coule de la moustache vers la pointe, des braises avec lui.
+        *[pluie(box(x - w, 300, 2 * w, h, 2), FEU, n, v, ((x, 306), (x, 306 + h * 0.5), (x + p, 306 + h)), (6, 19, 0.35, 1.5), "ul", ecart=(w, w * 0.4, 0.15), pointe=1.3, elan=0.9, voix=(0.1, 0.25), souffle=(0.25, 8), vague=5) for x, w, h, n, v, p in ((118, 32, 92, 14, 0.9, 8), (282, 32, 92, 14, 0.95, -8), (200, 44, 132, 20, 1.0, 0))],
+        pluie(box(70, 290, 260, 160, 2), [("#ffd23f", 1, 1, 1), ("#ff9420", 1, 1, 1), ("#fff2b0", 1, 1, 1)], 11, 1.6, ((200, 410), (200, 360), (200, 290)), (0.6, 3.6, 0.3, 0.5), "ul", ecart=(90, 126, 0.15), pointe=0.6, vague=10, une=True),
+        *moustache("#e8400f", "#ffb04a"),
     ]),
     ("Moustache gauloise", [
         fill("#c8862a", "M 200 288 C 176 274 136 280 122 306 C 114 330 116 366 126 396 C 134 376 144 356 150 334 C 156 320 178 314 200 306 Z", "mu"), fill("#f0b85a", "M 194 292 C 172 282 142 288 130 310 C 122 330 122 354 126 374 C 130 354 136 336 144 322 C 154 308 176 302 194 298 Z", "mu"),
@@ -2055,10 +2374,13 @@ BARBES = [
             *[fill("#ffc4d0", oval(x + s * k * 1.6, 342 + k * (bas - 366) / 3.4, 4.4 - k * 0.6), "u") for k in range(4)], tourne=5, vite=2.2, phase=i * 1.2)], *moustache("#2f9a8c", "#8cf0dc"),
     ]),
     ("Barbe étoilée", [
-        fill("#160c40", JOUES + " C 344 338 312 392 268 412 C 244 434 222 446 202 452 C 180 444 156 432 134 412 C 88 392 56 338 66 250 Z", "u"), fill("#4a26b0", "M 72 262 C 70 334 98 380 140 402 C 162 420 182 434 202 440 C 222 434 240 420 260 402 C 302 380 330 334 328 262 C 316 290 290 296 262 292 C 240 286 216 290 200 294 C 184 290 160 286 138 292 C 110 296 84 290 72 262 Z", "u"),
-        *vit((200, 350), fill("#e050c8", "M 92 316 C 126 300 154 340 194 338 C 238 336 250 306 304 318 C 288 348 250 358 214 362 C 166 372 118 362 92 316 Z", "ul", 0.6), fill("#4ac8ff", "M 126 372 C 158 360 190 388 222 380 C 246 374 258 360 282 358 C 268 390 236 412 204 414 C 172 410 144 396 126 372 Z", "ul", 0.55), dx=5, tourne=2.5, vite=1.4), *moustache("#7a4be0", "#d6b8ff"),
-        *[fill("#fefeff", star(x, y, r, 0.3, points=4), "ulc") for x, y, r in ((90, 302, 10), (120, 344, 13), (156, 384, 10), (178, 350, 8), (204, 418, 13), (222, 372, 10), (250, 334, 9), (268, 384, 12), (304, 322, 13))], *[fill("#ffe9a9", oval(x, y, 2.4), "ulc") for x, y in ((108, 320), (140, 362), (188, 396), (236, 402), (286, 350), (206, 356), (160, 328))],
-        *vit((200, 350), fill("#ffe9a9", "M 150 344 L 104 326 L 148 336 Z", "ul", 0.8), fill("#fefeff", star(152, 341, 9, 0.45), "ul"), dx=26, dy=11, vite=1.3),
+        *onde(fill("#160c40", JOUES + " C 344 338 312 392 268 412 C 244 434 222 446 202 452 C 180 444 156 432 134 412 C 88 392 56 338 66 250 Z", "u"), fill("#4a26b0", "M 72 262 C 70 334 98 380 140 402 C 162 420 182 434 202 440 C 222 434 240 420 260 402 C 302 380 330 334 328 262 C 316 290 290 296 262 292 C 240 286 216 290 200 294 C 184 290 160 286 138 292 C 110 296 84 290 72 262 Z", "u"), x=5, y=5, kx=0.03, ky=0.04, vite=2.2, ancre=(200, 290), loin=-150),
+        *onde(fill("#e050c8", "M 92 316 C 126 300 154 340 194 338 C 238 336 250 306 304 318 C 288 348 250 358 214 362 C 166 372 118 362 92 316 Z", "ul", 0.7), fill("#ffb0ec", "M 116 324 C 140 320 164 348 198 346 C 236 346 254 322 286 326 C 262 342 236 352 208 354 C 168 358 134 350 116 324 Z", "ul", 0.55), fill("#4ac8ff", "M 126 372 C 158 360 190 388 222 380 C 246 374 258 360 282 358 C 268 390 236 412 204 414 C 172 410 144 396 126 372 Z", "ul", 0.65), fill("#c9f4ff", "M 152 382 C 176 380 196 398 226 390 C 244 386 252 378 262 376 C 246 396 224 404 202 404 C 180 402 164 394 152 382 Z", "ul", 0.5), x=10, y=9, kx=0.05, ky=0.04, vite=2.2),
+        # Une galaxie tourne dans sa pointe.
+        *vit((200, 384), *[fill(c, move(path(d), a, (0, 0), (200, 384)), "ul", 0.9) for a in (0, 180) for c, d in (("#fff0ff", "M 0 0 C 8 -16 26 -14 30 4 C 24 -7 12 -5 0 0 Z"), ("#ffb0ec", "M 0 0 C 15 -5 21 8 15 20 C 15 8 8 3 0 0 Z"))], fill("#fefeff", oval(200, 384, 5), "ul"), spin=1.0),
+        *moustache("#7a4be0", "#d6b8ff"),
+        *[fill("#fefeff", star(x, y, r, 0.3, points=4), "ulc") for x, y, r in ((90, 302, 10), (120, 344, 13), (156, 384, 10), (250, 334, 9), (268, 384, 12), (304, 322, 13))], *[fill("#ffe9a9", oval(x, y, 2.4), "ulc") for x, y in ((108, 320), (140, 362), (236, 402), (286, 350), (160, 328))],
+        poussiere(200, 364, 92, 46, 14, 13, 1.9, "ul", (WHITE, "#ffe9a9", "#9fe8ff"), 4), lueur("M 84 306 C 140 330 210 372 262 396", "#9fe8ff", 12, 2.8, 0.4, "ul", part=0.5), lueur("M 316 300 C 270 340 230 400 196 440", "#ffb0ec", 11, 3.6, 0.4, "ul", retard=0.5, part=0.45),
     ]),
 ]
 
@@ -2078,7 +2400,22 @@ def levres(couleur, clair, w=38):
     return [line("#141518", 4.5, f"M {-0.86 * w} -1 Q 0 9 {0.86 * w} -1", "r"), fill(couleur, haut, "uh"), fill(couleur, bas, "ui"), fill(clair, oval(-0.26 * w, 14, 0.24 * w, 3.4, 8), "i", 0.85), fill(clair, oval(0.2 * w, -11, 0.12 * w, 2.4, 14), "h", 0.7)]
 
 
+# Le milieu de chaque lèvre d'une bouche large de 42.
+LEVRE_HAUT = "M -46 -2 C -28 -12 -16 -14 -9 -13 C -4 -12 0 -9 0 -9 C 0 -9 4 -12 9 -13 C 16 -14 28 -12 46 -2"
+LEVRE_BAS = "M -46 3 C -30 15 -14 19 0 19 C 14 19 30 15 46 3"
 ROSE = "#ff7fb0"
+
+
+def reduit_d(k, d):
+    """Un chemin, aplati de `k` en hauteur."""
+    d = path(d) if isinstance(d, str) else d
+    return [v * k if i % 2 else v for i, v in enumerate(d)]
+
+
+def reduit_haut(k, layers):
+    return [[*l[:4], reduit_d(k, l[4]), *l[5:]] for l in layers]
+
+
 BOUCHES = [
     ("Rêveuse", [20, 0.8, 0, 0], "", []),
     # Sa bulle se gonfle et éclate : elle est dans `SOLIDES`, même à plat.
@@ -2119,8 +2456,12 @@ BOUCHES = [
     # Ces deux-là coulent sans fin : voir `JETS`.
     ("Souffle de feu", [22, 0.2, 0, 0.5], "", []),
     ("Cascade arc-en-ciel", [33, 0.25, 0, 0.66], "", []),
-    ("Bouche cosmique", [42, 0.8, 0, 0.62], "", [*vit((0, 10), fill("#8a4bff", oval(0, 11, 62, 30), "u", 0.35), fill("#ff7ad9", oval(0, 11, 54, 25), "uc", 0.45), gonfle=0.08, vite=2.4), fill("#3a1a86", "M -27 5 C -10 10 10 10 27 5 C 22 24 10 31 0 31 C -10 31 -22 24 -27 5 Z", "g"), *vit((0, 17), fill("#ff6ad0", "M -17 13 C -8 6 9 7 16 15 C 8 13 1 15 -2 20 C -5 27 -15 22 -17 13 Z", "g", 0.9), fill("#6fe3ff", "M 17 19 C 12 28 -4 32 -12 26 C -3 26 4 22 6 18 C 9 13 18 13 17 19 Z", "g", 0.85), tourne=16, vite=1.4), *[fill(WHITE, star(x, y, r, 0.3, points=4), "gc") for x, y, r in ((-14, 12, 6), (12, 13, 5), (1, 24, 6))],
-        *vit((0, 8), *[fill(c, star(x, y, r, 0.3, points=4)) for c, x, y, r in (("#ffe9a8", 64, 8, 9), ("#9fe8ff", -64, 8, 8), (WHITE, 30, -38, 6), ("#ffc4f0", -30, 54, 7))], spin=0.5)]),
+    ("Bouche cosmique", [42, 0.55, 0, 0.44], "", [
+        # Des lèvres de nébuleuse, une galaxie qui tourne au fond, et une poussière d'étoiles qui s'en échappe (voir `JETS`).
+        pluie("M -31 11 L 31 11 C 25 27 12 34 0 34 C -12 34 -25 27 -31 11 Z", [("#6a2ae0", 1, 1, 1), ("#d94ad0", 0.8, 1, 0.9), ("#4ac8ff", 0.5, 0.9, 0.9)], 10, 2.6, ((0, 21), (0, 20), (0, 19)), (4, 15, 0.5, 3), "g", dedans=True, ecart=(26, 26, 0.3), vague=6),
+        *vit((0, 20), fill("#ffb0ec", "M -14 17 C -8 10 9 10 14 18 C 8 16 1 17 -2 21 C -6 27 -13 24 -14 17 Z", "gl", 0.9), fill("#9fe8ff", "M 14 23 C 10 30 -4 31 -10 27 C -3 27 3 23 5 20 C 9 16 15 17 14 23 Z", "gl", 0.9), spin=1.5), *vit((0, 20), fill("#fffbe6", oval(0, 20, 4.2), "gl"), gonfle=0.3, vite=4),
+        poussiere(0, 20, 22, 7, 4, 6, 1.6, "gl", (WHITE, "#ffe9a8"), 2),
+        *reduit_haut(0.72, levres("#7a3cf0", "#ff9ae6", 50)), *[lueur(reduit_d(0.72, d), "#9fe8ff", 6, 2.8, 0.35, f + "l", retard=r) for d, f, r in ((LEVRE_HAUT, "h", 0), (LEVRE_BAS, "i", 0.4))]]),
 ]
 
 # --- Yeux : un œil autour de son centre -----------------------------------------------------------
@@ -2131,7 +2472,11 @@ BOUCHES = [
 NOIR, NUIT = "#141518", "#17181d"
 YEUX = [
     ("Nébuleux", [fill(NOIR, oval(0, 0, 46)), fill("#4a26b0", oval(0, 0, 39)), fill("#ff6ad0", "M -31 8 C -22 -28 18 -32 31 -8 C 14 -16 0 -8 -6 8 C -12 24 -28 22 -31 8 Z", "", 0.8), fill("#5ad9ff", "M 32 2 C 28 26 2 36 -16 26 C 2 22 10 12 14 2 C 18 -6 30 -6 32 2 Z", "", 0.75), fill(WHITE, star(4, -6, 17, 0.28, points=4), "pc"), fill(WHITE, oval(-16, 14, 4), "pc"), fill(WHITE, oval(18, 14, 3), "pc")]),
-    ("Ardents", [fill(NOIR, oval(0, 0, 46)), fill("#ff4a12", "M 0 36 C -24 36 -32 16 -24 0 C -20 8 -14 8 -14 -2 C -14 -14 -4 -22 4 -34 C 6 -20 28 -10 27 12 C 26 28 16 36 0 36 Z", "pg"), fill("#ffc23a", "M 0 33 C -14 33 -18 18 -10 8 C -6 14 -2 10 0 0 C 8 8 16 14 14 22 C 12 30 8 33 0 33 Z", "pgc")]),
+    ("Ardents", [fill(NOIR, oval(0, 0, 46)), fill("#4a0e08", oval(0, 2, 39), "l"),
+        # Un vrai feu, au fond de l'œil : il suit le regard.
+        pluie(oval(0, 1, 41), FEU, 15, 0.8, ((0, 36), (0, 12), (0, -32)), (6, 15, 0.35, 1), "pgl", dedans=True, ecart=(24, 7, 0.1), pointe=1.3, elan=0.9, voix=(0.1, 0.25), souffle=(0.25, 8), vague=4),
+        pluie(oval(0, 1, 41), [("#ffd23f", 1, 1, 1), ("#fff2b0", 1, 1, 1)], 5, 1.3, ((0, 20), (0, -8), (0, -36)), (0.6, 2.6, 0.3, 0.5), "pl", dedans=True, ecart=(22, 24, 0.2), vague=5, une=True),
+        fill(WHITE, oval(-16, -19, 7.5, 5, -35), "l", 0.95), fill(WHITE, oval(17, 20, 3.4), "l", 0.6)]),
     ("Diamants", [fill(NOIR, "M -28 -36 L 28 -36 L 50 -8 L 0 46 L -50 -8 Z"), fill("#4ab8f5", "M -23 -28 L 23 -28 L 39 -8 L 0 34 L -39 -8 Z"), fill(WHITE, "M -23 -28 L -4 -28 L -14 -8 L -39 -8 Z"), fill("#c9f0ff", "M -4 -28 L 14 -8 L -14 -8 Z"), fill("#1f86d0", "M -14 -8 L 14 -8 L 0 34 Z"), fill(WHITE, star(24, -24, 13, 0.28, points=4), "c")]),
     ("Lunes", [fill(NOIR, oval(0, 0, 46)), fill("#ffe08a", "M 8 -30 C -14 -30 -30 -14 -28 6 C -26 26 -4 34 16 26 C 2 20 -8 10 -6 -6 C -5 -18 0 -26 8 -30 Z", "pm"), fill(WHITE, star(17, -6, 11, 0.28, points=4), "pc"), fill(WHITE, oval(22, 14, 2.8), "p")]),
     ("K.O.", vit((0, 0), line(NOIR, 17, "M -28 -28 L 28 28"), line(NOIR, 17, "M 28 -28 L -28 28"), tourne=8, vite=3)),
@@ -2188,27 +2533,6 @@ def pointe(cx, cy, angle, loin, marge=8):
     while r > 0 and not dedans(cx + c * r, cy + s * r, marge):
         r -= 1
     return cx + c * r, cy + s * r
-
-
-def trace(points, ferme=True):
-    """Une ligne brisée, fermée ou non."""
-    return path("M " + " L ".join(f"{x} {y}" for x, y in points) + (" Z" if ferme else ""))
-
-
-def souple(points, ferme=False):
-    """Une courbe douce qui passe par tous ces points."""
-    n = len(points)
-    at = (lambda i: points[i % n]) if ferme else (lambda i: points[min(max(i, 0), n - 1)])
-    out = [*points[0]]
-    for i in range(n if ferme else n - 1):
-        a, b, c, d = at(i - 1), at(i), at(i + 1), at(i + 2)
-        out += [b[0] + (c[0] - a[0]) / 6, b[1] + (c[1] - a[1]) / 6, c[0] - (d[0] - b[0]) / 6, c[1] - (d[1] - b[1]) / 6, *c]
-    return out
-
-
-def tournant(cx, cy, r, a, b, n=9, ry=None):
-    """Des points sur un arc, de l'angle `a` à l'angle `b`."""
-    return [(cx + math.cos(t) * r, cy + math.sin(t) * (ry or r)) for t in (math.radians(a + (b - a) * i / (n - 1)) for i in range(n))]
 
 
 def fuseau(points, large):
@@ -2621,9 +2945,20 @@ TATOUAGES = [
     ("Cyborg", [*circuit(), *PUCE, *[l for f in ("",) for l in (fill("#0c2430", box(236, 146, 44, 32, 7, 8), f), line("#28e0f0", 2.6, box(240, 150, 36, 24, 5, 8), "lo" + f), *[line("#28e0f0", 3, d, "l" + f) for d in ("M 248 156 L 268 159", "M 247 163 L 260 165")], line("#0c2430", 7, "M 304 298 L 288 322 L 262 336", f), line("#28e0f0", 3, "M 304 298 L 288 322 L 262 336", "l" + f), *[l for x, y in ((304, 298), (262, 336)) for l in (fill("#0c2430", oval(x, y, 7.5), f), fill("#28e0f0", oval(x, y, 5), "l" + f), fill("#eaffff", oval(x, y, 2.2), "l" + f))])]]),
     ("Loup polaire", partout(loup(), (200, 166, 0.76), dos=(200, 246, 1.55))),
     ("Carte du ciel", [*ciel(CIEL, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (8, 16), (0, 9), (10, 11), (11, 12), (13, 14), (14, 15)]), *ciel([(200 + (x - 200) * 0.95, 156 + (y - 150) * 0.95) for x, y in CIEL] + [(150, 240), (196, 214), (240, 250), (214, 290), (166, 284)], [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 7), (7, 8), (17, 18), (18, 19), (19, 20), (20, 21), (21, 17), (4, 18), (10, 11), (11, 12), (13, 14), (14, 15)], "q", 1.35)]),
-    ("Dragon d'Orient", [*dragon([(150, 350), (124, 340), (102, 322), *tournant(138, 246, 60, 134, 284, 12), (172, 178), (196, 172), (218, 160), (240, 156)], 9, tete=0.72), *dragon(DOS_DRAGON, 17, tete=1.15, flags="q")]),
-    ("Phénix ardent", [*phenix(), *pose(PHENIX_TETE, 200, 178, 0.92), *plumes(172, 268, 8, (-214, -198, -182, -166, -150, -134), (74, 92, 104, 108, 98, 80), 13, ("#c9283a", "#f2703a", "#ffd25a"), flags="mq"), *[l for a, q in ((122, 70), (106, 82), (90, 88)) for l in plumes(200, 270, 8, (a,), (q,), 10, ("#c9283a", "#f2703a", "#ffd25a"), flags="q" + "m" * (a != 90))], *pose(PHENIX_TETE, 200, 232, 1.5, 0, "q")]),
-    ("Troisième œil", [*sceau(), *sceau("q")]),
+    # Il ondule d'un bout à l'autre, une lumière lui court sur l'échine, et il crache son feu.
+    ("Dragon d'Orient", [*onde(*[one for p, large, k, f in (([(150, 350), (124, 340), (102, 322), *tournant(138, 246, 60, 134, 284, 12), (172, 178), (196, 172), (218, 160), (240, 156)], 9, 0.72, ""), (DOS_DRAGON, 17, 1.15, "q")) for one in (*dragon(p, large, tete=k, flags=f), lueur(souple(p), "#7dffc4", large * 1.0, 3.0, 0.35, "l" + f, "#f0fff6"), lueur(souple(p), "#ffe08a", large * 0.7, 3.0, 0.2, "l" + f, retard=0.5))], x=4, y=5, kx=0.06, ky=0.06, vite=3, ancre=(200, 250), loin=0),
+        *[pluie(box(x, y - 20, 60, 40, 2), FEU, 14, 0.75, ((x, y), (x + 20 * k, y + b * 0.3), (x + 44 * k, y + b)), (2 * k, 8 * k, 0.45, 1), "l" + f, ecart=(1, 12 * k, 0.5), pointe=1.5, elan=0.85, voix=(0.25, 0.3), souffle=(0.35, 5), vague=3) for x, y, b, k, f in ((270, 158, -12, 0.95, ""),)]]),
+    # Ses plumes s'ouvrent et frissonnent, des flammes leur courent dessus.
+    ("Phénix ardent", [brasier(138, 226, 40, 62, 13, 12, 0.95, "ml", vague=4), *onde(*vit((138, 246), *phenix(), gonfle=0.05, vite=2.6), x=3, y=4, kx=0.07, ky=0.07, vite=4, ancre=(138, 246), loin=90), brasier(200, 156, 13, 40, 9, 10, 0.8, vague=3), *vit((200, 200), *pose(PHENIX_TETE, 200, 178, 0.92), gonfle=0.04, tourne=3, vite=2.6),
+        *onde(*plumes(172, 268, 8, (-214, -198, -182, -166, -150, -134), (74, 92, 104, 108, 98, 80), 13, ("#c9283a", "#f2703a", "#ffd25a"), flags="mq"), *[l for a, q in ((122, 70), (106, 82), (90, 88)) for l in plumes(200, 270, 8, (a,), (q,), 10, ("#c9283a", "#f2703a", "#ffd25a"), flags="q" + "m" * (a != 90))], x=6, y=7, kx=0.05, ky=0.05, vite=3.4, ancre=(200, 262), loin=100), brasier(200, 196, 22, 62, 15, 13, 0.85, "ql"), *vit((200, 260), *pose(PHENIX_TETE, 200, 232, 1.5, 0, "q"), gonfle=0.04, tourne=3, vite=2.6),
+        *[pluie(box(70, 140, 260, 220, 2), [("#ffd23f", 1, 1, 1), ("#ff9420", 1, 1, 1), ("#fff2b0", 1, 1, 1)], 12, 2.0, ((200, 330), (200, 250), (200, 160)), (0.6, 4, 0.3, 0.5), "l" + f, ecart=(112, 104, 0.3), pointe=0.6, vague=10, une=True) for f in ("", "q")]]),
+    # L'iris palpite, ses rayons respirent, l'or s'écoule jusqu'aux joues.
+    ("Troisième œil", [one for f in ("", "q") for one in (*sceau(f),
+        *vit((200, 164), fill("#ffb8f6", oval(200, 164, 11), "l" + f, 0.9), fill("#b45cff", oval(200, 164, 7), "l" + f), fill("#1b0b30", oval(200, 164, 3.2, 9), f), fill(WHITE, oval(195, 158, 3), "l" + f), gonfle=0.22, vite=3),
+        *vit((200, 164), *[fill("#ffe08a", trace([(200 + math.cos(a + e) * r, 164 + math.sin(a + e) * r * 0.74) for e, r in ((-0.07, 37), (0, 62), (0.07, 37))]), "l" + f) for a in (math.radians(-90 + i * 20) for i in range(-4, 5))], gonfle=0.12, vite=3),
+        *[lueur(d, c, 9, v, 0.4, "l" + e + f, "#fffef0", r) for d, c, v, r, e in (("M 166 164 C 180 142 220 142 234 164 C 220 186 180 186 166 164", "#ff9af0", 2.0, 0, ""), ("M 160 170 C 134 166 104 172 84 200 C 68 224 68 262 82 290 C 96 322 120 344 152 352", "#ffe9a0", 3.0, 0, "m"), ("M 200 192 L 200 222", "#ffe9a0", 3.0, 0.1, ""))],
+        *[one for x, y, r, k in ((74, 246, 10, 1), (122, 338, 10, 2), (120, 172, 10, 0), (200, 236, 9, 1)) for one in vit((x, y), fill("#fffbe0", star(x, y, r, 0.34, points=4), "l" + "m" * (x != 200) + f), gonfle=0.5, vite=3, phase=-k * 1.2)],
+        poussiere(200, 250, 118, 100, 9, 10, 2.4, "l" + f, ("#ffe08a", "#fffbe0", "#ff9af0"), 10))]),
 ]
 
 
@@ -2802,14 +3137,26 @@ MAQUILLAGES = [
     ("Jardin secret", [*fard((12, "#c8f0a8"), (6, "#4f9a4a")), *[line("#3f7a3a", 3.6, d) for d in ("M 78 292 C 68 250 74 206 108 180 C 128 166 150 162 176 168", "M 298 298 C 310 304 306 320 288 330")], *[l for x, y, a in ((72, 256, 200), (86, 206, 230), (120, 172, 20), (162, 164, 10), (80, 290, 150), (302, 318, 40), (282, 334, 160)) for l in pose([fill("#4f9a4a", "M 0 0 C 6 -10 18 -10 24 -2 C 18 6 6 8 0 0 Z"), line("#a8d88a", 1.6, "M 3 -1 L 18 -2")], x, y, 0.8, a)],
                        *[l for x, y, r, c, e in ((78, 232, 13, "#ff8ab0", "#ffe04a"), (98, 190, 17, "#ffffff", "#ffb02e"), (140, 166, 14, "#b48aff", "#ffe04a"), (176, 170, 10, "#ff8ab0", "#ffe04a"), (84, 276, 11, "#7ab8ff", "#ffe04a"), (296, 308, 15, "#ffffff", "#ffb02e"), (272, 332, 9, "#ff8ab0", "#ffe04a")) for l in ([fill("#2a1a3a", oval(x, y + 1.4, r * 1.02), "", 0.2)] + flower(x, y, r, c, e, 14))], *pose([fill("#e0283a", oval(0, 0, 7, 6)), fill(ENCRE, oval(6, 0, 3.6, 4)), line(ENCRE, 1.6, "M -7 0 L 4 0"), *[fill(ENCRE, oval(a, b, 1.5)) for a, b in ((-2, -3), (-2, 3), (2.4, -3), (2.4, 3))]], 112, 316, 1, -30)]),
 
-    ("Voie lactée", [fill("#1a1250", move(GALAXIE, 0, (200, 236), size=1.03), "", 0.6), fill("#1a1250", GALAXIE), *[fill(c, d, "", a) for c, a, d in (("#5a2ab8", 0.85, "M 74 226 C 90 178 136 166 172 176 C 190 186 196 196 200 206 C 208 190 240 170 280 178 C 312 188 326 214 326 244 C 306 214 268 196 226 206 C 204 214 190 214 170 204 C 134 192 100 204 74 226 Z"), ("#c83fc0", 0.75, "M 84 204 C 110 176 146 176 176 190 C 194 200 210 200 232 188 C 262 178 296 184 316 212 C 290 196 260 192 236 200 C 212 210 188 210 168 200 C 138 188 110 190 84 204 Z"), ("#ff9ad8", 0.7, "M 108 186 C 134 178 156 184 176 194 C 194 202 212 200 234 191 C 256 184 276 184 292 192 C 270 188 250 192 234 198 C 212 206 188 206 170 198 C 150 188 130 184 108 186 Z"), ("#2a8ae0", 0.6, "M 78 262 C 92 292 124 302 152 292 C 172 284 186 270 200 262 C 214 270 228 284 248 292 C 276 302 308 292 322 262 C 316 288 296 300 276 300 C 244 300 222 280 200 270 C 178 280 156 300 124 300 C 104 300 84 288 78 262 Z"))],
-                     *[fill("#fffbe8", oval(x, y, r), "l") for x, y, r in ((92, 196, 1.8), (82, 222, 2.2), (78, 250, 1.6), (90, 280, 2), (118, 296, 1.7), (150, 172, 2), (124, 170, 1.6), (190, 200, 1.8), (200, 232, 2.2), (196, 252, 1.6), (212, 214, 1.6), (246, 168, 1.9), (276, 172, 1.6), (306, 192, 2.2), (322, 226, 1.7), (324, 256, 2), (304, 286, 1.7), (270, 298, 2), (234, 284, 1.6), (166, 286, 1.8))], *[fill(WHITE, star(x, y, r, 0.26, points=4), "l") for x, y, r in ((108, 182, 9), (292, 180, 11), (200, 218, 8), (96, 292, 6.4), (312, 272, 8))],
-                     fill("#ffb04a", oval(262, 176, 7)), fill("#ffe0a0", oval(260, 174, 3.4, 2.4, -30)), line("#fff0c8", 2.2, oval(262, 176, 13, 3.6, -18), "o")]),
-    ("Porcelaine dorée", [*fond("#fbf9f6", "#ffffff"), *fissure((252, 160), (242, 178), (252, 190), (236, 214), (240, 232)), *fissure((242, 178), (222, 184), (214, 200), (200, 206)), *fissure((92, 232), (104, 222)), *fissure((104, 286), (118, 304), (108, 318), (128, 334), (126, 344)), *fissure((118, 304), (138, 308), (146, 322)), *fissure((300, 276), (288, 296), (296, 312)), *fissure((288, 296), (268, 306), (262, 326), (244, 340)), *fissure((150, 168), (156, 184), (146, 198)),
-                          *[l for d in ("M 242 178 L 252 190 L 262 176 Z", "M 118 304 L 108 318 L 122 322 Z", "M 288 296 L 276 303 L 280 312 L 292 306 Z") for l in (fill("#f2b63c", d), fill("#fff2b0", d, "l", 0.45))], *fard((9, "#f2b63c"), (4, "#8a5a10")), *[l for x, y, s in ((192, 178, 0.62),) for l in pose([line("#3f6fc0", 5, "M -26 10 C -10 -4 10 -4 26 6"), *[fill("#3f6fc0", oval(a, b, 8, 4, c)) for a, b, c in ((-14, -8, 40), (0, -12, 90), (14, -8, -40), (-8, 10, -50), (10, 9, 50))]], x, y, s)]]),
-    ("Déesse solaire", [*soleil(), *fard((12, "#ffe88a"), (6, "#c8641a"), alpha=1), *cils((-140, -158, -176, -194), 9, 3.8, "#6a2a06"),
-                        *[l for a in range(-90 - 75, -90 + 76, 25) for l in pose(rayon(16, 34 if (a + 90) % 50 == 0 else 28, 4, "#ffc22e", "#ffe88a"), 200, 174, 1, a)], fill("#8a4a06", oval(200, 174, 17)), fill("#ffc22e", oval(200, 174, 14.6), "l"), fill("#fff2b0", oval(200, 174, 9), "l"), fill("#ff8a2e", oval(200, 174, 4.6), "l"),
-                        *[l for x, y, r in ((96, 300, 5), (110, 316, 6.4), (128, 330, 5), (148, 342, 3.8), (84, 282, 3.8)) for l in (fill("#8a4a06", oval(x, y, r + 1.8), "m"), fill("#ffc22e", oval(x, y, r), "ml"), fill("#fff6cc", oval(x - r * 0.25, y - r * 0.3, r * 0.4), "ml"))], *[line(c, w, "M 200 200 L 200 270", "l" * (w < 5)) for c, w in (("#8a4a06", 7.4), ("#ffc22e", 4))], fill("#ffc22e", star(200, 272, 10, 0.42, points=4), "l")]),
+    ("Voie lactée", [fill("#1a1250", move(GALAXIE, 0, (200, 236), size=1.03), "", 0.6), fill("#1a1250", GALAXIE), *onde(*[fill(c, d, "", a) for c, a, d in (("#5a2ab8", 0.85, "M 74 226 C 90 178 136 166 172 176 C 190 186 196 196 200 206 C 208 190 240 170 280 178 C 312 188 326 214 326 244 C 306 214 268 196 226 206 C 204 214 190 214 170 204 C 134 192 100 204 74 226 Z"), ("#c83fc0", 0.75, "M 84 204 C 110 176 146 176 176 190 C 194 200 210 200 232 188 C 262 178 296 184 316 212 C 290 196 260 192 236 200 C 212 210 188 210 168 200 C 138 188 110 190 84 204 Z"), ("#ff9ad8", 0.7, "M 108 186 C 134 178 156 184 176 194 C 194 202 212 200 234 191 C 256 184 276 184 292 192 C 270 188 250 192 234 198 C 212 206 188 206 170 198 C 150 188 130 184 108 186 Z"), ("#2a8ae0", 0.6, "M 78 262 C 92 292 124 302 152 292 C 172 284 186 270 200 262 C 214 270 228 284 248 292 C 276 302 308 292 322 262 C 316 288 296 300 276 300 C 244 300 222 280 200 270 C 178 280 156 300 124 300 C 104 300 84 288 78 262 Z"))], x=4, y=4.5, kx=0.05, ky=0.03, vite=2),
+                     *[fill("#fffbe8", oval(x, y, r), "lc") for x, y, r in ((92, 196, 1.8), (82, 222, 2.2), (78, 250, 1.6), (90, 280, 2), (118, 296, 1.7), (150, 172, 2), (124, 170, 1.6), (190, 200, 1.8), (200, 232, 2.2), (196, 252, 1.6), (212, 214, 1.6), (246, 168, 1.9), (276, 172, 1.6), (306, 192, 2.2), (322, 226, 1.7), (324, 256, 2), (304, 286, 1.7), (270, 298, 2), (234, 284, 1.6), (166, 286, 1.8))], *[one for i, (x, y, r) in enumerate(((108, 182, 11), (292, 180, 13), (200, 218, 10), (96, 292, 8), (312, 272, 10), (74, 236, 8), (326, 236, 7))) for one in vit((x, y), fill(WHITE, star(x, y, r, 0.26, points=4), "l"), gonfle=0.45, vite=2.6, phase=i * 1.3)],
+                     # Une planète se balance, et des étoiles filantes suivent le loup.
+                     *vit((262, 176), fill("#ffb04a", oval(262, 176, 7)), fill("#ffe0a0", oval(260, 174, 3.4, 2.4, -30)), line("#fff0c8", 2.2, oval(262, 176, 13, 3.6, -18), "o"), tourne=10, dy=3, vite=1.8),
+                     lueur("M 70 250 C 74 196 104 166 142 168 C 170 172 188 190 200 200 C 212 190 232 170 262 168 C 300 168 326 200 330 250", "#9fe8ff", 9, 3.0, 0.3), lueur("M 330 250 C 324 290 292 306 256 294 C 232 286 214 272 200 264 C 186 272 168 286 144 294 C 108 306 76 290 70 250", "#ffb0ec", 9, 3.0, 0.3, retard=0.5)]),
+    ("Porcelaine dorée", [*fond("#fbf9f6", "#ffffff"),
+                          # La lumière glisse sur l'émail, avant l'or.
+                          reflet(oval(200, 250, 112, 92), "#ffe9c0", 20, 4.6, 0.45, 24, alpha=0.55),
+                          *fissure((252, 160), (242, 178), (252, 190), (236, 214), (240, 232)), *fissure((242, 178), (222, 184), (214, 200), (200, 206)), *fissure((92, 232), (104, 222)), *fissure((104, 286), (118, 304), (108, 318), (128, 334), (126, 344)), *fissure((118, 304), (138, 308), (146, 322)), *fissure((300, 276), (288, 296), (296, 312)), *fissure((288, 296), (268, 306), (262, 326), (244, 340)), *fissure((150, 168), (156, 184), (146, 198)),
+                          *[l for d in ("M 242 178 L 252 190 L 262 176 Z", "M 118 304 L 108 318 L 122 322 Z", "M 288 296 L 276 303 L 280 312 L 292 306 Z") for l in (fill("#f2b63c", d), fill("#fff2b0", d, "l", 0.45))],
+                          # L'or fondu coule dans chaque fêlure.
+                          *[lueur(trace(p, False), "#ffe27a", 11, 2.8, 0.55, "l", "#fffdf0", r) for r, p in ((0, ((252, 160), (242, 178), (252, 190), (236, 214), (240, 232))), (0.1, ((242, 178), (222, 184), (214, 200), (200, 206))), (0.3, ((104, 286), (118, 304), (108, 318), (128, 334), (126, 344))), (0.4, ((118, 304), (138, 308), (146, 322))), (0.6, ((300, 276), (288, 296), (268, 306), (262, 326), (244, 340))), (0.8, ((150, 168), (156, 184), (146, 198))))],
+                          *fard((9, "#f2b63c"), (4, "#8a5a10")), *vit((192, 178), *pose([line("#3f6fc0", 5, "M -26 10 C -10 -4 10 -4 26 6"), *[fill("#3f6fc0", oval(a, b, 8, 4, c)) for a, b, c in ((-14, -8, 40), (0, -12, 90), (14, -8, -40), (-8, 10, -50), (10, 9, 50))]], 192, 178, 0.62), tourne=7, gonfle=0.06, vite=2),
+                          poussiere(200, 250, 100, 84, 9, 13, 1.9, "l", ("#ffe08a", WHITE, "#fff2b0"), 4)]),
+    ("Déesse solaire", [*vit((138, 246), *soleil(), gonfle=0.05, tourne=2.5, vite=2.4), *fard((12, "#ffe88a"), (6, "#c8641a"), alpha=1), *cils((-140, -158, -176, -194), 9, 3.8, "#6a2a06"),
+                        # Le soleil du front tourne et palpite ; sa lumière descend par vagues.
+                        *vit((200, 174), *[l for a in range(0, 360, 30) for l in pose(rayon(16, 33 if a % 60 == 0 else 26, 4, "#ffc22e", "#ffe88a"), 200, 174, 1, a)], spin=0.45), fill("#8a4a06", oval(200, 174, 17)), fill("#ffc22e", oval(200, 174, 14.6), "l"), *vit((200, 174), fill("#fff2b0", oval(200, 174, 9), "l"), fill("#ff8a2e", oval(200, 174, 4.6), "l"), gonfle=0.2, vite=2.4),
+                        *[l for i, (x, y, r) in enumerate(((84, 282, 3.8), (96, 300, 5), (110, 316, 6.4), (128, 330, 5), (148, 342, 3.8))) for l in vit((x, y), fill("#8a4a06", oval(x, y, r + 1.8), "m"), fill("#ffc22e", oval(x, y, r), "ml"), fill("#fff6cc", oval(x - r * 0.25, y - r * 0.3, r * 0.4), "ml"), gonfle=0.25, vite=3, phase=-i * 0.9)], *[line(c, w, "M 200 200 L 200 270", "l" * (w < 5)) for c, w in (("#8a4a06", 7.4), ("#ffc22e", 4))], *vit((200, 272), fill("#ffc22e", star(200, 272, 11, 0.42, points=4), "l"), gonfle=0.3, vite=2.4, phase=-1.5),
+                        lueur("M 200 194 L 200 272", "#fff2b0", 10, 2.4, 0.6, "l"), lueur(souple(tournant(138, 246, 56, -40, -210, 14)), "#fff2b0", 11, 2.4, 0.4, "mvl", retard=0.2),
+                        poussiere(200, 240, 112, 92, 11, 13, 1.9, "l", ("#ffe88a", WHITE, "#ffc22e"), 12)]),
 ]
 
 # --- Le catalogue -----------------------------------------------------------------------------
@@ -3260,8 +3607,12 @@ SOLIDES = {
             plaque(GOLD, 86, 98, "M -22 138 L 22 138 L 22 174 L -22 174 Z", gloss=0.9), plaque("#38205c", 96, 99, "M -11 147 L 11 147 L 11 165 L -11 165 Z")]),
         "Canard": vit((8, 176), boule("#ffcf33", 14, 158, 0, 84, 34, 58, gloss=0.4), courbe("#ffcf33", (64, 156, 0), (92, 150, 0), (104, 122, 0), 26, 5, gloss=0.4), boule("#ffcf33", -42, 94, 0, 43, 42, 41, gloss=0.5), *[boule("#efb21e", 30, 154, s * 52, 40, 18, 12, -10, gloss=0.3) for s in (-1, 1)],
             boule("#ff7a1f", -88, 101, 0, 22, 8, 19, -6, gloss=0.6), boule("#c9500a", -84, 107, 0, 17, 5, 15, -4), *[boule(INK, -66, 86, s * 32, 7.5, 8.5, 6, gloss=1) for s in (-1, 1)], *[boule(WHITE, -71, 82, s * 36, 2.4, gloss=0) for s in (-1, 1)], courbe("#ffcf33", (-42, 56, 0), (-38, 34, 0), (-20, 38, 0), 5, 2), tourne=3, vite=2.2, dy=4),
-        "Planète": vit((0, 78), *plongee([boule("#f08a3c", 0, 78, 0, 64, gloss=0.6), *[tour_de(c, (0, 78, 0), (0.16, -1, 0.1), *[(64.6 * math.sin(math.radians(a)), 64.6 * math.cos(math.radians(a))) for a in range(b, e + 1, 4)], gloss=0.5) for c, b, e in (("#ffc98a", 18, 34), ("#d9662a", -16, 0), ("#ffc98a", -40, -32))],
+        # Le globe tourne, ses tempêtes avec lui ; deux lunes font le tour de l'anneau.
+        "Planète": [*vit((0, 78), *plongee([*[tour_de(c, (0, 78, 0), (0.16, -1, 0.1), *[(64 * math.sin(math.radians(a)), 64 * math.cos(math.radians(a))) for a in (b + (e - b) * i / 3 for i in range(4))], gloss=0.5) for c, b, e in (("#c95f22", -90, -58), ("#f08a3c", -58, -42), ("#ffc98a", -42, -30), ("#f08a3c", -30, -14), ("#d9662a", -14, 2), ("#f08a3c", 2, 18), ("#ffc98a", 18, 34), ("#f08a3c", 34, 52), ("#ffb066", 52, 90))],
             *[tour_de(c, (0, 78, 0), (0.16, -1, 0.1), (-0.5, a), (1.5, a + 1), (1.5, b - 1), (-0.5, b), (-0.5, a), gloss=0.3) for c, a, b in (("#b58bff", 90, 108), ("#ffe0a8", 110, 117), ("#8b6fe0", 119, 126))]]), dy=5, vite=1.5),
+            *vit((0, 78), *plongee([trait(encre, large, (0, 78, 0), *[(math.sin(c) * r, y, math.cos(c) * r) for i in range(13) for h in [i / 12 * math.tau] for y in [haut + math.sin(h) * ry] for r in [math.sqrt(max(0, 65 ** 2 - (y - 78) ** 2))] for c in [math.radians(cap + math.cos(h) * rx)]])
+                for cap, haut, k in ((20, 92, 1), (150, 62, 0.8), (265, 96, 0.7)) for encre, large, rx, ry in (("#fff0c8", 5 * k, 15 * k, 7.5 * k), ("#e0502a", 7 * k, 7 * k, 2.6 * k))]), dy=5, vite=1.5, spin=0.9),
+            *vit((0, 78), *plongee([boule("#9fe8ff", 138, 74, 0, 11, gloss=1), boule("#ffe08a", -136, 86, 0, 8, gloss=1)]), dy=5, vite=1.5, spin=1.7)],
         "Antennes": [tube("#1f6d5e", *[(math.sin(math.radians(a)) * 112, 180 - math.cos(math.radians(a)) * 44, math.cos(math.radians(a)) * 92 - 4, 7) for a in range(-84, 85, 12)], gloss=0.5)]
             + [p for s in (-1, 1) for p in vit((s * 58, 146), courbe("#2f8a78", (s * 58, 144, 56), (s * 78, 100, 24), (s * 116, 50, 14), 5, 4), boule("#7dffb0", s * 118, 44, 14, 20, gloss=1), tourne=9, vite=2.8, phase=s)],
     },
@@ -3277,20 +3628,6 @@ SOLIDES = {
 # Du feu ou de l'eau qui coule pour de bon : chaque image se calcule, à plat comme en volume,
 # et la voix la pousse (`jets` dans `skin.js`, `jets.rs`). Même repère que les objets en volume.
 
-def grains(encres, n, duree, chemin, taille, ecart=(0, 0, 0.5), pointe=0, elan=1, voix=(0, 0), souffle=(0, 0), vague=0, forme=0, une=False, fond=False):
-    """`n` grains qui naissent, suivent `chemin` (une courbe : départ, milieu, arrivée) et meurent
-    en `duree` secondes, sans fin. `encres` : [couleur, part de la taille, âge où elle s'éteint,
-    opacité], peintes l'une après l'autre sur tous les grains ; `une` : chaque grain a la sienne.
-    `taille` : à la naissance, au plus gros, l'âge où il l'est, à la mort. `ecart` : de combien ils
-    s'éparpillent, au départ et à l'arrivée, et la part qui va en hauteur ; une encre
-    plus petite reste plus près du milieu. `pointe` : il s'étire devant lui, ou derrière si elle
-    est négative. `elan` : au-dessus de 1, il accélère. `voix` : ce qu'elle ajoute au chemin et à la
-    taille. `souffle` : des bouffées, leur force et leur vitesse. `vague` : il ondule. `forme` : 0, une goutte ;
-    1, un éclat. `fond` : il s'efface en mourant."""
-    a, b, c = chemin
-    return ["grains", [list(e) for e in encres], [n, duree, *a, *b, *c, *taille, *ecart, pointe, elan, *voix, *souffle, vague, forme, int(une), int(fond)]]
-
-
 def nappe(encres, bord, chemin, large, vague, rapide, bombe, voix, filets, long, duree):
     """Une nappe d'eau, en bandes côte à côte le long de `chemin`. `encres` : [couleur, reflet].
     `bord` : la couleur de son liseré. `large` : sa demi-largeur, en haut et en bas. `vague` : de
@@ -3304,6 +3641,11 @@ def nappe(encres, bord, chemin, large, vague, rapide, bombe, voix, filets, long,
 SOUFFLE = ((2, 9, 0), (62, 14, 62), (150, -16, 92))
 CHUTE = ((0, 5, -4), (0, -2, 34), (0, 57, 30))
 JETS = {
+    "Bouche cosmique": [
+        # Un souffle de nébuleuse, puis des étoiles qui s'en vont en tournoyant.
+        grains([["#8a4bff", 1, 1, 0.3], ["#ff6ad0", 0.72, 1, 0.3], ["#6fe3ff", 0.42, 0.9, 0.35]], 9, 2.4, ((0, 16, 20), (26, 6, 66), (88, -44, 84)), (5, 17, 0.5, 3), (12, 24, 0.5), voix=(0.35, 0.3), vague=12),
+        grains([["#ffffff", 1, 1, 1], ["#ffe9a8", 1, 1, 1], ["#9fe8ff", 1, 1, 1], ["#ffb0ec", 1, 1, 1]], 13, 2.1, ((0, 16, 24), (34, 8, 70), (112, -58, 88)), (1.5, 8.5, 0.45, 1), (14, 34, 0.7), voix=(0.35, 0.3), vague=14, forme=1, une=True),
+    ],
     "Souffle de feu": [
         # Une fumée qui s'en va et des braises, derrière le feu.
         grains([["#8d7c88", 1, 1, 0.34]], 7, 1.5, ((96, 0, 84), (150, -14, 96), (172, -74, 96)), (3, 13, 0.55, 2), (5, 16, 0.5), voix=(0.25, 0.3), vague=5, fond=True),
@@ -3470,17 +3812,17 @@ def sur_la_bouche(layers):
 def tidy(slot, items):
     out = []
     for name, layers in items:
-        done, avant = [], None
+        done, avant, vifs = [], None, {}
         if slot == "barbe":
             layers = epouse(name, layers)
         # Cette barbe cacherait-elle le haut d'une cravate ?
         longue = (slot == "barbe" or (slot, name) == ("parure", "Barbe")) and any(y > 375 and 150 < x < 250 for one in layers for x, y in zip(one[4][0::2], one[4][1::2]))
         for flags, color, alpha, width, d, *vie in layers:
-            vie, axe = [v for v in vie[:1] if v], (vie[1:] or [None])[0]
+            vie, axe, vif = [v for v in vie[:1] if v], (vie[1:] or [None])[0], (vie[2:] or [None])[0]
             axe = axe or tenue(slot, name, flags, d)
-            if slot == "matiere" and (d == path(SHEEN) or "x" in flags or (name in ECLATS and "e" not in flags and "c" not in flags)):
+            if slot == "matiere" and not vif and (d == path(SHEEN) or "x" in flags or (name in ECLATS and "e" not in flags and "c" not in flags)):
                 flags += "3"
-            if (slot, name) in REMPLACES and "3" not in flags and REMPLACES[slot, name](flags, d):
+            if (slot, name) in REMPLACES and not vif and "3" not in flags and REMPLACES[slot, name](flags, d):
                 flags += "3"
             # De dos, on ne voit ni lunettes ni moustache ; une écharpe, si.
             if slot not in ("tete", "matiere", "yeux", "bouche") and "s" not in flags and "f" not in flags and not (slot == "tatouage" and "q" in flags):
@@ -3499,10 +3841,15 @@ def tidy(slot, items):
             # Un cerne et son aplat suivent le même chemin : il ne s'écrit qu'une fois.
             meme, avant = slot in ("tatouage", "maquillage") and d == avant, d
             done.append([flags, color, alpha, width, [] if meme else d, *([num(v) for v in one] for one in vie), *([None] if axe and not vie else []), *([axe] if axe else [])])
+            if vif:
+                vifs[len(done) - 1] = vif
         if slot in ("matiere", "lunettes", "parure", "tete"):
-            for one, motif in zip(done, motifs(slot, name, done)):
-                if motif:
+            for i, (one, motif) in enumerate(zip(done, motifs(slot, name, done))):
+                # Une couche vive suit la peau : ses formes naissent partout.
+                if motif and i not in vifs:
                     one += [None, []][len(one) - 5:] + [motif]
+        for i, vif in vifs.items():
+            done[i] += [None, [], []][len(done[i]) - 5:] + [vif]
         out.append([name, done])
     return out
 

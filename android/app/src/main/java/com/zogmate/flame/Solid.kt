@@ -171,10 +171,15 @@ internal fun solidParts(form: Form, depth: Depth, mood: Mood, now: Now, gaze: P,
             val co = cos(v[2] * wave)
             val si = sin(v[2] * wave)
             val size = 1 + v[5] * wave
+            // Un tour complet, sans fin, autour de la verticale de son milieu : un globe, une lune.
+            val cr = cos(v[6] * t)
+            val sr = sin(v[6] * t)
             fun put(p: V): V {
-                val a = (p.x - v[0]) * size
+                val x = v[0] + (p.x - v[0]) * cr + p.z * sr
+                val z = p.z * cr - (p.x - v[0]) * sr
+                val a = (x - v[0]) * size
                 val b = (p.y - v[1]) * size
-                val q = spin(V(ox + (v[0] + a * co - b * si + v[7] * wave) * big, oy + v[1] + a * si + b * co + v[8] * wave + drop, oz + p.z * (if (mouth) size else big)))
+                val q = spin(V(ox + (v[0] + a * co - b * si + v[7] * wave) * big, oy + v[1] + a * si + b * co + v[8] * wave + drop, oz + z * (if (mouth) size else big)))
                 return V(FLAME_X + q.x, q.y + q.z * dip, q.z)
             }
             fun push(points: List<P>, z: Double, ink: Int, alpha: Double = 1.0, width: Double = 0.0, seam: Boolean = false, closing: Boolean = true) {
@@ -216,7 +221,8 @@ internal fun solidParts(form: Form, depth: Depth, mood: Mood, now: Now, gaze: P,
             }
             for (f in made.faces) {
                 val m = f.normal
-                val a = spin(V(m.x * co - m.y * si, m.x * si + m.y * co, m.z))
+                val mx = m.x * cr + m.z * sr
+                val a = spin(V(mx * co - m.y * si, mx * si + m.y * co, m.z * cr - m.x * sr))
                 if (a.z - a.y * dip <= 0) continue
                 val on = f.points.map(::put)
                 val z = on.sumOf { it.z } / on.size
