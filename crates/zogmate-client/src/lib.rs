@@ -22,6 +22,8 @@ pub mod mic;
 pub mod net;
 mod opus;
 mod panel;
+#[cfg(windows)]
+pub mod pins;
 pub mod saver;
 pub mod scan;
 pub mod screen;

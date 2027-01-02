@@ -38,6 +38,7 @@ New-Item -ItemType Directory -Force "$work/Assets" | Out-Null
 
 Copy-Item (Join-Path $root "$Bin/zogmate.exe") $work
 Copy-Item (Join-Path $root "LICENSE") $work
+Copy-Item (Join-Path $root "assets/zogmate.ico") $work
 Copy-Item (Join-Path $PSScriptRoot "Assets/*.png") "$work/Assets"
 
 # Le Store exige une version à quatre nombres dont le dernier vaut 0.
