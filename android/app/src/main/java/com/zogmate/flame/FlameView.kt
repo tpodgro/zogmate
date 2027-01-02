@@ -135,7 +135,7 @@ fun DrawScope.drawBody(
     if (relief != null) clipPath(body) { relief() }
     dress(Depth.Under)
     if (!back) {
-        if (fade > 0.02f) scale(fade, fade, Offset(200f, 270f)) { flameFace(form, mood, now, gaze, blink).forEach { paint(it) } }
+        if (fade > 0.02f) scale(fade, fade, Offset(200f, 270f)) { flameFace(form, mood, now, gaze, blink).forEach { paint(it.onSkin(form, color)) } }
     }
     dress(Depth.Over)
     if (fade >= 1f) snores(now).forEach { paint(it) }

@@ -181,6 +181,8 @@ function faceLayers(slot, n, t, add, keep, put) {
   }
 }
 
+// Sa barbe couvre-t-elle sa bouche ? Elle s'ouvre alors autour d'elle.
+const mouthInBeard = (skin) => WARDROBE.cache_bouche.includes(skin.barbe);
 // Ce qu'un point d'une barbe suit du visage : tout au milieu, rien au bord du corps, qui
 // se resserre vers le bas. `x` : 1 au plus large du corps.
 const beardLoose = (x, y) => 1 - Math.min(1, x * x / Math.max(0.45, 1 - clamp((y - 236) / 132) ** 2));
@@ -489,7 +491,7 @@ function solidParts(form, when, mood, gaze, now, facing) {
       [ox, oy, closed] = spot;
       const near = Math.sqrt(Math.max(0.05, 1 - ((oy - middle) / 150) ** 2));
       oy += near * Math.sin(pitch) * 150; ox -= FLAME_X;
-      oz = body().face(FLAME_X + ox, oy) * FLAME_BODY;
+      oz = (mouthInBeard(skin) ? beardDepth(body(), middle, wide)(ox / FLAME_BODY, oy, FLAME_X + ox) : body().face(FLAME_X + ox, oy)) * FLAME_BODY;
     } else if (slot === 'tete') {
       const aim = gaze.aim || 0;
       oy = pose.sag * 250 - aim * 9 - loud * 5 - cry * (8 + 22 * Math.abs(Math.sin(t * 13))) - shock * 24; ox = (gaze.x || 0) * aim * 8;

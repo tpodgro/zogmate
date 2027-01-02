@@ -474,6 +474,8 @@ struct Drawings {
     /// Les lunettes qui cachent les deux yeux, ou le gauche.
     cache: Vec<u8>,
     cache_gauche: Vec<u8>,
+    /// Les barbes qui couvrent la bouche.
+    cache_bouche: Vec<u8>,
     images: Vec<Sheet>,
     repos: [f32; 2],
     teintes: Vec<Tints>,
@@ -504,6 +506,7 @@ struct Wardrobe {
     gestures: Vec<Gesture>,
     hiding: Vec<u8>,
     hiding_left: Vec<u8>,
+    bearded: Vec<u8>,
     sheets: Vec<Sheet>,
     first: [f32; 2],
     tints: Vec<[(Color32, f32); 3]>,
@@ -590,6 +593,7 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
         gestures: d.gestes,
         hiding: d.cache,
         hiding_left: d.cache_gauche,
+        bearded: d.cache_bouche,
         sheets: d.images,
         first: d.repos,
         tints: d.teintes.into_iter().map(tints).collect(),
@@ -806,6 +810,8 @@ pub enum Hold {
     Rigid,
     /// Une barbe : elle suit la joue, puis pend devant.
     Beard,
+    /// Une bouche au milieu de cette barbe.
+    Lips,
     /// Accroché dans le dos : il ne suit pas le regard, et reste du côté du dos.
     Back,
     /// Au cou : il fait le tour du corps, sans suivre le regard.
@@ -912,6 +918,11 @@ pub fn eyes_hidden(skin: Skin) -> [bool; 2] {
     let glasses = skin.get(slots::GLASSES);
     let both = WARDROBE.hiding.contains(&glasses);
     [both || WARDROBE.hiding_left.contains(&glasses), both]
+}
+
+/// Sa barbe couvre-t-elle sa bouche ? Elle s'ouvre alors autour d'elle.
+pub fn mouth_in_beard(skin: Skin) -> bool {
+    WARDROBE.bearded.contains(&skin.get(slots::BEARD))
 }
 
 /// Le Cyclope garde son œil sous un verre clair ; un verre opaque le cache.

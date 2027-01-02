@@ -40,6 +40,9 @@ class Wardrobe(text: String) {
     val hiding = ints("cache")
     val hidingLeft = ints("cache_gauche")
 
+    /** Les barbes qui couvrent la bouche : elles s'ouvrent autour d'elle. */
+    val bearded = ints("cache_bouche")
+
     fun count(slot: String): Int = when (slot) {
         "yeux", "bouche", "meches" -> levels(slot)
         else -> (all[slot] as? JsonArray)?.size ?: levels(slot)

@@ -3452,6 +3452,21 @@ def motifs(slot, nom, layers):
     return out
 
 
+def sur_la_bouche(layers):
+    """Ses poils couvrent-ils la bouche ? Ils s'ouvrent alors autour d'elle, et elle les suit
+    quand la tête tourne : voir `flameFace`."""
+    x, y = 200, 328
+    for flags, _, alpha, width, d, *_ in layers:
+        p = lisse(d, 10)
+        p, dedans = list(zip(p[0::6], p[1::6])), False
+        for (a, b), (c, e) in zip(p, p[1:] + p[:1]):
+            if (b > y) != (e > y) and x < a + (c - a) * (y - b) / (e - b):
+                dedans = not dedans
+        if dedans and not width and alpha > 0.5:
+            return True
+    return False
+
+
 def tidy(slot, items):
     out = []
     for name, layers in items:
@@ -3523,6 +3538,7 @@ def main():
         f'"couvre":{dump([number("tete", name) for name in COUVRE])}',
         f'"cache":{dump([number("lunettes", name) for name in CACHE])}',
         f'"cache_gauche":{dump([number("lunettes", name) for name in CACHE_GAUCHE])}',
+        f'"cache_bouche":{dump([n for n, (_, layers) in enumerate(BARBES, 1) if sur_la_bouche(layers)])}',
         f'"images":{dump(images)}',
         f'"repos":{dump(plan["repos"]["taille"])}',
         f'"gestes":{dump([GESTES.get(name, TENU) for name in names["outil"]])}',

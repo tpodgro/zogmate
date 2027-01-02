@@ -41,7 +41,7 @@ internal class Tie(
     val from: Double = 0.0, val to: Double = 0.0, val midline: DoubleArray? = null,
 )
 
-internal enum class Hold { Still, Hide, Ball, Glass, Rigid, Beard, Back, Suit, Neck, Hand, OtherHand }
+internal enum class Hold { Still, Hide, Ball, Glass, Rigid, Beard, Lips, Back, Suit, Neck, Hand, OtherHand }
 
 /** Un œil : rayon (0 : il rit, fermé), part cachée par la paupière puis par la joue, pente, pupille. */
 internal class Eye(val r: Double, val lid: Double, val cheek: Double, val tilt: Double, val pupil: Double)
@@ -119,6 +119,17 @@ private fun Layer.alive(t: Double, phase: Double, level: Double): List<P> {
     return points.map { P(v[0] + (it.x - v[0]) * c - (it.y - v[1]) * s + v[7] * wave, v[1] + (it.x - v[0]) * s + (it.y - v[1]) * c + v[8] * wave) }
 }
 
+/** Ce que l'ouverture d'une barbe montre : la peau de la flamme. */
+private const val SKIN = -1
+private val LIPS = Tie(Hold.Lips, 1)
+
+/** Sa barbe couvre-t-elle sa bouche ? */
+internal fun Form.mouthInBeard() = closet != null && wears("barbe") in closet.bearded
+
+/** Le même trait, à la couleur de la flamme s'il en montre la peau. */
+internal fun Stroke.onSkin(form: Form, flame: Int) =
+    if (color != SKIN) this else Stroke(form.colorAt(flame, points.sumOf { it.y } / points.size), alpha, width, points, tie = tie)
+
 /** Le visage d'un instant. `gaze` : où il regarde, de -1 à 1. */
 fun flameFace(
     form: Form, mood: Mood, now: Now, gaze: P = P(0.0, 0.0), blink: Boolean = false, solid: Boolean = false,
@@ -146,8 +157,10 @@ fun flameFace(
     val one = form.oneEyed()
     val my0 = pose.sag * 150
     val parts = mutableListOf<Stroke>()
+    val bearded = form.mouthInBeard()
+    var tie: Tie? = null // Au milieu d'une barbe, la bouche la suit au lieu de la peau.
     fun add(color: Int, width: Double, points: List<P>, alpha: Double = 1.0) {
-        if (points.isNotEmpty()) parts.add(Stroke(color, alpha, width, points.map { P(it.x, it.y + my0) }))
+        if (points.isNotEmpty()) parts.add(Stroke(color, alpha, width, points.map { P(it.x, it.y + my0) }, tie = tie))
     }
     fun layers(slot: String, n: Int, keep: ((Char) -> Boolean) -> Boolean, put: (has: (Char) -> Boolean, pts: List<P>, l: Layer) -> Pair<List<P>, Double>) {
         for (l in closet?.layers(slot, n).orEmpty()) {
@@ -245,6 +258,15 @@ fun flameFace(
     var skew = m[2]
     var open = m[3]
     var my = if (one) 320.0 else 313.0
+    if (bearded) tie = LIPS
+    // Les poils s'ouvrent autour d'elle : on la voit sur une barbe de toutes les couleurs.
+    fun parting(up: (Double) -> Double, down: (Double) -> Double, wide: Double) {
+        if (bearded) add(SKIN, 0.0, List(36) {
+            val k = cos(it / 36.0 * TAU)
+            val s = sin(it / 36.0 * TAU)
+            P(200 + k * (wide + 15), (if (s < 0) up(k) else down(k)) + s * 14)
+        })
+    }
     if (mood == Mood.Mute) {
         // Un pansement posé un peu de travers.
         fun plaster(ox: Double, oy: Double, w: Double, h: Double, r: Double) = List(24) { i ->
@@ -261,6 +283,7 @@ fun flameFace(
         return parts
     }
     if (mood == Mood.Deaf) {
+        parting({ my + 5 }, { my + 5 }, 32.0)
         add(INK, 10.0, List(17) { P(168.0 + 4 * it, my + 5 + 6 * sin(it / 16.0 * TAU * 1.5 + t * 3)) })
         return parts
     }
@@ -325,6 +348,7 @@ fun flameFace(
     }
     fun poly(vararg v: Double) = v.toList().chunked(2).map { (a, b) -> P(a, b) }
     mouthAt?.invoke(P(200.0, my + my0), tall < 5)
+    parting(::top, ::low, w)
     extras(true)
     if (tall < 5) {
         when (extra) {

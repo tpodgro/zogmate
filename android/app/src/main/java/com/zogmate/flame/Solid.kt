@@ -144,7 +144,7 @@ internal fun solidParts(form: Form, depth: Depth, mood: Mood, now: Now, gaze: P,
                 val at = spot ?: continue
                 ox = at.x - FLAME_X
                 oy = at.y + sqrt(max(0.05, 1 - ((at.y - stage.middle) / 150).pow(2))) * sin(pitch) * 150
-                oz = stage.skin.face(at.x, oy) * BODY
+                oz = (if (form.mouthInBeard()) stage.beard(ox / BODY, P(at.x, oy)) else stage.skin.face(at.x, oy)) * BODY
             }
             "tete" -> oy = pose.sag * 250 - loud * 5 - cry * (8 + 22 * abs(sin(t * 13))) - now.shock * 24
             else -> turn = facing
