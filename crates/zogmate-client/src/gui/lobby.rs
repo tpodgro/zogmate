@@ -2531,8 +2531,13 @@ impl App {
                 }
                 ui.add_space(12.0);
                 ui.label(theme::title(tr("Animation")));
-                let hint = tr("Demande un peu plus à la carte graphique");
-                saved |= form::toggle(ui, &mut s.solid_flames, tr("Flammes en 3D"), hint);
+                let hint = super::weak::hint(s.solid_flames);
+                if form::toggle(ui, &mut s.solid_flames, tr("Flammes en 3D"), hint) {
+                    if s.solid_flames {
+                        super::weak::insist();
+                    }
+                    saved = true;
+                }
                 saved |= form::toggle(ui, &mut s.calm, tr("Réduire les animations"), "");
                 ui.add_space(10.0);
             });

@@ -1,0 +1,28 @@
+name: Essai vieux PC
+on:
+  push:
+    branches: [claude/project-thread-8247cw]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  essai:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: essai
+      - run: cargo build --config .github/tests.toml -p zogmate-client --bins
+      - name: Sans carte graphique
+        shell: pwsh
+        run: installer/old-pc.ps1 -Exe target/debug/zogmate.exe -Out essai
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: essai
+          path: essai/

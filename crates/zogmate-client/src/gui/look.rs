@@ -1340,7 +1340,7 @@ impl App {
                 pose: Pose::of(mood),
                 ..Default::default()
             };
-            let solid = (self.settings.solid_flames).then_some(&self.lobby);
+            let solid = self.settings.shows_solid().then_some(&self.lobby);
             let gaze = Gaze::default();
             turn.paint(ui, solid, (at, radius), (&nick, face), mood, moment, gaze);
             let every = if turning { pace::LIVELY } else { pace::REST };

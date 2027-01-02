@@ -802,9 +802,14 @@ impl Settings {
         self.calm || self.saving().cpu
     }
 
-    /// Les flammes en volume, sauf s'il faut ménager l'ordinateur.
+    /// Les flammes en volume, sauf s'il faut ménager l'ordinateur, ou s'il ne suit pas.
     pub fn solid(&self) -> bool {
-        self.solid_flames && !self.saving().cpu && !self.saving().memory
+        self.shows_solid() && !self.saving().cpu && !self.saving().memory
+    }
+
+    /// Pareil pour une flamme qu'on regarde de près, même en ménageant l'ordinateur.
+    pub fn shows_solid(&self) -> bool {
+        self.solid_flames && !super::weak::flat()
     }
 
     /// Les images du tchat s'affichent sans qu'on les demande.
