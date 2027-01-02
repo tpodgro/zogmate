@@ -1907,7 +1907,12 @@ impl Ledger {
                 picture,
             } => self.feedback(id, topic, &text, version, &name, picture.as_deref(), now)?,
             // Traitées avant, sans compte.
-            Action::Offer | Action::AskServer(_) | Action::CancelServer | Action::TookServer => {
+            Action::Offer
+            | Action::AskServer(_)
+            | Action::CancelServer
+            | Action::TookServer
+            | Action::KeepRescue { .. }
+            | Action::DropRescue => {
                 return Err(Refusal::BadRequest);
             }
             Action::Erase => vec![],

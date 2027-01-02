@@ -94,6 +94,16 @@ demandes :
   navigateur ne l'envoie pas au site. Le QR code qu'un PC affiche pour être
   connecté par ton téléphone ne contient qu'une clé publique : le compte est
   chiffré pour ce PC seul, puis retiré dès qu'il l'a reçu.
+- **Code de secours** (seulement si tu en crées un, dans Réglages, « Mes appareils ») :
+  le registre de Zogmate garde une copie de ton compte (ta clé d'identité, tes amis, tes
+  favoris et tes préférences), chiffrée sur ton appareil avec ce code. Le registre ne
+  reçoit jamais le code et ne peut pas ouvrir la copie. Il connaît ta clé publique
+  d'identité, le poids de la copie et sa date, et voit ton adresse IP sans l'écrire.
+  L'application renvoie la copie quand tes réglages changent, même si tu refuses les
+  Sparks. Chercher un compte avec un code envoie une empreinte du code, pas le code.
+  « Le supprimer » efface la copie ; le registre retient seulement que cette identité a
+  supprimé la sienne. Comme le reste, elle reste trente jours dans ses sauvegardes,
+  toujours chiffrée. Qui a le code a ton compte : ne le donne à personne.
 
 - **Ce que garde un serveur** : ses messages de canal, avec leurs fichiers, et une
   sauvegarde par jour de ses données pendant sept jours. Un message supprimé est
@@ -178,7 +188,8 @@ demandes :
   serveur », sauf si tu as refusé les Sparks.
   Refuser les Sparks arrête les envois et garde tes objets. Au même endroit, tu peux
   effacer ton compte Sparks : le registre retire aussitôt ton identité, ton solde,
-  tes objets, tes parrainages, tes codes et tes feedbacks. Un don reste compté chez l'autre personne,
+  tes objets, tes parrainages, tes codes et tes feedbacks. Ton code de secours, s'il
+  existe, se supprime à part. Un don reste compté chez l'autre personne,
   sans ton identité. Ton compte reste dans les sauvegardes du registre, gardées trente
   jours. Si l'administrateur a corrigé ton compte, ton tag reste dans son
   journal. Les serveurs oublient tes objets à ta prochaine connexion.
@@ -200,10 +211,11 @@ demandes :
   choisis à qui le donner.
 
 Tes réglages, ta liste d'amis et ta clé d'identité restent sur ton
-ordinateur (`%APPDATA%\Zogmate` sous Windows). L'installeur n'envoie rien ;
+ordinateur (`%APPDATA%\Zogmate` sous Windows), sauf la copie chiffrée d'un code de
+secours, si tu en crées un. L'installeur n'envoie rien ;
 la désinstallation se fait depuis « Applications installées » de Windows ou
 par `Desinstaller.exe` dans le dossier d'installation. Le désinstalleur propose
 d'exporter ton compte dans un fichier, puis te laisse choisir : le garder sur ce
 PC (sans rien cocher) ou l'effacer. Les serveurs que tu héberges restent. La
 version du Microsoft Store, elle, est effacée par Windows avec ton compte, sans
-question : exporte-le avant, dans Réglages, « Mes appareils ».
+question : crée un code de secours ou exporte-le avant, dans Réglages, « Mes appareils ».

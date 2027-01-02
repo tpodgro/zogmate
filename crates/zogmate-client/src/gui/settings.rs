@@ -426,7 +426,9 @@ pub struct Settings {
     /// Ce que j'ai réussi et que le registre n'a peut-être pas encore payé, avec son
     /// jour : fermer Zogmate, pour une mise à jour par exemple, ne le perd pas.
     pub sparks_deeds: Vec<(super::sparks::Deed, u64)>,
-    /// Mon compte a été sauvegardé dans un fichier.
+    /// Mon code de secours, pour tenir la copie à jour. Vide : je n'en ai pas.
+    pub rescue: String,
+    /// Mon compte est dans un fichier, ou j'ai noté mon code de secours.
     pub backed_up: bool,
     /// Dernier rappel de sauvegarder mon compte (secondes Unix).
     pub backup_told: u64,
@@ -613,6 +615,7 @@ impl Default for Settings {
             sparks_feedback_seen: 0,
             sparks_hidden: Vec::new(),
             sparks_deeds: Vec::new(),
+            rescue: String::new(),
             backed_up: false,
             backup_told: 0,
             stage_place: Default::default(),

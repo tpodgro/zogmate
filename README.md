@@ -726,13 +726,21 @@ code peut le lire, et il est retiré dès qu'il a servi. Sans accès à
 l'annuaire, exporte un **fichier de compte** protégé par un mot de passe et
 importe-le sur l'autre appareil.
 
-Cet export est aussi ta sauvegarde : si ton PC tombe en panne, personne d'autre n'a
-ton compte. Tant que tu ne l'as pas fait, Zogmate te le rappelle une fois par
-semaine, et le faire rapporte 30 Sparks.
+Pour retrouver ton compte même si tu perds tous tes appareils, crée un **code de
+secours** au même endroit, et garde-le ailleurs que sur ton PC : en photo, en image ou
+sur papier. Au premier lancement sur un nouveau PC, choisis « J'ai déjà Zogmate », puis
+tape ce code ou ouvre son image. Ton tag, tes rôles, tes amis, tes favoris et tes Sparks
+reviennent ; pas les messages privés gardés sur l'ancien PC, ni les serveurs qu'il
+hébergeait. Le registre de Zogmate garde la copie du compte, chiffrée avec ce code qu'il
+ne reçoit jamais. Perdu avec tes appareils, le code ne peut être rendu par personne, et
+qui le trouve a ton compte : tu peux le changer ou le supprimer à tout moment.
 
-Avant de désinstaller, pense à cet export. Le désinstalleur le propose, et garde
+Tant que ton compte n'est pas sauvegardé, par ce code ou par un fichier, Zogmate te le
+rappelle une fois par semaine, et le faire rapporte 30 Sparks.
+
+Avant de désinstaller, pense à cette sauvegarde. Le désinstalleur propose le fichier, et garde
 ton compte sur le PC sauf si tu demandes de l'effacer. Avec la version du
-Microsoft Store, Windows efface le compte sans rien demander : exporte-le avant.
+Microsoft Store, Windows efface le compte sans rien demander : sauvegarde-le avant.
 
 Les appareils appairés gardent ensuite en commun le pseudo, les favoris, les
 amis, le thème et les préférences (chiffrés avec la clé du compte). Restent

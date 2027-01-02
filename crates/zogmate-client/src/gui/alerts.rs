@@ -278,7 +278,7 @@ impl App {
             }
             Go::Backup => {
                 self.follow_alert(Go::Settings(prefs::DEVICES));
-                finder::aim(&self.ctx, (tr("Fichier de compte"), ""));
+                finder::aim(&self.ctx, (tr("Code de secours"), ""));
             }
             Go::File(path) => {
                 let folder = path.parent().unwrap_or(&path);

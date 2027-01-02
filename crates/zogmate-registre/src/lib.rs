@@ -16,6 +16,7 @@
 //! * `census` : combien de serveurs sont allumés, en mémoire seulement.
 //! * `aliases` : les noms courts des serveurs, et quand ils se libèrent.
 //! * `offers` : les demandes de serveur offert, et leur réponse.
+//! * `rescue` : la copie de secours des comptes, illisible pour le registre.
 //! * `http` : le service, à placer derrière un serveur web qui fournit le HTTPS.
 //!
 //! Limite connue : l'application est libre, une version modifiée peut donc
@@ -35,6 +36,7 @@ pub mod medals;
 pub mod moves;
 pub mod offers;
 pub mod pots;
+pub mod rescue;
 pub mod rules;
 pub mod signed;
 

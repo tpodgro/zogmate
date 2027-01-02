@@ -21,6 +21,7 @@ pub mod mic;
 pub mod net;
 mod opus;
 mod panel;
+pub mod rescue;
 pub mod saver;
 pub mod scan;
 pub mod screen;

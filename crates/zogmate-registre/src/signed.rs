@@ -205,7 +205,17 @@ pub enum Action {
     CancelServer,
     /// Je suis administrateur de mon serveur : sa clé peut s'effacer.
     TookServer,
-    /// Efface le compte et tout ce que le registre en sait.
+    /// Garde la copie de secours de mon compte (voir `rescue`). `fresh` : avec un
+    /// nouveau code, qui remplace l'ancien. Un compte Sparks n'est pas nécessaire.
+    KeepRescue {
+        place: String,
+        sealed: String,
+        fresh: bool,
+    },
+    /// Supprime cette copie.
+    DropRescue,
+    /// Efface le compte Sparks et tout ce que le registre en sait. La copie de
+    /// secours, qui rend aussi les amis et les serveurs, se supprime à part.
     Erase,
 }
 

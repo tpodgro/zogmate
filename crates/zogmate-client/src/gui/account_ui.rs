@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 use zogmate_client::account::{self, Bundle};
-use zogmate_client::{net, scan, update};
+use zogmate_client::{net, rescue, scan, update};
 
 /// Durée de validité d'un code d'appairage.
 const OFFER_TIME: Duration = Duration::from_secs(10 * 60);
@@ -144,12 +144,13 @@ struct SyncShared {
 pub struct AccountUi {
     offer: Option<Offer>,
     door: Option<Door>,
+    pub(super) rescue: super::rescue::Desk,
     join_code: String,
     join: Option<mpsc::Receiver<Result<Bundle, String>>>,
     /// Compte récupéré, en attente de confirmation.
     found: Option<Bundle>,
     password: String,
-    message: Option<(String, bool)>,
+    pub(super) message: Option<(String, bool)>,
     sync: Arc<Mutex<SyncShared>>,
     last_shared: String,
     checked: Option<Instant>,
@@ -164,7 +165,7 @@ const QR_SIDE: f32 = 210.0;
 const QR_EDGE: usize = 4;
 
 /// Le QR code du lien d'appairage, un pixel par carreau.
-fn qr_image(link: &str) -> Option<egui::ColorImage> {
+pub(super) fn qr_image(link: &str) -> Option<egui::ColorImage> {
     let qr = qrcode::QrCode::new(link).ok()?;
     let (width, colors) = (qr.width(), qr.to_colors());
     let side = width + 2 * QR_EDGE;
@@ -180,7 +181,7 @@ fn qr_image(link: &str) -> Option<egui::ColorImage> {
 }
 
 /// Noir sur blanc quel que soit le thème : c'est ce que lisent les téléphones.
-fn show_qr(ui: &mut egui::Ui, qr: &egui::TextureHandle) {
+pub(super) fn show_qr(ui: &mut egui::Ui, qr: &egui::TextureHandle) {
     // Un nombre entier de pixels par carreau, pour des bords nets.
     let (side, scale) = (qr.size()[0] as f32, ui.ctx().pixels_per_point());
     let size = (QR_SIDE * scale / side).floor().max(1.0) * side / scale;
@@ -268,7 +269,7 @@ fn sync_thread(shared: Arc<Mutex<SyncShared>>, ctx: egui::Context) {
 }
 
 impl App {
-    fn my_bundle(&mut self) -> Result<Bundle, String> {
+    pub(super) fn my_bundle(&mut self) -> Result<Bundle, String> {
         date_unsynced(&mut self.settings, now());
         Bundle::from_device(
             &net::config_dir(),
@@ -609,6 +610,18 @@ impl App {
         self.close_now(ctx);
     }
 
+    /// Va chercher un compte sans bloquer la fenêtre.
+    fn join(&mut self, find: impl FnOnce() -> Result<Bundle, String> + Send + 'static) {
+        let (tx, rx) = mpsc::channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(find());
+            ctx.request_repaint();
+        });
+        self.account.join = Some(rx);
+        self.account.message = None;
+    }
+
     /// Le compte à reprendre ici : par le téléphone, par un code, ou celui qui
     /// vient d'arriver et attend un oui.
     fn ui_recover(&mut self, ui: &mut egui::Ui) {
@@ -658,7 +671,8 @@ impl App {
             self.ui_door(ui);
             ui.add_space(8.0);
             ui.label(dim(tr(
-                "Ton compte est sur un autre ordinateur ? Saisis le code qu'il affiche.",
+                "Ton compte est sur un autre ordinateur ? Saisis le code qu'il affiche. Tu as \
+                 perdu tes appareils ? Saisis ton code de secours, ou ouvre son image.",
             )));
             // À la suite dans les réglages, l'un sous l'autre dans une carte étroite.
             ui.horizontal_wrapped(|ui| {
@@ -670,7 +684,8 @@ impl App {
                         .margin(egui::vec2(12.0, 9.0))
                         .desired_width(250.0),
                 );
-                let ready = account::normalize_code(&self.account.join_code).is_some();
+                let ready = account::normalize_code(&self.account.join_code).is_some()
+                    || rescue::normalize_code(&self.account.join_code).is_some();
                 if self.account.join.is_some() {
                     ui.spinner();
                 } else if Btn::plain(tr("Récupérer mon compte"))
@@ -678,20 +693,27 @@ impl App {
                     .enabled(ready)
                     .show(ui)
                 {
-                    let (tx, rx) = mpsc::channel();
-                    let (code, ctx) = (self.account.join_code.clone(), ui.ctx().clone());
-                    std::thread::spawn(move || {
-                        let result = match runtime() {
+                    let code = self.account.join_code.clone();
+                    self.join(move || {
+                        if let Some(code) = rescue::normalize_code(&code) {
+                            return super::rescue::fetch(&code);
+                        }
+                        match runtime() {
                             Some(rt) => rt
                                 .block_on(account::claim(&code))
                                 .map_err(|e| format!("{e:#}")),
                             None => Err(tr("démarrage impossible").to_string()),
-                        };
-                        let _ = tx.send(result);
-                        ctx.request_repaint();
+                        }
                     });
-                    self.account.join = Some(rx);
-                    self.account.message = None;
+                }
+                if self.account.join.is_none()
+                    && Btn::quiet(tr("Ouvrir l'image du code")).small().show(ui)
+                    && let Some(path) = rfd::FileDialog::new()
+                        .set_title(tr("Ouvrir l'image du code"))
+                        .add_filter(tr("Images"), &["png", "jpg", "jpeg", "webp", "bmp"])
+                        .pick_file()
+                {
+                    self.join(move || super::rescue::fetch_from(&path));
                 }
             });
         }
@@ -816,14 +838,8 @@ impl App {
         ui.label(bold(tr("Retrouver mon compte sur cet appareil"), 16.0));
         self.ui_recover(ui);
 
-        // ---- Fichier de compte ----
+        // ---- Code de secours ----
         ui.add_space(20.0);
-        finder::title(ui, tr("Fichier de compte"));
-        ui.label(bold(tr("Fichier de compte"), 16.0));
-        ui.label(dim(tr(
-            "Une sauvegarde de ton compte dans un fichier protégé par un mot de passe : pour un \
-             appareil sans accès à l'annuaire, ou pour ne jamais perdre ton identité.",
-        )));
         if !self.settings.backed_up {
             ui.label(
                 RichText::new(tr(
@@ -837,11 +853,21 @@ impl App {
             ui.label(
                 RichText::new(tr(
                     "Si tu désinstalles Zogmate, Windows efface ton compte sans prévenir. \
-                     Exporte-le avant.",
+                     Sauvegarde-le avant.",
                 ))
                 .color(p.red),
             );
         }
+        self.ui_rescue(ui);
+
+        // ---- Fichier de compte ----
+        ui.add_space(20.0);
+        finder::title(ui, tr("Fichier de compte"));
+        ui.label(bold(tr("Fichier de compte"), 16.0));
+        ui.label(dim(tr(
+            "Une sauvegarde de ton compte dans un fichier protégé par un mot de passe : pour un \
+             appareil sans accès à l'annuaire, ou pour ne jamais perdre ton identité.",
+        )));
         ui.horizontal(|ui| {
             ui.label(tr("Mot de passe"));
             let hint = tr("8 caractères au moins");
