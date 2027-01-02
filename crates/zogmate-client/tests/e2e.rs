@@ -4084,6 +4084,80 @@ fn private_messages_are_kept_by_agreement() {
     }
 }
 
+/// Le même compte sur deux PC : messages privés, suppressions, durées et
+/// chuchotements arrivent aux deux.
+#[test]
+fn one_account_on_two_devices() {
+    let srv = server("deux-pc", |_| {});
+    let alice = join(&srv, "Alice");
+    let (one, two) = (join(&srv, "Bob"), join(&srv, "Bob"));
+    let carol = join(&srv, "Carol");
+    assert_eq!(one.identity, two.identity);
+    assert_ne!(one.me, two.me);
+    let read = |c: &Client, text: &str| {
+        hear(c, text, |m| match m {
+            ServerMsg::Chat(m) if m.text == text => Some((m.id, m.from, m.target)),
+            _ => None,
+        })
+    };
+
+    // Reçu sur les deux, adressé à chacun.
+    let id = say_in(&alice, ChatTarget::Client(one.me), "coucou");
+    for c in [&one, &two] {
+        let want = (id, alice.me, ChatTarget::Client(c.me));
+        assert_eq!(read(c, "coucou"), want);
+    }
+    // Écrit sur l'un, affiché comme de moi sur l'autre, une fois chez Alice.
+    let to = ChatTarget::Client(alice.me);
+    let id = say_in(&one, to.clone(), "salut");
+    assert_eq!(read(&two, "salut"), (id, two.me, to.clone()));
+    assert_eq!(read(&alice, "salut"), (id, one.me, to.clone()));
+    let next = say_in(&one, to, "fin");
+    let after = hear(&alice, "la suite", |m| match m {
+        ServerMsg::Chat(m) => Some(m.id),
+        _ => None,
+    });
+    assert_eq!(after, next, "reçu deux fois");
+
+    // La suppression et la durée aussi.
+    let id = say_in(&alice, ChatTarget::Client(one.me), "oups");
+    alice.s.msg(ClientMsg::DeleteMessage { id });
+    alice.s.msg(ClientMsg::KeepPrivate {
+        client: one.me,
+        days: 7,
+        forget: Vec::new(),
+    });
+    for c in [&one, &two] {
+        hear(c, "suppression", |m| {
+            matches!(m, ServerMsg::MessageDeleted { id: gone } if gone == id).then_some(())
+        });
+        hear(c, "durée", |m| {
+            matches!(m, ServerMsg::KeepPrivate { days: 7, .. }).then_some(())
+        });
+    }
+
+    // Chuchoté au PC 1, entendu sur les deux, et par personne d'autre.
+    for c in [&one, &two, &carol] {
+        c.s.msg(ClientMsg::SetState {
+            muted: true,
+            deafened: false,
+        });
+        c.s.controls.muted.store(true, Ordering::Relaxed);
+    }
+    alice.s.controls.whisper.want(one.me);
+    alice.s.msg(ClientMsg::SetWhisper {
+        target: Some(one.me),
+    });
+    let heard = |c: &Client| c.s.controls.rx_packets.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_secs(1));
+    let before = [&one, &two, &carol].map(heard);
+    std::thread::sleep(Duration::from_secs(1));
+    let after = [&one, &two, &carol].map(heard);
+    assert!(after[0] > before[0] + 10, "PC 1");
+    assert!(after[1] > before[1] + 10, "PC 2");
+    assert_eq!(after[2], before[2], "Carol");
+}
+
 /// Un bot n'a personne pour répondre : le serveur accepte la durée à sa place.
 #[test]
 fn a_bot_agrees_to_keep_private_messages() {

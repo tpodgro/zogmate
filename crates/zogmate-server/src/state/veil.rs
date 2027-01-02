@@ -174,11 +174,22 @@ impl Inner {
         a.info.id == b.info.id || self.shows(a, b.info.channel)
     }
 
-    /// `who` a-t-il visé `me` avec son dernier chuchotement ?
+    /// `who` a-t-il visé `me`, ou un autre de ses appareils, avec son dernier chuchotement ?
     pub(super) fn called(&self, who: ClientId, me: ClientId) -> bool {
         self.clients
             .get(&who)
-            .is_some_and(|c| c.whisper == Some(me))
+            .and_then(|c| self.clients.get(&c.whisper?))
+            .zip(self.clients.get(&me))
+            .is_some_and(|(to, me)| to.info.id == me.info.id || to.is_twin(me))
+    }
+
+    /// Les autres appareils connectés avec le compte de `id`.
+    pub(super) fn twins(&self, id: ClientId) -> Vec<ClientId> {
+        let Some(me) = self.clients.get(&id) else {
+            return Vec::new();
+        };
+        let all = self.clients.values().filter(|c| c.is_twin(me));
+        all.map(|c| c.info.id).collect()
     }
 
     /// `to` entend-il ce que `from` lui chuchote ? `from` peut ne pas le voir :

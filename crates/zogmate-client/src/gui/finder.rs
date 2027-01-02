@@ -60,7 +60,7 @@ pub const SPOTS: &[Spot] = &[
     at(SPARKS, "Code cadeau", "gift"),
     at(SPARKS, "Effacer ton compte Sparks", "supprimer données delete data"),
     at(DEVICES, "Ajouter un appareil", "code qr appairage téléphone scanner pair phone scan"),
-    at(DEVICES, "Retrouver mon compte sur cet appareil", "récupérer code restore"),
+    at(DEVICES, "Retrouver mon compte sur cet appareil", "récupérer code restore qr téléphone scanner connecter phone scan"),
     at(DEVICES, "Fichier de compte", "exporter importer sauvegarde mot de passe export import backup password"),
     at(DEVICES, "Garder mes appareils synchronisés", "synchronisation sync"),
     at(VOICE, "Micro", "entrée périphérique casque input device headset microphone"),

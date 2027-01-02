@@ -4,6 +4,18 @@
 
 #[rustfmt::skip]
 pub static EN: &[(&str, &str)] = &[
+    ("J'ai déjà Zogmate", "I already have Zogmate"),
+    ("Retrouve ton compte", "Get your account back"),
+    ("Scanne ce QR code avec l'application Zogmate de ton téléphone.", "Scan this QR code with the Zogmate app on your phone."),
+    ("Afficher un QR code", "Show a QR code"),
+    ("Afficher un nouveau QR code", "Show a new QR code"),
+    ("Ce QR code a expiré.", "This QR code has expired."),
+    ("Connexion impossible : {}", "Could not connect: {}"),
+    ("Sur ton téléphone, ouvre Zogmate, Toi, Mes appareils, puis Connecter un PC.", "On your phone, open Zogmate, You, My devices, then Connect a PC."),
+    ("Valable encore {} min {} s. Ton téléphone te demandera ton accord.", "Valid for {} min {} s. Your phone will ask for your approval."),
+    ("Vérifie que c'est bien ton compte avant de continuer.", "Check that this is your account before you continue."),
+    ("Ton compte est sur un autre ordinateur ? Saisis le code qu'il affiche.", "Is your account on another computer? Type the code it shows."),
+    ("mets Zogmate à jour sur ce PC, puis recommence", "update Zogmate on this PC, then try again"),
     ("Il ne reste plus de place.", "There is no place left."),
     ("Tu as déjà une demande en cours.", "You already have a request under way."),
     ("Trop de demandes aujourd'hui. Réessaie demain.", "Too many requests today. Try again tomorrow."),
@@ -353,7 +365,6 @@ pub static EN: &[(&str, &str)] = &[
     ("Compte trouvé : #{}. Cet appareil prendra son identité, ses favoris, ses amis et ses préférences.", "Account found: #{}. This device will take its identity, its favorites, its friends and its preferences."),
     ("L'identité actuelle de cet appareil (#{}) sera remplacée ; une copie est conservée dans le dossier de Zogmate. L'application redémarre ensuite.", "The current identity of this device (#{}) will be replaced; a copy is kept in the Zogmate folder. The app then restarts."),
     ("Utiliser ce compte", "Use this account"),
-    ("Saisis le code affiché sur ton autre appareil.", "Enter the code shown on your other device."),
     ("Récupérer mon compte", "Get my account"),
     ("démarrage impossible", "could not start"),
     ("Fichier de compte", "Account file"),
