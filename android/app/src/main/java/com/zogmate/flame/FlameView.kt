@@ -164,18 +164,22 @@ fun FlameView(
     var time by remember { mutableDoubleStateOf(0.0) }
     var voice by remember { mutableDoubleStateOf(0.0) }
     val talks = mood == Mood.Talking && level != null
+    var gum by remember { mutableStateOf<Gum?>(null) }
     LaunchedEffect(talks) {
         if (!talks) {
             time = 0.0
             voice = 0.0
+            gum = null
             return@LaunchedEffect
         }
         val start = withInfiniteAnimationFrameNanos { it }
         var last = start
+        val chewing = Chewing()
         while (true) withInfiniteAnimationFrameNanos {
             val dt = (it - last) / 1e9
             last = it
             time = (it - start) / 1e9
+            gum = chewing.step(true, dt)
             voice += ((level?.invoke()?.toDouble() ?: 0.0) - voice) * (1 - Math.exp(-dt * 14))
         }
     }
@@ -189,7 +193,7 @@ fun FlameView(
         val low = if (whole) hanging(form) else 0f
         val k = this.size.minDimension / (360f + low)
         scale(k, k, Offset.Zero) {
-            translate(low / 2 - 20f, -4f) { drawBody(form, color, mood, Now(time, voice, pose), back = back) }
+            translate(low / 2 - 20f, -4f) { drawBody(form, color, mood, Now(time, voice, pose, gum = gum), back = back) }
         }
     }
 }

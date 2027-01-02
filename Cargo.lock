@@ -6343,7 +6343,7 @@ dependencies = [
 
 [[package]]
 name = "zogmate-mobile"
-version = "0.51.0"
+version = "0.52.0"
 dependencies = [
  "anyhow",
  "fast_image_resize",

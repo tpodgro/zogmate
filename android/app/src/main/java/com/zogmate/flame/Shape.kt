@@ -113,6 +113,8 @@ data class Pose(val tall: Double, val others: Double, val fold: Double, val sag:
 data class Now(
     val t: Double = 0.0, val level: Double = 0.0, val pose: Pose = Pose.CALM, val shout: Double = 0.0,
     val life: Double = 1.0, val lean: Double = 0.0, val shock: Double = 0.0,
+    /** Sa bulle de chewing-gum, si quelqu'un la suit. */
+    val gum: Gum? = null,
 )
 
 /** `choice` : silhouette et visage, quatre bits chacun, zéro sans choix. */

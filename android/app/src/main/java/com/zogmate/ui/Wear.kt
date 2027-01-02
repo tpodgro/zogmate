@@ -165,6 +165,7 @@ private fun pageName(page: String) = when (page) {
     "envies" -> tr("Ta liste d'envies")
     "tenues" -> tr("Mes tenues")
     "favoris" -> tr("Favoris")
+    "tout" -> tr("Tout")
     "couleur" -> tr("Couleur")
     "packs" -> tr("Packs")
     "meches" -> tr("Mèches")
@@ -225,7 +226,7 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
     /** L'objet dont les options sont ouvertes. */
     var about by remember { mutableStateOf<Cell?>(null) }
     val shop = state.sparks.wallet?.shop
-    val pages = listOfNotNull("vitrine".takeIf { shop != null }, "tenues", "favoris") + PAGES
+    val pages = listOfNotNull("vitrine".takeIf { shop != null }, "tenues", "favoris", "tout") + PAGES
     /** Le tatouage se choisit pour le visage ou pour le dos : ma flamme se retourne alors. */
     var behind by rememberSaveable { mutableStateOf(false) }
     val turned = behind && page == "tatouage" && query.isBlank()
@@ -297,16 +298,18 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
         }
     }
     val words = plain(query).split(' ').filter { it.isNotBlank() }
+    /** Toutes les familles à la suite. */
+    val everywhere = words.isNotEmpty() || page == "tout"
     val favorites = a.favorites
     val list: List<Pair<String, List<Cell>>> = if (words.isEmpty() && page == "vitrine") listOf(
         "vitrine" to shop?.items.orEmpty().map { (i, _) -> (i as JsonArray).map { it.count() } },
         "envies" to state.sparks.owned?.wishes.orEmpty(),
     ).map { (p, items) -> p to items.filter { (f, n) -> SLOTS.getOrNull(f)?.let { closet.level(it, n) } != null }.map { (f, n) -> item(f, n) } }
     else if (words.isEmpty() && page == "favoris") PAGES.map { p -> p to (if (favorites.isEmpty()) emptyList() else cells(p, true).filter { it.kept in favorites }) }
-    else (if (words.isEmpty()) listOf(page) else PAGES).map { p ->
+    else (if (everywhere) PAGES else listOf(page)).map { p ->
         val family = pageName(p)
-        p to cells(p, words.isNotEmpty()).filter { c ->
-            (own == null || c.owned == own) && (rarity == null || c.level == rarity || (words.isEmpty() && (p == "packs" || p == "meches"))) &&
+        p to cells(p, everywhere).filter { c ->
+            (own == null || c.owned == own) && (rarity == null || c.level == rarity || (!everywhere && (p == "packs" || p == "meches"))) &&
                 words.all { w -> plain("${c.name} $family ${c.level?.let { closet.rarities.getOrNull(it) }?.first?.let(::td) ?: ""}").contains(w) }
         }
     }
@@ -382,7 +385,7 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
                     }
                     continue
                 }
-                if (words.isNotEmpty() || page == "favoris" || family == "envies") line("titre-$family") { Txt(pageName(family), Modifier.padding(top = 6.dp).semantics { heading() }, Type.label, pal.strong) }
+                if (everywhere || page == "favoris" || family == "envies") line("titre-$family") { Txt(pageName(family), Modifier.padding(top = 6.dp).semantics { heading() }, Type.label, pal.strong) }
                 items(cells.size, { "$family-$it" }) { i -> Tile(state, cells[i], key, color, closet, turned) { about = it } }
             }
             if (words.isEmpty() && page == "vitrine" && list.last().second.isEmpty()) line("envies-vides") {

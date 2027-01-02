@@ -119,7 +119,7 @@ internal fun solidParts(form: Form, depth: Depth, mood: Mood, now: Now, gaze: P,
     val closet = form.closet ?: return emptyList()
     val drawn = form.wears("bouche") - 13
     val list = listOf("bouche" to drawn, "tete" to form.wears("tete"), "parure" to form.wears("parure"), "parure" to form.wears("parure2"))
-        .filter { (slot, n) -> n > 0 && carved(closet, slot, n).isNotEmpty() }
+        .filter { (slot, n) -> n > 0 && (carved(closet, slot, n).isNotEmpty() || slot == "bouche" && closet.jets(n).isNotEmpty()) }
     if (list.isEmpty()) return emptyList()
     val t = now.t
     val pose = now.pose
@@ -152,6 +152,13 @@ internal fun solidParts(form: Form, depth: Depth, mood: Mood, now: Now, gaze: P,
         val c = cos(turn)
         val s = sin(turn)
         fun spin(v: V) = V(v.x * c + v.z * s, v.y, v.z * c - v.x * s)
+        if (mouth) {
+            // Un jet passe d'un bloc devant ou derrière : on n'en coupe pas le feu en deux.
+            val front = spin(V(ox, 0.0, oz + 40)).z
+            if ((front < 0) == (depth == Depth.Behind)) jets(closet.jets(n), t, loud + cry, { q -> spin(V(ox + q.x, oy + q.y, oz + q.z)).let { V(FLAME_X + it.x, it.y, it.z) } }) { ink, alpha, points ->
+                all += front to Stroke(ink, alpha, 0.0, points, tie = still)
+            }
+        }
         for (made in carved(closet, slot, n)) {
             val flags = made.part.flags
             if (('r' in flags && !closed) || ('g' in flags && closed)) continue
@@ -184,6 +191,15 @@ internal fun solidParts(form: Form, depth: Depth, mood: Mood, now: Now, gaze: P,
                 push(disc(m.x, m.y, r), m.z + 0.01, 0xe6f8ff, 0.9, 1.8)
                 push(disc(m.x - r * 0.35, m.y - r * 0.4, r * 0.26), m.z + 0.02, 0xffffff, 0.95)
                 push(disc(m.x + r * 0.4, m.y + r * 0.42, r * 0.12), m.z + 0.02, 0xffffff, 0.6)
+                continue
+            }
+            if (made.part.kind == "gomme") {
+                val lip = put(V(d[0], d[1], d[2]))
+                val middle = put(V(d[3], d[4], d[5]))
+                var i = 0
+                gumShapes(P(lip.x, lip.y), P(middle.x, middle.y), d[6], now.gum, mood == Mood.Talking, t) { points, ink, alpha, width ->
+                    push(points, middle.z + i++ * 0.01, ink, alpha, width, closing = width == 0.0)
+                }
                 continue
             }
             if (made.part.kind == "trait") {

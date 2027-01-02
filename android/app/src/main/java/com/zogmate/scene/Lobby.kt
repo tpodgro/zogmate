@@ -59,6 +59,7 @@ class Sitter(var seat: Int) {
     var life = 0.0
     var level = 0.0
     var smooth = 0.0
+    val chewing = com.zogmate.flame.Chewing()
     var near = 0.0
     var spoke = -100_000L
     var pose = Pose.CALM
@@ -240,6 +241,7 @@ class Lobby {
             p.life = if (calm) (if (p.gone) 0.0 else 1.0) else ease(p.life, if (p.gone) 0.0 else 1.0, 3.8, dt)
             val at = p.at ?: seat.copyOf()
             p.at = DoubleArray(3) { ease(at[it], seat[it], 4.5, dt) }
+            p.chewing.step(p.mood == Mood.Talking, dt)
             p.smooth = ease(p.smooth, p.level, if (p.level > p.smooth) 14.0 else 6.0, dt)
             p.near = ease(p.near, if (now - p.spoke < 1200) 1.0 else 0.0, 5.0, dt)
             // Le volume que je laisse à cette personne raccourcit ses mèches.
@@ -271,7 +273,7 @@ class Lobby {
         people.entries.removeAll { it.value.gone && it.value.life <= 0.02 }
         bubbles.entries.removeAll { now - it.value.second > 4500 }
         if (bubbles.isNotEmpty()) moving = true
-        busy = !calm && (sum > 0.02 || moving || fire > 0.3)
+        busy = !calm && (sum > 0.02 || moving || fire > 0.3 || people.values.any { it.mood != Mood.Talking && it.chewing.gum != com.zogmate.flame.Gum() })
     }
 
     // --- Peinture -----------------------------------------------------------------------------
@@ -400,7 +402,7 @@ class Lobby {
             c.translate(-200f, -BASE.toFloat())
             val lamp = tone?.let { paint.lamp(it, hx / gap, hy / gap, clamp(1 - gap / (v.width * 0.42), 0.35), y > fy, fire, night, p.near * (0.5 + 0.5 * p.smooth)) }
             drawBody(
-                p.form, p.color, p.mood, Now(t, p.smooth, p.pose, p.cry, p.life, p.lean, poke.shock), p.gaze,
+                p.form, p.color, p.mood, Now(t, p.smooth, p.pose, p.cry, p.life, p.lean, poke.shock, p.chewing.gum), p.gaze,
                 p.blink < 0, back = cos(poke.spin) < 0, fade = clamp((p.life - 0.5) * 2.6).toFloat(), relief = lamp?.let { l -> { paint.relief(c, l, 368 * p.pose.sag * 0.35) } },
             )
             c.restore()

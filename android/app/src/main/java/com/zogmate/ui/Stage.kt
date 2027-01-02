@@ -284,10 +284,22 @@ class Brush(context: Context) {
         c.scale(k, k)
         val t = time + seed * 9
         drawBody(
-            form(s, one.identity, one.name), color(s, one), mood, Now(t, level, pose), toward(looks),
+            form(s, one.identity, one.name), color(s, one), mood, Now(t, level, pose, gum = gum(one.identity, mood == Mood.Talking, time)), toward(looks),
             (time + seed * 5) % (3 + seed * 3) < 0.15, relief = { paint.relief(c, lamp, 368 * pose.sag * 0.35) },
         )
         c.restoreToCount(layer)
+    }
+
+    private class Chewer(var seen: Double) { val chewing = com.zogmate.flame.Chewing() }
+    private val chewers = HashMap<String, Chewer>()
+
+    /** Sa bulle de chewing-gum. Le temps arrêté (animations réduites), elle ne suit rien. */
+    private fun gum(who: String, talking: Boolean, time: Double): com.zogmate.flame.Gum? {
+        if (time == 1.0) return null
+        val one = chewers.getOrPut(who) { Chewer(time) }
+        val dt = (time - one.seen).coerceIn(0.0, 0.1)
+        one.seen = time
+        return one.chewing.step(talking, dt)
     }
 
     fun disc(c: android.graphics.Canvas, x: Double, y: Double, r: Double, color: Int) {

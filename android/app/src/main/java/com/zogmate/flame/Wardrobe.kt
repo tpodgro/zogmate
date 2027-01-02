@@ -130,6 +130,23 @@ class Wardrobe(text: String) {
             )
         }
 
+    private val spouts = HashMap<Int, List<Jet>>()
+
+    /** Le feu ou l'eau qui jaillit d'une bouche. */
+    internal fun jets(n: Int): List<Jet> = synchronized(spouts) {
+        spouts.getOrPut(n) {
+            ((all["jets"] as? JsonObject)?.get("$n") as? JsonArray).orEmpty().map { e ->
+                val j = e.jsonArray
+                val sheet = j[0].jsonPrimitive.content == "nappe"
+                Jet(sheet, j[1].jsonArray.map { i ->
+                    val ink = i.jsonArray
+                    fun force(k: Int) = if (sheet) 1.0 else ink[k].jsonPrimitive.double
+                    JetInk(rgb(ink[0].jsonPrimitive.content), if (sheet) rgb(ink[1].jsonPrimitive.content) else 0, force(1), force(2), force(3))
+                }, j[2].numbers())
+            }
+        }
+    }
+
     fun gesture(tool: Int): DoubleArray = list("gestes")[tool - 1].numbers()
 
     /** Un outil : ses lettres, où il va dans le repère de la flamme, et sur la planche. */

@@ -55,6 +55,20 @@ class TurnTest {
         assertTrue(solidParts(pipe, Depth.Over, Mood.Calm, Now(0.0), P(0.0, 0.0), false, PI).isEmpty())
     }
 
+    /** Le chewing-gum éclate quand on parle, puis se regonfle dans le silence. */
+    @Test
+    fun the_gum_pops_and_grows_back() {
+        val c = Chewing()
+        assertEquals(Gum(), c.step(false, 0.1))
+        assertEquals(0.0, c.step(true, 0.1).burst!!, 0.0)
+        repeat(10) { c.step(true, 0.1) }
+        assertEquals(Gum(0.0), c.gum)
+        repeat(8) { c.step(false, 0.1) }
+        assertEquals(Gum(0.0), c.gum)
+        repeat(30) { c.step(false, 0.1) }
+        assertEquals(Gum(), c.gum)
+    }
+
     @Test
     fun the_finger_turns_it() {
         val turn = Turn(calm = false)

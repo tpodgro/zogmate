@@ -149,11 +149,11 @@ fun flameFace(
     fun add(color: Int, width: Double, points: List<P>, alpha: Double = 1.0) {
         if (points.isNotEmpty()) parts.add(Stroke(color, alpha, width, points.map { P(it.x, it.y + my0) }))
     }
-    fun layers(slot: String, n: Int, keep: ((Char) -> Boolean) -> Boolean, put: (has: (Char) -> Boolean, pts: List<P>, first: P) -> Pair<List<P>, Double>) {
+    fun layers(slot: String, n: Int, keep: ((Char) -> Boolean) -> Boolean, put: (has: (Char) -> Boolean, pts: List<P>, l: Layer) -> Pair<List<P>, Double>) {
         for (l in closet?.layers(slot, n).orEmpty()) {
             val has = { f: Char -> f in l.flags }
             if (!keep(has)) continue
-            val (pts, alpha) = put(has, l.alive(t, 0.0, 0.0), l.points.first())
+            val (pts, alpha) = put(has, l.alive(t, 0.0, 0.0), l)
             add(rgb(l.color), l.width, if (l.width > 0 && has('o')) pts + pts.first() else pts, l.alpha * alpha)
         }
     }
@@ -185,13 +185,13 @@ fun flameFace(
         val big = 1 + 0.05 * level + 0.1 * shout
         val shut = if (blink) 0.12 else 1.0
         if (!one && choice is Int) {
-            layers("yeux", choice, { true }) { has, pts, first ->
+            layers("yeux", choice, { true }) { has, pts, l ->
                 val size = big * (if (has('g')) 1 + 0.18 * level - 0.3 * shout else 1.0)
                 val side = if (has('m')) s else 1.0
                 val fall = if (has('y')) (t * 0.45 + (if (s > 0) 0.5 else 0.0)) % 1 else 0.0
                 val ox = if (has('p')) gaze.x * 9 else 0.0
                 val oy = if (has('p')) gaze.y * 9 else 0.0
-                val alpha = twinkle(has, first.x, t) * (if (has('y')) mixed(1.0, sin(min(1.0, fall * 1.15) * PI), on) else 1.0)
+                val alpha = twinkle(has, l.points.first().x, t) * (if (has('y')) mixed(1.0, sin(min(1.0, fall * 1.15) * PI), on) else 1.0)
                 pts.moved { P(c + it.x * side * size + ox, high + (it.y * size + oy) * shut + on * fall * 34) } to alpha
             }
             continue
@@ -280,16 +280,37 @@ fun flameFace(
     }
     val tall = mixed(open * 54, 66 + 6 * sin(t * 27), shout) * (if (one) 0.8 else 1.0)
     my -= 6 * shout
+    fun middle(k: Double) = my + smile * (9 - 20 * k * k) - skew * k * 7 + (1 - abs(k)) * 0.5
+    fun bulge(k: Double) = sqrt(max(0.0, 1 - k * k))
+    val part = 0.42 - 0.27 * max(0.0, smile)
+    fun top(k: Double) = middle(k) - tall * part * bulge(k)
+    fun low(k: Double) = middle(k) + tall * (1 - part) * bulge(k)
+    // Des lèvres épousent les bords de la bouche ouverte. Au-delà du coin, tout suit d'un bloc.
+    fun lip(upper: Boolean, p: P): P {
+        val from = m[0] + 8
+        val k = clamp(p.x / from, -1.0)
+        return P(200 + k * (w + 11) + p.x - k * from, if (upper) top(k) + p.y * 0.8 else low(k) - 3 * bulge(k) + p.y * 0.75)
+    }
     // Une bouche du catalogue : ce qu'elle ajoute, sous la bouche puis par-dessus.
     fun extras(under: Boolean) {
         if (own <= 0 || away) return
-        layers("bouche", own, { has -> !(solid && has('3')) && !has('t') && has('u') == under && !has(if (tall < (if (extra == "grin") 40 else 5)) 'g' else 'r') }) { has, pts, first ->
+        layers("bouche", own, { has -> !(solid && has('3')) && !has('t') && has('u') == under && !has(if (tall < (if (extra == "grin") 40 else 5)) 'g' else 'r') }) { has, pts, l ->
+            if (tall >= 5 && (has('h') || has('i'))) {
+                val about = l.life?.let { P(it[0], it[1]) }
+                val held = about?.let { lip(has('h'), it) }
+                return@layers pts.moved { if (held != null) P(held.x + it.x - about.x, held.y + it.y - about.y) else lip(has('h'), it) } to twinkle(has, l.points.first().x, t)
+            }
             val pulse = if (has('b')) 1 + on * 0.06 * sin(t * 2.6) else 1.0
             val down = if (has('j') && tall >= 5) tall * 0.55 else 0.0
-            pts.moved { P(200 + it.x * pulse, my + it.y * pulse + down) } to twinkle(has, first.x, t)
+            pts.moved { P(200 + it.x * pulse, my + it.y * pulse + down) } to twinkle(has, l.points.first().x, t)
         }
+        // À plat, sa bulle et son jet ; en volume, `solidParts` les peint.
+        if (under || solid || closet == null) return
+        closet.solids("bouche", own).find { it.kind == "gomme" }?.numbers?.let { d ->
+            gumShapes(P(200 + d[0], my + d[1]), P(200 + d[3], my + d[4]), d[6], now.gum, talking, t) { pts, ink, alpha, width -> add(ink, width, pts, alpha) }
+        }
+        jets(closet.jets(own), t, level + shout, { V(200 + it.x, my + it.y, 0.0) }) { ink, alpha, pts -> add(ink, 0.0, pts, alpha) }
     }
-    fun middle(k: Double) = my + smile * (9 - 20 * k * k) - skew * k * 7 + (1 - abs(k)) * 0.5
     fun line(f: (Double) -> Double, wide: Double, back: Boolean = false) = List(17) { i ->
         val k = (i / 8.0 - 1) * (if (back) -1 else 1)
         P(200 + k * wide, f(k))
@@ -298,12 +319,11 @@ fun flameFace(
     fun shape(up: (Double) -> Double, down: (Double) -> Double, wide: Double) = line(up, wide) + line(down, wide, true).subList(1, 16)
     fun onTeeth(wide: Double, gum: (Double) -> Double, end: (Double) -> Double) {
         if (own <= 0) return
-        layers("bouche", own, { has -> has('t') }) { has, pts, first ->
-            pts.moved { val k = it.x / 45; P(200 + k * wide, gum(k) + max(0.0, end(k) - gum(k)) * it.y / 10) } to twinkle(has, first.x, t)
+        layers("bouche", own, { has -> has('t') }) { has, pts, l ->
+            pts.moved { val k = it.x / 45; P(200 + k * wide, gum(k) + max(0.0, end(k) - gum(k)) * it.y / 10) } to twinkle(has, l.points.first().x, t)
         }
     }
     fun poly(vararg v: Double) = v.toList().chunked(2).map { (a, b) -> P(a, b) }
-    fun bulge(k: Double) = sqrt(max(0.0, 1 - k * k))
     mouthAt?.invoke(P(200.0, my + my0), tall < 5)
     extras(true)
     if (tall < 5) {
@@ -338,9 +358,6 @@ fun flameFace(
         extras(false)
         return parts
     }
-    val part = 0.42 - 0.27 * max(0.0, smile)
-    fun top(k: Double) = middle(k) - tall * part * bulge(k)
-    fun low(k: Double) = middle(k) + tall * (1 - part) * bulge(k)
     if (extra == "lips") add(RED, 0.0, shape({ k -> top(k) - 9 * bulge(k) }, { k -> low(k) + 11 * bulge(k) }, w + 14))
     add(INK, 0.0, shape(::top, ::low, w + 5))
     if (away || tall < 16) {
