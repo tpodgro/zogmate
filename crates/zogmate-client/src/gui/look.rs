@@ -653,6 +653,8 @@ enum Page {
     Outfits,
     /// Mes objets favoris, de toutes les familles.
     Favorites,
+    /// Toutes les familles à la suite.
+    All,
     /// Des tenues entières, vendues moins cher.
     Packs,
     /// La forme des mèches, puis leur nombre.
@@ -660,10 +662,11 @@ enum Page {
     Slot(usize),
 }
 
-const PAGES: [(Page, &str); 15] = [
+const PAGES: [(Page, &str); 16] = [
     (Page::Shop, "Vitrine"),
     (Page::Outfits, "Mes tenues"),
     (Page::Favorites, "Favoris"),
+    (Page::All, "Tout"),
     (Page::Packs, "Packs"),
     (Page::Locks, "Mèches"),
     (Page::Slot(slots::MATTER), "Matière"),
@@ -696,6 +699,8 @@ struct Sieve {
     owned: Option<bool>,
     /// Seulement mes favoris.
     favorites: bool,
+    /// Toutes les familles à la suite, chacune sous son nom.
+    everywhere: bool,
 }
 
 impl Sieve {
@@ -708,7 +713,7 @@ impl Sieve {
     /// reste là : c'est lui qui enlève un chapeau.
     fn narrow(&self) -> bool {
         let sought = self.rarity.is_some() || !self.words.is_empty();
-        sought || self.favorites || self.owned == Some(false)
+        sought || self.everywhere || self.owned == Some(false)
     }
 
     /// Un objet se trouve par son nom, sa famille ou sa rareté.
@@ -1640,7 +1645,7 @@ impl App {
         let hint = tr("Chercher un objet");
         // Les packs et les mèches n'ont pas de rareté.
         let ranks = |page: usize, words: &[String]| {
-            let ranked = |page| matches!(page, Page::Slot(_) | Page::Favorites);
+            let ranked = |page| matches!(page, Page::Slot(_) | Page::Favorites | Page::All);
             !words.is_empty() || PAGES.get(page).is_some_and(|(page, _)| ranked(*page))
         };
         // La vitrine et mes tenues se montrent toujours en entier.
@@ -1702,14 +1707,14 @@ impl App {
         let searching = !words.is_empty();
         let ranked = ranks(page, &words);
         let starred = !searching && PAGES[page].0 == Page::Favorites;
+        let everywhere = searching || starred || PAGES[page].0 == Page::All;
         let sieve = Sieve {
             owned: sought.owned.filter(|_| sorted(page, &words)),
             words,
             rarity: sought.rarity.filter(|_| ranked),
             favorites: starred,
+            everywhere,
         };
-        // Toutes les familles à la suite, chacune sous son nom.
-        let everywhere = searching || starred;
         let shown = if everywhere {
             0..PAGES.len()
         } else {
@@ -1759,7 +1764,7 @@ impl App {
             match kind {
                 // Chercher les trouve déjà dans leur famille.
                 Page::Shop | Page::Outfits | Page::Favorites if everywhere => {}
-                Page::Favorites => {}
+                Page::Favorites | Page::All => {}
                 Page::Outfits => {
                     found = true;
                     if let Some(kept) = self.ui_outfits(ui, &me) {
@@ -2378,6 +2383,7 @@ mod tests {
             rarity,
             owned,
             favorites: false,
+            everywhere: false,
         }
     }
 
@@ -2397,6 +2403,12 @@ mod tests {
         assert!(!sieve(vec![], None, None).on());
         assert!(!sieve(vec![], None, Some(true)).narrow());
         assert!(sieve(vec![], None, Some(false)).narrow());
+        // Dans « Tout », « Rien » ne se répète pas à chaque famille.
+        let all = Sieve {
+            everywhere: true,
+            ..sieve(vec![], None, Some(true))
+        };
+        assert!(all.narrow());
     }
 
     /// Un objet se trouve par son nom, sa famille ou sa rareté, avec ou sans accents.
