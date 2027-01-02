@@ -53,7 +53,7 @@ import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 
 /** Une ligne de l'arbre des canaux. */
-private sealed interface Leaf {
+internal sealed interface Leaf {
     val key: String
 
     data class Room(val c: Channel, val depth: Int, val folded: Boolean?) : Leaf {
@@ -65,7 +65,7 @@ private sealed interface Leaf {
     }
 }
 
-private fun leaves(s: Server, folded: Set<Long>): List<Leaf> = buildList {
+internal fun leaves(s: Server, folded: Set<Long>): List<Leaf> = buildList {
     fun walk(parent: Long?, depth: Int) {
         for (c in s.children(parent)) {
             val kids = s.children(c.id).isNotEmpty()
@@ -90,6 +90,11 @@ fun ServerPage(state: State, voices: Voices) {
     var desk by rememberSaveable { mutableStateOf(false) }
     val scroll = androidx.compose.foundation.lazy.rememberLazyListState()
     var tuned by rememberSaveable { mutableStateOf<Long?>(null) }
+    LaunchedEffect(state.desk, s.described) {
+        if (!state.desk || !s.described) return@LaunchedEffect
+        if (s.adminable) desk = true else store.toast(tr("Tu n'es plus administrateur de ce serveur."), error = true)
+        store.openDesk(false)
+    }
     if (desk) return ServerDesk(state, s) { desk = false }
     tuned?.let { id -> s.channels[id]?.let { return ChannelDesk(state, s, it, "") { tuned = null } } }
     Column {
@@ -170,7 +175,7 @@ private fun Room(s: Server, leaf: Leaf.Room, game: com.zogmate.game.Brief?, modi
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun RoomRow(
+internal fun RoomRow(
     name: String, icon: Icon, depth: Int, modifier: Modifier = Modifier, on: Boolean = false, faded: Boolean = false,
     lock: Icon? = null, extra: String = "", unread: Int = 0, hot: Boolean = false, fresh: Boolean = false, folded: Boolean? = null,
     fold: () -> Unit = {}, onClick: () -> Unit, onLong: () -> Unit, talk: (() -> Unit)? = null, game: com.zogmate.game.Kind? = null,
@@ -263,16 +268,20 @@ private fun ServerMenu(state: State, s: Server, setup: () -> Unit, close: () -> 
     val store = LocalStore.current
     val hands = LocalHands.current
     var page by remember { mutableStateOf("") }
+    var about by remember { mutableStateOf<com.zogmate.model.Bookmark?>(null) }
     when (page) {
         "new" -> return ChannelForm(state, s, null, close)
         "others" -> return Sheet(close) {
-            SheetTitle(tr("Changer de serveur"))
+            SheetTitle(tr("Changer de serveur"), tr("Touche un serveur pour voir qui s'y trouve, sans quitter celui-ci."))
             for (b in state.account.servers.filter { !com.zogmate.app.sameServer(it.address, state.address) }) Item(
                 com.zogmate.app.shownName(b), sub = b.address, before = { ServerIcon(com.zogmate.app.shownName(b), null, 42.dp, kept = b.icon) },
-                onClick = { close(); hands.join(b.address) },
+                // D'abord voir qui s'y trouve : ma voix reste ici tant que je n'y entre pas.
+                onClick = { close(); store.peek(b) }, onLong = { about = b; page = "about" },
+                after = { RoundButton(Icon.More, tr("Options de {}", com.zogmate.app.shownName(b)), { about = b; page = "about" }) },
             )
             Item(tr("Rejoindre un autre serveur"), icon = Icon.Add, onClick = { page = "join" })
         }
+        "about" -> about?.let { return BookmarkSheet(state, it, close) }
         "join" -> return JoinSheet(close)
         "rules" -> return Sheet(close) {
             SheetTitle(tr("Règlement"))
@@ -373,6 +382,8 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
     val hands = LocalHands.current
     val mine = p.id == s.me
     var page by remember { mutableStateOf("") }
+    var giving by remember { mutableStateOf<com.zogmate.model.Goods?>(null) }
+    giving?.let { g -> com.zogmate.flame.Closet.wardrobe?.let { return GiveSheet(state, g, it, p.identity, close) } }
     when (page) {
         "audience" -> return AudienceSheet(s, p.id, close)
         "poke" -> return PokeSheet(state, s, p, close)
@@ -417,6 +428,10 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
         s.profiles[p.identity]?.about?.takeIf { it.isNotBlank() }?.let { Txt(it, Modifier.padding(horizontal = 8.dp, vertical = 12.dp), Type.body) }
         s.twitchOf(p).takeIf { it.isNotEmpty() }?.let { channel ->
             Item(if (s.onTwitch(p)) tr("Regarder son stream Twitch") else tr("Chaîne Twitch"), sub = "twitch.tv/$channel", icon = Icon.Live, onClick = { hands.link("https://www.twitch.tv/$channel") })
+        }
+        (if (mine) state.sparks.owned else s.proofs[p.identity]?.owned)?.takeIf { !s.isBot(p) }?.let { o ->
+            val may = !mine && state.sparks.wallet?.sending?.gifts == true
+            Wishes(if (mine) tr("Tes envies") else tr("Ses envies"), o, if (may) ({ g -> store.purse.hush(); giving = g }) else null)
         }
         Spacer(Modifier.padding(top = 6.dp))
         if (mine) {

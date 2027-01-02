@@ -3,6 +3,7 @@ package com.zogmate.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -42,11 +43,15 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.zogmate.app.Attire
 import com.zogmate.app.State
+import com.zogmate.app.Store
 import com.zogmate.app.balance
 import com.zogmate.app.veil
 import com.zogmate.app.veiled
@@ -61,12 +66,17 @@ import com.zogmate.flame.SECOND
 import com.zogmate.flame.SLOTS
 import com.zogmate.flame.Wardrobe
 import com.zogmate.flame.flameForm
+import com.zogmate.model.DAY
 import com.zogmate.model.Goods
 import com.zogmate.model.Look
 import com.zogmate.model.Shop
+import com.zogmate.model.count
 import com.zogmate.model.td
 import com.zogmate.model.tr
 import java.text.Normalizer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.put
 import kotlin.random.Random
 
 /** Une silhouette et un visage (quatre bits chacun), et ce que la flamme porte. */
@@ -146,10 +156,15 @@ private fun surprise(closet: Wardrobe, mine: (Int, Int) -> Boolean): Outfit {
     return if (o.worn(BEARD) != 0 && Random.nextBoolean()) o.beard(closet.beards.random().second) else o
 }
 
+/** Ce qui se cherche par famille ; devant, la vitrine, mes tenues et mes favoris. */
 private val PAGES = listOf("couleur", "packs", "meches", "matiere", "yeux", "bouche", "lunettes", "tete", "maquillage", "tatouage", "barbe", "parure", "outil")
 
 @Composable
 private fun pageName(page: String) = when (page) {
+    "vitrine" -> tr("Vitrine")
+    "envies" -> tr("Ta liste d'envies")
+    "tenues" -> tr("Mes tenues")
+    "favoris" -> tr("Favoris")
     "couleur" -> tr("Couleur")
     "packs" -> tr("Packs")
     "meches" -> tr("Mèches")
@@ -173,7 +188,21 @@ val COLORS = listOf(
 private fun plain(text: String) = Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
 
 /** Une case de l'atelier : ma flamme habillée, un nom, et ce qu'il reste à payer. */
-private class Cell(val name: String, val outfit: Outfit, val on: Boolean, val goods: Goods? = null, val level: Int? = null, val owned: Boolean = true, val pick: () -> Unit)
+private class Cell(val name: String, val outfit: Outfit, val on: Boolean, val goods: Goods? = null, val level: Int? = null, val owned: Boolean = true, val shape: Int = 0, val pick: () -> Unit) {
+    /** Comme mes favoris le rangent (`closet::Item`) : ces numéros-là ne changent plus. Rien : « Rien » ou « Naturel ». */
+    val kept: List<Int>? = when (goods) {
+        is Goods.Item -> listOf(goods.family, goods.n)
+        is Goods.Pack -> listOf(PACK, goods.n)
+        null -> if (shape > 0) listOf(SHAPE, shape) else null
+    }
+}
+
+private const val SHAPE = 255
+private const val PACK = 254
+
+/** Ce que le compte garde au plus de tenues et d'envies (`closet.rs`, `rules.rs`). */
+private const val OUTFITS = 40
+private const val OUTFIT_NAME = 24
 
 /** L'atelier : une page par partie de la tenue. Un objet qui n'est pas à moi s'essaie, sans se porter. */
 @Composable
@@ -191,6 +220,12 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var rarity by rememberSaveable { mutableStateOf<Int?>(null) }
     var sorting by remember { mutableStateOf(false) }
+    /** Tous les objets, seulement les miens, ou seulement les autres. */
+    var own by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    /** L'objet dont les options sont ouvertes. */
+    var about by remember { mutableStateOf<Cell?>(null) }
+    val shop = state.sparks.wallet?.shop
+    val pages = listOfNotNull("vitrine".takeIf { shop != null }, "tenues", "favoris") + PAGES
     /** Le tatouage se choisit pour le visage ou pour le dos : ma flamme se retourne alors. */
     var behind by rememberSaveable { mutableStateOf(false) }
     val turned = behind && page == "tatouage" && query.isBlank()
@@ -242,7 +277,7 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
         return Cell(name, o.bare(), trying == null && (if (slot in PAIRED) worn.all(slot).isEmpty() else worn.worn(place) == 0)) { goods = null; wear(o) }
     }
     fun cells(page: String, sought: Boolean): List<Cell> = when (page) {
-        "couleur" -> emptyList()
+        "couleur", "tenues" -> emptyList()
         "packs" -> Shop.packs.indices.map { i ->
             val g = Goods.Pack(i + 1)
             Cell(Shop.name(g), worn.trying(g, key, closet), if (trying != null) trying == g else worn.trying(g, key, closet) == worn, g, null, mine(g)) { touch(g) }
@@ -251,21 +286,27 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
             val cut = worn.worn(CUT)
             SHAPE_NAMES.indices.map { i ->
                 val o = Outfit((i + 1) or (a.shape and 0xf0), worn.with(CUT, 0).skin)
-                Cell(tr(SHAPE_NAMES[i]), o, cut == 0 && a.shape and 15 == i + 1) { goods = null; wear(o) }
+                Cell(tr(SHAPE_NAMES[i]), o, cut == 0 && a.shape and 15 == i + 1, shape = i + 1) { goods = null; wear(o) }
             } + closet.offered("coupe").map { item(CUT, it) } + (if (sought) emptyList() else listOf(nothing(LOCKS, tr("Naturel")))) + closet.offered("meches").map { item(LOCKS, it) }
         }
         else -> {
             val slot = SLOTS.indexOf(page)
             // Une flamme a toujours des yeux et une bouche.
-            val none = if (sought || rarity != null || slot == EYES || slot == MOUTH) emptyList() else listOf(nothing(slot, if (slot == MATTER) tr("Unie") else tr("Rien")))
+            val none = if (sought || rarity != null || own != null || slot == EYES || slot == MOUTH) emptyList() else listOf(nothing(slot, if (slot == MATTER) tr("Unie") else tr("Rien")))
             none + closet.offered(page).map { item(slot, it) }
         }
     }
     val words = plain(query).split(' ').filter { it.isNotBlank() }
-    val list: List<Pair<String, List<Cell>>> = (if (words.isEmpty()) listOf(page) else PAGES).map { p ->
+    val favorites = a.favorites
+    val list: List<Pair<String, List<Cell>>> = if (words.isEmpty() && page == "vitrine") listOf(
+        "vitrine" to shop?.items.orEmpty().map { (i, _) -> (i as JsonArray).map { it.count() } },
+        "envies" to state.sparks.owned?.wishes.orEmpty(),
+    ).map { (p, items) -> p to items.filter { (f, n) -> SLOTS.getOrNull(f)?.let { closet.level(it, n) } != null }.map { (f, n) -> item(f, n) } }
+    else if (words.isEmpty() && page == "favoris") PAGES.map { p -> p to (if (favorites.isEmpty()) emptyList() else cells(p, true).filter { it.kept in favorites }) }
+    else (if (words.isEmpty()) listOf(page) else PAGES).map { p ->
         val family = pageName(p)
         p to cells(p, words.isNotEmpty()).filter { c ->
-            (rarity == null || c.level == rarity || (words.isEmpty() && (p == "packs" || p == "meches"))) &&
+            (own == null || c.owned == own) && (rarity == null || c.level == rarity || (words.isEmpty() && (p == "packs" || p == "meches"))) &&
                 words.all { w -> plain("${c.name} $family ${c.level?.let { closet.rarities.getOrNull(it) }?.first?.let(::td) ?: ""}").contains(w) }
         }
     }
@@ -279,22 +320,23 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
                 RoundButton(Icon.Undo, tr("Tout enlever"), { goods = null; wear(Outfit(0, emptyList())) })
             }
         }
-        Till(state, goods, trying != null, { goods = null }) { giving = it }
+        Till(state, goods, trying != null, { goods = null }) { g -> store.purse.hush(); about = Cell(Shop.name(g), shown, true, g, owned = mine(g)) {} }
     }
 
     @Composable
     fun choose(modifier: Modifier) = Column(modifier) {
         Row(Modifier.padding(bottom = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Field(query, { query = it }, Modifier.weight(1f), tr("Chercher un objet"), Icon.Search, back = pal.panel, trailing = if (query.isEmpty()) null else ({ RoundButton(Icon.Close, tr("Effacer"), { query = "" }) }))
-            RoundButton(Icon.Tune, tr("Rareté"), { sorting = true }, back = if (rarity != null) pal.on else pal.panel, tint = if (rarity != null) pal.onInk else pal.text)
+            val sieve = rarity != null || own != null
+            RoundButton(Icon.Tune, tr("Filtrer"), { sorting = true }, back = if (sieve) pal.on else pal.panel, tint = if (sieve) pal.onInk else pal.text)
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(PAGES.size, { PAGES[it] }) { i ->
-                val on = PAGES[i] == page && words.isEmpty()
+            items(pages.size, { pages[it] }) { i ->
+                val on = pages[i] == page && words.isEmpty()
                 Box(
-                    Modifier.clip(Pill).background(if (on) pal.on else pal.raised).selectable(on, role = Role.Tab) { page = PAGES[i]; query = ""; goods = null }
+                    Modifier.clip(Pill).background(if (on) pal.on else pal.raised).selectable(on, role = Role.Tab) { page = pages[i]; query = ""; goods = null }
                         .heightIn(min = 44.dp).padding(horizontal = 16.dp), Alignment.Center,
-                ) { Txt(pageName(PAGES[i]), style = Type.tinyBold, color = if (on) pal.onInk else pal.text) }
+                ) { Txt(pageName(pages[i]), style = Type.tinyBold, color = if (on) pal.onInk else pal.text) }
             }
         }
         // Changer de famille ramène en haut de la liste.
@@ -305,6 +347,12 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
         ) {
             fun line(key: String, content: @Composable () -> Unit) = item(key, { GridItemSpan(maxLineSpan) }) { content() }
             if (words.isEmpty()) when (page) {
+                "vitrine" -> line("note") { Showcase() }
+                "tenues" -> {
+                    line("note") { Keep(state, worn) }
+                    items(a.outfits.size, { "tenue-$it" }) { i -> OutfitTile(state, a.outfits[i], key, worn) { goods = null } }
+                }
+                "favoris" -> if (list.all { it.second.isEmpty() }) line("note") { Dim(tr("Appuie longtemps sur un objet pour l'ajouter à tes favoris."), Modifier.padding(8.dp)) }
                 "couleur" -> line("couleurs") { Colors(state) }
                 "packs" -> line("note") { Dim(tr("Une tenue entière, {} % moins chère que ses objets un par un. Ta silhouette ne change pas.", 30)) }
                 "matiere" -> line("note") { Dim(tr("Une matière remplace la couleur de ta flamme. Cette couleur reste celle de ton pseudo.")) }
@@ -323,21 +371,27 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
             }
             for ((family, cells) in list) if (cells.isNotEmpty()) {
                 val slot = SLOTS.indexOf(family)
-                if (words.isEmpty() && slot in PAIRED) {
+                if (words.isEmpty() && slot in PAIRED && page == family) {
                     // Rangés par endroit, ceux qui se portent seuls tout en bas.
                     val spots = closet.spots(family)
                     val by = cells.groupBy { c -> (c.goods as? Goods.Item)?.let { closet.spot(family, it.n) } ?: -1 }
-                    by[-1]?.let { bare -> items(bare.size, { "$family-rien-$it" }) { i -> Tile(state, bare[i], key, color, closet) } }
+                    by[-1]?.let { bare -> items(bare.size, { "$family-rien-$it" }) { i -> Tile(state, bare[i], key, color, closet) { about = it } } }
                     for (n in (1..spots.size) + 0) by[n]?.let { here ->
                         line("endroit-$n") { Txt(if (n > 0) td(spots[n - 1]) else if (slot == TRIM) tr("À porter seules") else tr("À porter seuls"), Modifier.padding(top = 6.dp).semantics { heading() }, Type.label, pal.strong) }
-                        items(here.size, { "$family-$n-$it" }) { i -> Tile(state, here[i], key, color, closet) }
+                        items(here.size, { "$family-$n-$it" }) { i -> Tile(state, here[i], key, color, closet) { about = it } }
                     }
                     continue
                 }
-                if (words.isNotEmpty()) line("titre-$family") { Txt(pageName(family), Modifier.padding(top = 6.dp).semantics { heading() }, Type.label, pal.strong) }
-                items(cells.size, { "$family-$it" }) { i -> Tile(state, cells[i], key, color, closet, turned) }
+                if (words.isNotEmpty() || page == "favoris" || family == "envies") line("titre-$family") { Txt(pageName(family), Modifier.padding(top = 6.dp).semantics { heading() }, Type.label, pal.strong) }
+                items(cells.size, { "$family-$it" }) { i -> Tile(state, cells[i], key, color, closet, turned) { about = it } }
             }
-            if (page != "couleur" || words.isNotEmpty()) if (list.all { it.second.isEmpty() }) line("rien") { Dim(tr("Aucun objet trouvé. Essaie un autre mot ou une autre rareté."), Modifier.padding(8.dp)) }
+            if (words.isEmpty() && page == "vitrine" && list.last().second.isEmpty()) line("envies-vides") {
+                Column {
+                    Txt(tr("Ta liste d'envies"), Modifier.padding(top = 6.dp, bottom = 4.dp).semantics { heading() }, Type.label, pal.strong)
+                    Dim(tr("Appuie longtemps sur un objet qui te plaît, puis sur « Ajouter à ma liste d'envies ». Les personnes de ton serveur la voient sur ton profil."))
+                }
+            }
+            if (page !in listOf("couleur", "vitrine", "tenues", "favoris") || words.isNotEmpty()) if (list.all { it.second.isEmpty() }) line("rien") { Dim(tr("Aucun objet trouvé. Essaie un autre mot ou une autre rareté."), Modifier.padding(8.dp)) }
         }
     }
 
@@ -360,25 +414,32 @@ fun WardrobePage(state: State, start: String, back: () -> Unit) {
         }
     }
     if (sorting) Sheet({ sorting = false }) {
-        SheetTitle(tr("Rareté"))
+        SheetTitle(tr("Filtrer"))
+        Choice(listOf(null to tr("Tous"), true to tr("Possédés"), false to tr("Non possédés")), own) { own = it }
+        Txt(tr("Rareté"), Modifier.padding(start = 12.dp, top = 14.dp, bottom = 2.dp).semantics { heading() }, Type.tinyBold, pal.dim)
         Item(tr("Toutes les raretés"), onClick = { rarity = null; sorting = false }, after = { if (rarity == null) Glyph(Icon.Check, tint = pal.accentText) })
         closet.rarities.forEachIndexed { i, (name, ink) ->
             Item(td(name), onClick = { rarity = i; sorting = false }, before = { Box(Modifier.size(14.dp).clip(Pill).background(Color(0xff000000 or ink.toLong()))) }, after = { if (rarity == i) Glyph(Icon.Check, tint = pal.accentText) })
         }
     }
+    about?.let { c -> AboutSheet(state, c, { giving = it }) { about = null } }
     giving?.let { g -> GiveSheet(state, g, closet) { giving = null } }
 }
 
 @Composable
-private fun Tile(state: State, c: Cell, key: String, color: Int, closet: Wardrobe, back: Boolean = false) = Box(
+private fun Tile(state: State, c: Cell, key: String, color: Int, closet: Wardrobe, back: Boolean = false, more: (Cell) -> Unit) = Box(
     Modifier.clip(Round).background(if (c.on) pal.hover else pal.panel).then(if (c.on) Modifier.border(2.dp, pal.on, Round) else Modifier)
-        .selectable(c.on, role = Role.RadioButton, onClick = c.pick),
+        .combinedClickable(role = Role.RadioButton, onLongClickLabel = tr("Options"), onLongClick = if (c.kept == null) null else ({ more(c) }), onClick = c.pick).semantics { selected = c.on },
 ) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         FlameView(key, color, 78.dp, shape = c.outfit.shape, skin = c.outfit.skin, back = back, whole = true)
         Txt(c.name, Modifier.padding(top = 7.dp), Type.tinyBold, if (c.on) pal.strong else pal.text, lines = 2, align = TextAlign.Center)
         if (c.goods is Goods.Pack) Box(Modifier.padding(top = 3.dp).heightIn(min = 22.dp), Alignment.Center) { if (c.owned) Dim(tr("À toi"), style = Type.tiny) else Price(c.goods, state, Modifier) }
         c.level?.let { closet.rarities.getOrNull(it) }?.let { (name, ink) -> Txt(td(name), style = Type.tiny, color = readable(ink, pal.light), lines = 1) }
+    }
+    Row(Modifier.align(Alignment.TopStart).padding(6.dp), Arrangement.spacedBy(3.dp)) {
+        if (c.kept in state.account.favorites) Glyph(Icon.Heart, size = 15.dp, tint = pal.accentText, label = tr("Dans tes favoris"))
+        if (c.goods is Goods.Item && c.kept in state.sparks.owned?.wishes.orEmpty()) Glyph(Icon.Star, size = 15.dp, tint = pal.gold, label = tr("Dans ta liste d'envies"))
     }
     if (c.goods is Goods.Item && !c.owned) Price(c.goods, state, Modifier.align(Alignment.TopEnd).padding(5.dp))
 }
@@ -397,7 +458,7 @@ private fun Price(g: Goods, state: State, modifier: Modifier) = Row(
 
 /** Sous ma flamme : mon solde, ou l'objet touché et comment l'avoir. Toujours là : rien ne bouge quand on essaie. */
 @Composable
-private fun Till(state: State, goods: Goods?, trying: Boolean, leave: () -> Unit, give: (Goods) -> Unit) {
+private fun Till(state: State, goods: Goods?, trying: Boolean, leave: () -> Unit, more: (Goods) -> Unit) {
     val store = LocalStore.current
     val balance = state.balance
     val off = state.account.sparksOff
@@ -432,7 +493,7 @@ private fun Till(state: State, goods: Goods?, trying: Boolean, leave: () -> Unit
                 )
             }
             }
-            if (goods != null && Shop.cost(goods, null) != null && state.sparks.wallet?.sending?.gifts == true) RoundButton(Icon.Heart, tr("Offrir"), { store.purse.hush(); give(goods) }, back = pal.raised)
+            if (goods != null) RoundButton(Icon.More, tr("Options"), { more(goods) }, back = pal.raised)
             if (trying) RoundButton(Icon.Close, tr("Enlever"), leave, back = pal.raised)
         }
         if (trying && price != null) Button(
@@ -440,7 +501,133 @@ private fun Till(state: State, goods: Goods?, trying: Boolean, leave: () -> Unit
             main = true, enabled = balance != null && balance >= price && !state.sparks.busy,
         )
         if (goods != null && !trying) Undo(state, goods)
-        SaidLine(state, "buy", "pack", "return")
+        SaidLine(state, "buy", "pack", "return", "deal", "wish")
+    }
+}
+
+/** Garder un objet dans mes favoris, l'ajouter à mes envies, ou l'offrir. */
+@Composable
+private fun AboutSheet(state: State, c: Cell, give: (Goods) -> Unit, close: () -> Unit) {
+    val store = LocalStore.current
+    val kept = c.kept ?: return
+    val g = c.goods
+    val all = state.account.favorites
+    val liked = kept in all
+    Sheet(close) {
+        SheetTitle(c.name)
+        Item(if (liked) tr("Retirer de mes favoris") else tr("Ajouter à mes favoris"), icon = Icon.Heart, onClick = {
+            val new = if (liked) all - listOf(kept) else (all + listOf(kept)).sortedWith(compareBy({ it[0] }, { it[1] }))
+            store.patch { put("favorites", com.zogmate.core.json.encodeToJsonElement(new)) }
+            close()
+        })
+        val wished = kept in state.sparks.owned?.wishes.orEmpty()
+        if (g is Goods.Item && state.sparks.wallet?.shop != null && (wished || Shop.cost(g, state.sparks.owned) != null)) Item(
+            if (wished) tr("Retirer de ma liste d'envies") else tr("Ajouter à ma liste d'envies"), sub = if (wished) "" else tr("Les personnes de ton serveur la voient sur ton profil."),
+            icon = if (wished) Icon.Star else Icon.StarEmpty, enabled = !state.sparks.busy, onClick = { store.purse.wish(g, !wished); close() },
+        )
+        if (g != null && Shop.cost(g, null) != null && state.sparks.wallet?.sending?.gifts == true) Item(tr("Offrir"), sub = tr("À un ami, ou à quelqu'un de ton serveur"), icon = Icon.People, onClick = { store.purse.hush(); close(); give(g) })
+    }
+}
+
+/** La vitrine du jour, et quand elle change. */
+@Composable
+private fun Showcase() = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Txt(tr("Vitrine du jour"), Modifier.semantics { heading() }, Type.label, pal.strong)
+    Dim(tr("{} % moins cher aujourd'hui, pour tout le monde. Nouveaux objets dans {}.", 30, span(DAY - com.zogmate.app.seconds() % DAY)))
+}
+
+private fun tidy(skin: List<Int>) = skin.dropLastWhile { it == 0 }
+private fun wornColor(a: com.zogmate.app.Account) = (a.look.badge ?: a.look.name).takeIf { a.lookSet }
+private fun Attire.same(a: com.zogmate.app.Account, worn: Outfit) = color == wornColor(a) && shape == worn.shape && tidy(skin) == tidy(worn.skin)
+private fun Store.keepOutfits(all: List<Attire>) = patch { put("outfits", com.zogmate.core.json.encodeToJsonElement(all)) }
+
+/** Garder la tenue que montre ma flamme, sous un nom. */
+@Composable
+private fun Keep(state: State, worn: Outfit) {
+    val store = LocalStore.current
+    val a = state.account
+    var naming by rememberSaveable { mutableStateOf(false) }
+    val known = a.outfits.any { it.same(a, worn) }
+    val full = a.outfits.size >= OUTFITS
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Dim(tr("Garde la tenue que montre ta flamme : sa couleur, sa silhouette et tous ses objets. Ensuite, touche-la pour la remettre."))
+        Button(tr("Enregistrer cette tenue"), { naming = true }, Modifier.fillMaxWidth(), icon = Icon.Add, enabled = !known && !full)
+        if (full) Dim(tr("Tu as déjà {} tenues : supprimes-en une d'abord.", OUTFITS)) else if (known) Dim(tr("Cette tenue est déjà enregistrée."))
+    }
+    val free = (1..a.outfits.size + 1).map { tr("Tenue {}", it) }.first { n -> a.outfits.none { it.name == n } }
+    if (naming) Prompt(tr("Enregistrer cette tenue"), "", tr("Enregistrer"), OUTFIT_NAME, { naming = false }, empty = true, hint = free) { name ->
+        store.keepOutfits(a.outfits + Attire(name.ifEmpty { free }, wornColor(a), worn.shape, tidy(worn.skin)))
+    }
+}
+
+@Composable
+private fun OutfitTile(state: State, k: Attire, key: String, worn: Outfit, leave: () -> Unit) {
+    val store = LocalStore.current
+    val a = state.account
+    val on = k.same(a, worn)
+    var editing by rememberSaveable { mutableStateOf(false) }
+    Box(
+        Modifier.clip(Round).background(if (on) pal.hover else pal.panel).then(if (on) Modifier.border(2.dp, pal.on, Round) else Modifier)
+            .combinedClickable(role = Role.RadioButton, onLongClickLabel = tr("Modifier la tenue"), onLongClick = { editing = true }) {
+                leave()
+                if (k.color != wornColor(a)) store.look(Look(name = k.color, badge = k.color, mark = a.look.mark))
+                // Un objet rendu depuis ne se porte plus.
+                store.wear(k.shape, Shop.earned(k.skin, store.purse::owns))
+            }.semantics { selected = on },
+    ) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            FlameView(key, k.color ?: flameColor(a.nickname, null), 78.dp, shape = k.shape, skin = k.skin, whole = true)
+            Txt(k.name, Modifier.padding(top = 7.dp, bottom = 4.dp), Type.tinyBold, if (on) pal.strong else pal.text, lines = 2, align = TextAlign.Center)
+        }
+        RoundButton(Icon.Edit, tr("Modifier « {} »", k.name), { editing = true }, Modifier.align(Alignment.TopEnd), size = 44.dp, tint = pal.dim)
+    }
+    if (editing) {
+        val all = a.outfits
+        val at = all.indexOf(k)
+        var name by rememberSaveable { mutableStateOf(k.name) }
+        fun change(new: Attire?) {
+            if (at >= 0) store.keepOutfits(if (new == null) all - k else all.toMutableList().also { it[at] = new })
+            editing = false
+        }
+        val now = name.trim().ifEmpty { k.name }
+        Sheet({ editing = false }) {
+            SheetTitle(tr("Modifier la tenue"))
+            Box(Modifier.fillMaxWidth().clip(Big).background(pal.rail).padding(10.dp), Alignment.Center) {
+                FlameView(key, k.color ?: flameColor(a.nickname, null), 120.dp, shape = k.shape, skin = k.skin, whole = true)
+            }
+            Spacer(Modifier.size(10.dp))
+            Field(name, { name = it }, hint = tr("Nom de la tenue"), limit = OUTFIT_NAME, done = { change(k.copy(name = now)) })
+            Spacer(Modifier.size(6.dp))
+            Item(
+                tr("Remplacer par la tenue affichée"), sub = tr("Elle prendra la couleur, la silhouette et les objets que montre ta flamme en ce moment."), icon = Icon.Refresh, enabled = !on,
+                onClick = { change(Attire(now, wornColor(a), worn.shape, tidy(worn.skin))) },
+            )
+            Item(tr("Supprimer"), icon = Icon.Delete, danger = true, onClick = { change(null) })
+            Actions {
+                Button(tr("Annuler"), { editing = false })
+                Button(tr("Enregistrer"), { change(k.copy(name = now)) }, main = true)
+            }
+        }
+    }
+}
+
+/** Sa liste d'envies, sur sa carte : toucher un objet l'offre. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun Wishes(title: String, owned: com.zogmate.model.Owned, give: ((Goods) -> Unit)?) {
+    val closet = Closet.wardrobe ?: return
+    val list = owned.wishes.filter { (f, n) -> SLOTS.getOrNull(f)?.let { closet.level(it, n) } != null }
+    if (list.isEmpty()) return
+    Txt(title, Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp).semantics { heading() }, Type.tinyBold, pal.dim)
+    FlowRow(Modifier.padding(horizontal = 6.dp), Arrangement.spacedBy(6.dp), Arrangement.spacedBy(6.dp)) {
+        for ((f, n) in list) {
+            val g = Goods.Item(f, n)
+            if (give != null && Shop.cost(g, owned) != null) Button(Shop.name(g), { give(g) }, Modifier.semantics { onClick(tr("Lui offrir cet objet"), null) }, icon = Icon.Heart)
+            else Row(Modifier.heightIn(min = 40.dp).clip(Pill).background(pal.raised).padding(horizontal = 14.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                Glyph(Icon.Heart, size = 18.dp, tint = pal.dim)
+                Txt(Shop.name(g), style = Type.small)
+            }
+        }
     }
 }
 
@@ -507,13 +694,15 @@ private fun BeardColors(closet: Wardrobe, worn: Outfit, wear: (Outfit) -> Unit) 
 
 /** À qui offrir cet objet, son prix, et la réponse du registre. */
 @Composable
-fun GiveSheet(state: State, g: Goods, closet: Wardrobe, close: () -> Unit) {
+fun GiveSheet(state: State, g: Goods, closet: Wardrobe, who: String = "", close: () -> Unit) {
     val store = LocalStore.current
     val s = state.server
-    var to by rememberSaveable { mutableStateOf("") }
+    var to by rememberSaveable { mutableStateOf(who) }
     val done = remember { state.sparks.done }
-    val people = store.purse.people()
     fun theirs(id: String) = s?.proofs?.get(id)?.owned
+    fun wants(id: String) = g is Goods.Item && listOf(g.family, g.n) in theirs(id)?.wishes.orEmpty()
+    // Qui en a envie vient d'abord.
+    val people = store.purse.people().sortedBy { !wants(it.first) }
     val price = Shop.cost(g, theirs(to))
     val balance = state.balance
     val wait = waitDays(state)
@@ -532,7 +721,7 @@ fun GiveSheet(state: State, g: Goods, closet: Wardrobe, close: () -> Unit) {
             FlameView(key, if (known != null) s!!.colorOf(to, known.nickname) else myColor(state.account), 120.dp, shape = o.shape, skin = o.skin)
         }
         if (people.isEmpty()) Item(tr("Personne à qui l'offrir"), sub = tr("Ajoute un ami, ou rejoins un serveur."), icon = Icon.People)
-        else PeoplePick(state, people, to, { Shop.cost(g, theirs(it)) == null }) { to = it }
+        else PeoplePick(state, people, to, { Shop.cost(g, theirs(it)) == null }, ::wants) { to = it }
         Row(Modifier.padding(horizontal = 8.dp, vertical = 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             Coin(28.dp)
             Column {
@@ -551,7 +740,7 @@ fun GiveSheet(state: State, g: Goods, closet: Wardrobe, close: () -> Unit) {
                 )
             }
         }
-        SaidLine(state, "gift", "gift_pack")
+        SaidLine(state, "gift", "gift_pack", "deal")
         Actions {
             Button(tr("Annuler"), close)
             Button(tr("Offrir"), { store.purse.give(to, g) }, icon = Icon.Heart, main = true, enabled = to.isNotEmpty() && price != null && balance != null && balance >= price && wait == 0L && !state.sparks.busy)
@@ -561,14 +750,14 @@ fun GiveSheet(state: State, g: Goods, closet: Wardrobe, close: () -> Unit) {
 
 /** Choisir une personne : mes amis, puis celles du serveur. */
 @Composable
-fun PeoplePick(state: State, people: List<Pair<String, String>>, chosen: String, has: (String) -> Boolean = { false }, pick: (String) -> Unit) {
+fun PeoplePick(state: State, people: List<Pair<String, String>>, chosen: String, has: (String) -> Boolean = { false }, wants: (String) -> Boolean = { false }, pick: (String) -> Unit) {
     var all by rememberSaveable { mutableStateOf(false) }
     val list = if (all || people.size <= 6) people else people.take(5)
     Column(Modifier.widthIn(max = 560.dp)) {
         for ((id, name) in list) {
             val taken = has(id)
             Item(
-                name, sub = if (taken) tr("L'a déjà") else "#${com.zogmate.app.tagOf(id)}", enabled = !taken, onClick = { pick(id) }, before = { NamedFlame(state.server, id, name, 40.dp) },
+                name, sub = if (taken) tr("L'a déjà") else "#${com.zogmate.app.tagOf(id)}" + if (wants(id)) " · " + tr("en a envie") else "", enabled = !taken, onClick = { pick(id) }, before = { NamedFlame(state.server, id, name, 40.dp) },
                 after = { if (id == chosen) Glyph(Icon.Check, tint = pal.accentText, label = tr("Choisi")) },
             )
         }

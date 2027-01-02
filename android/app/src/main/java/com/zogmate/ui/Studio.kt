@@ -148,6 +148,7 @@ private fun Panel(look: Lens, done: () -> Unit, modifier: Modifier) {
                 }
             }
             Section(tr("Cadrage")) {
+                Toggle(tr("Inverser horizontalement"), look.mirror, tr("Comme dans un miroir. Les autres te voient inversé aussi"), Icon.CameraFlip) { store.lens { it.flipped() } }
                 Choice(listOf("whole" to tr("Entière"), "square" to tr("Carrée"), "tall" to tr("Verticale")), look.shape, Modifier.padding(6.dp)) { s -> store.lens { it.copy(shape = s) } }
                 Gauge(tr("Zoom"), look.zoom.toFloat(), 100f..300f, "${look.zoom} %", tr("Agrandie, l'image se glisse pour te cadrer")) { v -> store.lens { it.copy(zoom = Math.round(v)) } }
             }

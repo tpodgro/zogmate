@@ -21,8 +21,13 @@ data class Folder(val id: Int, val name: String = "", val open: Boolean = false)
 @Serializable
 data class Lens(
     val filter: String = "none", val light: Int = 0, val contrast: Int = 0, val shape: String = "whole", val zoom: Int = 100,
+    /** Comme dans un miroir, pour tout le monde. */
+    val mirror: Boolean = false,
     val at: List<Int> = listOf(5000, 5000), val behind: String = "real", val place: Int = 1, val moment: String = "now", val moving: Boolean = true,
 ) {
+    /** Inverse l'image, et garde le même morceau de la pièce en vue. */
+    fun flipped() = copy(mirror = !mirror, at = listOf(10_000 - at.getOrElse(0) { 5000 }, at.getOrElse(1) { 5000 }))
+
     val cropped get() = shape != "whole" || zoom > 100
 
     /** La lumière du lieu, de 0 (le matin) à 3 (la nuit), quand il est `clock` heures. Comme `Moment::hour`. */
@@ -59,6 +64,10 @@ data class Lens(
         return copy(at = listOf(slide(at.getOrElse(0) { 5000 }, dx, vw, w), slide(at.getOrElse(1) { 5000 }, dy, vh, h)))
     }
 }
+
+/** Une tenue gardée sous un nom : tout ce que montre ma flamme (`closet::Kept`). */
+@Serializable
+data class Attire(val name: String = "", val color: Int? = null, val shape: Int = 0, val skin: List<Int> = emptyList())
 
 @Serializable
 data class Blocked(val name: String = "", val pokes: Boolean = false, val whispers: Boolean = false, val tosses: Boolean = false)
@@ -138,7 +147,6 @@ data class Account(
     @SerialName("share_to_channel") val shareToChannel: Boolean = false,
     @SerialName("share_voices") val shareVoices: Boolean = true,
     @SerialName("clip_seconds") val clipSeconds: Int = 30,
-    @SerialName("giphy_key") val giphyKey: String? = null,
     @SerialName("stream_voice") val streamVoice: Boolean = true,
     @SerialName("poke_limit") val pokeLimit: Int? = null,
     @SerialName("skin_set") val skinSet: Boolean = false,
@@ -158,6 +166,17 @@ data class Account(
     @SerialName("share_whispers") val shareWhispers: Boolean = true,
     @SerialName("sparks_hidden") val sparksHidden: List<String> = emptyList(),
     @SerialName("backed_up") val backedUp: Boolean = false,
+    /** Mon code de secours. Vide : je n'en ai pas. */
+    val rescue: String = "",
+    /** Mes tenues, et mes objets favoris : leur famille et leur numéro. */
+    val outfits: List<Attire> = emptyList(),
+    val favorites: List<List<Int>> = emptyList(),
+    /** Le dernier jour où une envie m'a été annoncée dans la vitrine. */
+    /** Le code d'un ami ou d'un créateur, tapé au premier lancement, tant que le registre n'a pas répondu. */
+    @SerialName("sponsor_code") val sponsorCode: String = "",
+    @SerialName("sparks_shop_seen") val shopSeen: Long = 0,
+    /** Les serveurs que j'administre, vus en y étant. */
+    @SerialName("admin_of") val adminOf: List<String> = emptyList(),
     /** Ce que j'ai réussi et que le registre n'a peut-être pas encore payé, avec son jour. */
     val deeds: Map<String, Long> = emptyMap(),
     /** J'ai demandé un serveur à Zogmate, et la réponse n'est pas réglée. */
@@ -200,6 +219,12 @@ data class Caller(val identity: String, val name: String)
 
 /** Le serveur quitté pour un appel : on y retourne en raccrochant. */
 data class Back(val address: String, val name: String, val channel: String?)
+
+/** Un serveur que je regarde sans y être, et pourquoi on n'en voit rien. */
+data class Peek(val address: String, val name: String, val seen: com.zogmate.model.Glance? = null, val problem: String = "")
+
+/** Ce que je veux faire en arrivant sur ce serveur : entrer dans un canal, ou ouvrir ses réglages. */
+data class Landing(val address: String, val channel: Long? = null, val textOnly: Boolean = false, val setup: Boolean = false)
 
 /** Une question posée par-dessus l'écran. */
 sealed interface Ask {
@@ -272,6 +297,11 @@ data class State(
     val downloaded: Map<String, String> = emptyMap(),
     val sparks: Sparks = Sparks(),
     val offer: Offer = Offer(),
+    val peek: Peek? = null,
+    /** Mon code de secours, quand un autre de mes appareils l'a changé ou supprimé : il ne vaut plus rien. */
+    val spoiled: String = "",
+    /** Les réglages du serveur s'ouvrent dès qu'il s'est décrit. */
+    val desk: Boolean = false,
 ) {
     /** Je suis dans un appel entre amis, pas sur un serveur. */
     val inCall get() = phase != Phase.Off && isCall(address)
@@ -287,9 +317,34 @@ fun sameServer(a: String, b: String): Boolean = a.trim() == b.trim() || (codeIn(
 private val IP = Regex("(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d{1,5})?|\\[[0-9a-fA-F:.]+](?::\\d{1,5})?|[0-9a-fA-F]{0,4}(?::[0-9a-fA-F]{0,4}){2,7}")
 private val DOMAIN = Regex("(?:[\\p{L}\\p{N}-]+\\.)+[\\p{L}\\p{N}-]*\\p{L}[\\p{L}\\p{N}-]*(?::\\d{1,5})?")
 
+/**
+ * L'adresse du serveur dans un lien de site collé à sa place : des messageries ajoutent « http:// » devant un nom de
+ * domaine, et Steam fait passer les liens par une page à lui. Rien : ce n'est pas un lien seul. Comme `address_in_link`.
+ */
+fun addressInLink(pasted: String): String? {
+    val (rest) = Regex("^https?://(\\S+)$", RegexOption.IGNORE_CASE).find(pasted.trim())?.destructured ?: return null
+    val host = rest.takeWhile { it !in "/?#" }
+    val tail = rest.drop(host.length)
+    // « exemple.fr@ailleurs.fr » mène ailleurs qu'il n'en a l'air. « Nom#CODE » se lit déjà très bien tel quel.
+    if (host.isEmpty() || '@' in host || tail.startsWith('#')) return null
+    fun param(name: String): String? {
+        val raw = tail.substringAfter('?', "").substringBefore('#').split('&').find { it.startsWith("$name=") }?.substringAfter('=') ?: return null
+        if (Regex("%(?![0-9a-fA-F]{2})").containsMatchIn(raw)) return null
+        return android.net.Uri.decode(raw).ifEmpty { null }
+    }
+    val site = host.lowercase().removePrefix("www.")
+    val inside = when {
+        site == "steamcommunity.com" && tail.startsWith("/linkfilter") -> param("u") ?: param("url")
+        site == "app.zogmate.com" -> param("s")
+        else -> return host
+    } ?: return null
+    return addressInLink(inside) ?: inside
+}
+
 /** L'adresse dans ce que quelqu'un a collé : un lien d'invitation, ou des mots autour. */
 fun addressIn(text: String): String {
     val t = text.trim()
+    addressInLink(t)?.let { return it }
     Regex("https://app\\.zogmate\\.com/\\S*[?&#]s=([^&\\s]+)").find(t)?.let { return android.net.Uri.decode(it.groupValues[1]) }
     Regex("zogmate://(\\S+)").find(t)?.let { return android.net.Uri.decode(it.groupValues[1]).substringBefore("/m/").trimEnd('/') }
     Regex("[^\\s«»\"]+#[0-9A-Za-z-]{8,14}").find(t)?.let { return it.value }

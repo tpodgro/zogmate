@@ -172,6 +172,7 @@ fun ColumnScope.SparksPage(state: State) {
         }
         w.play?.let { p -> Item(tr("Limite de jeu"), sub = playHint(p.limit, p.left, p.next), icon = Icon.Cards, onClick = { open("play_limit") }) }
         Item(tr("J'ai un code cadeau"), sub = w.tier?.let { tr("Ton avantage : {}", tierName(it)) } ?: "", icon = Icon.Key, onClick = { open("redeem") })
+        if (w.history) Item(tr("Historique de tes Sparks"), sub = tr("Ce que tu as gagné, reçu, envoyé et dépensé"), icon = Icon.Recent, onClick = { open("moves") })
         if (w.returns != null) Item(tr("Rembourser un achat"), sub = tr("Dans les 14 jours s'il n'a jamais été porté, dans l'heure s'il l'a été"), icon = Icon.Undo, onClick = { open("returns") })
     }
     w?.creator?.forEach { CreatorCode(it) }
@@ -200,6 +201,7 @@ fun ColumnScope.SparksPage(state: State) {
         }
         "redeem" -> CodeSheet(state, tr("Code cadeau"), "", "redeem", shut, store.purse::redeem)
         "sponsor" -> CodeSheet(state, tr("Code d'invitation"), tr("Celui d'un ami ou d'un créateur"), if (w?.invites == true) "invite" else "sponsor", shut, store.purse::sponsor)
+        "moves" -> MovesSheet(state, shut)
         "returns" -> ReturnsSheet(state, shut)
         "erase" -> Confirm(tr("Effacer ton compte Sparks ?"), tr("Ton solde et tes objets seront perdus pour de bon."), tr("Tout effacer"), shut) { store.purse.erase() }
     }
@@ -341,7 +343,7 @@ private fun Once(state: State, w: Wallet?) {
     val (gone, shown) = all.partition { it.done && it.key in hidden }
     Section(tr("Une seule fois")) {
         for (o in shown) if (o.key == known("backup") && !o.done) Item(
-            o.name, sub = tr("Dans un fichier, pour ne rien perdre si ton téléphone a un problème"), onClick = { store.go(Go.Backup) },
+            o.name, sub = tr("Avec un code de secours, pour ne rien perdre si ton téléphone a un problème"), onClick = { store.go(Go.Backup) },
             after = { Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) { Txt("+${o.n}", style = Type.label, color = pal.strong); Coin(20.dp); Glyph(Icon.Next) } },
         ) else Paid(o.name, o.hint, o.n, o.done, hide = { hide(hidden + o.key) })
         val done = shown.filter { it.done }

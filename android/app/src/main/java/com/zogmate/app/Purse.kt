@@ -53,6 +53,10 @@ data class Sparks(
     val said: Said? = null,
     /** Combien de demandes ont abouti : une page qui attend la sienne le voit changer. */
     val done: Int = 0,
+    /** Ce qui a fait bouger mon solde, du plus ancien au plus récent. Rien : pas encore reçu. */
+    val moves: List<com.zogmate.model.Move>? = null,
+    /** L'historique demandé n'est pas arrivé. */
+    val lost: Boolean = false,
 )
 
 data class Said(val text: String, val bad: Boolean, val about: String)
@@ -65,8 +69,11 @@ private const val LOST = 200_000L
 
 /** Ce qui se demande d'un geste : la réponse se lit à l'écran. */
 private val CLICKED = setOf(
-    "buy", "pack", "redeem", "sponsor", "invite", "send", "gift", "gift_pack", "send_limit", "play_limit", "stake", "stake_shared", "wager", "bring", "feedback", "erase", "return",
+    "buy", "pack", "redeem", "sponsor", "invite", "send", "gift", "gift_pack", "send_limit", "play_limit", "stake", "stake_shared", "wager", "bring", "feedback", "erase", "return", "deal", "wish",
 )
+
+/** Ce code ne servira jamais : inutile de le redonner. */
+private val LOST_CODE = setOf("unknown_code", "already_sponsored", "already_invited", "code_expired", "too_late_for_sponsor")
 
 /** La table disparue, on laisse au serveur le temps de dire où je suis, avant de la croire fermée. */
 private const val VANISHED = 3_000L
@@ -169,7 +176,7 @@ private fun clock() = SystemClock.elapsedRealtime()
 fun seconds() = System.currentTimeMillis() / 1000
 private fun action(name: String, value: JsonElement) = JsonObject(mapOf(name to value))
 private inline fun action(name: String, args: JsonObjectBuilder.() -> Unit) = action(name, buildJsonObject(args))
-private val JsonElement.kind get() = (this as? JsonPrimitive)?.content ?: (this as? JsonObject)?.keys?.firstOrNull() ?: ""
+internal val JsonElement.kind get() = (this as? JsonPrimitive)?.content ?: (this as? JsonObject)?.keys?.firstOrNull() ?: ""
 
 /** Les Sparks : ce que je gagne, ce que je débloque, et mes mises. Mêmes règles que `gui/sparks.rs`. */
 class Purse(private val store: Store, private val set: ((State) -> State) -> Unit) {
@@ -182,6 +189,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     private var fresh = false
     private var opened: Long? = null
     private var beaten: Long? = null
+    private var offered: Long? = null
     private var following = false
     private val asked = HashSet<String>()
 
@@ -251,13 +259,24 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
 
     fun hush() = sparks { it.copy(said = null) }
     fun buy(g: Goods) = when (g) {
-        is Goods.Item -> click(action("buy", pair(g.family, g.n)))
+        is Goods.Item -> Shop.deal(g)?.let { deal(g, it, null) } ?: click(action("buy", pair(g.family, g.n)))
         is Goods.Pack -> click(action("pack", JsonPrimitive(g.n)))
     }
 
     fun give(to: String, g: Goods) = when (g) {
-        is Goods.Item -> click(action("gift") { put("to", to); put("item", pair(g.family, g.n)) })
+        is Goods.Item -> Shop.deal(g)?.let { deal(g, it, to) } ?: click(action("gift") { put("to", to); put("item", pair(g.family, g.n)) })
         is Goods.Pack -> click(action("gift_pack") { put("to", to); put("pack", g.n) })
+    }
+
+    /** Acheter ou offrir un objet de la vitrine. Jamais plus que le prix affiché, même si elle vient de changer. */
+    private fun deal(g: Goods.Item, price: Int, to: String?) = click(action("deal") { put("item", pair(g.family, g.n)); put("price", price); if (to != null) put("to", to) })
+
+    /** Met un objet dans ma liste d'envies, ou l'en retire. */
+    fun wish(g: Goods.Item, on: Boolean) = click(action("wish") { put("item", pair(g.family, g.n)); put("on", on) })
+
+    fun history() {
+        sparks { it.copy(lost = false) }
+        ask("history")
     }
 
     fun send(to: String, amount: Int) = click(action("send") { put("to", to); put("amount", amount) })
@@ -312,6 +331,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         telling = false
         fresh = false
         follow(false)
+        Shop.show(null)
         sparks { Sparks() }
         store.scope.launch { account.sparksReceipt?.let { check(now.me.identity, it) }?.let { o -> sparks { it.copy(owned = o) } } }
         store.offers.changedHands()
@@ -322,7 +342,8 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         opened = null
         asked.clear()
         follow(false)
-        sparks { it.copy(wallet = null, busy = false, said = null) }
+        Shop.show(null)
+        sparks { it.copy(wallet = null, busy = false, said = null, moves = null) }
         tick()
     }
 
@@ -387,6 +408,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
                 ask(action("first", JsonPrimitive(first)))
             }
         }
+        invited()
         challenges()
         victories()
         firstWorn()
@@ -412,6 +434,25 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         ask("open")
         wager?.takeIf { it.won != null }?.said = null
         cash?.takeIf { it.said?.second == true }?.said = null
+    }
+
+    /** Donne le code tapé au premier lancement, dès que mon compte Sparks est ouvert. */
+    private fun invited() {
+        val code = account.sponsorCode.trim()
+        val w = wallet ?: return
+        if (code.isEmpty() || now.sparks.busy) return
+        if (w.sponsored && (w.invited != null || !w.invites)) store.patch { put("sponsor_code", "") }
+        else if (due(offered, BEAT)) {
+            offered = clock()
+            sponsor(code)
+        }
+    }
+
+    /** Sa réponse se dit dans une bulle : je ne suis pas sur la page Sparks. */
+    private fun answered(text: String, bad: Boolean) {
+        if (account.sponsorCode.isEmpty()) return
+        store.patch { put("sponsor_code", "") }
+        store.toast(text, error = bad, long = true)
     }
 
     private fun challenges() {
@@ -557,14 +598,22 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
             "redeem" -> if (owned.all) tell(tr("Tous les objets sont à toi, ceux à venir aussi."))
             "send" -> tell(tr("{} Sparks envoyés à {}.", (args as JsonObject)["amount"].text(), name(args["to"].text() ?: "")))
             "gift", "gift_pack" -> tell(tr("Ton cadeau est chez {}.", name((args as JsonObject)["to"].text() ?: "")))
+            "deal" -> (args as JsonObject)["to"].text()?.let { tell(tr("Ton cadeau est chez {}.", name(it))) }
+            "wish" -> tell(if ((args as JsonObject)["on"].flag()) tr("C'est dans ta liste d'envies. Les personnes de ton serveur la voient sur ton profil.") else tr("Retiré de ta liste d'envies."))
             "feedback" -> tell(tr("Merci ! Ton feedback est envoyé, tu peux le suivre plus bas."))
             "buy" -> (args as JsonArray).let { (family, n) ->
                 if (family.count() == Shop.voiceFamily) Shop.speakers.find { it.number == n.count() }?.let { v -> store.patch { put("sound_speaker", v.id) } }
             }
         }
+        if (kind == "invite" || kind == "sponsor") answered(
+            if (creator != null) tr("Code {} enregistré ! Un objet est à toi, et {} Sparks arrivent après {} jours de vocal.", creator.name, Rules.WELCOMED, Rules.CREATOR_DAYS)
+            else tr("Parrainage enregistré ! Après {} jours de vocal avec ton parrain, tu gagnes {} Sparks.", Rules.SPONSOR_DAYS, Rules.SPONSORED), false,
+        )
         val presents = presents(new.presents, owned)
         medal(owned)
-        sparks { it.copy(owned = owned, wallet = new) }
+        Shop.show(new.shop)
+        sparks { it.copy(owned = owned, wallet = new.copy(moves = emptyList()), moves = if (kind == "history") new.moves else it.moves) }
+        if (kind != "wish") showcase(new, owned)
         last = new
         settleDeeds(new)
         fresh = true
@@ -578,6 +627,8 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     private fun refused(action: JsonElement, kind: String, code: String, shown: Boolean) {
         fun say(text: String) = sparks { it.copy(said = Said(text, true, kind)) }
         val args = (action as? JsonObject)?.get(kind)
+        // Le registre n'a pas pu répondre : le code du premier lancement sera redonné.
+        if ((kind == "invite" || kind == "sponsor") && code in LOST_CODE) answered(refusal(code), true)
         if (kind == "erase" && code == "not_opened") return erased()
         if (code == "not_opened" && kind !in CLICKED) sparks { it.copy(wallet = null) }
         when {
@@ -603,7 +654,8 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
                 store.toast(refusal(code), error = true)
                 store.scope.launch { account.sparksReceipt?.let { check(now.me.identity, it) }?.let { o -> sparks { it.copy(owned = o) } } }
             }
-            code == "network" && kind in setOf("send", "gift", "gift_pack", "return") -> {
+            kind == "history" -> sparks { it.copy(lost = true) }
+            code == "network" && (kind in setOf("send", "gift", "gift_pack", "return") || (args as? JsonObject)?.get("to").text() != null) -> {
                 // Le don, ou l'achat rendu, est peut-être parti : le solde le dira.
                 say(tr("Pas de réponse. Vérifie ton solde avant de recommencer."))
                 ask("open")
@@ -621,7 +673,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     private fun erased() {
         refuse(true)
         store.patch {
-            put("sparks_erased", true); put("sparks_gift_seen", 0); put("sparks_present_seen", 0); put("sparks_feedback_seen", 0)
+            put("sparks_erased", true); put("sparks_gift_seen", 0); put("sparks_present_seen", 0); put("sparks_feedback_seen", 0); put("sparks_shop_seen", 0)
             put("deeds", JsonObject(emptyMap())); put("sparks_season_seen", pair(0, 0)); put("sparks_medal_seen", 0); put("sparks_badges_seen", JsonArray(emptyList()))
         }
         store.toast(tr("Ton compte Sparks est effacé."))
@@ -697,6 +749,17 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         }
         store.alertGame(Effect.Play("gift"))
         store.alertGame(Effect.Alert("gift", "sparks", tr("Un cadeau pour toi"), text))
+        if (store.shell.visible) store.toast(text, long = true)
+    }
+
+    /** Une envie est dans la vitrine d'aujourd'hui : le dire une fois. */
+    private fun showcase(w: Wallet, owned: Owned) {
+        val day = w.shop?.day?.takeIf { it > account.shopSeen } ?: return
+        val (item, price) = owned.wishes.firstNotNullOfOrNull { i -> Shop.deal(Goods.Item(i[0], i[1]))?.let { i to it } } ?: return
+        store.patch { put("sparks_shop_seen", day) }
+        val text = tr("« {} », de ta liste d'envies, est dans la vitrine aujourd'hui : {} Sparks.", itemName(item), price)
+        store.alertGame(Effect.Play("gift"))
+        store.alertGame(Effect.Alert("gift", "vitrine", tr("Vitrine du jour"), text))
         if (store.shell.visible) store.toast(text, long = true)
     }
 
@@ -920,6 +983,8 @@ fun refusal(code: String) = when (code) {
     "played_enough" -> played()
     "pot_closed" -> tr("Cette partie ne prend plus de mise.")
     "feedback_enough" -> tr("Tu as déjà envoyé beaucoup de feedbacks aujourd'hui. Réessaie demain.")
+    "price_changed" -> tr("La vitrine vient de changer : regarde le nouveau prix.")
+    "wishes_full" -> tr("Ta liste d'envies est pleine : enlève d'abord un objet.")
     "too_many" -> tr("Trop de demandes. Réessaie dans une minute.")
     else -> tr("Les Sparks sont injoignables. Réessaie plus tard.")
 }
@@ -942,7 +1007,7 @@ fun unannounced(before: Wallet?, now: Wallet): List<Pair<Int, String>> {
 fun State.undoable(wanted: (List<Int>) -> Boolean): Returnable? =
     sparks.wallet?.returns?.takeIf { it.left > 0 && !account.sparksOff }?.purchases?.lastOrNull { seconds() < it.until && it.items.any(wanted) }
 
-private fun reason(gain: JsonElement): String {
+fun reason(gain: JsonElement): String {
     val inner = (gain as? JsonObject)?.values?.firstOrNull()
     return when (gain.kind) {
         "voice" -> tr("premier vocal du jour")
@@ -1001,7 +1066,7 @@ fun weeklyName(quest: String?) = when (quest) {
 
 fun itemName(item: List<Int>) = Shop.name(Goods.Item(item[0], item[1])).ifEmpty { tr("Un nouvel objet") }
 
-private fun presentName(item: List<Int>) = when (item[0]) {
+fun presentName(item: List<Int>) = when (item[0]) {
     Shop.voiceFamily -> tr("voix « {} »", itemName(item))
     Shop.pokeFamily -> tr("animation de poke « {} »", itemName(item))
     else -> "« ${itemName(item)} »"

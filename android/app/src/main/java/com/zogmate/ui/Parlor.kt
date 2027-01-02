@@ -44,6 +44,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.zogmate.app.Local
 import com.zogmate.app.State
 import com.zogmate.flame.P
 import com.zogmate.flame.clamp
@@ -178,6 +180,18 @@ private class Sight(val hall: Hall, w: Double, h: Double) {
     }
     fun felt(p: P) = at(P3(p.x, p.y, FELT))
     fun unit(p: P3) = at(P3(p.x + 0.5, p.y, p.z)).x - at(P3(p.x - 0.5, p.y, p.z)).x
+
+    /** Le bourrelet de la table : le tour commence et finit au milieu du bord, devant moi. */
+    val rail by lazy {
+        val (a, b, z) = hall.table
+        val r = min(a, b) - 0.36
+        val long = abs(a - b)
+        Rail((0..240).map { n ->
+            val angle = n / 240.0 * PI * 2 - PI / 2
+            val side = if (n % 240 == 0) 0 else if (cos(angle) < 0) -1 else 1
+            at(P3(r * cos(angle) + if (a > b) long * side else 0.0, r * sin(angle) + if (a > b) 0.0 else long * (if (sin(angle) < 0) -1 else 1), z + 0.06))
+        })
+    }
 
     /** Le contour de la table : elle se repeint devant ceux qui sont assis derrière. */
     val edge = Path().apply {
@@ -332,6 +346,8 @@ private class Parlor3(val brush: Brush) {
         }
     }
 
+    private val fuse = Fuse(brush)
+
     private fun bet(c: Board, w: Double, view: Sight, chips: Bitmap?, at: P, n: Long, big: Boolean) {
         val unit = view.unit(P3(0.0, 0.0, FELT))
         val k = if (big) 1.15 else 1.0
@@ -440,6 +456,8 @@ private class Parlor3(val brush: Brush) {
             warmed()
             c.restore()
         }
+        if (Local.prefs.value.pokerFuse && t.pokerTurn && !p.paused && p.left() > 0 && t.total > 0)
+            fuse.paint(c, view.rail, view.unit(P3(0.0, -3.0, FELT)), hall.table[0] > hall.table[1], min(p.left(), t.total.toLong()), t.total.toLong(), time, calm)
         for (one in chairs) if (!one.far) flame(one)
 
         // Les cartes des autres, puis celles de la table.
@@ -661,6 +679,8 @@ private fun Countdown(p: Play, t: Table) {
         }
     }
     if (left !in 1..t.warning) return
+    // La mèche les montre déjà autour de la table : il reste à les dire.
+    if (Local.prefs.collectAsState().value.pokerFuse) return Box(Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Assertive; contentDescription = tr("Plus que {} s", (left + 999) / 1000) })
     Txt(
         tr("Plus que {} s", (left + 999) / 1000), Modifier.clip(Pill).background(Color(GOLD)).padding(horizontal = 16.dp, vertical = 7.dp).semantics { liveRegion = LiveRegionMode.Assertive },
         Type.label, Color(DARK),

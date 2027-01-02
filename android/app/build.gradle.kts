@@ -92,6 +92,7 @@ android {
 val drawings by tasks.registering(Sync::class) {
     from("../../assets") { include("accessoires.json", "flamme.glsl", "badges.json", "badges.webp", "sparks-96.png", "outils/repos.webp", "lieux/*", "jeux/*")
         exclude("**/*.mp3", "**/*-sons.json", "**/mots-*.txt") }
+    from("../../installer/notes") { include("*.md", "en/*.md"); into("notes") }
     into(layout.buildDirectory.dir("dessins"))
 }
 android.sourceSets["main"].assets.srcDir(drawings.map { it.destinationDir })

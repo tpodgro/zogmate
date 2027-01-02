@@ -233,3 +233,6 @@ fun Server.noPoke(p: Person): String = when {
         tr("Cette personne est dans un canal « Ne pas déranger » : seuls ceux qui y sont peuvent la poker")
     else -> ""
 }
+
+/** Y a-t-il quelque chose à régler sur ce serveur ? */
+val Server.adminable get() = isAdmin || may(Right.SERVER) || may(Right.BAN) || (fine && (may(Right.ROLES) || may(Right.CHANNELS)))

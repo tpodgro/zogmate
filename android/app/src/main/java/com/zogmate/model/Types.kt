@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonDecoder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonEncoder
@@ -249,6 +250,18 @@ data class Welcome(
     @SerialName("web_port") val webPort: Int = 0,
     val roles: List<RoleStyle> = emptyList(),
     val icon: FileInfo? = null,
+)
+
+/** Ce qu'on voit d'un serveur sans y être. `shut` : là où je ne peux pas entrer. */
+@Serializable
+data class Glance(
+    val name: String = "",
+    val channels: List<Channel> = emptyList(),
+    val clients: List<Person> = emptyList(),
+    @SerialName("text_only") val textOnly: List<Long> = emptyList(),
+    val shut: List<Long> = emptyList(),
+    val shapes: List<JsonArray> = emptyList(),
+    val looks: List<Look> = emptyList(),
 )
 
 /** Un serveur enregistré, un ami : comme dans l'application Windows. */

@@ -223,6 +223,13 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         sync()
         scope.launch { checkUpdate() }
         scope.launch {
+            delay(60_000)
+            while (true) {
+                rescueRefresh()
+                delay(600_000)
+            }
+        }
+        scope.launch {
             while (true) {
                 delay(60_000)
                 drop(book.tick())
@@ -301,6 +308,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             "sparks" -> purse.hears(e)
             "offer" -> offers.hears(e)
             "sparks_changed" -> purse.changed()
+            "glance" -> glanced(e)
         }
     }
 
@@ -354,8 +362,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     fun sync() {
         if (!now.account.syncDevices) return
         scope.launch {
-            val doc = quietly("sync") ?: return@launch
-            inStep = true
+            val doc = quietly("sync")
+            if (doc != null) inStep = true
             if (doc is JsonObject) adopt(doc)
         }
     }
@@ -377,7 +385,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     /** Reprend le compte d'un autre appareil. Vrai si c'est fait. */
     suspend fun claim(code: String): Boolean {
         val doc = ask("claim") { put("code", code.trim()) } ?: return false
-        return installed(doc)
+        // Retrouvé avec son code de secours, le compte se sait sauvegardé.
+        return installed(doc, saved = code.count(Char::isLetterOrDigit) == 24)
     }
 
     /** Ouvre ici le compte d'un autre appareil. */
@@ -403,6 +412,33 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     suspend fun import(path: String, password: String): Boolean {
         val doc = ask("import") { put("path", path); put("password", password) } ?: return false
         return installed(doc, saved = true)
+    }
+
+    // --- Le code de secours ---------------------------------------------------------------------
+
+    /** Un code tout neuf : celui d'avant ne vaut plus rien. Vrai si Zogmate en garde la copie. */
+    suspend fun rescueNew(): Boolean {
+        val doc = ask("rescue_new") ?: return false
+        set { it.copy(account = it.account.copy(rescue = read(doc).rescue)) }
+        // Noté nulle part : le compte n'est pas encore à l'abri.
+        syncSoon()
+        return true
+    }
+
+    suspend fun rescueDrop(): Boolean {
+        ask("rescue_drop") ?: return false
+        set { it.copy(account = it.account.copy(rescue = "")) }
+        syncSoon()
+        return true
+    }
+
+    /** La copie de secours suit mes amis, mes serveurs et mes préférences. */
+    private suspend fun rescueRefresh() {
+        val code = now.account.rescue
+        if (code.isEmpty() || code == now.spoiled) return
+        // Mes réglages peuvent être vieux : la synchronisation passe d'abord, si elle peut.
+        if (now.account.syncDevices && !inStep) quietly("sync")?.let { inStep = true; if (it is JsonObject) adopt(it) }
+        if (quietly("rescue_refresh").flag()) set { it.copy(spoiled = code) }
     }
 
     private suspend fun installed(doc: JsonElement, saved: Boolean = false): Boolean {
@@ -459,7 +495,9 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val current = now
         wantedMessage = message
         returning = null
+        landing?.let { if (!sameServer(it.address, clean)) landing = null }
         if (current.online && sameServer(current.address, clean)) {
+            land()
             message?.let(::find)
             return
         }
@@ -473,10 +511,52 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
                 phase = Phase.Connecting, address = known?.address ?: clean, retry = null, ended = "", chat = null,
                 server = Server(address = known?.address ?: clean), ask = null, transfers = emptyList(), whisperTo = null,
                 callSince = 0, back = null, dials = if (it.isCall(clean)) it.dials else emptyMap(), lowered = false, raised = false,
+                peek = null, desk = false,
             )
         }
         shell.connected()
         open()
+    }
+
+    // --- Regarder un serveur sans quitter le sien ------------------------------------------------
+
+    /** Ce que je veux faire en arrivant. */
+    private var landing: Landing? = null
+
+    fun peek(b: com.zogmate.model.Bookmark) = set { it.copy(peek = Peek(b.address, shownName(b))) }
+
+    /** Regarde tant que la page est sous les yeux. */
+    fun peekOn(on: Boolean) {
+        val p = now.peek
+        if (!on || p == null) return tell("glance_stop")
+        if (p.problem.isNotEmpty()) set { it.copy(peek = p.copy(problem = "")) }
+        tell("glance") { put("server", p.address); now.account.servers.find { sameServer(it.address, p.address) }?.password?.let { put("password", it) } }
+    }
+
+    fun peekOver() = set { it.copy(peek = null) }
+
+    private fun glanced(e: JsonObject) = set {
+        val p = it.peek
+        when {
+            p == null || p.address != e["server"].text() -> it
+            e["seen"] != null -> json.decodeFromJsonElement<com.zogmate.model.Glance>(e["seen"]!!).let { g -> it.copy(peek = p.copy(name = g.name.ifEmpty { p.name }, seen = g, problem = "")) }
+            // Un serveur d'avant ne sait pas se montrer.
+            else -> it.copy(peek = p.copy(problem = if (e["old"].flag()) tr("Ce serveur est trop ancien pour montrer ses canaux sans y entrer.") else e["error"].said().ifEmpty { tr("Connexion impossible.") }))
+        }
+    }
+
+    /** À dire avant de rejoindre ce serveur. */
+    fun plan(to: Landing) { landing = to }
+
+    /** Ouvre les réglages du serveur où je suis. */
+    fun openDesk(on: Boolean) = set { it.copy(desk = on) }
+
+    /** Retient si j'administre ce serveur : on propose ensuite ses réglages sans y être. */
+    private fun noteAdmin(s: Server) {
+        if (!s.described || now.isCall(s.address)) return
+        val known = now.account.adminOf
+        val admin = s.adminable
+        if (admin != (s.address in known)) patch { keep("admin_of", if (admin) known + s.address else known - s.address) }
     }
 
     private fun open() {
@@ -507,8 +587,10 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             it.copy(
                 phase = Phase.Off, server = null, retry = null, chat = null, ended = reason, transfers = emptyList(),
                 whisperTo = null, noMic = false, ask = null, watching = null, beside = emptyList(), back = null, dials = emptyMap(), callSince = 0,
+                peek = null, desk = false,
             )
         }
+        landing = null
         ownVoices.value = Voices()
         games.drop()
         tell("disconnect") { put("sound", sound) }
@@ -532,7 +614,9 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         if (!resuming && !(lost && s.phase == Phase.Online)) {
             val said = td(reason).replaceFirstChar { it.uppercase() }
             if (reason.contains("mot de passe", ignoreCase = true)) {
+                val plan = landing
                 leave("")
+                landing = plan
                 set { it.copy(ask = Ask.ServerKey(s.address, wrong = password != null)) }
             } else {
                 // Un mot sans point ni code : un alias que le registre ne connaît pas.
@@ -677,8 +761,17 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             tell("play") { put("sound", "connect") }
         }
         returning = null
+        land()
         wantedMessage?.let(::find)
         wantedMessage = null
+    }
+
+    /** J'y suis : fait ce que je voulais y faire. */
+    private fun land() {
+        val to = landing ?: return
+        landing = null
+        to.channel?.let { id -> if (to.textOnly) openChat("c$id") else join(id) }
+        if (to.setup) openDesk(true)
     }
 
     /** Garde ce serveur dans ma liste, avec son nom et son image du moment. */
@@ -716,6 +809,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     /** Ce que le moteur du son doit savoir de ce qui vient de changer. */
     private fun after(old: Server, new: Server) {
+        noteAdmin(new)
         if (old.icon?.id != new.icon?.id || old.name != new.name) {
             if (now.account.servers.any { sameServer(it.address, new.address) }) remember(new)
         }
@@ -1261,7 +1355,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val busy = !shell.visible || now.caller != null || now.ask != null || a.nickname.isBlank() || !Local.prefs.value.toured
         if (a.backedUp || busy || !something || seconds() - a.backupTold < BACKUP_EVERY) return
         patch { put("backup_told", seconds()) }
-        val text = tr("Ton compte n'est pas sauvegardé : si ton téléphone a un problème ou si tu désinstalles Zogmate, tu risques de tout perdre.")
+        val text = tr("Ton compte n'est pas sauvegardé : si ton téléphone a un problème ou si tu désinstalles Zogmate, tu risques de tout perdre. Un code de secours suffit.")
         bubble(text, error = true, action = tr("Sauvegarder") to { go(Go.Backup) }, long = true)
         bell.error(text, Go.Backup)
     }

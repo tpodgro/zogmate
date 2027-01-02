@@ -24,6 +24,8 @@ data class Proof(val identity: String = "", val body: String = "", val signature
 data class Owned(val identity: String = "", val all: Boolean = false, val items: List<List<Int>> = emptyList(), val since: Long? = null,
     /** Le badge des premiers, les numéros des autres sans ceux de l'ancienneté, et ceux choisis pour la carte. */
     val alpha: Boolean = false, val badges: List<Int> = emptyList(), val shown: List<Int> = emptyList(),
+    /** Sa liste d'envies : on la voit pour savoir quoi lui offrir. */
+    val wishes: List<List<Int>> = emptyList(),
 ) {
     private val set by lazy { items.mapTo(HashSet()) { it[0] * 256 + it[1] } }
     fun has(family: Int, n: Int) = all || family * 256 + n in set
@@ -71,6 +73,14 @@ data class Returnable(val items: List<List<Int>>, val price: Int, val worn: Bool
 @Serializable
 data class Returns(val left: Int, val purchases: List<Returnable> = emptyList())
 
+/** La vitrine du jour (`day`, depuis 1970) : des objets moins chers, et leur prix. */
+@Serializable
+data class Showcase(val day: Long, val items: List<JsonArray> = emptyList())
+
+/** Un mouvement de mes Sparks : ce que le solde a gagné ou perdu, et pourquoi. */
+@Serializable
+data class Move(val at: Long, val change: Long, val what: JsonElement)
+
 @Serializable
 data class Opinion(val n: Int, val at: Long, val excerpt: String, val status: String, val gains: List<List<Long>> = emptyList())
 
@@ -113,6 +123,11 @@ data class Wallet(
     /** Mes achats à rendre. Rien : ce registre ne les reprend pas. */
     val returns: Returns? = null,
     val season: Season? = null,
+    /** Rien : ce registre ne connaît ni la vitrine, ni les envies. */
+    val shop: Showcase? = null,
+    /** Le registre sait rendre l'historique ; `moves` : lui, du plus ancien au plus récent, quand il est demandé. */
+    val history: Boolean = false,
+    val moves: List<Move> = emptyList(),
     /** Le registre connaît les codes créateur : « invite » marche. */
     val invites: Boolean = false,
     val invited: Invited? = null,
@@ -192,6 +207,15 @@ object Shop {
         private set
     private const val DISCOUNT = 30
 
+    /** Les prix de la vitrine du jour, telle que le registre l'a dite en dernier. */
+    private var today = emptyMap<Int, Int>()
+    fun show(shop: Showcase?) {
+        today = shop?.items.orEmpty().associate { (item, price) -> (item as JsonArray).let { (f, n) -> key(f.count(), n.count()) } to price.count() }
+    }
+
+    /** Le prix de cet objet dans la vitrine du jour, s'il y est. */
+    fun deal(g: Goods): Int? = (g as? Goods.Item)?.let { today[key(it.family, it.n)] }
+
     private fun key(family: Int, n: Int) = family * 256 + n
 
     fun stock(all: JsonElement?) {
@@ -240,7 +264,7 @@ object Shop {
     fun cost(g: Goods, owned: Owned?): Int? {
         fun one(family: Int, n: Int) = price(family, n)?.takeIf { it > 0 && !seasonal(family, n) && owned?.has(family, n) != true }
         return when (g) {
-            is Goods.Item -> one(g.family, g.n)
+            is Goods.Item -> one(g.family, g.n)?.let { deal(g) ?: it }
             is Goods.Pack -> {
                 val missing = inside(g.n).sumOf { (f, n) -> one(f, n) ?: 0 }
                 if (missing > 0) (missing * (100 - DISCOUNT) + 500) / 1000 * 10 else null

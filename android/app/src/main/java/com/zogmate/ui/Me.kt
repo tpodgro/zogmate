@@ -96,7 +96,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
 
-private enum class Page { Look, Sparks, Feedback, Voice, Alerts, App, Devices, Report, About, Medals }
+private enum class Page { Look, Sparks, Feedback, Voice, Alerts, App, Devices, Report, About, News, Medals }
 
 @Composable
 fun myColor(a: Account) = flameColor(a.nickname, a.look.takeIf { a.lookSet })
@@ -129,7 +129,8 @@ fun MePage(state: State) {
         Page.App -> SubPage(tr("Application"), { page = null }) { AppSettings(state) }
         Page.Devices -> SubPage(tr("Mes appareils"), { page = null }) { Devices(state) }
         Page.Report -> SubPage(tr("Signaler un problème"), { page = null }) { ReportPage(state) }
-        Page.About -> SubPage(tr("À propos"), { page = null }) { About(state) }
+        Page.About -> SubPage(tr("À propos"), { page = null }) { About(state) { page = Page.News } }
+        Page.News -> SubPage(tr("Nouveautés"), { page = null }) { NewsPage() }
     }
 }
 
@@ -186,6 +187,7 @@ private fun Menu(state: State, go: (Page) -> Unit) {
             Item(tr("Mes appareils"), sub = tr("Le même compte sur ton PC et ton téléphone"), icon = Icon.Devices, onClick = { go(Page.Devices) })
             Item(tr("Donner ton avis"), sub = tr("Une idée, un problème : dis-le au créateur de Zogmate"), icon = Icon.Megaphone, onClick = { go(Page.Feedback) })
             Item(tr("Signaler un problème"), sub = tr("Un rapport à relire, puis à transmettre toi-même"), icon = Icon.Info, onClick = { go(Page.Report) })
+            Item(tr("Nouveautés"), sub = tr("Ce qui change dans la version {}", state.me.version), icon = Icon.Star, onClick = { go(Page.News) })
             Item(tr("À propos"), sub = "Zogmate ${state.me.version}", icon = Icon.Verified, onClick = { go(Page.About) })
         }
         if (hands.battery != null) Section(tr("Pour ne rien rater")) {
@@ -334,6 +336,7 @@ private fun AlertSettings(state: State) {
         }
         Toggle(tr("Montrer le texte des messages"), prefs.preview, tr("Sinon, la notification dit seulement qu'il y en a un."), Icon.Eye) { on -> Local.set { it.copy(preview = on) } }
         Toggle(tr("Vibrer"), prefs.vibrate) { on -> Local.set { it.copy(vibrate = on) } }
+        Toggle(tr("Allumer une mèche autour de la table de poker"), prefs.pokerFuse, tr("Pendant mon tour, avec les secondes qui restent")) { on -> Local.set { it.copy(pokerFuse = on) } }
         Toggle(tr("Me rappeler au poker"), prefs.pokerCall, tr("Quand il me reste dix secondes, le téléphone vibre et la table revient.")) { on -> Local.set { it.copy(pokerCall = on) } }
     }
     Section(tr("Sons")) {
@@ -462,21 +465,6 @@ private fun AppSettings(state: State) {
             if (scene) SceneSheet(state, s) { scene = false }
         }
     }
-    Section(tr("GIF")) {
-        var key by remember { mutableStateOf<String?>(null) }
-        val own = !state.account.giphyKey.isNullOrEmpty()
-        Item(tr("Clé GIPHY"), sub = if (own) tr("Ta clé est utilisée") else tr("Pour chercher des GIF avec ta propre clé"), icon = Icon.Key, onClick = { key = state.account.giphyKey.orEmpty() })
-        key?.let { k ->
-            Sheet({ key = null }) {
-                SheetTitle(tr("Clé GIPHY"), tr("Gratuite sur developers.giphy.com. Vide, Zogmate utilise la sienne."))
-                Field(k, { key = it.trim() }, icon = Icon.Key, limit = 100)
-                Actions {
-                    Button(tr("Créer une clé"), { hands.link("https://developers.giphy.com") }, icon = Icon.Open)
-                    Button(tr("Enregistrer"), { store.patch { put("giphy_key", k) }; key = null }, main = true, enabled = k.isEmpty() || k.length >= 16)
-                }
-            }
-        }
-    }
     if (state.online) Section("") { Item(tr("Revoir la visite"), sub = tr("Une minute, cinq étapes."), icon = Icon.Eye, onClick = Tour::start) }
     Section(tr("Appels entre amis")) {
         Toggle(tr("Laisser mes amis m'appeler"), state.account.directCalls, tr("Un appel va droit d'un appareil à l'autre, sans serveur."), Icon.Call) { store.patch { put("direct_calls", it) } }
@@ -512,7 +500,6 @@ private fun Devices(state: State) {
     var busy by remember { mutableStateOf(false) }
     LaunchedEffect(state.leading) {
         if (state.leading == Go.Backup) {
-            filing = true
             store.arrived()
         }
     }
@@ -522,6 +509,7 @@ private fun Devices(state: State) {
             if (on) store.sync()
         }
     }
+    RescueSection(state)
     if (canScan()) Section(tr("Mon PC")) {
         Item(
             if (state.giving) tr("Connexion du PC…") else tr("Connecter un PC"), sub = if (state.giving) tr("Garde le QR code affiché sur le PC.") else tr("Scanne le QR code que Zogmate affiche sur ton PC"),
@@ -548,11 +536,7 @@ private fun Devices(state: State) {
         Item(tr("Reprendre le compte d'un autre appareil"), sub = tr("Remplace celui de ce téléphone"), icon = Icon.Download, onClick = { linking = true })
     }
     Section(tr("Fichier de compte")) {
-        if (!state.account.backedUp) Txt(
-            tr("Pas encore sauvegardé. Si ton téléphone tombe en panne, personne ne peut te rendre ton tag, tes rôles, tes amis et tes Sparks."),
-            Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Type.small, pal.red,
-        )
-        Item(tr("Sauvegarder mon compte"), sub = tr("Une sauvegarde protégée par un mot de passe, pour ne jamais perdre ton compte"), icon = Icon.Download, onClick = { filing = true })
+        Item(tr("Sauvegarder mon compte"), sub = tr("Dans un fichier protégé par un mot de passe, à ranger où tu veux"), icon = Icon.Download, onClick = { filing = true })
         Item(tr("Importer un fichier de compte"), sub = tr("Remplace celui de ce téléphone"), icon = Icon.Folder, onClick = { filing = false })
     }
     if (linking) LinkSheet { linking = false }
@@ -644,7 +628,7 @@ private fun ReportPage(state: State) {
 }
 
 @Composable
-private fun About(state: State) {
+private fun About(state: State, news: () -> Unit) {
     val store = LocalStore.current
     val hands = LocalHands.current
     val scope = rememberCoroutineScope()
@@ -655,6 +639,7 @@ private fun About(state: State) {
     }
     Section("") {
         Item(tr("Chercher une mise à jour"), icon = Icon.Update, onClick = { scope.launch { store.checkUpdate(told = true) } })
+        Item(tr("Nouveautés"), sub = tr("Ce qui change d'une version à l'autre"), icon = Icon.Star, onClick = news)
         Item(tr("Site de Zogmate"), icon = Icon.Global, onClick = { hands.link("https://zogmate.com/") })
         Item(tr("Code source"), sub = "PolyForm Strict 1.0.0", icon = Icon.Code, onClick = { hands.link("https://github.com/tpodgro/zogmate") })
         Item(tr("Vie privée"), sub = tr("Pas de compte, pas de publicité, rien de vendu."), icon = Icon.Shield, onClick = { hands.link("https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md") })

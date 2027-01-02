@@ -190,7 +190,7 @@ private fun Main(state: State, voices: Voices) {
 private fun androidx.compose.foundation.layout.ColumnScope.Home(state: State, voices: Voices, tab: Tab, go: (Tab) -> Unit) {
     Box(Modifier.weight(1f).statusBarsPadding()) {
         when (tab) {
-            Tab.Servers -> if (state.phase == Phase.Off || state.inCall) ServersPage(state) else ServerPage(state, voices)
+            Tab.Servers -> if (state.phase == Phase.Off || state.inCall) ServersPage(state) else state.peek?.let { PeekPage(state, it) } ?: ServerPage(state, voices)
             Tab.Talk -> TalkPage(state, voices)
             Tab.Friends -> FriendsPage(state)
             Tab.Me -> MePage(state)

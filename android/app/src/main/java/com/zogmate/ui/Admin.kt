@@ -67,15 +67,13 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.put
+import com.zogmate.model.adminable
 import java.text.DateFormat
 import java.util.Date
 import com.zogmate.model.Role as Rank
 
 private const val BOT_GUIDE = "https://github.com/tpodgro/zogmate/tree/main/bots"
 private const val BOT_PATH = "/api/v1/bot"
-
-/** Y a-t-il quelque chose à régler sur ce serveur ? */
-val Server.adminable get() = isAdmin || may(Right.SERVER) || may(Right.BAN) || (fine && (may(Right.ROLES) || may(Right.CHANNELS)))
 
 /** Tout ce qui se règle sur un serveur. */
 @Composable

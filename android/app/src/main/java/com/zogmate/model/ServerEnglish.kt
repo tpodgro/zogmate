@@ -2,6 +2,11 @@ package com.zogmate.model
 
 /** Ce que disent le serveur et le cœur, repris de `i18n_en.rs`. `{}` : une partie qui change. */
 internal val SERVER_ENGLISH: List<Pair<String, String>> = listOf(
+    "aucun compte trouvé avec ce code. Vérifie-le : si tu en as créé un autre depuis, seul le dernier marche" to "no account found with this code. Check it: if you created another one since, only the latest works",
+    "ce code a été changé ou supprimé depuis un autre de tes appareils" to "this code was changed or deleted from another of your devices",
+    "trop d'essais aujourd'hui. Réessaie demain" to "too many tries today. Try again tomorrow",
+    "Zogmate ne répond pas. Vérifie ta connexion, puis réessaie" to "Zogmate is not answering. Check your connection, then try again",
+    "le code de secours n'est pas disponible pour l'instant. Réessaie plus tard" to "the recovery code is not available right now. Try again later",
     "Indique l'adresse du serveur." to "Enter the server address.",
     "Choisis un pseudo." to "Choose a nickname.",
     "Nouveau serveur : son identité a été enregistrée." to "New server: its identity has been saved.",

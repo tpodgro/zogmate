@@ -102,8 +102,6 @@ fun GifPage(pick: (File) -> Unit) {
     var said by remember { mutableStateOf("") }
     var over by remember { mutableStateOf(false) }
     var keyless by remember { mutableStateOf(false) }
-    var key by remember { mutableStateOf("") }
-    var tries by remember { mutableIntStateOf(0) }
     var mine by remember { mutableStateOf(GifShelf.all(home)) }
     var drop by remember { mutableStateOf<File?>(null) }
     val list = rememberLazyStaggeredGridState()
@@ -123,7 +121,7 @@ fun GifPage(pick: (File) -> Unit) {
             else -> keyless = got is JsonNull
         }
     }
-    LaunchedEffect(query, topic, tries) {
+    LaunchedEffect(query, topic) {
         found = emptyList()
         over = false
         said = ""
@@ -161,12 +159,8 @@ fun GifPage(pick: (File) -> Unit) {
             return@Column
         }
         if (keyless) {
-            Dim(tr("La recherche de GIF passe par GIPHY et demande une clé, gratuite sur developers.giphy.com."), Modifier.padding(horizontal = 8.dp))
-            Field(key, { key = it.trim() }, hint = tr("Clé GIPHY"), icon = Icon.Key, limit = 100)
-            Actions {
-                Button(tr("Créer une clé"), { hands.link("https://developers.giphy.com") }, icon = Icon.Open)
-                Button(tr("Enregistrer"), { store.patch { put("giphy_key", key) }; scope.launch { delay(300); keyless = false; tries++ } }, main = true, enabled = key.length >= 16)
-            }
+            Dim(tr("La recherche de GIF n'est pas disponible dans cette version."), Modifier.padding(horizontal = 8.dp))
+            Dim(tr("Ta collection « Mes GIF » fonctionne quand même."), Modifier.padding(horizontal = 8.dp))
             return@Column
         }
         Box(Modifier.fillMaxWidth().height(320.dp)) {

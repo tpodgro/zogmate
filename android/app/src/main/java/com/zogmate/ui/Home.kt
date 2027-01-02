@@ -64,8 +64,11 @@ fun Welcome() {
     val store = LocalStore.current
     var linking by rememberSaveable { mutableStateOf(false) }
     var name by rememberSaveable { mutableStateOf("") }
+    var code by rememberSaveable { mutableStateOf("") }
+    /** Rien, ou ce qui peut être le code d'un ami ou d'un créateur. */
+    val fits = code.isBlank() || (code.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == ' ' } && code.count { it != '-' && it != ' ' } in 3..16)
     fun enter() {
-        if (name.isNotBlank()) store.patch { put("nickname", name.trim()) }
+        if (name.isNotBlank() && fits) store.patch { put("nickname", name.trim()); if (code.isNotBlank()) put("sponsor_code", code.trim()) }
     }
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -82,8 +85,11 @@ fun Welcome() {
                 name, { name = it }, hint = tr("Ton pseudo"), icon = Icon.Person, limit = 32, done = ::enter, back = pal.panel,
                 keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
             )
-            Spacer(Modifier.height(12.dp))
-            Button(tr("C'est parti"), ::enter, Modifier.fillMaxWidth(), main = true, enabled = name.isNotBlank())
+            Dim(tr("Code d'invitation (facultatif)"), Modifier.padding(start = 6.dp, top = 14.dp, bottom = 6.dp))
+            Field(code, { code = it }, hint = tr("Celui d'un ami ou d'un créateur"), icon = Icon.Handshake, limit = 32, done = ::enter, back = pal.panel)
+            if (!fits) Txt(tr("Ce code n'est pas complet. Corrige-le, ou laisse vide."), Modifier.padding(start = 6.dp, top = 6.dp), Type.small, pal.red)
+            Spacer(Modifier.height(14.dp))
+            Button(tr("C'est parti"), ::enter, Modifier.fillMaxWidth(), main = true, enabled = name.isNotBlank() && fits)
             Spacer(Modifier.height(12.dp))
             Button(tr("J'ai déjà Zogmate sur mon PC"), { linking = true }, Modifier.fillMaxWidth(), icon = Icon.Devices)
         }
@@ -98,11 +104,14 @@ fun LinkSheet(close: () -> Unit) {
     val scope = rememberCoroutineScope()
     var code by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    /** Plus aucun appareil : son code de secours suffit. */
+    var rescuing by rememberSaveable { mutableStateOf(false) }
+    val length = if (rescuing) RESCUE_LENGTH else CODE_LENGTH
     fun go() {
-        if (code.length < CODE_LENGTH || busy) return
+        if (code.length < length || busy) return
         busy = true
         scope.launch {
-            val ok = store.claim(code)
+            val ok = store.claim(if (rescuing) grouped(code) else code)
             busy = false
             if (ok) {
                 store.toast(tr("C'est fait : tes amis et tes serveurs sont là."))
@@ -113,14 +122,15 @@ fun LinkSheet(close: () -> Unit) {
     Sheet(close) {
         SheetTitle(
             tr("Reprendre ton compte"),
-            tr("Sur ton autre appareil, ouvre Réglages, « Mes appareils », puis « Ajouter un appareil »."),
+            if (rescuing) tr("Avec le code de secours que tu as noté, ou son image.")
+            else tr("Sur ton autre appareil, ouvre Réglages, « Mes appareils », puis « Ajouter un appareil »."),
         )
         var scanning by rememberSaveable { mutableStateOf(false) }
         if (canScan()) {
             Button(tr("Scanner le QR code"), { scanning = true }, Modifier.fillMaxWidth(), icon = Icon.Camera, main = true, enabled = !busy)
             Dim(tr("Ou tape le code affiché :"), Modifier.padding(start = 6.dp, top = 16.dp, bottom = 8.dp))
         }
-        if (scanning) Scanner({ scanning = false }) { read -> scanning = false; code = read; go() }
+        if (scanning) Scanner({ scanning = false }) { read -> scanning = false; rescuing = read.length == RESCUE_LENGTH; code = read; go() }
         if (busy) Row(
             Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(Big).background(pal.field).padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite },
             Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
@@ -128,19 +138,27 @@ fun LinkSheet(close: () -> Unit) {
             CircularProgressIndicator(Modifier.size(24.dp), pal.accent, 3.dp)
             Column {
                 Txt(tr("On cherche ton compte"), style = Type.label, color = pal.strong)
-                Dim(tr("Garde le code affiché sur l'autre appareil. Cela peut prendre une minute."))
+                Dim(if (rescuing) tr("Quelques secondes.") else tr("Garde le code affiché sur l'autre appareil. Cela peut prendre une minute."))
             }
         }
         // Avec un appareil photo, le clavier attend qu'on touche les cases : il cacherait le bouton.
-        CodeField(code, !canScan(), { next ->
-            val full = next.length == CODE_LENGTH && next != code
+        androidx.compose.runtime.key(rescuing) { CodeField(code, !canScan(), { next ->
+            val full = next.length == length && next != code
             code = next
             // Le dernier caractère suffit : rien à valider.
             if (full) go()
-        }, ::go)
+        }, ::go, length, if (rescuing) 4 else 5, if (rescuing) 3 else 4, if (rescuing) tr("Ton code de secours") else tr("Code de ton PC")) }
+        if (rescuing) {
+            val open = openRescue { read -> code = read; go() }
+            Item(tr("Ouvrir l'image du code"), sub = tr("Celle que tu as enregistrée, ou une photo"), icon = Icon.Image, enabled = !busy, onClick = open)
+        }
+        if (!busy) Item(
+            if (rescuing) tr("Reprendre depuis un autre appareil") else tr("J'ai un code de secours"), icon = if (rescuing) Icon.Devices else Icon.Key,
+            sub = if (rescuing) "" else tr("Si tu n'as plus ton PC ni ton ancien téléphone"), onClick = { rescuing = !rescuing; code = "" },
+        )
         Actions {
             Button(tr("Annuler"), close)
-            Button(if (busy) tr("Un instant…") else tr("Reprendre"), ::go, main = !canScan(), enabled = code.length == CODE_LENGTH && !busy)
+            Button(if (busy) tr("Un instant…") else tr("Reprendre"), ::go, main = !canScan(), enabled = code.length == length && !busy)
         }
     }
 }
@@ -217,7 +235,7 @@ fun Servers(state: State, modifier: Modifier = Modifier, picked: () -> Unit = {}
             Section(if (groups.size > 1 || folders.isNotEmpty()) title else "") { for (b in list) row(b) }
         }
     }
-    about?.let { BookmarkSheet(it) { about = null } }
+    about?.let { BookmarkSheet(state, it) { about = null } }
     arranging?.let { FolderSheet(it) { arranging = null } }
 }
 
@@ -236,7 +254,7 @@ private fun FolderSheet(f: Folder, close: () -> Unit) {
 }
 
 @Composable
-private fun BookmarkSheet(b: Bookmark, close: () -> Unit) {
+fun BookmarkSheet(state: State, b: Bookmark, close: () -> Unit) {
     val store = LocalStore.current
     val hands = LocalHands.current
     fun change(f: (Bookmark) -> Bookmark?) {
@@ -259,6 +277,16 @@ private fun BookmarkSheet(b: Bookmark, close: () -> Unit) {
         )
         Item(tr("Ranger dans un dossier"), icon = Icon.Folder, onClick = { page = "folder" })
         Item(tr("Inviter un ami"), sub = tr("Envoie le lien de ce serveur"), icon = Icon.PersonAdd, onClick = { hands.share(invitation(b.address)); close() })
+        val here = state.online && sameServer(b.address, state.address)
+        if (b.address in state.account.adminOf) Item(
+            // Il faut y être pour les voir, et donc quitter celui d'où je parle.
+            if (here || state.phase == com.zogmate.app.Phase.Off) tr("Réglages du serveur") else tr("Entrer et ouvrir les réglages du serveur"), icon = Icon.Settings,
+            onClick = {
+                close()
+                store.plan(com.zogmate.app.Landing(b.address, setup = true))
+                hands.join(b.address)
+            },
+        )
         Item(tr("Retirer de la liste"), icon = Icon.Delete, danger = true, onClick = { change { null } })
     }
 }

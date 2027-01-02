@@ -13,6 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
+use tokio::sync::oneshot;
 use zogmate_client::account::{self, Bundle};
 use zogmate_client::announcer::Announcer;
 use zogmate_client::audio::{self, AudioOptions, Blocks, Controls, Through, TransmitMode};
@@ -21,8 +22,10 @@ use zogmate_client::clip::Cut;
 use zogmate_client::courier::{self, Courier, Desk};
 use zogmate_client::fed;
 use zogmate_client::giphy;
+use zogmate_client::glance;
 use zogmate_client::mic::{Calibration, TARGET_DB};
 use zogmate_client::net;
+use zogmate_client::rescue;
 use zogmate_client::saver::{self, InGame, Saver};
 use zogmate_client::scan;
 use zogmate_client::screen::{ShareOptions, Source};
@@ -60,6 +63,10 @@ pub struct Hub {
     cut: Mutex<Option<Cut>>,
     /// Dernier état des voix annoncé.
     voices: Mutex<Value>,
+    /// Les réglages de la dernière copie de secours envoyée.
+    rescued: Mutex<String>,
+    /// Le coup d'œil en cours s'arrête quand on lâche ceci.
+    glancing: Mutex<Option<oneshot::Sender<()>>>,
 }
 
 #[derive(Deserialize)]
@@ -237,6 +244,18 @@ fn write_wav(path: &str, sound: &[f32]) -> Result<()> {
     std::fs::write(path, out).context("son impossible à écrire")
 }
 
+/// Pourquoi le registre n'a pas pris, ou pas rendu, une copie de secours.
+fn refusal(code: &str) -> anyhow::Error {
+    anyhow!(match code {
+        "rescue_unknown" =>
+            "aucun compte trouvé avec ce code. Vérifie-le : si tu en as créé un autre depuis, seul le dernier marche",
+        "rescue_replaced" => "ce code a été changé ou supprimé depuis un autre de tes appareils",
+        "too_many" => "trop d'essais aujourd'hui. Réessaie demain",
+        "network" => "Zogmate ne répond pas. Vérifie ta connexion, puis réessaie",
+        _ => "le code de secours n'est pas disponible pour l'instant. Réessaie plus tard",
+    })
+}
+
 /// Attend une réponse de l'annuaire. À n'appeler que d'un fil qui a le temps.
 fn wait<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     tokio::runtime::Builder::new_current_thread()
@@ -312,6 +331,8 @@ impl Hub {
             mic: Mutex::default(),
             cut: Mutex::default(),
             voices: Mutex::default(),
+            rescued: Mutex::default(),
+            glancing: Mutex::default(),
         });
         let me = Arc::downgrade(&hub);
         hub.controls.on_change(Arc::new(move || {
@@ -509,12 +530,36 @@ impl Hub {
             }
             "sync" => return self.sync(),
             "claim" => {
-                let bundle = wait(account::claim_within(
-                    &field(&args, "code")?,
-                    CLAIM_PATIENCE,
-                ))?;
+                let code = field(&args, "code")?;
+                // Un code de secours ouvre une copie ; l'autre attend un appareil allumé.
+                let bundle = match rescue::normalize_code(&code) {
+                    Some(code) => {
+                        let sealed = purse::seek_rescue(&code).map_err(|e| refusal(&e))?;
+                        rescue::open(&code, &sealed)?
+                    }
+                    None => wait(account::claim_within(&code, CLAIM_PATIENCE))?,
+                };
                 return self.install(&bundle);
             }
+            "rescue_new" => {
+                let code = rescue::new_code();
+                self.keep_rescue(&code, true).map_err(|e| refusal(&e))?;
+                let mut account = lock(&self.account);
+                let known = json!({ "rescue": code });
+                account.patch(known.as_object().cloned().unwrap_or_default())?;
+                return Ok(account.json());
+            }
+            "rescue_drop" => {
+                purse::drop_rescue(&self.home).map_err(|e| refusal(&e))?;
+                let mut account = lock(&self.account);
+                let none = json!({ "rescue": "" });
+                account.patch(none.as_object().cloned().unwrap_or_default())?;
+                return Ok(account.json());
+            }
+            // Vrai : ce code ne vaut plus rien, un autre appareil l'a changé ou supprimé.
+            "rescue_refresh" => return self.refresh_rescue().map(Value::from),
+            "glance" => self.glance(field(&args, "server")?, args["password"].as_str()),
+            "glance_stop" => *lock(&self.glancing) = None,
             "offer" => {
                 let code = account::new_code();
                 let bundle = self.bundle()?;
@@ -647,13 +692,12 @@ impl Hub {
             }
             // Rien : il n'y a pas de clé pour chercher.
             "gifs" => {
-                let own = lock(&self.account).json()["giphy_key"].clone();
-                let Some(key) = giphy::key(own.as_str().unwrap_or("")) else {
+                let Some(key) = giphy::key() else {
                     return Ok(Value::Null);
                 };
                 let english = args["english"].as_bool() == Some(true);
                 let from = args["offset"].as_u64().unwrap_or(0) as usize;
-                let found = giphy::search(&key, &field(&args, "query")?, english, from)?;
+                let found = giphy::search(key, &field(&args, "query")?, english, from)?;
                 let found = found.iter().map(|g| {
                     json!({
                         "id": g.id, "title": g.title, "preview": g.preview, "full": g.full,
@@ -917,6 +961,55 @@ impl Hub {
         // Il portait l'ancienne identité.
         *lock(&self.courier) = None;
         Ok(account.json())
+    }
+
+    /// Range une copie de mon compte sous ce code. L'erreur est le code du refus.
+    fn keep_rescue(&self, code: &str, fresh: bool) -> Result<(), String> {
+        let sealed = {
+            let account = lock(&self.account);
+            Bundle::from_device(&self.home, account.rescued_by(code), account.stamp())
+                .and_then(|bundle| rescue::seal(code, &bundle))
+        };
+        let sealed = sealed.map_err(|_| "unavailable".to_string())?;
+        purse::keep_rescue(&self.home, code, &sealed, fresh)
+    }
+
+    /// La copie de secours suit mes amis, mes serveurs et mes préférences.
+    fn refresh_rescue(&self) -> Result<bool> {
+        let (code, now) = {
+            let account = lock(&self.account);
+            let code = account.json()["rescue"].as_str().unwrap_or("").to_string();
+            (code, account.shared())
+        };
+        let mut sent = lock(&self.rescued);
+        if code.is_empty() || *sent == now {
+            return Ok(false);
+        }
+        match self.keep_rescue(&code, false) {
+            Ok(()) => *sent = now,
+            Err(e) if e == "rescue_replaced" => return Ok(true),
+            Err(e) => bail!(refusal(&e)),
+        }
+        Ok(false)
+    }
+
+    /// Regarde les canaux d'un serveur sans y entrer, jusqu'à « glance_stop ».
+    fn glance(self: &Arc<Self>, server: String, password: Option<&str>) {
+        let (stop, stopped) = oneshot::channel();
+        *lock(&self.glancing) = Some(stop);
+        let (host, home) = (self.host.clone(), self.home.clone());
+        let password = password.filter(|p| !p.is_empty()).map(String::from);
+        std::thread::spawn(move || {
+            let tell = |seen| {
+                host.event(json!({ "on": "glance", "server": server, "seen": seen }).to_string());
+            };
+            if let Err(e) = wait(glance::watch(&server, &home, password, stopped, tell)) {
+                let error = format!("{e:#}");
+                let old = error.contains(glance::TOO_OLD);
+                let over = json!({ "on": "glance", "server": server, "error": error, "old": old });
+                host.event(over.to_string());
+            }
+        });
     }
 
     /// Prend les réglages les plus récents de mes appareils, ou dépose les miens.

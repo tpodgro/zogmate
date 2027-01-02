@@ -29,6 +29,8 @@ data class Prefs(
     /** Ce que je montre : son petit côté en points, ou 0 si je n'ai rien choisi, et ses images par seconde. */
     val height: Int = 0,
     val rate: Int = 0,
+    /** La mèche de mon tour, autour de la table de poker. */
+    val pokerFuse: Boolean = true,
 ) {
     val sharp get() = if (height != 0) height else if (thrift) 480 else 720
     val pace get() = if (rate != 0) rate else if (thrift) 15 else 24
@@ -48,7 +50,7 @@ object Local {
             file.getBoolean("vibrate", true), file.getBoolean("batteryTold", false), file.getBoolean("reachable", false),
             file.getBoolean("toured", false), file.getBoolean("micChecked", false), file.getInt("gameVolume", 100),
             file.getBoolean("lobby", false), file.getBoolean("thrift", false), file.getBoolean("pokerCall", true),
-            file.getInt("sharp", 0), file.getInt("pace", 0),
+            file.getInt("sharp", 0), file.getInt("pace", 0), file.getBoolean("pokerFuse", true),
         )
     }
 
@@ -58,7 +60,7 @@ object Local {
         file.edit().putString("theme", p.theme).putBoolean("preview", p.preview).putBoolean("awake", p.awake)
             .putBoolean("vibrate", p.vibrate).putBoolean("batteryTold", p.batteryTold).putBoolean("reachable", p.reachable)
             .putBoolean("toured", p.toured).putBoolean("micChecked", p.micChecked).putInt("gameVolume", p.gameVolume).putBoolean("lobby", p.lobby)
-            .putBoolean("thrift", p.thrift).putBoolean("pokerCall", p.pokerCall)
+            .putBoolean("thrift", p.thrift).putBoolean("pokerCall", p.pokerCall).putBoolean("pokerFuse", p.pokerFuse)
             .putInt("sharp", p.height).putInt("pace", p.rate).apply()
     }
 }

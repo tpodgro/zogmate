@@ -15,8 +15,9 @@ const STAMP: &str = "account_updated";
 const DEEDS: &str = "deeds";
 /// Ce qui n'appartient qu'à cet appareil, comme `Settings::shared_toml` : son micro,
 /// son haut-parleur et ses volumes ne sont pas ceux d'un autre.
-const MINE: [&str; 34] = [
+const MINE: [&str; 35] = [
     STAMP,
+    "admin_of",
     DEEDS,
     "sync_devices",
     "input_device",
@@ -229,6 +230,15 @@ impl Account {
         for f in friends(&mut table) {
             SEEN.iter().for_each(|k| drop(f.remove(*k)));
         }
+        table.to_string()
+    }
+
+    /// Ce que range un code de secours : repris de là, le compte connaît son code et
+    /// se sait sauvegardé.
+    pub fn rescued_by(&self, code: &str) -> String {
+        let mut table: Table = self.shared().parse().unwrap_or_default();
+        table.insert("rescue".into(), code.into());
+        table.insert("backed_up".into(), true.into());
         table.to_string()
     }
 

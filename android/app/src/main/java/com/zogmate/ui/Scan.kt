@@ -118,7 +118,7 @@ fun canScan(): Boolean {
 
 /** L'appareil photo en grand, jusqu'à lire ce que `read` reconnaît. `typed` : on peut aussi taper un code. */
 @Composable
-fun Scanner(close: () -> Unit, read: (String) -> String? = ::deviceCode, aim: String = tr("Vise le QR code affiché sur ton autre appareil."), typed: Boolean = true, found: (String) -> Unit) {
+fun Scanner(close: () -> Unit, read: (String) -> String? = { deviceCode(it) ?: rescueIn(it) }, aim: String = tr("Vise le QR code affiché sur ton autre appareil."), typed: Boolean = true, found: (String) -> Unit) {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(context.granted(Manifest.permission.CAMERA)) }
     var refused by remember { mutableStateOf(false) }
@@ -139,7 +139,7 @@ fun Scanner(close: () -> Unit, read: (String) -> String? = ::deviceCode, aim: St
                     done -> {}
                     code == null -> wrong = when {
                         pcLink(text) != null -> tr("Ce QR code sert à connecter un PC : va dans Toi, Mes appareils, « Connecter un PC ».")
-                        deviceCode(text) != null -> tr("Ce QR code sert à reprendre un compte sur ce téléphone. Sur ton PC, choisis « J'ai déjà Zogmate ».")
+                        deviceCode(text) != null || rescueIn(text) != null -> tr("Ce QR code sert à reprendre un compte sur ce téléphone. Sur ton PC, choisis « J'ai déjà Zogmate ».")
                         else -> tr("Ce QR code ne vient pas de Zogmate.")
                     }
                     else -> {

@@ -10,12 +10,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 use zogmate_client::follow::Follow;
-use zogmate_client::net;
+use zogmate_client::{net, rescue};
 use zogmate_proto::skin::{self, SLOTS};
 use zogmate_proto::sparks::Proof;
 use zogmate_proto::{pokes, voices};
 use zogmate_registre::http::Answer;
 use zogmate_registre::offers::Seen;
+use zogmate_registre::rescue::{Found, Seek};
 use zogmate_registre::rules::{self, Catalogue};
 use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
 
@@ -107,6 +108,9 @@ fn ask<T: DeserializeOwned>(
         // Seule cette adresse accepte une demande aussi lourde.
         at = at.replace("/sparks/v1", "/sparks/feedback");
     }
+    if let Action::KeepRescue { .. } = action {
+        at = at.replace("/sparks/v1", "/sparks/secours");
+    }
     let mut again = true;
     loop {
         let now = zogmate_registre::now();
@@ -126,15 +130,19 @@ fn ask<T: DeserializeOwned>(
     }
 }
 
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(20)))
+        .http_status_as_error(false)
+        .user_agent(concat!("Zogmate/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into()
+}
+
 fn worker(home: PathBuf, host: Arc<dyn Host>) -> mpsc::Sender<Action> {
     let (tx, todo) = mpsc::channel::<Action>();
     std::thread::spawn(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(Duration::from_secs(20)))
-            .http_status_as_error(false)
-            .user_agent(concat!("Zogmate/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .into();
+        let agent = agent();
         let mut ahead = 0;
         for action in todo {
             let told = if about_offer(&action) {
@@ -150,6 +158,39 @@ fn worker(home: PathBuf, host: Arc<dyn Host>) -> mpsc::Sender<Action> {
         }
     });
     tx
+}
+
+/// Range la copie chiffrée de mon compte que ce code ouvrira. `fresh` : il remplace
+/// celui d'avant. L'erreur est le code du refus.
+pub fn keep_rescue(home: &Path, code: &str, sealed: &[u8], fresh: bool) -> Result<(), String> {
+    let action = Action::KeepRescue {
+        place: rescue::place(code),
+        sealed: zogmate_registre::rescue::pack(sealed),
+        fresh,
+    };
+    ask::<Value>(&agent(), home, &mut 0, &action).map(drop)
+}
+
+pub fn drop_rescue(home: &Path) -> Result<(), String> {
+    ask::<Value>(&agent(), home, &mut 0, &Action::DropRescue).map(drop)
+}
+
+/// La copie chiffrée qu'un code de secours ouvre. Rien ne dit qui la demande.
+pub fn seek_rescue(code: &str) -> Result<Vec<u8>, String> {
+    let lost = || "network".to_string();
+    let at = url().replace("/sparks/v1", "/sparks/secours/ouvrir");
+    let place = rescue::place(code);
+    let body = serde_json::to_string(&Seek { place }).map_err(|_| lost())?;
+    let sent = (agent().post(&at))
+        .header("Content-Type", "application/json")
+        .send(body);
+    let text = sent.map_err(|_| lost())?.body_mut().read_to_string();
+    let reply: Value = serde_json::from_str(&text.map_err(|_| lost())?).map_err(|_| lost())?;
+    if let Some(error) = reply["error"].as_str() {
+        return Err(error.to_string());
+    }
+    let found = serde_json::from_value::<Found>(reply).ok();
+    (found.and_then(|f| zogmate_registre::rescue::unpack(&f.sealed))).ok_or_else(lost)
 }
 
 /// Un serveur hébergé par Zogmate : le registre répond où en est l'offre, pas mon
