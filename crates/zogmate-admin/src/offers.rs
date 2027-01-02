@@ -28,6 +28,10 @@ pub enum Order {
     },
     Stop(String),
     Restart(String),
+    Places {
+        id: String,
+        places: u32,
+    },
     Delete(String),
 }
 
@@ -81,6 +85,7 @@ impl Order {
             .to_vec(),
             Self::Stop(id) => vec!["couper".into(), id.clone()],
             Self::Restart(id) => vec!["relancer".into(), id.clone()],
+            Self::Places { id, places } => vec!["places".into(), id.clone(), places.to_string()],
             Self::Delete(id) => vec!["supprimer".into(), id.clone(), "--oui".into()],
         };
         let whole =
@@ -100,6 +105,7 @@ impl Order {
             ),
             Self::Stop(id) => format!("Serveur offert {id} coupé"),
             Self::Restart(id) => format!("Serveur offert {id} relancé"),
+            Self::Places { id, places } => format!("Serveur offert {id} : {places} places"),
             Self::Delete(id) => format!("Serveur offert {id} supprimé"),
         })
     }

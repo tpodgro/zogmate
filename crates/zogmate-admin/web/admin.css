@@ -176,3 +176,5 @@ dialog .fin { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8p
 .tableau td, .tableau tbody th { white-space: nowrap; }
 .tableau thead th { vertical-align: bottom; }
 .tableau tfoot { color: var(--texte-fort); font-weight: 600; }
+/* Les actions d'un serveur offert, sous sa description. */
+.lignes .actions { flex-basis: 100%; }

@@ -281,7 +281,7 @@ fn offered_servers_go_through_their_tool() {
     let socket = std::os::unix::net::UnixListener::bind(s.dir.join("offrir.sock")).unwrap();
     let tool = std::thread::spawn(move || {
         let mut got = vec![];
-        for _ in 0..3 {
+        for _ in 0..4 {
             let (mut stream, _) = socket.accept().unwrap();
             let lines = std::io::BufReader::new(&stream).lines();
             let lines: Vec<String> = lines
@@ -309,7 +309,10 @@ fn offered_servers_go_through_their_tool() {
     assert!(made.contains("abcdef"), "{made}");
     let (status, taken) = ask(&signed, &create("pris"));
     assert!(status == 422 && taken.contains("existe déjà"), "{taken}");
+    let more = r#"{"places":{"id":"potes","places":40}}"#;
+    assert_eq!(ask(&signed, more).0, 200);
     let got = tool.join().unwrap();
+    assert_eq!(got[3], ["places", "potes", "40"]);
     assert_eq!(got[1][..3], ["creer", "potes", "Les potes"]);
     // Un nom sur deux lignes ne part même pas vers l'outil.
     assert_eq!(ask(&signed, r#"{"stop":"potes\nautre"}"#).0, 422);

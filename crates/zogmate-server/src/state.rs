@@ -902,7 +902,7 @@ impl Server {
         }
         *self.settings.write().unwrap_or_else(|e| e.into_inner()) = new.clone();
         let mut st = self.lock();
-        st.store.set_settings(new.clone());
+        st.store.set_settings(self.limits.kept(new.clone()));
         Self::broadcast_locked(
             &st,
             &ServerMsg::ServerInfo {

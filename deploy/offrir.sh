@@ -6,6 +6,7 @@
 #   sudo zogmate-offrir liste                        qui tourne, et ce qu'il consomme
 #   sudo zogmate-offrir couper les-potes             éteint, sans rien effacer
 #   sudo zogmate-offrir relancer les-potes
+#   sudo zogmate-offrir places les-potes 40          change ses places, et le relance
 #   sudo zogmate-offrir supprimer les-potes --oui    éteint, et efface 30 jours après
 #   sudo zogmate-offrir recuperer les-potes          annule une suppression
 #   sudo zogmate-offrir exporter les-potes           archive à rendre au groupe
@@ -34,7 +35,7 @@ FIRST=10110
 LAST=10129
 
 stop() { echo "$1" >&2; exit 1; }
-usage() { sed -n '4,14s/^# \{0,1\}//p' "$0" >&2; exit 1; }
+usage() { sed -n '4,15s/^# \{0,1\}//p' "$0" >&2; exit 1; }
 
 ORDER="${1:-}"
 [ -n "$ORDER" ] || usage
@@ -304,7 +305,7 @@ fi
 if [ "$ORDER" = ordre ]; then
     while IFS= read -r LINE && [ -n "$LINE" ] && [ $# -lt 12 ]; do set -- "$@" "$LINE"; done
     case "${1:-}" in
-        etat|creer|couper|relancer|supprimer) CODE=0; "$SELF" "$@" 2>&1 || CODE=$? ;;
+        etat|creer|couper|relancer|places|supprimer) CODE=0; "$SELF" "$@" 2>&1 || CODE=$? ;;
         *) echo "Ordre inconnu."; CODE=1 ;;
     esac
     echo "FIN $CODE"
@@ -316,6 +317,11 @@ exec 9>"$CONF/.verrou"
 flock 9
 
 port_of() { sed -n 's/^bind = ".*:\([0-9]*\)"$/\1/p' "$CONF/$1.toml"; }
+# Zéro voudrait dire « sans plafond ».
+count() { # ce que c'est, nombre
+    case "$2" in ""|0*|*[!0-9]*) stop "$1 attend un nombre supérieur à zéro." ;; esac
+    [ "${#2}" -le 6 ] || stop "$1 : nombre trop grand."
+}
 limit_of() { sed -n "s/^$2 = \([0-9]*\)$/\1/p" "$CONF/$1.toml"; }
 name_of() { sed -n 's/^name = "\(.*\)"$/\1/p' "$CONF/$1.toml"; }
 unit() { # stop | restart | reset-failed, identifiant
@@ -395,9 +401,7 @@ creer)
     PLACES=20 FILE=25 DISK=1024 OUT=50
     while [ $# -gt 0 ]; do
         [ $# -ge 2 ] || usage
-        # Zéro voudrait dire « sans plafond ».
-        case "$2" in ""|0*|*[!0-9]*) stop "$1 attend un nombre supérieur à zéro." ;; esac
-        [ "${#2}" -le 6 ] || stop "$1 : nombre trop grand."
+        count "$1" "$2"
         case "$1" in
             --places) PLACES="$2" ;;
             --fichier) FILE="$2" ;;
@@ -463,6 +467,15 @@ relancer)
     light "$1"
     echo "« $1 » tourne."
     welcome "$1"
+    ;;
+places)
+    exists "${1:-}"
+    count places "${2:-}"
+    sed "s/^max_clients = .*/max_clients = $2/" "$CONF/$1.toml" > "$CONF/.$1.nouveau"
+    mv "$CONF/.$1.nouveau" "$CONF/$1.toml"
+    # Un serveur coupé reste coupé. Les autres ne lisent leurs plafonds qu'au démarrage.
+    [ -e "$CONF/$1.coupe" ] || light "$1"
+    echo "« $1 » a maintenant $2 places."
     ;;
 supprimer)
     exists "${1:-}"
