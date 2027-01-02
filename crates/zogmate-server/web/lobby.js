@@ -162,7 +162,7 @@ const TINTS = { ink: ['#141518', 1], white: ['#fff', 1], tongue: ['#ff6f61', 1],
 const tintOf = (tint) => TINTS[tint] || tint;
 
 // Le visage d'un instant : des formes pleines, ou des traits si `width` compte.
-function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, pose = POSES.calm } = {}, solid = false) {
+function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, pose = POSES.calm, gum } = {}, solid = false) {
   const look = FACES[form.face - 1], eyes = form.skin.yeux ? EYES()[form.skin.yeux - 1].slice(1) : look.eyes, worn = form.skin.bouche ? MOUTHS[form.skin.bouche - 1] : null;
   // Des yeux choisis remplacent celui du Cyclope ; une bouche choisie, ses détails.
   const on = clamp(t), extra = worn ? worn[2] : look.extra, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, one = oneEyed(form);
@@ -217,12 +217,23 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   }
   const tall = mixed(open * 54, 66 + 6 * Math.sin(t * 27), shout) * (one ? 0.8 : 1);
   my -= 6 * shout;
+  const middle = (k) => my + smile * (9 - 20 * k * k) - skew * k * 7 + (1 - Math.abs(k)) * 0.5;
+  const bulge = (k) => Math.sqrt(Math.max(0, 1 - k * k)), part = 0.42 - 0.27 * Math.max(0, smile), top = (k) => middle(k) - tall * part * bulge(k), low = (k) => middle(k) + tall * (1 - part) * bulge(k);
+  // Des lèvres épousent les bords de la bouche ouverte. `x` au-delà du coin le suit d'un bloc.
+  const lip = (upper, [x, y]) => {
+    const from = worn[1][0] + 8, k = clamp(x / from, -1, 1);
+    return [200 + k * (w + 11) + x - k * from, upper ? top(k) + y * 0.8 : low(k) - 3 * bulge(k) + y * 0.75];
+  };
   // Une bouche dessinée à part : ce qu'elle ajoute, sous la bouche puis par-dessus.
-  const extras = (under) => worn?.[3] && mood !== 'away' && faceLayers('bouche', worn[3], t, add, (has) => !(solid && has('3')) && !has('t') && has('u') === under && !has(tall < (extra === 'grin' ? 40 : 5) ? 'g' : 'r'), (has, points, first) => {
+  const extras = (under) => worn?.[3] && mood !== 'away' && faceLayers('bouche', worn[3], t, add, (has) => !(solid && has('3')) && !has('t') && has('u') === under && !has(tall < (extra === 'grin' ? 40 : 5) ? 'g' : 'r'), (has, points, first, about) => {
+    if (tall >= 5 && (has('h') || has('i'))) {
+      const [a, b] = about || [], [c, d] = about ? lip(has('h'), about) : [];
+      return { points: points.map((p) => (about ? [c + p[0] - a, d + p[1] - b] : lip(has('h'), p))), alpha: twinkle(has, first, t) };
+    }
     const beat = has('b') ? 1 + on * 0.06 * Math.sin(t * 2.6) : 1, down = has('j') && tall >= 5 ? tall * 0.55 : 0;
     return { points: points.map(([a, b]) => [200 + a * beat, my + b * beat + down]), alpha: twinkle(has, first, t) };
   });
-  const middle = (k) => my + smile * (9 - 20 * k * k) - skew * k * 7 + (1 - Math.abs(k)) * 0.5, line = (f, wide, back) => span(17, (i) => { const k = (i / 8 - 1) * (back ? -1 : 1); return [200 + k * wide, f(k)]; });
+  const line = (f, wide, back) => span(17, (i) => { const k = (i / 8 - 1) * (back ? -1 : 1); return [200 + k * wide, f(k)]; });
   // Un contour : le bord du haut, puis celui du bas à rebours.
   const shape = (up, down, wide) => [...line(up, wide), ...line(down, wide, true).slice(1, 16)];
   // Ce qu'elle pose sur les dents du haut, qui la suivent : `gum` et `end`, leurs bords.
@@ -232,7 +243,15 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   // Où tenir un objet en volume, si elle en a un.
   parts.mouth = [200 + mx, my + my0, tall < 5];
   extras(true);
-  const done = () => { extras(false); return parts; };
+  // À plat, sa bulle de chewing-gum : en volume, `solidParts` la peint.
+  const chewed = !solid && worn?.[3] && mood !== 'away' && gumOf(worn[3]);
+  const done = () => {
+    extras(false);
+    if (chewed) for (const [points, ink, alpha, width] of gumShapes([200 + chewed[0], my + chewed[1]], [200 + chewed[3], my + chewed[4]], chewed[6], gum, talking, t)) add([ink, alpha], width, points);
+    // En volume, `solidParts` peint le jet.
+    if (worn?.[3] && !solid) for (const p of jets(worn[3], t, level + shout, ([a, b]) => [200 + a, my + b])) add([p.color, p.alpha], 0, p.points);
+    return parts;
+  };
   if (tall < 5) {
     if (extra === 'cat') {
       add('tongue', 0, [[190, my - 17], [210, my - 17], [200, my - 7]]);
@@ -251,7 +270,6 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
     if (extra === 'rabbit') { const b = middle(0) + 1; add('ink', 0, [[183, b], [217, b], [215, b + 25], [185, b + 25]]); for (const a of [187, 201.5]) add('white', 0, [[a, b + 2], [a + 11.5, b + 2], [a + 11.5, b + 21], [a, b + 21]]); }
     return done();
   }
-  const bulge = (k) => Math.sqrt(Math.max(0, 1 - k * k)), part = 0.42 - 0.27 * Math.max(0, smile), top = (k) => middle(k) - tall * part * bulge(k), low = (k) => middle(k) + tall * (1 - part) * bulge(k);
   if (extra === 'lips') add('red', 0, shape((k) => top(k) - 9 * bulge(k), (k) => low(k) + 11 * bulge(k), w + 14));
   add('ink', 0, shape(top, low, w + 5));
   if (mood === 'away' || tall < 16) return done();
@@ -1291,7 +1309,7 @@ function lobbyPeople(dt) {
   for (const c of here) {
     let p = lobby.people.get(c.id);
     if (!p) {
-      p = { seat: found.get(c.id), life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, turn: +lobby.facing, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, cry: { usual: 0.58, held: 0, now: 0 }, base: null, at: null, up: null, raise: 0, bubble: null };
+      p = { seat: found.get(c.id), life: calm ? 1 : 0, level: 0, smooth: 0, spoke: -9e9, near: 0, pose: { ...POSES.calm }, turn: +lobby.facing, gx: 0, gy: 0, aim: 0, lean: 0, blink: 2 + chance() * 4, cry: { usual: 0.58, held: 0, now: 0 }, gum: newGum(), base: null, at: null, up: null, raise: 0, bubble: null };
       lobby.people.set(c.id, p);
     }
     p.gone = false;
@@ -1299,6 +1317,7 @@ function lobbyPeople(dt) {
     p.name = c.nickname;
     p.color = badgeColor(c.nickname, lookOf(c.identity));
     p.mood = moodOf(c);
+    chewGum(p.gum, p.mood === 'talking', dt);
     const voice = voiceOf(c.id);
     p.level = ease(p.level, voice === null ? 0 : 0.16 + 0.84 * voice, voice === null ? 8 : 16, dt);
     hearCry(p.cry, voice, dt);
@@ -1541,7 +1560,7 @@ function drawScene(g, here, sum, w, h, ratio, t, dt) {
     const lamp = { sky: tone.map((c) => clamp(c / mean, 0.55, 1.6)), day: clamp((mean - 0.12) / 0.45), fx: hx / gap, fy: hy / gap, behind: y > fy, warm: near * (0.35 + 0.65 * lobby.fire) * (0.35 + 0.65 * night), own: Math.max(p.near * (0.5 + 0.5 * p.smooth), solid ? 0.3 * night : 0) };
     // Son ombre, sur le siège, du côté opposé au feu. Elle rétrécit sous un bond.
     const under = size * (1 - 0.35 * Math.min(1.6, pose.hop)), shade = [x - hx / gap * size * 0.1, y - hy / gap * size * 0.05, under * 0.5, under * 0.15, 0.42 * clamp(p.life)];
-    drawn.push({ x, y: y - hop, size, shade, form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock: pose.shock, shout: calm ? 0 : p.cry.now }, mood: p.mood, color: over ? blend(p.color, '#ffffff', 0.12) : p.color, light: lamp, gaze: { x: p.gx, y: p.gy, aim: p.aim, blink: p.blink < 0 && !calm }, ...startleTurn(pose, back, spin), pose });
+    drawn.push({ x, y: y - hop, size, shade, form: p.form, now: { t, level: calm ? 0 : p.smooth, pose: p.pose, life: p.life, lean: p.lean, shock: pose.shock, shout: calm ? 0 : p.cry.now, gum: calm ? undefined : p.gum }, mood: p.mood, color: over ? blend(p.color, '#ffffff', 0.12) : p.color, light: lamp, gaze: { x: p.gx, y: p.gy, aim: p.aim, blink: p.blink < 0 && !calm }, ...startleTurn(pose, back, spin), pose });
     names.push([id, p, x, y, size]);
   }
   if (!fireDone) putFire();
@@ -1612,7 +1631,7 @@ function drawCell(g, u, x, top, foot, step, tall, size, t, dt) {
   const goal = POSES[p.mood];
   for (const k in goal) p.pose[k] = ease(p.pose[k], goal[k], 5, dt);
   const s = startle(lobby.poked.get(u.id), true) || REST, big = size * 1.08;
-  startleBend(g, x, foot, big, s, () => paintFlame(g, x, foot, big, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, lean: s.lean, shock: s.shock, shout: still() ? 0 : p.cry.now }, mood: p.mood, color: p.color, ...startleTurn(s) }));
+  startleBend(g, x, foot, big, s, () => paintFlame(g, x, foot, big, { form: p.form, now: { t, level: still() ? 0 : p.smooth, pose: p.pose, life: 1, lean: s.lean, shock: s.shock, shout: still() ? 0 : p.cry.now, gum: still() ? undefined : p.gum }, mood: p.mood, color: p.color, ...startleTurn(s) }));
   startlePaint(g, x, foot, big, s);
   lobbySpot(u, x - step / 2, top, step, tall);
   lobby.heads.push({ id: u.id, x, y: foot - size * 1.05 });

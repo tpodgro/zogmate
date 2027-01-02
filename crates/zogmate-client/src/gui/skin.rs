@@ -4,6 +4,7 @@
 
 use super::carved;
 use super::flame::{BASE, BITE, Extra, Eye, Gaze, LAUGH, Lock, Mood, Now, ROUND, Tint, eye};
+use super::jets;
 use super::theme::mix;
 use eframe::egui::{Color32, Pos2, Vec2, pos2, vec2};
 use serde::Deserialize;
@@ -191,6 +192,11 @@ pub fn gem(skin: Skin) -> u8 {
 /// Les objets en vrai volume de cette famille : rien, s'il n'est que dessiné.
 pub fn carved(slot: usize, item: u8) -> Option<&'static [carved::Part]> {
     WARDROBE.carved.get(&(slot, item)).map(Vec::as_slice)
+}
+
+/// Ce qui jaillit d'une bouche du catalogue : rien, pour la plupart.
+pub fn jets(mouth: u8) -> &'static [jets::Jet] {
+    WARDROBE.jets.get(&mouth).map_or(&[], Vec::as_slice)
 }
 
 /// Le milieu d'un chapeau qui penche, à la hauteur `y`. `row` : son haut, le pas de ses
@@ -474,6 +480,7 @@ struct Drawings {
     eclats: Vec<u8>,
     milieux: Vec<Vec<f32>>,
     solides: HashMap<String, HashMap<u8, Vec<carved::Raw>>>,
+    jets: HashMap<u8, Vec<jets::Raw>>,
 }
 
 /// Comment un outil bouge dans sa main : voir `GESTES` dans `gen-accessoires.py`.
@@ -507,6 +514,7 @@ struct Wardrobe {
     /// Le milieu de chaque chapeau qui penche.
     midlines: Vec<Vec<f32>>,
     carved: HashMap<(usize, u8), Vec<carved::Part>>,
+    jets: HashMap<u8, Vec<jets::Jet>>,
 }
 
 static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
@@ -573,6 +581,9 @@ static WARDROBE: LazyLock<Wardrobe> = LazyLock::new(|| {
     });
     Wardrobe {
         carved: carved.collect(),
+        jets: (d.jets.into_iter())
+            .map(|(n, all)| (n, all.into_iter().filter_map(jets::Jet::new).collect()))
+            .collect(),
         gems: d.eclats,
         midlines: d.milieux,
         items,
@@ -686,19 +697,30 @@ pub fn layered_eye(
 }
 
 /// Ce qu'une bouche du catalogue ajoute, sous elle ou par-dessus, autour de `c`.
-/// `tall` : de combien elle s'ouvre ; `open` : si elle montre son intérieur.
+/// `tall` : de combien elle s'ouvre ; `open` : si elle montre son intérieur ;
+/// `lip` : où va un point de la lèvre du haut, ou de celle du bas, quand elle s'ouvre.
 pub fn mouth_layers(
     item: u8,
     add: &mut impl FnMut(Tint, f32, Vec<Pos2>),
     under: bool,
     c: Pos2,
     (tall, open): (f32, bool),
+    lip: &dyn Fn(bool, Pos2) -> Pos2,
     (t, solid): (f32, bool),
 ) {
     for l in wardrobe(slots::MOUTH, item).iter().flat_map(|i| &i.layers) {
         // En volume, un vrai objet remplace son dessin.
         let gone = solid && l.has('3') || l.has(if open { 'r' } else { 'g' });
         if gone || l.has('t') || l.has('u') != under {
+            continue;
+        }
+        let points = l.alive(t, 0.0, 0.0);
+        if tall >= 5.0 && (l.has('h') || l.has('i')) {
+            let to = |p: Pos2| lip(l.has('h'), p);
+            // Ce qui a une vie suit sa lèvre d'un bloc.
+            let by = l.life.map(|[x, y, ..]| to(pos2(x, y)) - pos2(x, y));
+            let put = |p: &Pos2| by.map_or_else(|| to(*p), |by| *p + by);
+            add_layer(l, add, twinkle(l, t), points.iter().map(put).collect());
             continue;
         }
         let beat = if l.has('b') {
@@ -712,7 +734,6 @@ pub fn mouth_layers(
             0.0
         };
         let put = |p: &Pos2| c + p.to_vec2() * beat + vec2(0.0, down);
-        let points = l.alive(t, 0.0, 0.0);
         add_layer(l, add, twinkle(l, t), points.iter().map(put).collect());
     }
 }

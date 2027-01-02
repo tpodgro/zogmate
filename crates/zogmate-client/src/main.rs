@@ -86,6 +86,8 @@ mod gifs;
 mod giving;
 #[path = "gui/glance.rs"]
 mod glance;
+#[path = "gui/gum.rs"]
+mod gum;
 #[path = "gui/hands.rs"]
 mod hands;
 #[path = "gui/hide.rs"]
@@ -100,6 +102,8 @@ mod host;
 mod host_ui;
 #[path = "gui/icons.rs"]
 mod icons;
+#[path = "gui/jets.rs"]
+mod jets;
 #[path = "gui/journey.rs"]
 mod journey;
 #[path = "gui/keep.rs"]
