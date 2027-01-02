@@ -1765,6 +1765,7 @@ const EN = new Map([
   ["Une tenue entière d'un coup. Ta silhouette ne change pas.", "A whole outfit at once. Your shape stays the same."],
   ["Les autres packs se débloquent dans l'application.", "The other packs are unlocked in the app."],
   ["Packs", "Packs"],
+  ["Tout", "All"],
   ["Forme", "Shape"],
   ["Nombre", "Number"],
   ["Barbe de 3 jours", "Stubble"],

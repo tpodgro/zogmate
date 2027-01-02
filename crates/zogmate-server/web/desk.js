@@ -944,7 +944,7 @@ function lookPage(box, nick) {
   if (!S.looks) deskNote(box, tr("Ce serveur ne montre pas encore les apparences : il faut qu'il passe à la 0.19."));
 }
 // L'atelier : ma flamme en grand, puis une page par partie, comme dans `look.rs`.
-const WARDROBE_PAGES = [['packs', 'Packs'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['maquillage', 'Maquillage'], ['tatouage', 'Tatouage'], ['barbe', 'Barbe'], ['parure', 'Parure'], ['outil', 'Outil']];
+const WARDROBE_PAGES = [['tout', 'Tout'], ['packs', 'Packs'], ['meches', 'Mèches'], ['matiere', 'Matière'], ['yeux', 'Yeux'], ['bouche', 'Bouche'], ['lunettes', 'Lunettes'], ['tete', 'Chapeau'], ['maquillage', 'Maquillage'], ['tatouage', 'Tatouage'], ['barbe', 'Barbe'], ['parure', 'Parure'], ['outil', 'Outil']];
 const NOTHING = { meches: 'Naturel', matiere: 'Unie' };
 // Une fois les Sparks allumés, seulement ce que j'ai le droit de porter.
 const offered = (slot, item) => !WARDROBE.retires[slot]?.includes(item) && WARDROBE.niveaux[slot][item - 1] <= WARDROBE.niveau_max && mayWear(S.clients.get(S.me)?.identity, slot, item);
@@ -1092,14 +1092,14 @@ function wardrobePage(g, me, nick, color) {
   ranks.onchange = () => { wardrobeRarity = ranks.value === '' ? null : +ranks.value; fill(); };
   if (levels.size > 1) finds.append(ranks);
   g.append(finds, tabs, stock);
-  let list, wanted = [], rarity = null, family = '', titled = false;
+  let list, wanted = [], everywhere = false, rarity = null, family = '', titled = false;
   // Un objet se trouve par son nom, sa famille ou sa rareté.
   const kept = (name, level) => (rarity === null || rarity === level) && allWithin(wanted, searchWords([name, family, WARDROBE.raretes[level]?.[0] || ''].map((text) => text && tr(text)).join(' ')));
   const shelf = (title) => { if (title) stock.append(el('h4', 'shelf', tr(title))); stock.append(list = el('div', 'shapes')); };
   const tile = (name, on, look, dress, pick, level, back = false) => {
     if (!kept(name, level)) return;
-    // Quand on cherche partout, chaque famille a son titre.
-    if (wanted.length && !titled) { titled = true; shelf(family); }
+    // Quand on montre toutes les familles, chacune a son titre.
+    if (everywhere && !titled) { titled = true; shelf(family); }
     const b = el('button', on ? 'on' : ''), label = el('span', '', tr(name)); b.type = 'button'; b.title = tr(name); b.setAttribute('aria-pressed', on);
     // Une cravate ou un costume dépasse du pied : plus petite, elle laisse voir l'objet au-dessus de son nom.
     const low = 400 * hangOf(skinOf(dress));
@@ -1112,7 +1112,7 @@ function wardrobePage(g, me, nick, color) {
   };
   const slotPage = (slot) => {
     // Un visage d'avant se défait en éléments séparés dès qu'on en touche un.
-    const part = ['yeux', 'bouche', 'parure'].includes(slot), [base, own] = part ? separated(form, choice, skin) : [choice, skin], open = !wanted.length;
+    const part = ['yeux', 'bouche', 'parure'].includes(slot), [base, own] = part ? separated(form, choice, skin) : [choice, skin], open = !everywhere;
     // Du plus commun au plus rare. Le nombre de mèches n'a pas de rareté.
     const levels = WARDROBE.niveaux[slot], plain = slot === 'meches', items = slotNames(slot).map((name, i) => [name, i + 1, levels[i]]).filter(([, n]) => offered(slot, n)).sort((a, b) => a[2] - b[2]);
     if (DOUBLE.includes(slot)) {
@@ -1146,7 +1146,7 @@ function wardrobePage(g, me, nick, color) {
     stock.append(row);
   };
   const page = (id) => {
-    const open = !wanted.length;
+    const open = !everywhere;
     if (id === 'packs') {
       const mine = PACKS.filter((p) => p.skin.every((n, i) => !n || offered(SLOTS[i], n)));
       if (open) { deskNote(stock, tr("Une tenue entière d'un coup. Ta silhouette ne change pas.") + (mine.length < PACKS.length ? ' ' + tr("Les autres packs se débloquent dans l'application.") : '')); shelf(); }
@@ -1178,13 +1178,14 @@ function wardrobePage(g, me, nick, color) {
   };
   function fill() {
     wanted = wantedWords(wardrobeQuery);
+    everywhere = wanted.length > 0 || wardrobeAt === 'tout';
     // Les packs et les mèches n'ont pas de rareté.
     ranks.disabled = !wanted.length && ['packs', 'meches'].includes(wardrobeAt);
     rarity = ranks.disabled ? null : wardrobeRarity;
     ranks.value = rarity ?? ''; ranks.style.setProperty('--rare', WARDROBE.raretes[rarity]?.[1] || 'var(--strong)');
     for (const b of tabs.children) { const on = !wanted.length && b.dataset.page === wardrobeAt; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); }
     stock.replaceChildren();
-    for (const [id, name] of pages) if (wanted.length || id === wardrobeAt) { family = name; titled = false; page(id); }
+    for (const [id, name] of pages) if (id !== 'tout' && (everywhere || id === wardrobeAt)) { family = name; titled = false; page(id); }
     if (S.protocol < 48 && skin.length > OLD_PLACES) deskNote(stock, tr("Ce serveur est trop ancien : les autres n'y voient pas tes seconds objets."));
     if (!stock.querySelector('.shapes > button')) deskNote(stock, tr('Aucun objet trouvé. Essaie un autre mot ou une autre rareté.'));
   }
