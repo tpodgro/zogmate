@@ -60,6 +60,11 @@ utilisateur, sans droits d'administrateur, et crée les raccourcis. Si une
 ancienne version se trouve dans « Program Files », Windows demande une dernière
 fois ton accord pour la retirer.
 
+Il faut Windows 10 ou 11, en 64 bits. Sur un vieux PC, Zogmate s'allège de
+lui-même quand l'ordinateur ne suit pas : flammes à plat, puis moins d'images par
+seconde, puis décor immobile. Si le pilote de la carte graphique n'a pas OpenGL,
+il s'affiche par DirectX.
+
 L'installeur n'est pas signé (un certificat coûte plusieurs centaines d'euros,
 pour un logiciel gratuit) : Windows SmartScreen peut afficher
 « Windows a protégé votre ordinateur ». Clique sur *Informations
@@ -209,7 +214,8 @@ complémentaires* puis *Exécuter quand même*.
 - **Webcam** : jointe à ton écran ou partagée seule. Superposée, elle se glisse
   où tu veux sur l'image, avant le partage ou pendant, depuis l'aperçu, ou se pose
   dans un coin. Séparée, chacun la place, l'agrandit ou la masque de son côté. Dans
-  l'application, « Son image » règle ses couleurs, son cadrage et son arrière-plan,
+  l'application, un aperçu la montre avant le partage, à toi seul, et « Son image »
+  règle ses couleurs, son sens (comme dans un miroir), son cadrage et son arrière-plan,
   flouté ou remplacé par un des onze lieux de Zogmate, à l'heure de ton choix, animé
   ou non. Tout se calcule sur ton PC, et seulement si tu t'en sers. Dans l'application Windows (caméras virtuelles comprises : OBS, Logi
   Capture…) et dans le navigateur. Sur un téléphone, passe de la caméra selfie à

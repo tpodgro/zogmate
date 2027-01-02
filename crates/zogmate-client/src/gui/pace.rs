@@ -208,7 +208,7 @@ pub fn animate(ctx: &egui::Context, every: Duration) {
         return;
     }
     let around = around();
-    let every = match saver::cpu() {
+    let every = match saver::cpu() || super::weak::slow() {
         true => every.max(GAMING),
         false => every,
     };

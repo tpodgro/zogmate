@@ -170,12 +170,9 @@ nouvelle note, réponds comme ci-dessus.
 **What's new in this version**
 
 > RECOVERY CODE: if you lose your PC and your phone, it gives you back your account, friends and preferences. Create it in Settings, "My devices". Whoever has this code has your account: never give it to anyone.
-> LOOK AT ANOTHER SERVER: one click shows its channels and who is there, without leaving your conversation. That server needs this version too.
-> MY PROFILE: the preview of your flame stays in view while you choose your items.
-> LOGO: the desktop shortcut finally has the logo, and it no longer disappears from the taskbar after an update.
-> UPDATES: the download is visible, and a version that is ready installs when you quit Zogmate.
-> PASTED LINKS: an http or Steam link works in place of a server address.
-> IN A BROWSER: the link to a server hosted by Zogmate opens with no certificate warning.
+> OLD PCS: Zogmate gets lighter by itself when the computer can't keep up, and uses DirectX when the graphics card has no OpenGL.
+> WEBCAM: you see yourself before sharing, and you can flip the picture horizontally.
+> SERVER MENU: it is also there when you look at a server without being in it. Right-click a server you administer to open its settings.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -245,12 +242,9 @@ voice server, team chat
 **Nouveautés de cette version**
 
 > CODE DE SECOURS : si tu perds ton PC et ton téléphone, il te rend ton compte, tes amis et tes préférences. Crée-le dans Réglages, « Mes appareils ». Qui a ce code a ton compte : ne le donne à personne.
-> REGARDER UN AUTRE SERVEUR : un clic montre ses canaux et qui s'y trouve, sans quitter ta conversation. Ce serveur doit aussi avoir cette version.
-> MON PROFIL : l'aperçu de ta flamme reste en vue pendant que tu choisis tes objets.
-> LOGO : le raccourci du bureau a enfin le logo, et il ne disparaît plus de la barre des tâches après une mise à jour.
-> MISES À JOUR : le téléchargement est visible, et une version prête s'installe quand tu quittes Zogmate.
-> LIENS COLLÉS : un lien http ou Steam marche à la place de l'adresse d'un serveur.
-> DANS UN NAVIGATEUR : le lien d'un serveur hébergé par Zogmate s'ouvre sans alerte de certificat.
+> VIEUX PC : Zogmate s'allège tout seul quand l'ordinateur ne suit pas, et passe par DirectX quand la carte graphique n'a pas OpenGL.
+> WEBCAM : tu te vois avant de partager, et tu peux inverser l'image horizontalement.
+> MENU D'UN SERVEUR : il est aussi là quand tu regardes un serveur sans y être. Clic droit sur un serveur que tu administres pour ouvrir ses réglages.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**

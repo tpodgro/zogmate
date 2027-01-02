@@ -243,6 +243,8 @@ pub struct Settings {
     /// Canaux repliés : empreinte du serveur -> leurs chemins. Pas leurs numéros,
     /// qui changent quand le serveur redémarre.
     pub folded: BTreeMap<String, BTreeSet<String>>,
+    /// Adresses des serveurs que j'administre, vues en y étant.
+    pub admin_of: BTreeSet<String>,
     /// Identifiant du thème (voir `theme::THEMES`).
     pub theme: String,
     pub sounds: bool,
@@ -531,6 +533,7 @@ impl Default for Settings {
             auto_download_images: true,
             accepted_rules: BTreeMap::new(),
             folded: BTreeMap::new(),
+            admin_of: BTreeSet::new(),
             theme: "zogmate".into(),
             sounds: true,
             game_sounds: true,
@@ -797,14 +800,20 @@ impl Settings {
         self.saver.with(self.saver_game, saver::full())
     }
 
-    /// Presque rien ne bouge : je l'ai demandé, ou pour ménager le processeur.
+    /// Presque rien ne bouge : je l'ai demandé, pour ménager le processeur, ou
+    /// parce qu'il ne suit pas.
     pub fn still(&self) -> bool {
-        self.calm || self.saving().cpu
+        self.calm || self.saving().cpu || super::weak::still()
     }
 
-    /// Les flammes en volume, sauf s'il faut ménager l'ordinateur.
+    /// Les flammes en volume, sauf s'il faut ménager l'ordinateur, ou s'il ne suit pas.
     pub fn solid(&self) -> bool {
-        self.solid_flames && !self.saving().cpu && !self.saving().memory
+        self.shows_solid() && !self.saving().cpu && !self.saving().memory
+    }
+
+    /// Pareil pour une flamme qu'on regarde de près, même en ménageant l'ordinateur.
+    pub fn shows_solid(&self) -> bool {
+        self.solid_flames && !super::weak::flat()
     }
 
     /// Les images du tchat s'affichent sans qu'on les demande.
@@ -871,6 +880,7 @@ impl Settings {
         s.backup_told = d.backup_told;
         s.sparks_deeds = d.sparks_deeds;
         s.folded = d.folded;
+        s.admin_of = d.admin_of;
         s.language = d.language;
         s.saver = d.saver;
         s.saver_game = d.saver_game;
@@ -939,6 +949,7 @@ impl Settings {
         r.backup_told = self.backup_told;
         r.sparks_deeds = self.sparks_deeds.clone();
         r.folded = self.folded.clone();
+        r.admin_of = self.admin_of.clone();
         let mut servers: Vec<Bookmark> =
             self.servers.iter().filter(|b| b.hosted).cloned().collect();
         servers.extend(r.servers.into_iter().filter(|b| !b.hosted));

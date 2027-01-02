@@ -199,7 +199,7 @@ impl App {
                     shock: stir.shock,
                     ..Default::default()
                 };
-                let solid = (self.settings.solid_flames).then_some(&self.lobby);
+                let solid = self.settings.shows_solid().then_some(&self.lobby);
                 let place = (center, radius);
                 turn.paint(ui, solid, place, (name, face), mood, now, stir.gaze);
                 if turning {

@@ -249,6 +249,7 @@ impl App {
             format!("{cores} cœurs, {}", std::env::consts::ARCH),
         );
         line("Affichage", self.card.clone());
+        line("Allégé", super::weak::state().into());
         if let Some((rate, ms)) = super::pace::worst() {
             line(
                 "Fenêtre, au plus",

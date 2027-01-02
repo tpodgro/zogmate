@@ -4,6 +4,8 @@
 
 #[rustfmt::skip]
 pub static EN: &[(&str, &str)] = &[
+    ("Entrer et ouvrir les réglages du serveur", "Join and open server settings"),
+    ("Tu n'es plus administrateur de ce serveur.", "You are no longer an administrator of this server."),
     ("Coup d'œil", "Quick look"),
     ("Tu regardes ce serveur sans y être. Ta voix reste sur {} ({}).", "You are looking at this server without being in it. Your voice stays on {} ({})."),
     ("On regarde ses canaux…", "Getting its channels…"),
@@ -1900,7 +1902,9 @@ pub static EN: &[(&str, &str)] = &[
     ("Seulement celui de {}", "Only the sound of {}"),
     ("Seulement celui de cette application", "Only this app's sound"),
     ("Tout le son du PC, sauf les voix de Zogmate", "All PC sound, except Zogmate voices"),
-    ("Elle s'allume quand tu cliques sur Partager", "It turns on when you click Share"),
+    ("Toi seul la vois tant que tu ne partages pas", "Only you can see it until you share"),
+    ("Pas d'image. Clique dessus pour réessayer", "No picture. Click it to try again"),
+    ("Clique sur ta webcam pour te voir", "Click your webcam to see yourself"),
     ("Ta webcam seule", "Just your webcam"),
     ("Cette application", "This app"),
     ("Tout le PC", "The whole PC"),
@@ -1939,6 +1943,8 @@ pub static EN: &[(&str, &str)] = &[
     ("C'est bon", "Done"),
     ("Tout remettre à zéro", "Reset everything"),
     ("Glisse l'image pour te cadrer", "Drag the picture to frame yourself"),
+    ("Inverser horizontalement", "Flip horizontally"),
+    ("Comme dans un miroir. Les autres te voient inversé aussi", "Like a mirror. Others see you flipped too"),
     ("Le mien", "Mine"),
     ("Flouté", "Blurred"),
     ("Très flouté", "Very blurred"),
@@ -2171,6 +2177,9 @@ pub static EN: &[(&str, &str)] = &[
     ("Bougie", "Candle"),
     ("Braise", "Ember"),
     ("Flammes en 3D dans le lobby", "3D flames in the lobby"),
+    ("À plat pour l'instant : ce PC ne suivait pas. Coupe puis réactive pour les garder en 3D", "Flat for now: this PC could not keep up. Turn it off and on again to keep them in 3D"),
+    ("Zogmate n'a pas pu ouvrir sa fenêtre : le pilote de la carte graphique de ce PC est absent ou trop ancien.\n\nInstalle celui du fabricant (Intel, AMD ou NVIDIA), puis redémarre le PC.\n\nEn attendant, Zogmate marche aussi dans un navigateur : app.zogmate.com", "Zogmate could not open its window: this PC's graphics driver is missing or too old.\n\nInstall the one from the manufacturer (Intel, AMD or NVIDIA), then restart the PC.\n\nIn the meantime, Zogmate also works in a browser: app.zogmate.com"),
+    ("Réduites pour l'instant : ce PC ne suivait pas. Active puis coupe pour les garder", "Reduced for now: this PC could not keep up. Turn it on and off again to keep them"),
     ("Demande un peu plus à la carte graphique", "Asks a little more of the graphics card"),
     ("Joyeux", "Happy"),
     ("Rieur", "Laughing"),

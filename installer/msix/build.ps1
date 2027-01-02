@@ -57,6 +57,8 @@ try {
 # Après l'index seulement : si zogmate.ico y est, Windows le cherche par là pour
 # le raccourci du bureau, et montre une page blanche.
 Copy-Item (Join-Path $root "$Bin/zogmate.exe") $work
+# Pour les PC dont le pilote n'a pas OpenGL (voir installer/angle.sh).
+Copy-Item (Join-Path $root "$Bin/av_libglesv2.dll"), (Join-Path $root "$Bin/LICENCE-ANGLE.txt") $work
 Copy-Item (Join-Path $root "LICENSE") $work
 Copy-Item (Join-Path $root "assets/zogmate.ico") $work
 

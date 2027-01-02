@@ -6,11 +6,11 @@ use super::i18n::tr;
 use super::look::{self, Face};
 use super::theme::{self, pal};
 use super::tree::{ROW, bold};
-use super::{Action, App, Page, emoji, icons, motion, plain};
+use super::{Action, App, Page, emoji, icons, motion, plain, server_ui};
 use eframe::egui::{self, FontId, RichText};
 use std::sync::{Arc, Mutex};
 use zogmate_client::{glance, net};
-use zogmate_proto::{ChannelId, ChannelInfo, ClientInfo, Glance};
+use zogmate_proto::{ChannelId, ChannelInfo, ClientInfo, Glance, rights};
 
 #[derive(Default)]
 struct State {
@@ -68,6 +68,16 @@ impl Looking {
     }
 }
 
+/// L'entrée de menu des réglages d'un serveur. `moves` : il faut y entrer, et
+/// donc quitter le mien.
+pub(super) fn settings_label(moves: bool) -> &'static str {
+    if moves {
+        tr("Entrer et ouvrir les réglages du serveur")
+    } else {
+        tr("Réglages du serveur")
+    }
+}
+
 /// Ce qu'on a demandé dans la liste.
 type Ask = Option<ChannelId>;
 
@@ -101,12 +111,107 @@ impl App {
 
     /// À chaque image : cesse de regarder dès qu'on est passé à autre chose.
     pub(super) fn glance_tick(&mut self) {
+        self.note_admin();
         if self.page == Page::Glance && !(self.stays() && self.looking.is_some()) {
             self.page = Page::Home;
         }
         if self.page != Page::Glance {
             self.looking = None;
         }
+    }
+
+    /// Retient si j'administre le serveur où je suis : on propose ensuite ses
+    /// réglages sans y être.
+    pub(super) fn note_admin(&mut self) {
+        if !self.stays() || self.in_call() {
+            return;
+        }
+        let Some(v) = self.view.as_ref().filter(|v| v.described) else {
+            return;
+        };
+        let admin = v.may(rights::SERVER | rights::ROLES);
+        if admin == self.settings.admin_of.contains(&v.address) {
+            return;
+        }
+        if admin {
+            self.settings.admin_of.insert(v.address.clone());
+        } else {
+            self.settings.admin_of.remove(&v.address);
+        }
+        self.settings.save();
+    }
+
+    /// Ouvre les réglages du serveur où je suis, si j'y ai encore droit.
+    pub(super) fn open_own_desk(&mut self) {
+        let Some(v) = &self.view else { return };
+        if v.may(rights::SERVER | rights::ROLES) {
+            self.page = Page::Server;
+            self.open_server_desk(server_ui::IDENTITY);
+        } else {
+            self.toast(tr("Tu n'es plus administrateur de ce serveur."), true);
+        }
+    }
+
+    /// Ouvre les réglages de ce serveur, en y entrant s'il le faut.
+    pub(super) fn settings_of(&mut self, ctx: &egui::Context, address: String, password: String) {
+        self.settings_open = false;
+        self.room = None;
+        let there = |app: &Self| app.view.as_ref().is_some_and(|v| v.address == address);
+        if there(self) {
+            return self.open_own_desk();
+        }
+        if let Some(h) = self.hosted_at(&address)
+            && !self.hostings[h].active()
+        {
+            // Arrêté : sa page, pour le démarrer.
+            return self.show_hosting(h);
+        }
+        self.disconnect();
+        self.page = Page::Home;
+        self.form_server = address.clone();
+        self.form_password = password;
+        self.open_settings_after_join = true;
+        self.connect(ctx);
+        // Il attendait la fin d'un appel : on y est déjà.
+        if there(self) {
+            self.open_settings_after_join = false;
+            self.open_own_desk();
+        }
+    }
+
+    /// Le menu du serveur que je regarde : ce qui se fait sans y être. Vrai si on
+    /// veut ses réglages.
+    fn glance_menu(&mut self, ui: &mut egui::Ui, address: &str, name: &str) -> bool {
+        let mine = self.hosted_at(address).is_some();
+        if !mine {
+            let fav = self.settings.is_favorite(address);
+            let (icon, label) = if fav {
+                (icons::STAR, tr("Retirer des favoris"))
+            } else {
+                (icons::STAR_EMPTY, tr("Ajouter aux favoris"))
+            };
+            if icons::item(ui, icon, label).clicked() {
+                self.settings.set_favorite(address, name, !fav);
+                self.settings.save();
+                ui.close();
+            }
+            let label = if address.contains('#') {
+                tr("Copier le nom du serveur")
+            } else {
+                tr("Copier l'adresse d'invitation")
+            };
+            if icons::item(ui, icons::LINK, label).clicked() {
+                ui.ctx().copy_text(address.to_string());
+                self.toast(tr("Invitation copiée."), false);
+                ui.close();
+            }
+        }
+        let admin = mine || self.settings.admin_of.contains(address);
+        let asked = admin && icons::item(ui, icons::SETTINGS, settings_label(true)).clicked();
+        if asked {
+            ui.close();
+        }
+        asked
     }
 
     /// Quitte mon serveur pour celui que je regarde, dans ce canal s'il y en a un.
@@ -150,7 +255,7 @@ impl App {
         });
         let mut actions: Vec<Action> = Vec::new();
         let mut ask: Ask = None;
-        let (mut enter, mut back, mut again) = (false, false, false);
+        let (mut enter, mut back, mut again, mut desk) = (false, false, false, false);
         let spare = (ctx.screen_rect().width() - 66.0 - 360.0).max(420.0);
         egui::SidePanel::left("tree")
             .resizable(true)
@@ -163,9 +268,24 @@ impl App {
                     .show_separator_line(false)
                     .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(12, 10)))
                     .show_inside(ui, |ui| {
-                        emoji::title(ui, &name, 16.0);
-                        let sub = count.as_deref().unwrap_or(tr("Coup d'œil"));
-                        ui.label(RichText::new(sub).color(p.dim).small());
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.set_max_width((ui.available_width() - 40.0).max(40.0));
+                                emoji::title(ui, &name, 16.0);
+                                let sub = count.as_deref().unwrap_or(tr("Coup d'œil"));
+                                ui.label(RichText::new(sub).color(p.dim).small());
+                            });
+                            let side = egui::Layout::right_to_left(egui::Align::Center);
+                            ui.with_layout(side, |ui| {
+                                let tip = tr("Menu du serveur");
+                                let r = icons::button_with(ui, icons::MENU, tip, 32.0, None, false);
+                                egui::Popup::menu(&r).show(|ui| {
+                                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                                    enter = icons::item(ui, icons::JOIN, tr("Rejoindre")).clicked();
+                                    desk = self.glance_menu(ui, &address, &name);
+                                });
+                            });
+                        });
                     });
                 egui::TopBottomPanel::bottom("glance_self")
                     .show_separator_line(false)
@@ -216,7 +336,7 @@ impl App {
                         ui.add(egui::Label::new(RichText::new(text).size(15.0)).wrap());
                     }
                     form::ending(ui, |ui| {
-                        enter = Btn::main(tr("Rejoindre")).show(ui);
+                        enter |= Btn::main(tr("Rejoindre")).show(ui);
                         back = Btn::plain(tr("Revenir au lobby")).show(ui);
                         again = problem.is_some() && Btn::quiet(tr("Réessayer")).show(ui);
                     });
@@ -225,7 +345,11 @@ impl App {
         for a in actions {
             self.apply_ctx(ctx, a);
         }
-        if enter || ask.is_some() {
+        if desk {
+            if let Some(l) = self.looking.take() {
+                self.settings_of(ctx, l.address, l.password);
+            }
+        } else if enter || ask.is_some() {
             self.enter_looked(ctx, ask);
         } else if back {
             self.page = Page::Server;

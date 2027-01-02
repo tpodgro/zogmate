@@ -183,7 +183,10 @@ impl EpiIntegration {
         #[cfg(feature = "wgpu")] wgpu_render_state: Option<egui_wgpu::RenderState>,
     ) -> Self {
         let frame = epi::Frame {
-            info: epi::IntegrationInfo { cpu_usage: None },
+            info: epi::IntegrationInfo {
+                cpu_usage: None,
+                paint_time: None,
+            },
             storage,
             #[cfg(feature = "glow")]
             gl,
@@ -301,6 +304,11 @@ impl EpiIntegration {
 
     pub fn report_frame_time(&mut self, seconds: f32) {
         self.frame.info.cpu_usage = Some(seconds);
+    }
+
+    /// Zogmate: see `IntegrationInfo::paint_time`.
+    pub fn report_paint_time(&mut self, seconds: Option<f32>) {
+        self.frame.info.paint_time = seconds;
     }
 
     pub fn post_rendering(&mut self, window: &winit::window::Window) {
