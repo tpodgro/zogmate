@@ -331,6 +331,7 @@ fn main() -> eframe::Result {
         tracing::error!("l'affichage s'est arrêté : {e}");
         report::mark_crash();
     }
+    update_ui::install_on_exit();
     end
 }
 

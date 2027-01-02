@@ -64,7 +64,12 @@ La clé expire au bout de deux ans au plus : il faut alors en créer une autre.
 - Pas de règle de pare-feu ajoutée à l'installation : Windows pose la question
   la première fois que vous hébergez.
 - Les mises à jour passent par le Store, mais se lancent depuis Zogmate : il les
-  télécharge, prévient, puis Windows le ferme, le remplace et le rouvre. Le Store
+  télécharge en montrant l'avancement, prévient, puis Windows le ferme, le remplace
+  et le rouvre. Si le moment n'est pas venu (partage, appel, serveur hébergé), elle
+  s'installe quand on quitte Zogmate, sans le rouvrir. Après un échec, il retente le
+  lendemain. Le téléchargement automatique dépend de Windows : il faut « Mises à jour
+  des applications » activé dans le Store et une connexion non limitée, sinon un
+  bouton « Mettre à jour » ouvre la demande d'accord de Windows. Le Store
   ne les propose qu'une fois la soumission validée, parfois quelques heures après.
   Pour l'essayer, il faut deux versions publiées de suite : la mise à jour est
   faite par la version déjà installée, pas par la nouvelle.

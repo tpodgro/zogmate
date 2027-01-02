@@ -21,13 +21,20 @@ pub mod store {
     use super::{CURRENT, newer};
     use anyhow::{Context, Result, bail};
     use std::ffi::c_void;
+    use std::sync::mpsc::{self, RecvTimeoutError};
+    use std::time::Duration;
     use windows::Services::Store::{
         StoreContext, StorePackageUpdate, StorePackageUpdateResult, StorePackageUpdateState,
+        StorePackageUpdateStatus,
     };
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::Shell::IInitializeWithWindow;
-    use windows::core::{AgileReference, Interface};
+    use windows::core::{AgileReference, Interface, Ref};
     use windows_collections::IVectorView;
+    use windows_future::{AsyncOperationProgressHandler, AsyncStatus};
+
+    /// Un téléchargement qui n'avance plus depuis ce temps est abandonné.
+    const STALLED: Duration = Duration::from_secs(2 * 60);
 
     /// Une nouvelle version, telle que le Store la propose.
     pub struct Offer {
@@ -46,13 +53,15 @@ pub mod store {
 
     /// Cherche une nouvelle version. Avec `silent`, la télécharge aussi si le
     /// Store le permet : pas quand ses mises à jour automatiques sont coupées,
-    /// ni sur une connexion limitée.
-    pub fn look(silent: bool) -> Result<Found> {
+    /// ni sur une connexion limitée. `progress` reçoit la part téléchargée, de 0 à 1.
+    pub fn look(silent: bool, progress: impl Fn(f64) + Send + 'static) -> Result<Found> {
         let store = StoreContext::GetDefault()?;
         let updates = store.GetAppAndOptionalStorePackageUpdatesAsync()?.join()?;
         if updates.Size()? == 0 {
+            tracing::info!("Microsoft Store : rien de plus récent que la {CURRENT}");
             return Ok(Found::Nothing);
         }
+        // Souvent la version installée, pas la nouvelle : `newer` fait le tri.
         let v = updates.GetAt(0)?.Package()?.Id()?.Version()?;
         let version = format!("{}.{}.{}", v.Major, v.Minor, v.Build);
         tracing::info!("Microsoft Store : mise à jour proposée ({version})");
@@ -63,18 +72,18 @@ pub mod store {
             updates: AgileReference::new(&updates)?,
         };
         if !silent {
+            tracing::info!("Microsoft Store : pas de téléchargement automatique pour l'instant");
             return Ok(Found::Waiting(offer));
         }
         if !store.CanSilentlyDownloadStorePackageUpdates()? {
             tracing::info!("Microsoft Store : téléchargement automatique refusé par Windows");
             return Ok(Found::Waiting(offer));
         }
-        let done = store
-            .TrySilentDownloadStorePackageUpdatesAsync(&updates)
-            .and_then(|wait| wait.join())
-            .and_then(|done| done.OverallState());
-        Ok(match done {
-            Ok(StorePackageUpdateState::Completed) => Found::Downloaded(offer),
+        Ok(match fetch(&store, &updates, progress) {
+            Ok(StorePackageUpdateState::Completed) => {
+                tracing::info!("Microsoft Store : mise à jour téléchargée");
+                Found::Downloaded(offer)
+            }
             other => {
                 tracing::warn!("Microsoft Store : téléchargement automatique : {other:?}");
                 Found::Waiting(offer)
@@ -82,11 +91,53 @@ pub mod store {
         })
     }
 
+    /// Télécharge sans rien demander. Le Store peut rester muet sans jamais
+    /// finir : on n'attend que tant que ça avance.
+    fn fetch(
+        store: &StoreContext,
+        updates: &IVectorView<StorePackageUpdate>,
+        progress: impl Fn(f64) + Send + 'static,
+    ) -> Result<StorePackageUpdateState> {
+        let wait = store.TrySilentDownloadStorePackageUpdatesAsync(updates)?;
+        let (tx, rx) = mpsc::channel();
+        let moved = tx.clone();
+        wait.SetProgress(&AsyncOperationProgressHandler::new(
+            move |_, status: Ref<StorePackageUpdateStatus>| {
+                let _ = moved.send(Some(status.TotalDownloadProgress));
+                Ok(())
+            },
+        ))?;
+        wait.when(move |_| {
+            let _ = tx.send(None);
+        })?;
+        let mut best = 0.0;
+        let mut until = std::time::Instant::now() + STALLED;
+        loop {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(Some(part)) if part > best => {
+                    best = part;
+                    until = std::time::Instant::now() + STALLED;
+                    progress(part);
+                }
+                Ok(Some(_)) => {}
+                Err(RecvTimeoutError::Timeout) if wait.Status()? == AsyncStatus::Started => {
+                    let _ = wait.Cancel();
+                    bail!("le téléchargement n'avance plus");
+                }
+                _ => return Ok(wait.GetResults()?.OverallState()?),
+            }
+        }
+    }
+
     /// Vrai si c'est installé, faux si l'utilisateur a refusé.
     fn outcome(done: &StorePackageUpdateResult) -> Result<bool> {
         match done.OverallState()? {
             StorePackageUpdateState::Completed => Ok(true),
-            StorePackageUpdateState::Canceled => Ok(false),
+            StorePackageUpdateState::Canceled => {
+                tracing::info!("Microsoft Store : installation refusée ou annulée");
+                Ok(false)
+            }
             state => {
                 tracing::warn!("Microsoft Store : installation : {state:?}");
                 bail!("le Microsoft Store n'a pas installé la mise à jour")
@@ -148,10 +199,17 @@ pub mod store {
             );
         }
     }
+
+    /// Le contraire : on vient de quitter, Zogmate doit rester fermé.
+    pub fn stay_closed() {
+        use windows_sys::Win32::System::Recovery::UnregisterApplicationRestart;
+        // SAFETY : sans argument.
+        unsafe { UnregisterApplicationRestart() };
+    }
 }
 
 /// Ailleurs que sous Windows, il n'y a pas de Store. En développement,
-/// `ZOGMATE_FAKE_STORE` (« pret » ou « accord ») montre ce qu'on y verrait ;
+/// `ZOGMATE_FAKE_STORE` (« pret », « lent » ou « accord ») montre ce qu'on y verrait ;
 /// l'installation échoue toujours.
 #[cfg(not(windows))]
 pub mod store {
@@ -167,7 +225,7 @@ pub mod store {
         Waiting(Offer),
     }
 
-    pub fn look(_silent: bool) -> Result<Found> {
+    pub fn look(_silent: bool, _progress: impl Fn(f64) + Send + 'static) -> Result<Found> {
         #[cfg(debug_assertions)]
         if let Ok(fake) = std::env::var("ZOGMATE_FAKE_STORE") {
             let offer = Offer {
@@ -175,6 +233,13 @@ pub mod store {
             };
             return Ok(match fake.as_str() {
                 "pret" if _silent => Found::Downloaded(offer),
+                "lent" if _silent => {
+                    for n in 1..=100 {
+                        _progress(f64::from(n) / 100.0);
+                        std::thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                    Found::Downloaded(offer)
+                }
                 _ => Found::Waiting(offer),
             });
         }
@@ -197,6 +262,7 @@ pub mod store {
     }
 
     pub fn reopen_after_update() {}
+    pub fn stay_closed() {}
 }
 
 /// La fiche de Zogmate, ouverte directement dans l'application du Store.
