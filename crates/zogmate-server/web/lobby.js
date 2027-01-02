@@ -232,7 +232,12 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   // Où tenir un objet en volume, si elle en a un.
   parts.mouth = [200 + mx, my + my0, tall < 5];
   extras(true);
-  const done = () => { extras(false); return parts; };
+  const done = () => {
+    extras(false);
+    // En volume, `solidParts` peint le jet.
+    if (worn?.[3] && !solid) for (const p of jets(worn[3], t, level + shout, ([a, b]) => [200 + a, my + b])) add([p.color, p.alpha], 0, p.points);
+    return parts;
+  };
   if (tall < 5) {
     if (extra === 'cat') {
       add('tongue', 0, [[190, my - 17], [210, my - 17], [200, my - 7]]);

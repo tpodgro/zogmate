@@ -98,6 +98,8 @@ mod host;
 mod host_ui;
 #[path = "gui/icons.rs"]
 mod icons;
+#[path = "gui/jets.rs"]
+mod jets;
 #[path = "gui/journey.rs"]
 mod journey;
 #[path = "gui/keep.rs"]

@@ -2102,8 +2102,9 @@ BOUCHES = [
     ("Cookie", [30, 0.5, 0.4, 0], "", [*vit((30, 12), fill("#8a5426", "M 12 -10 C 24 -20 48 -18 57 0 C 66 18 56 40 35 43 C 18 45 4 36 2 22 C 11 25 17 19 13 13 C 21 12 21 1 12 -10 Z"), fill("#d99a52", "M 18 -9 C 28 -15 45 -13 53 2 C 60 17 52 35 35 38 C 22 40 10 34 7 26 C 16 26 20 20 18 16 C 26 12 25 0 18 -9 Z"), *[fill("#4a2412", oval(x, y, r, r * 0.85, x)) for x, y, r in ((32, -3, 4.6), (45, 8, 5), (30, 14, 4.4), (42, 25, 4.8), (24, 30, 4))], fill("#f2c78a", oval(36, -8, 6, 2.4, 14)), tourne=5, vite=2.2), *[one for x, y, r, q in ((2, 34, 3, 0), (-8, 24, 2.2, 1.5), (10, 48, 2.4, 3)) for one in vit((x, y), fill("#d99a52", oval(x, y, r), "c"), dy=7, dx=2, vite=3, phase=q)]]),
     ("Filet de bave", [18, 0.2, 0.3, 0], "", [*vit((12, 4), fill("#3f9fe0", "M 8 5 C 14 3 18 3 21 5 C 21 18 28 26 26 35 C 24 44 10 44 8 35 C 7 26 10 16 8 5 Z"), fill("#a8e0ff", "M 11 7 C 14 6 16 6 18 7 C 18 20 23 28 22 34 C 20 40 13 40 12 34 C 11 26 13 18 11 7 Z"), fill(WHITE, oval(14, 32, 2.6, 4)), gonfle=0.16, tourne=3, vite=2), *vit((16, 52), fill("#7fcdf7", oval(17, 52, 3.4, 4.4), "c"), dy=7, vite=2, phase=1.2)]),
     ("Défenses", [44, -0.35, 0, 0], "", [*[fill(c, d if s > 0 else miroir(d, 0), "j") for s in (-1, 1) for c, d in (("#b9a77c", path("M 21 9 C 16 -4 22 -20 36 -30 C 41 -16 42 -2 37 9 C 33 14 25 14 21 9 Z")), ("#fff3d2", path("M 24 8 C 20 -3 25 -16 34 -24 C 37 -14 37 -2 33 7 C 31 10 27 10 24 8 Z")))], *vit((29, 2), line("#e9a92c", 5, "M 20 -2 C 26 2 33 2 39 -2", "j"), line("#e9a92c", 4, oval(41, 6, 5.5), "oj"), tourne=5, vite=3), *vit((-28, -26), fill(WHITE, star(-31, -30, 10, 0.26, points=4), "cj"), gonfle=0.3, vite=2.4)]),
-    ("Souffle de feu", [20, 0.2, 0, 0.42], "", [*vit((10, 10), fill("#d9320e", "M 4 6 C 26 0 46 -8 62 -22 C 60 -10 66 -6 78 -8 C 74 2 82 10 98 10 C 86 18 88 28 98 38 C 82 36 74 42 72 54 C 62 44 50 44 40 50 C 42 38 24 26 4 20 Z"), fill("#ff8a1f", "M 6 9 C 26 5 42 0 54 -8 C 54 2 62 6 70 4 C 68 12 74 16 84 18 C 74 22 72 28 76 34 C 66 32 60 36 58 42 C 50 34 42 34 36 38 C 34 28 22 20 6 17 Z"), fill("#ffe27a", "M 8 11 C 24 10 36 8 46 4 C 48 10 54 13 62 14 C 56 18 54 22 54 27 C 46 24 40 25 34 27 C 28 20 20 17 8 15 Z"), gonfle=0.13, tourne=5, vite=10), *[one for x, y, r, q in ((104, -6, 4, 0), (112, 26, 3, 2), (92, 56, 3.4, 4)) for one in vit((x, y), fill("#ffb52e", oval(x, y, r), "c"), dx=7, dy=5, vite=5, phase=q)]]),
-    ("Cascade arc-en-ciel", [28, 0.2, 0, 0.55], "", [*[one for i, c in enumerate(("#ff4a5e", "#ff9a2e", "#ffe04a", "#5fd06a", "#3fa8f0", "#a86bff")) for one in vit((0, 6), line(c, 7.4, f"M {-17.5 + i * 7} 7 C {-18 + i * 7.2} 20 {-23 + i * 9.2} 34 {-24 + i * 9.6} 50"), dx=1.6, tourne=1.5, vite=6, phase=i * 0.6)], *vit((0, 54), *[fill(c, oval(x, y + d, r)) for c, d in (("#cfdcf2", 2.5), (WHITE, 0)) for x, y, r in ((-30, 54, 9), (-16, 58, 10), (0, 59, 11), (16, 58, 10), (30, 54, 9))], gonfle=0.06, vite=5), *vit((0, 20), *[fill(WHITE, star(x, y, r, 0.28, points=4), "c") for x, y, r in ((-44, 28, 9), (46, 22, 10), (40, 42, 6), (-40, 6, 6))], tourne=6, gonfle=0.1, vite=2.4)]),
+    # Ces deux-là coulent sans fin : voir `JETS`.
+    ("Souffle de feu", [22, 0.2, 0, 0.5], "", []),
+    ("Cascade arc-en-ciel", [33, 0.25, 0, 0.66], "", []),
     ("Bouche cosmique", [42, 0.8, 0, 0.62], "", [*vit((0, 10), fill("#8a4bff", oval(0, 11, 62, 30), "u", 0.35), fill("#ff7ad9", oval(0, 11, 54, 25), "uc", 0.45), gonfle=0.08, vite=2.4), fill("#3a1a86", "M -27 5 C -10 10 10 10 27 5 C 22 24 10 31 0 31 C -10 31 -22 24 -27 5 Z", "g"), *vit((0, 17), fill("#ff6ad0", "M -17 13 C -8 6 9 7 16 15 C 8 13 1 15 -2 20 C -5 27 -15 22 -17 13 Z", "g", 0.9), fill("#6fe3ff", "M 17 19 C 12 28 -4 32 -12 26 C -3 26 4 22 6 18 C 9 13 18 13 17 19 Z", "g", 0.85), tourne=16, vite=1.4), *[fill(WHITE, star(x, y, r, 0.3, points=4), "gc") for x, y, r in ((-14, 12, 6), (12, 13, 5), (1, 24, 6))],
         *vit((0, 8), *[fill(c, star(x, y, r, 0.3, points=4)) for c, x, y, r in (("#ffe9a8", 64, 8, 9), ("#9fe8ff", -64, 8, 8), (WHITE, 30, -38, 6), ("#ffc4f0", -30, 54, 7))], spin=0.5)]),
 ]
@@ -3220,7 +3221,6 @@ SOLIDES = {
         "Os": vit((0, 10), tube("#fff3dc", (-42, 9, 12, 8), (0, 9, 20, 7), (42, 9, 12, 8)), *[boule("#fff8e8", s * 47, y, 10, 11.5, gloss=0.4) for s in (-1, 1) for y in (0, 18)], tourne=5, dy=2, vite=3.4),
         "Cookie": vit((30, 12), plaque("#d99a52", 8, 19, "M 16 -9 C 27 -18 47 -16 55 1 C 64 18 54 38 35 41 C 20 43 7 35 4 24 C 13 25 18 19 14 14 C 22 12 22 1 16 -9 Z"), *[boule("#4a2412", x, y, 19, r, r * 0.85, 2.6, gloss=0.6) for x, y, r in ((32, -4, 5), (45, 8, 5.4), (30, 14, 4.8), (43, 25, 5), (24, 31, 4.4))], tourne=5, vite=2.2),
         "Défenses": [*[courbe("#fff0cc", (s * 27, 7, -4), (s * 30, -4, 30), (s * 37, -30, 16), 8.5, 1.2, gloss=0.7, flags="j") for s in (-1, 1)], tour_de("#e9a92c", (28, 0, 12), (0.1, -1, 0.35), (-3, 9), (3, 9), (3, 7), gloss=0.9, flags="j")],
-        "Souffle de feu": [*vit((10, 10), *[courbe(c, (0, 10, -2), (20 * k, 8 + b, 40 * k), (x * k, y, 88 * k), 9 * k, 1, flags="l") for c, k in (("#ff5a14", 1), ("#ffa22e", 0.8)) for x, y, b in ((74, -16, -8), (92, 12, 0), (66, 42, 14))], boule("#ff5a14", 26, 11, 26, 20, 15, 22, flags="l"), boule("#ffa22e", 25, 11, 34, 15, 11, 18, flags="l"), boule("#ffe27a", 22, 11, 42, 9, 7, 13, flags="l"), gonfle=0.1, tourne=4, vite=10)],
     },
     "tete": {
         "Licorne": corne(),
@@ -3250,6 +3250,53 @@ SOLIDES = {
         "Sac à dos": [plaque("#3a68c4", -196, -118, box(-76, 172, 152, 178, 44), gloss=0.35), plaque("#5f90f0", -218, -192, box(-56, 258, 112, 72, 20), gloss=0.35), tube("#ffd34f", (-46, 282, -219, 2.6), (46, 282, -219, 2.6)), tube("#ffd34f", (-62, 222, -197, 2.6), (62, 222, -197, 2.6)),
             plaque("#ffd34f", -223, -217, star(0, 306, 15, 0.52), gloss=0.7), tube("#1f3f7a", (-22, 174, -156, 6), (-20, 154, -156, 6), (0, 146, -156, 6), (20, 154, -156, 6), (22, 174, -156, 6)), *vit((40, 282), tube("#c3cad9", (40, 283, -220, 1.6), (40, 294, -222, 1.6)), boule("#ff6f91", 40, 301, -222, 9, 9, 5), tourne=18, vite=2.8)],
     },
+}
+
+
+# --- Ce qui jaillit d'une bouche ---------------------------------------------------------------
+# Du feu ou de l'eau qui coule pour de bon : chaque image se calcule, à plat comme en volume,
+# et la voix la pousse (`jets` dans `skin.js`, `jets.rs`). Même repère que les objets en volume.
+
+def grains(encres, n, duree, chemin, taille, ecart=(0, 0, 0.5), pointe=0, elan=1, voix=(0, 0), souffle=(0, 0), vague=0, forme=0, une=False, fond=False):
+    """`n` grains qui naissent, suivent `chemin` (une courbe : départ, milieu, arrivée) et meurent
+    en `duree` secondes, sans fin. `encres` : [couleur, part de la taille, âge où elle s'éteint,
+    opacité], peintes l'une après l'autre sur tous les grains ; `une` : chaque grain a la sienne.
+    `taille` : à la naissance, au plus gros, l'âge où il l'est, à la mort. `ecart` : de combien ils
+    s'éparpillent, au départ et à l'arrivée, et la part qui va en hauteur ; une encre
+    plus petite reste plus près du milieu. `pointe` : il s'étire devant lui, ou derrière si elle
+    est négative. `elan` : au-dessus de 1, il accélère. `voix` : ce qu'elle ajoute au chemin et à la
+    taille. `souffle` : des bouffées, leur force et leur vitesse. `vague` : il ondule. `forme` : 0, une goutte ;
+    1, un éclat. `fond` : il s'efface en mourant."""
+    a, b, c = chemin
+    return ["grains", [list(e) for e in encres], [n, duree, *a, *b, *c, *taille, *ecart, pointe, elan, *voix, *souffle, vague, forme, int(une), int(fond)]]
+
+
+def nappe(encres, bord, chemin, large, vague, rapide, bombe, voix, filets, long, duree):
+    """Une nappe d'eau, en bandes côte à côte le long de `chemin`. `encres` : [couleur, reflet].
+    `bord` : la couleur de son liseré. `large` : sa demi-largeur, en haut et en bas. `vague` : de
+    combien ses bords ondulent, et `rapide`, à quelle vitesse. `bombe` : elle s'avance au milieu.
+    `voix` : ce qu'elle ajoute à sa largeur. Des `filets` clairs, longs de `long`, dévalent
+    chaque bande en `duree` secondes."""
+    a, b, c = chemin
+    return ["nappe", [[bord, bord], *[list(e) for e in encres]], [*a, *b, *c, *large, vague, rapide, bombe, voix, filets, long, duree]]
+
+
+SOUFFLE = ((2, 9, 0), (62, 14, 62), (150, -16, 92))
+CHUTE = ((0, 5, -4), (0, -2, 34), (0, 57, 30))
+JETS = {
+    "Souffle de feu": [
+        # Une fumée qui s'en va et des braises, derrière le feu.
+        grains([["#8d7c88", 1, 1, 0.34]], 7, 1.5, ((96, 0, 84), (150, -14, 96), (172, -74, 96)), (3, 13, 0.55, 2), (5, 16, 0.5), voix=(0.25, 0.3), vague=5, fond=True),
+        grains([["#ffd23f", 1, 1, 1], ["#ff9420", 1, 1, 1], ["#ff6a1c", 1, 1, 1]], 11, 1.1, ((40, 10, 40), (130, 14, 90), (178, -62, 100)), (1, 3.8, 0.3, 0.4), (6, 46, 0.5), pointe=0.8, elan=0.75, voix=(0.3, 0.4), vague=9, une=True),
+        grains([["#a81c0a", 1.2, 1, 1], ["#ff4d12", 1, 1, 1], ["#ff9420", 0.72, 0.9, 1], ["#ffd23f", 0.47, 0.74, 1], ["#fff7cf", 0.26, 0.55, 1]], 34, 0.7, SOUFFLE, (8, 21, 0.45, 2), (1, 30, 0.6), pointe=1.9, elan=0.85, voix=(0.3, 0.25), souffle=(0.3, 9), vague=8),
+    ],
+    "Cascade arc-en-ciel": [
+        # Les gouttes et les éclats sautent de derrière l'eau ; l'écume couvre son pied.
+        grains([["#ff6a80", 1, 1, 1], ["#ffb35a", 1, 1, 1], ["#ffe45e", 1, 1, 1], ["#7be08c", 1, 1, 1], ["#6cc4ff", 1, 1, 1], ["#c98bff", 1, 1, 1]], 16, 0.95, ((0, 50, 40), (0, -12, 54), (0, 58, 54)), (2, 4.6, 0.35, 2.4), (34, 92, 0.15), pointe=-0.9, voix=(0.35, 0.3), une=True),
+        grains([["#ffffff", 1, 1, 1], ["#fff3b0", 1, 1, 1]], 7, 1.9, ((0, 34, 40), (0, 10, 48), (0, -8, 48)), (0.5, 10, 0.5, 0.5), (50, 84, 0.3), voix=(0.1, 0.3), forme=1, une=True),
+        nappe([["#ff3d5a", "#ff9aa8"], ["#ff8a24", "#ffc98a"], ["#ffdb3d", "#fff6bf"], ["#4fd06a", "#b6f5bf"], ["#35a6f5", "#b0e2ff"], ["#5f6bf2", "#b9c0ff"], ["#b25cff", "#e6c4ff"]], "#5a2a9a", CHUTE, (23, 42), 2.6, 7, 9, 0.16, 2, 0.34, 0.62),
+        grains([["#8ea6e6", 1.16, 1, 1], ["#d3e4ff", 1, 1, 1], ["#ffffff", 0.84, 1, 1]], 22, 1.5, ((0, 54, 36), (0, 47, 42), (0, 52, 42)), (4, 10.5, 0.45, 1), (30, 62, 0.13), elan=0.8, voix=(0.1, 0.3)),
+    ],
 }
 # Le dessin à plat de ces objets s'efface devant eux.
 TOUT = lambda flags, d: True
@@ -3467,6 +3514,7 @@ def main():
         f'"eclats":{dump([ECLATS.get(name, 0) for name in names["matiere"]])}',
         f'"milieux":{dump([milieu(item[0], item[-1]) for item in all_["tete"]])}',
         f'"solides":{dump({slot: {str([item[0] for item in all_[slot]].index(name) + 1): solide(pieces) for name, pieces in objets.items()} for slot, objets in SOLIDES.items()})}',
+        f'"jets":{dump({str([item[0] for item in all_["bouche"]].index(name) + 1): jets for name, jets in JETS.items()})}',
     ]
     for slot, items in all_.items():
         rows = ",\n".join(json.dumps(i, ensure_ascii=False, separators=(",", ":")) for i in items)

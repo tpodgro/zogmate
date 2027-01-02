@@ -345,10 +345,65 @@ function facetsOf(slot, item) {
   FACETS.set(id, made);
   return made;
 }
+// Du feu ou de l'eau qui jaillit d'une bouche, calculé à chaque image : voir `JETS` dans
+// `gen-accessoires.py`, et `jets.rs`. `put` place un point, avec sa profondeur ; `voice` pousse le jet.
+// Rend des formes pleines, de la première à la dernière peinte.
+function jets(item, t, voice, put) {
+  const out = [], show = (color, alpha, points) => out.push({ color, alpha, points });
+  for (const [kind, inks, d] of WARDROBE.jets[item] || []) (kind === 'nappe' ? sheet : grains)(inks, d, Math.max(0, t), voice, put, show);
+  return out;
+}
+const along = (d, i, s) => [0, 1, 2].map((k) => (1 - s) ** 2 * d[i + k] + 2 * s * (1 - s) * d[i + 3 + k] + s * s * d[i + 6 + k]);
+const loose = (seed, by) => seed * by % 1; // Un hasard régulier, le même partout.
+function grains(inks, d, t, voice, put, show) {
+  const [n, life] = d, [r0, r1, peak, r2, near, far, rise, point, rush, reach, grow, puff, puffs, swirl, shape, single, fade] = d.slice(11);
+  const all = Array.from({ length: n }, (_, i) => {
+    const turn = t / life + i / n, age = turn % 1, seed = (i + Math.floor(turn) * n) % 997, [a, b, c] = [loose(seed, 0.618034), loose(seed, 0.754878), loose(seed, 0.56984)];
+    const at = (s, tight) => {
+      const p = along(d, 2, s), away = mixed(near, far, s) * (2 * a - 1) * tight * (1 + reach * voice), up = mixed(near, far, s) * (2 * c - 1) * tight * rise, go = 1 + reach * voice * s;
+      return [d[2] + (p[0] - d[2]) * go + away, d[3] + (p[1] - d[3]) * go + up + swirl * s * Math.sin(s * 8 - t * 6 + b * TAU), p[2] + up];
+    };
+    const k = age < peak ? age / peak : (age - peak) / (1 - peak), soft = k * k * (3 - 2 * k), size = (age < peak ? mixed(r0, r1, soft) : mixed(r1, r2, k)) * (1 + grow * voice) * (0.75 + 0.5 * b) * (1 - puff * (0.5 + 0.5 * Math.sin((t - age * life) * puffs)));
+    const s = age ** rush, from = at(s, 1), to = at(s + 0.04, 1), p = put(from), q = put(to), flat = Math.hypot(q[0] - p[0], q[1] - p[1]), long = Math.hypot(...minus(to, from)) || 1;
+    const aim = Math.atan2(q[1] - p[1], q[0] - p[0]) + (point < 0 ? Math.PI : 0);
+    return { age, seed, spot: (tight) => put(at(s, tight)), size, aim: shape ? a + t : aim, stretch: Math.abs(point) * Math.min(1, age * 3) * Math.min(1, flat / long) };
+  });
+  const one = ([color, part, until, alpha], { age, spot, size, aim, stretch }) => {
+    // Une encre s'éteint en rapetissant.
+    const r = size * part * clamp((until - age) * 6);
+    if (r < 0.3) return;
+    const p = spot(Math.min(1, part)), c = Math.cos(aim), s = Math.sin(aim), count = shape ? 8 : 18;
+    show(color, alpha * (fade ? 1 - age * age : 1), Array.from({ length: count }, (_, i) => {
+      const e = i / count * TAU;
+      if (shape) { const q = i % 2 ? r * 0.26 : r; return [p[0] + Math.cos(e + c * 0.3) * q, p[1] + Math.sin(e + c * 0.3) * q]; }
+      const ahead = Math.max(0, Math.cos(e)), x = Math.cos(e) * r * (1 + stretch * ahead * ahead), y = Math.sin(e) * r * (1 - 0.5 * Math.min(1, stretch) * ahead);
+      return [p[0] + x * c - y * s, p[1] + x * s + y * c];
+    }));
+  };
+  if (single) for (const g of all) one(inks[g.seed % inks.length], g); else for (const ink of inks) for (const g of all) one(ink, g);
+}
+function sheet([[rim], ...inks], d, t, voice, put, show) {
+  const [top, low, wave, quick, bulge, grow, runs, long, life] = d.slice(9), n = inks.length, ROWS = 12;
+  const at = (j, s, more = 0) => {
+    const k = 2 * j / n - 1, p = along(d, 0, s), half = (mixed(top, low, s * s) + more) * (1 + grow * voice * (0.4 + 0.6 * s));
+    return put([p[0] + k * half + wave * s * Math.sin(s * 7 - t * quick + j * 0.9), p[1], p[2] + bulge * (1 - k * k)]);
+  };
+  // D'un bord à l'autre, entre deux hauteurs.
+  const strip = (from, to, a, b, more) => { const side = (j, back) => Array.from({ length: ROWS + 1 }, (_, i) => { const k = (back ? ROWS - i : i) / ROWS; return at(j(k), mixed(a, b, k), more); }); return [...side(from, false), ...side(to, true)]; };
+  show(rim, 1, strip(() => 0, () => n, 0, 1, 2.6));
+  // Chaque bande passe un peu sous la suivante : aucun joint ne s'ouvre.
+  inks.forEach(([color], j) => show(color, 1, strip(() => j, () => Math.min(n, j + 1.3), 0, 1)));
+  inks.forEach(([, shine], j) => {
+    for (let i = 0; i < runs; i++) {
+      const turn = t / life + loose(j * 5 + i * 3 + 1, 0.618034) + i / runs, head = turn % 1 * (1 + long), a = Math.max(0, head - long) ** 1.4, b = Math.min(1, head) ** 1.4, mid = j + 0.5, thin = (k) => 0.24 * Math.sin(Math.PI * clamp(k * 0.92 + 0.04));
+      show(shine, 0.9, strip((k) => mid - thin(k), (k) => mid + thin(k), a, b));
+    }
+  });
+}
 const SHINE = unit3([-0.45, -0.75, 0.55]), GLINT = unit3([SHINE[0], SHINE[1], SHINE[2] + 1]);
 function solidParts(form, when, mood, gaze, now, facing) {
   const { skin } = form, { t = 0, level = 0, shout = 0, pose = POSES.calm, shock = 0 } = now, talking = mood === 'talking', loud = talking ? level : 0, cry = talking ? shout : 0, all = [];
-  const drawn = skin.bouche - 13, list = [['bouche', drawn], ['tete', skin.tete], ['parure', skin.parure], ['parure', skin.parure2]].filter(([slot, item]) => item > 0 && WARDROBE.solides[slot]?.[item]);
+  const drawn = skin.bouche - 13, list = [['bouche', drawn], ['tete', skin.tete], ['parure', skin.parure], ['parure', skin.parure2]].filter(([slot, item]) => item > 0 && (WARDROBE.solides[slot]?.[item] || (slot === 'bouche' && WARDROBE.jets[item])));
   if (!list.length) return [];
   const [look, pitch] = turned(gaze).map((v) => v * Math.max(0, Math.cos(facing))), { roof, wide } = flameCurves(form, now).bones, tall = FLAME_BASE - roof, middle = roof + tall * 0.4917, body = () => skinOn(form, middle, wide, tall * (form.locks.length > 1 ? 0.44 : 0.5) / FLAME_BODY);
   for (const [slot, item] of list) {
@@ -365,6 +420,11 @@ function solidParts(form, when, mood, gaze, now, facing) {
       oy = pose.sag * 250 - aim * 9 - loud * 5 - cry * (8 + 22 * Math.abs(Math.sin(t * 13))) - shock * 24; ox = (gaze.x || 0) * aim * 8;
     } else turn = facing;
     const c = Math.cos(turn), s = Math.sin(turn), spin = ([x, y, z]) => [x * c + z * s, y, z * c - x * s];
+    if (slot === 'bouche') {
+      // Un jet passe d'un bloc devant ou derrière : on n'en coupe pas le feu en deux.
+      const [, , front] = spin([ox, 0, oz + 40]);
+      if (front < 0 === (when === 'behind')) for (const p of jets(item, t, loud + cry, (q) => { const p = spin([ox + q[0], oy + q[1], oz + q[2]]); return [FLAME_X + p[0], p[1], p[2]]; })) all.push([front, { ...p, width: 0, glow: true, hair: true, closed: true, side: 0, turn: '' }]);
+    }
     for (const { kind, flags, color, gloss, d, life, faces } of facetsOf(slot, item)) {
       if ((flags.includes('r') && !closed) || (flags.includes('g') && closed)) continue;
       const drop = flags.includes('j') && !closed ? 12 : 0, glow = flags.includes('l'), dip = flags.includes('p') ? 0.3 : 0, big = slot === 'bouche' ? 1 : wide;
