@@ -852,7 +852,8 @@ async function pageSecurity() {
 const PAGES = { vue: pageOverview, codes: pageCodes, createurs: pageCreators, comptes: pageAccounts, feedback: pageFeedback, emails: pageMail, serveurs: pageOffers, historique: pageHistory, securite: pageSecurity };
 let turn = 0;
 async function open() {
-  const key = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'vue';
+  const asked = location.hash.slice(1);
+  const key = Object.hasOwn(PAGES, asked) ? asked : 'vue';
   const mine = ++turn;
   let content;
   try { content = await PAGES[key](); } catch (e) {

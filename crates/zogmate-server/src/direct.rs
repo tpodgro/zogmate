@@ -75,7 +75,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn token() -> Token {
     let mut t = [0u8; 12];
-    let _ = getrandom::fill(&mut t);
+    getrandom::fill(&mut t).expect("générateur aléatoire du système indisponible");
     t
 }
 

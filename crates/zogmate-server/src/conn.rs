@@ -536,6 +536,12 @@ async fn upload_inner(
     Ok(())
 }
 
+/// Temps laissé à un envoi entier : cinq minutes, plus ce qu'il faut à une liaison
+/// très lente (8 Ko/s). Un envoi au compte-gouttes ne garde pas sa place.
+fn upload_time(size: u64) -> Duration {
+    Duration::from_secs(300 + size / 8192)
+}
+
 /// Enregistre `size` octets lus sur `recv` comme nouveau fichier du serveur.
 /// L'appelant a déjà vérifié les droits (`check_upload`).
 pub async fn store_upload<R: tokio::io::AsyncRead + Unpin>(
@@ -555,7 +561,7 @@ pub async fn store_upload<R: tokio::io::AsyncRead + Unpin>(
     let mut file = tokio::fs::File::create(&part).await.map_err(io)?;
     let mut received = 0u64;
     let mut buf = vec![0u8; 64 * 1024];
-    let outcome: Result<(), String> = async {
+    let reading = async {
         while received < size {
             let want = buf.len().min((size - received) as usize);
             // Un envoi qui n'avance plus pendant une minute est abandonné.
@@ -569,10 +575,11 @@ pub async fn store_upload<R: tokio::io::AsyncRead + Unpin>(
                 Ok(Err(e)) => return Err(format!("envoi interrompu : {e}")),
             }
         }
-        file.flush().await.map_err(io)?;
-        Ok(())
-    }
-    .await;
+        file.flush().await.map_err(io)
+    };
+    let outcome = tokio::time::timeout(upload_time(size), reading)
+        .await
+        .unwrap_or_else(|_| Err("envoi trop lent, abandonné".into()));
     drop(file);
     if let Err(e) = outcome {
         let _ = tokio::fs::remove_file(&part).await;
