@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use zogmate_client::audio::{self, AudioOptions, Controls, TransmitMode};
 use zogmate_client::screen::{ShareOptions, Source};
 use zogmate_client::session::{self, Command, ConnectParams, Deposit, Event, Session};
+use zogmate_client::traffic::Use;
 use zogmate_proto::games::{
     self, Act, DrawPhase, Felt, House, Ink, Move, Rebuy, Said, Setup, Stage, Table,
 };
@@ -716,6 +717,14 @@ fn screen_share() {
     let before = version();
     std::thread::sleep(Duration::from_millis(500));
     assert!(version() > before, "Bob ne reçoit plus d'image");
+
+    // Le rapport sait d'où vient le débit, et ce que coûte chaque image.
+    let rates = zogmate_client::traffic::rates(60);
+    let (shared, watched) = (rates.of(Use::Shared)[1], rates.of(Use::Watched)[0]);
+    assert!(shared > 0.0 && watched > 0.0, "{shared} {watched}");
+    assert!(rates.total()[1] > shared, "{:?}", rates.total());
+    let cost = zogmate_client::screen::cost();
+    assert!(cost.size.0 > 0 && cost.encode > 0.0);
 
     alice.s.send(Command::StopShare);
     wait(&bob.s, "fin du partage", |ev| {

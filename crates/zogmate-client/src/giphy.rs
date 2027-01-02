@@ -4,6 +4,7 @@
 //! recherche. Le GIF choisi est téléchargé puis envoyé comme un fichier
 //! ordinaire : ceux qui le reçoivent ne contactent jamais GIPHY.
 
+use crate::traffic::{self, Use};
 use anyhow::{Context, Result, bail};
 use std::io::Read;
 use std::time::Duration;
@@ -205,6 +206,7 @@ pub fn fetch(url: &str, max: u64) -> Result<Vec<u8>> {
         .take(max + 1)
         .read_to_end(&mut bytes)
         .context("téléchargement du GIF interrompu")?;
+    traffic::received(Use::Gifs, bytes.len());
     if bytes.len() as u64 > max {
         bail!("GIF trop volumineux");
     }

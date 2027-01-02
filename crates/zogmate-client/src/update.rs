@@ -8,6 +8,7 @@
 //! statistiques). La vérification se coupe dans les réglages.
 
 use crate::saver::Brake;
+use crate::traffic::{self, Use};
 use anyhow::{Context, Result, bail};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -425,6 +426,7 @@ pub fn download(
             break;
         }
         received += n as u64;
+        traffic::received(Use::Update, n);
         if received > MAX_SIZE {
             bail!("mise à jour trop volumineuse");
         }

@@ -926,6 +926,8 @@ struct App {
     /// La fenêtre est au premier plan.
     focused: bool,
     ctx: egui::Context,
+    /// Carte graphique qui dessine la fenêtre, pour le rapport.
+    card: String,
     page: Page,
     /// Serveurs hébergés dans l'application.
     hostings: Vec<host::Hosting>,
@@ -1124,6 +1126,7 @@ impl App {
             confirm_leave: false,
             focused: true,
             ctx: ctx.clone(),
+            card: report::card(cc),
             page: Page::Home,
             hostings,
             host_sel: 0,

@@ -1946,7 +1946,9 @@ fn capture_thread(
                     }
                     .encode();
                     seq = seq.wrapping_add(1);
+                    let size = dgram.len();
                     if conn.send_datagram(dgram).is_ok() {
+                        crate::traffic::sent(crate::traffic::Use::Sound, size);
                         controls.tx_packets.fetch_add(1, Ordering::Relaxed);
                     }
                 }

@@ -5906,6 +5906,11 @@ impl Server {
             .sum()
     }
 
+    /// Le même, pour tout le serveur.
+    pub fn relaying(&self) -> f64 {
+        Self::screens_rate(&self.lock(), Instant::now())
+    }
+
     /// Au-dessus du plafond de l'hébergeur, le dernier arrivé du partage le plus
     /// lourd cesse de regarder. Un seul à la fois : cela suffit souvent.
     fn trim_viewers(st: &mut Inner, out: f64, now: Instant) {
