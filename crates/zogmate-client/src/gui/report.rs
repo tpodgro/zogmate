@@ -14,6 +14,7 @@ use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use tracing_subscriber::fmt::MakeWriter;
 use tracing_subscriber::fmt::writer::MakeWriterExt;
+use zogmate_client::traffic;
 
 /// Le journal ne dépasse pas deux fois cette taille : au-delà, l'ancien est
 /// remplacé.
@@ -209,6 +210,17 @@ fn system() -> String {
         .to_string()
 }
 
+/// Ce qui dessine la fenêtre : le nom de la carte graphique, ou d'un rendu sans elle,
+/// bien plus lent.
+pub(super) fn card(cc: &eframe::CreationContext<'_>) -> String {
+    use eframe::glow::{self, HasContext as _};
+    let Some(gl) = &cc.gl else {
+        return "inconnu".into();
+    };
+    // SAFETY : au lancement, ce contexte est celui du fil en cours.
+    unsafe { gl.get_parameter_string(glow::RENDERER) }
+}
+
 impl App {
     /// Le rapport, prêt à relire. En français : c'est la langue de celui qui
     /// le lira.
@@ -236,6 +248,13 @@ impl App {
             "Processeur",
             format!("{cores} cœurs, {}", std::env::consts::ARCH),
         );
+        line("Affichage", self.card.clone());
+        if let Some((rate, ms)) = super::pace::worst() {
+            line(
+                "Fenêtre, au plus",
+                format!("{rate:.0} images/s, {ms:.1} ms de processeur chacune"),
+            );
+        }
         line("Langue", format!("{:?}", i18n::lang()));
         line("Micro", device(&s.input_device));
         line("Sortie", device(&s.output_device));
@@ -255,6 +274,23 @@ impl App {
         line(
             "Partage",
             format!("{} lignes, {} images/s", s.share_height, s.share_fps),
+        );
+        let rates = traffic::rates(10);
+        let [down, up] = rates.total().map(traffic::number);
+        line("Réseau", format!("{down} Mbit/s reçus, {up} envoyés"));
+        let detail = rates.detail();
+        if !detail.is_empty() {
+            line("Dont", detail);
+        }
+        line(
+            "J'héberge un serveur",
+            match self.relaying() {
+                None => "non".into(),
+                Some(rate) => format!(
+                    "oui, {} Mbit/s de partages envoyés aux autres",
+                    traffic::number(rate)
+                ),
+            },
         );
         match &self.view {
             None => line("Serveur", "non connecté".into()),
@@ -277,6 +313,20 @@ impl App {
                     ),
                 );
                 line("Je partage", yes(v.sharing).into());
+                if v.sharing {
+                    let cost = zogmate_client::screen::cost();
+                    line(
+                        "Chaque image",
+                        format!(
+                            "{}x{}, capture {:.1} ms ({}), encodage {:.1} ms",
+                            cost.size.0,
+                            cost.size.1,
+                            cost.capture,
+                            if cost.gpu { "carte graphique" } else { "GDI" },
+                            cost.encode
+                        ),
+                    );
+                }
                 line("Je regarde", format!("{} partage(s)", v.watching.len()));
             }
         }

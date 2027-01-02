@@ -268,6 +268,57 @@ pub fn stay_awake() {
     }
 }
 
+/// Ce que coûte chaque image de mon partage, en moyenne, pour le rapport.
+#[derive(Clone, Copy, Default)]
+pub struct Cost {
+    /// Taille de l'image capturée.
+    pub size: (u32, u32),
+    /// Copiée par la carte graphique, plutôt que par GDI.
+    pub gpu: bool,
+    /// Millisecondes passées à capturer, puis à encoder.
+    pub capture: f64,
+    pub encode: f64,
+}
+
+static COST: std::sync::Mutex<Cost> = std::sync::Mutex::new(Cost {
+    size: (0, 0),
+    gpu: false,
+    capture: 0.0,
+    encode: 0.0,
+});
+
+/// Les dernières images pèsent le plus. La première donne le départ.
+fn blend(mean: &mut f64, spent: Duration) {
+    let ms = spent.as_secs_f64() * 1e3;
+    *mean = if *mean == 0.0 {
+        ms
+    } else {
+        *mean * 0.95 + ms * 0.05
+    };
+}
+
+pub fn cost() -> Cost {
+    *COST.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Un partage commence, ou change de source.
+pub(crate) fn forget_cost() {
+    *COST.lock().unwrap_or_else(|e| e.into_inner()) = Cost::default();
+}
+
+pub(crate) fn captured(frame: &Frame, gpu: bool, spent: Duration) {
+    let mut cost = COST.lock().unwrap_or_else(|e| e.into_inner());
+    (cost.size, cost.gpu) = ((frame.width, frame.height), gpu);
+    blend(&mut cost.capture, spent);
+}
+
+pub(crate) fn encoded(spent: Duration) {
+    blend(
+        &mut COST.lock().unwrap_or_else(|e| e.into_inner()).encode,
+        spent,
+    );
+}
+
 pub enum Capturer {
     Native(Box<platform::Native>),
     /// Le flux, sa webcam, et la dernière image vue.
@@ -284,6 +335,15 @@ impl Capturer {
             Source::Camera(id) => Ok(Self::Camera(camera::open(id)?, id, 0)),
             other => Ok(Self::Native(Box::new(platform::Native::new(other)?))),
         }
+    }
+
+    /// La carte graphique copie-t-elle l'écran en ce moment ?
+    pub fn by_gpu(&self) -> bool {
+        #[cfg(windows)]
+        if let Self::Native(n) = self {
+            return n.by_gpu();
+        }
+        false
     }
 
     /// Repart de zéro sur la même source, après un échec.
@@ -946,6 +1006,10 @@ mod platform {
                     }
                 }
             }
+        }
+
+        pub fn by_gpu(&self) -> bool {
+            self.gpu.copy.is_some()
         }
 
         /// Rouvre la même fenêtre ou le même écran, jamais un autre.

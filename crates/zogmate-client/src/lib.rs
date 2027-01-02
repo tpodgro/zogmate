@@ -30,6 +30,7 @@ mod shelf;
 pub mod sounds;
 pub mod styles;
 mod tone;
+pub mod traffic;
 pub mod tts;
 pub mod update;
 pub mod video;
