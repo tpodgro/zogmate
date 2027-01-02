@@ -171,12 +171,12 @@ function hairInk(color, base, chosen) {
   if (own < 0.22) by = Math.abs(by); else if (own > 0.8) by = Math.min(by, -0.5 * by) * 0.5;
   return by < 0 ? blend(chosen, '#000000', -by * 1.4) : blend(chosen, '#ffffff', by);
 }
-// Ce qu'un œil ou une bouche dessinés à part ajoutent au visage. `put` place un point.
+// Ce qu'un œil ou une bouche dessinés à part ajoutent au visage. `put` place les points.
 function faceLayers(slot, n, t, add, keep, put) {
   for (const l of layersOf(slot, n)) {
     const has = (f) => l.flags.includes(f);
     if (!keep(has)) continue;
-    const { points, alpha } = put(has, alive(l, t, 0, 0), l.points);
+    const { points, alpha } = put(has, alive(l, t, 0, 0), l.points, l.life);
     add(l.color === TINTS.ink[0] ? 'ink' : [l.color, l.alpha * alpha], l.width, l.width && has('o') ? [...points, points[0]] : points);
   }
 }

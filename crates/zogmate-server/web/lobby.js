@@ -217,12 +217,23 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
   }
   const tall = mixed(open * 54, 66 + 6 * Math.sin(t * 27), shout) * (one ? 0.8 : 1);
   my -= 6 * shout;
+  const middle = (k) => my + smile * (9 - 20 * k * k) - skew * k * 7 + (1 - Math.abs(k)) * 0.5;
+  const bulge = (k) => Math.sqrt(Math.max(0, 1 - k * k)), part = 0.42 - 0.27 * Math.max(0, smile), top = (k) => middle(k) - tall * part * bulge(k), low = (k) => middle(k) + tall * (1 - part) * bulge(k);
+  // Des lèvres épousent les bords de la bouche ouverte. `x` au-delà du coin le suit d'un bloc.
+  const lip = (upper, [x, y]) => {
+    const from = worn[1][0] + 8, k = clamp(x / from, -1, 1);
+    return [200 + k * (w + 11) + x - k * from, upper ? top(k) + y * 0.8 : low(k) - 3 * bulge(k) + y * 0.75];
+  };
   // Une bouche dessinée à part : ce qu'elle ajoute, sous la bouche puis par-dessus.
-  const extras = (under) => worn?.[3] && mood !== 'away' && faceLayers('bouche', worn[3], t, add, (has) => !(solid && has('3')) && !has('t') && has('u') === under && !has(tall < (extra === 'grin' ? 40 : 5) ? 'g' : 'r'), (has, points, first) => {
+  const extras = (under) => worn?.[3] && mood !== 'away' && faceLayers('bouche', worn[3], t, add, (has) => !(solid && has('3')) && !has('t') && has('u') === under && !has(tall < (extra === 'grin' ? 40 : 5) ? 'g' : 'r'), (has, points, first, about) => {
+    if (tall >= 5 && (has('h') || has('i'))) {
+      const [a, b] = about || [], [c, d] = about ? lip(has('h'), about) : [];
+      return { points: points.map((p) => (about ? [c + p[0] - a, d + p[1] - b] : lip(has('h'), p))), alpha: twinkle(has, first, t) };
+    }
     const beat = has('b') ? 1 + on * 0.06 * Math.sin(t * 2.6) : 1, down = has('j') && tall >= 5 ? tall * 0.55 : 0;
     return { points: points.map(([a, b]) => [200 + a * beat, my + b * beat + down]), alpha: twinkle(has, first, t) };
   });
-  const middle = (k) => my + smile * (9 - 20 * k * k) - skew * k * 7 + (1 - Math.abs(k)) * 0.5, line = (f, wide, back) => span(17, (i) => { const k = (i / 8 - 1) * (back ? -1 : 1); return [200 + k * wide, f(k)]; });
+  const line = (f, wide, back) => span(17, (i) => { const k = (i / 8 - 1) * (back ? -1 : 1); return [200 + k * wide, f(k)]; });
   // Un contour : le bord du haut, puis celui du bas à rebours.
   const shape = (up, down, wide) => [...line(up, wide), ...line(down, wide, true).slice(1, 16)];
   // Ce qu'elle pose sur les dents du haut, qui la suivent : `gum` et `end`, leurs bords.
@@ -251,7 +262,6 @@ function flameFace(form, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { 
     if (extra === 'rabbit') { const b = middle(0) + 1; add('ink', 0, [[183, b], [217, b], [215, b + 25], [185, b + 25]]); for (const a of [187, 201.5]) add('white', 0, [[a, b + 2], [a + 11.5, b + 2], [a + 11.5, b + 21], [a, b + 21]]); }
     return done();
   }
-  const bulge = (k) => Math.sqrt(Math.max(0, 1 - k * k)), part = 0.42 - 0.27 * Math.max(0, smile), top = (k) => middle(k) - tall * part * bulge(k), low = (k) => middle(k) + tall * (1 - part) * bulge(k);
   if (extra === 'lips') add('red', 0, shape((k) => top(k) - 9 * bulge(k), (k) => low(k) + 11 * bulge(k), w + 14));
   add('ink', 0, shape(top, low, w + 5));
   if (mood === 'away' || tall < 16) return done();

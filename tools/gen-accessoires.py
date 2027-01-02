@@ -2054,15 +2054,17 @@ BARBES = [
 # --- Bouches : la bouche de base, puis ce qu'on y ajoute ------------------------------------------
 # Demi-largeur, sourire, travers, ouverture au repos ; le détail de `flame.rs` ; les
 # couches, autour du milieu de la bouche. Drapeaux : r, seulement bouche fermée ; g,
-# seulement ouverte ; j, suit la lèvre du bas ; u, sous la bouche ; b, bat ; c, scintille ;
+# seulement ouverte ; j, descend avec la lèvre du bas ; h et i, la lèvre du haut et celle du
+# bas, qui épousent les bords de la bouche (ce qui a une vie les suit d'un bloc) ; u, sous la bouche ; b, bat ; c, scintille ;
 # t, posée sur les dents du haut : x de -45 à 45 d'un coin à l'autre, y de 0 (la gencive)
 # à 10 (le bas des dents).
 
 def levres(couleur, clair, w=38):
-    """Des lèvres : celle du bas suit la voix, la bouche s'ouvre entre les deux."""
-    haut = f"M {-w} 0 C {-0.62 * w} -10 {-0.34 * w} -19 {-0.18 * w} -18 C {-0.08 * w} -17 -2 -12 0 -12 C 2 -12 {0.08 * w} -17 {0.18 * w} -18 C {0.34 * w} -19 {0.62 * w} -10 {w} 0 C {0.5 * w} 8 {-0.5 * w} 8 {-w} 0 Z"
-    bas = f"M {-w} -1 C {-0.62 * w} 17 {-0.3 * w} 23 0 23 C {0.3 * w} 23 {0.62 * w} 17 {w} -1 C {0.5 * w} 5 {-0.5 * w} 5 {-w} -1 Z"
-    return [line("#141518", 4.5, f"M {-0.86 * w} -1 Q 0 9 {0.86 * w} -1", "r"), fill(couleur, haut, "u"), fill(couleur, bas, "uj"), fill(clair, oval(-0.26 * w, 14, 0.24 * w, 3.4, 8), "j", 0.85), fill(clair, oval(0.2 * w, -11, 0.12 * w, 2.4, 14), "", 0.7)]
+    """Des lèvres : chacune suit son bord de la bouche, qui s'ouvre entre les deux.
+    `w` : la demi-largeur de la bouche au repos, plus 8 ; `flame.rs` compte dessus."""
+    haut = f"M {-w} 0 C {-0.62 * w} -10 {-0.34 * w} -19 {-0.18 * w} -18 C {-0.08 * w} -17 -2 -12 0 -12 C 2 -12 {0.08 * w} -17 {0.18 * w} -18 C {0.34 * w} -19 {0.62 * w} -10 {w} 0 Z"
+    bas = f"M {-w} -1 C {-0.62 * w} 17 {-0.3 * w} 23 0 23 C {0.3 * w} 23 {0.62 * w} 17 {w} -1 Z"
+    return [line("#141518", 4.5, f"M {-0.86 * w} -1 Q 0 9 {0.86 * w} -1", "r"), fill(couleur, haut, "uh"), fill(couleur, bas, "ui"), fill(clair, oval(-0.26 * w, 14, 0.24 * w, 3.4, 8), "i", 0.85), fill(clair, oval(0.2 * w, -11, 0.12 * w, 2.4, 14), "h", 0.7)]
 
 
 ROSE = "#ff7fb0"
@@ -2081,9 +2083,9 @@ BOUCHES = [
     ("Cousue", [40, 0.7, 0, 0], "", [line("#141518", 5.5, f"M {x - 3} {y - 11} L {x + 3} {y + 11}", "r") for x, y in ((-30, -2), (-15, 5), (0, 7), (15, 5), (30, -2))]),
     ("Bec", [30, 0.2, 0, 0], "blank", [fill("#c9600a", "M -34 7 C -16 34 16 34 34 7 L 0 0 Z", "j"), fill("#ff8f1f", "M -27 7 C -13 25 13 25 27 7 L 0 0 Z", "j"), fill("#c9600a", "M -46 8 C -38 -26 38 -26 46 8 C 24 19 -24 19 -46 8 Z"), fill("#ffb03a", "M -39 3 C -30 -19 30 -19 39 3 C 19 11 -19 11 -39 3 Z"), fill("#c9600a", oval(-7, -5, 2.6)), fill("#c9600a", oval(7, -5, 2.6))]),
     ("Tétine", [22, 0, 0, 0], "blank", vit((0, 3), fill("#1f7f92", box(-38, -18, 76, 42, 21)), fill("#5fd0d8", box(-34, -17, 68, 35, 17)), line("#ff8fae", 7, oval(0, 16, 15, 15), "o"), fill("#ffd34f", oval(0, 2, 12)), fill(WHITE, oval(-4, -2, 3.5)), gonfle=0.07, vite=3.4)),
-    ("Gloss", [30, 0.4, 0, 0], "blank", [*levres("#ff4f9e", "#ffd6ea"), *vit((20, 12), fill(WHITE, star(20, 11, 11, 0.26, points=4), "cj"), tourne=20, gonfle=0.3, vite=2.6), fill(WHITE, star(-28, -12, 7, 0.28, points=4), "c")]),
-    ("Gothique", [32, 0.2, 0, 0], "blank", [*levres("#3a1650", "#a86bd0", 40), *vit((27, 22), fill("#8c95a8", oval(27, 22, 5), "j"), fill(WHITE, oval(25.5, 20.5, 1.8), "j"), line("#c3cad9", 2.5, "M 27 26 L 27 36", "j"), fill("#8a2fd0", "M 27 34 L 32 41 L 27 50 L 22 41 Z", "j"), tourne=12, vite=2.4)]),
-    ("Bisou", [11, 0.2, 0, 0], "blank", [*levres("#f0304c", "#ffb0bc", 21), *vit((52, -14), fill("#f0304c", heart(50, -14, 13, 14)), fill("#ff9aa8", oval(45, -20, 4, 2.6, -30)), dy=6, tourne=10, gonfle=0.1, vite=2.4), *vit((74, -40), fill("#ff7f92", heart(74, -40, 8, -10), "c"), dy=8, tourne=12, vite=2.4, phase=1.4)]),
+    ("Gloss", [30, 0.4, 0, 0], "blank", [*levres("#ff4f9e", "#ffd6ea"), *vit((20, 12), fill(WHITE, star(20, 11, 11, 0.26, points=4), "ci"), tourne=20, gonfle=0.3, vite=2.6), *vit((-28, -12), fill(WHITE, star(-28, -12, 7, 0.28, points=4), "ch"), tourne=20, gonfle=0.3, vite=2.2, phase=2)]),
+    ("Gothique", [32, 0.2, 0, 0], "blank", [*levres("#3a1650", "#a86bd0", 40), *vit((27, 22), fill("#8c95a8", oval(27, 22, 5), "i"), fill(WHITE, oval(25.5, 20.5, 1.8), "i"), line("#c3cad9", 2.5, "M 27 26 L 27 36", "i"), fill("#8a2fd0", "M 27 34 L 32 41 L 27 50 L 22 41 Z", "i"), tourne=12, vite=2.4)]),
+    ("Bisou", [13, 0.2, 0, 0], "blank", [*levres("#f0304c", "#ffb0bc", 21), *vit((52, -14), fill("#f0304c", heart(50, -14, 13, 14), "h"), fill("#ff9aa8", oval(45, -20, 4, 2.6, -30), "h"), dy=6, tourne=10, gonfle=0.1, vite=2.4), *vit((74, -40), fill("#ff7f92", heart(74, -40, 8, -10), "ch"), dy=8, tourne=12, vite=2.4, phase=1.4)]),
     ("Cerises", [34, 0.7, 0, 0], "", vit((16, 6), line("#3f7d3a", 4, "M 16 6 C 24 14 30 22 32 32"), line("#3f7d3a", 4, "M 16 6 C 34 8 50 14 58 24"), fill("#5cbc58", "M 18 6 C 26 -6 42 -8 50 0 C 42 10 28 12 18 6 Z"), *[one for x, y in ((31, 44), (60, 36)) for one in (fill("#8c0f26", oval(x, y, 14)), fill("#e0203f", oval(x - 1, y - 1, 11.5)), fill("#ff9aa8", oval(x - 5, y - 5, 4, 2.6, -35)))], tourne=9, vite=2.3)),
     ("Fraise", [20, 0.2, 0, 0], "blank", vit((0, 4), fill("#a8142e", "M -25 6 C -27 -10 -12 -19 0 -19 C 12 -19 27 -10 25 6 C 23 22 12 32 0 35 C -12 32 -23 22 -25 6 Z"), fill("#f0304c", "M -21 5 C -23 -8 -10 -15 0 -15 C 10 -15 23 -8 21 5 C 19 18 10 27 0 30 C -10 27 -19 18 -21 5 Z"), *[fill("#ffe08a", oval(x, y, 1.8, 2.8)) for x, y in ((-12, -2), (0, -7), (12, -2), (-6, 8), (7, 8), (-13, 12), (0, 18))],
         fill("#2f7d3a", "M 0 26 C -10 22 -20 24 -26 32 C -18 32 -14 36 -12 42 C -6 36 -4 38 0 46 C 4 38 6 36 12 42 C 14 36 18 32 26 32 C 20 24 10 22 0 26 Z"), fill("#5cbc58", "M 0 29 C -8 26 -14 27 -18 31 C -12 32 -9 34 -8 37 C -4 33 -2 35 0 39 C 2 35 4 33 8 37 C 9 34 12 32 18 31 C 14 27 8 26 0 29 Z"), fill("#ffb0bc", oval(-12, -8, 5, 3, -30)), tourne=5, gonfle=0.04, vite=3)),

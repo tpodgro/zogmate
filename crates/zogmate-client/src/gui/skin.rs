@@ -686,19 +686,30 @@ pub fn layered_eye(
 }
 
 /// Ce qu'une bouche du catalogue ajoute, sous elle ou par-dessus, autour de `c`.
-/// `tall` : de combien elle s'ouvre ; `open` : si elle montre son intérieur.
+/// `tall` : de combien elle s'ouvre ; `open` : si elle montre son intérieur ;
+/// `lip` : où va un point de la lèvre du haut, ou de celle du bas, quand elle s'ouvre.
 pub fn mouth_layers(
     item: u8,
     add: &mut impl FnMut(Tint, f32, Vec<Pos2>),
     under: bool,
     c: Pos2,
     (tall, open): (f32, bool),
+    lip: &dyn Fn(bool, Pos2) -> Pos2,
     (t, solid): (f32, bool),
 ) {
     for l in wardrobe(slots::MOUTH, item).iter().flat_map(|i| &i.layers) {
         // En volume, un vrai objet remplace son dessin.
         let gone = solid && l.has('3') || l.has(if open { 'r' } else { 'g' });
         if gone || l.has('t') || l.has('u') != under {
+            continue;
+        }
+        let points = l.alive(t, 0.0, 0.0);
+        if tall >= 5.0 && (l.has('h') || l.has('i')) {
+            let to = |p: Pos2| lip(l.has('h'), p);
+            // Ce qui a une vie suit sa lèvre d'un bloc.
+            let by = l.life.map(|[x, y, ..]| to(pos2(x, y)) - pos2(x, y));
+            let put = |p: &Pos2| by.map_or_else(|| to(*p), |by| *p + by);
+            add_layer(l, add, twinkle(l, t), points.iter().map(put).collect());
             continue;
         }
         let beat = if l.has('b') {
@@ -712,7 +723,6 @@ pub fn mouth_layers(
             0.0
         };
         let put = |p: &Pos2| c + p.to_vec2() * beat + vec2(0.0, down);
-        let points = l.alive(t, 0.0, 0.0);
         add_layer(l, add, twinkle(l, t), points.iter().map(put).collect());
     }
 }
