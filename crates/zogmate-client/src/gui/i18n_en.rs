@@ -478,7 +478,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Adresse directe de ce PC", "Direct address of this PC"),
     ("Adresse copiée.", "Address copied."),
     ("Depuis un navigateur", "From a browser"),
-    ("Sans rien installer", "Nothing to install"),
+    ("Sans rien installer (avertissement de sécurité à la première visite)", "Nothing to install (security warning on the first visit)"),
     ("Sur ton réseau", "On your network"),
     ("Pour les appareils connectés à la même box", "For devices connected to the same router"),
     ("Adresse locale copiée.", "Local address copied."),

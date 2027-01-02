@@ -52,9 +52,6 @@ pub struct Config {
     pub web_cert: Option<String>,
     /// Clé privée (PEM) associée à `web_cert`.
     pub web_key: Option<String>,
-    /// Passerelle web vers laquelle envoyer les navigateurs quand le serveur n'a pas
-    /// de `web_cert`, pour leur éviter l'avertissement. Vide : ils restent ici.
-    pub web_gateway: String,
     /// Passerelles web de confiance (adresse IP ou nom de domaine) : le serveur
     /// croit l'adresse qu'elles annoncent pour chaque visiteur. Celle du projet
     /// et une passerelle installée sur la même machine sont reconnues d'office.
@@ -163,7 +160,6 @@ impl Default for Config {
             web_port: 0,
             web_cert: None,
             web_key: None,
-            web_gateway: crate::visitor::OFFICIAL_GATEWAYS[0].into(),
             trusted_gateways: crate::visitor::OFFICIAL_GATEWAYS.map(String::from).to_vec(),
             data_dir: "zogmate-data".into(),
             permissions: MemberPermissions::default(),
@@ -193,7 +189,6 @@ const HEADER: &str = "\
 #   upnp = true                     ouverture automatique du port sur la box
 #   web = true                      accès depuis un navigateur (https://adresse:9987)
 #   web_cert / web_key              certificat PEM (Let's Encrypt) pour le client web
-#   web_gateway = \"\"                garde les navigateurs ici, au lieu d'app.zogmate.com
 #   public_ip_lookup = true         affiche l'adresse publique (requête STUN)
 #   twitch_lookup = true            signale les chaînes Twitch en direct
 #   count = true                    compte ce serveur parmi ceux allumés (anonyme)

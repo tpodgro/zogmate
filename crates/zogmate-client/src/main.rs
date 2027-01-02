@@ -392,6 +392,8 @@ struct ServerView {
     /// Adresse saisie pour se connecter (favoris, liens d'invitation).
     address: String,
     web_port: u16,
+    /// Il est sur la machine de la passerelle web du projet.
+    beside_gateway: bool,
     /// Demandes d'ami reçues, en attente de réponse.
     friend_requests: Vec<ClientId>,
     sent_requests: HashSet<ClientId>,
@@ -1413,6 +1415,11 @@ impl App {
                     v.shorter = Some(name);
                 }
             }
+            Event::BesideGateway => {
+                if let Some(v) = &mut self.view {
+                    v.beside_gateway = true;
+                }
+            }
             Event::Server(msg) => self.handle_server(msg),
             Event::AudioError(e) => {
                 tracing::warn!("audio indisponible : {e}");
@@ -1691,6 +1698,7 @@ impl App {
                 channel_bans: HashMap::new(),
                 address: address.clone(),
                 web_port,
+                beside_gateway: false,
                 friend_requests: Vec::new(),
                 sent_requests: HashSet::new(),
                 roles,
@@ -3826,7 +3834,7 @@ impl App {
         let can_create = v_admin || v.may(rights::CREATE);
         let address = v.address.clone();
         let name = v.name.clone();
-        let web_port = v.web_port;
+        let (web_port, beside_gateway) = (v.web_port, v.beside_gateway);
         let fav = self.settings.is_favorite(&address);
         let call = self.in_call();
         let mine = self.hosted_running(&address).is_some();
@@ -3886,7 +3894,7 @@ impl App {
                 .clicked()
         {
             ui.ctx()
-                .copy_text(browser_link(&host_only(&address), web_port));
+                .copy_text(browser_link(&host_only(&address), web_port, beside_gateway));
             self.toast(tr("Lien navigateur copié."), false);
             ui.close();
         }
@@ -6138,11 +6146,12 @@ fn initials(name: &str) -> String {
     }
 }
 
-/// Lien pour entrer depuis un navigateur : par la passerelle du projet, sans
-/// avertissement de certificat, ou droit au serveur si elle ne peut pas le joindre.
-fn browser_link(host: &str, port: u16) -> String {
-    let gateway = zogmate_server::visitor::OFFICIAL_GATEWAYS[0];
-    zogmate_server::detour::link(gateway, &format!("{host}:{port}"), port)
+/// Lien pour entrer depuis un navigateur. Par la passerelle du projet, sans
+/// avertissement de certificat, pour un serveur installé sur sa machine ; les autres
+/// gardent leurs visiteurs.
+fn browser_link(host: &str, port: u16, beside_gateway: bool) -> String {
+    zogmate_server::detour::link(&format!("{host}:{port}"), port)
+        .filter(|_| beside_gateway)
         .unwrap_or_else(|| format!("https://{host}:{port}"))
 }
 
@@ -7064,15 +7073,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_browser_link_avoids_the_certificate_warning() {
+    fn a_browser_link_goes_through_the_gateway_of_its_own_machine() {
         assert_eq!(
-            browser_link("zm.zogma.club", 9988),
+            browser_link("zm.zogma.club", 9988, true),
             "https://app.zogmate.com/?s=zm.zogma.club%3A9988"
         );
-        // La passerelle n'entre pas dans un réseau local.
         assert_eq!(
-            browser_link("192.168.1.4", 9988),
-            "https://192.168.1.4:9988"
+            browser_link("vocal.exemple.fr", 9988, false),
+            "https://vocal.exemple.fr:9988"
         );
     }
 

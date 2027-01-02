@@ -266,11 +266,7 @@ fn start_on(
                     .store(port, std::sync::atomic::Ordering::Relaxed);
                 let gateways = visitor::Gateways::new(&cfg.trusted_gateways);
                 // Un certificat reconnu se passe de détour.
-                let detour = if web_trusted_cert {
-                    String::new()
-                } else {
-                    cfg.web_gateway.clone()
-                };
+                let detour = !web_trusted_cert;
                 let public_api = cfg.api.public;
                 web::spawn(listener, tls, server.clone(), gateways, detour, public_api);
             }

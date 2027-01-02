@@ -516,7 +516,7 @@ complémentaires* puis *Exécuter quand même*.
   un serveur, il attend que ce soit fini. Les nouveautés de chaque version se lisent
   juste en dessous, en français et en anglais (`installer/notes` et `installer/notes/en`).
 - **Depuis un navigateur** : tes amis rejoignent le serveur sans rien installer, à
-  l'adresse `https://app.zogmate.com/?s=adresse-du-serveur:9987`, avec la même interface. Sur
+  l'adresse `https://adresse-du-serveur:9987`, avec la même interface. Sur
   téléphone, la voix passe d'abord, et une barre en bas garde sous le pouce le
   micro, le son, le haut-parleur, la discussion et toutes les autres fonctions.
 - **Un seul numéro de port** (9987) : UDP pour l'application, TCP pour le
@@ -768,20 +768,12 @@ déjà pris, elle dit pourquoi et le redemande. Après un refus, Chrome et Edge
 montre où redonner l'autorisation, puis le micro repart tout seul. Le micro à
 utiliser se choisit dans Réglages, « Voix et micro ».
 
-Le lien à donner est `https://app.zogmate.com/?s=adresse:9987` : il ouvre ton
-serveur sans avertissement. C'est celui que copie « Copier le lien navigateur ».
-Une adresse tapée sans `https://` (`adresse:9987`) y mène aussi.
-
-Sans nom de domaine, le serveur n'a qu'un certificat auto-signé. À
-`https://adresse:9987`, le navigateur affiche donc un avertissement (*Paramètres
-avancés* puis *Continuer*), et la page t'envoie ensuite sur `app.zogmate.com`. Elle
-reste sur le serveur si tu es sur le même réseau que lui, si tu y es déjà venu avec ce
-navigateur (ton identité y est rangée), ou avec `https://adresse:9987/?direct`.
-
-Par `app.zogmate.com`, la voix et les messages passent par le VPS du projet, qui les
-voit en clair. Pour que les navigateurs restent sur ton serveur, mets
-`web_gateway = ""` dans sa configuration, ou donne-lui un vrai certificat, qui
-supprime aussi l'avertissement :
+Sans nom de domaine, le serveur utilise un certificat auto-signé : le
+navigateur affiche un avertissement à la première visite (*Paramètres avancés*
+puis *Continuer*). Un serveur installé sur le VPS du projet envoie ensuite ses
+visiteurs sur `app.zogmate.com`, sauf un navigateur qui y est déjà venu ;
+`https://adresse:9987/?direct` l'évite. Les autres serveurs ne le font pas.
+Pour supprimer l'avertissement, donne un vrai certificat au serveur :
 
 ```toml
 web_cert = "/etc/letsencrypt/live/mon-serveur.fr/fullchain.pem"

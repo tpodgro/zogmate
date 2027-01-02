@@ -15,7 +15,6 @@
 use crate::api;
 use crate::conn::{dispatch, store_upload};
 use crate::detour;
-use crate::gateway;
 use crate::link::{
     Link, SHARE_H264, SHARE_HELLO, SHARE_JPEG, SHARE_KEY, SHARE_START, SHARE_START_TO, SHARE_STOP,
     WEB_QUEUE, WEB_SCREEN, WEB_SHARE, WEB_VOICE, WebLink,
@@ -264,8 +263,8 @@ pub struct Web {
     connections: AtomicUsize,
     homes: Mutex<HashMap<IpAddr, usize>>,
     gateways: Gateways,
-    /// Passerelle où envoyer les navigateurs. Vide : ils restent ici.
-    detour: String,
+    /// Pas de certificat reconnu : un détour par la passerelle évite l'avertissement.
+    detour: bool,
     /// L'API publique est activée.
     public_api: bool,
 }
@@ -277,7 +276,7 @@ pub fn spawn(
     tls: rustls::ServerConfig,
     server: Arc<Server>,
     gateways: Gateways,
-    detour: String,
+    detour: bool,
     public_api: bool,
 ) {
     let acceptor = TlsAcceptor::from(Arc::new(tls));
@@ -309,7 +308,7 @@ pub fn spawn(
                 let local = tcp.local_addr().ok().map(|a| a.ip());
                 let crowded = web.arrive(home) > MAX_PER_HOME;
                 if (!crowded || web.gateways.trusts(remote.ip().to_canonical(), local).await)
-                    && !web.plain_http(&mut tcp, remote.ip()).await
+                    && !web.plain_http(&mut tcp, local).await
                     && let Ok(Ok(tls)) =
                         tokio::time::timeout(HEAD_TIMEOUT, acceptor.accept(tcp)).await
                     && let Err(e) = web.clone().handle(BufReader::new(tls), remote).await
@@ -491,18 +490,21 @@ impl Web {
     }
 
     /// Lien vers ce serveur par la passerelle, pour un navigateur qui l'ouvre à
-    /// l'adresse `host`. Un voisin de réseau reste ici : le nom qu'il utilise peut
-    /// ne mener au serveur que de chez lui.
-    fn detour(&self, host: Option<&String>, port: u16, visitor: IpAddr) -> Option<String> {
-        if !gateway::is_public(visitor.to_canonical()) {
-            return None;
-        }
-        detour::link(&self.detour, host?, port)
+    /// l'adresse `host`. Seulement si elle est sur cette machine, dont `local` est
+    /// l'adresse (voir `detour.rs`).
+    async fn detour(
+        &self,
+        host: Option<&String>,
+        port: u16,
+        local: Option<IpAddr>,
+    ) -> Option<String> {
+        let link = detour::link(host?, port).filter(|_| self.detour)?;
+        detour::beside_gateway(local?).await.then_some(link)
     }
 
     /// Une adresse tapée sans `https://` arrive ici en clair. On répond où aller :
     /// avant tout certificat, donc sans avertissement. `false` : c'est du TLS.
-    async fn plain_http(&self, tcp: &mut TcpStream, visitor: IpAddr) -> bool {
+    async fn plain_http(&self, tcp: &mut TcpStream, local: Option<IpAddr>) -> bool {
         let mut first = [0];
         match tokio::time::timeout(HEAD_TIMEOUT, tcp.peek(&mut first)).await {
             Ok(Ok(1)) if first[0].is_ascii_uppercase() => {}
@@ -516,11 +518,15 @@ impl Web {
         };
         let host = req.headers.get("host");
         let page = matches!(req.path.as_str(), "/" | "/index.html");
-        let way = self.detour(host, 80, visitor).filter(|_| page).or_else(|| {
-            let safe = |c: char| c.is_ascii_alphanumeric() || ".-_:[]".contains(c);
-            let host = host.filter(|h| !h.is_empty() && h.chars().all(safe))?;
-            Some(format!("https://{host}/"))
-        });
+        let way = self
+            .detour(host, 80, local)
+            .await
+            .filter(|_| page)
+            .or_else(|| {
+                let safe = |c: char| c.is_ascii_alphanumeric() || ".-_:[]".contains(c);
+                let host = host.filter(|h| !h.is_empty() && h.chars().all(safe))?;
+                Some(format!("https://{host}/"))
+            });
         let answer = match way {
             Some(url) if matches!(req.method.as_str(), "GET" | "HEAD") => {
                 format!("302 Found\r\nLocation: {url}\r\nCache-Control: no-store")
@@ -574,7 +580,9 @@ impl Web {
             match (req.method.as_str(), req.path.as_str()) {
                 ("GET", "/") | ("GET", "/index.html") => {
                     let extra = format!("{PAGE_CSP}{cache}");
-                    let way = self.detour(req.headers.get("host"), 443, remote.ip());
+                    let local = stream.get_ref().get_ref().0.local_addr().ok();
+                    let local = local.map(|a| a.ip());
+                    let way = self.detour(req.headers.get("host"), 443, local).await;
                     let head = way.map_or_else(String::new, |url| {
                         format!(
                             "<meta name=\"zogmate-detour\" content=\"{url}\">\

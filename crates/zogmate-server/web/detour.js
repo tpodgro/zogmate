@@ -1,6 +1,6 @@
 // Ce serveur n'a pas de certificat reconnu : la passerelle le sert sans
 // avertissement, et c'est elle qu'on ouvre. Chargé avant tout le reste, et
-// seulement quand elle peut joindre ce serveur (voir `detour.rs`).
+// seulement si elle est sur la même machine que ce serveur (voir `detour.rs`).
 //
 // Un navigateur déjà venu ici y garde son identité, donc son rôle et ses réglages :
 // il reste. `?direct` permet aussi de rester, si la passerelle est en panne.
