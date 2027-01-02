@@ -168,8 +168,8 @@ mod refuge;
 mod remote;
 #[path = "gui/report.rs"]
 mod report;
-#[path = "gui/rescue.rs"]
-mod rescue;
+#[path = "gui/fallback.rs"]
+mod fallback;
 #[path = "gui/resume.rs"]
 mod resume;
 #[path = "gui/returns.rs"]
@@ -329,18 +329,18 @@ fn main() -> eframe::Result {
         WINDOW_TITLE,
         eframe::NativeOptions {
             viewport,
-            prefer_egl: rescue::through_directx(),
+            prefer_egl: fallback::through_directx(),
             ..Default::default()
         },
         Box::new(move |cc| {
-            rescue::opened();
+            fallback::opened();
             weak::look(cc);
             Ok(Box::new(App::new(cc, invite)))
         }),
     );
     if let Err(e) = &end {
         tracing::error!("l'affichage s'est arrêté : {e}");
-        if rescue::failed() {
+        if fallback::failed() {
             return Ok(());
         }
         report::mark_crash();

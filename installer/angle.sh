@@ -1,6 +1,6 @@
 #!/bin/sh
 # Met ANGLE (licence BSD) à côté de l'application : il affiche Zogmate par DirectX sur
-# les PC dont le pilote n'a pas OpenGL (voir crates/zogmate-client/src/gui/rescue.rs).
+# les PC dont le pilote n'a pas OpenGL (voir crates/zogmate-client/src/gui/fallback.rs).
 # C'est la version qu'Avalonia fabrique et signe. Son empreinte est vérifiée.
 # Usage : installer/angle.sh target/release
 set -e

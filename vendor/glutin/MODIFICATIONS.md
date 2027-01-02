@@ -9,5 +9,5 @@ d'ANGLE livré avec Zogmate (voir `installer/angle.sh`). Il réunit en un seul f
 ce que Chrome mettait dans deux, et ses fonctions s'appellent `EGL_...` au lieu de
 `egl...`.
 
-Zogmate n'y a recours que si l'OpenGL de Windows ne suffit pas (voir `gui/rescue.rs`).
+Zogmate n'y a recours que si l'OpenGL de Windows ne suffit pas (voir `gui/fallback.rs`).
 Les passages modifiés portent la mention « Zogmate ».
