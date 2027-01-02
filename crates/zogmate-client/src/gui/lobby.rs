@@ -3,6 +3,7 @@
 //! lueurs se dessinent par-dessus, au rythme des voix.
 
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
+use super::gum::Gum;
 use super::i18n::tr;
 use super::parlor::Slot;
 use super::perch::Head;
@@ -539,6 +540,7 @@ struct Person {
     /// Pour moi : de dos à 0, de face à 1.
     turn: f32,
     cry: Cry,
+    gum: Gum,
     /// Sa place dans le décor, puis là où le cercle agrandi la met.
     base: Option<[f32; 3]>,
     at: Option<[f32; 3]>,
@@ -828,6 +830,7 @@ impl Lobby {
                 blink: 2.0 + chance(c.id) * 4.0,
                 turn: if self.facing { 1.0 } else { 0.0 },
                 cry: Cry::default(),
+                gum: Gum::default(),
                 base: None,
                 at: None,
                 up: None,
@@ -870,6 +873,7 @@ impl Lobby {
             }
             p.mood = mood_of(c, v.away(c, voice.is_some()), voice.is_some());
             p.talking = voice.is_some();
+            p.gum.chew(p.mood == Mood::Talking, dt);
             sum += p.level;
         }
         sum
@@ -1485,6 +1489,7 @@ impl Lobby {
                 lean: 0.0,
                 shock: 0.0,
                 shout: 0.0,
+                gum: Gum::follow(p.ctx(), egui::Id::new(who.seed), who.mood),
             },
             mood: who.mood,
             color: who.color,
@@ -2215,6 +2220,7 @@ impl App {
                     lean: p.lean,
                     shock: startle.shock,
                     shout: if calm { 0.0 } else { p.cry.now },
+                    gum: if calm { Gum::default() } else { p.gum },
                 },
                 mood: p.mood,
                 color,

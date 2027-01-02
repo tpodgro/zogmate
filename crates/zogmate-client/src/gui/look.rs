@@ -3,6 +3,7 @@
 
 use super::closet::{self, Item};
 use super::flame::{self, Flame, Form, Gaze, Mood, Now, Pose};
+use super::gum::Gum;
 use super::i18n::tr;
 use super::portrait::Turn;
 use super::sparks::{Cost, Deed, Trying};
@@ -333,6 +334,7 @@ pub fn paint_with(
     if let Some(level) = voice {
         now.level = level;
         now.t = pace::clock(ui.ctx());
+        now.gum = Gum::follow(ui.ctx(), egui::Id::new(name), mood);
         draw(&form_of(name, face), now, at).paint(ui.painter());
         startle.paint(ui.painter(), at, size);
         pace::animate(ui.ctx(), pace::REST);
@@ -1457,6 +1459,7 @@ impl App {
             t: pace::clock(ui.ctx()),
             level,
             pose: Pose::of(mood),
+            gum: Gum::follow(ui.ctx(), id, mood),
             ..Default::default()
         };
         let solid = (self.settings.solid_flames).then_some(&self.lobby);

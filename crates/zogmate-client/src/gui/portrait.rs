@@ -3,6 +3,7 @@
 //! glisser la fait tourner ; un clic à côté la referme.
 
 use super::flame::{Flame, Gaze, Light, Mood, Now, Pose, turned_by};
+use super::gum::Gum;
 use super::i18n::tr;
 use super::look::{self, Face, Stir};
 use super::tools::Art;
@@ -197,6 +198,7 @@ impl App {
                     level: voice.filter(|_| alive).unwrap_or(0.0),
                     pose: stir.pose.unwrap_or(Pose::of(mood)),
                     shock: stir.shock,
+                    gum: Gum::follow(ctx, id, mood),
                     ..Default::default()
                 };
                 let solid = (self.settings.solid_flames).then_some(&self.lobby);
