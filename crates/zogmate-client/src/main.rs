@@ -64,6 +64,8 @@ mod easel;
 mod emoji;
 #[path = "gui/extras.rs"]
 mod extras;
+#[path = "gui/fallback.rs"]
+mod fallback;
 #[path = "gui/feedback.rs"]
 mod feedback;
 #[path = "gui/finder.rs"]
@@ -232,6 +234,8 @@ mod vault;
 mod viewer;
 #[path = "gui/village.rs"]
 mod village;
+#[path = "gui/weak.rs"]
+mod weak;
 #[path = "gui/webcam.rs"]
 mod webcam;
 #[path = "gui/welcome.rs"]
@@ -247,7 +251,7 @@ use form::Btn;
 use i18n::{te, tr};
 use look::Face;
 use settings::Settings;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -327,12 +331,20 @@ fn main() -> eframe::Result {
         WINDOW_TITLE,
         eframe::NativeOptions {
             viewport,
+            prefer_egl: fallback::through_directx(),
             ..Default::default()
         },
-        Box::new(move |cc| Ok(Box::new(App::new(cc, invite)))),
+        Box::new(move |cc| {
+            fallback::opened();
+            weak::look(cc);
+            Ok(Box::new(App::new(cc, invite)))
+        }),
     );
     if let Err(e) = &end {
         tracing::error!("l'affichage s'est arrêté : {e}");
+        if fallback::failed() {
+            return Ok(());
+        }
         report::mark_crash();
     }
     update_ui::install_on_exit();
@@ -1376,6 +1388,7 @@ impl App {
         self.keys.attach(None);
         self.resume = None;
         self.arrive = None;
+        self.open_settings_after_join = false;
         self.session = None;
         self.channel_passwords.clear();
         self.knock = None;
@@ -1820,9 +1833,6 @@ impl App {
             if self.settings.poke_limit.is_some() {
                 self.send_poke_limit();
             }
-            if std::mem::take(&mut self.open_settings_after_join) {
-                self.send(ClientMsg::GetSettings);
-            }
             if let Some(r) = self.resume.take() {
                 self.resumed(r, before);
             }
@@ -1869,6 +1879,9 @@ impl App {
                     self.send_proof();
                     self.send_twitch();
                     self.arrived();
+                    if std::mem::take(&mut self.open_settings_after_join) {
+                        self.open_own_desk();
+                    }
                 }
                 return;
             }
@@ -3025,9 +3038,10 @@ impl App {
 // ---------------------------------------------------------------------------
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let _drawing = alive::Drawing::start();
         pace::begin(ctx);
+        weak::tick(ctx, frame.info());
         self.tray_tick(ctx);
         // Un autre compte vient d'être installé : il reste une image avant la
         // fermeture, et ce que sait l'ancien compte abîmerait ses réglages.
@@ -3294,6 +3308,8 @@ impl App {
                                 current: current.as_deref(),
                                 aside: aside.as_deref(),
                                 looking: looking.as_deref(),
+                                admin: &self.settings.admin_of,
+                                stays: self.stays(),
                                 page,
                                 online: &online,
                             };
@@ -3464,6 +3480,10 @@ impl App {
         }
         if add_friend {
             self.apply(Action::AskAddFriend);
+        }
+        if let Some(i) = out.settings {
+            let b = self.settings.servers[i].clone();
+            self.settings_of(ctx, b.address, b.password.unwrap_or_default());
         }
         if let Some(i) = out.edit {
             let b = &self.settings.servers[i];
@@ -6337,6 +6357,8 @@ enum RailDrop {
 struct RailOut {
     go: Option<usize>,
     edit: Option<usize>,
+    /// Serveur dont on veut les réglages.
+    settings: Option<usize>,
     /// Serveur à ajouter aux favoris, ou à en retirer.
     star: Option<usize>,
     dropped: Option<RailDrop>,
@@ -6356,6 +6378,10 @@ struct RailView<'a> {
     aside: Option<&'a str>,
     /// Le serveur que je regarde sans y être.
     looking: Option<&'a str>,
+    /// Adresses des serveurs que j'administre.
+    admin: &'a BTreeSet<String>,
+    /// Aller ailleurs me ferait quitter un serveur.
+    stays: bool,
     page: Page,
     /// Adresses locales des serveurs hébergés en ligne.
     online: &'a [String],
@@ -6513,6 +6539,15 @@ impl RailView<'_> {
             out.go = Some(i);
         }
         r.context_menu(|ui| {
+            // Chaque entrée tient sur une ligne.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+            if b.hosted || self.admin.contains(&b.address) {
+                let label = glance::settings_label(!connected && self.stays);
+                if icons::line(ui, label).clicked() {
+                    out.settings = Some(i);
+                    ui.close();
+                }
+            }
             if icons::line(ui, tr("Modifier")).clicked() {
                 out.edit = Some(i);
                 ui.close();
@@ -7210,6 +7245,8 @@ mod tests {
                         current: Some("exemple.fr"),
                         aside: None,
                         looking: None,
+                        admin: &Default::default(),
+                        stays: true,
                         page: Page::Server,
                         online: &[],
                     };
@@ -7275,6 +7312,8 @@ mod tests {
                             current: Some("exemple.fr"),
                             aside: None,
                             looking: None,
+                            admin: &Default::default(),
+                            stays: true,
                             page: Page::Server,
                             online: &[],
                         };

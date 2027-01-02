@@ -60,6 +60,11 @@ utilisateur, sans droits d'administrateur, et crée les raccourcis. Si une
 ancienne version se trouve dans « Program Files », Windows demande une dernière
 fois ton accord pour la retirer.
 
+Il faut Windows 10 ou 11, en 64 bits. Sur un vieux PC, Zogmate s'allège de
+lui-même quand l'ordinateur ne suit pas : flammes à plat, puis moins d'images par
+seconde, puis décor immobile. Si le pilote de la carte graphique n'a pas OpenGL,
+il s'affiche par DirectX.
+
 L'installeur n'est pas signé (un certificat coûte plusieurs centaines d'euros,
 pour un logiciel gratuit) : Windows SmartScreen peut afficher
 « Windows a protégé votre ordinateur ». Clique sur *Informations

@@ -151,6 +151,11 @@ impl Solids {
 
 /// `main` : la fonction du programme qui rend la couleur d'un point.
 unsafe fn prepare(gl: &glow::Context, source: &str, main: &str) -> Result<Program, String> {
+    // Sans eux, `glow` arrêterait l'application.
+    let known = gl.version();
+    if known.major < 3 && !(gl.supported_extensions()).contains("GL_ARB_vertex_array_object") {
+        return Err(format!("OpenGL {}.{}", known.major, known.minor));
+    }
     let version = egui_glow::ShaderVersion::get(gl);
     let modern = version.is_new_shader_interface();
     let head = |fragment: bool| {

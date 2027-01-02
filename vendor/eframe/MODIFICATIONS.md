@@ -32,6 +32,13 @@ Enfin, la souris ne fait plus redessiner la fenêtre quand elle bouge ailleurs.
 L'originale repeint tout à chaque mouvement brut, même loin de la fenêtre, tant que
 celle-ci a le clavier. Les mouvements au-dessus d'elle arrivent toujours.
 
+Deux ajouts pour les vieux PC :
+
+- `NativeOptions::prefer_egl` (`src/epi.rs`) demande OpenGL à EGL avant WGL, quand
+  l'application sait que celui de Windows ne suffit pas (voir `gui/fallback.rs`) ;
+- `IntegrationInfo::paint_time` dit, deux fois par seconde, ce qu'une image a coûté à
+  la carte graphique (voir `gui/weak.rs`).
+
 Les passages modifiés portent la mention « Zogmate ». Les versions 0.33 et 0.34
 d'eframe ont le même défaut : cette copie pourra disparaître quand une version
 corrigée sera publiée.

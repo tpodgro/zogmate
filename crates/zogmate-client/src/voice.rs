@@ -1053,4 +1053,27 @@ mod tests {
             assert!(chain.shout.left == 0, "bruit pris pour un cri, trame {n}");
         }
     }
+
+    /// Mesure : ce que ma voix demande au processeur, sur dix secondes.
+    #[test]
+    #[ignore]
+    fn speed() {
+        let set = Treatment::default();
+        set.denoise.store(100, Ordering::Relaxed);
+        for echo in [false, true] {
+            set.echo.store(echo, Ordering::Relaxed);
+            let mut chain = Chain::default();
+            let mut coder = crate::opus::Encoder::new(64_000).unwrap();
+            let mut out = [0; zogmate_proto::MAX_OPUS_PACKET];
+            let start = std::time::Instant::now();
+            for n in 0..500 {
+                let mut frame = std::array::from_fn(|i| speech(n * FRAME_SAMPLES + i));
+                chain.process(&mut frame, &set);
+                let pcm = frame.map(|s| (s * 32767.0) as i16);
+                coder.encode(&pcm, &mut out).unwrap();
+            }
+            let part = start.elapsed().as_secs_f64() * 10.0;
+            println!("écho {echo} : {part:.1} % d'un cœur");
+        }
+    }
 }

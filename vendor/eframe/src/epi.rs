@@ -290,6 +290,11 @@ pub struct NativeOptions {
     /// The default is `true`.
     pub vsync: bool,
 
+    /// Zogmate: ask for OpenGL through EGL first, and through WGL only if there is none.
+    ///
+    /// The default is `false`.
+    pub prefer_egl: bool,
+
     /// Set the level of the multisampling anti-aliasing (MSAA).
     ///
     /// Must be a power-of-two. Higher = more smooth 3D.
@@ -430,6 +435,7 @@ impl Default for NativeOptions {
             viewport: Default::default(),
 
             vsync: true,
+            prefer_egl: false,
             multisampling: 0,
             depth_buffer: 0,
             stencil_buffer: 0,
@@ -845,6 +851,11 @@ pub struct IntegrationInfo {
     ///
     /// `None` if this is the first frame.
     pub cpu_usage: Option<f32>,
+
+    /// Zogmate: seconds the last frame took to be painted, the graphics card included.
+    ///
+    /// Measured now and then, while the window has the focus. `None` for all other frames.
+    pub paint_time: Option<f32>,
 }
 
 impl IntegrationInfo {
@@ -866,6 +877,7 @@ impl IntegrationInfo {
                 },
             },
             cpu_usage: None,
+            paint_time: None,
         }
     }
 }

@@ -1,0 +1,5 @@
+# La bibliothèque C de Microsoft est dans l'application. Sans cela, Zogmate ne s'ouvre
+# pas sur un PC où aucun autre logiciel n'a installé « Visual C++ Redistributable » :
+# « VCRUNTIME140.dll est introuvable ».
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
