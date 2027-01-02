@@ -111,6 +111,9 @@ struct GlutinWindowContext {
 
     /// Zogmate: frames the graphics card has not finished yet.
     under_way: UnderWay,
+
+    /// Zogmate: when a frame was last timed.
+    timed: Option<Instant>,
 }
 
 struct Viewport {
@@ -640,6 +643,7 @@ impl GlowWinitRunning<'_> {
             not_current_gl_context,
             pending_textures,
             under_way,
+            timed,
             ..
         } = &mut *glutin;
 
@@ -685,12 +689,30 @@ impl GlowWinitRunning<'_> {
                 painter.clear(screen_size_in_pixels, clear_color);
             }
 
+            // Zogmate: now and then, wait for the card before and after, to know what a frame
+            // costs it. Timer queries would not stall, but old drivers lack them.
+            let time_it = window.has_focus() && timed.is_none_or(|at| at.elapsed() > TIMED_EVERY);
+            let start = time_it.then(|| {
+                frame_timer.pause();
+                finish(painter.gl());
+                frame_timer.resume();
+                Instant::now()
+            });
+
             painter.paint_and_update_textures(
                 screen_size_in_pixels,
                 pixels_per_point,
                 &clipped_primitives,
                 &std::mem::take(pending_textures),
             );
+
+            integration.report_paint_time(start.map(|start| {
+                frame_timer.pause();
+                finish(painter.gl());
+                frame_timer.resume();
+                *timed = Some(Instant::now());
+                start.elapsed().as_secs_f32()
+            }));
 
             for action in viewport.actions_requested.drain() {
                 match action {
@@ -1003,6 +1025,18 @@ fn update_textures(painter: &mut egui_glow::Painter, textures: &egui::TexturesDe
     unsafe { painter.gl().finish() };
 }
 
+/// Zogmate: how often a frame is timed.
+const TIMED_EVERY: Duration = Duration::from_millis(500);
+
+/// Zogmate: waits until the graphics card has done all it was asked.
+#[expect(unsafe_code)]
+fn finish(gl: &glow::Context) {
+    use glow::HasContext as _;
+
+    // SAFETY: the caller made the context current.
+    unsafe { gl.finish() };
+}
+
 /// Zogmate: frames sent to the graphics card and not finished yet.
 ///
 /// Each one holds a copy of the textures it changed, 8 MB for a shared screen. When nothing makes
@@ -1125,7 +1159,12 @@ impl GlutinWindowContext {
             // we might want to expose this option to users in the future. maybe using an env var or using native_options.
             //
             // The justification for FallbackEgl over PreferEgl is at https://github.com/emilk/egui/pull/2526#issuecomment-1400229576 .
-            .with_preference(glutin_winit::ApiPreference::FallbackEgl)
+            // Zogmate: unless the app knows that WGL does not work here.
+            .with_preference(if native_options.prefer_egl {
+                glutin_winit::ApiPreference::PreferEgl
+            } else {
+                glutin_winit::ApiPreference::FallbackEgl
+            })
             .with_window_attributes(Some(egui_winit::create_winit_window_attributes(
                 egui_ctx,
                 viewport_builder.clone(),
@@ -1244,6 +1283,7 @@ impl GlutinWindowContext {
             focused_viewport: Some(ViewportId::ROOT),
             pending_textures: Default::default(),
             under_way: Default::default(),
+            timed: None,
         };
 
         slf.initialize_window(ViewportId::ROOT, event_loop)?;

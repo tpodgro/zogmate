@@ -207,7 +207,7 @@ impl App {
                 fire: view.at(view.room.fire),
                 seed: c.id.wrapping_mul(977) + 13,
             };
-            let solid = self.settings.solid_flames;
+            let solid = self.settings.shows_solid();
             self.lobby.sit(p, &who, foot, r * k / 0.42, solid);
             let body =
                 Rect::from_center_size(foot - vec2(0.0, r * poker::FOOT), vec2(2.0, 2.2) * r);

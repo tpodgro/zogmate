@@ -11,8 +11,9 @@ demandes :
   envoies (voix, messages, fichiers, écran, webcam) vont au serveur
   que tu as choisi, qui appartient à la personne qui l'héberge. Tout est
   chiffré en transit (TLS 1.3).
-- **Webcam** : elle ne s'allume que si tu choisis de la partager, et
-  s'éteint dès que tu arrêtes. Son image ne va qu'aux personnes qui regardent
+- **Webcam** : elle ne s'allume que si tu choisis de la partager ou de
+  la régler, et s'éteint dès que tu arrêtes. Dans l'application, l'aperçu qui
+  t'aide à la choisir reste sur ton PC. Partagée, son image ne va qu'aux personnes qui regardent
   ton partage, par le serveur, et n'est enregistrée nulle part.
 - **Héberger un serveur** : l'application demande à ta box d'ouvrir un port
   (UPnP ou NAT-PMP, sur ton réseau local) et interroge un serveur STUN
