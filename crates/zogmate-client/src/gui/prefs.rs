@@ -560,11 +560,12 @@ impl App {
             let hint = tr("La lumière du lobby");
             changed.any |= form::pick(ui, tr("Jour et nuit"), hint, &mut s.lobby_light, &lights);
             changed.any |= form::toggle(ui, &mut s.calm, tr("Réduire les animations"), "");
+            let hint = super::weak::hint(s.solid_flames);
             let solid = form::toggle(
                 ui,
                 &mut s.solid_flames,
                 tr("Flammes en 3D dans le lobby"),
-                super::weak::hint(s.solid_flames),
+                hint,
             );
             if solid && s.solid_flames {
                 super::weak::insist();
