@@ -69,6 +69,12 @@ data class Lens(
 @Serializable
 data class Attire(val name: String = "", val color: Int? = null, val shape: Int = 0, val skin: List<Int> = emptyList())
 
+/** Les conditions d'utilisation : à augmenter quand elles changent, pour les redemander. */
+const val TERMS = 1
+
+/** Où en est la suppression de mon compte : faite chez Zogmate, ou à recommencer. */
+enum class Clearing { Done, Offline }
+
 @Serializable
 data class Blocked(val name: String = "", val pokes: Boolean = false, val whispers: Boolean = false, val tosses: Boolean = false)
 
@@ -125,6 +131,10 @@ data class Account(
     @SerialName("poke_speech") val pokeSpeech: Boolean = true,
     @SerialName("user_volumes") val userVolumes: Map<String, Float> = emptyMap(),
     val blocked: Map<String, Blocked> = emptyMap(),
+    /** Ceux que je ne veux plus ni lire ni entendre, et leur pseudo. Un PC qui ne connaît pas ce réglage le garde intact. */
+    @SerialName("shut_out") val shutOut: Map<String, String> = emptyMap(),
+    /** La version des conditions d'utilisation que j'ai acceptée. */
+    val terms: Int = 0,
     @SerialName("accepted_rules") val acceptedRules: Map<String, String> = emptyMap(),
     @SerialName("lobby_place") val lobbyPlace: Int = 0,
     @SerialName("lobby_light") val lobbyLight: Int = 0,

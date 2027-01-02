@@ -51,7 +51,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 
-private const val ACCOUNT = """{"nickname":"Thomas","language":"fr","servers":[{"address":"Les-Copains#K7QF2M9XTB","name":"Les Copains","favorite":true},
+private const val ACCOUNT = """{"terms":1,"nickname":"Thomas","language":"fr","servers":[{"address":"Les-Copains#K7QF2M9XTB","name":"Les Copains","favorite":true},
 {"address":"Guilde#A1B2C3D4E5","name":"La Guilde"},{"address":"82.64.10.20","name":""}],"friends":[{"identity":"aa11","name":"Camille","rendezvous":"k","last_server":"x","last_server_name":"La Guilde","last_seen":1766990000},
 {"identity":"bb22","name":"Yanis","pending":true}],"asks":[{"identity":"cc33","name":"Manon","rendezvous":"r"}]}"""
 
@@ -731,6 +731,10 @@ class ScreensTest {
             .filter { it.isNotEmpty() }.toSet()
         org.junit.Assert.assertTrue(french.size > 300)
         org.junit.Assert.assertEquals(emptySet<String>(), french - com.zogmate.model.ENGLISH.keys)
+        // Les noms des objets viennent du cœur, en français eux aussi.
+        com.zogmate.model.Lang.choose("en")
+        org.junit.Assert.assertEquals("Cap" to "Common", com.zogmate.model.td("Casquette") to com.zogmate.model.td("Commun"))
+        com.zogmate.model.Lang.choose("fr")
     }
 
     @Test

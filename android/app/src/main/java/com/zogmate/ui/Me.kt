@@ -143,6 +143,7 @@ private fun Menu(state: State, go: (Page) -> Unit) {
     var telling by remember { mutableStateOf(false) }
     var twitching by remember { mutableStateOf(false) }
     var large by rememberSaveable { mutableStateOf(false) }
+    var leaving by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 14.dp)) {
         Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             val me = state.me.identity.ifEmpty { a.nickname }
@@ -196,8 +197,10 @@ private fun Menu(state: State, go: (Page) -> Unit) {
                 icon = Icon.Bolt, onClick = hands.battery,
             )
         }
+        Section("") { Item(tr("Supprimer mon compte"), sub = tr("Ton identité, tes Sparks et tout ce qui est gardé ici"), icon = Icon.Delete, danger = true, onClick = { leaving = true }) }
         Spacer(Modifier.height(12.dp))
     }
+    if (leaving) GoneSheet(state) { leaving = false }
     if (naming) Prompt(tr("Ton pseudo"), a.nickname, tr("Enregistrer"), 32, { naming = false }) { name ->
         store.patch { put("nickname", name) }
         if (state.online && state.server?.may(Right.NICKNAME) == true) store.send("SetNickname") { put("nickname", name) }
@@ -367,7 +370,7 @@ private fun AlertSettings(state: State) {
     }
     if (a.blocked.isNotEmpty()) Section(tr("Personnes bloquées")) {
         for ((identity, who) in a.blocked.entries.sortedBy { it.value.name.lowercase() }) {
-            val what = listOfNotNull(tr("Pokes").takeIf { who.pokes }, tr("Chuchotements").takeIf { who.whispers }, tr("Objets des jeux").takeIf { who.tosses }).joinToString(", ")
+            val what = if (identity in a.shutOut) tr("Tout") else listOfNotNull(tr("Pokes").takeIf { who.pokes }, tr("Chuchotements").takeIf { who.whispers }, tr("Objets des jeux").takeIf { who.tosses }).joinToString(", ")
             Item(who.name.ifEmpty { "#" + identity.take(5) }, sub = what, icon = Icon.Block, after = { Button(tr("Débloquer"), { store.unblock(identity) }) })
         }
     }
@@ -456,7 +459,7 @@ private fun AppSettings(state: State) {
         Toggle(tr("Réduire les animations"), state.account.calm, icon = Icon.Moon) { store.patch { put("calm", it) } }
         Toggle(tr("Afficher les images dans les discussions"), state.account.showImages, tr("Sinon, touche-les pour les télécharger."), Icon.Image) { store.patch { put("auto_download_images", it) } }
         Toggle(tr("Économiser le réseau"), prefs.thrift, tr("Voix plus légère et fichiers envoyés doucement. Les images s'affichent quand tu les touches."), Icon.Download) { on -> Local.set { it.copy(thrift = on) }; store.tuneAll() }
-        Toggle(tr("Prévenir des nouvelles versions"), state.account.checkUpdates, icon = Icon.Update) { store.patch { put("check_updates", it) } }
+        if (!com.zogmate.BuildConfig.PLAY) Toggle(tr("Prévenir des nouvelles versions"), state.account.checkUpdates, icon = Icon.Update) { store.patch { put("check_updates", it) } }
     }
     if (roomy() && state.online && state.server?.myChannel != 0L) Section(tr("Lobby")) {
         state.server?.takeIf { state.online && it.myChannel != 0L }?.let { s ->
@@ -627,6 +630,8 @@ private fun ReportPage(state: State) {
     }
 }
 
+private const val PLAY_PAGE = "https://play.google.com/store/apps/details?id=com.zogmate"
+
 @Composable
 private fun About(state: State, news: () -> Unit) {
     val store = LocalStore.current
@@ -638,10 +643,13 @@ private fun About(state: State, news: () -> Unit) {
         Dim(tr("Version {}", state.me.version))
     }
     Section("") {
-        Item(tr("Chercher une mise à jour"), icon = Icon.Update, onClick = { scope.launch { store.checkUpdate(told = true) } })
+        Item(tr("Chercher une mise à jour"), icon = Icon.Update, onClick = {
+            if (com.zogmate.BuildConfig.PLAY) hands.link(PLAY_PAGE) else scope.launch { store.checkUpdate(told = true) }
+        })
         Item(tr("Nouveautés"), sub = tr("Ce qui change d'une version à l'autre"), icon = Icon.Star, onClick = news)
         Item(tr("Site de Zogmate"), icon = Icon.Global, onClick = { hands.link("https://zogmate.com/") })
         Item(tr("Code source"), sub = "PolyForm Strict 1.0.0", icon = Icon.Code, onClick = { hands.link("https://github.com/tpodgro/zogmate") })
+        Item(tr("Conditions d'utilisation"), icon = Icon.Info, onClick = { hands.link(termsPage()) })
         Item(tr("Vie privée"), sub = tr("Pas de compte, pas de publicité, rien de vendu."), icon = Icon.Shield, onClick = { hands.link("https://github.com/tpodgro/zogmate/blob/main/PRIVACY.md") })
     }
 }

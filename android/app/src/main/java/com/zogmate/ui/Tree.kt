@@ -397,6 +397,7 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
         "bar" -> return BanSheet(tr("Bannir {} de « {} »", p.nickname, s.channels[p.channel]?.name), tr("La personne sort du canal et n'y revient pas, pour un temps ou pour toujours."), 0, close) { why, seconds ->
             store.send("BanFromChannel") { put("channel", p.channel); put("person", com.zogmate.core.json.encodeToJsonElement(com.zogmate.model.Someone(p.identity, p.nickname))); put("reason", why); put("seconds", seconds) }
         }
+        "accuse" -> return AccuseSheet(state, s, Reported(p.identity, p.nickname), close)
         "move" -> return Sheet(close) {
             SheetTitle(tr("Déplacer {} vers", p.nickname))
             for (c in s.channels.values.filter { it.id != p.channel && !s.textOnly(it.id) }.sortedBy { s.channelPath(it.id) }) Item(
@@ -470,9 +471,16 @@ fun PersonSheet(state: State, s: Server, p: Person, close: () -> Unit) {
             onClick = { store.askFriend(p); close() },
         )
         val b = a.blocked[p.identity] ?: Blocked()
+        val shut = p.identity in a.shutOut
+        if (!shut) {
         Toggle(tr("Bloquer ses pokes"), b.pokes, icon = Icon.Block) { store.block(p, b.copy(pokes = it)) }
         Toggle(tr("Bloquer ses chuchotements"), b.whispers, icon = Icon.Block) { store.block(p, b.copy(whispers = it)) }
         Toggle(tr("Ignorer ses objets"), b.tosses, tr("Pendant les jeux, tu ne verras ni n'entendras plus ce que cette personne lance"), Icon.Block) { store.block(p, b.copy(tosses = it)) }
+        }
+        Toggle(tr("Bloquer cette personne"), shut, tr("Tu ne la lis plus, tu ne l'entends plus, et elle ne peut plus t'écrire. Elle n'en saura rien."), Icon.Block) {
+            if (it) store.shutOut(p.identity, p.nickname) else store.unblock(p.identity)
+        }
+        if (!s.isBot(p)) Item(tr("Signaler"), sub = tr("Au créateur de Zogmate"), icon = Icon.Megaphone, onClick = { page = "accuse" })
         val here = s.channels[p.channel]
         val tended = s.fine && here != null && !s.isBot(p) && p.role != Role.Admin && s.manages(here)
         val barred = tended && p.channel != s.home && !s.isBoss(p.channel, p.identity)

@@ -148,7 +148,7 @@ class PhoneTest {
         assertNotNull(device.wait(Until.findObject(By.pkg(context.packageName)), 20_000))
         picture("1-bienvenue")
         scan()
-        onMain { store.patch { put("nickname", "Testeur") } }
+        onMain { store.patch { put("nickname", "Testeur"); put("terms", 1) } }
         assertNotNull("l'accueil", device.wait(Until.findObject(By.text("Rejoindre un serveur")), 20_000))
         picture("2-accueil")
         // Tourner sa flamme du doigt, dans « Toi ».

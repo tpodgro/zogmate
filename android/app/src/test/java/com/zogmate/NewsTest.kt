@@ -66,7 +66,7 @@ class NewsTest {
         Local.set { it.copy(toured = true, micChecked = true) }
     }
 
-    private fun show(more: String = "", joined: MutableList<String> = mutableListOf(), account: String = """{"nickname":"Thomas","language":"fr",
+    private fun show(more: String = "", joined: MutableList<String> = mutableListOf(), account: String = """{"terms":1,"nickname":"Thomas","language":"fr",
         "servers":[{"address":"Les-Copains#K7QF2M9XTB","name":"Les Copains","favorite":true},{"address":"Guilde#A1B2C3D4E5","name":"La Guilde"}]$more}""") {
         engine = FakeEngine(account)
         store = store(engine)
@@ -274,5 +274,90 @@ class NewsTest {
         )) assertEquals(text, address, com.zogmate.app.addressIn(text))
         assertEquals(null, com.zogmate.app.addressInLink("https://exemple.fr@ailleurs.fr"))
         assertNotNull(com.zogmate.app.Lens().flipped())
+    }
+
+    // --- Conditions, blocage, signalement, suppression ------------------------------------------
+
+    @Test
+    fun terms_come_first() {
+        show(account = """{"nickname":"Thomas","language":"fr"}""")
+        picture("175-conditions")
+        rule.onNodeWithText("Serveurs").assertDoesNotExist()
+        rule.onNodeWithText("J'accepte").performScrollTo().performClick()
+        settle()
+        assertEquals(com.zogmate.app.TERMS, store.now.account.terms)
+        rule.onAllNodesWithText("Serveurs").onFirst().assertExists()
+    }
+
+    @Test
+    fun starting_accepts_the_terms() {
+        show(account = """{"language":"fr"}""")
+        picture("176-bienvenue")
+        rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[0].performTextInput("Zoé")
+        open("C'est parti")
+        assertEquals(com.zogmate.app.TERMS, store.now.account.terms)
+    }
+
+    @Test
+    fun a_blocked_person_is_gone() {
+        show(""","friends":[{"name":"Léa","identity":"${com.zogmate.id(1)}"}]""")
+        rule.runOnIdle { store.party() }
+        settle()
+        val lea = store.now.server!!.people.values.first { it.nickname == "Léa" }
+        val said = store.now.server!!.chats.size
+        rule.runOnIdle { store.shutOut(lea.identity, lea.nickname) }
+        settle()
+        val tuned = synchronized(engine.asked) { engine.asked.last { it.first == "person" && it.second.jsonObject["client"].text() == "${lea.id}" } }.second.jsonObject
+        assertEquals("0.0", tuned["volume"].text())
+        assertEquals(emptyList<Any>(), store.now.account.friends.filter { it.identity == lea.identity })
+        rule.runOnIdle {
+            store.says("""{"Chat":{"id":9001,"from":${lea.id},"from_name":"Léa","from_identity":"${lea.identity}","target":{"Client":${store.now.server!!.me}},"text":"Réponds !","time":1799990000}}""")
+            store.says("""{"FriendRequest":{"from":${lea.id},"rendezvous":"x"}}""")
+        }
+        settle()
+        assertEquals(said, store.now.server!!.chats.size)
+        org.junit.Assert.assertTrue(store.now.server!!.requests.isEmpty())
+        tap("Toi")
+        open("Sons et notifications")
+        rule.onNodeWithText("Tout").performScrollTo()
+        open("Débloquer")
+        assertEquals(emptyMap<String, String>(), store.now.account.shutOut)
+    }
+
+    @Test
+    fun someone_is_reported() {
+        show()
+        rule.runOnIdle { store.party() }
+        settle()
+        registry(""""open"""")
+        val lea = store.now.server!!.people.values.first { it.nickname == "Léa" }
+        rule.onAllNodesWithText("Léa").onFirst().performScrollTo().performClick()
+        settle()
+        rule.onNodeWithText("Bloquer cette personne").performScrollTo()
+        picture("177-fiche")
+        open("Signaler")
+        open("Haine ou discrimination")
+        picture("178-signaler")
+        open("Envoyer")
+        assertEquals(1, asked("SIGNALEMENT : Haine ou discrimination"))
+        assertEquals(1, asked(lea.identity))
+        registry("""{"feedback":{"topic":"other","text":"x","version":"1","name":"Thomas"}}""")
+        assertEquals("Léa", store.now.account.shutOut[lea.identity])
+        rule.onNodeWithText("Signaler Léa").assertDoesNotExist()
+    }
+
+    @Test
+    fun the_account_is_deleted() {
+        show(""","rescue":"$CODE"""")
+        registry(""""open"""")
+        tap("Toi")
+        open("Supprimer mon compte")
+        picture("179-supprimer")
+        open("Tout supprimer")
+        assertEquals(1, asked("erase"))
+        registry(""""erase"""", 0)
+        settle()
+        assertEquals(1, synchronized(engine.asked) { engine.asked.count { it.first == "rescue_drop" } })
+        org.junit.Assert.assertTrue(store.now.account.sparksErased)
     }
 }

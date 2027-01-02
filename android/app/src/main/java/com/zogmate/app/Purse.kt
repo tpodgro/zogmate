@@ -30,6 +30,7 @@ import com.zogmate.model.count
 import com.zogmate.model.flag
 import com.zogmate.model.text
 import com.zogmate.model.tr
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
@@ -301,6 +302,15 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         ask(action("show", JsonArray(list.map(::JsonPrimitive))))
     }
     fun erase() = click(JsonPrimitive("erase"))
+
+    /** Efface mon compte Sparks, et attend que ce soit fait. Vrai aussi si je n'en ai pas. */
+    suspend fun eraseNow(): Boolean {
+        if (account.sparksErased) return true
+        erase()
+        kotlinx.coroutines.withTimeoutOrNull(45_000) { store.state.first { it.account.sparksErased || it.sparks.said?.bad == true } }
+        sparks { it.copy(busy = false) }
+        return account.sparksErased
+    }
     fun stake(t: Table) = click(staking(t))
 
     /** Déposer ma mise, pour le partage que la table annonce. */

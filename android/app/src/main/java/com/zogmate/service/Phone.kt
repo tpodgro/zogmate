@@ -52,6 +52,8 @@ private const val GAMES = "jeux"
 
 /** Le téléphone autour de l'app : service du vocal, notifications, écran devant ou non. */
 class Phone(private val app: App) : Shell {
+    override fun wipe() = runCatching { (app.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager).clearApplicationUserData() }.getOrDefault(false)
+
     private val notes = NotificationManagerCompat.from(app)
     private var shown = 0
     private val ringer = Ringer(app)

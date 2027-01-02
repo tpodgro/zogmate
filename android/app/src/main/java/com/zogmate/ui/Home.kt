@@ -54,6 +54,8 @@ import com.zogmate.flame.FlameView
 import com.zogmate.model.Bookmark
 import com.zogmate.model.Friend
 import com.zogmate.model.Mood
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
 import com.zogmate.model.tr
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.put
@@ -68,7 +70,7 @@ fun Welcome() {
     /** Rien, ou ce qui peut être le code d'un ami ou d'un créateur. */
     val fits = code.isBlank() || (code.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == ' ' } && code.count { it != '-' && it != ' ' } in 3..16)
     fun enter() {
-        if (name.isNotBlank() && fits) store.patch { put("nickname", name.trim()); if (code.isNotBlank()) put("sponsor_code", code.trim()) }
+        if (name.isNotBlank() && fits) store.patch { put("nickname", name.trim()); put("terms", com.zogmate.app.TERMS); if (code.isNotBlank()) put("sponsor_code", code.trim()) }
     }
     Column(
         Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -89,6 +91,11 @@ fun Welcome() {
             Field(code, { code = it }, hint = tr("Celui d'un ami ou d'un créateur"), icon = Icon.Handshake, limit = 32, done = ::enter, back = pal.panel)
             if (!fits) Txt(tr("Ce code n'est pas complet. Corrige-le, ou laisse vide."), Modifier.padding(start = 6.dp, top = 6.dp), Type.small, pal.red)
             Spacer(Modifier.height(14.dp))
+            val hands = LocalHands.current
+            Txt(
+                tr("En continuant, tu acceptes les conditions d'utilisation. Touche ici pour les lire."),
+                Modifier.padding(bottom = 10.dp).clip(Round).clickable(role = androidx.compose.ui.semantics.Role.Button) { hands.link(termsPage()) }.heightIn(min = 48.dp).padding(6.dp), Type.small, pal.accentText,
+            )
             Button(tr("C'est parti"), ::enter, Modifier.fillMaxWidth(), main = true, enabled = name.isNotBlank() && fits)
             Spacer(Modifier.height(12.dp))
             Button(tr("J'ai déjà Zogmate sur mon PC"), { linking = true }, Modifier.fillMaxWidth(), icon = Icon.Devices)
@@ -493,8 +500,10 @@ fun TalkPage(state: State, voices: Voices) {
     }
 }
 
+@Composable
 private fun lastWords(s: com.zogmate.model.Server, key: String): String {
-    val m = s.chats[key]?.lastOrNull { it.message != null }?.message ?: return ""
+    val shut = LocalStore.current.now.account.shutOut
+    val m = s.chats[key]?.lastOrNull { it.message != null && it.message.fromIdentity !in shut }?.message ?: return ""
     val words = if (s.marks[m.id]?.sensitive == true) tr("Message sensible") else com.zogmate.model.plain(m.text).ifEmpty { m.file?.name ?: "" }
     return "${m.fromName} : ${words.lineSequence().first().take(80)}"
 }

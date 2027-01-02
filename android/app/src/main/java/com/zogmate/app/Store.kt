@@ -93,6 +93,9 @@ interface Shell {
     /** L'écran de l'app est-il devant moi ? */
     val visible: Boolean get() = true
 
+    /** Efface tout ce que l'app garde, et la ferme. Faux : le téléphone a refusé. */
+    fun wipe(): Boolean = false
+
     /** Fait vibrer le téléphone, comme pour un poke. */
     fun buzz() {}
 }
@@ -432,6 +435,15 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         return true
     }
 
+    /** Efface ce que Zogmate garde de moi. Le téléphone se vide ensuite (`Shell.wipe`). */
+    suspend fun clearAccount(): Clearing {
+        if (!purse.eraseNow()) return Clearing.Offline
+        if (now.account.rescue.isNotEmpty() && !rescueDrop()) return Clearing.Offline
+        if (now.account.syncDevices) patch { put("sync_devices", false) }
+        leave()
+        return Clearing.Done
+    }
+
     /** La copie de secours suit mes amis, mes serveurs et mes préférences. */
     private suspend fun rescueRefresh() {
         val code = now.account.rescue
@@ -680,8 +692,9 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val a = now.account
         val watching = Watching(
             chat = now.chat.takeIf { shell.visible }, friends = a.friends.mapTo(HashSet()) { it.identity },
-            pokes = a.acceptPokes, unwanted = a.blocked.filterValues { it.pokes }.keys,
+            pokes = a.acceptPokes, unwanted = a.blocked.filterValues { it.pokes }.keys, shut = a.shutOut,
         )
+        if (unwelcome(msg, before)) return
         if (games.hears(msg)) return
         if (msg is JsonObject && "KeepPrivate" in msg) return heardKept(msg["KeepPrivate"]!!.jsonObject)
         stage(msg, before)
@@ -713,6 +726,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         (o["Chat"] as? JsonObject)?.let { c ->
             val from = c["from"].long() ?: return
             val where = (c["target"] as? JsonObject)?.get("Channel").long()
+            if (s.people[from]?.identity in now.account.shutOut) return
             val text = c["text"].text()
             if (where == s.myChannel && !text.isNullOrBlank()) scope.launch {
                 val plain = withContext(line) { plainText(text) }
@@ -1175,7 +1189,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     }.getOrDefault(emptyMap())
 
     fun unblock(identity: String) {
-        patch { keep("blocked", now.account.blocked - identity) }
+        patch { keep("blocked", now.account.blocked - identity); keep("shut_out", now.account.shutOut - identity) }
         now.server?.people?.values?.filter { it.identity == identity }?.forEach(::tunePerson)
     }
 
@@ -1200,11 +1214,37 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         tunePerson(p)
     }
 
+    /** Ne plus rien recevoir de quelqu'un : ni messages, ni voix, ni demandes, ni appels. */
+    fun shutOut(identity: String, name: String) {
+        if (identity.isEmpty() || identity == now.me.identity) return
+        if (now.account.friends.any { it.identity == identity }) unfriend(identity)
+        patch {
+            keep("blocked", now.account.blocked + (identity to Blocked(name, pokes = true, whispers = true, tosses = true)))
+            keep("shut_out", now.account.shutOut + (identity to name))
+        }
+        server { s ->
+            val who = s.people.values.filter { it.identity == identity }.map { it.id }.toSet()
+            val gone = s.dms.filter { it.identity == identity }.map { it.key }.toSet()
+            s.copy(requests = s.requests - who, unread = s.unread - gone, mentioned = s.mentioned - gone)
+        }
+        now.server?.people?.values?.filter { it.identity == identity }?.forEach(::tunePerson)
+    }
+
+    /** Ce qui vient en privé de quelqu'un que j'ai bloqué n'arrive pas jusqu'à moi. */
+    private fun unwelcome(msg: JsonElement, s: Server): Boolean {
+        val shut = now.account.shutOut
+        if (shut.isEmpty() || msg !is JsonObject) return false
+        fun of(o: JsonObject) = s.people[o["from"].long()]?.identity
+        (msg["Chat"] as? JsonObject)?.let { c -> return s.keyOf(json.decodeFromJsonElement<Message>(c)).startsWith("d") && (of(c) ?: c["from_identity"].text()) in shut }
+        (msg["FriendRequest"] as? JsonObject)?.let { return of(it) in shut }
+        return false
+    }
+
     private fun tunePerson(p: Person) {
         val a = now.account
         val b = a.blocked[p.identity]
         tell("person") {
-            put("client", p.id); put("volume", a.userVolumes[p.identity] ?: 1f)
+            put("client", p.id); put("volume", if (p.identity in a.shutOut) 0f else a.userVolumes[p.identity] ?: 1f)
             put("pokes_blocked", b?.pokes == true); put("whispers_blocked", b?.whispers == true); put("tosses_blocked", b?.tosses == true)
         }
     }
@@ -1709,7 +1749,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     /** Demande à GitHub s'il y a plus récent. `told` : on répond même quand il n'y a rien. */
     suspend fun checkUpdate(told: Boolean = false) {
-        if (!told && !now.account.checkUpdates) return
+        // Le Play Store met à jour sa propre édition.
+        if (com.zogmate.BuildConfig.PLAY || (!told && !now.account.checkUpdates)) return
         val found = withContext(Dispatchers.IO) {
             runCatching {
                 val c = java.net.URL("https://api.github.com/repos/tpodgro/zogmate/releases/latest").openConnection() as java.net.HttpURLConnection

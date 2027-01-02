@@ -6,3 +6,4 @@ zogspeak-data/
 *.der
 *.pem
 *.key
+android/.kotlin/

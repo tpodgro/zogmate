@@ -31,6 +31,7 @@ android {
         versionCode = (major * 1_000_000 + minor * 1_000 + patch) * 10 +
             (System.getenv("ZOGMATE_ESSAI")?.toInt() ?: 0)
         ndk { abiFilters += (System.getenv("ZOGMATE_ABI") ?: "arm64-v8a,armeabi-v7a,x86_64").split(',') }
+        buildConfigField("boolean", "PLAY", "false")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -52,6 +53,12 @@ android {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         debug { applicationIdSuffix = ".essai" }
+        // L'édition du Play Store : elle ne se met pas à jour toute seule (`src/play`).
+        create("play") {
+            initWith(getByName("release"))
+            buildConfigField("boolean", "PLAY", "true")
+            matchingFallbacks += "release"
+        }
     }
 
     compileOptions {
@@ -87,6 +94,9 @@ android {
         disable += setOf("GradleDependency", "NewerVersionAvailable", "AndroidGradlePluginVersion")
     }
 }
+
+// Le Play Store compresse lui-même : le cœur s'y charge sans être recopié, sur des pages de 16 Ko.
+androidComponents { onVariants(selector().withBuildType("play")) { it.packaging.jniLibs.useLegacyPackaging.set(false) } }
 
 // Les dessins des flammes sont ceux de l'application Windows et du client web.
 val drawings by tasks.registering(Sync::class) {

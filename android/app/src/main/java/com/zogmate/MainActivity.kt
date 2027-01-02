@@ -328,6 +328,8 @@ class MainActivity : ComponentActivity() {
 
     @SuppressLint("BatteryLife") // Le vocal écran éteint est la raison d'être de l'app.
     private fun battery() {
+        // Le Play Store réserve la demande directe à peu d'apps : on ouvre la liste du téléphone.
+        if (BuildConfig.PLAY) return go(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", packageName, null))
         try {
             startActivity(direct)

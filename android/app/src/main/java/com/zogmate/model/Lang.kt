@@ -43,7 +43,7 @@ private val shaped by lazy {
 /** Un texte écrit par le serveur ou le cœur : exact, ou autour de ce qui change. */
 fun td(text: String): String {
     if (!Lang.english || text.isEmpty()) return text
-    exact[text]?.let { return it }
+    (exact[text] ?: ENGLISH[text])?.let { return it }
     for ((shape, english) in shaped) {
         val parts = shape.matchEntire(text)?.groupValues?.drop(1) ?: continue
         val pieces = english.split("{}")

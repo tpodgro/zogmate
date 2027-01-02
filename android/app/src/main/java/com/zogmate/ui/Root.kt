@@ -114,6 +114,7 @@ fun Root(store: Store, hands: Hands, theme: String) {
                     )
                     !state.ready -> Unit
                     state.account.nickname.isBlank() -> Welcome()
+                    state.account.terms < com.zogmate.app.TERMS -> TermsScreen()
                     else -> WithLevels(voices) {
                         val calling = state.inCall && !state.lowered && state.chat == null && state.watching == null
                         val playing = state.play.shown && state.play.table != null

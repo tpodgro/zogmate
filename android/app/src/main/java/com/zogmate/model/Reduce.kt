@@ -50,6 +50,8 @@ data class Watching(
     val pokes: Boolean = true,
     /** Ceux dont je ne veux plus de pokes. */
     val unwanted: Set<String> = emptySet(),
+    /** Ceux que je ne veux plus lire du tout, et leur pseudo. */
+    val shut: Map<String, String> = emptyMap(),
     /** Le retour d'une coupure : rien n'est à annoncer. */
     val now: Long = System.currentTimeMillis(),
 )
@@ -188,6 +190,7 @@ class Reducer(private var s: Server, private val on: Watching) {
             "Mentioned" -> {
                 val id = o["channel"].long() ?: return
                 val from = o["from_name"].text() ?: ""
+                if (from in on.shut.values) return
                 s = s.copy(activity = s.activity + id, mentioned = s.mentioned + "c$id")
                 val where = s.channels[id]?.name ?: ""
                 alert("mention", id, tr("{} t'a tagué", from), "« $where »", "c$id")
@@ -491,7 +494,7 @@ class Reducer(private var s: Server, private val on: Watching) {
             s = s.copy(older = s.older + (key to true))
         }
         s = s.copy(chats = s.chats + (key to lines))
-        if (mine || key == on.chat) return
+        if (mine || key == on.chat || m.fromIdentity in on.shut) return
         s = s.copy(unread = s.unread + (key to (s.unread[key] ?: 0) + 1))
         val veiled = s.marks[m.id]?.sensitive == true
         val words = when {

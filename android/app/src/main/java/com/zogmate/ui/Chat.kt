@@ -94,7 +94,8 @@ fun ChatScreen(state: State, voices: Voices, s: Server, key: String, wide: Boole
     var answering by rememberSaveable(key) { mutableStateOf<Long?>(null) }
     var image by remember { mutableStateOf<FileInfo?>(null) }
     var page by remember(key) { mutableStateOf("") }
-    val lines = s.chats[key].orEmpty()
+    val shut = state.account.shutOut
+    val lines = s.chats[key].orEmpty().let { all -> if (shut.isEmpty()) all else all.filter { it.message?.fromIdentity !in shut } }
     fun message(id: Long?) = id?.let { i -> lines.find { it.message?.id == i }?.message }
     val names = remember(s.people) { s.people.values.map { it.nickname }.distinct().sorted() }
     Column(Modifier.fillMaxSize().statusBarsPadding().imePadding()) {
@@ -108,7 +109,7 @@ fun ChatScreen(state: State, voices: Voices, s: Server, key: String, wide: Boole
     }
     person?.let { id -> s.people[id]?.let { PersonSheet(state, s, it) { person = null } } }
     message(picked)?.let { m ->
-        MessageSheet(s, key, m, { picked = null }, edit = { editing = it; answering = null }, reply = { answering = it; editing = null })
+        MessageSheet(state, s, key, m, { picked = null }, edit = { editing = it; answering = null }, reply = { answering = it; editing = null })
     }
     image?.let { f -> Picture(f) { image = null } }
     when (page) {
@@ -497,7 +498,7 @@ private fun CardView(s: Server, key: String, m: Message, card: Card) {
 private val QUICK = listOf("👍", "❤️", "😂", "😮", "😢", "🔥")
 
 @Composable
-private fun MessageSheet(s: Server, key: String, m: Message, close: () -> Unit, edit: (Long) -> Unit, reply: (Long) -> Unit) {
+private fun MessageSheet(state: State, s: Server, key: String, m: Message, close: () -> Unit, edit: (Long) -> Unit, reply: (Long) -> Unit) {
     val store = LocalStore.current
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -506,6 +507,7 @@ private fun MessageSheet(s: Server, key: String, m: Message, close: () -> Unit, 
     val private = key.startsWith("d")
     when (page) {
         "emoji" -> return EmojiSheet(close) { store.react(m.id, it); close() }
+        "accuse" -> return AccuseSheet(state, s, Reported(m.fromIdentity, m.fromName, m), close)
         "delete" -> return Confirm(tr("Supprimer ce message ?"), plain(m.text).take(200).ifEmpty { m.file?.name ?: "" }, tr("Supprimer"), close) { store.delete(m.id) }
     }
     Sheet(close) {
@@ -526,6 +528,7 @@ private fun MessageSheet(s: Server, key: String, m: Message, close: () -> Unit, 
         if (mine && m.text.isNotBlank() && s.cards[m.id] == null) Item(tr("Modifier"), icon = Icon.Edit, onClick = { edit(m.id); close() })
         val pinned = s.pins[key].orEmpty().any { it.id == m.id }
         if (!private && s.mayAt(key, Right.PIN)) Item(if (pinned) tr("Détacher") else tr("Épingler"), icon = if (pinned) Icon.PinOff else Icon.Pin, onClick = { store.pin(m.id, !pinned); close() })
+        if (!mine && m.fromIdentity.isNotEmpty()) Item(tr("Signaler"), icon = Icon.Megaphone, onClick = { page = "accuse" })
         if (mine || (!private && s.mayAt(key, Right.DELETE))) Item(tr("Supprimer"), icon = Icon.Delete, danger = true, onClick = { page = "delete" })
     }
 }
@@ -537,7 +540,8 @@ private fun Pins(s: Server, key: String, names: List<String>, close: () -> Unit)
     val store = LocalStore.current
     Sheet(close) {
         SheetTitle(tr("Messages épinglés"))
-        val all = s.pins[key].orEmpty()
+        val shut = store.now.account.shutOut
+        val all = s.pins[key].orEmpty().filter { it.fromIdentity !in shut }
         if (all.isEmpty()) Dim(tr("Garde ici ce qui doit se retrouver : touche longtemps un message, puis « Épingler »."), Modifier.padding(8.dp))
         for (m in all) Found(s, m) { close(); store.find(m.id) }
     }
@@ -568,7 +572,7 @@ fun FindSheet(state: State, s: Server, channel: Long?, close: () -> Unit) {
         Spacer(Modifier.padding(5.dp))
         val f = s.search
         if (f.text.isNotEmpty() && !f.waiting && f.results.isEmpty()) Dim(tr("Aucun message ne contient « {} ».", f.text), Modifier.padding(10.dp))
-        for (m in f.results) Found(s, m, where = true) { close(); store.find(m.id) }
+        for (m in f.results) if (m.fromIdentity !in state.account.shutOut) Found(s, m, where = true) { close(); store.find(m.id) }
         if (f.more) Button(tr("Voir plus"), { store.search(f.text, channel.takeIf { here }, more = true) }, Modifier.fillMaxWidth())
         if (f.waiting) Dim(tr("Recherche…"), Modifier.padding(10.dp))
     }
