@@ -174,7 +174,7 @@ nouvelle note, réponds comme ci-dessus.
 > LOGO: the desktop shortcut finally has the logo, and it no longer disappears from the taskbar after an update.
 > UPDATES: the download is visible, and a version that is ready installs when you quit Zogmate.
 > PASTED LINKS: an http or Steam link works in place of a server address.
-> IN A BROWSER: servers hosted by Zogmate open with no certificate warning.
+> IN A BROWSER: the link to a server hosted by Zogmate opens with no certificate warning.
 > Sparks are earned in the app: they can't be bought or turned into money.
 
 **Product features**
@@ -248,7 +248,7 @@ voice server, team chat
 > LOGO : le raccourci du bureau a enfin le logo, et il ne disparaît plus de la barre des tâches après une mise à jour.
 > MISES À JOUR : le téléchargement est visible, et une version prête s'installe quand tu quittes Zogmate.
 > LIENS COLLÉS : un lien http ou Steam marche à la place de l'adresse d'un serveur.
-> DANS UN NAVIGATEUR : les serveurs hébergés par Zogmate s'ouvrent sans alerte de certificat.
+> DANS UN NAVIGATEUR : le lien d'un serveur hébergé par Zogmate s'ouvre sans alerte de certificat.
 > Les Sparks se gagnent dans l'application : ils ne s'achètent pas et ne se changent pas en argent.
 
 **Fonctionnalités**
