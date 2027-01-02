@@ -1,5 +1,6 @@
 //! Régler l'image de sa webcam, en la voyant : couleurs, cadrage, arrière-plan.
-//! La webcam ne s'allume que pendant ce réglage, ou pendant un partage.
+//! La webcam ne s'allume que pendant ce réglage, pendant qu'on la choisit, ou
+//! pendant un partage.
 
 use super::form::{self, Btn};
 use super::i18n::{te, tr};
@@ -7,7 +8,7 @@ use super::theme::pal;
 use super::{App, icons, lobby};
 use eframe::egui::{self, Color32};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use zogmate_client::access::What;
 use zogmate_client::camera::effects::{Behind, Filter, Look, Moment, Shape};
 use zogmate_client::camera::{self, Feed};
@@ -15,7 +16,13 @@ use zogmate_client::camera::{self, Feed};
 /// Largeur de l'image montrée : inutile d'en envoyer plus à la carte graphique.
 const SEEN: usize = 560;
 
+/// Passé ce délai sans image, on le dit.
+const SLOW: Duration = Duration::from_secs(10);
+
+/// Ce que filme une webcam, vu par moi seul. Elle s'éteint avec cette valeur.
 pub struct Studio {
+    pub(super) id: u64,
+    since: Instant,
     feed: Result<Arc<Feed>, String>,
     seen: u64,
     texture: Option<egui::TextureHandle>,
@@ -23,11 +30,7 @@ pub struct Studio {
 
 impl App {
     pub(super) fn open_studio(&mut self, id: u64) {
-        self.stage.studio = Some(Studio {
-            feed: camera::open(id).map_err(|e| format!("{e:#}")),
-            seen: 0,
-            texture: None,
-        });
+        self.stage.studio = Some(Studio::open(id));
     }
 
     /// La webcam que je partage, jointe ou seule.
@@ -94,14 +97,36 @@ impl App {
 }
 
 impl Studio {
-    fn error(&self) -> Option<String> {
+    pub(super) fn open(id: u64) -> Self {
+        Self {
+            id,
+            since: Instant::now(),
+            feed: camera::open(id).map_err(|e| format!("{e:#}")),
+            seen: 0,
+            texture: None,
+        }
+    }
+
+    pub(super) fn error(&self) -> Option<String> {
+        let late = self.texture.is_none() && self.since.elapsed() > SLOW;
         match &self.feed {
-            Ok(feed) => feed.error(),
+            Ok(feed) => (feed.error()).or_else(|| late.then(|| camera::SILENT.into())),
             Err(e) => Some(e.clone()),
         }
     }
 
-    fn refresh(&mut self, ctx: &egui::Context) {
+    pub(super) fn texture(&self) -> Option<&egui::TextureHandle> {
+        self.texture.as_ref()
+    }
+
+    /// Le partage qui démarre la reprend sans qu'elle s'éteigne.
+    pub(super) fn hand_over(self) {
+        if let Ok(feed) = self.feed {
+            camera::hand_over(feed);
+        }
+    }
+
+    pub(super) fn refresh(&mut self, ctx: &egui::Context) {
         let Ok(feed) = &self.feed else { return };
         ctx.request_repaint_after(Duration::from_millis(33));
         let Some((seq, frame)) = feed.latest().filter(|(seq, _)| *seq != self.seen) else {
@@ -121,7 +146,7 @@ impl Studio {
         let image = egui::ColorImage::new([sw, sh], pixels);
         let how = egui::TextureOptions::LINEAR;
         match &mut self.texture {
-            Some(t) => t.set(image, how),
+            Some(t) => super::stage::repaint(t, image),
             None => self.texture = Some(ctx.load_texture("studio-webcam", image, how)),
         }
     }
@@ -253,6 +278,11 @@ fn behind(ui: &mut egui::Ui, look: &mut Look, minis: &[Option<egui::TextureHandl
 }
 
 fn framing(ui: &mut egui::Ui, look: &mut Look) {
+    let mut mirror = look.mirror;
+    let hint = tr("Comme dans un miroir. Les autres te voient inversé aussi");
+    if form::toggle(ui, &mut mirror, tr("Inverser horizontalement"), hint) {
+        look.flip();
+    }
     let shapes = [
         (Shape::Whole, tr("Entière")),
         (Shape::Square, tr("Carrée")),
