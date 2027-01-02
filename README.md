@@ -948,6 +948,17 @@ panel règle le nombre de places offertes, et montre les demandes à accepter ou
 À zéro, ou quand tout est pris, l'application n'en parle pas. La personne acceptée entre
 d'un clic et devient administratrice, sans recopier la clé.
 
+**Mettre à jour sans donner root.** `deploy/acces/` sert au VPS officiel, où un compte
+d'administration, `claude`, ne peut lancer avec sudo que des commandes de Zogmate :
+
+```sh
+sudo sh deploy/acces/installer.sh 0.47.1    # la version déjà installée
+sudo acces-claude limiter                   # s'annule en 15 minutes sans « confirmer »
+sudo zogmate-maj 0.48.0                     # programmes et site, permis au compte limité
+sudo zogmate-maj-complet 0.48.0             # si la version change aussi ses services
+sudo acces-claude ouvrir 2h                 # root complet, refermé tout seul
+```
+
 Le serveur garde 2 000 messages par canal (`history_size`). Un message supprimé
 l'est pour de bon, avec son fichier.
 

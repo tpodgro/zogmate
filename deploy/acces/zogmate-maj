@@ -1,0 +1,8 @@
+#!/usr/bin/python3 -I
+import sys
+
+sys.path.insert(0, "/usr/local/lib/zogmate-maj")
+sys.dont_write_bytecode = True
+import maj
+
+maj.main(complet=False)

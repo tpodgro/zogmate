@@ -1,0 +1,97 @@
+#!/bin/sh
+# Ce que le compte « claude » peut faire avec sudo. À root, depuis un autre compte.
+#
+#   sudo acces-claude limiter      ne garde que les commandes de Zogmate. Sans
+#                                  « confirmer » dans les 15 minutes, tout revient.
+#   sudo acces-claude confirmer    garde la limite
+#   sudo acces-claude ouvrir 2h    root complet, refermé tout seul (8h au plus, et
+#                                  toujours au redémarrage)
+#   sudo acces-claude fermer       referme tout de suite
+#   sudo acces-claude annuler      remet la règle d'avant la limite
+#   sudo acces-claude etat
+set -eu
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+COMPTE=claude
+REGLE=/etc/sudoers.d/90-claude
+# Lue après l'autre : la dernière règle qui convient l'emporte.
+OUVERT=/etc/sudoers.d/91-claude-ouvert
+MENAGE=/etc/tmpfiles.d/acces-claude.conf
+AVANT=/var/lib/zogmate-maj/90-claude.avant
+SELF=/usr/local/sbin/acces-claude
+
+stop() { echo "$1" >&2; exit 1; }
+usage() { sed -n '4,11s/^# \{0,1\}//p' "$0" >&2; exit 1; }
+[ "$(id -u)" -eq 0 ] || stop "Lance cette commande avec sudo."
+
+# Un nom avec un point n'est pas lu par sudo : la règle n'existe qu'une fois vérifiée.
+poser() { # fichier, règle sur l'entrée standard
+    cat > "$1.nouveau"
+    chmod 440 "$1.nouveau"
+    visudo -cqf "$1.nouveau" >/dev/null || { rm -f "$1.nouveau"; stop "Règle refusée par visudo : rien n'a changé."; }
+    mv -f "$1.nouveau" "$1"
+}
+minuterie() { # nom, délai, ordre
+    systemctl stop "$1.timer" 2>/dev/null || true
+    systemctl reset-failed "$1.service" "$1.timer" 2>/dev/null || true
+    systemd-run --quiet --collect --unit="$1" --on-active="$2" --timer-property=AccuracySec=1s "$SELF" "$3"
+    systemctl is-active --quiet "$1.timer" || stop "La minuterie ne part pas : rien n'a changé."
+}
+
+case "${1:-}" in
+    limiter)
+        [ -f "$REGLE" ] || stop "$REGLE introuvable."
+        for commande in zogmate-maj zogmate-etat zogmate-bot; do
+            [ -x "/usr/local/sbin/$commande" ] || stop "$commande n'est pas installé."
+        done
+        # Jamais sans un autre compte pour revenir.
+        getent group sudo admin | cut -d: -f4 | tr ',' '\n' | grep -qvx -e "$COMPTE" -e '' ||
+            grep -rhsE '^[a-z][a-z0-9_-]*[[:space:]]+ALL=\(ALL(:ALL)?\)' /etc/sudoers.d | grep -qv "^$COMPTE[[:space:]]" ||
+            stop "Aucun autre compte n'a sudo : tu perdrais la main sur le VPS."
+        grep -q "$COMPTE.*zogmate-maj" "$REGLE" || cp -p "$REGLE" "$AVANT"
+        [ -f "$AVANT" ] || stop "Règle d'origine introuvable : rien n'a changé."
+        minuterie acces-claude-retour 15min annuler
+        poser "$REGLE" <<RULE
+# Posé par acces-claude. Pour l'ouvrir un moment : sudo acces-claude ouvrir 2h
+$COMPTE ALL=(root) NOPASSWD: /usr/local/sbin/zogmate-maj, /usr/local/sbin/zogmate-etat, /usr/local/sbin/zogmate-bot, $SELF confirmer
+$COMPTE ALL=(zogmate-offrir) NOPASSWD: /usr/local/bin/zogmate-offrir
+RULE
+        rm -f "$OUVERT"
+        echo "Limite posée. Elle s'annule dans 15 minutes sans : sudo acces-claude confirmer"
+        ;;
+    confirmer)
+        systemctl stop acces-claude-retour.timer 2>/dev/null || true
+        echo "Limite gardée."
+        ;;
+    annuler)
+        [ -f "$AVANT" ] || stop "Aucune règle à remettre."
+        poser "$REGLE" < "$AVANT"
+        # En dernier : lancé par la minuterie, cet arrêt ne doit rien interrompre.
+        systemctl stop acces-claude-retour.timer 2>/dev/null || true
+        echo "Règle d'avant remise."
+        ;;
+    ouvrir)
+        case "${2:-}" in
+            [1-8]h|[1-9]min|[1-9][0-9]min) ;;
+            *) stop "Durée attendue : de 1min à 99min, ou de 1h à 8h. Exemple : sudo acces-claude ouvrir 2h" ;;
+        esac
+        # Au redémarrage, la minuterie n'existe plus : systemd-tmpfiles efface la règle.
+        echo "r! $OUVERT" > "$MENAGE"
+        chmod 644 "$MENAGE"
+        minuterie acces-claude-fermer "$2" fermer
+        echo "$COMPTE ALL=(ALL) NOPASSWD: ALL" | poser "$OUVERT"
+        echo "« $COMPTE » a root pendant $2. Pour refermer avant : sudo acces-claude fermer"
+        ;;
+    fermer)
+        rm -f "$OUVERT"
+        systemctl stop acces-claude-fermer.timer 2>/dev/null || true
+        echo "Accès complet refermé."
+        ;;
+    etat)
+        cat "$REGLE"
+        [ ! -f "$OUVERT" ] || echo "Accès complet OUVERT."
+        systemctl list-timers --no-pager --no-legend 'acces-claude-*'
+        ;;
+    *) usage ;;
+esac
