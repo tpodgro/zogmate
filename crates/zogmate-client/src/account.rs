@@ -113,7 +113,7 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 /// Nouveau code d'appairage, à lire ou à recopier : `ABCDE-FGHJK-MNPQR-STVWX`.
 pub fn new_code() -> String {
     let mut bytes = [0u8; CODE_LEN];
-    let _ = getrandom::fill(&mut bytes);
+    getrandom::fill(&mut bytes).expect("générateur aléatoire du système indisponible");
     let raw: String = bytes
         .iter()
         .map(|b| ALPHABET[(b & 31) as usize] as char)

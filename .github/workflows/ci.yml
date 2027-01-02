@@ -55,3 +55,7 @@ jobs:
       # Un programme de test après l'autre : tous à la fois, les plus gourmands
       # affament sous Windows ceux qui attendent des réponses du réseau.
       - run: cargo test --config .github/tests.toml
+      # La copie corrigée de cpal a ses propres tests, qui n'ont de sens que sous Windows.
+      - name: Copie corrigée de cpal (Windows)
+        if: runner.os == 'Windows'
+        run: cargo test --manifest-path vendor/cpal/Cargo.toml --lib wasapi

@@ -669,14 +669,18 @@ const RUNNING = { active: ['En marche', 'bon'], inactive: ['Coupé', ''], activa
 // Le panel est sur admin.zogmate.com : ses serveurs offerts sont sous zogmate.com.
 const DOMAIN = location.hostname.split('.').slice(1).join('.') || 'zogmate.com';
 const copier = (text) => button('Copier', 'petit', async () => { await navigator.clipboard.writeText(text); say('Copié.'); });
-// L'enregistrement DNS qui mène à un serveur, champ par champ.
+// La ligne DNS qui mène à un serveur, avec des noms complets : elle se colle telle
+// quelle. Le formulaire SRV d'Infomaniak ne sait pas viser un sous-domaine.
 function showDns(o) {
-  const fields = [['Type', 'SRV'], ['Nom', `_zogmate._udp.${o.id}`], ['Priorité', '0'], ['Poids', '0'], ['Port', String(o.port)], ['Cible', `${DOMAIN}.`]];
+  const line = `_zogmate._udp.${o.id}.${DOMAIN}. 3600 IN SRV 0 0 ${o.port} ${DOMAIN}.`;
   return dialog((close) => el('div', { className: 'pile' }, el('h2', {}, `${o.id}.${DOMAIN}`),
-    el('p', {}, `Facultatif, car le groupe entre déjà avec le nom du serveur. Pour une adresse plus courte, ajoute cet enregistrement dans la zone DNS de ${DOMAIN}. L'adresse marche ensuite en quelques minutes, sans port à taper.`),
-    el('ul', { className: 'lignes serre' }, fields.map(([name, value]) => el('li', {}, el('span', {}, `${name} : `, el('strong', {}, value)), value.length > 4 && copier(value)))),
-    el('p', { className: 'aide' }, `Chez Infomaniak, le protocole UDP a son propre champ. Le nom affiché à la fin doit être _zogmate._udp.${o.id}.${DOMAIN}. Si le serveur est supprimé, retire la ligne.`),
-    el('div', { className: 'fin' }, el('button', { className: 'principal', onclick: () => close() }, 'Fermer'))));
+    el('p', {}, 'Facultatif, car le groupe entre déjà avec le nom du serveur. Pour cette adresse plus courte :'),
+    el('ol', {}, el('li', {}, `Chez Infomaniak, ouvre ${DOMAIN}, « Zone DNS », puis « Vue avancée ».`),
+      el('li', {}, 'Ajoute cette ligne à la fin, sans toucher aux autres, puis enregistre.')),
+    el('p', { className: 'code petit propos' }, line),
+    el('p', { className: 'aide' }, "L'adresse marche souvent en quelques minutes, sans port à taper. Si le serveur est supprimé, retire la ligne."),
+    el('div', { className: 'fin' }, el('button', { className: 'discret', onclick: () => close() }, 'Fermer'),
+      button('Copier', 'principal', async () => { await navigator.clipboard.writeText(line); say('Copié.'); }))));
 }
 // Ce que l'outil répond : le nom et la clé du serveur, à transmettre au groupe.
 function showOffer(title, answer, id) {
@@ -848,7 +852,8 @@ async function pageSecurity() {
 const PAGES = { vue: pageOverview, codes: pageCodes, createurs: pageCreators, comptes: pageAccounts, feedback: pageFeedback, emails: pageMail, serveurs: pageOffers, historique: pageHistory, securite: pageSecurity };
 let turn = 0;
 async function open() {
-  const key = PAGES[location.hash.slice(1)] ? location.hash.slice(1) : 'vue';
+  const asked = location.hash.slice(1);
+  const key = Object.hasOwn(PAGES, asked) ? asked : 'vue';
   const mine = ++turn;
   let content;
   try { content = await PAGES[key](); } catch (e) {

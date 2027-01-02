@@ -646,6 +646,9 @@ Si le formulaire est différent :
 
 - **Le protocole a son propre champ** (Infomaniak) : mets seulement `_zogmate` en source
   et choisis **UDP**, pas TCP. Le nom affiché doit donner `_zogmate._udp.exemple.fr`.
+- **Pour un sous-domaine** comme `potes.exemple.fr`, ce formulaire d'Infomaniak ne suffit
+  pas. Ouvre « Zone DNS », « Vue avancée », et ajoute une ligne, points finaux compris :
+  `_zogmate._udp.potes.exemple.fr. 3600 IN SRV 0 0 9988 vocal.exemple.fr.`
 - **Le domaine apparaît deux fois dans la cible** : termine-la par un point,
   `vocal.exemple.fr.`
 - **Cloudflare** : mets l'enregistrement A de la cible en « DNS only ». Son proxy ne
@@ -965,7 +968,9 @@ l'est pour de bon, avec son fichier.
 
 Il fait aussi **une sauvegarde par jour** de son identité, des rôles, des
 bannissements, des canaux et de l'historique, dans `zogmate-data/backups`, et garde
-les sept dernières (`backups`). Pour en remettre une en place, arrête le serveur et
+les sept dernières (`backups`). La clé privée du serveur est à part, dans
+`backups/cles` : ne donne ce dossier à personne. Le dossier d'un jour n'a pas cette
+clé, mais il contient les messages et les mots de passe des canaux. Pour en remettre une en place, arrête le serveur et
 lance `zogmate-server --restore` (la dernière) ou `--restore 2026-12-24`.
 
 Ces sauvegardes sont sur le même disque et ne contiennent pas les fichiers
