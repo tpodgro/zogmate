@@ -70,9 +70,6 @@ fi
 install -d -m 755 /var/lib/zogmate-web
 rm -rf "$SITE.nouveau"
 cp -r "$HERE/site" "$SITE.nouveau"
-# La passerelle envoie ces copies compressées aux navigateurs qui les acceptent.
-find "$SITE.nouveau" -type f \( -name '*.js' -o -name '*.css' -o -name '*.svg' \
-    -o -name '*.json' -o -name '*.glsl' \) -exec gzip -9 -k -f {} +
 chmod -R a+rX "$SITE.nouveau"
 rm -rf "$SITE.ancien"
 [ -d "$SITE" ] && mv "$SITE" "$SITE.ancien"
