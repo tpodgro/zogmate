@@ -191,7 +191,7 @@ const beardLoose = (x, y) => 1 - Math.min(1, x * x / Math.max(0.45, 1 - clamp((y
 // on le voit dépasser derrière la flamme. `back` et `spin` : où en
 // est son demi-tour ; `solid`, si elle est en volume, où l'on voit passer les deux faces.
 const HAND = 134, HAND_Z = 70; // Où est sa main gauche : de côté, et vers l'avant.
-function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, shock = 0, lean = 0, pose = POSES.calm } = {}, back = false, spin = 0, solid = false) {
+function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = {}, { t = 0, level: voice = 0, shout: cry = 0, shock = 0, lean = 0, pose = POSES.calm, gum } = {}, back = false, spin = 0, solid = false) {
   const { skin } = form, talking = mood === 'talking', shout = talking ? cry : 0, level = talking ? clamp(voice) : 0, on = clamp(t), out = [];
   const one = oneEyed(form), facing = spin + (back ? Math.PI : 0);
   // De face, une cravate passe devant une barbe qui la cacherait.
@@ -290,9 +290,84 @@ function skinParts(form, when, mood, { x = 0, y = 0, aim = 0, blink = false } = 
       if (has('m') && !lone) add(points.map(([a, b]) => [400 - a, b]), true);
     }
   }
-  if (solid && when !== 'under') out.push(...solidParts(form, when, mood, { x, y, aim, blink }, { t, level: voice, shout: cry, shock, lean, pose }, facing));
+  if (solid && when !== 'under') out.push(...solidParts(form, when, mood, { x, y, aim, blink }, { t, level: voice, shout: cry, shock, lean, pose, gum }, facing));
   return out;
 }
+// --- Le chewing-gum ---------------------------------------------------------------------
+// Une bulle rose qui éclate dès qu'on parle, puis se regonfle une fois le silence revenu.
+// Mêmes règles que `gum.rs` de l'application.
+const GUM_POP = 0.75, GUM_REST = 0.9, GUM_BLOW = 2.4;
+// Où en est celle de quelqu'un : sa taille, depuis quand elle éclate (rien : elle tient), et
+// depuis quand il se tait. Sans suivi, elle est entière, et absente d'une bouche qui parle.
+const newGum = () => ({ size: 1, burst: null, quiet: 0 });
+function chewGum(gum, talking, dt) {
+  gum.quiet = talking ? 0 : gum.quiet + dt;
+  if (gum.burst !== null) {
+    gum.burst += dt;
+    if (gum.burst >= GUM_POP) Object.assign(gum, { burst: null, size: 0 });
+  } else if (talking) { if (gum.size > 0.25) gum.burst = 0; else gum.size = 0; }
+  else if (gum.size < 1 && gum.quiet > GUM_REST) gum.size = Math.min(1, gum.size + dt / GUM_BLOW);
+}
+// Celle d'une flamme que rien d'autre ne suit d'une image à l'autre : au poker, en grand.
+const GUMS = new Map();
+function gumAt(id, talking) {
+  const now = performance.now() / 1000;
+  let gum = GUMS.get(id);
+  if (!gum || now - gum.seen > 1) {
+    for (const [other, { seen }] of GUMS) if (now - seen > 1) GUMS.delete(other);
+    GUMS.set(id, gum = { ...newGum(), seen: now });
+  }
+  chewGum(gum, talking, now - gum.seen); gum.seen = now;
+  return gum;
+}
+// Ses formes, du fond vers l'avant : points, couleur, opacité, et épaisseur d'un trait. `lip` :
+// où elle tient aux lèvres ; `middle` et `full` : son milieu et son rayon, bien gonflée.
+function gumShapes(lip, middle, full, gum, talking, t) {
+  const { size, burst } = gum || newGum(), out = [], on = clamp(t);
+  const add = (points, color, alpha = 1, width = 0) => out.push([points, color, alpha, width]);
+  const round = (n, x, y, far) => Array.from({ length: n }, (_, i) => { const a = i / n * TAU, [p, q] = far(a, i); return [x + Math.cos(a) * p, y + Math.sin(a) * q]; });
+  if (burst === null && (talking || size < 0.02)) return out;
+  // Elle grossit par bouffées.
+  const puff = size >= 1 ? 1 : clamp(size + 0.035 * Math.sin(size * 5 * TAU)), grown = Math.sqrt(puff), swell = burst === null ? 1 : 1 + 2.4 * Math.min(burst, 0.05);
+  const r = full * (0.16 + 0.84 * grown) * swell, x = lip[0] + (middle[0] - lip[0]) * grown, y = lip[1] + (middle[1] - lip[1]) * grown;
+  if (burst === null || burst < 0.05) {
+    // La gomme plissée qui la tient aux lèvres.
+    const dx = x - lip[0], dy = y - lip[1], far = Math.hypot(dx, dy) || 1, [u, v] = [-dy / far, dx / far], neck = Math.min(10, r * 0.55), wide = r * 0.72;
+    add([[lip[0] + u * neck, lip[1] + v * neck], [x + u * wide, y + v * wide], [x - u * wide, y - v * wide], [lip[0] - u * neck, lip[1] - v * neck]], '#d9487f');
+    add(round(16, lip[0], lip[1], () => [neck * 1.25, neck * 0.72]), '#d9487f');
+    for (const k of [-0.5, 0, 0.5]) add([[lip[0] + u * neck * k, lip[1] + v * neck * k], [x + u * wide * k, y + v * wide * k]], '#ffa3c8', 0.8, 1.6);
+    // Une membrane molle : son bord est épais et foncé, son milieu, fin, laisse passer le jour.
+    const soft = on * 0.022, w = 1 + soft * Math.sin(t * 2.3), h = 1 - soft * Math.sin(t * 2.3 + 0.5), disc = (k, a, b) => round(36, x + a * r, y + b * r, () => [r * k * w, r * k * h]);
+    add(disc(1, 0, 0), '#e0558f');
+    for (let i = 0; i < 9; i++) { const k = i / 8; add(disc(0.955 - 0.6 * k, -0.17 * k, -0.19 * k), blend('#f277a8', '#ffb9d5', k)); }
+    // Le jour qui la traverse, en bas ; puis ses reflets, doux comme sur de la gomme.
+    const band = (from, to, far, thick) => { const arc = (q) => Array.from({ length: 11 }, (_, i) => { const k = i / 10, a = (from + (to - from) * k) * RAD, z = far + q * thick * Math.sin(k * Math.PI); return [x + Math.cos(a) * r * z * w, y + Math.sin(a) * r * z * h]; }); return [...arc(1), ...arc(-1).reverse()]; };
+    add(band(8, 92, 0.79, 0.09), '#ffd0e2', 0.45);
+    add(band(182, 286, 0.6, 0.2), '#ffe3ee', 0.45); add(band(204, 256, 0.64, 0.08), '#ffffff', 0.85);
+    // Les plis de la gomme étirée, du côté des lèvres.
+    const to = Math.atan2(-dy, -dx);
+    for (const [turn, deep] of [[-0.62, 0.84], [-0.3, 0.76], [0.02, 0.8], [0.34, 0.74], [0.66, 0.85]]) add([0.97, (0.97 + deep) / 2, deep].map((q, i) => [x + Math.cos(to + turn * (1 - 0.08 * i)) * r * q, y + Math.sin(to + turn * (1 - 0.08 * i)) * r * q]), '#d9487f', 0.55, 1.8);
+    return out;
+  }
+  const k = clamp((burst - 0.05) / (GUM_POP - 0.05)), chance = (i, n) => { const v = Math.sin(i * 12.9898 + n * 78.233) * 43758.5453; return v - Math.floor(v); };
+  // La peau déchirée : elle claque autour de la bouche, pend, puis rentre entre les lèvres.
+  const back = clamp((k - 0.28) / 0.72), hung = (1 - back) ** 1.5, sx = lip[0] + (x - lip[0]) * hung, sy = lip[1] + (y - lip[1]) * hung;
+  const skin = (q) => round(56, sx, sy, (a) => { const z = r * q * (0.05 + 0.95 * hung) * (1 + 0.2 * Math.cos(a * 7 + 0.9 * Math.sin(a * 2)) + 0.13 * Math.sin(a * 4 + 1) + 0.07 * Math.sin(a * 3)); return [z * 1.08, z * (Math.sin(a) > 0 ? 1 + 0.3 * k : 0.85)]; });
+  add(skin(1), '#d9487f'); add(skin(0.91), '#ff8fbb'); add(skin(0.55), '#ffb3d1', 0.7);
+  // Ses lambeaux volent et retombent ; un éclat s'ouvre autour.
+  const time = burst - 0.05;
+  for (let i = 0; i < 12; i++) {
+    const a = (i + 0.7 * chance(i, 1)) / 12 * TAU, speed = r * (2.9 + 2.4 * chance(i, 2)), left = 1 - k ** 2, big = r * (0.09 + 0.1 * chance(i, 4)) * left;
+    const vx = Math.cos(a) * speed, vy = Math.sin(a) * speed - r, px = x + Math.cos(a) * r * 0.8 + vx * time * (1 - 0.35 * k), py = y + Math.sin(a) * r * 0.8 + vy * time * (1 - 0.35 * k) + r * 5 * time * time;
+    const way = Math.atan2(vy + r * 10 * time, vx), c = Math.cos(way), s = Math.sin(way), drop = (q) => round(12, 0, 0, () => [big * q * (1.7 - 0.7 * k), big * q]).map(([p, e]) => [px + p * c - e * s, py + p * s + e * c]);
+    if (big > 0.3) { add(drop(1), '#d9487f'); add(drop(0.72), i % 3 ? '#ff8fbb' : '#ffc4dc'); }
+  }
+  const snap = clamp(time / 0.24);
+  if (snap < 1) for (let i = 0; i < 10; i++) { const a = (i + 0.5) / 10 * TAU, from = r * (1.2 + 0.75 * snap), to = r * (1.42 + 0.95 * snap ** 0.6); add([[x + Math.cos(a) * from, y + Math.sin(a) * from], [x + Math.cos(a) * to, y + Math.sin(a) * to]], '#fff0f7', 1 - snap, 3.2 * (1 - 0.6 * snap)); }
+  return out;
+}
+// La bulle d'une bouche du catalogue, si c'en est une : ses lèvres, son milieu, son rayon.
+const gumOf = (item) => WARDROBE.solides.bouche[item]?.find(([kind]) => kind === 'gomme')?.[4];
 // --- Les objets en volume ---------------------------------------------------------------
 // Une pipe, une sucette, une corne : des tubes, des boules et des plaques, coupés en facettes
 // que la lumière nuance une à une. `solides`, dans le catalogue, les décrit (voir `gen-accessoires.py`).
@@ -347,7 +422,7 @@ function facetsOf(slot, item) {
 }
 const SHINE = unit3([-0.45, -0.75, 0.55]), GLINT = unit3([SHINE[0], SHINE[1], SHINE[2] + 1]);
 function solidParts(form, when, mood, gaze, now, facing) {
-  const { skin } = form, { t = 0, level = 0, shout = 0, pose = POSES.calm, shock = 0 } = now, talking = mood === 'talking', loud = talking ? level : 0, cry = talking ? shout : 0, all = [];
+  const { skin } = form, { t = 0, level = 0, shout = 0, pose = POSES.calm, shock = 0, gum } = now, talking = mood === 'talking', loud = talking ? level : 0, cry = talking ? shout : 0, all = [];
   const drawn = skin.bouche - 13, list = [['bouche', drawn], ['tete', skin.tete], ['parure', skin.parure], ['parure', skin.parure2]].filter(([slot, item]) => item > 0 && WARDROBE.solides[slot]?.[item]);
   if (!list.length) return [];
   const [look, pitch] = turned(gaze).map((v) => v * Math.max(0, Math.cos(facing))), { roof, wide } = flameCurves(form, now).bones, tall = FLAME_BASE - roof, middle = roof + tall * 0.4917, body = () => skinOn(form, middle, wide, tall * (form.locks.length > 1 ? 0.44 : 0.5) / FLAME_BODY);
@@ -375,6 +450,11 @@ function solidParts(form, when, mood, gaze, now, facing) {
         // Une bulle se voit toujours de face : un voile, un liseré, un reflet.
         const [x, y, z] = put(d), r = d[3], disc = (a, b, q) => Array.from({ length: 20 }, (_, i) => [a + Math.cos(i / 20 * TAU) * q, b + Math.sin(i / 20 * TAU) * q]);
         push(disc(x, y, r), z, color, 0.35); push(disc(x, y, r), z + 0.01, '#e6f8ff', 0.9, { width: 1.8 }); push(disc(x - r * 0.35, y - r * 0.4, r * 0.26), z + 0.02, '#ffffff', 0.95); push(disc(x + r * 0.4, y + r * 0.42, r * 0.12), z + 0.02, '#ffffff', 0.6);
+        continue;
+      }
+      if (kind === 'gomme') {
+        const lip = put(d), middle = put(d.slice(3));
+        gumShapes(lip, middle, d[6], gum, talking, t).forEach(([points, ink, alpha, width], i) => push(points, middle[2] + i * 0.01, ink, alpha, { width, closed: !width }));
         continue;
       }
       if (kind === 'trait') {

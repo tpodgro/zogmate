@@ -993,7 +993,8 @@ const myTurn = { at: 0, goal: 0, back: false, seen: 0 };
 // Une flamme vivante, tant que son dessin est à l'écran. `talks` dit si elle parle.
 // `turn` dit de combien elle est tournée ; `lone` la montre en volume ; `fit` la rapetisse, sans bouger le haut de son cadre.
 function livingFlame(key, look, color, skin, talks, { fit = 1, turn = () => 0, lone = false } = {}) {
-  const canvas = el('canvas'), form = flameForm(key, look, skin), g = canvas.getContext('2d');
+  const canvas = el('canvas'), form = flameForm(key, look, skin), g = canvas.getContext('2d'), gum = newGum();
+  let seen = 0;
   canvas.setAttribute('aria-hidden', 'true');
   const draw = () => {
     if (!canvas.isConnected) return;
@@ -1002,8 +1003,9 @@ function livingFlame(key, look, color, skin, talks, { fit = 1, turn = () => 0, l
     const wide = canvas.clientWidth, dots = Math.min(2, devicePixelRatio || 1), calm = still(), t = calm ? 0 : performance.now() / 1000, mood = !calm && talks(t) ? 'talking' : 'calm';
     if (canvas.width !== Math.round(wide * dots)) canvas.width = canvas.height = Math.round(wide * dots);
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, canvas.width, canvas.height); g.scale(dots, dots);
+    chewGum(gum, mood === 'talking', clamp(t - seen, 0, 0.1)); seen = t;
     // Le même cadre que `flameSvg`, avec de la place autour pour ce qui dépasse.
-    const x = wide / 2, y = wide * (0.192 + 0.648 * fit), size = wide * 0.72 * fit, f = { form, now: { t, life: 1, level: mood === 'talking' ? 0.6 : 0, pose: POSES[mood] }, mood, color, gaze: {}, ...startleTurn({ spin: turn() }) };
+    const x = wide / 2, y = wide * (0.192 + 0.648 * fit), size = wide * 0.72 * fit, f = { form, now: { t, life: 1, level: mood === 'talking' ? 0.6 : 0, pose: POSES[mood], gum: calm ? undefined : gum }, mood, color, gaze: {}, ...startleTurn({ spin: turn() }) };
     if (lone) paintLone(g, x, y, size, f, dots); else paintFlame(g, x, y, size, f);
     if (!calm || lone) requestAnimationFrame(draw);
   };

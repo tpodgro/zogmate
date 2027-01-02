@@ -102,6 +102,17 @@ def move(d, turn=0, about=(0, 0), by=(0, 0), size=1):
     return out
 
 
+def reduit(k, about, layers):
+    """Les mêmes couches, plus petites autour de `about` : leurs points, leurs traits et leur vie."""
+    out = []
+    for flags, color, alpha, width, d, *vie in layers:
+        if vie:
+            x, y, turn, vite, phase, gonfle, spin, dx, dy = vie[0]
+            vie = [[*move([x, y], 0, about, (0, 0), k), turn, vite, phase, gonfle, spin, dx * k, dy * k]]
+        out.append([flags, color, alpha, width and round(width * k, 2), move(d, 0, about, (0, 0), k), *vie])
+    return out
+
+
 def oval(x, y, rx, ry=None, turn=0):
     ry = ry or rx
     a, b = rx * K, ry * K
@@ -1435,11 +1446,11 @@ PARURE = [
         *[one for i, v in enumerate(range(-80, 81, 16)) for x, y in [tour(v, 312, 46, 134)] for one in vit((x, y), fill("#d4387f", star(x, y, 29, 0.78, i * 13, 12), "s"), fill("#ff7fb8", star(x - 1, y - 3, 23, 0.76, i * 13 + 9, 11), "s"), fill("#ffbcd9", star(x - 3, y - 7, 12, 0.7, i * 13, 9), "s"), gonfle=0.05, tourne=9, vite=2.3, phase=i * 0.9)],
         *[one for x, y, a, q in ((72, 300, -40, 0), (150, 336, 10, 1), (226, 338, -12, 2), (318, 304, 40, 3)) for one in vit((x, y), line("#fff0f7", 3, move(path("M 0 0 C -4 -8 -3 -15 3 -21"), a, (0, 0), (x, y)), "s"), tourne=16, vite=3, phase=q)],
     ]),
-    ("Nœud de satin", devant(
+    ("Nœud de satin", devant(*reduit(0.56, (200, 372), [
         *vit((200, 352), fill("#c42a68", "M 192 358 C 180 380 164 400 146 412 L 168 412 L 172 424 C 190 406 202 384 206 362 Z", "s"), fill("#c42a68", "M 208 358 C 220 380 236 400 254 412 L 232 412 L 228 424 C 210 406 198 384 194 362 Z", "s"), fill("#ff7fb0", "M 194 362 C 184 382 172 396 158 406 L 172 407 L 175 412 C 188 398 197 382 202 364 Z", "s"), fill("#ff7fb0", "M 206 362 C 216 382 228 396 242 406 L 228 407 L 225 412 C 212 398 203 382 198 364 Z", "s"), tourne=5, vite=2),
         *vit((200, 354), fill("#c42a68", "M 200 354 C 172 322 122 312 104 324 C 96 340 98 372 108 388 C 130 398 176 386 200 356 C 224 386 270 398 292 388 C 302 372 304 340 296 324 C 278 312 228 322 200 354 Z", "s"), fill("#ff7fb0", "M 192 352 C 168 330 128 320 112 329 C 106 342 107 366 114 380 C 134 387 172 376 192 356 Z", "s"), fill("#ff7fb0", "M 208 352 C 232 330 272 320 288 329 C 294 342 293 366 286 380 C 266 387 228 376 208 356 Z", "s"),
             fill("#ffc4dc", "M 114 334 C 130 328 156 336 172 346 C 152 342 130 340 113 346 Z", "s"), fill("#ffc4dc", "M 286 334 C 270 328 244 336 228 346 C 248 342 270 340 287 346 Z", "s"), *[line("#c42a68", 4, d, "s") for d in ("M 186 356 C 170 362 152 366 138 366", "M 214 356 C 230 362 248 366 262 366")], tourne=2.5, gonfle=0.045, vite=2.6),
-        fill("#a81f55", box(183, 336, 34, 38, 12), "s"), fill("#ff9cc4", box(188, 340, 19, 27, 8), "s"), eclat(122, 336, 18, "s"), eclat(276, 342, 16, "s"))),
+        fill("#a81f55", box(183, 336, 34, 38, 12), "s"), fill("#ff9cc4", box(188, 340, 19, 27, 8), "s"), eclat(122, 336, 18, "s"), eclat(276, 342, 16, "s")]))),
     ("Tutu", [
         *[one for i, (c, a, haut, bas, large) in enumerate((("#d4559a", 1, 322, 392, 172), ("#ff8fc4", 0.96, 324, 382, 164), ("#ffc4e0", 0.92, 326, 370, 152))) for one in vit((200, 330), fill(c, "M 68 %d C 120 %d 280 %d 332 %d L %d %d " % (haut - 6, haut + 26, haut + 26, haut - 6, 200 + large, bas - 22) + " ".join(f"Q {200 + large - (k + 0.5) * large / 5} {bas + 14 + 10 * math.sin(math.pi * (k + 0.5) / 10)} {200 + large - (k + 1) * large / 5} {bas - 22 + 18 * math.sin(math.pi * (k + 1) / 10)}" for k in range(10)) + " Z", "s", a), tourne=1.8, gonfle=0.022, vite=2.4, phase=i * 1.1)],
         *[line("#ff8fc4", 3, f"M {200 + (x - 200) * 0.72} {338 + 8 * math.cos((x - 200) / 90)} L {x} {366 + 8 * math.cos((x - 200) / 90)}", "s") for x in (76, 108, 142, 178, 222, 258, 292, 324)],
@@ -2070,7 +2081,8 @@ def levres(couleur, clair, w=38):
 ROSE = "#ff7fb0"
 BOUCHES = [
     ("Rêveuse", [20, 0.8, 0, 0], "", []),
-    ("Chewing-gum", [15, 0.2, 0, 0], "", [fill("#d9487f", oval(6, 12, 34), "rb"), fill(ROSE, oval(5, 11, 30), "rb"), fill(WHITE, oval(-7, -2, 8, 5, -35), "rb", 0.85)]),
+    # Sa bulle se gonfle et éclate : elle est dans `SOLIDES`, même à plat.
+    ("Chewing-gum", [15, 0.2, 0, 0], "", []),
     ("Sucette", [30, 0.6, 0.6, 0], "", vit((0, 2), line(CREAM, 7, "M 14 6 L 58 26"), fill("#a81f33", oval(74, 32, 23)), fill("#ff5f7a", oval(73, 31, 19)), line(WHITE, 4.5, "M 73 31 C 78 24 86 30 82 38 C 76 48 60 42 61 29 C 62 18 76 14 86 19"), tourne=7, vite=2)),
     ("Dent en or", [45, 0.9, 0, 0.5], "grin", [fill("#ffc42e", "M 2 0 L 8 0 L 14 0 L 20.5 0 L 20.5 10 L 14 10 L 8 10 L 2 10 Z", "t"), fill(WHITE, star(14, 5, 4.9, 0.28, points=4), "tc")]),
     ("Bagues", [45, 0.9, 0, 0.5], "grin", [line("#8c95a8", 3, "M " + " L ".join(f"{x} 5" for x in range(-40, 41, 8)), "t"), *[fill("#5ad0ff", box(x - 4.5, 1, 9, 8, 2), "t") for x in (-31, -11, 11, 31)], *[fill(WHITE, box(x - 2.5, 2.5, 3, 3, 1), "t") for x in (-31, -11, 11, 31)]]),
@@ -3155,6 +3167,12 @@ def bille(x, y, z, r, color="#9fe4ff"):
     return ["bulle", "l", color, 0, [x, y, z, r]]
 
 
+def gomme(levres, milieu, r):
+    """Une bulle de chewing-gum : où elle tient aux lèvres, son milieu une fois gonflée, et son
+    rayon. Le code la peint, la gonfle et la fait éclater (`gumShapes` dans `skin.js`)."""
+    return ["gomme", "", ROSE, 0, [*levres, *milieu, r]]
+
+
 def anneau(color, x, y, z, r, gros, gloss=0.6, flags="", couche=False):
     """Un anneau : debout face à nous, ou couché."""
     p = [(math.cos(i / 16 * math.tau) * r, math.sin(i / 16 * math.tau) * r) for i in range(17)]
@@ -3204,7 +3222,7 @@ def reacteur(s):
 
 SOLIDES = {
     "bouche": {
-        "Chewing-gum": [["boule", "r", ROSE, 0.9, [5, 12, 24, 31, 31, 31, 0], [5, 0, 0, 2.2, 0, 0.07, 0, 0, 0]]],
+        "Chewing-gum": [gomme((2, 3, 2), (9, 19, 31), 34)],
         "Sucette": vit((0, 2), tube(CREAM, (8, 3, -4, 3.4), (58, 24, 40, 3.4)), boule("#f0425e", 72, 30, 52, 22, gloss=0.9), trait(WHITE, 4.6, (72, 30, 52), *spirale(72, 30, 52, 22.4, 2)), tourne=5, vite=2),
         "Rose aux dents": vit((0, 8), courbe("#2f7a42", (-54, 16, -8), (0, 2, 26), (62, -6, 14), 3.2, 3.2), boule("#4fa35c", -30, 21, 13, 15, 7, 3, 24), boule("#4fa35c", 26, -7, 18, 13, 6, 3, -34),
             tour_de("#8f1024", (62, -6, 14), (0.8, -0.2, 0.55), (0, 4), (4, 14), (12, 21), (24, 22), (24, 19), (12, 14)), tour_de("#d61f3c", (62, -6, 14), (0.8, -0.2, 0.55), (4, 12), (14, 18), (27, 17), (27, 13), (14, 10)), tour_de("#f0465c", (62, -6, 14), (0.8, -0.2, 0.55), (10, 11), (20, 12), (30, 9), (30, 5), (22, 3)), tourne=3, vite=1.8),

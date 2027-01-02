@@ -86,6 +86,8 @@ mod gifs;
 mod giving;
 #[path = "gui/glance.rs"]
 mod glance;
+#[path = "gui/gum.rs"]
+mod gum;
 #[path = "gui/hands.rs"]
 mod hands;
 #[path = "gui/hide.rs"]

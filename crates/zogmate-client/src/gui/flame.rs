@@ -6,6 +6,7 @@
 //! et ses mèches en débordent quand elle parle fort.
 
 use super::carved;
+use super::gum::{self, Gum};
 use super::hide::{Hide, Hull, Ink, Line, dense, halves};
 use super::skin::{self, Axis, Drawn, Eyes, Hold, Piece, Seen, Side, Skin, When};
 use super::theme::{INK, mix};
@@ -427,6 +428,8 @@ pub struct Now {
     pub shock: f32,
     /// Il crie, de 0 à 1 : la flamme grandit et tremble, la bouche s'ouvre.
     pub shout: f32,
+    /// Sa bulle de chewing-gum, s'il en a une.
+    pub gum: Gum,
 }
 
 impl Default for Now {
@@ -439,6 +442,7 @@ impl Default for Now {
             lean: 0.0,
             shock: 0.0,
             shout: 0.0,
+            gum: Gum::default(),
         }
     }
 }
@@ -1865,6 +1869,7 @@ impl Flame<'_> {
                 turn: own.sin_cos(),
                 wide: bones.wide,
                 closed: None,
+                gum: (now.gum, self.mood == Mood::Talking),
             };
             if slot == slots::MOUTH {
                 let held = features(form, self.mood, now, self.gaze, true).1;
@@ -2416,6 +2421,18 @@ fn features(
             });
         };
         skin::mouth_layers(shown, &mut add, false, at, opened, &lip, (t, solid));
+        // À plat, sa bulle de chewing-gum : en volume, `carved` la peint.
+        let worn = skin::carved(zogmate_proto::skin::MOUTH, shown).filter(|_| !solid);
+        let blown = worn.into_iter().flatten().find_map(carved::Part::gum);
+        if let Some((lip, middle, r)) = blown {
+            for d in gum::shapes(at + lip, at + middle, r, now.gum, talking, t) {
+                add(
+                    Tint::Own(d.color.gamma_multiply(d.alpha)),
+                    d.width,
+                    d.points,
+                );
+            }
+        }
         (parts, held)
     };
     if tall < 5.0 {
