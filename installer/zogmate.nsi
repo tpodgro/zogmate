@@ -8,6 +8,8 @@ Unicode true
 !include "WinMessages.nsh"
 !include "nsDialogs.nsh"
 !include "LogicLib.nsh"
+!include "WinVer.nsh"
+!include "x64.nsh"
 
 !ifndef VERSION
   !define VERSION "0.0.0"
@@ -55,6 +57,8 @@ UninstPage custom un.AccountPage un.AccountLeave
 
 LangString TXT_Run ${LANG_ENGLISH} "Launch Zogmate"
 LangString TXT_Run ${LANG_FRENCH} "Lancer Zogmate"
+LangString TXT_TooOld ${LANG_ENGLISH} "Zogmate needs Windows 10 or 11, 64-bit. On this PC, you can use it in a browser: app.zogmate.com"
+LangString TXT_TooOld ${LANG_FRENCH} "Zogmate demande Windows 10 ou 11, en 64 bits. Sur ce PC, vous pouvez l'utiliser dans un navigateur : app.zogmate.com"
 LangString SEC_Client ${LANG_ENGLISH} "Zogmate (application)"
 LangString SEC_Client ${LANG_FRENCH} "Zogmate (application)"
 LangString SEC_Server ${LANG_ENGLISH} "Server (to host on this PC)"
@@ -176,6 +180,9 @@ Section "$(SEC_Client)" SecClient
   Call RemoveOldCopy
   SetOutPath "$INSTDIR"
   File "${BIN}\zogmate.exe"
+  ; Pour les PC dont le pilote n'a pas OpenGL (voir angle.sh).
+  File "${BIN}\av_libglesv2.dll"
+  File "${BIN}\LICENCE-ANGLE.txt"
   ; Servait au lecteur Twitch, jusqu'à la 0.29.
   Delete "$INSTDIR\WebView2Loader.dll"
   File /oname=LISEZMOI.txt "..\README.md"
@@ -227,6 +234,12 @@ LangString DESC_Server ${LANG_FRENCH} "Permet d'héberger votre propre serveur s
 ; Mise à jour silencieuse (/S) : on garde le choix fait à l'installation.
 ; Si le serveur n'avait pas été installé, on ne l'ajoute pas.
 Function .onInit
+  ; Ailleurs, l'application ne démarre pas, et Windows ne dit pas pourquoi.
+  ${IfNot} ${AtLeastWin10}
+  ${OrIfNot} ${RunningX64}
+    MessageBox MB_OK|MB_ICONSTOP "$(TXT_TooOld)" /SD IDOK
+    Quit
+  ${EndIf}
   IfSilent 0 init_done
   StrCpy $2 "$INSTDIR"
   IfFileExists "$2\zogmate.exe" init_known 0
@@ -397,6 +410,8 @@ Section "Uninstall"
   ${EndIf}
   Delete "$INSTDIR\zogmate.exe"
   Delete "$INSTDIR\WebView2Loader.dll"
+  Delete "$INSTDIR\av_libglesv2.dll"
+  Delete "$INSTDIR\LICENCE-ANGLE.txt"
   Delete "$INSTDIR\zogmate-server.exe"
   Delete "$INSTDIR\zogmate-server.example.toml"
   Delete "$INSTDIR\LISEZMOI.txt"

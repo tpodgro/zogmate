@@ -564,13 +564,24 @@ impl App {
             let lights = [(0, tr("Ton heure")), (1, tr("Jour")), (2, tr("Nuit"))];
             let hint = tr("La lumière du lobby");
             changed.any |= form::pick(ui, tr("Jour et nuit"), hint, &mut s.lobby_light, &lights);
-            changed.any |= form::toggle(ui, &mut s.calm, tr("Réduire les animations"), "");
-            changed.any |= form::toggle(
+            let hint = super::weak::calm_hint(s.calm);
+            if form::toggle(ui, &mut s.calm, tr("Réduire les animations"), hint) {
+                if !s.calm {
+                    super::weak::insist_on_motion();
+                }
+                changed.any = true;
+            }
+            let hint = super::weak::hint(s.solid_flames);
+            let solid = form::toggle(
                 ui,
                 &mut s.solid_flames,
                 tr("Flammes en 3D dans le lobby"),
-                tr("Demande un peu plus à la carte graphique"),
+                hint,
             );
+            if solid && s.solid_flames {
+                super::weak::insist_on_solid();
+            }
+            changed.any |= solid;
             let hidden = s.scene_hidden;
             let hint = if playing && hidden {
                 tr("Une minute. Réaffiche d'abord la scène")

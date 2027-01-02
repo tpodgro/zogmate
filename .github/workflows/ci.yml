@@ -59,3 +59,10 @@ jobs:
       - name: Copie corrigée de cpal (Windows)
         if: runner.os == 'Windows'
         run: cargo test --manifest-path vendor/cpal/Cargo.toml --lib wasapi
+      # Ces machines n'ont ni carte graphique, ni OpenGL : Zogmate doit s'ouvrir quand même.
+      - name: Comme sur un vieux PC (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          installer/angle.sh target/debug
+          pwsh installer/old-pc.ps1 -Exe target/debug/zogmate.exe -Out target/vieux-pc

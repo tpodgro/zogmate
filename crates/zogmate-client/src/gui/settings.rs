@@ -800,14 +800,20 @@ impl Settings {
         self.saver.with(self.saver_game, saver::full())
     }
 
-    /// Presque rien ne bouge : je l'ai demandé, ou pour ménager le processeur.
+    /// Presque rien ne bouge : je l'ai demandé, pour ménager le processeur, ou
+    /// parce qu'il ne suit pas.
     pub fn still(&self) -> bool {
-        self.calm || self.saving().cpu
+        self.calm || self.saving().cpu || super::weak::still()
     }
 
-    /// Les flammes en volume, sauf s'il faut ménager l'ordinateur.
+    /// Les flammes en volume, sauf s'il faut ménager l'ordinateur, ou s'il ne suit pas.
     pub fn solid(&self) -> bool {
-        self.solid_flames && !self.saving().cpu && !self.saving().memory
+        self.shows_solid() && !self.saving().cpu && !self.saving().memory
+    }
+
+    /// Pareil pour une flamme qu'on regarde de près, même en ménageant l'ordinateur.
+    pub fn shows_solid(&self) -> bool {
+        self.solid_flames && !super::weak::flat()
     }
 
     /// Les images du tchat s'affichent sans qu'on les demande.

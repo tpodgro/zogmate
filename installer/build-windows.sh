@@ -15,5 +15,6 @@ if x86_64-w64-mingw32-objdump -p target/$T/release/zogmate.exe | grep -qi 'libst
     echo "zogmate.exe dépend encore d'une DLL MinGW" >&2
     exit 1
 fi
+installer/angle.sh "target/$T/release"
 mkdir -p dist
 makensis -V2 -DVERSION="$V" -DBIN=../target/$T/release -DOUT=../dist/Zogmate-Setup-"$V".exe installer/zogmate.nsi

@@ -64,6 +64,8 @@ mod easel;
 mod emoji;
 #[path = "gui/extras.rs"]
 mod extras;
+#[path = "gui/fallback.rs"]
+mod fallback;
 #[path = "gui/feedback.rs"]
 mod feedback;
 #[path = "gui/finder.rs"]
@@ -232,6 +234,8 @@ mod vault;
 mod viewer;
 #[path = "gui/village.rs"]
 mod village;
+#[path = "gui/weak.rs"]
+mod weak;
 #[path = "gui/webcam.rs"]
 mod webcam;
 #[path = "gui/welcome.rs"]
@@ -327,12 +331,20 @@ fn main() -> eframe::Result {
         WINDOW_TITLE,
         eframe::NativeOptions {
             viewport,
+            prefer_egl: fallback::through_directx(),
             ..Default::default()
         },
-        Box::new(move |cc| Ok(Box::new(App::new(cc, invite)))),
+        Box::new(move |cc| {
+            fallback::opened();
+            weak::look(cc);
+            Ok(Box::new(App::new(cc, invite)))
+        }),
     );
     if let Err(e) = &end {
         tracing::error!("l'affichage s'est arrêté : {e}");
+        if fallback::failed() {
+            return Ok(());
+        }
         report::mark_crash();
     }
     update_ui::install_on_exit();
@@ -3026,9 +3038,10 @@ impl App {
 // ---------------------------------------------------------------------------
 
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let _drawing = alive::Drawing::start();
         pace::begin(ctx);
+        weak::tick(ctx, frame.info());
         self.tray_tick(ctx);
         // Un autre compte vient d'être installé : il reste une image avant la
         // fermeture, et ce que sait l'ancien compte abîmerait ses réglages.
