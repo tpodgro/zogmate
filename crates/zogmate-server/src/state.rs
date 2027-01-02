@@ -241,6 +241,13 @@ impl Client {
         &self.info.identity
     }
 
+    /// Est-ce un autre appareil du même compte ?
+    fn is_twin(&self, other: &Client) -> bool {
+        self.info.id != other.info.id
+            && !self.info.identity.is_empty()
+            && self.info.identity == other.info.identity
+    }
+
     /// Partage-t-il son écran sans vouloir qu'on lui chuchote ?
     fn refuses_whispers(&self) -> bool {
         self.share_no_whispers && self.info.sharing
@@ -335,8 +342,9 @@ const SCREEN_PACE: Duration = Duration::from_millis(30);
 enum Seen {
     All,
     Channel(ChannelId),
-    /// Message privé : destinataire et identité de l'auteur.
-    Pair(ClientId, String),
+    /// Message privé : le destinataire, son identité s'il est encore là (ses
+    /// autres appareils l'ont reçu aussi), et celle de l'auteur.
+    Pair(ClientId, Option<String>, String),
 }
 
 impl Seen {
@@ -344,7 +352,10 @@ impl Seen {
         match self {
             Seen::All => true,
             Seen::Channel(ch) => c.sees(*ch),
-            Seen::Pair(to, author) => c.info.id == *to || c.info.identity == *author,
+            Seen::Pair(to, reader, author) => {
+                let identity = &c.info.identity;
+                c.info.id == *to || identity == author || reader.as_ref() == Some(identity)
+            }
         }
     }
 
@@ -2247,7 +2258,13 @@ impl Server {
             let (Some(me), Some(to)) = (st.clients.get(&id), st.clients.get(t)) else {
                 return false;
             };
-            *t != id && st.hears_whisper(to, me)
+            // Un seul de ses appareils qui l'entend suffit.
+            let twins = st.twins(*t);
+            let others = twins.iter().filter_map(|t| st.clients.get(t));
+            *t != id
+                && std::iter::once(to)
+                    .chain(others)
+                    .any(|c| c.info.id != id && st.hears_whisper(c, me))
         });
         // Une réponse à chaque demande, même si la personne vient de partir :
         // le client attend de savoir à qui va sa voix.
@@ -3755,15 +3772,41 @@ impl Server {
                 let Some(dest) = st.clients.get(&to) else {
                     return Err("destinataire déconnecté".into());
                 };
-                Self::send_chat(&st, dest, &msg);
-                let unseen = st.clients.get(&from).is_some_and(|s| !st.meets(dest, s));
-                if unseen && let Some(dest) = st.clients.get_mut(&to) {
-                    dest.talks.insert(from);
+                // D'un de mes appareils à un autre, rien à recopier ailleurs.
+                let between = dest.info.identity != msg.from_identity;
+                let mut reached = vec![to];
+                if between {
+                    reached.extend(st.twins(to));
+                }
+                // Sur chacun de ses appareils, le message lui est adressé.
+                for &id in &reached {
+                    if let Some(c) = st.clients.get(&id) {
+                        let mut msg = msg.clone();
+                        msg.target = ChatTarget::Client(id);
+                        Self::send_chat(&st, c, &msg);
+                    }
+                }
+                for id in reached {
+                    let (dest, sender) = (st.clients.get(&id), st.clients.get(&from));
+                    let unseen = dest.zip(sender).is_some_and(|(d, s)| !st.meets(d, s));
+                    if unseen && let Some(dest) = st.clients.get_mut(&id) {
+                        dest.talks.insert(from);
+                    }
                 }
                 if to != from
                     && let Some(s) = st.clients.get(&from)
                 {
                     Self::send_chat(&st, s, &msg);
+                }
+                // Sur mes autres appareils, c'est aussi moi qui l'ai écrit.
+                if between && let Some(dest) = st.clients.get(&to) {
+                    for c in st.twins(from).iter().filter_map(|id| st.clients.get(id)) {
+                        if st.meets(c, dest) {
+                            let mut msg = msg.clone();
+                            msg.from = c.info.id;
+                            Self::send_chat(&st, c, &msg);
+                        }
+                    }
                 }
             }
         }
@@ -3846,7 +3889,10 @@ impl Server {
             let seen = match &m.target {
                 ChatTarget::Server => Seen::All,
                 ChatTarget::Channel(ch) => Seen::Channel(*ch),
-                ChatTarget::Client(to) => Seen::Pair(*to, m.from_identity.clone()),
+                ChatTarget::Client(to) => {
+                    let reader = st.clients.get(to).map(|c| c.info.identity.clone());
+                    Seen::Pair(*to, reader, m.from_identity.clone())
+                }
             };
             return Some((m.clone(), seen));
         }
@@ -4837,16 +4883,24 @@ impl Server {
             return;
         }
         if whispering {
-            // Chuchotement : à la seule personne choisie, où qu'elle soit.
-            if let Some(c) = whisper.and_then(|w| st.clients.get(&w))
-                && c.info.id != from
-                && !c.info.deafened
-                && st.clients.get(&from).is_some_and(|me| {
-                    st.hears_whisper(c, me)
-                        && (c.info.channel != ch || Self::game_hears(&st, ch, c, me))
-                })
-            {
-                c.link.send_voice(&packet);
+            // Chuchotement : à la seule personne choisie, où qu'elle soit. Avec
+            // le même compte sur deux appareils, rien ne dit lequel elle a
+            // devant elle : les deux le reçoivent.
+            let (Some(to), Some(me)) = (
+                whisper.and_then(|w| st.clients.get(&w)),
+                st.clients.get(&from),
+            ) else {
+                return;
+            };
+            for c in st.clients.values() {
+                if (c.info.id == to.info.id || c.is_twin(to))
+                    && c.info.id != from
+                    && !c.info.deafened
+                    && st.hears_whisper(c, me)
+                    && (c.info.channel != ch || Self::game_hears(&st, ch, c, me))
+                {
+                    c.link.send_voice(&packet);
+                }
             }
             return;
         }
@@ -5399,7 +5453,16 @@ impl Server {
             return Ok(());
         };
         if !t.bot {
-            Self::send_to(t, &ServerMsg::KeepPrivate { from, days, forget });
+            let out = ServerMsg::KeepPrivate { from, days, forget };
+            Self::send_to(t, &out);
+            if t.info.identity != identity {
+                let twins = st.twins(to);
+                for c in twins.iter().filter_map(|id| st.clients.get(id)) {
+                    if c.protocol >= V24 {
+                        Self::send_to(c, &out);
+                    }
+                }
+            }
         } else if let Some(me) = st.clients.get(&from) {
             // Un bot n'a personne pour répondre : il accepte toujours la durée
             // qu'on lui propose.

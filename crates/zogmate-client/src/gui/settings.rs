@@ -305,6 +305,9 @@ pub struct Settings {
     pub language: String,
     /// Garder les appareils du même compte synchronisés.
     pub sync_devices: bool,
+    /// Combien de temps je garde mes messages privés avec chacun : le même choix
+    /// sur tous mes appareils (voir `keep.rs`).
+    pub kept: super::keep::Choices,
     /// Vérifier au lancement si une nouvelle version est publiée.
     pub check_updates: bool,
     /// L'installer aussi, sans rien demander.
@@ -562,6 +565,7 @@ impl Default for Settings {
             direct_calls: true,
             language: "auto".into(),
             sync_devices: false,
+            kept: Default::default(),
             check_updates: true,
             auto_update: true,
             limit_updates: false,
@@ -991,11 +995,13 @@ impl Settings {
                 (s.sparks_feedback_seen, s.sparks_shop_seen),
                 (s.sparks_season_seen, s.sparks_medal_seen),
                 s.sparks_badges_seen.len(),
+                s.kept.clone(),
             )
         };
         let theirs = marks(self);
         self.backed_up |= mine.backed_up;
         self.toured |= mine.toured;
+        super::keep::merge(&mut self.kept, &mine.kept);
         // Compte Sparks effacé là-bas : ses numéros repartent de zéro.
         if !self.sparks_erased {
             self.sparks_gift_seen = self.sparks_gift_seen.max(mine.sparks_gift_seen);
@@ -1675,6 +1681,25 @@ mod tests {
         assert!(theirs.backed_up);
         assert_eq!(mine.sync_shared(&theirs.shared_toml()), Some(false));
         assert_eq!(mine.sync_shared("ceci n'est pas du TOML ["), None);
+    }
+
+    /// Les durées choisies sur deux appareils se réunissent, même avec une
+    /// version qui ne les connaît pas.
+    #[test]
+    fn kept_choices_follow_the_account() {
+        let with = |key: &str, choice| Settings {
+            kept: [(key.to_string(), choice)].into(),
+            ..Default::default()
+        };
+        let (mut a, mut b) = (with("x", (5, 30)), with("y", (6, 7)));
+        assert_eq!(a.sync_shared(&b.shared_toml()), Some(true));
+        assert_eq!(a.kept, [("x".into(), (5, 30)), ("y".into(), (6, 7))].into());
+        assert_eq!(b.sync_shared(&a.shared_toml()), Some(false));
+        assert_eq!(a.kept, b.kept);
+        let mut old: toml::Table = Settings::default().shared_toml().parse().unwrap();
+        old.remove("kept");
+        a.sync_shared(&toml::to_string(&old).unwrap()).unwrap();
+        assert_eq!(a.kept, b.kept);
     }
 
     /// Une mise à jour ferme Zogmate avant la réponse du registre.

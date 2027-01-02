@@ -294,7 +294,9 @@ const keep = {
   },
   announce(c) {
     const r = keep.on && c && c.id !== S.me ? keep.read(c.identity) : null;
-    if (r) send({ KeepPrivate: { client: c.id, days: r.mine, forget: r.forget.slice(-MAX_FORGET).map(([id]) => id) } });
+    // Sans choix de ma part, je me tais : « 0 jour » effacerait chez l'autre ce
+    // qu'il garde d'accord avec un autre de mes appareils.
+    if (r && (r.mine || r.chosen)) send({ KeepPrivate: { client: c.id, days: r.mine, forget: r.forget.slice(-MAX_FORGET).map(([id]) => id) } });
   },
   close() { keep.on = false; keep.early = null; keep.turn++; },
   // Le serveur a fini de se décrire.
@@ -384,7 +386,7 @@ const keep = {
     const who = keep.person(key);
     if (!who) return;
     const r = keep.read(who.identity) || keep.blank(who.identity, who.name);
-    const gone = keep.change(r, (x) => { x.mine = days; return keep.expire(x); });
+    const gone = keep.change(r, (x) => { x.mine = days; x.chosen = unixNow(); return keep.expire(x); });
     // Que le navigateur n'efface pas ces copies de lui-même quand il manque de place.
     if (days && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     for (const id of gone) dropMessage(id);
