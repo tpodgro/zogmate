@@ -788,9 +788,9 @@ fn other_ways(
             }
             let open = !r.behind_box || r.mapping.as_ref().is_some_and(|m| m.tcp);
             if let Some(port) = run.web_port.filter(|_| open) {
-                let hint =
-                    tr("Sans rien installer (avertissement de sécurité à la première visite)");
-                let link = format!("https://{ip}:{port}");
+                let hint = tr("Sans rien installer");
+                let host = std::net::SocketAddr::new(ip, port).to_string();
+                let link = super::browser_link(&super::host_only(&host), port);
                 if way(ui, tr("Depuis un navigateur"), &link, hint) {
                     copied = Some(tr("Lien navigateur copié."));
                 }

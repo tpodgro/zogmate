@@ -9,6 +9,7 @@ pub mod census;
 pub mod chimes;
 pub mod config;
 mod conn;
+pub mod detour;
 pub mod direct;
 mod door;
 pub mod games;
@@ -264,7 +265,14 @@ fn start_on(
                     .web_port
                     .store(port, std::sync::atomic::Ordering::Relaxed);
                 let gateways = visitor::Gateways::new(&cfg.trusted_gateways);
-                web::spawn(listener, tls, server.clone(), gateways, cfg.api.public);
+                // Un certificat reconnu se passe de détour.
+                let detour = if web_trusted_cert {
+                    String::new()
+                } else {
+                    cfg.web_gateway.clone()
+                };
+                let public_api = cfg.api.public;
+                web::spawn(listener, tls, server.clone(), gateways, detour, public_api);
             }
             Err(e) => tracing::warn!("client web désactivé : port TCP {port} indisponible ({e})"),
         }

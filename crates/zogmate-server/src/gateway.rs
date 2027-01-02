@@ -274,7 +274,7 @@ fn parse_target(text: &str) -> Result<Target, String> {
 
 /// Une passerelle publique ne doit pas servir à atteindre la machine qui
 /// l'héberge ni son réseau privé.
-fn is_public(ip: IpAddr) -> bool {
+pub(crate) fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
             let o = v4.octets();

@@ -3886,7 +3886,7 @@ impl App {
                 .clicked()
         {
             ui.ctx()
-                .copy_text(format!("https://{}:{web_port}", host_only(&address)));
+                .copy_text(browser_link(&host_only(&address), web_port));
             self.toast(tr("Lien navigateur copié."), false);
             ui.close();
         }
@@ -6138,6 +6138,14 @@ fn initials(name: &str) -> String {
     }
 }
 
+/// Lien pour entrer depuis un navigateur : par la passerelle du projet, sans
+/// avertissement de certificat, ou droit au serveur si elle ne peut pas le joindre.
+fn browser_link(host: &str, port: u16) -> String {
+    let gateway = zogmate_server::visitor::OFFICIAL_GATEWAYS[0];
+    zogmate_server::detour::link(gateway, &format!("{host}:{port}"), port)
+        .unwrap_or_else(|| format!("https://{host}:{port}"))
+}
+
 /// Adresse sans le port (pour construire le lien navigateur).
 fn host_only(address: &str) -> String {
     if let Some(rest) = address.strip_prefix('[') {
@@ -7054,6 +7062,19 @@ fn avatar_color(name: &str) -> Color32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_browser_link_avoids_the_certificate_warning() {
+        assert_eq!(
+            browser_link("zm.zogma.club", 9988),
+            "https://app.zogmate.com/?s=zm.zogma.club%3A9988"
+        );
+        // La passerelle n'entre pas dans un réseau local.
+        assert_eq!(
+            browser_link("192.168.1.4", 9988),
+            "https://192.168.1.4:9988"
+        );
+    }
 
     /// Plusieurs images à la suite gardent toutes la même taille, même quand le
     /// chat est déjà rempli.

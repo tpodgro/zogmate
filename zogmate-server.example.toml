@@ -66,6 +66,11 @@ web_port = 0                  # 0 = même numéro que le port UDP
 # web_cert = "/etc/letsencrypt/live/mon-serveur.fr/fullchain.pem"
 # web_key = "/etc/letsencrypt/live/mon-serveur.fr/privkey.pem"
 
+# Sans certificat reconnu, les navigateurs venus d'Internet sont envoyés vers cette
+# passerelle, qui ouvre ce serveur sans avertissement. Elle relaie alors la voix et
+# les messages, en clair pour elle. "" : ils restent sur https://adresse:9987
+web_gateway = "app.zogmate.com"
+
 # Passerelles web de confiance (adresse IP ou nom de domaine). Leurs visiteurs
 # arrivent avec l'adresse de la passerelle ; si elle est déclarée ici, le
 # serveur retient l'adresse réelle qu'elle annonce pour chacun, et une limite
