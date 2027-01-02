@@ -27,7 +27,8 @@ object Report {
     private fun told(context: Context) = File(context.filesDir, "arret-dit.txt")
     fun forget(context: Context) = told(context).delete()
 
-    fun write(context: Context, state: State): String {
+    /** `sound` : où en est le son que j'entends, d'après le cœur. */
+    fun write(context: Context, state: State, sound: String = ""): String {
         val a = state.account
         val s = state.server
         fun yes(on: Boolean) = if (on) "oui" else "non"
@@ -39,6 +40,7 @@ object Report {
             "Langue" to if (Lang.english) "En" else "Fr",
             "Batterie sans restriction" to yes(power.isIgnoringBatteryOptimizations(context.packageName)),
             "Voix" to "${a.mode}, seuil ${a.vadDb} dB, bruit ${yes(a.denoise)} (${a.denoiseLevel}), écho ${yes(a.echo)}, débit ${a.bitrate / 1000} kbit/s",
+            "Son" to sound.ifEmpty { "inconnu" },
             "Serveur" to if (s == null || !state.online) "non connecté" else "connecté, ${s.people.size} personnes, ${s.channels.size} canaux",
             "Je partage" to yes(state.showing != null),
         )

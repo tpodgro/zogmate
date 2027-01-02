@@ -1,6 +1,8 @@
 package com.zogmate.ui
 
+import com.zogmate.app.Lens
 import com.zogmate.app.Local
+import com.zogmate.app.NATIVE
 import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -75,9 +77,9 @@ import java.nio.ByteBuffer
 /** Au-delà, un téléphone ne sait plus afficher l'image d'un seul tenant. */
 private const val MOST = 8192
 
-/** Les images d'un partage, au fil de l'eau. `sharer` à zéro : ce que je montre. */
+/** Les images d'un partage, au fil de l'eau. `sharer` à zéro : ce que je montre ; à -1 : ma caméra seule. */
 @Composable
-private fun frames(sharer: Long, camera: Boolean): Seen<ImageBitmap?> {
+fun frames(sharer: Long, camera: Boolean): Seen<ImageBitmap?> {
     val store = LocalStore.current
     return produceState<ImageBitmap?>(null, sharer, camera) {
         withContext(Dispatchers.Default) {
@@ -284,8 +286,16 @@ fun WatchScreen(state: State, voices: Voices, s: Server, p: Person) {
     if (volume) Sheet({ volume = false }) {
         SheetTitle(tr("Volume du partage"), if (around.isEmpty()) tr("Le son de ce que montre {}. Sa voix se règle à part.", p.nickname) else tr("Le son de ce qu'on te montre. Les voix se règlent à part."))
         for (o in listOf(p) + around) {
-            var v by remember(o.id) { mutableFloatStateOf(store.shareVolumes[o.identity] ?: 1f) }
-            Gauge(if (around.isEmpty()) tr("Volume") else o.nickname, v, 0f..2f, "${(v * 100).toInt()} %") { v = it; store.shareVolume(o, it) }
+            val v = store.shareGain(o)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    Gauge(if (around.isEmpty()) tr("Volume") else o.nickname, v, 0f..2f, if (v == 0f) tr("Coupé") else "${Math.round(v * 100)} %") { store.shareVolume(o, Math.round(it * 100) / 100f) }
+                }
+                RoundButton(
+                    if (v == 0f) Icon.VolumeOff else Icon.Volume, if (v == 0f) tr("Rendre le son de {}", o.nickname) else tr("Couper le son de {}", o.nickname),
+                    { store.muteShare(o) }, back = if (v == 0f) pal.redSolid else pal.raised, tint = if (v == 0f) pal.red else pal.strong,
+                )
+            }
         }
     }
     if (public) AudienceSheet(s, p.id) { public = false }
@@ -321,10 +331,17 @@ fun Live(s: Server, p: Person) {
 fun ShareSheet(state: State, close: () -> Unit) {
     val hands = LocalHands.current
     val s = state.server ?: return
+    var studio by rememberSaveable { mutableStateOf(false) }
+    if (studio) Studio(state) { studio = false }
     Sheet(close) {
         SheetTitle(tr("Partager"))
         if (state.showing != Show.Front && state.showing != Show.Back) Item(tr("Ma caméra"), sub = tr("Tu choisis l'avant ou l'arrière quand tu veux"), icon = Icon.Camera, onClick = { close(); hands.show(Show.Front) })
         if (state.showing != Show.Screen) Item(tr("Mon écran"), sub = tr("Tout ce qui s'y affiche, notifications comprises. Le son du téléphone reste chez toi."), icon = Icon.Screen, onClick = { close(); hands.show(Show.Screen) })
+        // Pendant que je montre mon écran, la caméra ne peut pas filmer à côté.
+        Item(
+            tr("L'image de ta caméra"), sub = if (state.showing == Show.Screen) tr("Arrête d'abord de montrer ton écran") else if (state.account.cameraLook == Lens()) tr("Filtres, cadrage, arrière-plan") else tr("Réglée à ton goût"),
+            icon = Icon.Tune, enabled = state.showing != Show.Screen, onClick = { hands.camera { studio = true } },
+        )
         ShareQuality()
         if (s.shareNoWhispers != null) {
             val store = LocalStore.current
@@ -341,9 +358,9 @@ private fun ShareQuality() {
     val prefs by Local.prefs.collectAsState()
     Column(Modifier.padding(top = 10.dp)) {
         Txt(tr("Résolution"), Modifier.padding(start = 12.dp, bottom = 6.dp), Type.tinyBold, pal.dim)
-        Choice(listOf(480, 720, 1080).map { it to "${it}p" }, prefs.sharp) { store.quality(sharp = it) }
+        Choice(listOf(480, 720, 1080, 1440).map { it to "${it}p" } + (NATIVE to tr("Écran")), prefs.sharp) { store.quality(sharp = it) }
         Txt(tr("Images par seconde"), Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp), Type.tinyBold, pal.dim)
-        Choice(listOf(15, 24, 30).map { it to "$it" }, prefs.pace) { store.quality(pace = it) }
+        Choice(listOf(15, 24, 30, 60).map { it to "$it" }, prefs.pace) { store.quality(pace = it) }
         Dim(tr("Plus c'est haut, plus il faut de débit et de batterie."), Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
     }
 }

@@ -706,8 +706,10 @@ private fun Act(text: String, modifier: Modifier, main: Boolean = false, go: () 
 @Composable
 private fun Raise(v: PokerView, h: Hand, least: Long, most: Long, to: Long, set: (Long) -> Unit) {
     val step = max(1L, v.blinds[1])
-    Row(Modifier.clip(Pill).background(Color(0xe6171012)).padding(start = 14.dp, end = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-        Txt(amount(to), Modifier.widthIn(min = 48.dp), Type.label, Color(GOLD))
+    Row(Modifier.clip(Pill).background(Color(0xe6171012)).padding(horizontal = 6.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+        RoundButton(Icon.Minimize, tr("Un jeton de moins"), { set((to - 1).coerceIn(least, most)) }, size = 40.dp, tint = Color.White, enabled = to > least)
+        Txt(amount(to), Modifier.widthIn(min = 44.dp), Type.label, Color(GOLD), align = TextAlign.Center)
+        RoundButton(Icon.Add, tr("Un jeton de plus"), { set((to + 1).coerceIn(least, most)) }, size = 40.dp, tint = Color.White, enabled = to < most)
         Slider(
             to.toFloat(), { set(if (it >= most) most else (it.toLong() / step * step).coerceIn(least, most)) }, Modifier.weight(1f).semantics { contentDescription = tr("Relance") }, valueRange = least.toFloat()..max(least + 1, most).toFloat(),
             colors = SliderDefaults.colors(thumbColor = Color(GOLD), activeTrackColor = Color(GOLD), inactiveTrackColor = Color(0xff4a3034)),

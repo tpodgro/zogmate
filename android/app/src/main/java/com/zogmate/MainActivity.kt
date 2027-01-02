@@ -98,6 +98,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Fait ceci une fois la caméra permise. */
+    private fun camera(go: () -> Unit) {
+        fun ok() = granted(Manifest.permission.CAMERA)
+        if (ok()) return go()
+        next = { if (ok()) go() else app.store.toast(tr("Zogmate n'a pas accès à la caméra."), error = true) }
+        asking.launch(arrayOf(Manifest.permission.CAMERA))
+    }
+
     private fun sideways(on: Boolean) {
         requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     }
@@ -162,7 +170,7 @@ class MainActivity : ComponentActivity() {
                 Hands(
                     ::join, { askingMic.launch(Manifest.permission.RECORD_AUDIO) },
                     { who -> voiced { app.store.call(who) } }, ::answer, ::unlocked, ::proven, ways, app.sound::choose, ::share, ::openFile, ::saveFile,
-                    { go(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }, if (tight) ::battery else null, ::show, ::sideways, ::alone,
+                    { go(Intent(Intent.ACTION_VIEW, Uri.parse(it))) }, if (tight) ::battery else null, ::show, ::sideways, ::alone, ::camera,
                 ),
                 prefs.theme,
             )

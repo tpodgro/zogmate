@@ -155,8 +155,8 @@ fun PokeSheet(state: State, s: Server, p: Person, close: () -> Unit) {
         }
         if (!owned) {
             Dim(purseHint(state, price), Modifier.padding(horizontal = 8.dp))
-            SaidLine(state, "buy")
-        }
+        } else Undo(state, goods)
+        SaidLine(state, "buy", "return")
         Actions {
             Button(tr("Annuler"), close)
             if (owned) Button(tr("Envoyer"), ::go, icon = Icon.Poke, main = true)
@@ -222,6 +222,9 @@ fun VoicesSheet(state: State, close: () -> Unit) {
                 tr("Débloquer la voix de {}", v.name), { store.purse.buy(g) }, Modifier.fillMaxWidth(), main = true,
                 enabled = price != null && balance != null && balance >= price && !state.sparks.busy,
             )
+        } else if (v?.number != null) {
+            Undo(state, Goods.Item(Shop.voiceFamily, v.number))
+            SaidLine(state, "return")
         }
     }
 }

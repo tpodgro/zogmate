@@ -86,6 +86,7 @@ import com.zogmate.flame.SLOTS
 import com.zogmate.model.Look
 import com.zogmate.model.Right
 import com.zogmate.model.may
+import com.zogmate.model.text
 import com.zogmate.model.tr
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -150,13 +151,22 @@ private fun Menu(state: State, go: (Page) -> Unit) {
             }
             if (large) Portrait(me, a.nickname, myColor(a), a.shape, a.skin, calm(state)) { large = false }
             Txt(a.nickname, Modifier.padding(top = 6.dp).semantics { heading() }, Type.title, readable(myColor(a), pal.light))
-            Dim("#${state.me.tag}")
+            val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+            Row(
+                Modifier.clip(Pill).clickable(onClickLabel = tr("Copier ton code ami"), role = Role.Button) {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString("${a.nickname.trim()}#${state.me.code}"))
+                    store.toast(tr("Ton code ami est copié."))
+                }.heightIn(min = 44.dp).padding(horizontal = 14.dp),
+                Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+            ) {
+                Dim("#${state.me.tag}")
+                Glyph(Icon.Copy, size = 16.dp, tint = pal.dim)
+            }
             Row(
                 Modifier.padding(top = 10.dp).clip(Pill).background(pal.panel).clickable(onClickLabel = tr("Voir tes Sparks")) { go(Page.Sparks) }.heightIn(min = 44.dp).padding(horizontal = 16.dp),
                 Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
             ) {
-                Coin(24.dp)
-                Txt(state.balance?.takeIf { !state.veiled }?.let { tr("{} Sparks", amount(it.toLong())) } ?: "Sparks", style = Type.label, color = pal.strong)
+                Balance(state, 24.dp, Type.label)
             }
         }
         Section(tr("Profil")) {
@@ -617,7 +627,10 @@ private fun ReportPage(state: State) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     var text by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { text = withContext(Dispatchers.IO) { com.zogmate.app.Report.write(context, store.now) } }
+    LaunchedEffect(Unit) {
+        val sound = store.quietly("output_report").text().orEmpty()
+        text = withContext(Dispatchers.IO) { com.zogmate.app.Report.write(context, store.now, sound) }
+    }
     Dim(tr("Dis en quelques mots ce qui s'est passé, tout en haut. Relis, retire ce que tu veux, puis envoie-le toi-même. Rien ne part tout seul ; les adresses et les noms sont déjà cachés."), Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
     Field(text, { text = it }, lines = 14, limit = 200_000)
     Actions {

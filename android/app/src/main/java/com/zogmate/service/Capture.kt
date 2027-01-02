@@ -18,6 +18,7 @@ import android.os.HandlerThread
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
+import android.util.Range
 import android.view.Display
 import android.view.Surface
 import com.zogmate.app.Local
@@ -153,6 +154,9 @@ class CameraCapture(private val context: Context, private val front: Boolean, pr
     private var reader: ImageReader? = null
     private var shot: CameraCaptureSession? = null
 
+    /** Les images par seconde à demander, au-delà des trente habituelles. */
+    private var quick: Range<Int>? = null
+
     /** Combien de fois elle a refusé de s'ouvrir, sans une seule image entre-temps. */
     private var refusals = 0
 
@@ -189,7 +193,12 @@ class CameraCapture(private val context: Context, private val front: Boolean, pr
         val facing = about.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
         val sensor = about.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
         val sizes = about.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!.getOutputSizes(ImageFormat.YUV_420_888)
-        val sharp = Local.prefs.value.sharp
+        // Au-delà, une caméra donne des photos, trop lourdes pour se suivre.
+        val sharp = Local.prefs.value.sharp.coerceAtMost(1440)
+        // Sans le demander, beaucoup de caméras s'arrêtent à trente images.
+        val pace = Local.prefs.value.pace
+        quick = if (pace <= 30) null else about.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+            ?.filter { it.upper in 31..pace }?.maxWithOrNull(compareBy({ it.upper }, { -it.lower }))
         val size = sizes.filter { minOf(it.width, it.height) <= sharp && maxOf(it.width, it.height) <= sharp * 16 / 9 + 1 }
             .maxByOrNull { it.width * it.height } ?: sizes.minBy { it.width * it.height }
         val images = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 2)
@@ -242,6 +251,7 @@ class CameraCapture(private val context: Context, private val front: Boolean, pr
         val asked = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
             addTarget(images.surface)
             set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+            quick?.let { set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
         }
         @Suppress("DEPRECATION")
         camera.createCaptureSession(listOf(images.surface), object : CameraCaptureSession.StateCallback() {

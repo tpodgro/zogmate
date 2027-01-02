@@ -34,6 +34,9 @@ data class Prefs(
     val pace get() = if (rate != 0) rate else if (thrift) 15 else 24
 }
 
+/** Mon écran tel quel, sans le réduire. */
+const val NATIVE = 8640
+
 object Local {
     private lateinit var file: SharedPreferences
     val prefs = MutableStateFlow(Prefs())

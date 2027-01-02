@@ -146,19 +146,15 @@ fun ColumnScope.SparksPage(state: State) {
     }
     fun open(name: String) { store.purse.hush(); sheet = name }
     if (!Shop.live) Dim(tr("Les Sparks arrivent bientôt. En attendant, essaie les objets."), Modifier.padding(12.dp))
-    Row(Modifier.padding(horizontal = 6.dp, vertical = 10.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-        Coin(68.dp)
-        Column {
-            Txt(if (w != null && !state.veiled) tr("{} Sparks", amount(w.balance.toLong())) else "Sparks", style = Type.title, color = pal.strong)
-            Dim(
-                when {
-                    !on -> tr("Ils débloquent les objets de ta flamme.")
-                    w == null -> tr("Je demande ton solde…")
-                    state.veiled -> veil()
-                    else -> tr("{} sur {} aujourd'hui", w.today, Rules.DAILY)
-                },
-            )
-        }
+    Balance(state, 68.dp, Type.title, Modifier.padding(horizontal = 6.dp, vertical = 10.dp)) {
+        Dim(
+            when {
+                !on -> tr("Ils débloquent les objets de ta flamme.")
+                w == null -> tr("Je demande ton solde…")
+                state.veiled -> veil()
+                else -> tr("{} sur {} aujourd'hui", w.today, Rules.DAILY)
+            },
+        )
     }
     if (w == null) SaidLine(state)
     if (state.sparks.owned?.all == true) Dim(tr("Tous les objets sont à toi, ceux à venir aussi."), Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
@@ -530,7 +526,7 @@ fun ColumnScope.FeedbackPage(state: State) {
         Button(tr("Envoyer"), { store.purse.feedback(topic, text, shot.jpeg.takeIf { w.pictures }) }, icon = Icon.Send, main = true, enabled = long >= Rules.FEEDBACK_MIN && !state.sparks.busy && !shot.busy)
     }
     SaidLine(state, "feedback")
-    Dim(tr("Le créateur de Zogmate reçoit ton texte, ta capture si tu en joins une, la version de l'application et le tag de ton compte. N'y mets rien de secret."), Modifier.padding(bottom = 10.dp))
+    Dim(tr("Le créateur de Zogmate reçoit ton texte, ta capture si tu en joins une, la version de l'application, ton pseudo et le tag de ton compte. N'y mets rien de secret."), Modifier.padding(bottom = 10.dp))
     Section(tr("Ce que tu gagnes")) {
         Paid(tr("Ton feedback est retenu"), tr("L'idée est bonne, ou le problème est confirmé"), Rules.FEEDBACK_ACCEPTED, false)
         Paid(tr("Ton feedback est traité"), tr("C'est développé ou corrigé : ces Sparks s'ajoutent aux premiers"), Rules.FEEDBACK_DONE, false)

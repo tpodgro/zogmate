@@ -153,7 +153,8 @@ fn step(s: &Step, a: &Map, b: &Map, out: &mut Map) {
             return unsafe { wide(s, a, b, out) };
         }
     }
-    plain::<false>(s, a, b, out);
+    // Un processeur ARM de 64 bits a toujours cette instruction.
+    plain::<{ cfg!(target_arch = "aarch64") }>(s, a, b, out);
 }
 
 /// `FMA` : multiplier et ajouter d'un coup. Sans l'instruction, ce serait très lent.

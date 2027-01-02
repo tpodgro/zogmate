@@ -163,6 +163,8 @@ data class ServerDraft(
     val kick: Boolean = false,
     val kickAfter: Int = 60,
     val pokes: Int? = null,
+    /** Rien : ce serveur n'a pas d'alias à choisir. */
+    val alias: String? = null,
 ) {
     fun text(key: String) = setup?.get(key).text() ?: ""
     fun number(key: String) = setup?.get(key).long() ?: 0
@@ -223,6 +225,7 @@ data class ServerDraft(
         fun <V> pairs(all: Map<Int, V>, value: (V) -> JsonElement) = buildJsonArray {
             for ((k, v) in all) add(JsonArray(listOf(JsonPrimitive(k), value(v))))
         }
+        if (alias != null && alias != was.alias) add("SetAlias" to JsonPrimitive(cleanAlias(alias)))
         if (setup != null && setup != was.setup) add("UpdateSettings" to with("name", text("name").trim()).setup!!)
         if (banner != was.banner) add("SetServerBanner" to JsonObject(mapOf("banner" to banner.ref())))
         if (roles != was.roles) add("SetCustomRoles" to buildJsonObject { put("roles", json.encodeToJsonElement(roles)) })
@@ -237,13 +240,49 @@ data class ServerDraft(
     }
 }
 
+/** L'alias d'un serveur : son nom court, et où il en est (`alias::Standing`). `able` : il peut se choisir d'ici. */
+data class Alias(val name: String?, val standing: JsonElement?, val able: Boolean)
+
+const val ALIAS_MAX = 24
+private const val ALIAS_HOURS = 151
+
+/** L'alias tel que le registre l'accepte, ou rien. */
+fun cleanAlias(text: String): String? = text.trim().lowercase().takeIf { a ->
+    a.length in 3..ALIAS_MAX && a.all { it in 'a'..'z' || it in '0'..'9' || it == '-' } && a.any { it in 'a'..'z' } &&
+        !a.startsWith('-') && !a.endsWith('-') && a != "localhost"
+}
+
+/** Ce qu'il faut pour ce nom, pendant qu'on le tape. */
+fun aliasRule(typed: String) = when {
+    typed.isBlank() -> tr("Un nom court à taper pour entrer, comme « zogma »")
+    cleanAlias(typed) == null -> tr("3 à 24 lettres sans accent, chiffres ou tirets")
+    else -> tr("Il s'ouvre après une semaine en ligne, avec au moins 3 personnes passées")
+}
+
+/** Où en est l'alias du serveur. */
+fun aliasHint(standing: JsonElement?): String {
+    val about = (standing as? JsonObject)?.values?.firstOrNull() as? JsonObject
+    fun n(key: String) = about?.get(key).long() ?: 0
+    return when ((standing as? JsonObject)?.keys?.firstOrNull() ?: standing.text()) {
+        null -> tr("Demande en cours…")
+        "active" -> tr("Il suffit de le taper pour entrer")
+        "waiting" -> if (n("hours") < ALIAS_HOURS) tr("Réservé. Il s'ouvre après {} h en ligne sur une semaine ({} h pour l'instant)", ALIAS_HOURS, n("hours"))
+        else tr("Réservé. Il s'ouvre dès que 3 personnes sont passées dans la semaine")
+        "quiet" -> tr("Ton serveur est trop calme : alias suspendu dans {} j", n("days"))
+        "suspended" -> tr("Suspendu, et libéré dans {} j. Il revient dès que 3 personnes passent dans la semaine", n("days"))
+        "taken" -> tr("Déjà pris par un autre serveur : choisis-en un autre")
+        "too_many" -> tr("Trop d'alias demandés depuis ta connexion")
+        else -> tr("Ce nom n'est pas accepté : choisis-en un autre")
+    }
+}
+
 fun Server.draft(setup: JsonObject?): ServerDraft {
     val there = afkChannel in channels
     return ServerDraft(
         setup, banner, customRoles, roleIcons, if (fine) roleOrder.associateWith(::rightsOf) else emptyMap(),
         if (guards != null) roleOrder.associateWith { entryPowers[it] ?: ENTRY_POWER } else null,
         afkMinutes > 0 && there, afkMinutes.takeIf { it > 0 } ?: 30, afkChannel.takeIf { there },
-        (idleKick ?: 0) > 0, idleKick?.takeIf { it > 0 } ?: 60, pokeLimit,
+        (idleKick ?: 0) > 0, idleKick?.takeIf { it > 0 } ?: 60, pokeLimit, wantedAlias?.takeIf { it.able }?.let { it.name ?: "" },
     )
 }
 

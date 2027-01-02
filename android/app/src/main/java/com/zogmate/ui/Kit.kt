@@ -43,6 +43,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import com.zogmate.model.tr
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -133,12 +137,13 @@ fun Field(
     secret: Boolean = false, lines: Int = 1, limit: Int = 200, done: (() -> Unit)? = null,
     keyboard: KeyboardOptions = KeyboardOptions.Default, back: Color = Color.Unspecified, trailing: @Composable (RowScope.() -> Unit)? = null,
 ) {
+    var open by remember { mutableStateOf(false) }
     BasicTextField(
         value, { onChange(it.take(limit)) }, modifier.fillMaxWidth(), textStyle = Type.body.copy(color = pal.strong),
         singleLine = lines == 1, maxLines = lines, cursorBrush = SolidColor(pal.accent),
         keyboardOptions = if (done != null) keyboard.copy(imeAction = ImeAction.Done) else keyboard,
         keyboardActions = KeyboardActions(onDone = { done?.invoke() }),
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        visualTransformation = if (secret && !open) PasswordVisualTransformation() else VisualTransformation.None,
         decorationBox = { inner ->
             Row(
                 Modifier.clip(if (lines == 1) Pill else Big).background(back.takeOrElse { pal.field })
@@ -154,6 +159,8 @@ fun Field(
                     inner()
                 }
                 trailing?.invoke(this)
+                // Vérifier ce qu'on a tapé, le temps qu'on veut.
+                if (secret && value.isNotEmpty()) RoundButton(Icon.Eye, if (open) tr("Cacher le mot de passe") else tr("Voir le mot de passe"), { open = !open }, tint = if (open) pal.accentText else Color.Unspecified)
             }
         },
     )

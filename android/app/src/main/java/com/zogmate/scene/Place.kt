@@ -248,6 +248,40 @@ class Decor(private val context: Context) {
         return Ground(made, far, layer(place, light, "feu", min(960, w)), front(place, made), tones(made, plan, crowd, ::x, ::y), shoal)
     }
 
+    /**
+     * Le lieu derrière quelqu'un qui se filme, en 16:9 : la plus grande vue qui tient au-dessus du
+     * feu, comme `gui/behind.rs`. `hour` : de 0 (le matin) à 3 (la nuit).
+     */
+    fun behind(place: Place, hour: Int, w: Int = 960): Bitmap {
+        val h = w * 9 / 16
+        val plan = plan(place)
+        val light = Light(hour, hour, 0.0)
+        val low = plan.fire[1] - 0.045
+        val wide = min((low + 0.07) / RATIO * w / h, plan.margin * 0.98)
+        val unit = w / wide
+        val high = wide * RATIO * h / w
+        fun x(v: Double) = (w / 2 + (v - 0.5) * unit).toFloat()
+        fun y(v: Double) = ((v - low + high) * unit / RATIO).toFloat()
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val g = Canvas(out)
+        g.drawColor(Color.BLACK)
+        fun put(layer: String, at: RectF, paint: Paint) {
+            val image = read("${place.file}-${HOURS[light.a]}$layer", at.width().toInt()) ?: return
+            g.drawBitmap(image, null, at, paint)
+            image.recycle()
+        }
+        plan.far?.let { f -> put("-loin", RectF(x(f[0]), y(f[1]), x(f[2]), y(f[3])), Paint(Paint.FILTER_BITMAP_FLAG)) }
+        val m = (plan.margin - 1) / 2
+        val all = RectF(x(-m), y(-m), x(1 + m), y(1 + m))
+        put("", all, Paint(Paint.FILTER_BITMAP_FLAG))
+        // Le feu n'ajoute que sa lumière.
+        put("-feu", all, Paint(Paint.FILTER_BITMAP_FLAG).apply {
+            alpha = 209
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+        })
+        return out
+    }
+
     /** Le banc, les coussins et les plantes, détourés dans le décor : ils repassent devant l'écran. */
     private fun front(place: Place, ground: Bitmap): Bitmap? {
         val mask = read("${place.file}-devant", ground.width) ?: return null

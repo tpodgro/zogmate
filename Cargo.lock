@@ -6302,6 +6302,7 @@ name = "zogmate-mobile"
 version = "0.48.1"
 dependencies = [
  "anyhow",
+ "fast_image_resize",
  "jni 0.21.1",
  "ndk-context",
  "serde",

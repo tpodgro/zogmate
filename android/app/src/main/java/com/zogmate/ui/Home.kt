@@ -168,8 +168,10 @@ fun ServersPage(state: State) {
                 art = { FlameView("Zogmate", 0xff502b, 110.dp) },
                 action = { Button(tr("Rejoindre un serveur"), { adding = true }, icon = Icon.Add, main = true) },
             )
+            OfferCard(state, Modifier.padding(horizontal = 14.dp))
         } else {
             Servers(state, Modifier.weight(1f))
+            OfferCard(state, Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp))
             Box(Modifier.fillMaxWidth().padding(16.dp)) {
                 Button(tr("Rejoindre un serveur"), { adding = true }, Modifier.fillMaxWidth(), icon = Icon.Add, main = true)
             }
@@ -298,6 +300,7 @@ fun JoinSheet(close: () -> Unit) {
 fun FriendsPage(state: State) {
     val store = LocalStore.current
     val hands = LocalHands.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val a = state.account
     val server = state.server
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -361,7 +364,7 @@ fun FriendsPage(state: State) {
                 Section(tr("Ton code ami")) {
                     val code = "${a.nickname.trim()}#${state.me.code}"
                     Item(
-                        code, sub = tr("Donne-le à quelqu'un pour qu'il t'ajoute."), icon = Icon.Tag, onClick = { hands.share(code) },
+                        code, sub = tr("Touche-le pour le copier, puis donne-le à un ami."), icon = Icon.Tag, onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(code)); store.toast(tr("Copié.")) },
                         after = { RoundButton(Icon.Send, tr("Partager"), { hands.share(code) }, back = pal.raised) },
                     )
                 }

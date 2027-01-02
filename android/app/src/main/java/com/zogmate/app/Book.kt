@@ -54,14 +54,34 @@ data class Record(
     val tag: String, val identity: String, val name: String = "",
     /** Ce que j'ai choisi, et ce que l'autre a annoncé en dernier, en jours. */
     val mine: Int = 0, val theirs: Int = 0,
+    /** Quand j'ai choisi ma durée, en secondes. Zéro : jamais, ou avant la 0.48. */
+    val chosen: Long = 0,
     val closed: Boolean = false,
     /** Mes messages supprimés et leur date : l'autre les retire aussi, même absent à ce moment-là. */
     val forget: List<Pair<Long, Long>> = emptyList(),
     val lines: List<Saved> = emptyList(),
 ) {
     val days get() = agreed(mine, theirs)
+    /** Mon choix et sa date, si j'en ai fait un ici. Sans date, il passe pour plus ancien que tous les autres. */
+    val choice get() = if (chosen > 0 || mine > 0) listOf(maxOf(chosen, 1), mine.toLong()) else null
     fun expired(now: Long) = copy(lines = lines.filter { !late(it.time, days, now) }, forget = forget.filter { !late(it.second, MAX_DAYS, now) })
     val images get() = lines.filter { it.file?.isImage == true }
+}
+
+/** Le même choix de durée sur tous mes appareils : la date du choix, puis les jours. */
+typealias Choices = Map<String, List<Long>>
+private const val MAX_CHOICES = 200
+
+/** Ne nomme ni le serveur ni la personne. */
+fun choiceKey(tag: String, identity: String) =
+    MessageDigest.getInstance("SHA-256").digest("$tag\n$identity".toByteArray()).joinToString("") { "%02x".format(it) }.take(20)
+
+private val LATEST = compareBy<List<Long>?>({ it?.getOrNull(0) ?: 0L }, { it?.getOrNull(1) ?: 0L })
+
+/** Les choix de deux appareils : le plus récent l'emporte. À égalité, le plus long, qui n'efface rien. */
+fun Choices.merged(others: Choices): Choices {
+    val all = (keys + others.keys).associateWith { maxOf(this[it], others[it], LATEST)!! }
+    return if (all.size <= MAX_CHOICES) all else all.entries.sortedWith { a, b -> LATEST.compare(b.value, a.value) }.take(MAX_CHOICES).associate { it.key to it.value }
 }
 
 private fun agreed(mine: Int, theirs: Int) = minOf(mine, theirs, MAX_DAYS)
@@ -316,8 +336,11 @@ class Book(private val clock: () -> Long = { System.currentTimeMillis() / 1000 }
 
     fun left(id: Long) = live.remove(id)
 
-    /** Ce que je dis à cette personne, si on a déjà parlé de garder nos messages : ma durée, et ce qu'elle doit oublier. */
-    fun announce(identity: String): Pair<Int, List<Long>>? = of(identity)?.takeIf { on }?.let { r -> r.mine to r.forget.takeLast(MAX_FORGET).map { it.first } }
+    /**
+     * Ce que je dis à cette personne, si j'ai choisi une durée : elle, et ce qu'elle doit oublier. Sans choix, je me
+     * tais : annoncer « 0 jour » effacerait chez elle ce qu'elle garde d'accord avec un autre de mes appareils.
+     */
+    fun announce(identity: String): Pair<Int, List<Long>>? = of(identity)?.takeIf { on && it.choice != null }?.let { r -> r.mine to r.forget.takeLast(MAX_FORGET).map { it.first } }
 
     /** Une annonce est arrivée. Rend la durée d'avant, et les messages à retirer. */
     fun heard(p: Person, days: Int, forget: Set<Long>): Pair<Int, Set<Long>> {
@@ -329,7 +352,23 @@ class Book(private val clock: () -> Long = { System.currentTimeMillis() / 1000 }
     }
 
     fun choose(identity: String, name: String, days: Int): Set<Long> =
-        put((of(identity) ?: Record(tag, identity)).copy(name = name, mine = days).expired(clock()))
+        put((of(identity) ?: Record(tag, identity)).copy(name = name, mine = days, chosen = clock()).expired(clock()))
+
+    /** Reprend ici un choix plus récent, fait sur un autre de mes appareils. Rend les messages à retirer, ou rien si rien ne change. */
+    fun follow(identity: String, name: String, choices: Choices): Set<Long>? {
+        if (!on || identity.isEmpty()) return null
+        val choice = choices[choiceKey(tag, identity)]?.takeIf { it.size == 2 } ?: return null
+        val known = of(identity)
+        if (LATEST.compare(known?.choice, choice) >= 0) return null
+        val days = choice[1].coerceIn(0, MAX_DAYS.toLong()).toInt()
+        return put((known ?: Record(tag, identity)).copy(name = name, mine = days, chosen = choice[0]).expired(clock()))
+    }
+
+    /** Les choix faits ici, pour mes autres appareils. */
+    fun choices(): Choices = records.values.mapNotNull { r -> r.choice?.let { choiceKey(r.tag, r.identity) to it } }.toMap()
+
+    /** Ceux dont je garde quelque chose ici, et leur nom. */
+    fun people(): Map<String, String> = if (!on) emptyMap() else records.values.filter { it.tag == tag }.associate { it.identity to it.name }
 
     /** Combien de messages partiraient si je choisissais cette durée. */
     fun wouldErase(identity: String, days: Int): Int = of(identity)?.let { r -> r.lines.count { late(it.time, agreed(days, r.theirs), clock()) } } ?: 0

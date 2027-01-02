@@ -104,7 +104,9 @@ private fun Cave(state: State, p: Play, t: Table) {
     val n = wanted.coerceIn(least, most)
     val said = tr("Jetons à prendre")
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (most > least) RoundButton(Icon.Minimize, tr("Un jeton de moins"), { wanted = (n - 1).coerceIn(least, most) }, back = pal.raised, enabled = n > least)
         Slide(said, n.toFloat(), least.toFloat()..maxOf(most, least + 1).toFloat(), Modifier.weight(1f), most > least) { wanted = it.toLong() }
+        if (most > least) RoundButton(Icon.Add, tr("Un jeton de plus"), { wanted = (n + 1).coerceIn(least, most) }, back = pal.raised, enabled = n < most)
         var typed by remember(n) { mutableStateOf("$n") }
         NumberField(typed, { v -> typed = v; v.toLongOrNull()?.takeIf { it in least..most }?.let { wanted = it } }, Modifier.width(104.dp))
     }

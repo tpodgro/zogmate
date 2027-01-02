@@ -43,6 +43,26 @@ class BookTest {
 
     private fun Book.ids(): List<Long> = restore(Server("x", me = 1), "bob").chats.values.flatten().map { it.uid }
 
+    /** Le choix le plus récent l'emporte, sur tous mes appareils. */
+    @Test
+    fun choices_follow_me() {
+        val phone = open()
+        phone.choose("bob", "Bob", 30)
+        phone.heard(bob, 30, emptySet())
+        phone.say(1)
+        val key = com.zogmate.app.choiceKey("srv", "bob")
+        val first = phone.choices()
+        assertEquals(mapOf(key to listOf(now, 30L)), first)
+        assertNull("rien de neuf", phone.follow("bob", "Bob", first))
+        // Plus vieux que le mien : ignoré.
+        assertNull(phone.follow("bob", "Bob", mapOf(key to listOf(now - 10, 0L))))
+        assertEquals(listOf(1L), phone.ids())
+        // L'ordinateur a dit « ne rien garder », après.
+        val later = mapOf(key to listOf(now + 10, 0L))
+        assertEquals(setOf(1L), phone.follow("bob", "Bob", later))
+        assertEquals(later, phone.choices())
+    }
+
     @Test
     fun nothing_without_both() {
         val b = open()

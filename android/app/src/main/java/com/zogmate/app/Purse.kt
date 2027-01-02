@@ -20,6 +20,7 @@ import com.zogmate.model.Owned
 import com.zogmate.model.Present
 import com.zogmate.model.Receipt
 import com.zogmate.model.Received
+import com.zogmate.model.Returnable
 import com.zogmate.model.Rules
 import com.zogmate.model.Season
 import com.zogmate.model.Shop
@@ -183,7 +184,9 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     private var beaten: Long? = null
     private var following = false
     private val asked = HashSet<String>()
-    private val did = HashMap<String, Long>()
+
+    /** Ce que le registre disait en dernier, même s'il s'est tu depuis. */
+    private var last: Wallet? = null
     private val quests = HashSet<Pair<String, Long>>()
     private var checked: Pair<String, Long>? = null
     private var wager: Wager? = null
@@ -267,7 +270,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     fun redeem(code: String) = click(action("redeem", JsonPrimitive(code.trim())))
     /** `picture` : une capture, en JPEG. */
     fun feedback(topic: String, text: String, picture: ByteArray? = null) = click(action("feedback") {
-        put("topic", topic); put("text", clean(text)); put("version", now.me.version)
+        put("topic", topic); put("text", clean(text)); put("version", now.me.version); put("name", account.nickname)
         if (picture != null) put("picture", android.util.Base64.encodeToString(picture, android.util.Base64.NO_WRAP))
     })
     /** Rend l'achat où se trouve cet objet. */
@@ -302,7 +305,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     fun changedHands() {
         opened = null
         asked.clear()
-        did.clear()
+        last = null
         quests.clear()
         wins.clear()
         worn.clear()
@@ -311,6 +314,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         follow(false)
         sparks { Sparks() }
         store.scope.launch { account.sparksReceipt?.let { check(now.me.identity, it) }?.let { o -> sparks { it.copy(owned = o) } } }
+        store.offers.changedHands()
     }
 
     fun refuse(off: Boolean) {
@@ -324,7 +328,20 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
 
     /** Je viens de faire ceci : c'est peut-être une première fois, ou un défi du jour. */
     fun did(what: String) {
-        did[what] = today()
+        val day = today()
+        if (account.sparksOff || account.deeds[what] == day) return
+        // Gardé dans un fichier : fermer l'app avant la réponse du registre ne le perd pas.
+        deeds(account.deeds + (what to day))
+    }
+
+    private fun deeds(all: Map<String, Long>) = store.patch { put("deeds", json.encodeToJsonElement(all)) }
+
+    /** Le registre fait foi : ce qu'il a payé n'est plus à demander, et un compte qu'il sait sauvegardé l'est. */
+    private fun settleDeeds(w: Wallet) {
+        val day = today()
+        val left = account.deeds.filter { (what, at) -> at == day || (Rules.FIRSTS.any { it.first == what } && !w.did(what)) }
+        if (left.size != account.deeds.size) deeds(left)
+        if (!account.backedUp && w.did("backup")) store.patch { put("backed_up", true) }
     }
 
     // --- Ce que je peux ----------------------------------------------------------------------------
@@ -437,7 +454,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     }
 
     private fun questDone(quest: String, day: Long): Boolean {
-        if (did[quest] == day) return true
+        if (account.deeds[quest] == day) return true
         if (!now.online) return false
         return when (quest) {
             "watch" -> now.watching != null
@@ -450,7 +467,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
 
     private fun hasDone(first: String): Boolean {
         val a = account
-        return first in did || when (first) {
+        return first in account.deeds || when (first) {
             "flame" -> a.lookSet || a.skinSet || a.shape != 0
             "server" -> now.online && !now.inCall
             "friend" -> a.friends.isNotEmpty()
@@ -498,8 +515,8 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         val owned = json.decodeFromJsonElement<Owned>(e["owned"] ?: return)
         val receipt = json.decodeFromJsonElement<Receipt>(answer["receipt"] ?: return)
         val first = account.sparksReceipt == null
-        val gains = new.gains.map { it[1].count() to reason(it[0]) } + gifts(new.received) + rewards(new.feedbacks.orEmpty()) +
-            new.season?.let { weeklies(wallet?.season, it) + tiers(it, first) }.orEmpty()
+        val gains = new.gains.map { it[1].count() to told(it[0]) } + unannounced(last, new) + gifts(new.received) + rewards(new.feedbacks.orEmpty()) +
+            new.season?.let { weeklies(last?.season, it) + tiers(it, first) }.orEmpty()
         store.gains(gains)
         wagerAnswer(action, new.stake, answer["ticket"] as? JsonObject)
         // Première fois : dire ce qui commence, et où le lire en détail.
@@ -548,6 +565,8 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         val presents = presents(new.presents, owned)
         medal(owned)
         sparks { it.copy(owned = owned, wallet = new) }
+        last = new
+        settleDeeds(new)
         fresh = true
         if (account.sparksErased || account.sparksReceipt != receipt) {
             store.patch { put("sparks_erased", false); put("sparks_receipt", json.encodeToJsonElement(receipt)) }
@@ -603,7 +622,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
         refuse(true)
         store.patch {
             put("sparks_erased", true); put("sparks_gift_seen", 0); put("sparks_present_seen", 0); put("sparks_feedback_seen", 0)
-            put("sparks_season_seen", pair(0, 0)); put("sparks_medal_seen", 0); put("sparks_badges_seen", JsonArray(emptyList()))
+            put("deeds", JsonObject(emptyMap())); put("sparks_season_seen", pair(0, 0)); put("sparks_medal_seen", 0); put("sparks_badges_seen", JsonArray(emptyList()))
         }
         store.toast(tr("Ton compte Sparks est effacé."))
     }
@@ -642,7 +661,7 @@ class Purse(private val store: Store, private val set: ((State) -> State) -> Uni
     /** Les défis de la semaine qui viennent d'être payés. Pas au changement de semaine : ceux d'avant n'y sont plus. */
     private fun weeklies(before: Season?, now: Season) = now.weekly.filter { w ->
         w[3].flag() && before?.weekly.orEmpty().any { it[0] == w[0] && !it[3].flag() }
-    }.map { 0 to tr("{} : +{} étoiles", weeklyName(it[0].text()), Rules.STARS_WEEKLY) }
+    }.map { 0 to tr("Quête réussie : {} (+{} étoiles)", weeklyName(it[0].text()), Rules.STARS_WEEKLY) }
 
     private fun tiers(season: Season, fresh: Boolean): List<Pair<Int, String>> {
         val seen = account.seasonSeen
@@ -904,6 +923,24 @@ fun refusal(code: String) = when (code) {
     "too_many" -> tr("Trop de demandes. Réessaie dans une minute.")
     else -> tr("Les Sparks sont injoignables. Réessaie plus tard.")
 }
+
+/** Ce qui s'annonce : une quête dit qu'elle est réussie. */
+private fun told(gain: JsonElement) = if (gain.kind in setOf("first", "quest", "week", "days")) tr("Quête réussie : {}", reason(gain)) else reason(gain)
+
+/** Les quêtes payées depuis `before` sans que `now` en parle : la réponse s'est perdue, ou un autre de mes appareils les a réussies. */
+fun unannounced(before: Wallet?, now: Wallet): List<Pair<Int, String>> {
+    if (before == null) return emptyList()
+    fun known(kind: String, what: String) = now.gains.any { it[0].kind == kind && ((it[0] as? JsonObject)?.get(kind)).text() == what }
+    val firsts = Rules.FIRSTS.filter { (f, _) -> now.did(f) && !before.did(f) && !known("first", f) }.map { (f, n) -> n to tr("Quête réussie : {}", firstName(f)) }
+    val old = before.daily?.takeIf { it.day == now.daily?.day }?.quests.orEmpty()
+    val quests = now.daily?.quests.orEmpty().filter { q -> q[1].flag() && old.any { it[0] == q[0] && !it[1].flag() } }
+        .mapNotNull { it[0].text() }.filter { !known("quest", it) }.map { Rules.QUEST to tr("Quête réussie : {}", questName(it)) }
+    return firsts + quests
+}
+
+/** Le dernier achat où `wanted` trouve son objet, s'il peut encore se rendre. */
+fun State.undoable(wanted: (List<Int>) -> Boolean): Returnable? =
+    sparks.wallet?.returns?.takeIf { it.left > 0 && !account.sparksOff }?.purchases?.lastOrNull { seconds() < it.until && it.items.any(wanted) }
 
 private fun reason(gain: JsonElement): String {
     val inner = (gain as? JsonObject)?.values?.firstOrNull()

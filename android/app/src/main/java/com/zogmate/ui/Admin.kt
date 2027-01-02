@@ -32,7 +32,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.zogmate.app.State
 import com.zogmate.core.json
+import com.zogmate.model.ALIAS_MAX
+import com.zogmate.model.Alias
 import com.zogmate.model.BYPASS
+import com.zogmate.model.aliasHint
+import com.zogmate.model.aliasRule
 import com.zogmate.model.Ban
 import com.zogmate.model.ENTRY_POWER
 import com.zogmate.model.FIRST_ROLE
@@ -97,7 +101,7 @@ fun ServerDesk(state: State, s: Server, close: () -> Unit) {
     }
     val groups = listOf(
         tr("Serveur") to if (!full) emptyList() else listOf(
-            DeskTab("identity", Icon.Server, tr("Identité"), tr("Le nom et les images du serveur")) { Identity(now, icon, ::change) { icon = it } },
+            DeskTab("identity", Icon.Server, tr("Identité"), tr("Le nom et les images du serveur")) { Identity(now, icon, s.wantedAlias, ::change) { icon = it } },
             DeskTab("welcome", Icon.Mood, tr("Accueil"), tr("Ce que voit une personne qui arrive")) {
                 Labeled(tr("Message d'accueil"), now.text("motd"), 500, 4, tr("Affiché à chaque personne qui arrive")) { change(now.with("motd", it)) }
                 Labeled(tr("Règlement"), now.text("rules"), 4000, 14, tr("À accepter avant d'entrer. Laisse vide pour ne rien demander.")) { change(now.with("rules", it)) }
@@ -136,10 +140,14 @@ fun ServerDesk(state: State, s: Server, close: () -> Unit) {
 }
 
 @Composable
-private fun ColumnScope.Identity(now: ServerDraft, icon: FileInfo?, change: (ServerDraft) -> Unit, face: (FileInfo?) -> Unit) {
+private fun ColumnScope.Identity(now: ServerDraft, icon: FileInfo?, known: Alias?, change: (ServerDraft) -> Unit, face: (FileInfo?) -> Unit) {
     val latest by androidx.compose.runtime.rememberUpdatedState(now)
     val pick = rememberImage("icon") { face(it); change(latest.with("icon", it.id)) }
     Labeled(tr("Nom du serveur"), now.text("name"), 48) { change(now.with("name", it)) }
+    if (now.alias != null) Labeled(
+        tr("Alias"), now.alias, ALIAS_MAX, hint = tr("Aucun"),
+        sub = if (now.alias.isNotBlank() && known?.name == now.alias.trim()) aliasHint(known.standing) else aliasRule(now.alias),
+    ) { change(now.copy(alias = it)) }
     Section(tr("Image du serveur")) {
         Row(Modifier.padding(8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             ServerIcon(now.text("name"), icon.takeIf { now.text("icon").isNotEmpty() }, 72.dp)

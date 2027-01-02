@@ -206,21 +206,7 @@ fun SceneSheet(state: State, s: Server, close: () -> Unit) {
                     for (p in row) {
                         val n = p?.let { it.ordinal + 1 } ?: 0
                         val on = chosen == n
-                        Column(
-                            Modifier.weight(1f).clip(Round).selectable(on, role = Role.RadioButton) { store.setPlace(n, everyone) },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                        ) {
-                            val mini = remember(p) { p?.let { runCatching { context.assets.open("lieux/${it.file}-mini.webp").use(android.graphics.BitmapFactory::decodeStream).asImageBitmap() }.getOrNull() } }
-                            Box(
-                                Modifier.fillMaxWidth().aspectRatio(5f / 3).clip(Round).background(pal.raised)
-                                    .then(if (on) Modifier.border(3.dp, pal.accent, Round) else Modifier),
-                                Alignment.Center,
-                            ) {
-                                if (mini != null) Image(mini, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                                else Glyph(Icon.Home, tint = pal.dim)
-                            }
-                            Txt(p?.title ?: if (everyone) tr("Automatique") else tr("Celui du canal"), Modifier.padding(vertical = 4.dp), Type.tiny, if (on) pal.strong else pal.dim, 1)
-                        }
+                        PlaceCard(p, p?.title ?: if (everyone) tr("Automatique") else tr("Celui du canal"), on) { store.setPlace(n, everyone) }
                     }
                     repeat(3 - row.size) { Box(Modifier.weight(1f)) }
                 }

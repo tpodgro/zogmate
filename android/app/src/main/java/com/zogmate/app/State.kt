@@ -17,6 +17,49 @@ import kotlinx.serialization.json.JsonElement
 @Serializable
 data class Folder(val id: Int, val name: String = "", val open: Boolean = false)
 
+/** Ce que je change à l'image de ma caméra (`camera::effects::Look`). */
+@Serializable
+data class Lens(
+    val filter: String = "none", val light: Int = 0, val contrast: Int = 0, val shape: String = "whole", val zoom: Int = 100,
+    val at: List<Int> = listOf(5000, 5000), val behind: String = "real", val place: Int = 1, val moment: String = "now", val moving: Boolean = true,
+) {
+    val cropped get() = shape != "whole" || zoom > 100
+
+    /** La lumière du lieu, de 0 (le matin) à 3 (la nuit), quand il est `clock` heures. Comme `Moment::hour`. */
+    fun hour(clock: Int) = when (moment) {
+        "morning" -> 0
+        "day" -> 1
+        "sunset" -> 2
+        "night" -> 3
+        else -> when (clock) {
+            in 6..8 -> 0
+            in 9..17 -> 1
+            in 18..20 -> 2
+            else -> 3
+        }
+    }
+
+    /** Ce qui est montré d'une image de `w` × `h`. Comme `Look::view`. */
+    fun view(w: Int, h: Int): Pair<Float, Float> {
+        val own = w.toFloat() / h
+        val ratio = when (shape) {
+            "square" -> 1f
+            "tall" -> 3f / 4
+            else -> own
+        }
+        val k = zoom.coerceIn(100, 300) / 100f
+        return (if (own > ratio) h * ratio / k else w / k) to (if (own > ratio) h / k else w / ratio / k)
+    }
+
+    /** L'image suit le doigt : le cadre va dans l'autre sens. `dx` et `dy` : en parts de ce qu'on voit. */
+    fun slid(dx: Float, dy: Float, w: Int, h: Int): Lens {
+        val (vw, vh) = view(w, h)
+        fun slide(part: Int, moved: Float, view: Float, whole: Int) =
+            if (whole - view < 1) part else Math.round(part - moved * view / (whole - view) * 10_000).coerceIn(0, 10_000)
+        return copy(at = listOf(slide(at.getOrElse(0) { 5000 }, dx, vw, w), slide(at.getOrElse(1) { 5000 }, dy, vh, h)))
+    }
+}
+
 @Serializable
 data class Blocked(val name: String = "", val pokes: Boolean = false, val whispers: Boolean = false, val tosses: Boolean = false)
 
@@ -115,6 +158,16 @@ data class Account(
     @SerialName("share_whispers") val shareWhispers: Boolean = true,
     @SerialName("sparks_hidden") val sparksHidden: List<String> = emptyList(),
     @SerialName("backed_up") val backedUp: Boolean = false,
+    /** Ce que j'ai réussi et que le registre n'a peut-être pas encore payé, avec son jour. */
+    val deeds: Map<String, Long> = emptyMap(),
+    /** J'ai demandé un serveur à Zogmate, et la réponse n'est pas réglée. */
+    @SerialName("offer_asked") val offerAsked: Boolean = false,
+    /** Le volume du partage de chacun, et celui à rendre à ceux que j'ai coupés d'un toucher. */
+    @SerialName("share_volumes") val shareVolumes: Map<String, Float> = emptyMap(),
+    @SerialName("muted_shares") val mutedShares: Map<String, Float> = emptyMap(),
+    /** Combien de jours je garde mes messages privés, par conversation : la date du choix, puis les jours. */
+    val kept: Map<String, List<Long>> = emptyMap(),
+    @SerialName("camera_look") val cameraLook: Lens = Lens(),
     /** Quand le rappel de sauvegarde s'est montré, en secondes. */
     @SerialName("backup_told") val backupTold: Long = 0,
 )
@@ -218,6 +271,7 @@ data class State(
     val ask: Ask? = null,
     val downloaded: Map<String, String> = emptyMap(),
     val sparks: Sparks = Sparks(),
+    val offer: Offer = Offer(),
 ) {
     /** Je suis dans un appel entre amis, pas sur un serveur. */
     val inCall get() = phase != Phase.Off && isCall(address)

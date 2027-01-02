@@ -8,15 +8,18 @@ use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 use zogmate_client::account::{self, Bundle};
 use zogmate_client::announcer::Announcer;
-use zogmate_client::audio::{self, AudioOptions, Blocks, Controls, TransmitMode};
+use zogmate_client::audio::{self, AudioOptions, Blocks, Controls, Through, TransmitMode};
+use zogmate_client::camera;
 use zogmate_client::clip::Cut;
 use zogmate_client::courier::{self, Courier, Desk};
+use zogmate_client::fed;
 use zogmate_client::giphy;
 use zogmate_client::mic::{Calibration, TARGET_DB};
 use zogmate_client::net;
@@ -102,6 +105,9 @@ struct Share {
     pattern: bool,
 }
 
+/// Le numéro de ma propre caméra, qu'aucun serveur ne donne.
+const STUDIO: ClientId = ClientId::MAX;
+
 impl Share {
     fn options(&self) -> ShareOptions {
         ShareOptions {
@@ -111,7 +117,7 @@ impl Share {
                 Source::Fed
             },
             max_height: self.max_height.unwrap_or(720),
-            fps: self.fps.unwrap_or(20).clamp(1, 30),
+            fps: self.fps.unwrap_or(20).clamp(1, 60),
             reach: self.reach,
             ..ShareOptions::default()
         }
@@ -447,6 +453,17 @@ impl Hub {
                 let volume: f32 = read(args["volume"].clone())?;
                 lock(&self.controls.share_volume).insert(client, volume.clamp(0.0, 2.0));
             }
+            // Le son coupé, on entend encore les voix du partage qu'on regarde.
+            "through" => {
+                let heard: HashMap<ClientId, (ClientId, bool)> =
+                    serde_json::from_value(args["voices"].clone())?;
+                let heard = heard.into_iter();
+                let heard = heard.map(|(id, (sharer, near))| (id, Through { sharer, near }));
+                *lock(&self.controls.through_share) = heard.collect();
+            }
+            "camera_look" => camera::set_look(&serde_json::from_value(args["look"].clone())?),
+            "output_report" => return Ok(json!(self.controls.output_report())),
+            "camera_size" => return Ok(json!(fed::raw())),
             "share" => {
                 let s: Share = read(args)?;
                 let options = s.options();
@@ -682,6 +699,17 @@ impl Hub {
         seen: u64,
         out: &mut [u8],
     ) -> Option<([usize; 2], u64)> {
+        // Ma caméra pendant que je la règle, même sans rien partager.
+        if sharer == STUDIO {
+            let (version, size, pixels) = fed::peek(seen)?;
+            return Some(match out.get_mut(..pixels.len()) {
+                Some(out) => {
+                    out.copy_from_slice(&pixels);
+                    (size, version)
+                }
+                None => (size, 0),
+            });
+        }
         // L'image se lit sans retenir la connexion.
         let (screens, preview) = {
             let session = lock(&self.session);
@@ -884,7 +912,7 @@ impl Hub {
 
     fn install(&self, bundle: &Bundle) -> Result<Value> {
         let mut account = lock(&self.account);
-        account.adopt(&bundle.settings, bundle.updated)?;
+        account.replace(&bundle.settings, bundle.updated)?;
         bundle.install_identity(&self.home)?;
         // Il portait l'ancienne identité.
         *lock(&self.courier) = None;
@@ -905,8 +933,14 @@ impl Hub {
                 let mut account = lock(&self.account);
                 // Changé ici pendant la réponse : ce sera pour la prochaine fois.
                 if account.stamp() == stamp {
-                    account.adopt(&theirs, at)?;
-                    return Ok(account.json());
+                    let teach = account.follow(&theirs, at)?;
+                    let (all, text, at) = (account.json(), account.shared(), account.stamp());
+                    drop(account);
+                    // Il ignorait ce qui est acquis ici : on le lui rend tout de suite.
+                    if teach {
+                        wait(account::push_settings(&secret, &text, at))?;
+                    }
+                    return Ok(all);
                 }
             }
             Some((_, at)) if at == stamp => {}

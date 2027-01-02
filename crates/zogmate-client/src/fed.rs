@@ -1,15 +1,19 @@
 //! Images fournies par l'application qui nous porte : sur un téléphone, seul le
 //! système peut lire l'écran et la caméra.
 
+use crate::camera::{self, effects::Effects};
 use crate::screen::Frame;
 use anyhow::{Result, bail};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// Numéro de la dernière image, et l'image.
 type Last = (u64, Option<Arc<Frame>>);
 static LAST: Mutex<Last> = Mutex::new((0, None));
 static NEW: Condvar = Condvar::new();
+/// Ce que je change à l'image de la caméra, et sa taille d'avant.
+static EFFECTS: LazyLock<Mutex<Effects>> = LazyLock::new(Mutex::default);
+static RAW: Mutex<(u32, u32)> = Mutex::new((0, 0));
 
 /// Un écran immobile ne donne plus d'image : on renvoie la dernière, pour
 /// qui vient d'arriver.
@@ -32,6 +36,37 @@ fn push(frame: Frame) {
 /// Oublie l'image d'avant : un nouveau partage ne commence pas par elle.
 pub fn clear() {
     last().1 = None;
+    // Le détourage prend de la place : il se recharge s'il ressert.
+    *EFFECTS.lock().unwrap_or_else(|e| e.into_inner()) = Effects::default();
+}
+
+/// Taille que donne la caméra, avant le cadrage.
+pub fn raw() -> (u32, u32) {
+    *RAW.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// La dernière image, réduite pour un aperçu, si elle est plus récente que `seen`.
+pub fn peek(seen: u64) -> Option<(u64, [usize; 2], Vec<u8>)> {
+    const WIDE: usize = 640;
+    let (n, frame) = {
+        let l = last();
+        (l.0, l.1.clone()?)
+    };
+    if n == seen {
+        return None;
+    }
+    let (w, h) = (frame.width as usize, frame.height as usize);
+    let step = w.max(h).div_ceil(WIDE).max(1);
+    let (sw, sh) = (w / step, h / step);
+    let points = frame.bgra.as_chunks::<4>().0;
+    let mut rgba = Vec::with_capacity(sw * sh * 4);
+    for y in 0..sh {
+        let line = &points[y * step * w..][..w];
+        for p in line.iter().step_by(step).take(sw) {
+            rgba.extend_from_slice(&[p[2], p[1], p[0], 255]);
+        }
+    }
+    Some((n, [sw, sh], rgba))
 }
 
 /// L'image suivant `seen`, ou la même si rien n'a bougé.
@@ -124,12 +159,16 @@ pub fn yuv(planes: [Plane; 3], width: usize, height: usize, turn: u8) -> Result<
             ]);
         }
     }
-    push(Frame {
+    let frame = Frame {
         width: w as u32,
         height: h as u32,
         bgra,
         shape: None,
-    });
+    };
+    *RAW.lock().unwrap_or_else(|e| e.into_inner()) = (frame.width, frame.height);
+    if let Some(frame) = camera::dressed(&EFFECTS, frame) {
+        push(frame);
+    }
     Ok(())
 }
 
@@ -175,5 +214,9 @@ mod tests {
         assert_eq!(look(1), (2, 4, 1, 0));
         assert_eq!(look(2), (4, 2, 3, 1));
         assert_eq!(look(3), (2, 4, 0, 3));
+        assert_eq!(raw(), (2, 4));
+        let (n, size, seen) = peek(0).unwrap();
+        assert_eq!((size, seen.len()), ([2, 4], 32));
+        assert!(peek(n).is_none());
     }
 }

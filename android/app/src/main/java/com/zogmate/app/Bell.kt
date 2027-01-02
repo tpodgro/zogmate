@@ -34,6 +34,8 @@ data class Note(
     val seen: Boolean = false,
     /** Pas encore vue quand la liste s'est ouverte : elle y reste marquée. */
     val fresh: Boolean = false,
+    /** Enlevée de la cloche : elle n'est plus que dans l'historique. */
+    val away: Boolean = false,
     /** Les Sparks gagnés, réunis tant que je ne les ai pas vus. */
     val gains: List<Pair<Int, String>> = emptyList(),
 ) {
@@ -43,7 +45,7 @@ data class Note(
     fun repeats(old: Note) = kind == old.kind && who == old.who && place == old.place && (text == old.text || (kind.isNotEmpty() && who.isNotEmpty()))
 }
 
-/** Au-delà, les plus anciennes s'en vont. */
+/** Au-delà, les plus anciennes déjà vues s'en vont. */
 private const val MOST = 100
 
 /** Ce qui s'adresse à moi : la cloche le garde même si sa notification est coupée. */
@@ -54,10 +56,14 @@ private val TITLED = setOf("private", "message", "mention", "poke", "gift")
 
 /** `open` : la liste est sous mes yeux. */
 fun List<Note>.with(new: Note, open: Boolean): List<Note> {
-    val old = find { new.repeats(it) }
-    var n = if (old != null && !old.seen) new.copy(times = old.times + 1, seen = false) else new
+    val old = find { !it.seen && new.repeats(it) }
+    var n = if (old != null) new.copy(times = old.times + 1, seen = false) else new
     if (open) n = n.copy(fresh = !n.seen, seen = true)
-    return (listOf(n) + if (old == null) this else this - old).take(MOST)
+    // Déjà vue, elle laisse sa place dans la cloche et reste dans l'historique, sauf si elle disait la même chose.
+    val rest = filterNot { it === old || (new.repeats(it) && it.text == new.text) }.map { if (new.repeats(it)) it.copy(away = true) else it }
+    val all = (listOf(n) + rest).toMutableList()
+    while (all.size > MOST) all.removeAt(all.indexOfLast { it.seen && !it.fresh }.takeIf { it >= 0 } ?: all.lastIndex)
+    return all
 }
 
 /**
@@ -110,6 +116,11 @@ class Bell(private val store: Store, private val set: ((State) -> State) -> Unit
         if (on == s.belling) s else s.copy(belling = on, notes = s.notes.map { it.copy(fresh = on && !it.seen, seen = it.seen || on) })
     }
 
+    /** Enlève celles-ci de la cloche, sans toucher à l'historique. */
+    fun putAway(which: (Note) -> Boolean = { true }) = notes { all -> all.map { if (which(it)) it.copy(seen = true, away = true) else it } }
+
+    /** Enlève celle-ci de l'historique aussi. */
+    fun forget(id: Long) = drop { it.id == id }
     fun clear() = notes { emptyList() }
 
     /**

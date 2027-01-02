@@ -65,6 +65,8 @@ data class Server(
     val shareNoWhispers: Set<Long>? = null,
     /** L'alias du serveur, ou le nom de domaine qui suffit pour le rejoindre. */
     val alias: String? = null,
+    /** Celui que l'administrateur a demandé, et où il en est. Rien : ce serveur n'en parle pas, ou pas à moi. */
+    val wantedAlias: Alias? = null,
     val shorter: String? = null,
     val openChannels: Set<Long> = emptySet(),
     val listening: Map<Long, Long> = emptyMap(),

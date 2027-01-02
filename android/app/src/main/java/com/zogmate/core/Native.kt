@@ -22,4 +22,7 @@ object Native {
     external fun screen(data: ByteBuffer, width: Int, height: Int, stride: Int)
     external fun camera(luma: ByteBuffer, blue: ByteBuffer, red: ByteBuffer, strides: IntArray, width: Int, height: Int, turn: Int)
     external fun blank()
+
+    /** Le lieu à mettre derrière ma caméra, en RGBA, lignes serrées. */
+    external fun backdrop(data: ByteBuffer, width: Int, height: Int)
 }

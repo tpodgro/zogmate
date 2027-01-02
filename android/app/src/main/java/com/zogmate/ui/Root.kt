@@ -95,6 +95,8 @@ class Hands(
     val sideways: (Boolean) -> Unit = {},
     /** Cache les barres du système. */
     val alone: (Boolean) -> Unit = {},
+    /** Demande la caméra, puis fait ceci. */
+    val camera: (() -> Unit) -> Unit = { it() },
 )
 
 val LocalHands = androidx.compose.runtime.staticCompositionLocalOf { Hands() }
@@ -131,6 +133,7 @@ fun Root(store: Store, hands: Hands, theme: String) {
             }
             if (state.belling) BellSheet(state)
             Questions(state)
+            if (state.offer.awaits && !state.offer.later && state.caller == null && !state.inCall && !state.small) OfferReady(state)
         }
     }
 }
@@ -316,6 +319,7 @@ private fun Toasts(state: State, modifier: Modifier) {
         ) {
             if (t.gains.isNotEmpty()) GainLines(t.gains, Modifier.weight(1f))
             else Txt(t.text, Modifier.weight(1f), Type.small, if (t.error) pal.red else pal.strong)
+            if (t.gains.isNotEmpty()) RoundButton(Icon.Close, tr("Fermer"), { store.dismiss(t.id) })
             t.action?.let { (name, act) -> Button(name, { act(); store.dismiss(t.id) }) }
         }
     }

@@ -4,6 +4,7 @@
 
 use crate::hub::Host;
 use anyhow::{Context, Result};
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
@@ -14,6 +15,7 @@ use zogmate_proto::skin::{self, SLOTS};
 use zogmate_proto::sparks::Proof;
 use zogmate_proto::{pokes, voices};
 use zogmate_registre::http::Answer;
+use zogmate_registre::offers::Seen;
 use zogmate_registre::rules::{self, Catalogue};
 use zogmate_registre::signed::{Action, Receipt, Request, Unlocked};
 
@@ -89,12 +91,12 @@ fn post(agent: &ureq::Agent, at: &str, request: &Request) -> Option<Value> {
 }
 
 /// La réponse, ou le code du refus. `network` : on ne sait pas.
-fn ask(
+fn ask<T: DeserializeOwned>(
     agent: &ureq::Agent,
     home: &Path,
     ahead: &mut i64,
     action: &Action,
-) -> Result<Answer, String> {
+) -> Result<T, String> {
     let lost = || "network".to_string();
     let (cert, key) = net::load_or_create_identity(home).map_err(|_| lost())?;
     let mut at = url();
@@ -135,11 +137,26 @@ fn worker(home: PathBuf, host: Arc<dyn Host>) -> mpsc::Sender<Action> {
             .into();
         let mut ahead = 0;
         for action in todo {
-            let answer = ask(&agent, &home, &mut ahead, &action);
-            host.event(told(&home, unloaded(action), answer).to_string());
+            let told = if about_offer(&action) {
+                match ask::<Seen>(&agent, &home, &mut ahead, &action) {
+                    Ok(seen) => json!({ "on": "offer", "action": action, "seen": seen }),
+                    Err(code) => json!({ "on": "offer", "action": action, "error": code }),
+                }
+            } else {
+                let answer = ask(&agent, &home, &mut ahead, &action);
+                told(&home, unloaded(action), answer)
+            };
+            host.event(told.to_string());
         }
     });
     tx
+}
+
+/// Un serveur hébergé par Zogmate : le registre répond où en est l'offre, pas mon
+/// solde.
+fn about_offer(action: &Action) -> bool {
+    use Action::*;
+    matches!(action, Offer | AskServer(_) | CancelServer | TookServer)
 }
 
 /// La demande que je rappelle avec sa réponse, sans la capture qu'elle portait.

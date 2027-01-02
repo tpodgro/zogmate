@@ -66,6 +66,12 @@ interface Shell {
     /** Lit un petit mot à voix haute, avec une des voix d'un poke, après `after` ms. */
     fun speak(text: String, voice: Int, volume: Float, after: Long = 0) {}
 
+    /** Dessine le lieu à mettre derrière ma caméra. */
+    fun backdrop(lens: Lens) {}
+
+    /** Ma caméra filme pour moi seul, le temps de régler son image ; `null` : plus besoin. */
+    fun studio(front: Boolean?) {}
+
     /** Ce sujet n'a plus à s'annoncer. */
     fun quiet(about: String) {}
 
@@ -136,6 +142,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     val bell = Bell(this) { change -> set(change) }
     val purse = Purse(this) { change -> set(change) }
+    val offers = Offers(this) { change -> set(change) }
 
     /** Les flammes de mon canal autour du feu. */
     val lobby = com.zogmate.scene.Lobby()
@@ -189,6 +196,9 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         tuneAll()
         postman()
         purse.start()
+        offers.start()
+        tellLens()
+        scope.launch { state.map(::through).distinctUntilChanged().collect { all -> tell("through") { put("voices", all) } } }
         scope.launch {
             delay(20_000)
             while (true) {
@@ -289,6 +299,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
             "friend_found" -> found(e)
             "friend_letter" -> letter(e)
             "sparks" -> purse.hears(e)
+            "offer" -> offers.hears(e)
             "sparks_changed" -> purse.changed()
         }
     }
@@ -343,10 +354,14 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     fun sync() {
         if (!now.account.syncDevices) return
         scope.launch {
-            val doc = quietly("sync")
+            val doc = quietly("sync") ?: return@launch
+            inStep = true
             if (doc is JsonObject) adopt(doc)
         }
     }
+
+    /** Mes réglages sont à jour. Sinon, en dater un de maintenant ferait passer les vieux pour plus récents que ceux de mes autres appareils. */
+    private var inStep = false
 
     private fun adopt(doc: JsonElement) {
         val account = read(doc)
@@ -355,6 +370,8 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         tuneAll()
         postman()
         presentMyself()
+        tellLens()
+        keptElsewhere()
     }
 
     /** Reprend le compte d'un autre appareil. Vrai si c'est fait. */
@@ -868,7 +885,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
 
     private fun watch(sharer: Long) {
         val p = now.server?.sharer(sharer) ?: return
-        shareVolumes[p.identity]?.let { shareVolume(p, it) }
+        tellShare(p)
         tell("watch") { put("client", sharer) }
     }
 
@@ -929,12 +946,66 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         sendRaw("SetTwitch", JsonPrimitive(channel))
     }
 
-    /** Volume du son de chaque partage, retenu pendant que l'app vit. */
-    val shareVolumes = mutableMapOf<String, Float>()
+    /** Le son de ce que cette personne montre. */
+    fun shareGain(p: Person) = now.account.shareVolumes[p.identity] ?: 1f
 
     fun shareVolume(p: Person, volume: Float) {
-        shareVolumes[p.identity] = volume
-        tell("share_volume") { put("client", p.id); put("volume", volume) }
+        val a = now.account
+        if (p.identity.isNotEmpty()) patch {
+            keep("share_volumes", a.shareVolumes - p.identity + if (volume == 1f) emptyMap() else mapOf(p.identity to volume))
+            if (volume > 0 && p.identity in a.mutedShares) keep("muted_shares", a.mutedShares - p.identity)
+        }
+        tellShare(p)
+    }
+
+    /** Coupe ce partage, puis lui rend le volume d'avant. */
+    fun muteShare(p: Person) {
+        val (now, before) = shareGain(p) to this.now.account.mutedShares
+        if (now == 0f) return shareVolume(p, before[p.identity] ?: 1f)
+        shareVolume(p, 0f)
+        patch { keep("muted_shares", before + (p.identity to now)) }
+    }
+
+    private fun tellShare(p: Person) = tell("share_volume") { put("client", p.id); put("volume", shareGain(p)) }
+
+    /**
+     * Qui parle là où a lieu un partage que je regarde, et par quel partage : le son coupé, j'entends encore leurs voix.
+     * Entendue par deux partages, une voix vient de celui qui est devant. Comme `ServerView::heard_through`.
+     */
+    private fun through(st: State): JsonObject {
+        val s = st.server?.takeIf { st.watching != null } ?: return JsonObject(emptyMap())
+        val places = setOfNotNull(s.myChannel, s.listening[s.me])
+        return buildJsonObject {
+            fun hear(who: Long, sharer: Long, near: Boolean) = put("$who", JsonArray(listOf(JsonPrimitive(sharer), JsonPrimitive(near))))
+            // Le dernier l'emporte.
+            for (id in st.beside + listOfNotNull(st.watching)) {
+                val p = s.people[id]
+                // De quelqu'un que je ne vois pas, je n'entends que son partage.
+                if (p == null) hear(id, id, false)
+                // D'ailleurs, un partage n'a de voix que si son auteur l'a voulu.
+                else if (p.channel in places || id in s.voicedShares) for (o in s.inside(p.channel)) hear(o.id, id, p.channel in places)
+            }
+        }
+    }
+
+    /** Ce que je change à l'image de ma caméra, dès la prochaine image. */
+    fun lens(change: (Lens) -> Lens) {
+        val new = change(now.account.cameraLook)
+        if (new == now.account.cameraLook) return
+        set { it.copy(account = it.account.copy(cameraLook = new)) }
+        tellLens()
+    }
+
+    /** L'image est réglée : elle se garde. */
+    fun keepLens() = patch { keep("camera_look", now.account.cameraLook) }
+
+    private fun tellLens() {
+        val lens = now.account.cameraLook
+        scope.launch {
+            // Le lieu d'abord : sans lui, derrière moi, tout resterait caché.
+            if (lens.behind == "scene") withContext(Dispatchers.Default) { shell.backdrop(lens) }
+            if (lens == now.account.cameraLook) tell("camera_look") { keep("look", lens) }
+        }
     }
 
     /** Le téléphone donne ses images : le partage commence. */
@@ -1362,14 +1433,40 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
         val s = now.server ?: return
         // Un appel direct ouvre un salon jetable : rien n'y est gardé.
         book.enter(if (s.protocol >= 24 && !now.inCall) s.tag else "")
+        // Les choix d'avant la 0.48 n'étaient que sur ce téléphone.
+        if (inStep || !now.account.syncDevices) shareChoices()
+        followChoices()
         server { book.opened().fold(it) { all, who -> book.restore(all, who) } }
         showKept()
         s.people.values.forEach(::announceKept)
         book.missing().forEach { f -> fetchFile(f) {} }
     }
 
+    private fun shareChoices() {
+        val all = now.account.kept.merged(book.choices())
+        if (all != now.account.kept) patch { keep("kept", all) }
+    }
+
+    /** Reprend les choix faits sur mes autres appareils, pour tous ceux que je connais ici. Rend les personnes concernées. */
+    private fun followChoices(): Set<String> {
+        val s = now.server ?: return emptySet()
+        val people = book.people() + s.dms.associate { it.identity to it.name } + s.people.values.associate { it.identity to it.nickname }
+        val changed = HashSet<String>()
+        for ((who, name) in people - s.identity) book.follow(who, name, now.account.kept)?.let { changed += who; drop(it) }
+        return changed
+    }
+
+    private fun keptElsewhere() {
+        if (!book.on) return
+        val changed = followChoices()
+        if (changed.isEmpty()) return
+        showKept()
+        now.server?.people?.values?.filter { it.identity in changed }?.forEach(::announceKept)
+    }
+
     private fun announceKept(p: Person) {
         if (p.id == now.server?.me) return
+        book.follow(p.identity, p.nickname, now.account.kept)?.let { drop(it); showKept() }
         val (days, forget) = book.announce(p.identity) ?: return
         send("KeepPrivate") { put("client", p.id); put("days", days); put("forget", json.encodeToJsonElement(forget)) }
     }
@@ -1410,6 +1507,7 @@ class Store(private val engine: Engine, val shell: Shell, private val files: Fil
     fun chooseKept(dm: Dm, days: Int) {
         if (!book.on || dm.identity.isEmpty()) return
         val gone = book.choose(dm.identity, dm.name, days)
+        shareChoices()
         showKept()
         drop(gone)
         now.server?.people?.values?.find { it.identity == dm.identity }?.let(::announceKept)

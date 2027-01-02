@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -481,7 +482,9 @@ class ScreensTest {
         org.junit.Assert.assertTrue(store.now.notes.none { it.go is com.zogmate.app.Go.Chat })
         tap("Vider la liste")
         settle()
-        org.junit.Assert.assertTrue(store.now.notes.isEmpty())
+        // Vidée, la liste garde son historique.
+        org.junit.Assert.assertTrue(store.now.notes.isNotEmpty() && store.now.notes.all { it.away && it.seen })
+        picture("22-cloche-rangee")
         // Une nouvelle peut mener à la sauvegarde du compte.
         rule.runOnIdle { store.go(com.zogmate.app.Go.Backup) }
         settle()
@@ -940,6 +943,22 @@ class ScreensTest {
         settle()
         // Acheté, il est porté.
         org.junit.Assert.assertEquals(7, store.now.account.skin.getOrNull(3))
+        // Un achat de l'instant s'annule, en deux touchers.
+        val bought = ""","returns":{"left":2,"purchases":[{"items":[[3,7]],"price":800,"worn":true,"until":${System.currentTimeMillis() / 1000 + 3000}}]}"""
+        registry("\"open\"", wallet(100, bought), "[[3,7],[3,5]]", "2")
+        settle()
+        tap("Annuler l'achat")
+        settle()
+        rule.onNodeWithText("Tu récupères 800 Sparks. Encore 2 remboursements ce mois-ci.").assertExists()
+        picture("97-atelier-rembourser")
+        tap("Garder")
+        settle()
+        org.junit.Assert.assertEquals(0, asked("return"))
+        tap("Annuler l'achat")
+        settle()
+        tap("Rembourser")
+        settle()
+        org.junit.Assert.assertEquals(1, asked("\"return\":[3,7]"))
         rule.onNodeWithContentDescription("Offrir").performClick()
         settle()
         picture("98-offrir")
@@ -1158,6 +1177,86 @@ class ScreensTest {
         picture("56-poker-cashgame")
     }
 
+    /** L'image de ma caméra se règle avant de la montrer, et pas pendant que je montre mon écran. */
+    @Test
+    fun studio() {
+        val asked = mutableListOf<Boolean?>()
+        show(shell = object : com.zogmate.app.Shell {
+            override fun studio(front: Boolean?) { asked += front }
+        })
+        rule.runOnIdle { store.party(); store.raise(true) }
+        settle()
+        rule.onNodeWithContentDescription("Partager").performClick()
+        settle()
+        tap("L'image de ta caméra")
+        settle()
+        assertEquals(listOf<Boolean?>(true), asked)
+        picture("124-camera")
+        tap("Une scène")
+        settle()
+        tap("Chalet")
+        rule.onNodeWithText("Carrée").performScrollTo().performClick()
+        settle()
+        picture("125-camera-scene")
+        rule.onNodeWithContentDescription("Passer à la caméra arrière").performClick()
+        settle()
+        assertEquals(listOf(true, null, false), asked)
+        tap("C'est bon")
+        settle()
+        assertEquals(null, asked.last())
+        val kept = engine.doc["camera_look"]!!.jsonObject
+        assertEquals(listOf("scene", "4", "square"), listOf("behind", "place", "shape").map { kept[it].text() ?: kept[it].toString() })
+        rule.runOnIdle { store.show(com.zogmate.app.Show.Screen) }
+        settle()
+        rule.onAllNodesWithText("Arrête d'abord de montrer ton écran").onFirst().assertExists()
+    }
+
+    /** Un serveur hébergé par Zogmate : demandé, attendu, puis prêt. */
+    @Test
+    fun hosted() {
+        show()
+        fun told(mine: String) = rule.runOnIdle { store.handle(com.zogmate.core.json.parseToJsonElement("""{"on":"offer","action":"offer","seen":{"left":3,"mine":$mine}}""").jsonObject) }
+        told("null")
+        settle()
+        picture("126-offre-accueil")
+        tap("Hébergé par Zogmate")
+        settle()
+        rule.onNodeWithText("Envoyer ma demande").assertIsNotEnabled()
+        for ((i, text) in listOf("Les potes", "8", "On joue le soir ensemble.").withIndex()) rule.onAllNodes(androidx.compose.ui.test.hasSetTextAction())[i].performTextInput(text)
+        settle()
+        picture("127-offre-demande")
+        rule.onNodeWithText("Envoyer ma demande").performScrollTo().performClick()
+        settle()
+        assertEquals(1, asked("ask_server"))
+        told("""["Les potes","waiting"]""")
+        settle()
+        picture("128-offre-attente")
+        tap("D'accord")
+        told("""["Les potes",{"ready":{"address":"potes.zogmate.com","key":"abc"}}]""")
+        settle()
+        rule.onNodeWithText("« Les potes » est prêt").assertExists()
+        picture("129-offre-prete")
+        tap("Plus tard")
+        settle()
+        rule.onNodeWithText("« Les potes » est prêt").assertDoesNotExist()
+        rule.onNodeWithText("Le tien est prêt.").assertExists()
+    }
+
+    /** Chaque lieu, tel qu'il se met derrière quelqu'un qui se filme. */
+    @Test
+    fun behind() {
+        val decor = com.zogmate.scene.Decor(ApplicationProvider.getApplicationContext())
+        val all = Bitmap.createBitmap(960, 720, Bitmap.Config.ARGB_8888)
+        for (p in com.zogmate.scene.Place.entries) {
+            val one = decor.behind(p, p.ordinal % 4, 320)
+            assertEquals(320 to 180, one.width to one.height)
+            // Plein jusqu'aux bords.
+            for (x in listOf(0, 160, 319)) for (y in listOf(0, 90, 179)) assertEquals("$p $x $y", 255, one.getPixel(x, y) ushr 24)
+            Canvas(all).drawBitmap(one, (p.ordinal % 3) * 320f, (p.ordinal / 3) * 180f, null)
+        }
+        File("build/ecrans/130-derriere.png").apply { parentFile!!.mkdirs() }.outputStream().use { all.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     @Test
     fun pokes() {
         show()
@@ -1340,6 +1439,17 @@ class ScreensTest {
         assertEquals(40L to listOf(5L), store.now.watching to store.now.beside)
         rule.runOnIdle { store.says("""{"ShareReaches":{"open":[],"narrow":[]}}""") }
         assertEquals(5L to emptyList<Long>(), store.now.watching to store.now.beside)
+        // Le son d'un partage se coupe et revient où il était.
+        val zoe = store.now.server!!.people.getValue(5)
+        rule.onNodeWithContentDescription("Volume du partage").performClick()
+        settle()
+        rule.runOnIdle { store.shareVolume(zoe, 0.7f) }
+        rule.onNodeWithContentDescription("Couper le son de Zoé").performClick()
+        settle()
+        assertEquals(0f, store.shareGain(zoe))
+        picture("122-volume-coupe")
+        rule.onNodeWithContentDescription("Rendre le son de Zoé").performClick()
+        assertEquals(0.7f, store.shareGain(zoe))
         rule.runOnIdle { store.look(null) }
         settle()
         rule.runOnIdle { store.raise(true) }
@@ -1475,7 +1585,7 @@ class ScreensTest {
     fun notice_settings() {
         show(account = ACCOUNT.dropLast(1) + ""","blocked":{"zz":{"name":"Relou","pokes":true,"whispers":true}}}""")
         tap("Toi")
-        tap("Sons et notifications")
+        rule.onNodeWithText("Sons et notifications").performScrollTo().performClick()
         settle()
         rule.onNodeWithText("Une voix").performScrollTo().performClick()
         settle()

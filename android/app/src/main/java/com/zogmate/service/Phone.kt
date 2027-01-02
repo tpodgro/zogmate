@@ -14,6 +14,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
@@ -22,7 +23,11 @@ import com.zogmate.App
 import com.zogmate.MainActivity
 import com.zogmate.R
 import com.zogmate.app.Caller
+import com.zogmate.app.Lens
 import com.zogmate.app.Local
+import com.zogmate.core.Native
+import com.zogmate.scene.Decor
+import com.zogmate.scene.Place
 import com.zogmate.app.State
 import com.zogmate.app.Phase
 import com.zogmate.app.Shell
@@ -153,6 +158,44 @@ class Phone(private val app: App) : Shell {
 
     override fun refit() {
         VoiceService.self?.refit()
+        mirror?.refit()
+    }
+
+    /** La caméra qui filme pour moi seul. */
+    private var mirror: CameraCapture? = null
+
+    override fun studio(front: Boolean?) {
+        mirror?.close()
+        mirror = null
+        // Ce que je montre déjà se voit tel quel.
+        if (front == null || app.store.now.showing != null || !app.granted(Manifest.permission.CAMERA)) return
+        lateinit var mine: CameraCapture
+        mine = CameraCapture(app, front) {
+            app.store.scope.launch {
+                if (mirror !== mine) return@launch
+                studio(null)
+                app.store.toast(tr("La caméra ne s'ouvre pas."), error = true)
+            }
+        }
+        mirror = mine
+    }
+
+    private val decor by lazy { Decor(app) }
+    private var placed: Pair<Place, Int>? = null
+
+    @Synchronized
+    override fun backdrop(lens: Lens) {
+        val place = Place.entries.getOrElse(lens.place - 1) { Place.Salon }
+        val want = place to lens.hour(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
+        if (want == placed) return
+        runCatching {
+            val image = decor.behind(place, want.second)
+            val data = java.nio.ByteBuffer.allocateDirect(image.byteCount)
+            image.copyPixelsToBuffer(data)
+            Native.backdrop(data, image.width, image.height)
+            image.recycle()
+            placed = want
+        }.onFailure { Log.w("Zogmate", "décor", it) }
     }
 
     private fun others(s: State): String {

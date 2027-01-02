@@ -1,5 +1,6 @@
 //! La porte entre Kotlin et le cœur : `com.zogmate.core.Native`.
 
+use crate::backdrop;
 use crate::hub::{Host, Hub};
 use anyhow::{Context, Result, anyhow, bail};
 use jni::objects::{
@@ -298,6 +299,24 @@ pub extern "system" fn Java_com_zogmate_core_Native_camera<'l>(
     let (w, h) = (width.max(0) as usize, height.max(0) as usize);
     if let Err(e) = fed::yuv(planes, w, h, turn.rem_euclid(4) as u8) {
         tracing::debug!("image de la caméra : {e:#}");
+    }
+}
+
+/// Le lieu que l'application a dessiné pour le mettre derrière ma caméra, en RGBA.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_zogmate_core_Native_backdrop<'l>(
+    env: JNIEnv<'l>,
+    _: JClass<'l>,
+    data: JByteBuffer<'l>,
+    width: jint,
+    height: jint,
+) {
+    // SAFETY: l'image reste à nous jusqu'au retour, et on ne fait que la lire.
+    if let Some(data) = unsafe { read(&env, &data) } {
+        let size = |n: jint| n.max(0) as usize;
+        if let Err(e) = backdrop::set(data, size(width), size(height)) {
+            tracing::debug!("décor de la caméra : {e:#}");
+        }
     }
 }
 

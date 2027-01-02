@@ -9,6 +9,7 @@
 //! Le son, lui, passe à part, sans texte : voir `zogmate_client::device`.
 
 mod account;
+mod backdrop;
 mod bridge;
 mod calls;
 mod hub;

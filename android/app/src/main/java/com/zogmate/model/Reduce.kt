@@ -227,6 +227,7 @@ class Reducer(private var s: Server, private val on: Watching) {
             "HiddenChannels" -> s = s.copy(hidden = v.ids())
             "NoWhispers" -> s = s.copy(noWhispers = v.ids())
             "ShareNoWhispers" -> s = s.copy(shareNoWhispers = v.ids())
+            "Alias" -> s = s.copy(wantedAlias = Alias(o["name"].text(), o["standing"]?.takeIf { it !is kotlinx.serialization.json.JsonNull }, o["able"].flag()))
             "OpenAlias" -> s = s.copy(alias = v.text())
             "OpenChannels" -> s = s.copy(openChannels = o["ids"].ids())
             "Listening" -> {

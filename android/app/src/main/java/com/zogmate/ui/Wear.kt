@@ -404,14 +404,16 @@ private fun Till(state: State, goods: Goods?, trying: Boolean, leave: () -> Unit
     val price = goods?.let { Shop.cost(it, state.sparks.owned) }
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(Big).background(pal.panel).padding(horizontal = 14.dp, vertical = 8.dp)) {
         Row(Modifier.heightIn(min = 48.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            val name = goods?.let(Shop::name).orEmpty()
+            if (goods == null && balance != null) Balance(state, 30.dp, Type.label, Modifier.weight(1f)) {
+                Dim(if (off) tr("Pour en gagner, réactive les Sparks dans leur page.") else tr("Touche un objet pour l'essayer."), lines = 2)
+            } else {
             Coin(30.dp)
             Column(Modifier.weight(1f)) {
-                val name = goods?.let(Shop::name).orEmpty()
                 Txt(
                     when {
                         trying && price != null -> tr("{} : {} Sparks", name, price)
                         goods != null -> name
-                        balance != null && !state.veiled -> tr("{} Sparks", com.zogmate.game.amount(balance.toLong()))
                         else -> "Sparks"
                     }, style = Type.label, color = pal.strong, lines = 1,
                 )
@@ -429,6 +431,7 @@ private fun Till(state: State, goods: Goods?, trying: Boolean, leave: () -> Unit
                     }, lines = 2,
                 )
             }
+            }
             if (goods != null && Shop.cost(goods, null) != null && state.sparks.wallet?.sending?.gifts == true) RoundButton(Icon.Heart, tr("Offrir"), { store.purse.hush(); give(goods) }, back = pal.raised)
             if (trying) RoundButton(Icon.Close, tr("Enlever"), leave, back = pal.raised)
         }
@@ -436,7 +439,8 @@ private fun Till(state: State, goods: Goods?, trying: Boolean, leave: () -> Unit
             if (goods is Goods.Pack) tr("Débloquer le pack") else tr("Débloquer l'objet"), { store.purse.buy(goods) }, Modifier.fillMaxWidth().padding(top = 6.dp),
             main = true, enabled = balance != null && balance >= price && !state.sparks.busy,
         )
-        SaidLine(state, "buy", "pack")
+        if (goods != null && !trying) Undo(state, goods)
+        SaidLine(state, "buy", "pack", "return")
     }
 }
 
