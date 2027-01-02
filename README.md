@@ -710,6 +710,14 @@ l'avoir sur un deuxième appareil, ouvre Réglages, « Mes appareils » :
 - sur un autre ordinateur, ou sans appareil photo, tape le code. Zogmate redémarre
   avec ton identité.
 
+Si ton compte est sur ton téléphone et pas sur ton PC, fais l'inverse. Au premier
+lancement sur le PC, choisis « J'ai déjà Zogmate » (ou, plus tard, Réglages, « Mes
+appareils ») : un **QR code** s'affiche. Sur le téléphone, ouvre Toi, « Mes
+appareils », « Connecter un PC », scanne-le et donne ton accord. Ce QR code ne
+contient que la clé publique du PC, valable cinq minutes : le photographier ne
+donne pas accès au compte. Mais qui te ferait scanner le sien recevrait ton
+compte, alors n'accepte que pour un ordinateur à toi, devant toi.
+
 Le compte voyage chiffré par l'annuaire décentralisé : seul celui qui a le
 code peut le lire, et il est retiré dès qu'il a servi. Sans accès à
 l'annuaire, exporte un **fichier de compte** protégé par un mot de passe et

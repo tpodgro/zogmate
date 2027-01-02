@@ -91,7 +91,9 @@ demandes :
   ton identité ou tes réglages, chiffrés, dans la même table de hachage
   distribuée. Seul le détenteur du code, ou de la clé de ton identité, peut
   les lire. Le QR code contient ce même code, dans un lien vers zogmate.com : ton
-  navigateur ne l'envoie pas au site.
+  navigateur ne l'envoie pas au site. Le QR code qu'un PC affiche pour être
+  connecté par ton téléphone ne contient qu'une clé publique : le compte est
+  chiffré pour ce PC seul, puis retiré dès qu'il l'a reçu.
 
 - **Ce que garde un serveur** : ses messages de canal, avec leurs fichiers, et une
   sauvegarde par jour de ses données pendant sept jours. Un message supprimé est

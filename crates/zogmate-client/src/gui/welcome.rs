@@ -21,6 +21,8 @@ const SITE: &str = "https://zogmate.com/";
 #[derive(Clone, Copy, PartialEq)]
 enum Step {
     Name,
+    /// Reprendre le compte qu'on a déjà sur son téléphone ou un autre PC.
+    Account,
     Way,
     /// Coller l'adresse d'un serveur. Un message d'invitation entier convient
     /// aussi.
@@ -141,6 +143,11 @@ impl Welcome {
             hosted: false,
             offer: false,
         }
+    }
+
+    /// Ouvert par un lien d'invitation ?
+    pub fn invited(&self) -> bool {
+        self.invited
     }
 
     /// Vient-on pour appeler quelqu'un, sans entrer dans un lobby ?
@@ -370,6 +377,14 @@ impl App {
                 }
                 if invited && failed {
                     anyway = Btn::quiet(tr("Continuer quand même")).enabled(ok).show(ui);
+                }
+                if Btn::quiet(tr("J'ai déjà Zogmate")).wide().show(ui) {
+                    go = Some(Step::Account);
+                }
+            }
+            Step::Account => {
+                if self.ui_welcome_account(ui, first) {
+                    go = Some(Step::Name);
                 }
             }
             Step::Way => {
