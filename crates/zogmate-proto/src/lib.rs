@@ -874,6 +874,59 @@ pub fn find_message_links(text: &str) -> Vec<MessageLink> {
     out
 }
 
+/// L'adresse du serveur dans un lien de site collé à sa place : bien des
+/// messageries ajoutent « http:// » devant un nom de domaine, et Steam fait passer
+/// les liens par une page à lui. `None` : ce n'est pas un lien seul.
+pub fn address_in_link(pasted: &str) -> Option<String> {
+    let link = pasted.trim();
+    let scheme = ["https://", "http://"].into_iter().find(|s| {
+        link.get(..s.len())
+            .is_some_and(|l| l.eq_ignore_ascii_case(s))
+    })?;
+    let rest = &link[scheme.len()..];
+    let (host, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    // « exemple.fr@ailleurs.fr » mène ailleurs qu'il n'en a l'air.
+    let odd = |c: char| c.is_whitespace() || c == '@';
+    // « Nom#CODE » se lit déjà très bien tel quel.
+    if host.is_empty() || host.contains(odd) || tail.starts_with('#') {
+        return None;
+    }
+    let param = |name: &str| {
+        let (_, query) = tail.split_once('?')?;
+        let query = query.split('#').next()?;
+        let mut pairs = query.split('&').filter_map(|p| p.split_once('='));
+        let value = pairs.find(|(key, _)| *key == name)?.1;
+        unescape(value).filter(|v| !v.is_empty())
+    };
+    let site = host.to_ascii_lowercase();
+    let inside = match site.trim_start_matches("www.") {
+        "steamcommunity.com" if tail.starts_with("/linkfilter") => {
+            param("u").or_else(|| param("url"))
+        }
+        // Le lien de la version web : le serveur est dedans.
+        "app.zogmate.com" => param("s"),
+        _ => return Some(host.to_string()),
+    }?;
+    // Chaque tour raccourcit le texte.
+    Some(address_in_link(&inside).unwrap_or(inside))
+}
+
+/// Le texte d'un morceau d'adresse web (« %3A » pour « : »).
+fn unescape(text: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes();
+    while let Some(b) = bytes.next() {
+        out.push(match b {
+            b'%' => {
+                let hex = [bytes.next()?, bytes.next()?];
+                u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?
+            }
+            b => b,
+        });
+    }
+    String::from_utf8(out).ok()
+}
+
 /// Adresses web d'un texte : octets occupés, et adresse à ouvrir. Une
 /// ponctuation collée à la fin n'en fait pas partie.
 pub fn find_web_links(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
@@ -2484,6 +2537,43 @@ mod tests {
         assert_eq!(found[0].address, "jeux.fr:9987");
         assert_eq!((found[1].tag.as_str(), found[1].id), ("a1b2", 42));
         assert!(find_message_links("zogmate://a/m/zz-1 zogmate://a/m/ab-x").is_empty());
+    }
+
+    #[test]
+    fn a_link_instead_of_an_address() {
+        let steam = "https://steamcommunity.com/linkfilter/?u=http%3A%2F%2Fvocal.exemple.fr";
+        for (pasted, address) in [
+            (" http://vocal.exemple.fr\n", "vocal.exemple.fr"),
+            (
+                "HTTPS://vocal.exemple.fr:9988/?a=b#c",
+                "vocal.exemple.fr:9988",
+            ),
+            (steam, "vocal.exemple.fr"),
+            (&steam.replace("?u=", "?url="), "vocal.exemple.fr"),
+            (
+                "https://app.zogmate.com/?s=Amis%23K7QF2M9XTB",
+                "Amis#K7QF2M9XTB",
+            ),
+        ] {
+            assert_eq!(
+                address_in_link(pasted).as_deref(),
+                Some(address),
+                "{pasted}"
+            );
+        }
+        for none in [
+            "vocal.exemple.fr",
+            "zogmate://vocal.exemple.fr",
+            "http://",
+            "http://a.fr b.fr",
+            "http://a.fr@b.fr",
+            "https://Amis#K7QF2M9XTB",
+            "https://steamcommunity.com/linkfilter/?u=%zz",
+            "https://app.zogmate.com/",
+            "é",
+        ] {
+            assert_eq!(address_in_link(none), None, "{none}");
+        }
     }
 
     #[test]

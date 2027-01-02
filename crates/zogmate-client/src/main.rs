@@ -5405,7 +5405,7 @@ impl App {
                         .hint_text(tr("Le serveur des copains"));
                     form::field(ui, tr("Nom affiché"), "", edit);
                     let edit = egui::TextEdit::singleline(address)
-                        .char_limit(80)
+                        .char_limit(400)
                         .hint_text(tr("Les-Copains#K7QF2M9XTB, ou une adresse"));
                     form::field(ui, tr("Invitation ou adresse"), "", edit);
                     let edit = egui::TextEdit::singleline(password)
@@ -5414,11 +5414,7 @@ impl App {
                     form::field(ui, tr("Mot de passe"), "", edit);
                     let valid = !address.trim().is_empty();
                     if buttons(ui, tr("Enregistrer"), valid, &mut keep) || (enter && valid) {
-                        let addr = address
-                            .trim()
-                            .trim_start_matches("zogmate://")
-                            .trim_end_matches('/')
-                            .to_string();
+                        let addr = plain::find_address(address);
                         if let Some(old) = original.as_ref().filter(|o| **o != addr) {
                             self.settings.servers.retain(|b| b.address != *old);
                         }

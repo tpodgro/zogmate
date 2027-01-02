@@ -1745,6 +1745,7 @@ pub static EN: &[(&str, &str)] = &[
     ("Déjà pris par un autre serveur : choisis-en un autre", "Already taken by another server: choose another one"),
     ("Ce nom n'est pas accepté : choisis-en un autre", "This name is not accepted: choose another one"),
     ("Trop d'alias demandés depuis ta connexion", "Too many aliases requested from your connection"),
+    ("Cette adresse est mal écrite. Tape seulement le nom du serveur, comme exemple.fr, ou exemple.fr:9988 s'il a un port.", "This address is not written correctly. Type only the server name, like example.com, or example.com:9988 if it has a port."),
     ("Cette adresse est introuvable. Vérifie qu'elle est bien écrite et que tu es connecté à Internet.", "This address was not found. Check the spelling and your Internet connection."),
     ("Ce serveur n'est pas en ligne. Demande à la personne qui l'héberge de le démarrer, ou vérifie le code après le #.", "This server is not online. Ask the person hosting it to start it, or check the code after the #."),
     ("La recherche du serveur n'a pas abouti. Vérifie ta connexion Internet, puis réessaie.", "Could not look up the server. Check your Internet connection, then try again."),

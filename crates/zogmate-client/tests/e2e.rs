@@ -973,6 +973,11 @@ fn connects_with_a_domain_alias() {
         assert_eq!((key.as_str(), addr), ("Club.test:9987", real));
         // Un port tapé l'emporte, et un domaine sans alias reste ce qu'il est.
         assert!(resolve("club.test:9987").await.is_err());
+        // Le port de l'alias, tapé en trop, ne gêne pas.
+        let (_, same) = resolve(&format!("club.test:{}", real.port()))
+            .await
+            .unwrap();
+        assert_eq!(same, real);
         assert_eq!(alias::find("autre.test").await, None);
         // L'adresse complète a un nom plus court, s'il mène au même port.
         let port = real.port();
